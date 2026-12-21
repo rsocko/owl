@@ -11,6 +11,10 @@ from fastapi import APIRouter, Depends, Query, Request
 from fastapi.responses import Response
 from starlette.responses import StreamingResponse
 
+from doc_intelligence_hub.api.document_access import (
+    DOCUMENT_ACCESS_ERRORS,
+    raise_document_access_error,
+)
 from doc_intelligence_hub.api.document_summary import (
     DocumentSummaryContext,
     build_document_summary,
@@ -297,7 +301,10 @@ async def get_paperless_url(request: Request) -> dict[str, Any]:
 @router.get("/documents/{doc_id}/thumb")
 async def document_thumbnail(request: Request, doc_id: int) -> Response:
     client = make_paperless_client(request, timeout=20.0)
-    content, media_type = await client.get_document_thumbnail(doc_id)
+    try:
+        content, media_type = await client.get_document_thumbnail(doc_id)
+    except DOCUMENT_ACCESS_ERRORS as exc:
+        raise_document_access_error(exc, doc_id)
     return Response(
         content=content,
         media_type=media_type,
@@ -308,7 +315,24 @@ async def document_thumbnail(request: Request, doc_id: int) -> Response:
 @router.get("/documents/{doc_id}/preview")
 async def document_preview(request: Request, doc_id: int) -> Response:
     client = make_paperless_client(request, timeout=30.0)
-    content, media_type = await client.get_document_preview(doc_id)
+    try:
+        content, media_type = await client.get_document_preview(doc_id)
+    except httpx.HTTPStatusError as exc:
+        if exc.response.status_code not in {401, 403, 429}:
+            try:
+                await client.get_document(doc_id)
+            except DOCUMENT_ACCESS_ERRORS as lookup_error:
+                raise_document_access_error(lookup_error, doc_id)
+            raise_api_error(
+                502,
+                "paperless_preview_unavailable",
+                "The document exists in Paperless, but its preview is unavailable. "
+                "Try again or open the document in Paperless.",
+                {"document_id": doc_id, "upstream_status": exc.response.status_code},
+            )
+        raise_document_access_error(exc, doc_id)
+    except DOCUMENT_ACCESS_ERRORS as exc:
+        raise_document_access_error(exc, doc_id)
     return Response(
         content=content,
         media_type=media_type,

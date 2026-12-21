@@ -403,6 +403,10 @@ export default function DocumentActionsPanel({
                   <li key={event.id}>
                     <time>{formatDate(event.created_at)}</time>
                     <span>{event.event_type || `${event.previous_status || 'unknown'} → ${event.new_status || 'unknown'}`}</span>
+                    {event.details?.reason ? <span>{event.details.reason}</span> : null}
+                    {event.event_type === 'source_replaced' && event.details ? (
+                      <span>Source replaced: Paperless #{event.details.previous_document_id} to #{event.details.document_id}</span>
+                    ) : null}
                   </li>
                 ))}
               </ol>

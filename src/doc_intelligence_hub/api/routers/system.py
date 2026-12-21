@@ -6,6 +6,10 @@ from fastapi import APIRouter, Request
 from fastapi.responses import Response
 from pydantic import BaseModel
 
+from doc_intelligence_hub.api.document_access import (
+    DOCUMENT_ACCESS_ERRORS,
+    raise_document_access_error,
+)
 from doc_intelligence_hub.api.routers import get_loaded_statement_config, make_paperless_client
 from doc_intelligence_hub.core.llm import (
     get_llm_settings,
@@ -223,8 +227,11 @@ async def list_available_models() -> dict[str, Any]:
 async def document_metadata(request: Request, document_id: int) -> dict[str, Any]:
     """Get document metadata and text content for inline preview."""
     client = make_paperless_client(request, timeout=15.0)
-    doc = await client.get_document(document_id)
-    content = await client.get_document_content(document_id)
+    try:
+        doc = await client.get_document(document_id)
+        content = await client.get_document_content(document_id)
+    except DOCUMENT_ACCESS_ERRORS as exc:
+        raise_document_access_error(exc, document_id)
 
     # Build Paperless deep link
     paperless_url = getattr(request.app.state.hub_settings, "paperless_url", "") or ""

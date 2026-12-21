@@ -3,6 +3,12 @@ import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import DocumentWorkspace from './DocumentWorkspace';
 
+beforeEach(() => {
+  vi.stubGlobal('fetch', vi.fn().mockImplementation(() => Promise.resolve(
+    new Response('%PDF-1.4', { headers: { 'content-type': 'application/pdf' } }),
+  )));
+});
+
 vi.mock('../components/OcrFocusInspector', () => ({
   default: ({ documentId, onReturn }: { documentId: number; onReturn?: () => void }) => (
     <section aria-label="OCR focus inspector">
@@ -386,7 +392,8 @@ describe('DocumentWorkspace inbox mode', () => {
     renderPage();
 
     const preview = await screen.findByTitle('Preview of Document 1');
-    expect(preview).toHaveAttribute('src', expect.stringContaining('/api/statements/documents/1/preview'));
+    expect(preview).toHaveAttribute('src', expect.stringContaining('blob:'));
+    expect(fetch).toHaveBeenCalledWith('/api/statements/documents/1/preview', expect.objectContaining({ signal: expect.any(AbortSignal) }));
     expect(screen.getByText('Document 1', { selector: 'h2' })).toBeInTheDocument();
     expect(documentCoreMock).toHaveBeenCalledWith(1);
   });
@@ -469,8 +476,9 @@ describe('DocumentWorkspace inbox mode', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Preview September utility statement' }));
     expect(await screen.findByTitle('September utility statement')).toHaveAttribute(
       'src',
-      '/api/statements/documents/7/preview',
+      expect.stringContaining('blob:'),
     );
+    expect(fetch).toHaveBeenCalledWith('/api/statements/documents/7/preview', expect.objectContaining({ signal: expect.any(AbortSignal) }));
   });
 
   it('reloads relationships when analysis is refreshed', async () => {

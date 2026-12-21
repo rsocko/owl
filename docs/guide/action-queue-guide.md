@@ -140,6 +140,30 @@ Completed actions remain visible in the shared document workspace as auditable
 history. Undoing completion restores the active state and appends a corrective
 event rather than deleting the original completion record.
 
+### Unavailable source documents
+
+When a preview fails, OWL checks whether the document can still be read in
+Paperless. The preview panel distinguishes an unavailable preview from a
+document not found or inaccessible to OWL, denied permissions, failed Paperless
+authentication, and temporary connection failures. A 404 does not prove deletion.
+Use **Retry preview** or **Check in Paperless**; action metadata and outcomes remain
+available.
+
+For a missing or inaccessible source, choose **Link replacement**, paste a
+Paperless document URL or positive document ID, and select **Check document**.
+Inspect the returned title and Paperless link before confirming **Use as source
+for this action**. Only the selected action's source changes. Its work, status,
+amount, deadline, and history are retained, including the original document
+reference. Linking does not mark a payment as detected or complete an action.
+
+If the document was removed and the work is no longer needed, use the existing
+per-action **Won't do** control, or **Mark all pending actions as won't do** in
+the recovery panel. The bulk control requires confirmation and records
+"Source document removed; work no longer needed." in each affected action's
+history. It includes legacy acknowledged actions but leaves snoozed, completed,
+and already-dismissed actions unchanged. Document removal never automatically
+dismisses actions.
+
 ### Severity Tiers
 
 Actions are bucketed into 3 display severity tiers (mapped from urgency):

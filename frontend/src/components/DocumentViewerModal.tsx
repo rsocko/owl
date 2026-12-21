@@ -2,6 +2,7 @@ import { useCallback, useEffect } from 'react';
 import { endpoints, type DocumentSummaryModel } from '../lib/api';
 import DocumentSummary from './DocumentSummary';
 import MonarchDeliveryAction from './MonarchDeliveryAction';
+import DocumentPreviewPane from './document-workspace/DocumentPreviewPane';
 import { documentSummaryLabel } from './documentSummaryFormat';
 import '../styles/document-preview.css';
 
@@ -80,11 +81,14 @@ export default function DocumentViewerModal({
             ✕
           </button>
         </div>
-        <iframe
-          className="doc-viewer-iframe"
-          src={previewSrc}
-          title={summary ? documentSummaryLabel(summary) : title ?? 'Document preview'}
-        />
+        <div className="doc-viewer-preview">
+          <DocumentPreviewPane
+            previewUrl={previewSrc}
+            title={summary ? documentSummaryLabel(summary) : title ?? 'Document preview'}
+            iframeTitle={summary ? documentSummaryLabel(summary) : title ?? 'Document preview'}
+            paperlessUrl={paperlessUrl}
+          />
+        </div>
       </div>
     </div>
   );
