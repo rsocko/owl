@@ -3,14 +3,13 @@ import { ChevronDown, ExternalLink, History, MoreHorizontal, Plus, RefreshCw } f
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { endpoints } from '../lib/api';
 import {
-  DOCUMENT_ACTION_FIELD_SCHEMA,
   DOCUMENT_ACTION_TYPES,
+  documentActionFieldSchema,
   documentActionDraft,
   normalizeDocumentActionType,
   type DocumentAction,
   type DocumentActionDraft,
   type DocumentActionStatus,
-  type DocumentActionType,
   type PaymentTagEvidence,
 } from '../lib/documentActions';
 import CurrencyInput from './CurrencyInput';
@@ -109,6 +108,15 @@ function nextMondayAtNine() {
   date.setDate(date.getDate() + days);
   date.setHours(9, 0, 0, 0);
   return date.toISOString();
+}
+
+function validActionDraft(draft: DocumentActionDraft) {
+  const amount = draft.amount.trim();
+  return Boolean(
+    draft.title.trim()
+    && (draft.action_type !== 'PAY' || amount)
+    && (!documentActionFieldSchema(draft.action_type).amount || !amount || (Number.isFinite(Number(amount)) && Number(amount) >= 0)),
+  );
 }
 
 export default function DocumentActionsPanel({
@@ -218,10 +226,7 @@ export default function DocumentActionsPanel({
   }, [selectedAction]);
 
   const dirty = Boolean(selectedAction && JSON.stringify(draft) !== JSON.stringify(documentActionDraft(selectedAction)));
-  const valid = Boolean(
-    draft.title.trim()
-    && (draft.action_type !== 'PAY' || (draft.amount.trim() && Number.isFinite(Number(draft.amount)) && Number(draft.amount) >= 0)),
-  );
+  const valid = validActionDraft(draft);
   const tagStale = paymentTag?.state === 'stale' || Boolean(
     paymentTag?.checked_at && tagNow - new Date(paymentTag.checked_at).getTime() > 30 * 60_000,
   );
@@ -358,7 +363,7 @@ export default function DocumentActionsPanel({
             <Button
               variant="primary"
               size="sm"
-              disabled={!newAction.title.trim() || busy}
+              disabled={!validActionDraft(newAction) || busy}
               onClick={() => {
                 setCreateError('');
                 void onCreate(newAction).then(() => {
@@ -603,10 +608,13 @@ function ActionForm({
   onChange: (draft: DocumentActionDraft) => void;
   footer: ReactNode;
 }) {
-  const schema = DOCUMENT_ACTION_FIELD_SCHEMA[draft.action_type];
+  const schema = documentActionFieldSchema(draft.action_type);
+  const types: string[] = DOCUMENT_ACTION_TYPES.some((type) => type === draft.action_type)
+    ? DOCUMENT_ACTION_TYPES
+    : [draft.action_type, ...DOCUMENT_ACTION_TYPES];
   return (
     <div className="action-workspace-form">
-      <label><span>Type</span><select value={draft.action_type} onChange={(event) => onChange({ ...draft, action_type: event.target.value as DocumentActionType })}>{DOCUMENT_ACTION_TYPES.map((type) => <option key={type}>{type}</option>)}</select></label>
+      <label><span>Type</span><select value={draft.action_type} onChange={(event) => onChange({ ...draft, action_type: event.target.value })}>{types.map((type) => <option key={type}>{type}</option>)}</select></label>
       <label className="wide"><span>Title</span><input value={draft.title} onChange={(event) => onChange({ ...draft, title: event.target.value })} /></label>
       {schema.owner ? <label><span>{schema.owner}</span><input value={draft.payee_or_owner} onChange={(event) => onChange({ ...draft, payee_or_owner: event.target.value })} /></label> : null}
       {schema.amount ? (
