@@ -5,6 +5,233 @@ from __future__ import annotations
 from datetime import date, timedelta
 
 
+class TestPaymentTagEvidence:
+    def test_paid_tag_is_advisory_dismissible_and_reappears_after_removal(
+        self, client, seed_actions, mock_paperless
+    ):
+        from doc_intelligence_hub.modules.action_queue.database import Action, get_session
+
+        db = get_session()
+        db.add(
+            Action(
+                document_id=1,
+                document_title="Bill",
+                action_type="SIGN",
+                title="Sign",
+                status="pending",
+            )
+        )
+        db.commit()
+        db.close()
+        mock_paperless.list_tags.return_value = [{"id": 8, "name": " PAID "}]
+        mock_paperless.get_document.return_value = {"id": 1, "tags": [8]}
+        url = "/api/queue/actions/1/payment-tag/refresh"
+        result = client.post(url)
+        assert result.status_code == 200, result.text
+        assert result.json()["payment_tag"]["suggested"] is True
+        assert client.get("/api/queue/actions/1").json()["status"] == "pending"
+        assert client.get("/api/queue/actions/4").json()["payment_tag"] is None
+        assert (
+            client.post("/api/queue/actions/1/payment-tag/dismiss").json()["payment_tag"][
+                "suggested"
+            ]
+            is False
+        )
+        assert client.post(url).json()["payment_tag"]["suggested"] is False
+        mock_paperless.get_document.return_value = {"id": 1, "tags": []}
+        assert client.post(url).json()["payment_tag"]["suggested"] is False
+        mock_paperless.get_document.return_value = {"id": 1, "tags": [8]}
+        assert client.post(url).json()["payment_tag"]["suggested"] is True
+        assert client.post("/api/queue/actions/3/payment-tag/refresh").status_code == 409
+
+    def test_failure_retains_last_evidence_and_background_only_checks_open_payments(
+        self, client, seed_actions, mock_paperless
+    ):
+        import httpx
+
+        mock_paperless.list_tags.return_value = [{"id": 8, "name": "PAID"}]
+        mock_paperless.get_document.return_value = {"id": 1, "tags": [8]}
+        assert client.post("/api/queue/actions/refresh-payment-tags").json() == {
+            "checked": 1,
+            "failed": 0,
+        }
+        mock_paperless.get_document.side_effect = httpx.ConnectError("unavailable")
+        assert client.post("/api/queue/actions/1/payment-tag/refresh").status_code == 503
+        action = client.get("/api/queue/actions/1").json()
+        assert action["status"] == "pending"
+        assert action["payment_tag"]["suggested"] is True
+        assert action["payment_tag"]["state"] == "unavailable"
+        result = client.post("/api/queue/actions/refresh-payment-tags")
+        assert result.status_code == 503
+        assert result.json()["error"]["checked"] == 0
+        assert result.json()["error"]["failed"] == 1
+
+
+class TestSourceRecovery:
+    def test_replaces_only_selected_action_and_preserves_work_and_history(
+        self, client, seed_actions, mock_paperless
+    ):
+        from doc_intelligence_hub.modules.action_queue.database import (
+            Action,
+            Obligation,
+            get_session,
+        )
+
+        db = get_session()
+        try:
+            original = db.get(Action, 1)
+            original.amount = 45
+            original.due_date = date(2026, 12, 31)
+            db.add(
+                Action(
+                    document_id=1,
+                    document_title="Electric Bill",
+                    action_type="TASK",
+                    title="Other work",
+                    status="pending",
+                )
+            )
+            db.commit()
+        finally:
+            db.close()
+        mock_paperless.get_document.return_value = {
+            "id": 99,
+            "title": "Replacement bill",
+            "correspondent": 2,
+            "document_type": 2,
+            "created": "2026-12-01",
+            "tags": [1],
+        }
+        response = client.post(
+            "/api/queue/actions/1/replace-source", json={"document_id": 99, "version": 1}
+        )
+        assert response.status_code == 200, response.text
+        action = response.json()
+        assert action["document_id"] == 99
+        assert action["document_title"] == "Replacement bill"
+        assert action["title"] == "Pay electric bill"
+        assert action["status"] == "pending"
+        assert action["amount"] == 45
+        assert action["due_date"] == "2026-12-31"
+        assert action["version"] == 2
+        event = next(
+            event for event in action["history"] if event["event_type"] == "source_replaced"
+        )
+        assert event["details"]["previous_document_id"] == 1
+        assert event["details"]["document_id"] == 99
+        assert {doc["document_id"] for doc in action["linked_documents"]} >= {1}
+        db = get_session()
+        try:
+            assert db.get(Action, 4).document_id == 1
+            obligation = db.get(Obligation, action["obligation_id"])
+            assert not obligation.completion_suggested
+            assert obligation.authoritative_document_id == 99
+        finally:
+            db.close()
+
+    def test_replacement_rejects_stale_version_and_same_document(
+        self, client, seed_actions, mock_paperless
+    ):
+        response = client.post(
+            "/api/queue/actions/1/replace-source", json={"document_id": 99, "version": 2}
+        )
+        assert response.status_code == 409
+        mock_paperless.get_document.assert_not_awaited()
+        response = client.post(
+            "/api/queue/actions/1/replace-source", json={"document_id": 1, "version": 1}
+        )
+        assert response.status_code == 422
+
+    def test_inaccessible_replacement_leaves_source_unchanged(
+        self, client, seed_actions, mock_paperless
+    ):
+        import httpx
+
+        from doc_intelligence_hub.modules.action_queue.database import Action, get_session
+
+        request = httpx.Request("GET", "http://paperless.test/api/documents/99/")
+        mock_paperless.get_document.side_effect = httpx.HTTPStatusError(
+            "No access",
+            request=request,
+            response=httpx.Response(403, request=request),
+        )
+        response = client.post(
+            "/api/queue/actions/1/replace-source", json={"document_id": 99, "version": 1}
+        )
+        assert response.status_code == 403
+        db = get_session()
+        try:
+            assert db.get(Action, 1).document_id == 1
+            assert db.get(Action, 1).version == 1
+        finally:
+            db.close()
+
+    def test_source_removal_dismisses_only_pending_actions_and_records_reason(
+        self, client, seed_actions
+    ):
+        from doc_intelligence_hub.modules.action_queue.database import (
+            Action,
+            ActionLifecycleEvent,
+            get_session,
+        )
+
+        db = get_session()
+        try:
+            db.get(Action, 3).document_id = 1
+            for status in ("acknowledged", "snoozed", "dismissed"):
+                db.add(
+                    Action(
+                        document_id=1,
+                        document_title="Bill",
+                        action_type="TASK",
+                        title=status,
+                        status=status,
+                    )
+                )
+            db.commit()
+        finally:
+            db.close()
+        response = client.post(
+            "/api/queue/actions/bulk",
+            json={
+                "action": "dismiss",
+                "action_ids": [1, 2, 3, 4, 5, 6],
+                "source_removed_document_id": 1,
+            },
+        )
+        assert response.status_code == 200, response.text
+        assert response.json()["affected"] == 2
+        db = get_session()
+        try:
+            assert [db.get(Action, id).status for id in range(1, 7)] == [
+                "dismissed",
+                "pending",
+                "completed",
+                "dismissed",
+                "snoozed",
+                "dismissed",
+            ]
+            events = db.query(ActionLifecycleEvent).all()
+            assert {event.action_id for event in events} == {1, 4}
+            assert all(
+                event.details["reason"] == "Source document removed; work no longer needed."
+                for event in events
+            )
+        finally:
+            db.close()
+
+    def test_source_removal_cannot_complete_actions(self, client, seed_actions):
+        response = client.post(
+            "/api/queue/actions/bulk",
+            json={
+                "action": "complete",
+                "action_ids": [1],
+                "source_removed_document_id": 1,
+            },
+        )
+        assert response.status_code == 422
+
+
 class TestQueueCheck:
     """Tests for GET /api/queue/check."""
 

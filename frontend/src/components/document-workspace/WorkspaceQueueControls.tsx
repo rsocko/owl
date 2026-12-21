@@ -7,6 +7,7 @@ import {
   SlidersHorizontal,
   X,
 } from 'lucide-react';
+import { useRef } from 'react';
 
 export interface WorkspaceQueueOption {
   value: string;
@@ -72,18 +73,34 @@ export default function WorkspaceQueueControls({
     ?? primary.options[0];
   const selectedSort = sort.options.find((option) => option.value === sort.value)
     ?? sort.options[0];
+  const searchInputRef = useRef<HTMLInputElement>(null);
 
   return (
     <div className="workspace-queue-controls">
-      <label className="document-workspace-search">
+      <div className="document-workspace-search">
         <Search size={16} />
         <input
+          ref={searchInputRef}
           aria-label={search.ariaLabel}
           placeholder={search.placeholder}
           value={search.value}
           onChange={(event) => search.onChange(event.target.value)}
         />
-      </label>
+        {search.value ? (
+          <button
+            type="button"
+            className="document-workspace-search-clear"
+            aria-label="Clear search"
+            title="Clear search"
+            onClick={() => {
+              search.onChange('');
+              searchInputRef.current?.focus();
+            }}
+          >
+            <X size={14} aria-hidden="true" />
+          </button>
+        ) : null}
+      </div>
 
       <div className={`workspace-control-row${filterGroups.length ? '' : ' without-filters'}`}>
         <Popover.Root>

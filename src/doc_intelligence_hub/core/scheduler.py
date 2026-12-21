@@ -46,6 +46,12 @@ DEFAULT_SCHEDULES: dict[str, dict[str, Any]] = {
         "method": "POST",
         "enabled": True,
     },
+    "payment_tag_refresh": {
+        "cron": "*/15 * * * *",
+        "endpoint": "/api/queue/actions/refresh-payment-tags",
+        "method": "POST",
+        "enabled": True,
+    },
     "eob_matching": {
         "cron": "0 10 * * *",
         "endpoint": "/api/eob/run",

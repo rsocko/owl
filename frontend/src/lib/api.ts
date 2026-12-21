@@ -28,6 +28,13 @@ export interface DocumentSummaryModel {
   patient_name?: string | null;
 }
 
+export interface PaperlessDocumentMetadata {
+  id: number;
+  title?: string;
+  paperless_url?: string | null;
+  preview_url?: string;
+}
+
 export type MonarchDeliveryState =
   | 'not_submitted'
   | 'submitting'
@@ -246,12 +253,14 @@ export const endpoints = {
       api.post(`/api/queue/actions/${id}/link`, { related_action_id: relatedActionId }),
     linkDocument: (id: string, relatedDocumentId: number) =>
       api.post(`/api/queue/actions/${id}/link`, { related_document_id: relatedDocumentId }),
+    replaceSource: (id: string, documentId: number, version: number) =>
+      api.post(`/api/queue/actions/${id}/replace-source`, { document_id: documentId, version }),
     unlinkDocument: (id: string, relatedDocumentId: number) =>
       api.delete(`/api/queue/actions/${id}/links/${relatedDocumentId}`),
     splitAction: (id: string, body: unknown) => api.post(`/api/queue/actions/${id}/split`, body),
     mergeActions: (id: string, body: unknown) => api.post(`/api/queue/actions/${id}/merge`, body),
     refreshAction: (id: string) => api.get(`/api/queue/actions/${id}/refresh`),
-    bulk: (body: { action: string; action_ids: number[]; snoozed_until?: string }) =>
+    bulk: (body: { action: string; action_ids: number[]; snoozed_until?: string; source_removed_document_id?: number }) =>
       api.post<{ affected: number; action: string }>('/api/queue/actions/bulk', body),
     backfill: (body?: unknown) => api.post('/api/queue/actions/backfill', body),
     refreshMetadata: (body?: unknown) => api.post('/api/queue/actions/refresh-metadata', body),
@@ -263,6 +272,10 @@ export const endpoints = {
     updateSettings: (body: unknown) => api.put('/api/queue/settings', body),
     paymentCheck: (id: string) =>
       api.get(`/api/payment-reconciliation/v2/actions/${id}`),
+    refreshPaymentTag: (id: string) =>
+      api.post<{ payment_tag: import('./documentActions').PaymentTagEvidence }>(`/api/queue/actions/${id}/payment-tag/refresh`),
+    dismissPaymentTag: (id: string) =>
+      api.post<{ payment_tag: import('./documentActions').PaymentTagEvidence }>(`/api/queue/actions/${id}/payment-tag/dismiss`),
     checkPayment: (id: string, body: { revision: string; idempotency_key: string }) =>
       api.post(`/api/payment-reconciliation/v2/actions/${id}/check-payment`, body),
     confirmPaymentAndComplete: (
@@ -387,7 +400,7 @@ export const endpoints = {
     test: (id: string, body: unknown) => api.post(`/api/rules/${id}/test`, body),
   },
   documents: {
-    metadata: (id: string | number) => api.get(`/api/documents/${id}/metadata`),
+    metadata: (id: string | number) => api.get<PaperlessDocumentMetadata>(`/api/documents/${id}/metadata`),
     preview: (id: string | number) => `/api/documents/${id}/metadata`,
     download: (id: string | number) => `/api/documents/${id}/download`,
     thumbnailUrl: (id: string | number) => `/api/statements/documents/${id}/thumb`,

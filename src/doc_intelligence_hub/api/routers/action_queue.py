@@ -15,6 +15,10 @@ from sqlalchemy import func, or_
 from sqlalchemy.orm import Session
 from starlette.responses import StreamingResponse
 
+from doc_intelligence_hub.api.document_access import (
+    DOCUMENT_ACCESS_ERRORS,
+    raise_document_access_error,
+)
 from doc_intelligence_hub.api.document_summary import build_document_summary
 from doc_intelligence_hub.api.routers import get_loaded_statement_config, make_paperless_client
 from doc_intelligence_hub.core.datetime_utils import serialize_utc_datetime
@@ -37,6 +41,8 @@ from doc_intelligence_hub.modules.action_queue.database import (
     ActionFeedback,
     ActionLifecycleEvent,
     Obligation,
+    PaymentTagDismissal,
+    PaymentTagEvidence,
     QueueConfiguration,
     get_session,
     init_db,
@@ -65,9 +71,15 @@ from doc_intelligence_hub.modules.action_queue.obligations import (
     linked_documents,
     manually_link_actions,
     manually_link_document,
+    replace_action_source,
     suggest_related_actions,
     sync_obligation_status,
     unlink_document,
+)
+from doc_intelligence_hub.modules.action_queue.payment_tags import (
+    ACTIVE_STATUSES,
+    payment_tag_status,
+    refresh_payment_tag,
 )
 from doc_intelligence_hub.modules.action_queue.pipeline import get_pipeline_progress, run_pipeline
 from doc_intelligence_hub.modules.action_queue.risk_scoring import recalculate_risk_scores
@@ -339,6 +351,11 @@ class ActionLinkRequest(BaseModel):
         return self
 
 
+class ActionSourceReplacementRequest(BaseModel):
+    document_id: int = Field(gt=0)
+    version: int = Field(ge=1)
+
+
 class ActionNoteCreateRequest(BaseModel):
     note: str = Field(min_length=1, max_length=10_000)
 
@@ -417,9 +434,18 @@ class BulkActionRequest(BaseModel):
     snoozed_until: str | None = Field(
         default=None, description="ISO timestamp for snooze expiry (required for 'snooze' action)"
     )
+    source_removed_document_id: int | None = Field(
+        default=None,
+        gt=0,
+        description="Dismiss only pending/acknowledged actions on this removed source document.",
+    )
 
     @model_validator(mode="after")
     def _validate_snooze(self) -> "BulkActionRequest":
+        if self.source_removed_document_id is not None and self.action != "dismiss":
+            raise PydanticCustomError(
+                "invalid_source_removal_outcome", "Source removal can only dismiss pending actions"
+            )
         if self.action == "snooze" and not self.snoozed_until:
             raise PydanticCustomError(
                 "missing_snoozed_until",
@@ -653,6 +679,7 @@ def _serialize_action_with_siblings(db: Session, action: Action) -> dict[str, An
     ]
     serialized["linked_document_count"] = len(documents)
     serialized["completion_suggestion"] = completion_suggestion(db, action)
+    serialized["payment_tag"] = payment_tag_status(db, action)
     return serialized
 
 
@@ -1331,6 +1358,105 @@ async def expired_snoozes(request: Request) -> dict[str, Any]:
         db.close()
 
 
+@router.post("/actions/refresh-payment-tags")
+async def refresh_payment_tags(request: Request) -> dict[str, int]:
+    """Refresh a bounded batch of the least recently checked open payment documents."""
+    init_db()
+    db = get_session()
+    client = make_paperless_client(request, timeout=10.0)
+    try:
+        rows = (
+            db.query(Action.document_id)
+            .outerjoin(PaymentTagEvidence, PaymentTagEvidence.document_id == Action.document_id)
+            .filter(
+                func.upper(Action.action_type) == "PAY",
+                Action.status.in_(ACTIVE_STATUSES),
+                Action.superseded_by_action_id.is_(None),
+            )
+            .group_by(Action.document_id, PaymentTagEvidence.attempted_at)
+            .order_by(PaymentTagEvidence.attempted_at.asc(), Action.document_id.asc())
+            .limit(10)
+            .all()
+        )
+        failed = 0
+        for (document_id,) in rows:
+            try:
+                await refresh_payment_tag(db, client, document_id)
+            except (*DOCUMENT_ACCESS_ERRORS, KeyError, TypeError, ValueError):
+                logger.exception("Could not refresh payment tag for document %s", document_id)
+                failed += 1
+        if failed:
+            raise HTTPException(
+                status_code=503,
+                detail={
+                    "code": "payment_tag_refresh_failed",
+                    "message": "Some Paperless payment tags could not be refreshed.",
+                    "checked": len(rows) - failed,
+                    "failed": failed,
+                },
+            )
+        return {"checked": len(rows) - failed, "failed": failed}
+    finally:
+        await client.aclose()
+        db.close()
+
+
+@router.post("/actions/{action_id}/payment-tag/refresh")
+async def refresh_action_payment_tag(request: Request, action_id: int) -> dict[str, Any]:
+    init_db()
+    db = get_session()
+    try:
+        action = db.get(Action, action_id)
+        if not action:
+            raise HTTPException(status_code=404, detail="Action not found")
+        if payment_tag_status(db, action) is None:
+            raise HTTPException(status_code=409, detail="Action is not an open payment")
+        client = make_paperless_client(request, timeout=15.0)
+        try:
+            await refresh_payment_tag(db, client, action.document_id)
+        except DOCUMENT_ACCESS_ERRORS as exc:
+            logger.warning(
+                "Could not refresh payment tag for document %s: %s", action.document_id, exc
+            )
+            raise_document_access_error(exc, action.document_id)
+        except (KeyError, TypeError, ValueError) as exc:
+            logger.warning("Invalid Paperless tags for document %s: %s", action.document_id, exc)
+            raise HTTPException(status_code=502, detail="Paperless tags could not be read") from exc
+        finally:
+            await client.aclose()
+        return {"payment_tag": payment_tag_status(db, action)}
+    finally:
+        db.close()
+
+
+@router.post("/actions/{action_id}/payment-tag/dismiss")
+async def dismiss_action_payment_tag(action_id: int) -> dict[str, Any]:
+    init_db()
+    db = get_session()
+    try:
+        action = db.get(Action, action_id)
+        if not action:
+            raise HTTPException(status_code=404, detail="Action not found")
+        evidence = db.get(PaymentTagEvidence, action.document_id)
+        if (
+            payment_tag_status(db, action) is None
+            or not evidence
+            or not evidence.paid
+            or not evidence.paid_since
+        ):
+            raise HTTPException(status_code=409, detail="No payment tag suggestion to dismiss")
+        dismissal = db.get(PaymentTagDismissal, action.id)
+        if dismissal is None:
+            dismissal = PaymentTagDismissal(action_id=action.id)
+            db.add(dismissal)
+        dismissal.document_id = action.document_id
+        dismissal.paid_since = evidence.paid_since
+        db.commit()
+        return {"payment_tag": payment_tag_status(db, action)}
+    finally:
+        db.close()
+
+
 @router.get("/actions/{action_id}")
 async def get_action(request: Request, action_id: int) -> dict[str, Any]:
     """Return one action by its durable identity, regardless of its current surface."""
@@ -1872,6 +1998,70 @@ async def list_action_link_candidates(
         db.close()
 
 
+@router.post("/actions/{action_id}/replace-source")
+async def replace_source_document(
+    request: Request, action_id: int, body: ActionSourceReplacementRequest
+) -> dict[str, Any]:
+    """Explicitly replace the source of one action, retaining its original evidence and history."""
+    _sync_action_queue_settings(request)
+    init_db()
+    db = get_session()
+    try:
+        action = db.query(Action).filter_by(id=action_id).first()
+        if action is None:
+            raise HTTPException(404, detail="Action not found.")
+        if action.version != body.version:
+            raise HTTPException(409, detail="Action changed. Refresh before linking a replacement.")
+        if action.document_id == body.document_id:
+            raise HTTPException(422, detail="Choose a different Paperless document.")
+        client = make_paperless_client(request, timeout=15.0)
+        try:
+            document = await client.get_document(body.document_id)
+            correspondents, tags, document_types = await client.fetch_all_metadata()
+        except DOCUMENT_ACCESS_ERRORS as exc:
+            raise_document_access_error(exc, body.document_id)
+        reserved = (
+            db.query(Action)
+            .filter(Action.id == action_id, Action.version == body.version)
+            .update({Action.version: Action.version + 1}, synchronize_session=False)
+        )
+        if reserved != 1:
+            raise HTTPException(409, detail="Action changed. Refresh before linking a replacement.")
+        db.refresh(action)
+        previous_document_id = action.document_id
+        previous_title = action.document_title
+        document = {
+            **document,
+            "correspondent_name": _resolve_metadata_name(
+                document.get("correspondent"), correspondents
+            ),
+            "document_type_name": _resolve_metadata_name(
+                document.get("document_type"), document_types
+            ),
+            "tag_names": _resolve_document_tags(document, tags),
+        }
+        replace_action_source(db, action, document)
+        db.add(
+            ActionLifecycleEvent(
+                action_id=action.id,
+                event_type="source_replaced",
+                previous_status=action.status,
+                new_status=action.status,
+                action_version=action.version,
+                details={
+                    "previous_document_id": previous_document_id,
+                    "previous_document_title": previous_title,
+                    "document_id": body.document_id,
+                    "document_title": action.document_title,
+                },
+            )
+        )
+        db.commit()
+        return _serialize_action_with_siblings(db, action)
+    finally:
+        db.close()
+
+
 @router.post("/actions/{action_id}/link")
 async def link_action_document(
     request: Request,
@@ -2323,7 +2513,13 @@ async def bulk_action(request: Request, body: BulkActionRequest) -> dict[str, An
     init_db()
     db = get_session()
     try:
-        actions = db.query(Action).filter(Action.id.in_(body.action_ids)).all()
+        query = db.query(Action).filter(Action.id.in_(body.action_ids))
+        if body.source_removed_document_id is not None:
+            query = query.filter(
+                Action.document_id == body.source_removed_document_id,
+                Action.status.in_(["pending", "acknowledged"]),
+            )
+        actions = query.all()
         if not actions:
             raise HTTPException(status_code=404, detail="No matching actions found")
         if body.action == "complete" and any(
@@ -2354,13 +2550,27 @@ async def bulk_action(request: Request, body: BulkActionRequest) -> dict[str, An
                     mark_action_ready(action)
                 action.version = (action.version or 1) + 1
                 sync_obligation_status(db, action)
+                if body.source_removed_document_id is not None:
+                    db.add(
+                        ActionLifecycleEvent(
+                            action_id=action.id,
+                            event_type="status_changed",
+                            previous_status=previous_status,
+                            new_status=target_status,
+                            action_version=action.version,
+                            details={
+                                "reason": "Source document removed; work no longer needed.",
+                                "document_id": body.source_removed_document_id,
+                            },
+                        )
+                    )
             affected += 1
             sync_actions.append(action)
 
         db.commit()
 
         # Sync status to Paperless for affected actions (best-effort)
-        if sync_actions:
+        if sync_actions and body.source_removed_document_id is None:
             import logging
 
             log = logging.getLogger(__name__)

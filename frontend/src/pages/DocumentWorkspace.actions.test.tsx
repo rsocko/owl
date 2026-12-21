@@ -25,6 +25,8 @@ const {
   paymentCheckMock,
   checkPaymentMock,
   reviewPaymentCandidateMock,
+  refreshPaymentTagMock,
+  dismissPaymentTagMock,
 } = vi.hoisted(() => ({
   statusMock: vi.fn(),
   actionsMock: vi.fn(),
@@ -38,6 +40,8 @@ const {
   paymentCheckMock: vi.fn(),
   checkPaymentMock: vi.fn(),
   reviewPaymentCandidateMock: vi.fn(),
+  refreshPaymentTagMock: vi.fn(),
+  dismissPaymentTagMock: vi.fn(),
 }));
 
 vi.mock('../lib/api', () => ({
@@ -52,6 +56,8 @@ vi.mock('../lib/api', () => ({
       paymentCheck: paymentCheckMock,
       checkPayment: checkPaymentMock,
       reviewPaymentCandidate: reviewPaymentCandidateMock,
+      refreshPaymentTag: refreshPaymentTagMock,
+      dismissPaymentTag: dismissPaymentTagMock,
     },
     intake: {
       documentOcr: documentOcrMock,
@@ -90,7 +96,25 @@ const actions = [
     document_date: '2026-10-10',
     version: 2,
     is_primary: true,
-    linked_documents: [],
+    linked_document_count: 2,
+    linked_documents: [
+      {
+        document_id: 101,
+        role: 'invoice',
+        title: 'Utility bill',
+        correspondent: 'City Utilities',
+        thumbnail_url: '/thumb/101',
+        preview_url: '/preview/101',
+      },
+      {
+        document_id: 303,
+        role: 'receipt',
+        title: 'Payment receipt',
+        correspondent: 'City Utilities',
+        thumbnail_url: '/thumb/303',
+        preview_url: '/preview/303',
+      },
+    ],
     history: [],
   },
   {
@@ -167,6 +191,12 @@ describe('DocumentWorkspace actions mode', () => {
     splitActionMock.mockResolvedValue({ ...actions[1], id: 4 });
     bulkMock.mockResolvedValue({ affected: 2, action: 'complete' });
     feedbackMock.mockResolvedValue({});
+    refreshPaymentTagMock.mockResolvedValue({
+      payment_tag: { state: 'fresh', suggested: false, checked_at: '2026-10-18T12:00:00Z' },
+    });
+    dismissPaymentTagMock.mockResolvedValue({
+      payment_tag: { state: 'fresh', suggested: false, dismissed: true, checked_at: '2026-10-18T12:00:00Z' },
+    });
     paymentCheckMock.mockResolvedValue({
       payment_check: {
         state: 'unchecked',
@@ -178,6 +208,7 @@ describe('DocumentWorkspace actions mode', () => {
         candidates: [],
       },
     });
+
     checkPaymentMock.mockResolvedValue({
       payment: {
         state: 'posted_match',
@@ -219,6 +250,50 @@ describe('DocumentWorkspace actions mode', () => {
     });
   });
 
+  it('shows and dismisses Paperless payment evidence without completing the action', async () => {
+    refreshPaymentTagMock.mockResolvedValue({
+      payment_tag: { state: 'fresh', suggested: true, checked_at: '2026-10-18T12:00:00Z' },
+    });
+    renderWorkspace();
+    expect(await screen.findByText('Possibly paid')).toBeInTheDocument();
+    const evidence = screen.getByRole('region', { name: 'Paperless payment evidence' });
+    expect(within(evidence).getByText(/PAID tag was found in Paperless/)).toBeInTheDocument();
+    fireEvent.click(within(evidence).getByRole('button', { name: 'Dismiss suggestion' }));
+    await waitFor(() => expect(dismissPaymentTagMock).toHaveBeenCalledWith('1'));
+    await waitFor(() => expect(screen.queryByText('Possibly paid')).not.toBeInTheDocument());
+    expect(screen.getByText(/PAID tag suggestion was dismissed/)).toBeInTheDocument();
+    expect(updateActionMock).not.toHaveBeenCalled();
+  });
+
+  it('only completes the selected payment when the user confirms the PAID suggestion', async () => {
+    refreshPaymentTagMock.mockResolvedValue({
+      payment_tag: { state: 'fresh', suggested: true, checked_at: '2026-10-18T12:00:00Z' },
+    });
+    renderWorkspace();
+    const evidence = await screen.findByRole('region', { name: 'Paperless payment evidence' });
+    await screen.findByText('Possibly paid');
+    fireEvent.click(within(evidence).getByRole('button', { name: 'Mark done' }));
+    await waitFor(() => expect(updateActionMock).toHaveBeenCalledWith('1', {
+      status: 'completed', dry_run: false, version: 2,
+    }));
+    expect(updateActionMock).toHaveBeenCalledTimes(1);
+  });
+
+  it('checks transactions even when refreshing the Paperless tag fails', async () => {
+    actionsMock.mockResolvedValue({
+      actions: actions.map((action) => (
+        action.id === 1 ? { ...action, obligation_id: 'obligation-1' } : { ...action }
+      )),
+      total: actions.length,
+    });
+    refreshPaymentTagMock.mockRejectedValue(new Error('Paperless unavailable'));
+    renderWorkspace();
+    fireEvent.click(await screen.findByRole('button', { name: 'Check for payment' }));
+    expect(await screen.findByText('Posted payment found')).toBeInTheDocument();
+    expect(screen.getByText('Paperless tags are unavailable. Try refreshing.')).toBeInTheDocument();
+    expect(refreshPaymentTagMock).toHaveBeenCalledTimes(2);
+  });
+
   it('shows each document once while exposing every action on the selected document', async () => {
     const { container } = renderWorkspace();
 
@@ -230,6 +305,30 @@ describe('DocumentWorkspace actions mode', () => {
     expect(screen.getByRole('button', { name: /PAY · Pay electric bill/ })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: /SIGN · Sign autopay authorization/ })).toBeInTheDocument();
     expect(screen.getByText('2 actions · PAY + SIGN')).toBeInTheDocument();
+  });
+
+  it('clears the action queue search and returns focus to the search field', async () => {
+    renderWorkspace();
+
+    const search = await screen.findByRole('textbox', { name: 'Search action documents' });
+    fireEvent.change(search, { target: { value: 'insurance' } });
+    await waitFor(() => expect(search).toHaveValue('insurance'));
+
+    fireEvent.click(screen.getByRole('button', { name: 'Clear search' }));
+
+    await waitFor(() => expect(search).toHaveValue(''));
+    expect(search).toHaveFocus();
+    expect(screen.queryByRole('button', { name: 'Clear search' })).not.toBeInTheDocument();
+  });
+
+  it('excludes the current document from related evidence and counts only other documents', async () => {
+    renderWorkspace();
+
+    await screen.findByRole('heading', { name: 'Utility bill' });
+    fireEvent.click(screen.getByRole('tab', { name: 'Related 1' }));
+
+    expect(screen.getByRole('link', { name: /Payment receipt/ })).toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: /Utility bill/ })).not.toBeInTheDocument();
   });
 
   it('filters action types from the compact filter popover', async () => {

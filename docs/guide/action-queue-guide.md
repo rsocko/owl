@@ -84,6 +84,18 @@ payment and complete** for a single result. OWL records the chosen evidence and
 completes the action and obligation atomically. Pending transactions and receipt links
 remain supporting evidence and cannot be confirmed as settlement.
 
+For an open `PAY` action, a Paperless `PAID` tag is separate, advisory evidence:
+OWL suggests **Possibly paid** and lets the operator mark the action done or dismiss
+the suggestion. It never completes an action automatically or verifies a transaction.
+The tag is refreshed when the action is opened, when payment is checked, and by the
+background scheduler in batches of up to 10 open payment documents every 15 minutes.
+The last check time and stale or unavailable state are shown; a failed refresh retains
+the last known evidence. Observing the tag removed and then reapplied allows a dismissed
+suggestion to return. Removing the tag does not reopen a completed action.
+
+Keep `PAID` out of the configured monitored intake tags if it must remain on the
+document: OWL can remove monitored tags when an action is resolved.
+
 ### OCR summary
 
 Action Review uses the same OCR tab as Inbox Review. It summarizes OWL's
@@ -139,6 +151,30 @@ stateDiagram-v2
 Completed actions remain visible in the shared document workspace as auditable
 history. Undoing completion restores the active state and appends a corrective
 event rather than deleting the original completion record.
+
+### Unavailable source documents
+
+When a preview fails, OWL checks whether the document can still be read in
+Paperless. The preview panel distinguishes an unavailable preview from a
+document not found or inaccessible to OWL, denied permissions, failed Paperless
+authentication, and temporary connection failures. A 404 does not prove deletion.
+Use **Retry preview** or **Check in Paperless**; action metadata and outcomes remain
+available.
+
+For a missing or inaccessible source, choose **Link replacement**, paste a
+Paperless document URL or positive document ID, and select **Check document**.
+Inspect the returned title and Paperless link before confirming **Use as source
+for this action**. Only the selected action's source changes. Its work, status,
+amount, deadline, and history are retained, including the original document
+reference. Linking does not mark a payment as detected or complete an action.
+
+If the document was removed and the work is no longer needed, use the existing
+per-action **Won't do** control, or **Mark all pending actions as won't do** in
+the recovery panel. The bulk control requires confirmation and records
+"Source document removed; work no longer needed." in each affected action's
+history. It includes legacy acknowledged actions but leaves snoozed, completed,
+and already-dismissed actions unchanged. Document removal never automatically
+dismisses actions.
 
 ### Severity Tiers
 
