@@ -1131,7 +1131,7 @@ export default function InboxWorkflow() {
     try {
       const updated = await endpoints.actionQueue.updateAction(String(action.id), {
         version: action.version,
-        ...documentActionMutation(draft),
+        ...documentActionMutation(draft, action),
       }) as IntakeAction;
       setActions((current) => current.map((item) => item.id === updated.id ? updated : item));
       showToast('Action saved.');
