@@ -1,5 +1,5 @@
 import * as Popover from '@radix-ui/react-popover';
-import { ChevronDown, ExternalLink, History, MoreHorizontal, Plus, RefreshCw } from 'lucide-react';
+import { Check, ChevronDown, CircleDollarSign, ExternalLink, History, MoreHorizontal, Plus, ReceiptText, RefreshCw } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { endpoints } from '../lib/api';
 import {
@@ -14,6 +14,9 @@ import {
   type RelatedDuplicateEvidence,
 } from '../lib/documentActions';
 import CurrencyInput from './CurrencyInput';
+import DocumentRelationshipsPanel from './DocumentRelationshipsPanel';
+import type { RelatedDocument } from './document-workspace/tabs/DocumentRelatedTab';
+import paperlessLogo from '../assets/paperless-logo-leaf.svg';
 import { Button, EmptyState, ErrorState } from './ui';
 
 interface PaymentCandidate {
@@ -60,6 +63,7 @@ interface PaymentCheck {
   message?: string | null;
   revision: string;
   candidates: PaymentCandidate[];
+  checked_at?: string | null;
   search_context?: PaymentSearchContext | null;
 }
 
@@ -133,6 +137,8 @@ export default function DocumentActionsPanel({
   loading = false,
   primaryAction,
   onDirtyChange,
+  documentId,
+  relatedDocuments,
 }: {
   actions: DocumentAction[];
   selectedActionId: number | null;
@@ -146,6 +152,8 @@ export default function DocumentActionsPanel({
   loading?: boolean;
   primaryAction?: ReactNode;
   onDirtyChange?: (dirty: boolean) => void;
+  documentId?: number;
+  relatedDocuments?: RelatedDocument[];
 }) {
   const selectedAction = useMemo(
     () => actions.find((action) => action.id === selectedActionId) ?? actions[0] ?? null,
@@ -160,24 +168,19 @@ export default function DocumentActionsPanel({
   const [paymentLoading, setPaymentLoading] = useState(false);
   const [paymentError, setPaymentError] = useState('');
   const [paymentBusy, setPaymentBusy] = useState(false);
-  const [selectedPaymentCandidateId, setSelectedPaymentCandidateId] = useState<string | null>(null);
   const [pendingPaymentDecision, setPendingPaymentDecision] = useState<PendingPaymentDecision | null>(null);
   const [selectionWarning, setSelectionWarning] = useState('');
   const [paymentTag, setPaymentTag] = useState<PaymentTagEvidence | null>(null);
   const [duplicateEvidence, setDuplicateEvidence] = useState<RelatedDuplicateEvidence[]>([]);
   const [tagLoading, setTagLoading] = useState(false);
   const [tagError, setTagError] = useState('');
-  const [tagNow, setTagNow] = useState(Date.now);
+  const [receiptMessage, setReceiptMessage] = useState<{ text: string; error: boolean } | null>(null);
   const tagRequest = useRef(0);
 
   useEffect(() => {
     setDraft(documentActionDraft(selectedAction));
+    setReceiptMessage(null);
   }, [selectedAction]);
-
-  useEffect(() => {
-    const timer = window.setInterval(() => setTagNow(Date.now()), 60_000);
-    return () => window.clearInterval(timer);
-  }, []);
 
   useEffect(() => {
     const tracker = tagRequest;
@@ -211,7 +214,6 @@ export default function DocumentActionsPanel({
   useEffect(() => {
     setPaymentCheck(null);
     setPaymentError('');
-    setSelectedPaymentCandidateId(null);
     setPendingPaymentDecision(null);
     if (!selectedAction || normalizeDocumentActionType(selectedAction.action_type) !== 'PAY' || !selectedAction.obligation_id) return;
     let cancelled = false;
@@ -233,9 +235,6 @@ export default function DocumentActionsPanel({
 
   const dirty = Boolean(selectedAction && JSON.stringify(draft) !== JSON.stringify(documentActionDraft(selectedAction)));
   const valid = validActionDraft(draft);
-  const tagStale = paymentTag?.state === 'stale' || Boolean(
-    paymentTag?.checked_at && tagNow - new Date(paymentTag.checked_at).getTime() > 30 * 60_000,
-  );
 
   useEffect(() => {
     onDirtyChange?.(dirty);
@@ -274,7 +273,6 @@ export default function DocumentActionsPanel({
         idempotency_key: `owl-check-payment:${selectedAction.id}:${current.revision}`,
       }) as { payment: PaymentCheck };
       setPaymentCheck(response.payment);
-      setSelectedPaymentCandidateId(null);
     } catch (requestError) {
       setPaymentError(requestError instanceof Error ? requestError.message : 'Could not check for payment.');
     } finally {
@@ -338,7 +336,6 @@ export default function DocumentActionsPanel({
         },
       ) as { payment_check: PaymentCheck };
       setPaymentCheck(response.payment_check);
-      setSelectedPaymentCandidateId(null);
       setPendingPaymentDecision(null);
       if (decision.action === 'confirm' && decision.candidate?.status === 'posted') {
         await onRefresh();
@@ -472,10 +469,7 @@ export default function DocumentActionsPanel({
                 </div>
               </div>
               {duplicateEvidence.map((item) => {
-                const stale = item.tag_state === 'stale' || Boolean(
-                  item.checked_at && tagNow - new Date(item.checked_at).getTime() > 30 * 60_000,
-                );
-                const state = item.tag_state === 'unavailable' ? 'unavailable' : stale ? 'stale' : item.tag_state;
+                const state = item.tag_state;
                 return (
                   <div key={item.document_id}>
                     <p>
@@ -483,7 +477,7 @@ export default function DocumentActionsPanel({
                         Document #{item.document_id} <ExternalLink size={14} />
                       </a>
                       {normalizeDocumentActionType(selectedAction.action_type) === 'PAY'
-                        ? ` · ${item.paid ? 'PAID tag found' : state === 'fresh' ? 'No PAID tag found' : 'PAID tag not confirmed'}${state === 'stale' || state === 'unavailable' ? ` (${state})` : ''}${item.checked_at ? ` · Checked ${new Date(item.checked_at).toLocaleString()}` : ''}`
+                        ? ` · ${item.paid ? 'PAID tag found' : state === 'fresh' || state === 'stale' ? 'No PAID tag found' : 'PAID tag not confirmed'}${state === 'unavailable' ? ' (unavailable)' : ''}${item.checked_at ? ` · Checked ${new Date(item.checked_at).toLocaleString()}` : ''}`
                         : ''}
                     </p>
                     {item.completed_actions.map((action) => (
@@ -500,31 +494,22 @@ export default function DocumentActionsPanel({
               ) : null}
             </section>
           ) : null}
-          {normalizeDocumentActionType(selectedAction.action_type) === 'PAY'
-            && OPEN_STATUSES.has((selectedAction.status || 'pending').toLowerCase()) ? (
-              <section className="payment-check-card" aria-label="Paperless payment evidence">
-                <div className="payment-check-heading">
-                  <div>
-                    <span>Paperless payment evidence</span>
-                    <strong>{paymentTag?.suggested ? 'Possibly paid' : 'PAID tag'}</strong>
+          {normalizeDocumentActionType(selectedAction.action_type) === 'PAY' ? (
+              <section className="payment-check-card payment-evidence" aria-label="Payment evidence">
+                <h3>Payment evidence</h3>
+                {OPEN_STATUSES.has((selectedAction.status || 'pending').toLowerCase()) ? <>
+                <div className="payment-evidence-source">
+                  <span className="payment-evidence-label"><img src={paperlessLogo} alt="" /> Paperless</span>
+                  <div className="payment-evidence-status">
+                    {paymentTag?.suggested || paymentTag?.dismissed ? <><strong className="payment-paid-tag">PAID</strong><span>{paymentTag.dismissed ? 'Suggestion dismissed' : 'Tagged in Paperless'}</span></> : <span>{paymentTag?.state === 'fresh' || paymentTag?.state === 'stale' ? 'No payment tag' : 'Payment tag not checked'}</span>}
+                    {paymentTag?.checked_at ? <small>Checked {new Date(paymentTag.checked_at).toLocaleString()}</small> : null}
                   </div>
                   <Button size="sm" disabled={tagLoading} onClick={() => void refreshTag(selectedAction.id)}>
                     <RefreshCw size={15} className={tagLoading ? 'spin' : ''} /> {tagLoading ? 'Refreshing…' : 'Refresh tags'}
                   </Button>
                 </div>
-                <p>
-                  {paymentTag?.suggested
-                    ? 'A PAID tag was found in Paperless. Confirm whether this payment action is done.'
-                    : paymentTag?.dismissed
-                      ? 'The PAID tag suggestion was dismissed.'
-                      : paymentTag?.state === 'fresh' && !tagStale
-                      ? 'No PAID tag was found on this document.'
-                      : 'Check Paperless for a PAID tag.'}
-                  {paymentTag?.checked_at ? ` Last checked ${new Date(paymentTag.checked_at).toLocaleString()}.` : ''}
-                  {tagStale ? ' This evidence is stale.' : ''}
-                </p>
                 {tagError || paymentTag?.state === 'unavailable' ? (
-                  <p role="alert">{tagError || 'Paperless tags are unavailable. The last result may be stale.'}</p>
+                  <p role="alert">{tagError || 'Paperless tags are unavailable. The last result may be out of date.'}</p>
                 ) : null}
                 {paymentTag?.suggested ? (
                   <div className="action-save-row">
@@ -533,9 +518,22 @@ export default function DocumentActionsPanel({
                     {dirty ? <span>Save changes before marking done.</span> : null}
                   </div>
                 ) : null}
-              </section>
-            ) : null}
-          {normalizeDocumentActionType(selectedAction.action_type) === 'PAY' && selectedAction.obligation_id ? (
+                </> : null}
+                {(documentId ?? selectedAction.document_id) ? (
+                  <div className="payment-evidence-source payment-evidence-documents">
+                    <span className="payment-evidence-label"><ReceiptText size={16} /> Receipts</span>
+                    <DocumentRelationshipsPanel
+                      key={documentId ?? selectedAction.document_id}
+                      paymentEvidenceOnly
+                      document={{ id: (documentId ?? selectedAction.document_id)!, title: selectedAction.document_title || 'Document' }}
+                      additionalEvidence={relatedDocuments}
+                      onToast={(message, tone) => setReceiptMessage({ text: message, error: tone === 'error' })}
+                      onChanged={onRefresh}
+                    />
+                  </div>
+                ) : null}
+                {receiptMessage ? <p role={receiptMessage.error ? 'alert' : 'status'}>{receiptMessage.text}</p> : null}
+                {selectedAction.obligation_id ? (
             <PaymentCheckPanel
               paymentCheck={paymentCheck}
               error={paymentError}
@@ -546,15 +544,16 @@ export default function DocumentActionsPanel({
                 && (selectedAction.payee_or_owner || selectedAction.correspondent)
                 && (selectedAction.due_date || selectedAction.document_date),
               )}
+              obligationAmount={selectedAction.amount}
               onCheck={() => void checkForPayment()}
-              selectedCandidateId={selectedPaymentCandidateId}
-              onSelectCandidate={setSelectedPaymentCandidateId}
               onReviewCandidate={(action, candidate) => {
                 setPaymentError('');
                 setPendingPaymentDecision({ action, candidate });
               }}
             />
-          ) : null}
+                ) : <div className="payment-evidence-source"><span className="payment-evidence-label"><CircleDollarSign size={16} /> Transactions</span><span>No linked payment obligation.</span></div>}
+              </section>
+            ) : null}
           <QuickWorkLinks action={selectedAction} />
           <details className="action-disclosure">
             <summary>Why OWL suggested this <ChevronDown size={16} /></summary>
@@ -609,8 +608,8 @@ export default function DocumentActionsPanel({
             <p>
               {pendingPaymentDecision.action === 'confirm'
                 ? pendingPaymentDecision.candidate?.status === 'posted'
-                  ? 'OWL will use this posted transaction as payment evidence and complete the action and obligation.'
-                  : 'OWL will record this pending transaction as the selected match without completing the obligation.'
+                  ? 'OWL will use this posted transaction as payment evidence and complete the action and obligation. Other candidates will be rejected.'
+                  : 'OWL will record this pending transaction as the selected match without completing the obligation. Other candidates will be rejected.'
                 : pendingPaymentDecision.action === 'reject_all'
                   ? 'OWL will reject every suggested transaction. The payment action will remain open.'
                   : paymentCheck.state === 'no_match' || paymentCheck.state === 'posted_match'
@@ -719,9 +718,8 @@ function PaymentCheckPanel({
   loading,
   busy,
   eligible,
+  obligationAmount,
   onCheck,
-  selectedCandidateId,
-  onSelectCandidate,
   onReviewCandidate,
 }: {
   paymentCheck: PaymentCheck | null;
@@ -729,9 +727,8 @@ function PaymentCheckPanel({
   loading: boolean;
   busy: boolean;
   eligible: boolean;
+  obligationAmount?: number | null;
   onCheck: () => void;
-  selectedCandidateId: string | null;
-  onSelectCandidate: (candidateId: string) => void;
   onReviewCandidate: (action: PaymentCandidateDecision, candidate?: PaymentCandidate) => void;
 }) {
   const candidates = paymentCheck && !['unchecked', 'checking', 'source_unavailable'].includes(paymentCheck.state)
@@ -748,7 +745,9 @@ function PaymentCheckPanel({
     ? 'Candidates requiring review'
     : closestResults
       ? 'Closest transactions'
-      : 'Matched transaction';
+      : postedResults || paymentCheck?.state === 'confirmed'
+        ? 'Matched transaction'
+        : 'Transactions';
   const stateLabel: Record<PaymentCheckState, string> = {
     unchecked: 'Ready to check',
     checking: 'Checking accounts',
@@ -764,14 +763,18 @@ function PaymentCheckPanel({
     confirmed: 'Payment confirmed',
   };
   return (
-    <section className={`payment-check-card state-${paymentCheck?.state || 'unchecked'}`} aria-label="Payment check">
+    <section className={`payment-transactions state-${paymentCheck?.state || 'unchecked'}`} aria-label="Payment check">
       <div className="payment-check-heading">
-        <div><span>Payment reconciliation</span><strong aria-live="polite">{loading ? 'Loading payment status…' : unavailable ? 'Payment status unavailable' : stateLabel[paymentCheck?.state || 'unchecked']}</strong></div>
+        <span className="payment-evidence-label"><CircleDollarSign size={16} /> Transactions</span>
+        <div className="payment-transaction-status" aria-live="polite">{loading ? 'Loading payment status…' : unavailable ? 'Payment status unavailable' : stateLabel[paymentCheck?.state || 'unchecked']}</div>
         <Button size="sm" disabled={!eligible || loading || checking} onClick={onCheck}>
           <RefreshCw size={15} className={checking ? 'spin' : ''} /> {checking ? 'Checking…' : unavailable ? 'Retry check' : paymentCheck?.state === 'unchecked' ? 'Check for payment' : 'Check again'}
         </Button>
       </div>
       <p>{error || paymentCheck?.message || 'Search eligible financial accounts for a matching transaction.'}</p>
+      {paymentCheck?.checked_at ? <p>Last checked {new Date(paymentCheck.checked_at).toLocaleString()}</p> : null}
+      <details className="payment-review-disclosure">
+        <summary>Review {candidates.length ? `${candidates.length} ${candidates.length === 1 ? 'transaction' : 'transactions'}` : 'results'} <ChevronDown size={15} /></summary>
       {searchContext ? (
         <details className="payment-diagnostics">
           <summary>Search details <ChevronDown size={15} /></summary>
@@ -802,55 +805,24 @@ function PaymentCheckPanel({
           ) : null}
           <ol>
             {candidates.map((item, index) => (
-              <li key={item.id} className={selectedCandidateId === item.id ? 'selected' : ''}>
+              <li key={item.id}>
                 <div className="payment-candidate-heading">
-                  {paymentCheck?.state === 'multiple_matches' ? (
-                    <input
-                      type="radio"
-                      name="payment-candidate"
-                      value={item.id}
-                      checked={selectedCandidateId === item.id}
-                      onChange={() => onSelectCandidate(item.id)}
-                      aria-label={`Select ${item.payee || `candidate ${index + 1}`}`}
-                    />
-                  ) : null}
-                  <span className="payment-candidate-rank" aria-label={`Rank ${item.rank || index + 1}`}>
-                    {item.rank || index + 1}
-                  </span>
-                  <div>
-                    <strong>{item.payee || 'Payee not provided'}</strong>
-                    <span>
-                      {item.confidence ? `${item.confidence} confidence` : 'Not scored'}
-                      {item.score == null ? '' : ` · ${item.score.toFixed(0)}% score`}
-                    </span>
-                  </div>
-                  {paymentCheck?.state === 'multiple_matches' ? (
-                    <Button
-                      variant="ghost"
-                      size="sm"
-                      disabled={busy}
-                      onClick={() => onReviewCandidate('reject', item)}
-                    >
-                      Discard
-                    </Button>
-                  ) : null}
-                </div>
                 <dl className="payment-candidate">
-                  <div><dt>Amount</dt><dd>{item.amount == null ? 'Not provided' : formatCurrency(item.amount, item.currency || 'USD')}</dd></div>
-                  <div><dt>Transaction</dt><dd>{formatDate(item.transaction_date)} · {item.status || 'unknown'}</dd></div>
-                  <div><dt>Account</dt><dd>{item.account_display_name || 'Eligible account'}{item.account_last_four ? ` •••• ${item.account_last_four}` : ''}</dd></div>
+                  <div><dt>Payee</dt><dd>{item.payee || 'Payee not provided'}{item.match_reasons?.includes('payee_exact') ? <Check className="payment-exact" size={14} aria-label="Exact payee" /> : null}</dd></div>
+                  <div><dt>Amount</dt><dd>{item.amount == null ? 'Not provided' : formatCurrency(item.amount, item.currency || 'USD')}{item.match_reasons?.includes('amount_exact') ? <Check className="payment-exact" size={14} aria-label="Exact amount" /> : null}</dd></div>
+                  <div><dt>Date</dt><dd>{formatDate(item.transaction_date)}{item.match_reasons?.includes('date_exact') ? <Check className="payment-exact" size={14} aria-label="Exact date" /> : null}<br />{item.status || 'unknown'}</dd></div>
+                  <div><dt>Account</dt><dd>{item.account_display_name || 'Eligible account'}{item.account_last_four ? ` •••• ${item.account_last_four}` : ''}{item.match_reasons?.includes('account_exact') ? <Check className="payment-exact" size={14} aria-label="Exact account" /> : null}</dd></div>
                 </dl>
-                {(item.match_reasons || []).length ? (
-                  <details className="payment-candidate-details">
-                    <summary>Why this result? <ChevronDown size={14} /></summary>
+                  <details className={`payment-score ${['high', 'medium', 'low'].includes(item.confidence || '') ? item.confidence : 'unscored'}`}>
+                    <summary aria-label={`Match reasons for ${item.payee || `candidate ${index + 1}`}: ${item.confidence || 'unscored'}${item.score == null ? '' : `, ${item.score.toFixed(0)}% score`}`}>{item.confidence ? item.confidence.slice(0, 1).toUpperCase() : '—'}{item.score == null ? '' : ` · ${item.score.toFixed(0)}%`}</summary>
                     <ul className="payment-match-reasons" aria-label={`Match signals for ${item.payee || `candidate ${index + 1}`}`}>
-                      {(item.match_reasons || []).map((reason) => (
+                      {(item.match_reasons || []).length ? (item.match_reasons || []).map((reason) => (
                         <li key={reason}>{formatMatchReason(reason)}</li>
-                      ))}
+                      )) : <li>No match reasons provided.</li>}
                     </ul>
                   </details>
-                ) : null}
-                {closestResults || postedResults ? (
+                </div>
+                {closestResults || postedResults || paymentCheck?.state === 'multiple_matches' ? (
                   <div className="payment-candidate-actions">
                     <Button
                       variant="ghost"
@@ -858,16 +830,18 @@ function PaymentCheckPanel({
                       disabled={busy}
                       onClick={() => onReviewCandidate('reject', item)}
                     >
-                      Not the match
+                      Not a match
                     </Button>
+                    {(item.status === 'posted' || item.status === 'pending') && (!item.currency || item.currency.toUpperCase() === 'USD') && obligationAmount != null && item.amount != null && item.amount >= obligationAmount ? (
                     <Button
                       variant="primary"
                       size="sm"
                       disabled={busy}
                       onClick={() => onReviewCandidate('confirm', item)}
                     >
-                      {item.status === 'pending' ? 'Use pending match' : 'This is the match'}
+                      {item.status === 'pending' ? 'Confirm pending match' : 'Confirm match'}
                     </Button>
+                    ) : null}
                   </div>
                 ) : null}
               </li>
@@ -884,7 +858,7 @@ function PaymentCheckPanel({
       ) : null}
       {paymentCheck?.state === 'multiple_matches' ? (
         <div className="payment-check-confirm">
-          <span>Select the transaction that belongs to this obligation, or reject all suggestions.</span>
+          <span>Review each transaction, or reject all suggestions.</span>
           <div className="payment-review-actions">
             <Button
               variant="ghost"
@@ -893,19 +867,6 @@ function PaymentCheckPanel({
               onClick={() => onReviewCandidate('reject_all')}
             >
               None of these
-            </Button>
-            <Button
-              variant="primary"
-              size="sm"
-              disabled={busy || !selectedCandidateId}
-              onClick={() => {
-                const selected = candidates.find((item) => item.id === selectedCandidateId);
-                if (selected) onReviewCandidate('confirm', selected);
-              }}
-            >
-              {candidates.find((item) => item.id === selectedCandidateId)?.status === 'pending'
-                ? 'Confirm pending match'
-                : 'Confirm selected'}
             </Button>
           </div>
         </div>
@@ -925,6 +886,7 @@ function PaymentCheckPanel({
           </div>
         </div>
       ) : null}
+      </details>
     </section>
   );
 }

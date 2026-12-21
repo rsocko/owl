@@ -116,12 +116,14 @@ export default function DocumentRelationshipsPanel({
   refreshKey = 0,
   onChanged,
   additionalEvidence = [],
+  paymentEvidenceOnly = false,
 }: {
   document: CurrentDocument;
   onToast: (message: string, tone?: 'success' | 'error') => void;
   refreshKey?: number;
   onChanged?: () => Promise<void>;
   additionalEvidence?: LinkedEvidence[];
+  paymentEvidenceOnly?: boolean;
 }) {
   const [relationships, setRelationships] = useState<DocumentRelationship[]>([]);
   const [suggestions, setSuggestions] = useState<RelationshipCandidate[]>([]);
@@ -558,6 +560,80 @@ export default function DocumentRelationshipsPanel({
       </article>
     );
   };
+
+  if (paymentEvidenceOnly) {
+    const isPaymentEvidence = (reasons: string[]) => reasons.some(
+      (reason) => reason === 'payment_evidence' || reason === 'possible_payment_receipt',
+    );
+    const linked = relationships.filter((item) => item.relationship_type === 'supports' && isPaymentEvidence(item.reason_codes));
+    const linkedReceipts = additionalEvidence.filter((item) => item.role?.toLowerCase() === 'receipt'
+      && !linked.some((relationship) => relationship.source_document_id === item.document_id || relationship.target_document_id === item.document_id));
+    const possible = visibleSuggestions.filter((item) => item.recommendation.relationship_type === 'supports'
+      && isPaymentEvidence(item.recommendation.reason_codes)
+      && !linkedReceipts.some((receipt) => receipt.document_id === item.document.id));
+    return (
+      <div className="payment-receipts">
+        <details>
+          <summary>Review documents ({linked.length + linkedReceipts.length} linked, {possible.length} possible)</summary>
+          <p>Receipts are supporting evidence, not proof that a payment settled.</p>
+          {loading ? <p role="status">Loading linked documents…</p> : null}
+          {error ? <ErrorState message={`Related documents unavailable: ${error}`} onRetry={() => void load()} /> : null}
+          {checking ? <p role="status">Checking for related documents…</p> : null}
+          {suggestionErrors.map((message) => <p role="alert" key={message}>{message}</p>)}
+          {dismissalError ? <ErrorState message={dismissalError} onRetry={() => void load()} /> : null}
+          {suggestionsLimited ? <p>Suggestions are limited. Use Related to search for other documents.</p> : null}
+          {linked.map((item) => item.related_document ? (
+            <article className="payment-receipt" key={item.id}>
+              <button type="button" className="payment-receipt-thumb" onClick={() => setPreview(item.related_document!)} aria-label={`Preview ${item.related_document.title}`}>
+                <img src={item.related_document.thumbnail_url} alt="" loading="lazy" />
+              </button>
+              <div><strong>{item.related_document.title}</strong> <span>Linked</span>
+                <p>{item.reason_codes.map(reasonLabel).join(' · ')}</p>
+              </div>
+            </article>
+          ) : null)}
+          {linkedReceipts.map((item) => {
+            const title = item.title || `Document #${item.document_id}`;
+            return (
+              <article className="payment-receipt" key={item.document_id}>
+                <button type="button" className="payment-receipt-thumb" onClick={() => setPreview({
+                  id: item.document_id, title, thumbnail_url: item.thumbnail_url || endpoints.documents.thumbnailUrl(item.document_id),
+                  preview_url: item.preview_url || endpoints.documents.previewUrl(item.document_id),
+                })} aria-label={`Preview ${title}`}>
+                  <img src={item.thumbnail_url || endpoints.documents.thumbnailUrl(item.document_id)} alt="" loading="lazy" />
+                </button>
+                <div><strong>{title}</strong> <span>Linked receipt</span></div>
+              </article>
+            );
+          })}
+          {possible.map((candidate) => (
+            <article className="payment-receipt" key={candidate.document.id}>
+              <button type="button" className="payment-receipt-thumb" onClick={() => setPreview(candidate.document)} aria-label={`Preview ${candidate.document.title}`}>
+                <img src={candidate.document.thumbnail_url} alt="" loading="lazy" />
+              </button>
+              <div><strong>{candidate.document.title}</strong> <span>Possible receipt</span>
+                <p>{candidate.recommendation.reason_codes.map(reasonLabel).join(' · ')}</p>
+                <div className="payment-receipt-actions">
+                  <Button size="sm" disabled={Boolean(busyKey)} onClick={() => void changeDismissal(candidate.document.id)}>Dismiss</Button>
+                  <Button size="sm" variant="primary" disabled={Boolean(busyKey)} onClick={() => void addRelationship(candidate)}>Link receipt</Button>
+                </div>
+              </div>
+            </article>
+          ))}
+          {!loading && !checking && !error && !dismissalError && !suggestionErrors.length && !linked.length && !linkedReceipts.length && !possible.length ? <p>No linked or suggested receipts.</p> : null}
+          {suggestionErrors.length ? <Button size="sm" onClick={() => void load()}>Retry documents</Button> : null}
+        </details>
+        {completionOffer ? (
+          <div className="intake-payment-completion-offer" aria-live="polite">
+            <div><strong>Payment evidence linked</strong><span>{completionOffer.reason}</span><span>Mark “{completionOffer.action_title}” done?</span></div>
+            <Button size="sm" disabled={Boolean(busyKey)} onClick={() => void completeObligation()}>Mark obligation done</Button>
+            <Button size="sm" disabled={Boolean(busyKey)} onClick={() => setCompletionOffer(null)}>Not now</Button>
+          </div>
+        ) : null}
+        {preview ? <DocumentViewerModal documentId={preview.id} title={preview.title} onClose={() => setPreview(null)} /> : null}
+      </div>
+    );
+  }
 
   return (
     <div className="intake-relationships-panel">
