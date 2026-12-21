@@ -189,9 +189,26 @@ async def test_client_checks_authenticated_connector_health_without_fetching_sna
         transport=httpx.MockTransport(handler),
     )
     try:
-        await client.check_health()
+        health = await client.check_health()
     finally:
         await client.close()
 
     assert seen_request is not None
     assert seen_request.url.path == "/api/connector/v1/health"
+    assert health is not None
+    assert health.authState == "connected"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("body", [{}, {"status": "ok"}, {"authenticated": True}])
+async def test_unrecognized_health_response_does_not_claim_monarch_is_connected(body) -> None:
+    client = DocumentExpectationSignalsClient("https://tyrion.test")
+    await client.close()
+    client._client = httpx.AsyncClient(
+        base_url="https://tyrion.test",
+        transport=httpx.MockTransport(lambda _request: httpx.Response(200, json=body)),
+    )
+    try:
+        assert await client.check_health() is None
+    finally:
+        await client.close()
