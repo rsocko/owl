@@ -19,6 +19,7 @@ import DocumentActionsTab from '../tabs/DocumentActionsTab';
 import DocumentMetadataTab from '../tabs/DocumentMetadataTab';
 import DocumentOcrTab from '../tabs/DocumentOcrTab';
 import DocumentRelatedTab from '../tabs/DocumentRelatedTab';
+import DocumentRelationshipsPanel from '../../DocumentRelationshipsPanel';
 import {
   DOCUMENT_ACTION_TYPES,
   documentActionMutation,
@@ -273,8 +274,8 @@ export default function ActionsWorkflow() {
   const [availability, setAvailability] = useState<Record<number, PreviewAvailability>>({});
   const [thumbnailErrors, setThumbnailErrors] = useState<Record<number, boolean>>({});
 
-  const loadData = useCallback(async () => {
-    setLoading(true);
+  const loadData = useCallback(async (silent = false) => {
+    if (!silent) setLoading(true);
     setError(null);
     try {
       const [statusResponse, firstPage] = await Promise.all([
@@ -300,7 +301,7 @@ export default function ActionsWorkflow() {
     } catch (loadError) {
       setError(loadError instanceof Error ? loadError.message : 'Failed to load actions.');
     } finally {
-      setLoading(false);
+      if (!silent) setLoading(false);
     }
   }, []);
 
@@ -821,12 +822,24 @@ export default function ActionsWorkflow() {
                 },
                 {
                   key: 'related',
-                  label: `Related ${relatedDocuments.length}`,
+                  label: 'Related',
                   content: (
-                    <DocumentRelatedTab
-                      documents={relatedDocuments}
-                      emptyDescription="No related documents are attached to this action."
-                    />
+                      <DocumentRelatedTab>
+                        <DocumentRelationshipsPanel
+                          key={selectedGroup.documentId}
+                          document={{
+                            id: selectedGroup.documentId,
+                            title: selectedAction.document_title || `Document #${selectedGroup.documentId}`,
+                            created: selectedAction.document_date,
+                            document_type_name: selectedAction.document_type,
+                            correspondent: selectedAction.correspondent,
+                            amount: selectedAction.amount,
+                          }}
+                          onToast={(message, tone) => setToast({ message, tone })}
+                          onChanged={() => loadData(true)}
+                          additionalEvidence={relatedDocuments}
+                        />
+                      </DocumentRelatedTab>
                   ),
                 },
                 {

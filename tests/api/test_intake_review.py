@@ -238,7 +238,7 @@ def test_relationship_candidates_suggest_same_recurring_series(client, mock_pape
         "correspondent_match",
         "document_type_match",
     ]
-    mock_paperless.list_documents.assert_awaited_once_with(correspondent_id=1, limit=12)
+    mock_paperless.list_documents.assert_awaited_once_with(correspondent_id=1, limit=201)
 
 
 def test_relationship_candidates_classify_receipt_as_payment_evidence(client, mock_paperless):
@@ -304,6 +304,111 @@ def test_relationship_candidates_include_cross_correspondent_reference_match(
         "chronology",
     ]
     assert candidate["recommendation"]["auto_create"] is False
+
+
+def test_relationship_search_filters_receipts_and_keeps_unknown_metadata(client, mock_paperless):
+    intake_review._taxonomy_cache = None
+    mock_paperless.get_document.return_value = _document(
+        custom_fields=[{"name": "Amount", "value": "82.45"}],
+    )
+    mock_paperless.list_documents.return_value = [
+        _document(
+            id=70,
+            title="Receipt",
+            created="2026-10-15",
+            custom_fields=[{"name": "Amount", "value": "82.45"}],
+        ),
+        _document(
+            id=71,
+            title="Wrong amount",
+            created="2026-10-15",
+            custom_fields=[{"name": "Amount", "value": "90"}],
+        ),
+        _document(
+            id=72,
+            title="Too early",
+            created="2026-10-10",
+            custom_fields=[{"name": "Amount", "value": "82.45"}],
+        ),
+        _document(id=73, title="Missing amount", created="2026-10-15", custom_fields=[]),
+    ]
+
+    response = client.get(
+        "/api/intake/documents/42/relationship-candidates",
+        params={"search": "true", "amount": "82.45", "created_after": "2026-10-14"},
+    )
+
+    assert response.status_code == 200
+    candidates = response.json()["candidates"]
+    assert {item["document"]["id"] for item in candidates} == {70, 73}
+    matched = next(item for item in candidates if item["document"]["id"] == 70)
+    assert "amount_match" in matched["recommendation"]["reason_codes"]
+    assert "on_or_after_document_date" in matched["recommendation"]["reason_codes"]
+    assert response.json()["search_defaults"]["amount"] == "82.45"
+    mock_paperless.list_documents.assert_awaited_once_with(query=None, limit=201)
+
+
+def test_suggestions_rank_receipt_evidence_beyond_first_page(client, mock_paperless):
+    intake_review._taxonomy_cache = None
+    mock_paperless.get_document.return_value = _document(
+        title="Invoice", custom_fields=[{"name": "Amount", "value": "82.45"}]
+    )
+    mock_paperless.list_documents.return_value = [
+        *[
+            _document(id=100 + index, title="Earlier statement", created="2026-09-01")
+            for index in range(20)
+        ],
+        _document(
+            id=500,
+            title="Payment receipt",
+            created="2026-10-15",
+            custom_fields=[{"name": "Amount", "value": "82.45"}],
+        ),
+    ]
+
+    response = client.get("/api/intake/documents/42/relationship-candidates")
+
+    assert response.status_code == 200
+    first = response.json()["candidates"][0]
+    assert first["document"]["id"] == 500
+    assert {"amount_match", "on_or_after_document_date", "possible_payment_receipt"} <= set(
+        first["recommendation"]["reason_codes"]
+    )
+    assert response.json()["results_truncated"] is True
+
+
+def test_relationship_search_looks_up_id_and_trusted_url_without_applying_filters(
+    client, mock_paperless
+):
+    intake_review._taxonomy_cache = None
+    mock_paperless.get_document.side_effect = lambda doc_id: _document(
+        id=doc_id, title=f"Document {doc_id}"
+    )
+    for query in ("77", "https://paperless.browser.test/documents/77/details"):
+        response = client.get(
+            "/api/intake/documents/42/relationship-candidates",
+            params={"q": query, "search": "true", "amount": "99"},
+        )
+        assert response.status_code == 200
+        assert response.json()["candidates"][0]["document"]["id"] == 77
+    mock_paperless.list_documents.assert_not_awaited()
+
+    response = client.get(
+        "/api/intake/documents/42/relationship-candidates",
+        params={"q": "https://untrusted.example/documents/77/details", "search": "true"},
+    )
+    assert response.status_code == 400
+
+
+def test_relationship_search_reports_bounded_scan(client, mock_paperless):
+    mock_paperless.get_document.return_value = _document()
+    mock_paperless.list_documents.return_value = [
+        _document(id=1000 + index) for index in range(201)
+    ]
+    response = client.get("/api/intake/documents/42/relationship-candidates?search=true")
+    assert response.status_code == 200
+    assert response.json()["scan_truncated"] is True
+    assert response.json()["results_truncated"] is True
 
 
 def test_suggestions_are_cached_for_the_document_revision(client, mock_paperless):
