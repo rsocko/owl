@@ -519,15 +519,28 @@ def test_external_connection_test_uses_effective_configuration_without_syncing(
         "doc_intelligence_hub.api.routers.statements.DocumentExpectationSignalsClient"
     ) as client_type:
         source_client = client_type.return_value
-        source_client.check_health = AsyncMock()
+        from doc_intelligence_hub.modules.statements.external_signals import ConnectorHealth
+
+        source_client.check_health = AsyncMock(
+            return_value=ConnectorHealth.model_validate(
+                {
+                    "contractVersion": "1.1",
+                    "status": "ok",
+                    "mode": "live",
+                    "reachable": True,
+                    "authenticated": True,
+                    "authState": "connected",
+                }
+            )
+        )
         source_client.close = AsyncMock()
         response = client.post("/api/statements/external-candidates/connection/test")
 
     assert response.status_code == 200
-    assert response.json() == {
-        "status": "connected",
-        "message": "OWL successfully connected to Tyrion.",
-    }
+    assert response.json()["status"] == "connected"
+    assert response.json()["monarch_status"] == "authenticated"
+    assert response.json()["monarch_mode"] == "live"
+    assert response.json()["checked_at"]
     client_type.assert_called_once_with(
         "https://tyrion.test",
         api_token=None,
@@ -539,6 +552,75 @@ def test_external_connection_test_uses_effective_configuration_without_syncing(
     connection = client.get("/api/statements/external-candidates/connection").json()
     assert connection["last_source_generation"] is None
     assert connection["last_synced_at"] is None
+
+
+@pytest.mark.parametrize(
+    ("auth_state", "status", "expected"),
+    [
+        ("unauthenticated", "ok", "authentication_required"),
+        ("expired", "degraded", "expired"),
+        ("degraded", "degraded", "degraded"),
+    ],
+)
+def test_external_connection_reports_bridge_session_state(
+    client, app, tmp_path, auth_state, status, expected
+) -> None:
+    from doc_intelligence_hub.modules.statements.external_signals import ConnectorHealth
+
+    _configure_statement_database(app, tmp_path, tyrion_base_url="https://tyrion.test")
+    health = ConnectorHealth.model_validate(
+        {
+            "contractVersion": "1.1",
+            "status": status,
+            "mode": "demo",
+            "reachable": True,
+            "authenticated": False,
+            "authState": auth_state,
+        }
+    )
+    with patch(
+        "doc_intelligence_hub.api.routers.statements.DocumentExpectationSignalsClient"
+    ) as client_type:
+        client_type.return_value.check_health = AsyncMock(return_value=health)
+        client_type.return_value.close = AsyncMock()
+        response = client.post("/api/statements/external-candidates/connection/test")
+
+    assert response.status_code == 200
+    assert response.json()["status"] == "connected"
+    assert response.json()["monarch_status"] == expected
+    assert response.json()["monarch_mode"] == "demo"
+
+
+def test_external_connection_distinguishes_bridge_failure(client, app, tmp_path) -> None:
+    _configure_statement_database(app, tmp_path, tyrion_base_url="https://tyrion.test")
+    request = httpx.Request("GET", "https://tyrion.test/api/connector/v1/health")
+    upstream = httpx.Response(502, json={"error": {"code": "bridge_unavailable"}}, request=request)
+    with patch(
+        "doc_intelligence_hub.api.routers.statements.DocumentExpectationSignalsClient"
+    ) as client_type:
+        client_type.return_value.check_health = AsyncMock(
+            side_effect=httpx.HTTPStatusError("failure", request=request, response=upstream)
+        )
+        client_type.return_value.close = AsyncMock()
+        response = client.post("/api/statements/external-candidates/connection/test")
+
+    assert response.status_code == 200
+    assert response.json()["status"] == "connected"
+    assert response.json()["monarch_status"] == "unknown"
+
+
+def test_external_connection_does_not_confirm_unrecognized_health(client, app, tmp_path) -> None:
+    _configure_statement_database(app, tmp_path, tyrion_base_url="https://tyrion.test")
+    with patch(
+        "doc_intelligence_hub.api.routers.statements.DocumentExpectationSignalsClient"
+    ) as client_type:
+        client_type.return_value.check_health = AsyncMock(return_value=None)
+        client_type.return_value.close = AsyncMock()
+        response = client.post("/api/statements/external-candidates/connection/test")
+
+    assert response.status_code == 200
+    assert response.json()["status"] == "unverified"
+    assert response.json()["monarch_status"] == "unknown"
 
 
 @pytest.mark.parametrize(

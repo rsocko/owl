@@ -839,6 +839,78 @@ def test_save_queues_targeted_reanalysis_for_material_metadata_change(
     assert response.json()["reanalysis"]["reason"] == "metadata_changed"
 
 
+def test_save_refreshes_all_action_snapshots_without_changing_action_decisions(
+    client, mock_paperless, monkeypatch
+):
+    from doc_intelligence_hub.modules.action_queue.database import Action, get_session
+
+    monkeypatch.setattr(intake_review, "spawn_debounced_reanalysis", lambda **_kwargs: None)
+    intake_review._taxonomy_cache = None
+    mock_paperless.get_document.return_value = _document()
+    db = get_session()
+    try:
+        db.add_all(
+            [
+                Action(
+                    document_id=42,
+                    document_title="Old title",
+                    title=title,
+                    action_type="PAY",
+                    urgency="LOW",
+                    status="pending",
+                    amount=99,
+                )
+                for title in ("First action", "Second action")
+            ]
+        )
+        db.commit()
+    finally:
+        db.close()
+
+    response = client.put(
+        "/api/intake/documents/42",
+        json={
+            "expected_modified": "2026-10-16T12:00:00Z",
+            "metadata": {"title": "Clean title", "correspondent": 2, "created": "2025-01-08"},
+            "disposition": "save",
+        },
+    )
+
+    assert response.status_code == 200
+    assert response.json()["warnings"] == []
+    db = get_session()
+    try:
+        actions = db.query(Action).filter_by(document_id=42).order_by(Action.id).all()
+        assert [action.document_title for action in actions] == ["Clean title", "Clean title"]
+        assert [action.correspondent for action in actions] == ["Aetna", "Aetna"]
+        assert all(action.document_date.isoformat() == "2025-01-08" for action in actions)
+        assert [action.title for action in actions] == ["First action", "Second action"]
+        assert all(action.amount == 99 and action.status == "pending" for action in actions)
+    finally:
+        db.close()
+
+
+def test_save_reports_action_snapshot_refresh_failure(client, mock_paperless, monkeypatch):
+    intake_review._taxonomy_cache = None
+    mock_paperless.get_document.return_value = _document()
+    monkeypatch.setattr(intake_review, "spawn_debounced_reanalysis", lambda **_kwargs: None)
+    monkeypatch.setattr(
+        intake_review,
+        "_refresh_document_action_metadata",
+        lambda *_args: (_ for _ in ()).throw(RuntimeError("database unavailable")),
+    )
+    response = client.put(
+        "/api/intake/documents/42",
+        json={
+            "expected_modified": "2026-10-16T12:00:00Z",
+            "metadata": {"title": "Clean title"},
+            "disposition": "save",
+        },
+    )
+    assert response.status_code == 200
+    assert any(w["code"] == "action_metadata_refresh_failed" for w in response.json()["warnings"])
+
+
 def test_save_does_not_reanalyze_for_storage_path_only(client, mock_paperless, monkeypatch):
     monkeypatch.setattr(intake_review, "spawn_debounced_reanalysis", lambda **_kwargs: None)
     mock_paperless.get_document.return_value = _document()

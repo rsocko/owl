@@ -24,7 +24,11 @@ from fastapi import APIRouter, HTTPException, Query, Request
 from pydantic import BaseModel, Field, PositiveInt, model_validator
 
 from doc_intelligence_hub.api.routers import make_paperless_client
-from doc_intelligence_hub.api.routers.action_queue import _get_queue_settings
+from doc_intelligence_hub.api.routers.action_queue import (
+    _get_queue_settings,
+    _refresh_document_action_metadata,
+)
+from doc_intelligence_hub.core.paperless import MetadataFieldKey, resolve_metadata_schema
 from doc_intelligence_hub.modules.action_queue.database import Action
 from doc_intelligence_hub.modules.action_queue.database import get_session as get_action_session
 from doc_intelligence_hub.modules.analysis_invalidation.config import settings
@@ -129,6 +133,33 @@ def _document_has_existing_action(document_id: int) -> bool:
         )
     finally:
         db.close()
+
+
+def _action_metadata_refresher(client: Any, custom_fields: list[dict[str, Any]]):
+    lookups: tuple[dict[int, str], dict[int, str], dict[int, str]] | None = None
+    schema = resolve_metadata_schema(
+        custom_fields, (MetadataFieldKey.DOCUMENT_AMOUNT, MetadataFieldKey.DOCUMENT_DUE_DATE)
+    )
+
+    async def refresh(document: dict[str, Any]) -> None:
+        nonlocal lookups
+        document_id = int(document["id"])
+        if not _document_has_existing_action(document_id):
+            return
+        if lookups is None:
+            lookups = await client.fetch_all_metadata()
+        current = await client.get_document(document_id)
+        db = get_action_session()
+        try:
+            _refresh_document_action_metadata(db, current, *lookups, schema)
+            db.commit()
+        except Exception:
+            db.rollback()
+            raise
+        finally:
+            db.close()
+
+    return refresh
 
 
 async def _matches_action_queue_scope(
@@ -314,6 +345,7 @@ async def reconcile(request: Request, body: ReconcileRequest) -> dict[str, Any]:
                 client,
                 document_id,
             ),
+            refresh_metadata=_action_metadata_refresher(client, custom_fields),
             cursor_name=body.cursor_name,
             page_size=body.page_size,
             overlap_seconds=body.overlap_seconds,
@@ -342,6 +374,7 @@ async def backfill(request: Request, body: BackfillRequest) -> dict[str, Any]:
                 client,
                 document_id,
             ),
+            refresh_metadata=_action_metadata_refresher(client, custom_fields),
             document_ids=body.document_ids or None,
             added_after=body.added_after,
             added_before=body.added_before,

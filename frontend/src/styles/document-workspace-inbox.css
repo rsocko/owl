@@ -896,6 +896,14 @@
   white-space: nowrap;
 }
 
+.intake-related-duplicate-title {
+  flex-wrap: wrap;
+}
+
+.intake-related-duplicate-title strong {
+  flex: 1 1 12rem;
+}
+
 .intake-suggested-badge {
   flex: 0 0 auto;
   background: var(--warning-bg);
@@ -903,6 +911,16 @@
   display: inline-flex;
   align-items: center;
   gap: 0.2rem;
+}
+
+.intake-duplicate-evidence {
+  display: grid;
+  gap: 0.18rem;
+  margin-top: 0.2rem;
+  min-width: 0;
+  color: var(--text-muted);
+  font-size: 0.68rem;
+  overflow-wrap: anywhere;
 }
 
 .intake-related-reasons {
@@ -923,6 +941,14 @@
   flex-wrap: wrap;
   gap: 0.45rem;
   margin-top: 0.35rem;
+}
+
+.intake-related-candidate.is-duplicate .intake-related-candidate-actions {
+  flex-wrap: wrap;
+}
+
+.intake-related-candidate.is-duplicate .intake-related-candidate-actions select {
+  flex-basis: 7rem;
 }
 
 .intake-related-candidate-actions select {
