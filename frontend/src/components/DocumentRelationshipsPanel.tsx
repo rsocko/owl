@@ -15,13 +15,25 @@ import {
 } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { endpoints } from '../lib/api';
+import type { DocumentSeries } from '../lib/documentSources';
 import DocumentViewerModal from './DocumentViewerModal';
 import DocumentRelatedTab, { type RelatedDocument as LinkedEvidence } from './document-workspace/tabs/DocumentRelatedTab';
-import { Button, EmptyState, ErrorState } from './ui';
+import { Button, ErrorState } from './ui';
 import '../styles/document-workspace-inbox.css';
 
-type RelationshipType = 'follows' | 'supersedes' | 'supports' | 'same_sequence' | 'possible_duplicate';
-type RelationshipChoice = RelationshipType | 'payment_evidence';
+type RelationshipType = 'follows' | 'supersedes' | 'supports' | 'same_sequence' | 'possible_duplicate' | 'related';
+type RelationshipChoice = Exclude<RelationshipType, 'same_sequence'> | 'payment_evidence' | 'series_membership' | '';
+
+interface SeriesContext {
+  correspondent_id: number | null;
+  series: DocumentSeries[];
+}
+
+interface SeriesDocument {
+  id: number;
+  title: string;
+  created?: string | null;
+}
 
 interface RelatedDocument {
   id: number;
@@ -87,15 +99,17 @@ const RELATIONSHIP_LABELS: Record<RelationshipType, string> = {
   follows: 'Follows',
   supersedes: 'Supersedes',
   supports: 'Supporting document',
-  same_sequence: 'Same recurring series',
+  same_sequence: 'Earlier same-sequence link',
   possible_duplicate: 'Possible duplicate',
+  related: 'Other related document',
 };
 
 const RELATIONSHIP_OPTIONS: Array<{ value: RelationshipChoice; label: string }> = [
   { value: 'payment_evidence', label: 'Payment receipt / evidence' },
-  { value: 'same_sequence', label: 'Same recurring series' },
+  { value: 'series_membership', label: 'Add to recurring series' },
   { value: 'possible_duplicate', label: 'Possible duplicate' },
   { value: 'supports', label: 'Supporting document' },
+  { value: 'related', label: 'Other related document' },
   { value: 'follows', label: 'Later notice / follows' },
   { value: 'supersedes', label: 'Replacement / supersedes' },
 ];
@@ -151,6 +165,15 @@ export default function DocumentRelationshipsPanel({
   const [duplicateMatches, setDuplicateMatches] = useState<Awaited<ReturnType<typeof endpoints.duplicates.checkSingle>>['matches'] | null>(null);
   const [checkingDuplicates, setCheckingDuplicates] = useState(false);
   const [duplicateError, setDuplicateError] = useState('');
+  const [seriesContext, setSeriesContext] = useState<SeriesContext | null>(null);
+  const [seriesError, setSeriesError] = useState('');
+  const [seriesLoading, setSeriesLoading] = useState(true);
+  const [seriesSelection, setSeriesSelection] = useState<Record<number, string>>({});
+  const [seriesReload, setSeriesReload] = useState(0);
+  const [recentSeriesDocuments, setRecentSeriesDocuments] = useState<SeriesDocument[]>([]);
+  const [recentSeriesLoading, setRecentSeriesLoading] = useState(false);
+  const [recentSeriesError, setRecentSeriesError] = useState('');
+  const [recentSeriesReload, setRecentSeriesReload] = useState(0);
   const initializedDocument = useRef<number | null>(null);
   const documentContext = useRef(document);
   const loadGeneration = useRef(0);
@@ -245,6 +268,27 @@ export default function DocumentRelationshipsPanel({
     };
   }, [load, refreshKey]);
 
+  useEffect(() => {
+    const controller = new AbortController();
+    setSeriesLoading(true);
+    setSeriesError('');
+    setSeriesContext(null);
+    void (async () => {
+      try {
+        const result = await endpoints.documentSources.seriesContext(document.id, controller.signal) as SeriesContext;
+        if (!controller.signal.aborted) setSeriesContext(result);
+      } catch (reason) {
+        if (!controller.signal.aborted) {
+          setSeriesError(reason instanceof Error ? reason.message : 'Series could not be loaded.');
+          setSeriesContext(null);
+        }
+      } finally {
+        if (!controller.signal.aborted) setSeriesLoading(false);
+      }
+    })();
+    return () => controller.abort();
+  }, [document.id, seriesReload]);
+
   const lifecycle = useMemo(
     () => relationships.filter((relationship) => (
       relationship.relationship_type === 'follows'
@@ -256,6 +300,7 @@ export default function DocumentRelationshipsPanel({
     () => relationships.filter((relationship) => (
       relationship.relationship_type === 'supports'
       || relationship.relationship_type === 'same_sequence'
+      || relationship.relationship_type === 'related'
       || relationship.relationship_type === 'possible_duplicate'
     )),
     [relationships],
@@ -267,6 +312,39 @@ export default function DocumentRelationshipsPanel({
     (candidate) => !dismissed.includes(candidate.document.id)
       && !relationships.some((relationship) => relationship.source_document_id === candidate.document.id || relationship.target_document_id === candidate.document.id),
   );
+  const currentSeries = seriesContext?.series.find((series) => series.document_ids.includes(document.id));
+  const matchingSeries = (seriesContext?.series || []).filter((series) => visibleSuggestions.some((candidate) => (
+    series.document_ids.includes(candidate.document.id)
+    && candidate.recommendation.relationship_type === 'same_sequence'
+    && !candidate.recommendation.reason_codes.includes('invoice_number_match')
+    && document.created && candidate.document.created
+    && document.created.slice(0, 7) !== candidate.document.created.slice(0, 7)
+  )));
+  const suggestedCurrentSeries = !currentSeries && matchingSeries.length === 1 ? matchingSeries[0] : undefined;
+  const displayedSeries = currentSeries || suggestedCurrentSeries;
+  const displayedSeriesId = displayedSeries?.id;
+  const displayedSeriesRevision = displayedSeries?.membership_revision;
+  useEffect(() => {
+    setRecentSeriesDocuments([]);
+    setRecentSeriesError('');
+    if (!displayedSeriesId) {
+      setRecentSeriesLoading(false);
+      return;
+    }
+    const controller = new AbortController();
+    setRecentSeriesLoading(true);
+    void endpoints.documentSources.recentSeriesDocuments(displayedSeriesId, controller.signal)
+      .then((result) => {
+        if (!controller.signal.aborted) setRecentSeriesDocuments(result as SeriesDocument[]);
+      })
+      .catch((reason: unknown) => {
+        if (!controller.signal.aborted) setRecentSeriesError(reason instanceof Error ? reason.message : 'Recent documents could not be loaded.');
+      })
+      .finally(() => {
+        if (!controller.signal.aborted) setRecentSeriesLoading(false);
+      });
+    return () => controller.abort();
+  }, [displayedSeriesId, displayedSeriesRevision, document.id, recentSeriesReload]);
   const timeline = useMemo(() => {
     const nodes = [
       {
@@ -368,15 +446,59 @@ export default function DocumentRelationshipsPanel({
     }
   };
 
-  const addRelationship = async (candidate: RelationshipCandidate) => {
+  const candidateType = (candidate: RelationshipCandidate): RelationshipChoice => {
     const suggestedPaymentEvidence = (
       candidate.recommendation.relationship_type === 'supports'
       && candidate.recommendation.reason_codes.some((reason) => (
         reason === 'payment_evidence' || reason === 'possible_payment_receipt'
       ))
     );
-    const selectedType = types[candidate.document.id]
-      || (suggestedPaymentEvidence ? 'payment_evidence' : candidate.recommendation.relationship_type);
+    const differentPeriod = document.created && candidate.document.created
+      && document.created.slice(0, 7) !== candidate.document.created.slice(0, 7);
+    return types[candidate.document.id] ?? (suggestedPaymentEvidence
+      ? 'payment_evidence'
+      : candidate.recommendation.relationship_type === 'same_sequence'
+        ? suggestedSeries(candidate.document.id) && differentPeriod
+          && !candidate.recommendation.reason_codes.includes('invoice_number_match')
+          ? 'series_membership' : ''
+        : candidate.recommendation.relationship_type);
+  };
+
+  const suggestedSeries = (otherId: number) => {
+    const matching = (seriesContext?.series || []).filter((series) => (
+      series.document_ids.includes(document.id) || series.document_ids.includes(otherId)
+    ));
+    return matching.length === 1 ? matching[0] : undefined;
+  };
+
+  const addToSeries = async (seriesId: string, documentIds: number[], busyId: number) => {
+    if (!seriesId) return;
+    setBusyKey(`series-${busyId}`);
+    try {
+      const updated = await endpoints.documentSources.addSeriesMembers(seriesId, documentIds) as DocumentSeries;
+      setSeriesContext((current) => current && ({
+        ...current,
+        series: current.series.map((series) => series.id === updated.id ? updated : series),
+      }));
+      if (busyId === document.id) setSeriesSelection((current) => ({ ...current, [document.id]: '' }));
+      setSearchResults((current) => current.filter((candidate) => !documentIds.includes(candidate.document.id)));
+      setRecentSeriesReload((value) => value + 1);
+      onToast(`Added to ${updated.name}.`, 'success');
+    } catch (reason) {
+      onToast(reason instanceof Error ? reason.message : 'Series membership could not be updated.', 'error');
+    } finally {
+      setBusyKey('');
+    }
+  };
+
+  const addRelationship = async (candidate: RelationshipCandidate) => {
+    const selectedType = candidateType(candidate);
+    if (!selectedType) return;
+    if (selectedType === 'series_membership') {
+      const seriesId = seriesSelection[candidate.document.id] ?? suggestedSeries(candidate.document.id)?.id ?? '';
+      await addToSeries(seriesId, [document.id, candidate.document.id], candidate.document.id);
+      return;
+    }
     const directional = selectedType === 'follows' || selectedType === 'supersedes';
     const sourceDocumentId = directional
       ? candidate.recommendation.source_document_id
@@ -488,12 +610,13 @@ export default function DocumentRelationshipsPanel({
   };
 
   const candidateCard = (candidate: RelationshipCandidate, suggested: boolean) => {
-    const selectedType = types[candidate.document.id]
-      || (candidate.recommendation.relationship_type === 'supports'
-        && candidate.recommendation.reason_codes.some((reason) => (
-          reason === 'payment_evidence' || reason === 'possible_payment_receipt'
-        ))
-        ? 'payment_evidence' : candidate.recommendation.relationship_type);
+    const selectedType = candidateType(candidate);
+    const seriesSuggestion = suggestedSeries(candidate.document.id);
+    const selectedSeries = seriesSelection[candidate.document.id] ?? seriesSuggestion?.id ?? '';
+    const alreadyInSeries = seriesContext?.series.some((series) => (
+      series.id === selectedSeries && series.document_ids.includes(document.id)
+      && series.document_ids.includes(candidate.document.id)
+    ));
     return (
       <article className="intake-related-candidate" key={candidate.document.id}>
         <button
@@ -540,20 +663,44 @@ export default function DocumentRelationshipsPanel({
                 [candidate.document.id]: event.target.value as RelationshipChoice,
               }))}
             >
+              <option value="">Choose relationship</option>
               {RELATIONSHIP_OPTIONS.map((option) => (
                 <option value={option.value} key={option.value}>{option.label}</option>
               ))}
             </select>
+            {selectedType === 'series_membership' ? (
+              <select
+                aria-label={`Recurring series for ${candidate.document.title}`}
+                value={selectedSeries}
+                onChange={(event) => setSeriesSelection((current) => ({ ...current, [candidate.document.id]: event.target.value }))}
+              >
+                <option value="">Choose a series</option>
+                {(seriesContext?.series || []).map((series) => (
+                  <option value={series.id} key={series.id}>
+                    {series.name}{series.id === seriesSuggestion?.id ? ' (suggested)' : ''}
+                  </option>
+                ))}
+              </select>
+            ) : null}
             <Button
               size="sm"
               variant="primary"
-              disabled={Boolean(busyKey)}
+              disabled={Boolean(busyKey) || !selectedType || (selectedType === 'series_membership' && (!selectedSeries || alreadyInSeries))}
               onClick={() => void addRelationship(candidate)}
             >
               <Link2 size={14} />
-              {busyKey === `add-${candidate.document.id}` ? 'Linking…' : 'Add link'}
+              {busyKey === `add-${candidate.document.id}` || busyKey === `series-${candidate.document.id}`
+                ? 'Linking…'
+                : selectedType === 'series_membership' ? (alreadyInSeries ? 'Already in series' : 'Add to series') : 'Add link'}
             </Button>
           </div>
+          {selectedType === 'series_membership' ? (
+            <p className="intake-related-search-hint">
+              Adds both documents to the selected reviewed series. Review the match before adding.
+              {seriesSuggestion && selectedSeries === seriesSuggestion.id ? ' This series already contains one of the documents.' : ''}
+              {!seriesLoading && !seriesContext?.series.length ? ' Create a series in Sources first.' : ''}
+            </p>
+          ) : null}
         </div>
       </article>
     );
@@ -686,6 +833,73 @@ export default function DocumentRelationshipsPanel({
         </section>
       ) : null}
 
+      <section className="intake-relationship-section">
+        <div className="intake-relationship-section-title">
+          <FileStack size={17} />
+          <div><h4>Recurring series</h4></div>
+        </div>
+        {seriesLoading ? <p className="intake-series-note" role="status">Checking series…</p> : seriesError ? (
+          <ErrorState message={`Series unavailable: ${seriesError}`} onRetry={() => setSeriesReload((value) => value + 1)} />
+        ) : !seriesContext?.correspondent_id ? (
+          <p className="intake-series-note">Set a correspondent in Paperless to find a series.</p>
+        ) : (
+          <>
+            {displayedSeries ? (
+              <>
+                <div className="intake-series-summary">
+                  <span>{currentSeries ? 'In series' : 'Possible series'}: <a href={`#/coverage/series/${encodeURIComponent(displayedSeries.id)}`}>{displayedSeries.name}</a> · {displayedSeries.document_ids.length} documents</span>
+                  {suggestedCurrentSeries ? <Button size="sm" disabled={Boolean(busyKey)} onClick={() => void addToSeries(suggestedCurrentSeries.id, [document.id], document.id)}>
+                    {busyKey === `series-${document.id}` ? 'Adding…' : 'Add document'}
+                  </Button> : null}
+                </div>
+                {recentSeriesLoading ? <p className="intake-series-note" role="status">Loading recent series documents…</p> : recentSeriesError ? (
+                  <p className="intake-series-note" role="alert">Recent series documents unavailable: {recentSeriesError} <button type="button" className="intake-series-link" onClick={() => setRecentSeriesReload((value) => value + 1)}>Retry</button></p>
+                ) : recentSeriesDocuments.some((item) => item.id !== document.id) ? (
+                  <div className="intake-series-recent" aria-label="Recent series documents">
+                    <span>Recent</span>
+                    <ol className="intake-series-timeline">
+                      {recentSeriesDocuments.filter((item) => item.id !== document.id).slice(0, 3).map((item) => (
+                        <li key={item.id}>
+                          <button
+                            type="button"
+                            aria-label={`Preview ${item.title}, ${formatDate(item.created)}`}
+                            title={item.title}
+                            onClick={() => setPreview({ ...item, thumbnail_url: '', preview_url: '' })}
+                          >
+                            {item.created ? formatDate(item.created) : `Undated #${item.id}`}
+                          </button>
+                        </li>
+                      ))}
+                    </ol>
+                  </div>
+                ) : <p className="intake-series-note">No other recent documents available.</p>}
+              </>
+            ) : <p className="intake-series-note">No series identified for this document.</p>}
+            <details className="intake-series-manage">
+              <summary>{currentSeries ? 'Manage series' : 'Choose or manage a series'}</summary>
+              {seriesContext.series.some((series) => !series.document_ids.includes(document.id)) ? (
+                <div className="intake-related-candidate-actions">
+                  <select
+                    aria-label="Recurring series for current document"
+                    value={seriesSelection[document.id] || ''}
+                    onChange={(event) => setSeriesSelection((current) => ({ ...current, [document.id]: event.target.value }))}
+                  >
+                    <option value="">Choose a series</option>
+                    {seriesContext.series.filter((series) => !series.document_ids.includes(document.id)).map((series) => (
+                      <option value={series.id} key={series.id}>{series.name}</option>
+                    ))}
+                  </select>
+                  <Button size="sm" disabled={Boolean(busyKey) || !seriesSelection[document.id]} onClick={() => void addToSeries(seriesSelection[document.id], [document.id], document.id)}>
+                    {busyKey === `series-${document.id}` ? 'Adding…' : 'Add document'}
+                  </Button>
+                </div>
+              ) : null}
+              <a href={`#/sources/${seriesContext.correspondent_id}`}>Manage series in Sources</a>
+            </details>
+          </>
+        )}
+      </section>
+
       {lifecycle.length ? (
         <section className="intake-relationship-section">
           <div className="intake-relationship-section-title">
@@ -732,7 +946,7 @@ export default function DocumentRelationshipsPanel({
       <section className="intake-relationship-section">
         <div className="intake-relationship-section-title">
           <FileStack size={17} />
-          <div><h4>Related & similar</h4><p>Recurring statements and supporting records that are not one lifecycle.</p></div>
+          <div><h4>Related & similar</h4><p>Supporting documents, possible duplicates, and other related records.</p></div>
         </div>
         {loading ? (
           <p role="status">Loading linked documents…</p>
@@ -760,6 +974,32 @@ export default function DocumentRelationshipsPanel({
                     <strong>{relatedDocument.title}</strong>
                     <span>{relatedDocument.correspondent_name || 'Correspondent not set'}</span>
                     <span>{formatDate(relatedDocument.created)} · {relatedDocument.document_type_name || 'Type not set'}</span>
+                    {relationship.relationship_type === 'same_sequence' ? (
+                      <>
+                        <span>This older pairwise link is not reviewed series membership.</span>
+                        <select
+                          aria-label={`Recurring series for linked ${relatedDocument.title}`}
+                          value={seriesSelection[relatedDocument.id] ?? suggestedSeries(relatedDocument.id)?.id ?? ''}
+                          onChange={(event) => setSeriesSelection((current) => ({ ...current, [relatedDocument.id]: event.target.value }))}
+                        >
+                          <option value="">Choose a series</option>
+                          {(seriesContext?.series || []).map((series) => (
+                            <option key={series.id} value={series.id}>{series.name}</option>
+                          ))}
+                        </select>
+                        <Button
+                          size="sm"
+                          disabled={Boolean(busyKey) || !(seriesSelection[relatedDocument.id] ?? suggestedSeries(relatedDocument.id)?.id)}
+                          onClick={() => void addToSeries(
+                            seriesSelection[relatedDocument.id] ?? suggestedSeries(relatedDocument.id)?.id ?? '',
+                            [document.id, relatedDocument.id],
+                            relatedDocument.id,
+                          )}
+                        >
+                          Add both to series
+                        </Button>
+                      </>
+                    ) : null}
                     <Button
                       size="sm"
                       variant="ghost"
@@ -774,10 +1014,7 @@ export default function DocumentRelationshipsPanel({
             })}
           </div>
         ) : (
-          <EmptyState
-            title="No related records yet"
-            desc="Add recurring statements, supporting documents, or other records worth keeping together."
-          />
+          <p className="intake-series-note">No related records yet.</p>
         )}
       </section>
 

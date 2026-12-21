@@ -31,6 +31,9 @@ const {
   documentRelationshipsMock,
   relationshipCandidatesMock,
   relationshipDismissalsMock,
+  seriesContextMock,
+  recentSeriesDocumentsMock,
+  addSeriesMembersMock,
   createPaymentEvidenceMock,
   createRelationshipMock,
   refreshPaymentTagMock,
@@ -55,6 +58,9 @@ const {
   documentRelationshipsMock: vi.fn(),
   relationshipCandidatesMock: vi.fn(),
   relationshipDismissalsMock: vi.fn(),
+  seriesContextMock: vi.fn(),
+  recentSeriesDocumentsMock: vi.fn(),
+  addSeriesMembersMock: vi.fn(),
   createPaymentEvidenceMock: vi.fn(),
   createRelationshipMock: vi.fn(),
   refreshPaymentTagMock: vi.fn(),
@@ -64,6 +70,7 @@ const {
 
 vi.mock('../lib/api', () => ({
   endpoints: {
+    documentSources: { seriesContext: seriesContextMock, recentSeriesDocuments: recentSeriesDocumentsMock, addSeriesMembers: addSeriesMembersMock },
     actionQueue: {
       status: statusMock,
       actions: actionsMock,
@@ -342,6 +349,8 @@ describe('DocumentWorkspace actions mode', () => {
     documentRelationshipsMock.mockResolvedValue({ relationships: [] });
     relationshipCandidatesMock.mockResolvedValue({ candidates: [] });
     relationshipDismissalsMock.mockResolvedValue({ document_ids: [] });
+    seriesContextMock.mockResolvedValue({ correspondent_id: null, series: [] });
+    recentSeriesDocumentsMock.mockResolvedValue([]);
     createPaymentEvidenceMock.mockResolvedValue({ completion_offer: null });
     createRelationshipMock.mockResolvedValue({ projection: null });
     documentOcrMock.mockResolvedValue({ text: 'Extracted document text', quality_score: 86 });
@@ -498,6 +507,20 @@ describe('DocumentWorkspace actions mode', () => {
 
     expect(await screen.findByRole('link', { name: /Payment receipt/ })).toBeInTheDocument();
     expect(screen.queryByRole('link', { name: /Utility bill/ })).not.toBeInTheDocument();
+  });
+
+  it('adds an Action Review document to a reviewed series', async () => {
+    const series = { id: 's1', name: 'Utility statements', document_ids: [202] };
+    seriesContextMock.mockResolvedValue({ correspondent_id: 1, series: [series] });
+    addSeriesMembersMock.mockResolvedValue({ ...series, document_ids: [101, 202] });
+    renderWorkspace();
+    await screen.findByRole('heading', { name: 'Utility bill' });
+    fireEvent.click(screen.getByRole('tab', { name: 'Related' }));
+    fireEvent.click(await screen.findByText('Choose or manage a series'));
+    fireEvent.change(await screen.findByLabelText('Recurring series for current document'), { target: { value: 's1' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Add document' }));
+    await waitFor(() => expect(addSeriesMembersMock).toHaveBeenCalledWith('s1', [101]));
+    expect(await screen.findByRole('link', { name: 'Utility statements' })).toHaveAttribute('href', '#/coverage/series/s1');
   });
 
   it('checks for possible duplicate documents and actions without changing them', async () => {

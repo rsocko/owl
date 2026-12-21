@@ -29,6 +29,15 @@ an independently editable source of relationship truth.
 | `supports` | source → target | Source supplies evidence for target without replacing it |
 | `same_sequence` | symmetric | Documents belong to the same sequence with no stronger direction |
 | `possible_duplicate` | symmetric | User linked documents that may be duplicates; no automatic action consolidation |
+| `related` | symmetric | User identified a relationship that has no more specific type |
+
+Reviewed recurring series are maintained in Sources as series membership, not as
+new `same_sequence` pairwise links. Existing `same_sequence` links remain active and
+retain their obligation behavior; they do not imply reviewed series membership.
+The Related view suggests membership only when a different-period candidate points
+unambiguously to one reviewed series; a matching invoice number prevents this
+suggestion. Recent members load independently from Paperless for preview, and
+confirming a suggestion is required before changing membership.
 
 Every active relationship stores source and target Paperless IDs, type, provenance
 (`automatic`, `user`, or `imported`), confidence, deterministic reason codes, priority

@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import DocumentWorkspace from './DocumentWorkspace';
@@ -29,6 +29,9 @@ const {
   documentRelationshipsMock,
   relationshipCandidatesMock,
   relationshipDismissalsMock,
+  seriesContextMock,
+  recentSeriesDocumentsMock,
+  addSeriesMembersMock,
   dismissRelationshipMock,
   restoreRelationshipMock,
   createRelationshipMock,
@@ -51,6 +54,9 @@ const {
   documentRelationshipsMock: vi.fn(),
   relationshipCandidatesMock: vi.fn(),
   relationshipDismissalsMock: vi.fn(),
+  seriesContextMock: vi.fn(),
+  recentSeriesDocumentsMock: vi.fn(),
+  addSeriesMembersMock: vi.fn(),
   dismissRelationshipMock: vi.fn(),
   restoreRelationshipMock: vi.fn(),
   createRelationshipMock: vi.fn(),
@@ -66,6 +72,7 @@ const {
 
 vi.mock('../lib/api', () => ({
   endpoints: {
+    documentSources: { seriesContext: seriesContextMock, recentSeriesDocuments: recentSeriesDocumentsMock, addSeriesMembers: addSeriesMembersMock },
     intake: {
       documents: documentsMock,
       documentCore: documentCoreMock,
@@ -214,6 +221,8 @@ describe('DocumentWorkspace inbox mode', () => {
       query: '',
     });
     relationshipDismissalsMock.mockResolvedValue({ document_ids: [] });
+    seriesContextMock.mockResolvedValue({ correspondent_id: null, series: [] });
+    recentSeriesDocumentsMock.mockResolvedValue([]);
     dismissRelationshipMock.mockResolvedValue({ dismissed: true });
     restoreRelationshipMock.mockResolvedValue({ dismissed: false });
     saveDocumentMock.mockResolvedValue({ filed: false });
@@ -512,7 +521,7 @@ describe('DocumentWorkspace inbox mode', () => {
     ));
     renderPage('/inbox?document=1&tab=related');
     expect(await screen.findByText('Quick result')).toBeInTheDocument();
-    expect(screen.getByText('No related records yet')).toBeInTheDocument();
+    expect(screen.getByText('No related records yet.')).toBeInTheDocument();
     expect(screen.getByText('Checking for related documents…')).toBeInTheDocument();
     const signal = relationshipCandidatesMock.mock.calls.find((call) => call[3]?.stage === 'references')?.[3]?.signal as AbortSignal;
     fireEvent.click(screen.getByRole('button', { name: 'Stop checking' }));
@@ -645,7 +654,11 @@ describe('DocumentWorkspace inbox mode', () => {
     expect(screen.getByRole('status')).toHaveTextContent('Not analyzed');
   });
 
-  it('adds a suggested relationship using its recommended type', async () => {
+  it('adds both documents to their suggested reviewed series, not a pairwise link', async () => {
+    const series = { id: 'series-1', name: 'Monthly utility', document_ids: [7], source_correspondent_id: 1 };
+    seriesContextMock.mockResolvedValue({ correspondent_id: 1, series: [series] });
+    recentSeriesDocumentsMock.mockResolvedValue([{ id: 7, title: 'September utility statement', created: '2026-09-14' }]);
+    addSeriesMembersMock.mockResolvedValue({ ...series, document_ids: [1, 7] });
     relationshipCandidatesMock.mockResolvedValue({
       candidates: [{
         document: {
@@ -670,19 +683,186 @@ describe('DocumentWorkspace inbox mode', () => {
       }],
       query: '',
     });
-    createRelationshipMock.mockResolvedValue({ created: true });
     renderPage('/inbox?document=1&tab=related');
 
-    fireEvent.click(await screen.findByRole('button', { name: 'Add link' }));
+    expect(await screen.findByText(/Possible series:/)).toHaveTextContent('Monthly utility');
+    const recent = await screen.findByLabelText('Recent series documents');
+    expect(within(recent).getByRole('button', { name: /September utility statement/ })).toBeInTheDocument();
+    await waitFor(() => expect(screen.getByLabelText('Recurring series for September utility statement')).toHaveValue('series-1'));
+    fireEvent.click(screen.getByRole('button', { name: 'Add to series' }));
+    await waitFor(() => expect(addSeriesMembersMock).toHaveBeenCalledWith('series-1', [1, 7]));
+    expect(createRelationshipMock).not.toHaveBeenCalled();
+    expect(await screen.findByRole('link', { name: 'Monthly utility' })).toHaveAttribute('href', '#/coverage/series/series-1');
+  });
 
+  it('links an other related document without creating series membership', async () => {
+    relationshipCandidatesMock.mockResolvedValue({
+      candidates: [{
+        document: { id: 7, title: 'Correspondence', thumbnail_url: '/thumb/7', preview_url: '/preview/7' },
+        suggested: true,
+        recommendation: {
+          source_document_id: 1, target_document_id: 7, relationship_type: 'supports',
+          confidence: 0.35, reason_codes: [], priority_adjustment: 0, priority_explanation: '',
+        },
+      }],
+    });
+    createRelationshipMock.mockResolvedValue({ created: true });
+    renderPage('/inbox?document=1&tab=related');
+    fireEvent.change(await screen.findByLabelText('Relationship type for Correspondence'), { target: { value: 'related' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Add link' }));
     await waitFor(() => expect(createRelationshipMock).toHaveBeenCalledWith(
-      expect.objectContaining({
-        source_document_id: 1,
-        target_document_id: 7,
-        relationship_type: 'same_sequence',
-        provenance: 'user',
-      }),
+      expect.objectContaining({ source_document_id: 1, target_document_id: 7, relationship_type: 'related' }),
     ));
+    expect(addSeriesMembersMock).not.toHaveBeenCalled();
+  });
+
+  it('shows recent series members with a preview and excludes the current document', async () => {
+    seriesContextMock.mockResolvedValue({
+      correspondent_id: 1,
+      series: [{ id: 'series-1', name: 'Monthly utility', document_ids: [1, 7] }],
+    });
+    recentSeriesDocumentsMock.mockResolvedValue([
+      { id: 1, title: 'Current statement', created: '2026-10-14' },
+      { id: 7, title: 'Previous statement', created: '2026-09-14' },
+      { id: 8, title: 'Undated statement', created: null },
+    ]);
+    renderPage('/inbox?document=1&tab=related');
+    expect(await screen.findByText(/In series:/)).toHaveTextContent('Monthly utility');
+    const recent = await screen.findByLabelText('Recent series documents');
+    expect(within(recent).queryByText(/Current statement/)).not.toBeInTheDocument();
+    const previous = within(recent).getByRole('button', { name: /Preview Previous statement/ });
+    expect(previous).toHaveTextContent(new Date('2026-09-14T00:00:00').toLocaleDateString());
+    expect(previous).not.toHaveTextContent('Previous statement');
+    expect(previous).toHaveAttribute('title', 'Previous statement');
+    expect(within(recent).getByRole('button', { name: /Preview Undated statement/ })).toHaveTextContent('Undated #8');
+    fireEvent.click(previous);
+    await waitFor(() => expect(fetch).toHaveBeenCalledWith(
+      '/api/statements/documents/7/preview', expect.objectContaining({ signal: expect.any(AbortSignal) }),
+    ));
+  });
+
+  it('lets the user confirm the suggested series for the current document', async () => {
+    const series = { id: 's1', name: 'Monthly utility', document_ids: [7] };
+    seriesContextMock.mockResolvedValue({ correspondent_id: 1, series: [series] });
+    addSeriesMembersMock.mockResolvedValue({ ...series, document_ids: [1, 7] });
+    relationshipCandidatesMock.mockResolvedValue({
+      candidates: [{
+        document: { id: 7, title: 'Prior bill', created: '2026-09-14', thumbnail_url: '/thumb/7', preview_url: '/preview/7' },
+        suggested: true,
+        recommendation: {
+          source_document_id: 1, target_document_id: 7, relationship_type: 'same_sequence',
+          confidence: 0.6, reason_codes: ['correspondent_match'], priority_adjustment: 0, priority_explanation: '',
+        },
+      }],
+    });
+    renderPage('/inbox?document=1&tab=related');
+    const suggestion = await screen.findByText(/Possible series:/);
+    fireEvent.click(within(suggestion.parentElement!).getByRole('button', { name: 'Add document' }));
+    await waitFor(() => expect(addSeriesMembersMock).toHaveBeenCalledWith('s1', [1]));
+    expect(await screen.findByText(/In series:/)).toHaveTextContent('Monthly utility');
+    expect(createRelationshipMock).not.toHaveBeenCalled();
+  });
+
+  it('surfaces and retries recent series history failures', async () => {
+    seriesContextMock.mockResolvedValue({
+      correspondent_id: 1,
+      series: [{ id: 's1', name: 'Monthly utility', document_ids: [1, 7] }],
+    });
+    recentSeriesDocumentsMock.mockRejectedValueOnce(new Error('Paperless unavailable'))
+      .mockResolvedValue([{ id: 7, title: 'Prior bill', created: '2026-09-14' }]);
+    renderPage('/inbox?document=1&tab=related');
+    expect(await screen.findByText(/Recent series documents unavailable: Paperless unavailable/)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
+    expect(await screen.findByRole('button', { name: /Prior bill/ })).toBeInTheDocument();
+  });
+
+  it('does not suggest a series when matching documents belong to different series', async () => {
+    seriesContextMock.mockResolvedValue({
+      correspondent_id: 1,
+      series: [
+        { id: 's1', name: 'Account one', document_ids: [7] },
+        { id: 's2', name: 'Account two', document_ids: [8] },
+      ],
+    });
+    relationshipCandidatesMock.mockResolvedValue({
+      candidates: [7, 8].map((id) => ({
+        document: { id, title: `Statement ${id}`, created: '2026-09-14', thumbnail_url: `/thumb/${id}`, preview_url: `/preview/${id}` },
+        suggested: true,
+        recommendation: {
+          source_document_id: 1, target_document_id: id, relationship_type: 'same_sequence',
+          confidence: 0.6, reason_codes: ['correspondent_match'], priority_adjustment: 0, priority_explanation: '',
+        },
+      })),
+    });
+    renderPage('/inbox?document=1&tab=related');
+    await screen.findByLabelText('Relationship type for Statement 8');
+    expect(screen.queryByText(/Possible series:/)).not.toBeInTheDocument();
+    expect(recentSeriesDocumentsMock).not.toHaveBeenCalled();
+  });
+
+  it('does not suggest a recurring series for the same invoice number', async () => {
+    seriesContextMock.mockResolvedValue({
+      correspondent_id: 1,
+      series: [{ id: 'series-1', name: 'Monthly utility', document_ids: [7] }],
+    });
+    relationshipCandidatesMock.mockResolvedValue({
+      candidates: [{
+        document: { id: 7, title: 'Invoice copy', created: '2026-09-14', thumbnail_url: '/thumb/7', preview_url: '/preview/7' },
+        suggested: true,
+        recommendation: {
+          source_document_id: 1, target_document_id: 7, relationship_type: 'same_sequence',
+          confidence: 0.7, reason_codes: ['invoice_number_match'], priority_adjustment: 0, priority_explanation: '',
+        },
+      }],
+    });
+    renderPage('/inbox?document=1&tab=related');
+    expect(await screen.findByLabelText('Relationship type for Invoice copy')).toHaveValue('');
+    fireEvent.click(await screen.findByText('Choose or manage a series'));
+    await screen.findByRole('link', { name: 'Manage series in Sources' });
+    expect(screen.queryByText(/Possible series:/)).not.toBeInTheDocument();
+    expect(screen.getByLabelText('Relationship type for Invoice copy')).toHaveValue('');
+    expect(screen.getByRole('button', { name: 'Add link' })).toBeDisabled();
+  });
+
+  it('surfaces a conflicting series membership without creating a relationship', async () => {
+    seriesContextMock.mockResolvedValue({
+      correspondent_id: 1,
+      series: [{ id: 'series-1', name: 'Monthly utility', document_ids: [7] }],
+    });
+    relationshipCandidatesMock.mockResolvedValue({
+      candidates: [{
+        document: { id: 7, title: 'September statement', created: '2026-09-14', thumbnail_url: '/thumb/7', preview_url: '/preview/7' },
+        suggested: true,
+        recommendation: {
+          source_document_id: 1, target_document_id: 7, relationship_type: 'same_sequence',
+          confidence: 0.58, reason_codes: ['correspondent_match'], priority_adjustment: 0, priority_explanation: '',
+        },
+      }],
+    });
+    addSeriesMembersMock.mockRejectedValue(new Error('A selected document already belongs to another reviewed series.'));
+    renderPage('/inbox?document=1&tab=related');
+    fireEvent.click(await screen.findByRole('button', { name: 'Add to series' }));
+    expect(await screen.findByText(/already belongs to another reviewed series/)).toBeInTheDocument();
+    expect(createRelationshipMock).not.toHaveBeenCalled();
+  });
+
+  it('lets an existing pairwise link be added to a reviewed series without removing it', async () => {
+    const series = { id: 'series-1', name: 'Monthly utility', document_ids: [7] };
+    seriesContextMock.mockResolvedValue({ correspondent_id: 1, series: [series] });
+    addSeriesMembersMock.mockResolvedValue({ ...series, document_ids: [1, 7] });
+    documentRelationshipsMock.mockResolvedValue({
+      relationships: [{
+        id: 'old-link', source_document_id: 1, target_document_id: 7,
+        relationship_type: 'same_sequence', direction: 'outgoing', reason_codes: [],
+        related_document: { id: 7, title: 'Linked statement', thumbnail_url: '/thumb/7' },
+      }],
+    });
+    renderPage('/inbox?document=1&tab=related');
+    expect(await screen.findByText(/older pairwise link is not reviewed series membership/)).toBeInTheDocument();
+    await waitFor(() => expect(screen.getByLabelText('Recurring series for linked Linked statement')).toHaveValue('series-1'));
+    fireEvent.click(screen.getByRole('button', { name: 'Add both to series' }));
+    await waitFor(() => expect(addSeriesMembersMock).toHaveBeenCalledWith('series-1', [1, 7]));
+    expect(removeRelationshipMock).not.toHaveBeenCalled();
   });
 
   it('offers to complete an obligation after manually linking payment evidence', async () => {
