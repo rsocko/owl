@@ -37,7 +37,7 @@ import '../../../styles/document-workspace.css';
 
 type LifecycleFilter = 'pending' | 'snoozed' | 'resolved';
 type DueFilter = 'all' | 'overdue' | 'upcoming';
-type ActionSort = 'due_asc' | 'due_desc' | 'amount_desc' | 'recent';
+type ActionSort = 'due_asc' | 'due_desc' | 'created_asc' | 'created_desc' | 'amount_desc' | 'recent';
 type WorkspaceTab = 'metadata' | 'actions' | 'related' | 'ocr';
 type ActionStatus = 'completed' | 'dismissed' | 'pending' | 'acknowledged' | 'snoozed' | 'not_an_action';
 
@@ -217,6 +217,20 @@ function groupDue(group: DocumentGroup, direction: 'asc' | 'desc') {
   return direction === 'asc' ? dates[0] : dates.at(-1);
 }
 
+function groupDocumentDate(group: DocumentGroup) {
+  return group.primary.document_date?.slice(0, 10)
+    ?? group.matchingActions.find((action) => action.document_date)?.document_date?.slice(0, 10);
+}
+
+function compareDocumentDates(left?: string | null, right?: string | null, direction: 'asc' | 'desc' = 'asc') {
+  const leftDate = left?.slice(0, 10);
+  const rightDate = right?.slice(0, 10);
+  if (!leftDate) return rightDate ? 1 : 0;
+  if (!rightDate) return -1;
+  const comparison = leftDate.localeCompare(rightDate);
+  return direction === 'asc' ? comparison : -comparison;
+}
+
 function groupAmount(group: DocumentGroup) {
   return group.matchingActions.reduce((sum, action) => sum + (action.amount ?? 0), 0);
 }
@@ -232,6 +246,13 @@ function sortDocumentGroups(groups: DocumentGroup[], sort: ActionSort) {
     }
     if (sort === 'recent') {
       return groupCreatedAt(right) - groupCreatedAt(left) || left.documentId - right.documentId;
+    }
+    if (sort === 'created_asc' || sort === 'created_desc') {
+      return compareDocumentDates(
+        groupDocumentDate(left),
+        groupDocumentDate(right),
+        sort === 'created_asc' ? 'asc' : 'desc',
+      ) || left.documentId - right.documentId;
     }
     if (sort === 'due_desc') {
       const leftDue = groupDue(left, 'desc');
@@ -358,9 +379,18 @@ export default function ActionsWorkflow() {
   const todoWithoutActiveActions = useMemo(() => todoDocuments.filter((document) => (
     !actions.some((action) => action.document_id === document.id && !RESOLVED_STATUSES.has(normalizedStatus(action.status)))
    )), [actions, todoDocuments]);
-  const matchingTodoDocuments = useMemo(() => todoWithoutActiveActions.filter((document) => (
-    !query.trim() || (document.title || '').toLowerCase().includes(query.trim().toLowerCase())
-   )), [query, todoWithoutActiveActions]);
+  const matchingTodoDocuments = useMemo(() => {
+    const matching = todoWithoutActiveActions.filter((document) => (
+      !query.trim() || (document.title || '').toLowerCase().includes(query.trim().toLowerCase())
+    ));
+    if (actionSort === 'created_asc' || actionSort === 'created_desc') {
+      const direction = actionSort === 'created_asc' ? 'asc' : 'desc';
+      return matching.sort((left, right) => (
+        compareDocumentDates(left.created, right.created, direction) || left.id - right.id
+      ));
+    }
+    return matching;
+  }, [actionSort, query, todoWithoutActiveActions]);
   const selectedTodo = todoDocuments.find((document) => document.id === selectedTodoId) ?? null;
   const previousQueue = useRef({ actions, groups });
   const selectedAction = useMemo(
@@ -697,6 +727,8 @@ export default function ActionsWorkflow() {
                   options: [
                     { value: 'due_asc', label: 'Oldest due first' },
                     { value: 'due_desc', label: 'Newest due first' },
+                    { value: 'created_asc', label: 'Oldest created first' },
+                    { value: 'created_desc', label: 'Newest created first' },
                     { value: 'amount_desc', label: 'Highest amount' },
                     { value: 'recent', label: 'Recently added' },
                   ],
@@ -727,7 +759,18 @@ export default function ActionsWorkflow() {
                     <img src={endpoints.statements.documentThumb(String(document.id))} alt="" loading="lazy"
                       onError={() => setThumbnailErrors((current) => ({ ...current, [document.id]: true }))} />
                   )}
-                  <span><strong>{document.title || `Document #${document.id}`}</strong><small>TODO · {actions.some((action) => action.document_id === document.id) ? 'Review remaining work' : 'Needs action details'}</small></span>
+                  <span>
+                    <strong>{document.title || `Document #${document.id}`}</strong>
+                    <small>TODO · {actions.some((action) => action.document_id === document.id) ? 'Review remaining work' : 'Needs action details'}</small>
+                    <time
+                      className="document-workspace-queue-created"
+                      dateTime={document.created || undefined}
+                      title="Created date"
+                      aria-label={`Created date: ${document.created ? formatDate(document.created) : 'Not set'}`}
+                    >
+                      {document.created ? formatDate(document.created) : 'No created date'}
+                    </time>
+                  </span>
                   <ChevronRight size={17} aria-hidden="true" />
                 </button>
               )) : null}
@@ -738,6 +781,7 @@ export default function ActionsWorkflow() {
                 const snoozed = group.actions.filter((action) => statusMatches(action, 'snoozed')).length;
                 const resolved = group.actions.filter((action) => statusMatches(action, 'resolved')).length;
                 const amount = group.matchingActions.reduce((sum, action) => sum + (action.amount || 0), 0);
+                const createdDate = groupDocumentDate(group);
                 const lifecycle = [
                   pending ? `${pending} pending` : '',
                   snoozed ? `${snoozed} reminder${snoozed === 1 ? '' : 's'}` : '',
@@ -767,9 +811,21 @@ export default function ActionsWorkflow() {
                         ? <small>Source unavailable</small>
                         : thumbnailErrors[group.documentId] ? <small>Thumbnail unavailable</small> : null}
                       <span className="document-workspace-queue-meta">
-                        <b className={group.matchingActions.some(isOverdue) ? 'overdue' : ''}>
+                        <b
+                          className={group.matchingActions.some(isOverdue) ? 'overdue' : ''}
+                          title="Due date"
+                          aria-label={`Due date: ${formatDate(group.matchingActions[0]?.due_date)}`}
+                        >
                           {formatDate(group.matchingActions[0]?.due_date)}
                         </b>
+                        <time
+                          className="document-workspace-queue-created"
+                          dateTime={createdDate}
+                          title="Created date"
+                          aria-label={`Created date: ${createdDate ? formatDate(createdDate) : 'Not set'}`}
+                        >
+                          {createdDate ? formatDate(createdDate) : 'No created date'}
+                        </time>
                         <strong>{amount ? formatCurrency(amount) : '—'}</strong>
                       </span>
                     </span>

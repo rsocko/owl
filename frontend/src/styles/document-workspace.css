@@ -515,8 +515,16 @@
 .document-workspace-queue-meta {
   margin-top: .15rem;
   display: flex !important;
+  flex-wrap: wrap;
   align-items: center;
   gap: .45rem;
+}
+
+.document-workspace-queue-created {
+  color: var(--text-muted);
+  font-size: .6rem;
+  font-style: normal;
+  white-space: nowrap;
 }
 
 .document-workspace-queue-meta b {

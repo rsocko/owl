@@ -273,6 +273,59 @@ describe('DocumentWorkspace actions mode', () => {
     expect(payload).not.toHaveProperty('amount');
   });
 
+  it('shows document dates and sorts the action queue by created date', async () => {
+    const queue = [
+      {
+        ...actions[0],
+        id: 21,
+        document_id: 301,
+        document_title: 'Newest document',
+        document_date: '2026-10-30',
+        due_date: '2026-10-20',
+      },
+      {
+        ...actions[2],
+        id: 22,
+        document_id: 302,
+        document_title: 'Oldest document',
+        document_date: '2026-10-10',
+        due_date: '2026-10-30',
+      },
+      {
+        ...actions[2],
+        id: 23,
+        document_id: 303,
+        document_title: 'Undated document',
+        document_date: null,
+        due_date: '2026-10-01',
+      },
+    ];
+    actionsMock.mockResolvedValue({ actions: queue, total: queue.length });
+    const { container } = renderWorkspace();
+
+    const oldestCard = await screen.findByRole('button', { name: /Oldest document/ });
+    expect(oldestCard.querySelector('time[title="Created date"]')).toHaveAttribute('datetime', '2026-10-10');
+    expect(oldestCard.querySelector('[title="Due date"]')).toHaveTextContent('Oct 30, 2026');
+
+    fireEvent.click(screen.getByRole('button', { name: 'Sort: Oldest due first' }));
+    fireEvent.click(screen.getByRole('radio', { name: 'Oldest created first' }));
+
+    await waitFor(() => {
+      const titles = Array.from(container.querySelectorAll('.document-workspace-queue-item > span > strong'))
+        .map((title) => title.textContent);
+      expect(titles).toEqual(['Oldest document', 'Newest document', 'Undated document']);
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: 'Sort: Oldest created first' }));
+    fireEvent.click(screen.getByRole('radio', { name: 'Newest created first' }));
+
+    await waitFor(() => {
+      const titles = Array.from(container.querySelectorAll('.document-workspace-queue-item > span > strong'))
+        .map((title) => title.textContent);
+      expect(titles).toEqual(['Newest document', 'Oldest document', 'Undated document']);
+    });
+  });
+
   beforeEach(() => {
     vi.clearAllMocks();
     statusMock.mockResolvedValue({
