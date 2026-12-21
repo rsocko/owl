@@ -75,6 +75,7 @@ IMPORTANT:
 - If the document requires NO action (informational receipt, old statement, etc.), set "requires_action": false and return an empty actions array.
 - Filing, retaining, or archiving a document is metadata/intake work, not an action. Statements, receipts, tax records, confirmations, reference documents, and "for your records" notices return no action unless the text explicitly requires a separate real-world task.
 - PAY requires clear evidence of an unresolved obligation: an amount currently due, a payment request, or an unpaid balance.
+- For a credit card PAY action, use the statement balance (also called new balance) as the amount, not the minimum payment, current balance, or credit limit. If the statement balance is not clear, use null.
 - Receipts, payment confirmations, and successful-transaction notices record completed payments. Return no action for them, even if they contain an amount, payment URL, provider name, or references to a bill or invoice.
 - If receipt metadata conflicts with text indicating an outstanding balance or payment request, create a REVIEW action instead of PAY so a person can resolve the contradiction.
 - When a receipt refers to a bill or invoice, treat the receipt as reconciliation evidence for that source document; never turn the receipt itself into a new PAY action.
@@ -135,6 +136,41 @@ _OUTSTANDING_PAYMENT_REQUEST = re.compile(
     r"\bpayment\s+required\b",
     re.IGNORECASE,
 )
+
+_CREDIT_CARD_SIGNAL = re.compile(
+    r"\b(?:credit\s+card|card\s*member|card\s*holder)\b", re.IGNORECASE
+)
+_MINIMUM_PAYMENT_SIGNAL = re.compile(r"\bminimum\s+(?:payment|amount)\b", re.IGNORECASE)
+_STATEMENT_BALANCE = re.compile(
+    r"(?<!previous )(?<!prior )(?<!last )(?<!opening )"
+    r"\b(?:new\s+balance|statement\s+(?:balance|amount)|balance\s+on\s+this\s+statement)"
+    r"[ \t]*:?[ \t]*(?:\r?\n[ \t]*)?(?:\$[ \t]*)?"
+    r"(?P<amount>(?:\d{1,3}(?:,\d{3})+|\d+)\.\d{2})"
+    r"(?![\d.,])(?!(?:[ \t]*(?:CR|credit)\b))",
+    re.IGNORECASE,
+)
+
+
+def credit_card_statement_amount(document: dict) -> tuple[bool, float | None]:
+    """Identify card statements and extract an unambiguous labeled statement balance."""
+    tags = document.get("tag_names", document.get("tags", [])) or []
+    text = "\n".join(
+        str(value or "")
+        for value in (
+            document.get("title"),
+            document.get("document_type_name", document.get("document_type")),
+            " ".join(str(tag) for tag in tags),
+            document.get("content"),
+        )
+    )
+    matches = list(_STATEMENT_BALANCE.finditer(text))
+    is_card = bool(_CREDIT_CARD_SIGNAL.search(text)) or bool(
+        matches and _MINIMUM_PAYMENT_SIGNAL.search(text)
+    )
+    if not is_card:
+        return False, None
+    amounts = {float(match.group("amount").replace(",", "")) for match in matches}
+    return True, amounts.pop() if len(amounts) == 1 else None
 
 
 def _receipt_signals(document: dict) -> tuple[bool, bool, bool]:
@@ -428,7 +464,19 @@ class OllamaAnalyzer:
             )
             return None
 
-        return self._validate_response(data)
+        result = self._validate_response(data)
+        is_card, amount = credit_card_statement_amount(document)
+        if result and is_card:
+            actions = result["actions"]
+            primary_index = result["document_assessment"].get("primary_action_index", 0)
+            if actions and 0 <= primary_index < len(actions):
+                action = actions[primary_index]
+                if action["action_type"] == "PAY":
+                    if action.get("amount") != amount:
+                        action["title"] = "Pay credit card statement"
+                        action["summary"] = "Review and pay the credit card statement."
+                    action["amount"] = amount
+        return result
 
     async def _call_with_timeout(self, prompt: str, doc_id, timeout: float) -> dict | None:
         """Run a single LLM call bounded by ``timeout`` seconds, logging duration/outcome."""
