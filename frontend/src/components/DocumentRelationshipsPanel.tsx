@@ -20,7 +20,7 @@ import DocumentRelatedTab, { type RelatedDocument as LinkedEvidence } from './do
 import { Button, EmptyState, ErrorState } from './ui';
 import '../styles/document-workspace-inbox.css';
 
-type RelationshipType = 'follows' | 'supersedes' | 'supports' | 'same_sequence';
+type RelationshipType = 'follows' | 'supersedes' | 'supports' | 'same_sequence' | 'possible_duplicate';
 type RelationshipChoice = RelationshipType | 'payment_evidence';
 
 interface RelatedDocument {
@@ -88,11 +88,13 @@ const RELATIONSHIP_LABELS: Record<RelationshipType, string> = {
   supersedes: 'Supersedes',
   supports: 'Supporting document',
   same_sequence: 'Same recurring series',
+  possible_duplicate: 'Possible duplicate',
 };
 
 const RELATIONSHIP_OPTIONS: Array<{ value: RelationshipChoice; label: string }> = [
   { value: 'payment_evidence', label: 'Payment receipt / evidence' },
   { value: 'same_sequence', label: 'Same recurring series' },
+  { value: 'possible_duplicate', label: 'Possible duplicate' },
   { value: 'supports', label: 'Supporting document' },
   { value: 'follows', label: 'Later notice / follows' },
   { value: 'supersedes', label: 'Replacement / supersedes' },
@@ -254,6 +256,7 @@ export default function DocumentRelationshipsPanel({
     () => relationships.filter((relationship) => (
       relationship.relationship_type === 'supports'
       || relationship.relationship_type === 'same_sequence'
+      || relationship.relationship_type === 'possible_duplicate'
     )),
     [relationships],
   );
@@ -337,6 +340,31 @@ export default function DocumentRelationshipsPanel({
       }
     } finally {
       setCheckingDuplicates(false);
+    }
+  };
+
+  const linkDuplicate = async (documentId: number) => {
+    setBusyKey(`duplicate-${documentId}`);
+    try {
+      const result = await endpoints.relationships.create({
+        source_document_id: document.id,
+        target_document_id: documentId,
+        relationship_type: 'possible_duplicate',
+        provenance: 'user',
+        reason_codes: ['user_confirmed_possible_duplicate'],
+      }) as { projection?: { synced?: boolean; error?: string | null } | null };
+      onToast(
+        result.projection?.synced === false
+          ? `Linked in OWL, but Paperless sync failed: ${result.projection.error || 'Retry relationship sync.'}`
+          : 'Possible duplicate linked.',
+        result.projection?.synced === false ? 'error' : 'success',
+      );
+      void load();
+      await onChanged?.();
+    } catch (reason) {
+      onToast(reason instanceof Error ? reason.message : 'Possible duplicate could not be linked.', 'error');
+    } finally {
+      setBusyKey('');
     }
   };
 
@@ -568,6 +596,16 @@ export default function DocumentRelationshipsPanel({
                     <a href={`/actions/${action.action_id}`}>{action.action_type}: {action.title}</a> ({action.status})
                   </p>
                 ))}
+                <Button
+                  size="sm"
+                  disabled={Boolean(busyKey) || relationships.some((relationship) => (
+                    relationship.relationship_type === 'possible_duplicate'
+                    && (relationship.source_document_id === match.document_id || relationship.target_document_id === match.document_id)
+                  ))}
+                  onClick={() => void linkDuplicate(match.document_id)}
+                >
+                  <Link2 size={14} /> {busyKey === `duplicate-${match.document_id}` ? 'Linking…' : 'Link as possible duplicate'}
+                </Button>
               </article>
             ))}
           </div>
