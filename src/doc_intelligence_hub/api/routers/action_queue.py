@@ -1249,7 +1249,9 @@ async def list_todo_documents(request: Request) -> dict[str, Any]:
         }
     except Exception as exc:
         logger.exception("Failed to load TODO documents from Paperless")
-        raise HTTPException(status_code=502, detail="Could not load TODO documents from Paperless") from exc
+        raise HTTPException(
+            status_code=502, detail="Could not load TODO documents from Paperless"
+        ) from exc
     finally:
         await client.aclose()
 
@@ -1268,7 +1270,9 @@ async def clear_todo_document(request: Request, document_id: int) -> dict[str, b
         return {"removed": True}
     except Exception as exc:
         logger.exception("Failed to remove TODO tag from document %s", document_id)
-        raise HTTPException(status_code=502, detail="Could not remove TODO tag in Paperless") from exc
+        raise HTTPException(
+            status_code=502, detail="Could not remove TODO tag in Paperless"
+        ) from exc
     finally:
         await client.aclose()
 
