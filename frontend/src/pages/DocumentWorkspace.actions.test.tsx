@@ -15,6 +15,9 @@ vi.mock('../components/OcrFocusInspector', () => ({
 const {
   statusMock,
   actionsMock,
+  todoDocumentsMock,
+  clearTodoDocumentMock,
+  createActionMock,
   updateActionMock,
   splitActionMock,
   bulkMock,
@@ -28,6 +31,9 @@ const {
 } = vi.hoisted(() => ({
   statusMock: vi.fn(),
   actionsMock: vi.fn(),
+  todoDocumentsMock: vi.fn(),
+  clearTodoDocumentMock: vi.fn(),
+  createActionMock: vi.fn(),
   updateActionMock: vi.fn(),
   splitActionMock: vi.fn(),
   bulkMock: vi.fn(),
@@ -45,6 +51,8 @@ vi.mock('../lib/api', () => ({
     actionQueue: {
       status: statusMock,
       actions: actionsMock,
+      todoDocuments: todoDocumentsMock,
+      clearTodoDocument: clearTodoDocumentMock,
       updateAction: updateActionMock,
       splitAction: splitActionMock,
       bulk: bulkMock,
@@ -55,6 +63,7 @@ vi.mock('../lib/api', () => ({
     },
     intake: {
       documentOcr: documentOcrMock,
+      createAction: createActionMock,
     },
     ocrQuality: {
       documentDetail: ocrDocumentDetailMock,
@@ -162,6 +171,55 @@ function renderWorkspace() {
 }
 
 describe('DocumentWorkspace actions mode', () => {
+  it('shows TODO documents without an action and allows adding one', async () => {
+    todoDocumentsMock.mockResolvedValue({ documents: [
+      { id: 101, title: 'Utility bill', created: '2026-10-10' },
+      { id: 404, title: 'Letter to review', created: '2026-10-10' },
+    ] });
+    createActionMock.mockResolvedValue({ id: 99 });
+    renderWorkspace();
+
+    expect(await screen.findAllByRole('button', { name: /Utility bill/ })).toHaveLength(1);
+    fireEvent.click(await screen.findByRole('button', { name: /Letter to review/ }));
+    expect(screen.getByText('TODO · Needs action details')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Add action' }));
+    fireEvent.change(screen.getByLabelText('Title'), { target: { value: 'Call the office' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Add action' }));
+    await waitFor(() => expect(createActionMock).toHaveBeenCalledWith(
+      404, expect.objectContaining({ title: 'Call the office', action_type: 'TASK' }),
+    ));
+  });
+
+  it('removes a TODO tag only when explicitly requested', async () => {
+    todoDocumentsMock.mockResolvedValue({ documents: [{ id: 404, title: 'Letter', created: null }] });
+    clearTodoDocumentMock.mockResolvedValue({});
+    renderWorkspace();
+
+    fireEvent.click(await screen.findByRole('button', { name: /Letter/ }));
+    expect(clearTodoDocumentMock).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: 'Remove TODO tag' }));
+    await waitFor(() => expect(clearTodoDocumentMock).toHaveBeenCalledWith(404));
+  });
+
+  it.each(['Done', "Won't do"])('offers TODO removal after %s resolves the last action', async (outcome) => {
+    actionsMock.mockResolvedValue({ actions: [actions[2]], total: 1 });
+    todoDocumentsMock.mockResolvedValue({ documents: [{ id: 202, title: 'Insurance renewal', created: null }] });
+    renderWorkspace();
+
+    fireEvent.click(await screen.findByRole('button', { name: outcome }));
+    expect(await screen.findByRole('button', { name: 'Remove TODO tag' })).toBeInTheDocument();
+    expect(clearTodoDocumentMock).not.toHaveBeenCalled();
+  });
+
+  it('does not resurface a TODO document while its action is snoozed', async () => {
+    actionsMock.mockResolvedValue({ actions: [{ ...actions[2], status: 'snoozed' }], total: 1 });
+    todoDocumentsMock.mockResolvedValue({ documents: [{ id: 202, title: 'Insurance renewal', created: null }] });
+    renderWorkspace();
+
+    await screen.findByText('No matching documents');
+    expect(screen.queryByRole('button', { name: /Insurance renewal/ })).not.toBeInTheDocument();
+  });
+
   beforeEach(() => {
     vi.clearAllMocks();
     statusMock.mockResolvedValue({
@@ -169,6 +227,7 @@ describe('DocumentWorkspace actions mode', () => {
       read_only: false,
     });
     actionsMock.mockResolvedValue({ actions: actions.map((action) => ({ ...action })), total: actions.length });
+    todoDocumentsMock.mockResolvedValue({ documents: [] });
     documentOcrMock.mockResolvedValue({ text: 'Extracted document text', quality_score: 86 });
     ocrDocumentDetailMock.mockImplementation((documentId: number) => Promise.resolve({
       document_id: documentId,
@@ -196,6 +255,7 @@ describe('DocumentWorkspace actions mode', () => {
         candidates: [],
       },
     });
+
     checkPaymentMock.mockResolvedValue({
       payment: {
         state: 'posted_match',

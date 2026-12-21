@@ -143,6 +143,7 @@ export default function DocumentActionsPanel({
   const [draft, setDraft] = useState<DocumentActionDraft>(() => documentActionDraft(selectedAction));
   const [newActionOpen, setNewActionOpen] = useState(false);
   const [newAction, setNewAction] = useState<DocumentActionDraft>(() => documentActionDraft());
+  const [createError, setCreateError] = useState('');
   const [confirmNotAction, setConfirmNotAction] = useState<DocumentAction | null>(null);
   const [paymentCheck, setPaymentCheck] = useState<PaymentCheck | null>(null);
   const [paymentLoading, setPaymentLoading] = useState(false);
@@ -275,6 +276,7 @@ export default function DocumentActionsPanel({
       {error ? <ErrorState message={`Actions unavailable: ${error}`} onRetry={() => void onRefresh()} /> : null}
       {loading ? <div className="intake-inline-state"><RefreshCw className="intake-spin" size={15} /> Loading actions…</div> : null}
       {selectionWarning ? <div className="intake-inline-error" role="alert">{selectionWarning}</div> : null}
+      {createError ? <div className="intake-inline-error" role="alert">{createError}</div> : null}
 
       {newActionOpen ? (
         <ActionForm
@@ -285,10 +287,15 @@ export default function DocumentActionsPanel({
               variant="primary"
               size="sm"
               disabled={!newAction.title.trim() || busy}
-              onClick={() => void onCreate(newAction).then(() => {
-                setNewAction(documentActionDraft());
-                setNewActionOpen(false);
-              })}
+              onClick={() => {
+                setCreateError('');
+                void onCreate(newAction).then(() => {
+                  setNewAction(documentActionDraft());
+                  setNewActionOpen(false);
+                }).catch((error: unknown) => {
+                  setCreateError(error instanceof Error ? error.message : 'Could not add action.');
+                });
+              }}
             >
               Add action
             </Button>

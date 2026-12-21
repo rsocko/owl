@@ -5,6 +5,45 @@ from __future__ import annotations
 from datetime import date, timedelta
 
 
+class TestTodoDocuments:
+    def test_lists_tagged_documents_without_creating_actions(self, client, mock_paperless):
+        mock_paperless.list_tags.return_value = [{"id": 8, "name": "Todo"}]
+        mock_paperless.list_documents_by_tag_ids.return_value = [
+            {"id": 42, "title": "Letter", "created": "2026-01-01"}
+        ]
+        response = client.get("/api/queue/todo-documents")
+        assert response.status_code == 200
+        assert response.json()["documents"] == [
+            {"id": 42, "title": "Letter", "created": "2026-01-01"}
+        ]
+        mock_paperless.list_documents_by_tag_ids.assert_awaited_once_with([8])
+
+    def test_no_todo_tag_is_an_empty_list(self, client, mock_paperless):
+        response = client.get("/api/queue/todo-documents")
+        assert response.status_code == 200
+        assert response.json()["documents"] == []
+        mock_paperless.list_documents_by_tag_ids.assert_not_awaited()
+
+    def test_explicitly_removes_only_todo(self, client, mock_paperless):
+        mock_paperless.list_tags.return_value = [
+            {"id": 1, "name": "Inbox"},
+            {"id": 8, "name": "TODO"},
+        ]
+        response = client.delete("/api/queue/todo-documents/42")
+        assert response.status_code == 200, response.text
+        mock_paperless.remove_tags_from_document.assert_awaited_once_with(42, ["TODO"])
+
+    def test_paperless_failure_is_visible(self, client, mock_paperless):
+        mock_paperless.list_tags.side_effect = RuntimeError("unavailable")
+        assert client.get("/api/queue/todo-documents").status_code == 502
+
+    def test_explicit_removal_requires_paperless_writes(self, client, mock_paperless):
+        client.app.state.hub_settings.write_to_paperless = False
+        response = client.delete("/api/queue/todo-documents/42")
+        assert response.status_code == 403
+        mock_paperless.remove_tags_from_document.assert_not_awaited()
+
+
 class TestSourceRecovery:
     def test_replaces_only_selected_action_and_preserves_work_and_history(
         self, client, seed_actions, mock_paperless

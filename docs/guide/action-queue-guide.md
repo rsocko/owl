@@ -370,7 +370,17 @@ lookback.
 When **Remove intake tags when resolved** is enabled (the default), OWL removes
 the configured monitored tags after an action is completed, dismissed, or
 classified as `not_an_action`. OWL uses the `Action Status` custom field for
-workflow state and does not add a separate `Todo` tag.
+workflow state and does not add a separate `Todo` tag. The Paperless `TODO` tag
+is an exception: OWL never removes it as an intake tag, even when it is monitored.
+
+Documents tagged `TODO` in Paperless appear in the pending Action Queue even
+when no action exists. Open one to add an action manually or explicitly remove
+the tag. Documents with active or snoozed actions remain represented by those
+actions rather than a duplicate TODO entry. When the last action is marked Done
+or Won't do, OWL offers the document for review and the tag can be removed
+explicitly. Marking a document as not actionable does not remove its TODO tag.
+TODO discovery reads the current Paperless tags independently of the configured
+analysis source and lookback. Removing a tag requires Paperless writes to be enabled.
 
 ## Limitations
 

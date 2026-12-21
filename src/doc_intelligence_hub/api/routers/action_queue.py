@@ -1221,6 +1221,50 @@ async def queue_status(request: Request) -> dict[str, Any]:
     }
 
 
+@router.get("/todo-documents")
+async def list_todo_documents(request: Request) -> dict[str, Any]:
+    """Return Paperless documents explicitly tagged TODO, without creating actions."""
+    client = make_paperless_client(request, timeout=30.0)
+    try:
+        tags = await client.list_tags()
+        tag_ids = [tag["id"] for tag in tags if str(tag.get("name", "")).casefold() == "todo"]
+        documents = await client.list_documents_by_tag_ids(tag_ids) if tag_ids else []
+        return {
+            "documents": [
+                {
+                    "id": document["id"],
+                    "title": document.get("title"),
+                    "created": document.get("created"),
+                }
+                for document in documents
+            ]
+        }
+    except Exception as exc:
+        logger.exception("Failed to load TODO documents from Paperless")
+        raise HTTPException(status_code=502, detail="Could not load TODO documents from Paperless") from exc
+    finally:
+        await client.aclose()
+
+
+@router.delete("/todo-documents/{document_id}")
+async def clear_todo_document(request: Request, document_id: int) -> dict[str, bool]:
+    """Remove only the explicit TODO tag when requested by the user."""
+    _sync_action_queue_settings(request)
+    if not action_queue_settings.write_to_paperless:
+        raise HTTPException(status_code=403, detail="Paperless writes are disabled")
+    client = make_paperless_client(request, timeout=30.0)
+    try:
+        tags = await client.list_tags()
+        names = [tag["name"] for tag in tags if str(tag.get("name", "")).casefold() == "todo"]
+        await client.remove_tags_from_document(document_id, names)
+        return {"removed": True}
+    except Exception as exc:
+        logger.exception("Failed to remove TODO tag from document %s", document_id)
+        raise HTTPException(status_code=502, detail="Could not remove TODO tag in Paperless") from exc
+    finally:
+        await client.aclose()
+
+
 @router.get("/actions")
 async def list_actions(
     request: Request,
