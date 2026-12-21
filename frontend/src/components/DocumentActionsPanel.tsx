@@ -1,6 +1,6 @@
 import * as Popover from '@radix-ui/react-popover';
 import { ChevronDown, ExternalLink, History, MoreHorizontal, Plus, RefreshCw } from 'lucide-react';
-import { useEffect, useMemo, useState, type ReactNode } from 'react';
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { endpoints } from '../lib/api';
 import {
   DOCUMENT_ACTION_FIELD_SCHEMA,
@@ -11,6 +11,7 @@ import {
   type DocumentActionDraft,
   type DocumentActionStatus,
   type DocumentActionType,
+  type PaymentTagEvidence,
 } from '../lib/documentActions';
 import CurrencyInput from './CurrencyInput';
 import { Button, EmptyState, ErrorState } from './ui';
@@ -70,6 +71,7 @@ interface PendingPaymentDecision {
 }
 
 const RESOLVED_STATUSES = new Set(['completed', 'dismissed', 'not_an_action']);
+const OPEN_STATUSES = new Set(['pending', 'acknowledged', 'snoozed']);
 
 function formatDate(value?: string | null) {
   if (!value) return 'No due date';
@@ -151,9 +153,44 @@ export default function DocumentActionsPanel({
   const [selectedPaymentCandidateId, setSelectedPaymentCandidateId] = useState<string | null>(null);
   const [pendingPaymentDecision, setPendingPaymentDecision] = useState<PendingPaymentDecision | null>(null);
   const [selectionWarning, setSelectionWarning] = useState('');
+  const [paymentTag, setPaymentTag] = useState<PaymentTagEvidence | null>(null);
+  const [tagLoading, setTagLoading] = useState(false);
+  const [tagError, setTagError] = useState('');
+  const [tagNow, setTagNow] = useState(Date.now);
+  const tagRequest = useRef(0);
 
   useEffect(() => {
     setDraft(documentActionDraft(selectedAction));
+  }, [selectedAction]);
+
+  useEffect(() => {
+    const timer = window.setInterval(() => setTagNow(Date.now()), 60_000);
+    return () => window.clearInterval(timer);
+  }, []);
+
+  useEffect(() => {
+    const tracker = tagRequest;
+    const requestId = ++tracker.current;
+    setPaymentTag(selectedAction?.payment_tag ?? null);
+    setTagError('');
+    setTagLoading(false);
+    if (!selectedAction || normalizeDocumentActionType(selectedAction.action_type) !== 'PAY'
+      || !OPEN_STATUSES.has((selectedAction.status || 'pending').toLowerCase())) return;
+    setTagLoading(true);
+    void endpoints.actionQueue.refreshPaymentTag(String(selectedAction.id))
+      .then((response) => {
+        if (requestId === tracker.current) setPaymentTag(response.payment_tag);
+      })
+      .catch(() => {
+        if (requestId === tracker.current) {
+          setPaymentTag((current) => current ? { ...current, state: 'unavailable' } : null);
+          setTagError('Paperless tags are unavailable. Try refreshing.');
+        }
+      })
+      .finally(() => {
+        if (requestId === tracker.current) setTagLoading(false);
+      });
+    return () => { tracker.current++; };
   }, [selectedAction]);
 
   useEffect(() => {
@@ -184,6 +221,9 @@ export default function DocumentActionsPanel({
     draft.title.trim()
     && (draft.action_type !== 'PAY' || (draft.amount.trim() && Number.isFinite(Number(draft.amount)) && Number(draft.amount) >= 0)),
   );
+  const tagStale = paymentTag?.state === 'stale' || Boolean(
+    paymentTag?.checked_at && tagNow - new Date(paymentTag.checked_at).getTime() > 30 * 60_000,
+  );
 
   useEffect(() => {
     onDirtyChange?.(dirty);
@@ -212,6 +252,7 @@ export default function DocumentActionsPanel({
 
   const checkForPayment = async () => {
     if (!selectedAction) return;
+    void refreshTag(selectedAction.id);
     setPaymentBusy(true);
     setPaymentError('');
     try {
@@ -226,6 +267,37 @@ export default function DocumentActionsPanel({
       setPaymentError(requestError instanceof Error ? requestError.message : 'Could not check for payment.');
     } finally {
       setPaymentBusy(false);
+    }
+  };
+
+  const refreshTag = async (actionId: number) => {
+    const requestId = ++tagRequest.current;
+    setTagLoading(true);
+    setTagError('');
+    try {
+      const response = await endpoints.actionQueue.refreshPaymentTag(String(actionId));
+      if (requestId === tagRequest.current) setPaymentTag(response.payment_tag);
+    } catch {
+      if (requestId === tagRequest.current) {
+        setPaymentTag((current) => current ? { ...current, state: 'unavailable' } : null);
+        setTagError('Paperless tags are unavailable. Try refreshing.');
+      }
+    } finally {
+      if (requestId === tagRequest.current) setTagLoading(false);
+    }
+  };
+
+  const dismissTag = async (actionId: number) => {
+    const requestId = ++tagRequest.current;
+    setTagLoading(true);
+    setTagError('');
+    try {
+      const response = await endpoints.actionQueue.dismissPaymentTag(String(actionId));
+      if (requestId === tagRequest.current) setPaymentTag(response.payment_tag);
+    } catch {
+      if (requestId === tagRequest.current) setTagError('Could not dismiss this suggestion. Try again.');
+    } finally {
+      if (requestId === tagRequest.current) setTagLoading(false);
     }
   };
 
@@ -370,6 +442,41 @@ export default function DocumentActionsPanel({
               </div>
             )}
           />
+          {normalizeDocumentActionType(selectedAction.action_type) === 'PAY'
+            && OPEN_STATUSES.has((selectedAction.status || 'pending').toLowerCase()) ? (
+              <section className="payment-check-card" aria-label="Paperless payment evidence">
+                <div className="payment-check-heading">
+                  <div>
+                    <span>Paperless payment evidence</span>
+                    <strong>{paymentTag?.suggested ? 'Possibly paid' : 'PAID tag'}</strong>
+                  </div>
+                  <Button size="sm" disabled={tagLoading} onClick={() => void refreshTag(selectedAction.id)}>
+                    <RefreshCw size={15} className={tagLoading ? 'spin' : ''} /> {tagLoading ? 'Refreshing…' : 'Refresh tags'}
+                  </Button>
+                </div>
+                <p>
+                  {paymentTag?.suggested
+                    ? 'A PAID tag was found in Paperless. Confirm whether this payment action is done.'
+                    : paymentTag?.dismissed
+                      ? 'The PAID tag suggestion was dismissed.'
+                      : paymentTag?.state === 'fresh' && !tagStale
+                      ? 'No PAID tag was found on this document.'
+                      : 'Check Paperless for a PAID tag.'}
+                  {paymentTag?.checked_at ? ` Last checked ${new Date(paymentTag.checked_at).toLocaleString()}.` : ''}
+                  {tagStale ? ' This evidence is stale.' : ''}
+                </p>
+                {tagError || paymentTag?.state === 'unavailable' ? (
+                  <p role="alert">{tagError || 'Paperless tags are unavailable. The last result may be stale.'}</p>
+                ) : null}
+                {paymentTag?.suggested ? (
+                  <div className="action-save-row">
+                    <Button size="sm" variant="primary" disabled={busy || dirty || tagLoading} onClick={() => void onStatus(selectedAction, 'completed')}>Mark done</Button>
+                    <Button size="sm" disabled={tagLoading} onClick={() => void dismissTag(selectedAction.id)}>Dismiss suggestion</Button>
+                    {dirty ? <span>Save changes before marking done.</span> : null}
+                  </div>
+                ) : null}
+              </section>
+            ) : null}
           {normalizeDocumentActionType(selectedAction.action_type) === 'PAY' && selectedAction.obligation_id ? (
             <PaymentCheckPanel
               paymentCheck={paymentCheck}

@@ -82,6 +82,9 @@ vi.mock('../lib/api', () => ({
     },
     actionQueue: {
       updateAction: updateActionMock,
+      refreshPaymentTag: vi.fn().mockResolvedValue({
+        payment_tag: { state: 'fresh', suggested: false, dismissed: false, checked_at: null },
+      }),
     },
     relationships: {
       create: createRelationshipMock,
