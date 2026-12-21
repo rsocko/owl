@@ -78,8 +78,10 @@ from doc_intelligence_hub.modules.action_queue.obligations import (
 )
 from doc_intelligence_hub.modules.action_queue.payment_tags import (
     ACTIVE_STATUSES,
+    duplicate_document_ids,
     payment_tag_status,
     refresh_payment_tag,
+    related_duplicate_evidence,
 )
 from doc_intelligence_hub.modules.action_queue.pipeline import get_pipeline_progress, run_pipeline
 from doc_intelligence_hub.modules.action_queue.risk_scoring import recalculate_risk_scores
@@ -680,6 +682,7 @@ def _serialize_action_with_siblings(db: Session, action: Action) -> dict[str, An
     serialized["linked_document_count"] = len(documents)
     serialized["completion_suggestion"] = completion_suggestion(db, action)
     serialized["payment_tag"] = payment_tag_status(db, action)
+    serialized["related_duplicate_evidence"] = related_duplicate_evidence(db, action)
     return serialized
 
 
@@ -1462,6 +1465,15 @@ async def refresh_action_payment_tag(request: Request, action_id: int) -> dict[s
         client = make_paperless_client(request, timeout=15.0)
         try:
             await refresh_payment_tag(db, client, action.document_id)
+            for document_id in duplicate_document_ids(action.document_id):
+                try:
+                    await refresh_payment_tag(db, client, document_id)
+                except (*DOCUMENT_ACCESS_ERRORS, KeyError, TypeError, ValueError):
+                    logger.warning(
+                        "Could not refresh payment tag for related document %s",
+                        document_id,
+                        exc_info=True,
+                    )
         except DOCUMENT_ACCESS_ERRORS as exc:
             logger.warning(
                 "Could not refresh payment tag for document %s: %s", action.document_id, exc
@@ -1472,7 +1484,10 @@ async def refresh_action_payment_tag(request: Request, action_id: int) -> dict[s
             raise HTTPException(status_code=502, detail="Paperless tags could not be read") from exc
         finally:
             await client.aclose()
-        return {"payment_tag": payment_tag_status(db, action)}
+        return {
+            "payment_tag": payment_tag_status(db, action),
+            "related_duplicate_evidence": related_duplicate_evidence(db, action),
+        }
     finally:
         db.close()
 
