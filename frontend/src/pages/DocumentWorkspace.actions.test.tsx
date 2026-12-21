@@ -90,7 +90,25 @@ const actions = [
     document_date: '2026-10-10',
     version: 2,
     is_primary: true,
-    linked_documents: [],
+    linked_document_count: 2,
+    linked_documents: [
+      {
+        document_id: 101,
+        role: 'invoice',
+        title: 'Utility bill',
+        correspondent: 'City Utilities',
+        thumbnail_url: '/thumb/101',
+        preview_url: '/preview/101',
+      },
+      {
+        document_id: 303,
+        role: 'receipt',
+        title: 'Payment receipt',
+        correspondent: 'City Utilities',
+        thumbnail_url: '/thumb/303',
+        preview_url: '/preview/303',
+      },
+    ],
     history: [],
   },
   {
@@ -230,6 +248,16 @@ describe('DocumentWorkspace actions mode', () => {
     expect(screen.getByRole('button', { name: /PAY · Pay electric bill/ })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: /SIGN · Sign autopay authorization/ })).toBeInTheDocument();
     expect(screen.getByText('2 actions · PAY + SIGN')).toBeInTheDocument();
+  });
+
+  it('excludes the current document from related evidence and counts only other documents', async () => {
+    renderWorkspace();
+
+    await screen.findByRole('heading', { name: 'Utility bill' });
+    fireEvent.click(screen.getByRole('tab', { name: 'Related 1' }));
+
+    expect(screen.getByRole('link', { name: /Payment receipt/ })).toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: /Utility bill/ })).not.toBeInTheDocument();
   });
 
   it('filters action types from the compact filter popover', async () => {
