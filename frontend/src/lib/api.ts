@@ -329,12 +329,24 @@ export const endpoints = {
     documentCore: (id: string | number) => api.get(`/api/intake/documents/${id}/core`),
     documentRelationships: (id: string | number) =>
       api.get(`/api/intake/documents/${id}/relationships`),
-    relationshipCandidates: (id: string | number, query?: string) =>
-      api.get(
-        `/api/intake/documents/${id}/relationship-candidates${
-          query ? `?q=${encodeURIComponent(query)}` : ''
-        }`,
-      ),
+    relationshipCandidates: (id: string | number, query?: string, filters?: {
+      correspondent?: string;
+      documentType?: string;
+      amount?: string;
+      createdAfter?: string;
+    }) => {
+      const params = new URLSearchParams();
+      if (query?.trim()) params.set('q', query.trim());
+      if (filters) {
+        params.set('search', 'true');
+        if (filters.correspondent?.trim()) params.set('correspondent', filters.correspondent.trim());
+        if (filters.documentType?.trim()) params.set('document_type', filters.documentType.trim());
+        if (filters.amount?.trim()) params.set('amount', filters.amount.trim());
+        if (filters.createdAfter) params.set('created_after', filters.createdAfter);
+      }
+      const suffix = params.toString();
+      return api.get(`/api/intake/documents/${id}/relationship-candidates${suffix ? `?${suffix}` : ''}`);
+    },
     documentSuggestions: (id: string | number, refresh = false) =>
       api.get(`/api/intake/documents/${id}/suggestions${refresh ? '?refresh=true' : ''}`),
     documentActions: (id: string | number) => api.get(`/api/intake/documents/${id}/actions`),

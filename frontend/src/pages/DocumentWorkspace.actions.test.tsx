@@ -28,6 +28,9 @@ const {
   paymentCheckMock,
   checkPaymentMock,
   reviewPaymentCandidateMock,
+  documentRelationshipsMock,
+  relationshipCandidatesMock,
+  createPaymentEvidenceMock,
   refreshPaymentTagMock,
   dismissPaymentTagMock,
 } = vi.hoisted(() => ({
@@ -46,6 +49,9 @@ const {
   paymentCheckMock: vi.fn(),
   checkPaymentMock: vi.fn(),
   reviewPaymentCandidateMock: vi.fn(),
+  documentRelationshipsMock: vi.fn(),
+  relationshipCandidatesMock: vi.fn(),
+  createPaymentEvidenceMock: vi.fn(),
   refreshPaymentTagMock: vi.fn(),
   dismissPaymentTagMock: vi.fn(),
 }));
@@ -70,7 +76,10 @@ vi.mock('../lib/api', () => ({
     intake: {
       documentOcr: documentOcrMock,
       createAction: createActionMock,
+      documentRelationships: documentRelationshipsMock,
+      relationshipCandidates: relationshipCandidatesMock,
     },
+    relationships: { createPaymentEvidence: createPaymentEvidenceMock },
     ocrQuality: {
       documentDetail: ocrDocumentDetailMock,
       candidates: {
@@ -252,6 +261,9 @@ describe('DocumentWorkspace actions mode', () => {
     });
     actionsMock.mockResolvedValue({ actions: actions.map((action) => ({ ...action })), total: actions.length });
     todoDocumentsMock.mockResolvedValue({ documents: [] });
+    documentRelationshipsMock.mockResolvedValue({ relationships: [] });
+    relationshipCandidatesMock.mockResolvedValue({ candidates: [] });
+    createPaymentEvidenceMock.mockResolvedValue({ completion_offer: null });
     documentOcrMock.mockResolvedValue({ text: 'Extracted document text', quality_score: 86 });
     ocrDocumentDetailMock.mockImplementation((documentId: number) => Promise.resolve({
       document_id: documentId,
@@ -402,10 +414,52 @@ describe('DocumentWorkspace actions mode', () => {
     renderWorkspace();
 
     await screen.findByRole('heading', { name: 'Utility bill' });
-    fireEvent.click(screen.getByRole('tab', { name: 'Related 1' }));
+    fireEvent.click(screen.getByRole('tab', { name: 'Related' }));
 
-    expect(screen.getByRole('link', { name: /Payment receipt/ })).toBeInTheDocument();
+    expect(await screen.findByRole('link', { name: /Payment receipt/ })).toBeInTheDocument();
     expect(screen.queryByRole('link', { name: /Utility bill/ })).not.toBeInTheDocument();
+  });
+
+  it('finds and links payment evidence from the action without completing it', async () => {
+    const receipt = {
+      document: { id: 404, title: 'Receipt 404', created: '2026-10-12', thumbnail_url: '/thumb/404', preview_url: '/preview/404' },
+      suggested: false,
+      recommendation: {
+        source_document_id: 404, target_document_id: 101, relationship_type: 'supports',
+        confidence: 0.9, reason_codes: ['payment_evidence'], priority_adjustment: 0,
+        priority_explanation: '',
+      },
+    };
+    const secondReceipt = {
+      ...receipt,
+      document: { ...receipt.document, id: 405, title: 'Receipt 405' },
+      recommendation: { ...receipt.recommendation, source_document_id: 405 },
+    };
+    relationshipCandidatesMock.mockResolvedValueOnce({ candidates: [] }).mockResolvedValueOnce({ candidates: [receipt, secondReceipt] });
+    renderWorkspace();
+    await screen.findByRole('heading', { name: 'Utility bill' });
+    fireEvent.click(screen.getByRole('tab', { name: 'Related' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Find related' }));
+    expect(screen.getByLabelText('Correspondent')).toHaveValue('City Utilities');
+    expect(screen.getByLabelText('Amount')).toHaveValue(82.45);
+    expect(screen.getByLabelText('On or after')).toHaveValue('2026-10-10');
+    fireEvent.change(screen.getByLabelText('Search Paperless documents'), { target: { value: '404' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Search' }));
+    expect(await screen.findByText('Receipt 404')).toBeInTheDocument();
+    expect(relationshipCandidatesMock).toHaveBeenCalledWith(101, '404', {
+      correspondent: 'City Utilities', documentType: '', amount: '82.45', createdAfter: '2026-10-10',
+    });
+    expect(screen.getByRole('combobox', { name: 'Relationship type for Receipt 404' })).toHaveValue('payment_evidence');
+    fireEvent.click(screen.getAllByRole('button', { name: 'Add link' })[0]);
+    await waitFor(() => expect(createPaymentEvidenceMock).toHaveBeenCalledWith({
+      left_document_id: 101, right_document_id: 404,
+    }));
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Add link' })).toBeEnabled());
+    fireEvent.click(screen.getByRole('button', { name: 'Add link' }));
+    await waitFor(() => expect(createPaymentEvidenceMock).toHaveBeenCalledWith({
+      left_document_id: 101, right_document_id: 405,
+    }));
+    expect(updateActionMock).not.toHaveBeenCalled();
   });
 
   it('filters action types from the compact filter popover', async () => {
