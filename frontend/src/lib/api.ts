@@ -147,6 +147,10 @@ export const endpoints = {
       api.post(`/api/statements/series/${id}/candidate-merge/${sourceId}`),
   },
   documentSources: {
+    seriesContext: (documentId: number, signal?: AbortSignal) =>
+      api.get(`/api/documents/${documentId}/series-context`, signal),
+    recentSeriesDocuments: (seriesId: string, signal?: AbortSignal) =>
+      api.get(`/api/series/${encodeURIComponent(seriesId)}/recent-documents`, signal),
     sync: () => api.post('/api/sources/sync'),
     list: (params?: string) => api.get(`/api/sources${params ? `?${params}` : ''}`),
     get: (correspondentId: number) => api.get(`/api/sources/${correspondentId}`),

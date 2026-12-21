@@ -1,5 +1,6 @@
 import json
 
+from doc_intelligence_hub.core.paperless.client import PaperlessPage
 from doc_intelligence_hub.modules.statements.correspondent_models import (
     paperless_deployment_identity,
 )
@@ -265,6 +266,74 @@ def test_add_series_members_is_idempotent_source_scoped_and_preserves_policy(
         "new_source",
         "series_membership_changed",
     ]
+
+
+def test_document_series_context_is_source_scoped(client, app, mock_paperless, tmp_path):
+    _configure_database(app, tmp_path)
+    mock_paperless.list_correspondents.return_value = [
+        {"id": 42, "name": "Example Bank"},
+        {"id": 43, "name": "Other Bank"},
+    ]
+    assert client.post("/api/sources/sync").status_code == 200
+    for source_id in (42, 43):
+        assert (
+            client.post(
+                "/api/series",
+                json={
+                    "source_correspondent_id": source_id,
+                    "name": f"Series {source_id}",
+                    "kind": "statement",
+                    "document_ids": [source_id],
+                },
+            ).status_code
+            == 201
+        )
+    mock_paperless.get_document.return_value = {"id": 1, "correspondent": 42}
+    response = client.get("/api/documents/1/series-context")
+    assert response.status_code == 200
+    assert response.json()["correspondent_id"] == 42
+    assert [series["name"] for series in response.json()["series"]] == ["Series 42"]
+    mock_paperless.get_document.return_value = {"id": 1, "correspondent": None}
+    assert client.get("/api/documents/1/series-context").json() == {
+        "correspondent_id": None,
+        "series": [],
+    }
+
+
+def test_recent_series_documents_are_bounded_and_sorted_across_member_batches(
+    client, app, mock_paperless, tmp_path
+):
+    _configure_database(app, tmp_path)
+    mock_paperless.list_correspondents.return_value = [{"id": 42, "name": "Example Bank"}]
+    client.post("/api/sources/sync")
+    series = client.post(
+        "/api/series",
+        json={
+            "source_correspondent_id": 42,
+            "name": "History",
+            "kind": "statement",
+            "document_ids": list(range(1, 206)),
+        },
+    ).json()
+
+    async def page(*, page_size, ordering, scope_params):
+        assert page_size == 4
+        assert ordering == "-created,-id"
+        ids = [int(value) for value in scope_params["id__in"].split(",")]
+        assert len(ids) <= 200
+        documents = [
+            {"id": item, "title": f"Statement {item}", "created": f"2026-{item % 12 + 1:02}-01"}
+            for item in ids
+        ]
+        documents.sort(key=lambda item: (item["created"], item["id"]), reverse=True)
+        return PaperlessPage(results=tuple(documents[:4]), next_cursor=None, total_count=len(ids))
+
+    mock_paperless.list_document_page.side_effect = page
+    response = client.get(f"/api/series/{series['id']}/recent-documents")
+    assert response.status_code == 200
+    assert [item["id"] for item in response.json()] == [203, 191, 179, 167]
+    assert mock_paperless.list_document_page.await_count == 2
+    assert client.get("/api/series/missing/recent-documents").status_code == 404
 
 
 def test_combined_confirmation_stays_together_after_reanalysis(
