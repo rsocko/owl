@@ -83,6 +83,10 @@ beforeEach(() => {
   testTyrionMock.mockResolvedValue({
     status: 'connected',
     message: 'OWL successfully connected to Tyrion.',
+    checked_at: '2026-10-18T12:00:00Z',
+    monarch_status: 'authenticated',
+    monarch_message: 'The bridge reports an authenticated session. This does not test a live Monarch transaction query.',
+    monarch_mode: 'live',
   });
   updateSettingsMock.mockResolvedValue({ status: 'ok' });
   updateTyrionMock.mockResolvedValue({
@@ -143,14 +147,43 @@ describe('Action Queue settings', () => {
       });
       render(<Settings />);
 
-      expect(await screen.findAllByText('Saved · not tested')).toHaveLength(2);
+      expect(await screen.findAllByText('Saved · not tested')).toHaveLength(3);
       expect(screen.getAllByText('Connected')).toHaveLength(1);
 
       fireEvent.click(screen.getAllByRole('button', { name: /test connection/i })[0]);
 
-      await waitFor(() => expect(screen.getAllByText('Connected')).toHaveLength(3));
-      expect(screen.getAllByText('The effective configuration reached Tyrion successfully.')).toHaveLength(2);
+      await waitFor(() => expect(screen.getAllByText('Connected')).toHaveLength(4));
+      expect(screen.getAllByText('OWL successfully connected to Tyrion.')).toHaveLength(2);
+      expect(screen.getByText('Authenticated')).toBeInTheDocument();
+      expect(screen.getByText(/does not test a live Monarch transaction query/i)).toBeInTheDocument();
+      expect(screen.getByText(/Last tested/)).toBeInTheDocument();
       expect(testTyrionMock).toHaveBeenCalledWith();
+    });
+
+    it('shows an expired Monarch session separately from Tyrion connectivity', async () => {
+      getTyrionMock.mockResolvedValueOnce({
+        configured: true,
+        source: 'saved',
+        base_url: 'https://tyrion.test',
+        token_configured: true,
+        verify_ssl: true,
+        timeout_seconds: 30,
+      });
+      testTyrionMock.mockResolvedValueOnce({
+        status: 'connected',
+        message: 'OWL successfully connected to Tyrion.',
+        checked_at: '2026-10-18T12:00:00Z',
+        monarch_status: 'expired',
+        monarch_message: 'The Monarch session has expired. Sign in again in Tyrion.',
+        monarch_mode: 'demo',
+      });
+      render(<Settings />);
+      await screen.findAllByText('Saved · not tested');
+      fireEvent.click(screen.getAllByRole('button', { name: /test connection/i })[0]);
+      expect(await screen.findByText(/Session expired/)).toBeInTheDocument();
+      expect(screen.getByText(/Sign in again in Tyrion/)).toBeInTheDocument();
+      expect(screen.getByText(/demo mode/)).toBeInTheDocument();
+      expect(screen.getAllByText('Connected')).toHaveLength(4);
     });
 
     it('saves a user-managed Tyrion connection and verifies it server-side', async () => {
@@ -173,7 +206,7 @@ describe('Action Queue settings', () => {
         });
         expect(testTyrionMock).toHaveBeenCalledWith();
       });
-      await waitFor(() => expect(screen.getAllByText('Connected')).toHaveLength(3));
+      await waitFor(() => expect(screen.getAllByText('Connected')).toHaveLength(4));
       expect(screen.getByText('Tyrion configuration saved and connection verified.')).toBeInTheDocument();
       expect((screen.getByLabelText('API token') as HTMLInputElement).value).toBe('');
     });
@@ -189,7 +222,7 @@ describe('Action Queue settings', () => {
       });
       fireEvent.click(screen.getByRole('button', { name: /save tyrion configuration/i }));
 
-      expect(await screen.findAllByText('Connection failed')).toHaveLength(2);
+      expect(await screen.findAllByText('Connection failed')).toHaveLength(3);
       expect(screen.getByText(/configuration was saved, but the connection test failed/i)).toBeInTheDocument();
       expect(screen.getAllByText('Connected')).toHaveLength(1);
     });

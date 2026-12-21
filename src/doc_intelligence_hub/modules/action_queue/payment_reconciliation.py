@@ -853,17 +853,22 @@ class TyrionBillMatchingClient:
         url: str,
         api_token: str | None = None,
         transport: httpx.AsyncBaseTransport | None = None,
+        verify_ssl: bool = True,
+        timeout_seconds: float = TYRION_BILL_MATCH_TIMEOUT_SECONDS,
     ):
         self.url = url
         self.api_token = api_token
         self.transport = transport
+        self.verify_ssl = verify_ssl
+        self.timeout_seconds = timeout_seconds
 
     async def check(self, request: TyrionBillCheckRequestV2) -> TyrionBillMatchResponseV2:
         headers = {"Accept": "application/json"}
         if self.api_token:
             headers["Authorization"] = f"Bearer {self.api_token}"
         async with httpx.AsyncClient(
-            timeout=TYRION_BILL_MATCH_TIMEOUT_SECONDS,
+            timeout=self.timeout_seconds,
+            verify=self.verify_ssl,
             transport=self.transport,
         ) as client:
             response = await client.post(
@@ -1145,6 +1150,23 @@ class PaymentReconciliationService:
             ]
         )
         message = messages[state]
+        if state == "source_unavailable" and latest_run and latest_run.status == "source_unavailable":
+            message = {
+                "tyrion_not_configured": "Configure a Tyrion connection before checking for payment.",
+                "tyrion_timeout": "The payment check timed out. Check Tyrion and try again.",
+                "tyrion_transport_unavailable": "OWL could not reach the payment endpoint. Check the Tyrion connection and try again.",
+                "tyrion_http_401": "Tyrion rejected the payment check credentials. Check the Tyrion API token.",
+                "tyrion_http_403": "Tyrion denied the payment check. Check the Tyrion API token and permissions.",
+                "tyrion_http_404": "Tyrion's payment endpoint was not found. Check the Tyrion version and URL.",
+                "tyrion_http_500": "Tyrion could not complete the payment check. Check Tyrion logs and try again.",
+                "tyrion_http_502": "Tyrion could not complete the payment check. Check its bridge and logs.",
+                "tyrion_http_503": "Tyrion's payment service is unavailable. Check Tyrion and try again.",
+                "tyrion_http_504": "Tyrion's payment check timed out. Check its bridge and try again.",
+                "tyrion_response_invalid": "Tyrion returned an invalid payment response. Check its version and logs.",
+                "tyrion_request_ref_mismatch": "Tyrion returned a mismatched payment response. Check its version and logs.",
+                "tyrion_bill_ref_mismatch": "Tyrion returned a mismatched bill response. Check its version and logs.",
+                "tyrion_check_expired": "The payment check did not finish. Check Tyrion and try again.",
+            }.get(latest_run.error_code, message)
         if (
             latest_run
             and latest_run.status == "completed"

@@ -3,7 +3,7 @@ from __future__ import annotations
 import contextlib
 import logging
 import uuid
-from datetime import date
+from datetime import UTC, date, datetime
 from typing import Any, Literal
 
 import httpx
@@ -959,14 +959,71 @@ async def test_external_candidate_connection(
         timeout_seconds=connection["timeout_seconds"],
     )
     try:
-        await client.check_health()
+        health = await client.check_health()
+    except httpx.HTTPStatusError as exc:
+        try:
+            upstream_code = exc.response.json().get("error", {}).get("code")
+        except (ValueError, AttributeError):
+            upstream_code = None
+        if (
+            exc.response.status_code in {502, 504}
+            and isinstance(upstream_code, str)
+            and upstream_code in {
+                "bridge_health_check_failed",
+                "bridge_unavailable",
+                "bridge_timeout",
+                "bridge_contract_mismatch",
+                "invalid_bridge_response",
+            }
+        ):
+            return ExternalSignalConnectionTest(
+                status="connected",
+                message="OWL reached Tyrion, but Tyrion could not verify its bridge.",
+                checked_at=datetime.now(UTC),
+                monarch_status="unknown",
+                monarch_message="Check the Tyrion bridge service and its logs, then test again.",
+            )
+        _raise_external_signal_error(exc)
     except (httpx.HTTPError, ValueError) as exc:
         _raise_external_signal_error(exc)
     finally:
         await client.close()
+
+    monarch_status: Literal[
+        "authenticated", "authentication_required", "expired", "degraded", "unknown"
+    ] = "unknown"
+    monarch_message = "Tyrion did not return a recognized bridge status. Check its version and logs."
+    mode = None
+    if health is not None:
+        mode = health.mode
+        if not health.reachable:
+            monarch_message = "Tyrion reports its bridge is unreachable. Check the bridge service."
+        elif health.authState == "connected" and health.status == "ok":
+            monarch_status = "authenticated"
+            monarch_message = (
+                "The bridge reports an authenticated session. "
+                "This does not test a live Monarch transaction query."
+            )
+        elif health.authState == "unauthenticated":
+            monarch_status = "authentication_required"
+            monarch_message = "Sign in to Monarch in Tyrion, then test again."
+        elif health.authState == "expired":
+            monarch_status = "expired"
+            monarch_message = "The Monarch session has expired. Sign in again in Tyrion."
+        else:
+            monarch_status = "degraded"
+            monarch_message = "The Tyrion bridge reports a degraded state. Check its logs."
     return ExternalSignalConnectionTest(
-        status="connected",
-        message="OWL successfully connected to Tyrion.",
+        status="connected" if health is not None else "unverified",
+        message=(
+            "OWL successfully connected to Tyrion."
+            if health is not None
+            else "The server returned an unrecognized Tyrion health response."
+        ),
+        checked_at=datetime.now(UTC),
+        monarch_status=monarch_status,
+        monarch_message=monarch_message,
+        monarch_mode=mode,
     )
 
 

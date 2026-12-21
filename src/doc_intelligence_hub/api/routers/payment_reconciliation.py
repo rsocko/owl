@@ -9,11 +9,13 @@ import httpx
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 
 from doc_intelligence_hub.api.routers import (
+    load_statement_config_from_request,
     require_mission_control_auth,
     require_receipt_intake_auth,
 )
 from doc_intelligence_hub.modules.action_queue.database import get_session, init_db
 from doc_intelligence_hub.modules.action_queue.payment_reconciliation import (
+    TYRION_BILL_MATCH_TIMEOUT_SECONDS,
     IdempotencyConflictError,
     PaymentActionResult,
     PaymentCandidateDecisionRequest,
@@ -32,6 +34,10 @@ from doc_intelligence_hub.modules.action_queue.payment_reconciliation import (
     TyrionInvalidResponseError,
     TyrionReceiptEvidenceIngestRequest,
 )
+from doc_intelligence_hub.modules.statements.correspondent_models import (
+    paperless_deployment_identity,
+)
+from doc_intelligence_hub.modules.statements.database import Database as StatementsDatabase
 
 router = APIRouter(tags=["payment-reconciliation"])
 logger = logging.getLogger(__name__)
@@ -39,6 +45,47 @@ logger = logging.getLogger(__name__)
 
 def _public_payment_projection(projection: dict) -> dict:
     return {key: value for key, value in projection.items() if not key.startswith("_")}
+
+
+def _effective_bill_matching_credentials(request: Request) -> dict:
+    config = load_statement_config_from_request(request)
+    settings = request.app.state.hub_settings
+    paperless_url = settings.paperless_url or config.source.paperless_url
+
+    if paperless_url:
+        policy_db = StatementsDatabase(config.runtime.database_path)
+        try:
+            saved = policy_db.get_external_signal_credentials(
+                paperless_deployment_identity(paperless_url)
+            )
+        finally:
+            policy_db.close()
+        if saved is not None:
+            base_url = str(saved["base_url"]).rstrip("/")
+            bill_matching_url = (
+                base_url
+                if base_url.endswith("/api/connector/v1/bill-matches")
+                else f"{base_url}/api/connector/v1/bill-matches"
+            )
+            return {
+                "url": bill_matching_url,
+                "api_token": saved["api_token"],
+                "verify_ssl": bool(saved["verify_ssl"]),
+                "timeout_seconds": min(
+                    float(saved["timeout_seconds"]), TYRION_BILL_MATCH_TIMEOUT_SECONDS
+                ),
+            }
+
+    return {
+        "url": settings.tyrion_bill_matching_url,
+        "api_token": (
+            settings.tyrion_api_token.get_secret_value()
+            if settings.tyrion_api_token
+            else None
+        ),
+        "verify_ssl": True,
+        "timeout_seconds": TYRION_BILL_MATCH_TIMEOUT_SECONDS,
+    }
 
 
 def _finalize_interrupted_check(
@@ -290,7 +337,21 @@ async def _check_payment(request: Request, action_id: int, body: PaymentCheckReq
                 ).model_dump(mode="json")
 
             connector_ref = settings.tyrion_bill_matching_connector_ref
-            if not settings.tyrion_bill_matching_url:
+            try:
+                credentials = _effective_bill_matching_credentials(request)
+            except Exception:
+                logger.exception("Could not load Tyrion payment settings for action %s", action_id)
+                _finalize_interrupted_check(
+                    service,
+                    db,
+                    run.id,
+                    action_id=action_id,
+                    connector_ref=connector_ref,
+                    error_code="tyrion_check_failed",
+                )
+                raise
+            bill_matching_url = credentials["url"]
+            if not bill_matching_url:
                 projection = service.fail_check(
                     run.id,
                     connector_ref=connector_ref,
@@ -302,13 +363,12 @@ async def _check_payment(request: Request, action_id: int, body: PaymentCheckReq
                     idempotent=False,
                     payment=_public_payment_projection(projection),
                 ).model_dump(mode="json")
-            token = (
-                settings.tyrion_api_token.get_secret_value() if settings.tyrion_api_token else None
-            )
             try:
                 response = await TyrionBillMatchingClient(
-                    url=settings.tyrion_bill_matching_url,
-                    api_token=token,
+                    url=bill_matching_url,
+                    api_token=credentials["api_token"],
+                    verify_ssl=credentials["verify_ssl"],
+                    timeout_seconds=credentials["timeout_seconds"],
                 ).check(tyrion_request)
             except asyncio.CancelledError:
                 logger.warning("Tyrion payment check was cancelled for action %s", action_id)
