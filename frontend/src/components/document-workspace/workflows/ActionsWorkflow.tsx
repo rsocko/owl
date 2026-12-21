@@ -6,7 +6,7 @@ import {
   ChevronRight,
   ExternalLink,
 } from 'lucide-react';
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { Button, EmptyState, ErrorState, SkeletonLoader, Toast } from '../../ui';
 import {
@@ -362,6 +362,7 @@ export default function ActionsWorkflow() {
     !query.trim() || (document.title || '').toLowerCase().includes(query.trim().toLowerCase())
    )), [query, todoWithoutActiveActions]);
   const selectedTodo = todoDocuments.find((document) => document.id === selectedTodoId) ?? null;
+  const previousQueue = useRef({ actions, groups });
   const selectedAction = useMemo(
     () => actions.find((action) => action.id === selectedActionId) ?? null,
     [actions, selectedActionId],
@@ -396,12 +397,28 @@ export default function ActionsWorkflow() {
   }, [selectedAction, selectedTodoId, setSearchParams]);
 
   useEffect(() => {
+    const previous = previousQueue.current;
+    previousQueue.current = { actions, groups };
     if (selectedTodoId !== null) return;
     if (!groups.length) return;
     const selectedVisible = selectedAction?.document_id != null
       && groups.some((group) => group.documentId === selectedAction.document_id);
-    if (!selectedVisible) setSelectedActionId(groups[0].primary.id);
-  }, [groups, selectedAction?.document_id, selectedTodoId]);
+    if (!selectedVisible) {
+      const previousIndex = previous.groups.findIndex(
+        (group) => group.documentId === selectedAction?.document_id,
+      );
+      const candidates = previous.actions !== actions && previousIndex >= 0
+        ? [
+          ...previous.groups.slice(previousIndex + 1),
+          ...previous.groups.slice(0, previousIndex).reverse(),
+        ]
+        : [];
+      const next = candidates
+        .map((candidate) => groups.find((group) => group.documentId === candidate.documentId))
+        .find((group) => group != null);
+      setSelectedActionId((next ?? groups[0]).primary.id);
+    }
+  }, [actions, groups, selectedAction?.document_id, selectedTodoId]);
 
   const selectAction = (actionId: number) => {
     if (actionPanelDirty) {
