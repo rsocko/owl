@@ -354,7 +354,7 @@ class PaperlessEnricher:
 
         resolved_statuses = {"completed", "dismissed", "not_an_action"}
         if settings.remove_source_tag_on_resolve and status in resolved_statuses:
-            tags_to_remove = settings.monitor_tags
+            tags_to_remove = [tag for tag in settings.monitor_tags if tag.casefold() != "todo"]
             if tags_to_remove:
                 await self.client.remove_tags_from_document(document_id, tags_to_remove)
                 logger.info(
