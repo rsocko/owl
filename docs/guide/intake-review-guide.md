@@ -101,6 +101,11 @@ Actions can be edited directly. Fields include type, title, payee or owner,
 amount, due date, and reference. Inferred actions can be marked **Not an
 action**; user-added actions can be deleted.
 
+For credit card payment actions, OWL uses the labeled statement or new balance,
+not the minimum payment or credit limit. If the balance is unclear or
+conflicting, the amount is left blank for review. Existing corrections remain
+authoritative.
+
 **Mark done** records completion but leaves the action visible. **Undo
 completion** restores the pending state and appends a corrective lifecycle
 event. Completion history is not erased. Every action update uses the Action
