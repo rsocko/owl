@@ -1447,16 +1447,24 @@ async def get_intake_relationship_candidates(
             if search and direct_id is None:
                 candidate_correspondent = str(candidate_metadata.get("correspondent") or "")
                 candidate_type = str(candidate_metadata.get("document_type_name") or "")
-                if correspondent and candidate_correspondent and (
-                    correspondent.casefold() not in candidate_correspondent.casefold()
+                if (
+                    correspondent
+                    and candidate_correspondent
+                    and (correspondent.casefold() not in candidate_correspondent.casefold())
                 ):
                     continue
-                if document_type and candidate_type and (
-                    document_type.casefold() not in candidate_type.casefold()
+                if (
+                    document_type
+                    and candidate_type
+                    and (document_type.casefold() not in candidate_type.casefold())
                 ):
                     continue
                 candidate_amount = _relationship_amount(candidate_metadata.get("amount"))
-                if amount is not None and candidate_amount is not None and candidate_amount != amount:
+                if (
+                    amount is not None
+                    and candidate_amount is not None
+                    and candidate_amount != amount
+                ):
                     continue
                 candidate_date = candidate_metadata.get("document_date")
                 if created_after and candidate_date:
@@ -1511,8 +1519,10 @@ async def get_intake_relationship_candidates(
                     "priority_explanation": "No relationship priority adjustment",
                     "auto_create": False,
                 }
-            reference_amount = amount if search else _relationship_amount(
-                current_relationship_metadata.get("amount")
+            reference_amount = (
+                amount
+                if search
+                else _relationship_amount(current_relationship_metadata.get("amount"))
             )
             candidate_amount = _relationship_amount(candidate_metadata.get("amount"))
             if reference_amount is not None and candidate_amount == reference_amount:

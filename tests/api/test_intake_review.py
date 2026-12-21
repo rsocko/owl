@@ -312,12 +312,24 @@ def test_relationship_search_filters_receipts_and_keeps_unknown_metadata(client,
         custom_fields=[{"name": "Amount", "value": "82.45"}],
     )
     mock_paperless.list_documents.return_value = [
-        _document(id=70, title="Receipt", created="2026-10-15",
-                  custom_fields=[{"name": "Amount", "value": "82.45"}]),
-        _document(id=71, title="Wrong amount", created="2026-10-15",
-                  custom_fields=[{"name": "Amount", "value": "90"}]),
-        _document(id=72, title="Too early", created="2026-10-10",
-                  custom_fields=[{"name": "Amount", "value": "82.45"}]),
+        _document(
+            id=70,
+            title="Receipt",
+            created="2026-10-15",
+            custom_fields=[{"name": "Amount", "value": "82.45"}],
+        ),
+        _document(
+            id=71,
+            title="Wrong amount",
+            created="2026-10-15",
+            custom_fields=[{"name": "Amount", "value": "90"}],
+        ),
+        _document(
+            id=72,
+            title="Too early",
+            created="2026-10-10",
+            custom_fields=[{"name": "Amount", "value": "82.45"}],
+        ),
         _document(id=73, title="Missing amount", created="2026-10-15", custom_fields=[]),
     ]
 
@@ -342,10 +354,16 @@ def test_suggestions_rank_receipt_evidence_beyond_first_page(client, mock_paperl
         title="Invoice", custom_fields=[{"name": "Amount", "value": "82.45"}]
     )
     mock_paperless.list_documents.return_value = [
-        *[_document(id=100 + index, title="Earlier statement", created="2026-09-01")
-          for index in range(20)],
-        _document(id=500, title="Payment receipt", created="2026-10-15",
-                  custom_fields=[{"name": "Amount", "value": "82.45"}]),
+        *[
+            _document(id=100 + index, title="Earlier statement", created="2026-09-01")
+            for index in range(20)
+        ],
+        _document(
+            id=500,
+            title="Payment receipt",
+            created="2026-10-15",
+            custom_fields=[{"name": "Amount", "value": "82.45"}],
+        ),
     ]
 
     response = client.get("/api/intake/documents/42/relationship-candidates")
