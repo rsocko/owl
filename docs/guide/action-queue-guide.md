@@ -87,13 +87,14 @@ Select **Payment receipt / evidence** to link each receipt to the invoice. OWL
 stores the relationship and attempts to project it to Paperless. Linking evidence
 does not itself complete the action; any offered completion is a separate choice.
 
-Choose **Check for duplicates** in the Related tab to compare the current document
+Choose **Check for duplicates** in the Related tab's **Suggested** section to compare the current document
 with Paperless documents, including their Action Queue items. Matches use identical
 content, a shared correspondent and reference, or matching correspondent, date and
 document title or action. Results are suggestions, not proof; review the linked
-documents and actions. The check works independently of automatic detection and does
-not merge documents, change actions, or mark payments complete. Choose **Link as
-possible duplicate** to confirm a candidate as a visible relationship. The linked
+documents and actions. Matches appear as **Possible duplicate** suggestions, alongside
+other suggested relationships. The check works independently of automatic detection and does
+not merge documents, change actions, or mark payments complete. Choose **Possible duplicate**
+and **Add link** to confirm a candidate as a visible relationship. The linked
 document's PAID tag and completed actions of the same type are advisory evidence on
 the open action; refresh payment tags to update the tag evidence. OWL never completes
 an action solely because of this link. Missing metadata can
