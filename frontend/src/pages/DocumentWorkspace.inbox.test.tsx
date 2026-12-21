@@ -481,6 +481,27 @@ describe('DocumentWorkspace inbox mode', () => {
     expect(fetch).toHaveBeenCalledWith('/api/statements/documents/7/preview', expect.objectContaining({ signal: expect.any(AbortSignal) }));
   });
 
+  it('uses the same editable related-document lookup in Inbox', async () => {
+    relationshipCandidatesMock.mockResolvedValue({
+      candidates: [],
+      search_defaults: { correspondent: 'Example Co', amount: '82.45', created_after: '2026-09-14' },
+    });
+    renderPage('/inbox?document=1&tab=related');
+    fireEvent.click(await screen.findByRole('button', { name: 'Find related' }));
+    expect(screen.getByLabelText('Correspondent')).toHaveValue('Example Co');
+    fireEvent.change(screen.getByLabelText('Document type'), { target: { value: 'Receipt' } });
+    fireEvent.change(screen.getByLabelText('Amount'), { target: { value: '' } });
+    fireEvent.change(screen.getByLabelText('Search Paperless documents'), {
+      target: { value: 'https://paperless.example/documents/7/details' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Search' }));
+    await waitFor(() => expect(relationshipCandidatesMock).toHaveBeenLastCalledWith(
+      1, 'https://paperless.example/documents/7/details',
+      expect.objectContaining({ correspondent: 'Example Co', documentType: 'Receipt', amount: '' }),
+    ));
+    expect(await screen.findByText(/No unlinked documents found/)).toBeInTheDocument();
+  });
+
   it('reloads relationships when analysis is refreshed', async () => {
     refreshMock.mockResolvedValue({
       core: core(1),

@@ -12,10 +12,12 @@ import {
   Trash2,
   X,
 } from 'lucide-react';
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { endpoints } from '../lib/api';
 import DocumentViewerModal from './DocumentViewerModal';
+import DocumentRelatedTab, { type RelatedDocument as LinkedEvidence } from './document-workspace/tabs/DocumentRelatedTab';
 import { Button, EmptyState, ErrorState, SkeletonLoader } from './ui';
+import '../styles/document-workspace-inbox.css';
 
 type RelationshipType = 'follows' | 'supersedes' | 'supports' | 'same_sequence';
 type RelationshipChoice = RelationshipType | 'payment_evidence';
@@ -28,6 +30,7 @@ interface RelatedDocument {
   document_type_name?: string | null;
   thumbnail_url: string;
   preview_url: string;
+  amount?: string | number | null;
 }
 
 interface DocumentRelationship {
@@ -61,6 +64,15 @@ interface CurrentDocument {
   title: string;
   created?: string | null;
   document_type_name?: string | null;
+  correspondent?: string | null;
+  amount?: number | null;
+}
+
+interface CandidateResponse {
+  candidates: RelationshipCandidate[];
+  search_defaults?: { correspondent?: string | null; amount?: string | number | null; created_after?: string | null };
+  scan_truncated?: boolean;
+  results_truncated?: boolean;
 }
 
 interface CompletionOffer {
@@ -99,15 +111,26 @@ export default function DocumentRelationshipsPanel({
   document,
   onToast,
   refreshKey = 0,
+  onChanged,
+  additionalEvidence = [],
 }: {
   document: CurrentDocument;
   onToast: (message: string, tone?: 'success' | 'error') => void;
   refreshKey?: number;
+  onChanged?: () => Promise<void>;
+  additionalEvidence?: LinkedEvidence[];
 }) {
   const [relationships, setRelationships] = useState<DocumentRelationship[]>([]);
   const [suggestions, setSuggestions] = useState<RelationshipCandidate[]>([]);
   const [searchResults, setSearchResults] = useState<RelationshipCandidate[]>([]);
   const [query, setQuery] = useState('');
+  const [correspondent, setCorrespondent] = useState('');
+  const [documentType, setDocumentType] = useState('');
+  const [amount, setAmount] = useState('');
+  const [createdAfter, setCreatedAfter] = useState('');
+  const [searched, setSearched] = useState(false);
+  const [searchWarning, setSearchWarning] = useState('');
+  const [suggestionsLimited, setSuggestionsLimited] = useState(false);
   const [addOpen, setAddOpen] = useState(false);
   const [loading, setLoading] = useState(true);
   const [searching, setSearching] = useState(false);
@@ -116,6 +139,9 @@ export default function DocumentRelationshipsPanel({
   const [types, setTypes] = useState<Record<number, RelationshipChoice>>({});
   const [preview, setPreview] = useState<RelatedDocument | null>(null);
   const [completionOffer, setCompletionOffer] = useState<CompletionOffer | null>(null);
+  const initializedDocument = useRef<number | null>(null);
+  const documentContext = useRef(document);
+  documentContext.current = document;
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -126,10 +152,18 @@ export default function DocumentRelationshipsPanel({
         endpoints.intake.relationshipCandidates(document.id),
       ]) as [
         { relationships: DocumentRelationship[] },
-        { candidates: RelationshipCandidate[] },
+        CandidateResponse,
       ];
       setRelationships(relationshipResponse.relationships);
       setSuggestions(suggestionResponse.candidates);
+      setSuggestionsLimited(Boolean(suggestionResponse.scan_truncated || suggestionResponse.results_truncated));
+      if (initializedDocument.current !== document.id) {
+        const current = documentContext.current;
+        setCorrespondent(current.correspondent || suggestionResponse.search_defaults?.correspondent || '');
+        setAmount(String(current.amount ?? suggestionResponse.search_defaults?.amount ?? ''));
+        setCreatedAfter((current.created || suggestionResponse.search_defaults?.created_after || '').slice(0, 10));
+        initializedDocument.current = document.id;
+      }
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : 'Related documents could not be loaded.');
     } finally {
@@ -142,6 +176,9 @@ export default function DocumentRelationshipsPanel({
     setSearchResults([]);
     setAddOpen(false);
     setCompletionOffer(null);
+    setDocumentType('');
+    setSearched(false);
+    setSearchWarning('');
     void load();
   }, [load, refreshKey]);
 
@@ -159,6 +196,9 @@ export default function DocumentRelationshipsPanel({
     )),
     [relationships],
   );
+  const otherEvidence = additionalEvidence.filter((item) => !relationships.some((relationship) => (
+    relationship.source_document_id === item.document_id || relationship.target_document_id === item.document_id
+  )));
   const timeline = useMemo(() => {
     const nodes = [
       {
@@ -186,14 +226,23 @@ export default function DocumentRelationshipsPanel({
   }, [document, lifecycle]);
 
   const runSearch = async () => {
-    if (!query.trim()) return;
     setSearching(true);
+    setSearched(false);
+    setSearchWarning('');
+    setSearchResults([]);
     try {
       const response = await endpoints.intake.relationshipCandidates(
         document.id,
         query.trim(),
-      ) as { candidates: RelationshipCandidate[] };
+        { correspondent, documentType, amount, createdAfter },
+      ) as CandidateResponse;
       setSearchResults(response.candidates);
+      setSearched(true);
+      if (response.scan_truncated) {
+        setSearchWarning('Only the first 200 Paperless results were checked. Add search text to narrow the results.');
+      } else if (response.results_truncated) {
+        setSearchWarning('Only the top matches are shown. Add search text or filters to narrow the results.');
+      }
     } catch (reason) {
       onToast(
         reason instanceof Error ? reason.message : 'Related document search failed.',
@@ -207,7 +256,9 @@ export default function DocumentRelationshipsPanel({
   const addRelationship = async (candidate: RelationshipCandidate) => {
     const suggestedPaymentEvidence = (
       candidate.recommendation.relationship_type === 'supports'
-      && candidate.recommendation.reason_codes.includes('payment_evidence')
+      && candidate.recommendation.reason_codes.some((reason) => (
+        reason === 'payment_evidence' || reason === 'possible_payment_receipt'
+      ))
     );
     const selectedType = types[candidate.document.id]
       || (suggestedPaymentEvidence ? 'payment_evidence' : candidate.recommendation.relationship_type);
@@ -220,15 +271,16 @@ export default function DocumentRelationshipsPanel({
       : candidate.document.id;
     setBusyKey(`add-${candidate.document.id}`);
     try {
+      let projection: { synced?: boolean; error?: string | null } | null | undefined;
       if (selectedType === 'payment_evidence') {
         const response = await endpoints.relationships.createPaymentEvidence({
           left_document_id: document.id,
           right_document_id: candidate.document.id,
-        }) as { completion_offer?: CompletionOffer | null };
+        }) as { completion_offer?: CompletionOffer | null; projection?: typeof projection };
         setCompletionOffer(response.completion_offer || null);
-        onToast(`${candidate.document.title} linked as payment evidence.`);
+        projection = response.projection;
       } else {
-        await endpoints.relationships.create({
+        const response = await endpoints.relationships.create({
           source_document_id: sourceDocumentId,
           target_document_id: targetDocumentId,
           relationship_type: selectedType,
@@ -237,13 +289,20 @@ export default function DocumentRelationshipsPanel({
           reason_codes: candidate.recommendation.reason_codes,
           priority_adjustment: candidate.recommendation.priority_adjustment,
           priority_explanation: candidate.recommendation.priority_explanation,
-        });
-        onToast(`${candidate.document.title} linked.`);
+        }) as { projection?: typeof projection };
+        projection = response.projection;
       }
+      onToast(
+        projection?.synced === false
+          ? `Linked in OWL, but Paperless sync failed: ${projection.error || 'Retry relationship sync.'}`
+          : `${candidate.document.title} linked${selectedType === 'payment_evidence' ? ' as payment evidence' : ''}.`,
+        projection?.synced === false ? 'error' : 'success',
+      );
       setSearchResults((current) => current.filter(
         (item) => item.document.id !== candidate.document.id,
       ));
       await load();
+      await onChanged?.();
     } catch (reason) {
       onToast(reason instanceof Error ? reason.message : 'Document could not be linked.', 'error');
     } finally {
@@ -261,6 +320,7 @@ export default function DocumentRelationshipsPanel({
       });
       setCompletionOffer(null);
       onToast('Payment obligation marked done.');
+      await onChanged?.();
     } catch (reason) {
       onToast(
         reason instanceof Error ? reason.message : 'The payment obligation could not be completed.',
@@ -274,9 +334,17 @@ export default function DocumentRelationshipsPanel({
   const removeRelationship = async (relationship: DocumentRelationship) => {
     setBusyKey(`remove-${relationship.id}`);
     try {
-      await endpoints.relationships.remove(relationship.id);
+      const response = await endpoints.relationships.remove(relationship.id) as {
+        projection?: { synced?: boolean; error?: string | null } | null;
+      };
       setRelationships((current) => current.filter((item) => item.id !== relationship.id));
-      onToast('Document link removed.');
+      onToast(
+        response.projection?.synced === false
+          ? `Removed in OWL, but Paperless sync failed: ${response.projection.error || 'Retry relationship sync.'}`
+          : 'Document link removed.',
+        response.projection?.synced === false ? 'error' : 'success',
+      );
+      await onChanged?.();
     } catch (reason) {
       onToast(reason instanceof Error ? reason.message : 'Document link could not be removed.', 'error');
     } finally {
@@ -286,7 +354,11 @@ export default function DocumentRelationshipsPanel({
 
   const candidateCard = (candidate: RelationshipCandidate, suggested: boolean) => {
     const selectedType = types[candidate.document.id]
-      || candidate.recommendation.relationship_type;
+      || (candidate.recommendation.relationship_type === 'supports'
+        && candidate.recommendation.reason_codes.some((reason) => (
+          reason === 'payment_evidence' || reason === 'possible_payment_receipt'
+        ))
+        ? 'payment_evidence' : candidate.recommendation.relationship_type);
     return (
       <article className="intake-related-candidate" key={candidate.document.id}>
         <button
@@ -309,9 +381,12 @@ export default function DocumentRelationshipsPanel({
             {candidate.document.document_type_name || 'Type not set'}
           </span>
           <span>{formatDate(candidate.document.created)}</span>
+          {candidate.document.amount != null
+            ? <span>Amount: {candidate.document.amount}</span>
+            : amount ? <span>Amount unavailable</span> : null}
           {candidate.recommendation.reason_codes.length ? (
             <div className="intake-related-reasons">
-              {candidate.recommendation.reason_codes.slice(0, 3).map((reason) => (
+              {candidate.recommendation.reason_codes.slice(0, 5).map((reason) => (
                 <span key={reason}>{reasonLabel(reason)}</span>
               ))}
             </div>
@@ -362,7 +437,7 @@ export default function DocumentRelationshipsPanel({
         </div>
         <Button size="sm" onClick={() => setAddOpen((open) => !open)}>
           {addOpen ? <X size={15} /> : <Plus size={15} />}
-          {addOpen ? 'Close search' : 'Add related'}
+          {addOpen ? 'Close search' : 'Find related'}
         </Button>
       </div>
 
@@ -404,7 +479,7 @@ export default function DocumentRelationshipsPanel({
               <input
                 aria-label="Search Paperless documents"
                 value={query}
-                placeholder="Search title, correspondent, account, or invoice…"
+                placeholder="Search text, Paperless URL, or document ID"
                 onChange={(event) => setQuery(event.target.value)}
                 onKeyDown={(event) => {
                   if (event.key === 'Enter') {
@@ -414,18 +489,26 @@ export default function DocumentRelationshipsPanel({
                 }}
               />
             </label>
-            <Button disabled={searching || !query.trim()} onClick={() => void runSearch()}>
+            <Button disabled={searching} onClick={() => void runSearch()}>
               {searching ? 'Searching…' : 'Search'}
             </Button>
           </div>
+          <div className="intake-related-filters">
+            <label>Correspondent<input value={correspondent} onChange={(event) => setCorrespondent(event.target.value)} /></label>
+            <label>Document type<input value={documentType} onChange={(event) => setDocumentType(event.target.value)} placeholder="e.g. Receipt" /></label>
+            <label>Amount<input type="number" min="0" step="0.01" value={amount} onChange={(event) => setAmount(event.target.value)} /></label>
+            <label>On or after<input type="date" value={createdAfter} onChange={(event) => setCreatedAfter(event.target.value)} /></label>
+          </div>
+          <p className="intake-related-search-hint">Clear filters to broaden the search. Documents with missing metadata remain visible. A URL or ID looks up that document directly.</p>
+          {searchWarning ? <p role="status" className="intake-related-search-hint">{searchWarning}</p> : null}
           {searchResults.length ? (
             <div className="intake-related-candidates">
               {searchResults.map((candidate) => candidateCard(candidate, false))}
             </div>
-          ) : query && !searching ? (
-            <p className="intake-related-search-hint">No results yet. Search to find any Paperless document.</p>
+          ) : searched && !searching ? (
+            <p className="intake-related-search-hint">No unlinked documents found. Broaden the filters or try a document ID.</p>
           ) : (
-            <p className="intake-related-search-hint">Confirmed links are written to OWL and projected to Paperless.</p>
+            <p className="intake-related-search-hint">Confirm a link to save it in OWL and project it to Paperless.</p>
           )}
         </section>
       ) : null}
@@ -521,12 +604,15 @@ export default function DocumentRelationshipsPanel({
         )}
       </section>
 
-      {suggestions.length ? (
+      {otherEvidence.length ? <DocumentRelatedTab documents={otherEvidence} /> : null}
+
+      {suggestions.length || suggestionsLimited ? (
         <section className="intake-relationship-section intake-suggestions-section">
           <div className="intake-relationship-section-title">
             <Sparkles size={17} />
             <div><h4>Suggested</h4><p>Potential matches from correspondent, type, account, and obligation signals.</p></div>
           </div>
+          {suggestionsLimited ? <p className="intake-related-search-hint">Suggestions are limited. Use Find related to search for other documents.</p> : null}
           <div className="intake-related-candidates">
             {suggestions.map((candidate) => candidateCard(candidate, true))}
           </div>
