@@ -530,6 +530,32 @@ class TestPipelineErrorIsolation:
         finally:
             session.close()
 
+    def test_reanalysis_refreshes_existing_document_title(self, db):
+        pipeline = Pipeline()
+        pipeline._correspondent_cache = {}
+        pipeline._doc_type_cache = {}
+        pipeline._tag_cache = {}
+        session = get_session()
+        try:
+            doc = {"id": 42, "title": "Original title", "tags": []}
+            action = pipeline._store_action(
+                session,
+                doc,
+                VALID_EXTRACTION["actions"][0],
+                VALID_EXTRACTION["document_assessment"],
+            )
+            session.commit()
+            updated = pipeline._store_action(
+                session,
+                {**doc, "title": "Corrected title"},
+                VALID_EXTRACTION["actions"][0],
+                VALID_EXTRACTION["document_assessment"],
+            )
+            assert updated.id == action.id
+            assert updated.document_title == "Corrected title"
+        finally:
+            session.close()
+
     def test_store_action_does_not_transfer_corrections_by_ordinal(self, db):
         pipeline = Pipeline()
         pipeline._correspondent_cache = {}

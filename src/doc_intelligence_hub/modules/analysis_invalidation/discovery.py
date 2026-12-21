@@ -21,6 +21,7 @@ from .models import InvalidationReason
 from .service import AnalysisFreshnessService
 
 AnalysisCallback = Callable[[int], Awaitable[dict[str, Any] | None]]
+MetadataCallback = Callable[[dict[str, Any]], Awaitable[None]]
 SessionFactory = Callable[[], Session]
 
 
@@ -64,6 +65,7 @@ class IncrementalDiscoveryService:
         *,
         client: Any,
         analyze: AnalysisCallback,
+        refresh_metadata: MetadataCallback | None = None,
         cursor_name: str = "paperless-analysis",
         page_size: int | None = None,
         overlap_seconds: int | None = None,
@@ -115,6 +117,7 @@ class IncrementalDiscoveryService:
             await self._process_document(
                 document=document,
                 analyze=analyze,
+                refresh_metadata=refresh_metadata,
                 governed_custom_field_ids=selected_ids,
                 ignored_tag_ids=ignored_tags,
                 dry_run=dry_run,
@@ -126,6 +129,7 @@ class IncrementalDiscoveryService:
             await self._scan_stream(
                 client=client,
                 analyze=analyze,
+                refresh_metadata=refresh_metadata,
                 cursor_name=cursor_name,
                 stream_name=stream_name,
                 page_size=effective_page_size,
@@ -144,6 +148,7 @@ class IncrementalDiscoveryService:
         *,
         client: Any,
         analyze: AnalysisCallback,
+        refresh_metadata: MetadataCallback | None = None,
         document_ids: list[int] | None = None,
         added_after: str | None = None,
         added_before: str | None = None,
@@ -204,6 +209,7 @@ class IncrementalDiscoveryService:
             await self._process_document(
                 document=document,
                 analyze=analyze,
+                refresh_metadata=refresh_metadata,
                 governed_custom_field_ids=governed_custom_field_ids or set(),
                 ignored_tag_ids=ignored_tag_ids or set(),
                 dry_run=dry_run,
@@ -218,6 +224,7 @@ class IncrementalDiscoveryService:
         *,
         client: Any,
         analyze: AnalysisCallback,
+        refresh_metadata: MetadataCallback | None,
         cursor_name: str,
         stream_name: str,
         page_size: int,
@@ -254,6 +261,7 @@ class IncrementalDiscoveryService:
             await self._process_document(
                 document=document,
                 analyze=analyze,
+                refresh_metadata=refresh_metadata,
                 governed_custom_field_ids=governed_custom_field_ids,
                 ignored_tag_ids=ignored_tag_ids,
                 dry_run=dry_run,
@@ -287,6 +295,7 @@ class IncrementalDiscoveryService:
         *,
         document: dict[str, Any],
         analyze: AnalysisCallback,
+        refresh_metadata: MetadataCallback | None,
         governed_custom_field_ids: set[int],
         ignored_tag_ids: set[int],
         dry_run: bool,
@@ -294,6 +303,8 @@ class IncrementalDiscoveryService:
         forced_reason: str | None = None,
     ) -> None:
         document_id = int(document["id"])
+        if refresh_metadata is not None and not dry_run:
+            await refresh_metadata(document)
         source_fingerprint, content_identity, metadata_fields = document_source_fingerprint(
             document,
             governed_custom_field_ids=governed_custom_field_ids,
@@ -309,7 +320,8 @@ class IncrementalDiscoveryService:
             elif state.pending_source_fingerprint == source_fingerprint:
                 reason = state.pending_reason or "retry_pending"
             else:
-                self._touch_document_state(document)
+                if not dry_run:
+                    self._touch_document_state(document)
                 result["unchanged"] += 1
                 return
 

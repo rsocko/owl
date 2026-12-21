@@ -9,10 +9,44 @@ from unittest.mock import AsyncMock, patch
 import pytest
 
 from doc_intelligence_hub.api.routers.analysis_invalidation import (
+    _action_metadata_refresher,
     _matches_action_queue_scope,
 )
 from doc_intelligence_hub.modules.analysis_invalidation import config as ai_config
 from doc_intelligence_hub.modules.analysis_invalidation.database import init_db
+
+
+@pytest.mark.asyncio
+async def test_external_metadata_refresh_uses_current_document_and_preserves_action(
+    app, seed_actions, mock_paperless
+):
+    from doc_intelligence_hub.modules.action_queue.database import Action, get_session
+
+    mock_paperless.get_document.return_value = {
+        "id": 1,
+        "title": "Current Paperless title",
+        "correspondent": 2,
+        "document_type": 1,
+        "created": "2026-01-03",
+        "tags": [2],
+        "custom_fields": [{"field": 20, "value": 123.45}],
+    }
+    refresh = _action_metadata_refresher(
+        mock_paperless, [{"id": 20, "name": "Document Amount", "data_type": "float"}]
+    )
+    await refresh({"id": 1, "title": "Older scan result"})
+    await refresh({"id": 1, "title": "Older scan result"})
+    db = get_session()
+    try:
+        action = db.query(Action).filter_by(document_id=1).one()
+        assert action.document_title == "Current Paperless title"
+        assert action.correspondent == "Aetna"
+        assert action.document_amount == 123.45
+        assert action.title == "Pay electric bill"
+        assert action.status == "pending"
+        assert action.version == 2
+    finally:
+        db.close()
 
 
 @pytest.fixture()

@@ -101,6 +101,39 @@ async def test_first_incremental_run_bootstraps_without_full_corpus_scan(discove
 
 
 @pytest.mark.asyncio
+async def test_metadata_refresh_runs_even_for_unchanged_analysis_and_not_in_dry_run(discovery_db):
+    document = _document(1, timestamp="2026-10-18T13:00:00Z")
+    client = FakePaperlessClient([document])
+    service = IncrementalDiscoveryService()
+    analyzed: list[int] = []
+    refreshed: list[int] = []
+
+    async def refresh(doc):
+        refreshed.append(doc["id"])
+
+    await service.reconcile(
+        client=client,
+        analyze=lambda document_id: _record(analyzed, document_id),
+        now=datetime(2026, 10, 18, 12, 0, tzinfo=UTC),
+    )
+    client.pages[("modified,id", None)] = PaperlessPage((document,), None, 1)
+    await service.reconcile(
+        client=client, analyze=lambda doc_id: _record(analyzed, doc_id), refresh_metadata=refresh
+    )
+    await service.reconcile(
+        client=client, analyze=lambda doc_id: _record(analyzed, doc_id), refresh_metadata=refresh
+    )
+    await service.reconcile(
+        client=client,
+        analyze=lambda doc_id: _record(analyzed, doc_id),
+        refresh_metadata=refresh,
+        dry_run=True,
+    )
+    assert analyzed == [1]
+    assert refreshed == [1, 1]
+
+
+@pytest.mark.asyncio
 async def test_scan_cursor_survives_restart_and_equal_timestamps(discovery_db):
     timestamp = "2026-10-18T13:00:00Z"
     first = _document(10, timestamp=timestamp)

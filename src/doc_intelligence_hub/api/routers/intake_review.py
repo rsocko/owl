@@ -21,6 +21,7 @@ from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from doc_intelligence_hub.api.document_summary import build_document_summary
 from doc_intelligence_hub.api.routers import make_paperless_client
 from doc_intelligence_hub.api.routers.action_queue import (
+    _refresh_document_action_metadata,
     _serialize_action_with_siblings,
     _sync_action_queue_settings,
 )
@@ -2126,6 +2127,36 @@ async def save_intake_document(
                         "current_modified": updated.get("modified"),
                     },
                 ) from exc
+
+        if patch or replayed:
+            try:
+                taxonomies = await _load_taxonomies(client)
+                schema = resolve_metadata_schema(
+                    taxonomies["custom_fields"],
+                    (MetadataFieldKey.DOCUMENT_AMOUNT, MetadataFieldKey.DOCUMENT_DUE_DATE),
+                )
+                if action_db is None:
+                    init_db()
+                    action_db = get_session()
+                _refresh_document_action_metadata(
+                    action_db,
+                    updated,
+                    {item["id"]: item["name"] for item in taxonomies["correspondents"]},
+                    {item["id"]: item["name"] for item in taxonomies["tags"]},
+                    {item["id"]: item["name"] for item in taxonomies["document_types"]},
+                    schema,
+                )
+                action_db.commit()
+            except Exception:
+                if action_db is not None:
+                    action_db.rollback()
+                logger.exception("Paperless write succeeded but action metadata refresh failed")
+                warnings.append(
+                    {
+                        "code": "action_metadata_refresh_failed",
+                        "message": "Action Queue metadata could not be refreshed from Paperless.",
+                    }
+                )
 
         audit_paperless_write(
             logger,

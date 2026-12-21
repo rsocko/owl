@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 from datetime import date
+from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
 import httpx
@@ -9,7 +10,10 @@ import pytest
 from fastapi import Request
 from pydantic import SecretStr
 
-from doc_intelligence_hub.api.routers.payment_reconciliation import _check_payment
+from doc_intelligence_hub.api.routers.payment_reconciliation import (
+    _check_payment,
+    _effective_bill_matching_credentials,
+)
 from doc_intelligence_hub.modules.action_queue.database import (
     Action,
     Obligation,
@@ -26,6 +30,53 @@ from doc_intelligence_hub.modules.action_queue.payment_reconciliation import (
 
 RECEIPT_HEADERS = {"Authorization": "Bearer receipt-intake-test-token"}
 MC_HEADERS = {"Authorization": "Bearer mc-secret"}
+
+
+def test_bill_matching_uses_ui_saved_tyrion_connection() -> None:
+    app = SimpleNamespace(
+        state=SimpleNamespace(
+            hub_settings=SimpleNamespace(
+                paperless_url="http://paperless.test",
+                tyrion_bill_matching_url="http://deployment.test/api/connector/v1/bill-matches",
+                tyrion_api_token=SecretStr("deployment-token"),
+            )
+        )
+    )
+    request = Request({"type": "http", "app": app})
+    config = SimpleNamespace(
+        runtime=SimpleNamespace(database_path="data/test.db"),
+        source=SimpleNamespace(paperless_url=None),
+    )
+
+    policy_db = SimpleNamespace(
+        get_external_signal_credentials=lambda _deployment_id: {
+            "base_url": "https://tyrion.socko.us",
+            "api_token": "saved-token",
+            "verify_ssl": False,
+            "timeout_seconds": 45,
+        },
+        close=lambda: None,
+    )
+
+    with (
+        patch(
+            "doc_intelligence_hub.api.routers.payment_reconciliation."
+            "load_statement_config_from_request",
+            return_value=config,
+        ),
+        patch(
+            "doc_intelligence_hub.api.routers.payment_reconciliation.StatementsDatabase",
+            return_value=policy_db,
+        ),
+    ):
+        credentials = _effective_bill_matching_credentials(request)
+
+    assert credentials == {
+        "url": "https://tyrion.socko.us/api/connector/v1/bill-matches",
+        "api_token": "saved-token",
+        "verify_ssl": False,
+        "timeout_seconds": 30.0,
+    }
 
 
 def _seed_obligation() -> None:
@@ -538,6 +589,7 @@ async def test_tyrion_failures_record_distinct_durable_reason_codes(
         )
 
     assert result["status"] == "source_unavailable"
+    assert result["payment"]["message"] != "The payment source could not complete the check."
     db = get_session()
     try:
         run = db.query(PaymentCheckRun).filter_by(action_id=action_id).one()

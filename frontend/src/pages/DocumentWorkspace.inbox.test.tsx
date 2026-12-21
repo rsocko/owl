@@ -816,6 +816,20 @@ describe('DocumentWorkspace inbox mode', () => {
     ));
   });
 
+  it('shows every warning when a save has multiple partial failures', async () => {
+    saveDocumentMock.mockResolvedValueOnce({
+      filed: false,
+      warnings: [
+        { message: 'Automatic reanalysis could not be scheduled.' },
+        { message: 'Action Queue metadata could not be refreshed from Paperless.' },
+      ],
+    });
+    renderPage();
+    fireEvent.change(await screen.findByLabelText('Title'), { target: { value: 'New title' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
+    expect(await screen.findByText(/Automatic reanalysis could not be scheduled.*Action Queue metadata could not be refreshed/)).toBeInTheDocument();
+  });
+
   it('shows and saves the full editable account identifier with its type', async () => {
     documentCoreMock.mockResolvedValue({
       ...core(1),

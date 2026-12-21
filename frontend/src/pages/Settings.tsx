@@ -92,8 +92,21 @@ type TyrionDraft = {
 };
 
 type TyrionVerification = {
-  status: 'unconfigured' | 'unverified' | 'testing' | 'connected' | 'failed';
+  status: 'unconfigured' | 'unverified' | 'testing' | 'connected' | 'invalid' | 'failed';
   message?: string;
+  checkedAt?: string;
+  monarchStatus?: 'authenticated' | 'authentication_required' | 'expired' | 'degraded' | 'unknown';
+  monarchMessage?: string;
+  monarchMode?: 'live' | 'demo' | null;
+};
+
+type TyrionTestResponse = {
+  status: 'connected' | 'unverified';
+  message: string;
+  checked_at: string;
+  monarch_status: NonNullable<TyrionVerification['monarchStatus']>;
+  monarch_message: string;
+  monarch_mode: 'live' | 'demo' | null;
 };
 
 type ScheduleDrafts = {
@@ -441,20 +454,26 @@ export default function Settings() {
   const handleTestTyrion = async (afterSave = false) => {
     setTyrionVerification({ status: 'testing' });
     try {
-      await endpoints.statements.testExternalCandidateConnection();
+      const result = await endpoints.statements.testExternalCandidateConnection() as TyrionTestResponse;
       setTyrionVerification({
-        status: 'connected',
-        message: 'The effective configuration reached Tyrion successfully.',
+        status: result.status === 'connected' ? 'connected' : 'invalid',
+        message: result.message,
+        checkedAt: result.checked_at,
+        monarchStatus: result.monarch_status,
+        monarchMessage: result.monarch_message,
+        monarchMode: result.monarch_mode,
       });
       setToast({
-        message: afterSave
-          ? 'Tyrion configuration saved and connection verified.'
-          : 'Tyrion connection verified.',
-        tone: 'success',
+        message: result.status !== 'connected'
+          ? 'The Tyrion health response could not be verified. See status below.'
+          : result.monarch_status === 'authenticated'
+          ? (afterSave ? 'Tyrion configuration saved and connection verified.' : 'Tyrion connection verified.')
+          : 'Tyrion responded, but its Monarch session needs attention. See status below.',
+        tone: result.status === 'connected' && result.monarch_status === 'authenticated' ? 'success' : 'error',
       });
     } catch (err) {
       const message = getErrorMessage(err);
-      setTyrionVerification({ status: 'failed', message });
+      setTyrionVerification({ status: 'failed', message, checkedAt: new Date().toISOString() });
       setToast({
         message: afterSave
           ? `Tyrion configuration was saved, but the connection test failed: ${message}`
@@ -582,6 +601,7 @@ export default function Settings() {
     },
     testing: { label: 'Testing…', tone: 'warning' as const },
     connected: { label: 'Connected', tone: 'success' as const },
+    invalid: { label: 'Response unrecognized', tone: 'warning' as const },
     failed: { label: 'Connection failed', tone: 'danger' as const },
   }[tyrionVerification.status];
 
@@ -748,6 +768,25 @@ export default function Settings() {
                   {tyrionVerification.message}
                 </div>
               ) : null}
+              <div aria-live="polite" style={{ fontSize: '0.875rem', marginBottom: 16 }}>
+                <div><strong>OWL → Tyrion:</strong> {tyrionStatus.label}</div>
+                <div>
+                  <strong>Tyrion → Monarch session:</strong>{' '}
+                  {({
+                    authenticated: 'Authenticated',
+                    authentication_required: 'Sign-in required',
+                    expired: 'Session expired',
+                    degraded: 'Degraded',
+                    unknown: 'Unknown',
+                  } as const)[tyrionVerification.monarchStatus ?? 'unknown']}
+                  {tyrionVerification.monarchMode === 'demo' ? ' (demo mode)' : ''}
+                </div>
+                {tyrionVerification.monarchMessage ? <div>{tyrionVerification.monarchMessage}</div> : null}
+                {tyrionVerification.checkedAt ? (
+                  <div className="text-muted">Last tested {new Date(tyrionVerification.checkedAt).toLocaleString()} (this session)</div>
+                ) : <div className="text-muted">Test the saved connection to check the bridge session.</div>}
+                <div className="text-muted">Tests use the saved configuration, not unsaved changes.</div>
+              </div>
               <div className="btn-group">
                 <Button
                   variant="primary"

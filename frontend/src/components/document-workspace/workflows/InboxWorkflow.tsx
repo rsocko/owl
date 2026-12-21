@@ -1032,7 +1032,7 @@ export default function InboxWorkflow() {
       setWriteConflict(null);
       showToast(
         response.warnings?.length
-          ? `${response.filed ? 'Document filed' : 'Changes saved'}, but ${response.warnings[0].message.toLowerCase()}`
+          ? `${response.filed ? 'Document filed' : 'Changes saved'}. ${response.warnings.map((warning) => warning.message).join(' ')}`
           : response.filed ? 'Document filed.' : 'Changes saved.',
         response.warnings?.length ? 'error' : 'success',
       );
