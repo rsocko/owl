@@ -30,6 +30,7 @@ const {
   createPaymentEvidenceMock,
   refreshPaymentTagMock,
   dismissPaymentTagMock,
+  checkDuplicatesMock,
 } = vi.hoisted(() => ({
   statusMock: vi.fn(),
   actionsMock: vi.fn(),
@@ -48,6 +49,7 @@ const {
   createPaymentEvidenceMock: vi.fn(),
   refreshPaymentTagMock: vi.fn(),
   dismissPaymentTagMock: vi.fn(),
+  checkDuplicatesMock: vi.fn(),
 }));
 
 vi.mock('../lib/api', () => ({
@@ -71,6 +73,7 @@ vi.mock('../lib/api', () => ({
       relationshipCandidates: relationshipCandidatesMock,
     },
     relationships: { createPaymentEvidence: createPaymentEvidenceMock },
+    duplicates: { checkSingle: checkDuplicatesMock },
     ocrQuality: {
       documentDetail: ocrDocumentDetailMock,
       candidates: {
@@ -341,6 +344,40 @@ describe('DocumentWorkspace actions mode', () => {
 
     expect(await screen.findByRole('link', { name: /Payment receipt/ })).toBeInTheDocument();
     expect(screen.queryByRole('link', { name: /Utility bill/ })).not.toBeInTheDocument();
+  });
+
+  it('checks for possible duplicate documents and actions without changing them', async () => {
+    checkDuplicatesMock.mockResolvedValue({
+      document_id: 101,
+      matches: [{
+        document_id: 202,
+        title: 'Bill copy',
+        document_date: '2026-10-10',
+        reasons: ['Same correspondent and reference'],
+        actions: [{ action_id: 8, action_type: 'PAY', title: 'Pay electric bill', status: 'pending' }],
+      }],
+    });
+    renderWorkspace();
+    await screen.findByRole('heading', { name: 'Utility bill' });
+    fireEvent.click(screen.getByRole('tab', { name: 'Related' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Check for duplicates' }));
+    expect(await screen.findByRole('link', { name: /Bill copy/ })).toHaveAttribute('href', '/preview/202');
+    expect(screen.getByText('Same correspondent and reference')).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'PAY: Pay electric bill' })).toHaveAttribute('href', '/actions/8');
+    expect(checkDuplicatesMock).toHaveBeenCalledWith({ document_id: 101 });
+    expect(updateActionMock).not.toHaveBeenCalled();
+  });
+
+  it('reports a duplicate check failure and allows a retry', async () => {
+    checkDuplicatesMock.mockRejectedValueOnce(new Error('Paperless is unavailable'));
+    checkDuplicatesMock.mockResolvedValueOnce({ document_id: 101, matches: [] });
+    renderWorkspace();
+    await screen.findByRole('heading', { name: 'Utility bill' });
+    fireEvent.click(screen.getByRole('tab', { name: 'Related' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Check for duplicates' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('Paperless is unavailable');
+    fireEvent.click(screen.getByRole('button', { name: 'Check for duplicates' }));
+    expect(await screen.findByText('No possible matches found with the available document evidence.')).toBeInTheDocument();
   });
 
   it('finds and links payment evidence from the action without completing it', async () => {

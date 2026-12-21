@@ -26,6 +26,7 @@ from doc_intelligence_hub.api.routers import make_paperless_client
 from doc_intelligence_hub.core.paperless.client import ProgressCallback
 from doc_intelligence_hub.modules.action_queue.config import settings as action_queue_settings
 from doc_intelligence_hub.modules.action_queue.database import (
+    Action,
     QueueConfiguration,
 )
 from doc_intelligence_hub.modules.action_queue.database import (
@@ -49,6 +50,7 @@ from doc_intelligence_hub.modules.triage.duplicates import (
 )
 from doc_intelligence_hub.modules.triage.relationship_discovery import (
     discover_paperless_documents,
+    normalize_paperless_document,
     validate_date_range,
 )
 from doc_intelligence_hub.modules.triage.relationship_projection import (
@@ -106,6 +108,7 @@ class DuplicateSettingsRequest(BaseModel):
 class CheckSingleRequest(BaseModel):
     document_id: int = Field(
         ...,
+        gt=0,
         description="ID of the document to check for duplicates",
     )
 
@@ -397,10 +400,127 @@ async def historical_relationship_scan_status(run_id: str) -> dict[str, Any]:
 
 @router.post("/check-single")
 async def check_single_document(request: Request, body: CheckSingleRequest) -> dict[str, Any]:
-    """Run duplicate detection for a single document (as if it were just ingested)."""
-    result = on_document_ingested(body.document_id)
-    await _project_automatic_relationships(result, request)
-    return result
+    """Find possible duplicates for review without changing documents or actions."""
+    client = make_paperless_client(request, timeout=60.0)
+    try:
+        target = await client.get_document(body.document_id)
+        documents = await client.list_documents(page_size=200)
+        correspondents, _, document_types = await client.fetch_all_metadata()
+        fields = await client.list_custom_fields()
+    finally:
+        await client.aclose()
+
+    field_names = {
+        field["id"]: field["name"]
+        for field in fields
+        if isinstance(field, dict)
+        and isinstance(field.get("id"), int)
+        and isinstance(field.get("name"), str)
+    }
+    init_action_queue_db()
+    session = get_action_queue_session()
+    try:
+        actions = session.query(Action).filter(Action.superseded_by_action_id.is_(None)).all()
+        action_data: dict[int, list[dict[str, Any]]] = {}
+        for action in actions:
+            action_data.setdefault(action.document_id, []).append(
+                {
+                    "action_id": action.id,
+                    "action_type": action.action_type,
+                    "title": action.title,
+                    "status": action.status,
+                    "reference": action.reference
+                    or (
+                        (
+                            action.extracted_data.get("reference_number")
+                            or action.extracted_data.get("invoice_number")
+                            or action.extracted_data.get("claim_number")
+                        )
+                        if isinstance(action.extracted_data, dict)
+                        else None
+                    ),
+                }
+            )
+    finally:
+        session.close()
+
+    def normalize(document: dict[str, Any]) -> dict[str, Any] | None:
+        result = normalize_paperless_document(
+            document,
+            correspondents=correspondents,
+            field_names=field_names,
+            document_types=document_types,
+        )
+        if result is not None:
+            result["checksum"] = document.get("checksum")
+        return result
+
+    current = normalize(target)
+    if current is None or current["document_id"] != body.document_id:
+        raise HTTPException(status_code=502, detail="Paperless returned invalid document metadata")
+
+    def key(value: Any) -> str:
+        return " ".join(str(value or "").casefold().split())
+
+    def references(document: dict[str, Any]) -> set[str]:
+        values = [document.get("invoice_number"), document.get("claim_number")]
+        values.extend(document.get("explicit_references") or [])
+        values.extend(
+            action["reference"] for action in action_data.get(document["document_id"], [])
+        )
+        return {key(value) for value in values if key(value)}
+
+    matches = []
+    for raw in documents:
+        candidate = normalize(raw)
+        if candidate is None or candidate["document_id"] == body.document_id:
+            continue
+        reasons = []
+        if current.get("checksum") and current["checksum"] == candidate.get("checksum"):
+            reasons.append("Same document content")
+        same_provider = key(current.get("provider")) and (
+            key(current.get("provider")) == key(candidate.get("provider"))
+        )
+        if same_provider and references(current) & references(candidate):
+            reasons.append("Same correspondent and reference")
+        if (
+            same_provider
+            and key(current.get("title"))
+            and key(current.get("title")) == key(candidate.get("title"))
+            and current.get("document_date")
+            and str(current["document_date"])[:10] == str(candidate.get("document_date") or "")[:10]
+        ):
+            reasons.append("Same correspondent, title, and document date")
+        current_actions = action_data.get(body.document_id, [])
+        candidate_actions = action_data.get(candidate["document_id"], [])
+        if (
+            same_provider
+            and current.get("document_date")
+            and str(current["document_date"])[:10] == str(candidate.get("document_date") or "")[:10]
+            and any(
+                key(left["title"])
+                and key(left["title"]) == key(right["title"])
+                and key(left["action_type"]) == key(right["action_type"])
+                for left in current_actions
+                for right in candidate_actions
+            )
+        ):
+            reasons.append("Same correspondent, action, and document date")
+        if reasons:
+            matches.append(
+                {
+                    "document_id": candidate["document_id"],
+                    "title": candidate.get("title"),
+                    "document_date": candidate.get("document_date"),
+                    "reasons": reasons,
+                    "actions": [
+                        {key: value for key, value in action.items() if key != "reference"}
+                        for action in action_data.get(candidate["document_id"], [])
+                    ],
+                }
+            )
+    matches.sort(key=lambda match: match["document_id"])
+    return {"document_id": body.document_id, "matches": matches}
 
 
 @router.post("/document-ingested")

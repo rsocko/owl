@@ -283,6 +283,133 @@ def test_ingestion_endpoint_projects_relationship_and_is_retry_safe(client):
     assert record_projection.call_count == 2
 
 
+def test_manual_duplicate_check_uses_paperless_and_action_evidence_when_auto_disabled(client):
+    set_triage_setting("duplicate_auto_detect", "false")
+    db = get_action_queue_session()
+    try:
+        db.add_all(
+            [
+                Action(
+                    document_id=101,
+                    document_title="Bill",
+                    action_type="PAY",
+                    title="Pay bill",
+                    extracted_data={"reference_number": "INV-123"},
+                    status="pending",
+                ),
+                Action(
+                    document_id=102,
+                    document_title="Bill copy",
+                    action_type="PAY",
+                    title="Pay bill",
+                    extracted_data={"reference_number": "INV-123"},
+                    status="pending",
+                ),
+            ]
+        )
+        db.commit()
+    finally:
+        db.close()
+    paperless = AsyncMock()
+    paperless.get_document.return_value = {
+        "id": 101,
+        "title": "Bill",
+        "correspondent": 1,
+        "created": "2026-01-01",
+    }
+    paperless.list_documents.return_value = [
+        paperless.get_document.return_value,
+        {"id": 102, "title": "Bill copy", "correspondent": 1, "created": "2026-02-01"},
+        {"id": 103, "title": "Bill", "correspondent": 2, "created": "2026-01-01"},
+    ]
+    paperless.fetch_all_metadata.return_value = ({1: "Utility", 2: "Other"}, {}, {})
+    paperless.list_custom_fields.return_value = []
+    with patch(
+        "doc_intelligence_hub.api.routers.duplicates.make_paperless_client", return_value=paperless
+    ):
+        response = client.post("/api/duplicates/check-single", json={"document_id": 101})
+    assert response.status_code == 200
+    matches = response.json()["matches"]
+    assert [match["document_id"] for match in matches] == [102]
+    assert matches[0]["reasons"] == ["Same correspondent and reference"]
+    assert matches[0]["actions"][0]["title"] == "Pay bill"
+    assert "reference" not in matches[0]["actions"][0]
+    db = get_action_queue_session()
+    try:
+        assert {action.status for action in db.query(Action).all()} == {"pending"}
+    finally:
+        db.close()
+    paperless.aclose.assert_awaited_once()
+
+
+def test_manual_duplicate_check_finds_same_content_without_metadata(client):
+    paperless = AsyncMock()
+    paperless.get_document.return_value = {"id": 1, "title": "A", "checksum": "same"}
+    paperless.list_documents.return_value = [
+        {"id": 1, "title": "A", "checksum": "same"},
+        {"id": 2, "title": "B", "checksum": "same"},
+        {"id": 3, "title": "C", "checksum": "different"},
+    ]
+    paperless.fetch_all_metadata.return_value = ({}, {}, {})
+    paperless.list_custom_fields.return_value = []
+    with patch(
+        "doc_intelligence_hub.api.routers.duplicates.make_paperless_client", return_value=paperless
+    ):
+        response = client.post("/api/duplicates/check-single", json={"document_id": 1})
+    assert response.status_code == 200
+    assert [(item["document_id"], item["reasons"]) for item in response.json()["matches"]] == [
+        (2, ["Same document content"])
+    ]
+
+
+def test_manual_duplicate_check_finds_matching_inquiries_without_a_reference(client):
+    db = get_action_queue_session()
+    try:
+        db.add_all(
+            [
+                Action(
+                    document_id=10,
+                    document_title="Notice",
+                    action_type="RESPOND",
+                    title="Reply to inquiry",
+                    status="pending",
+                ),
+                Action(
+                    document_id=11,
+                    document_title="Copy",
+                    action_type="RESPOND",
+                    title="Reply to inquiry",
+                    status="pending",
+                ),
+            ]
+        )
+        db.commit()
+    finally:
+        db.close()
+    paperless = AsyncMock()
+    paperless.get_document.return_value = {
+        "id": 10,
+        "title": "Notice",
+        "correspondent": 1,
+        "created": "2026-01-01",
+    }
+    paperless.list_documents.return_value = [
+        {"id": 11, "title": "Copy", "correspondent": 1, "created": "2026-01-01"},
+        {"id": 12, "title": "Copy", "correspondent": 1, "created": "2026-02-01"},
+    ]
+    paperless.fetch_all_metadata.return_value = ({1: "Example"}, {}, {})
+    paperless.list_custom_fields.return_value = []
+    with patch(
+        "doc_intelligence_hub.api.routers.duplicates.make_paperless_client", return_value=paperless
+    ):
+        response = client.post("/api/duplicates/check-single", json={"document_id": 10})
+    assert response.status_code == 200
+    assert [match["document_id"] for match in response.json()["matches"]] == [11]
+    assert response.json()["matches"][0]["reasons"] == [
+        "Same correspondent, action, and document date"
+    ]
+
+
 def test_reconcile_projection_failures_after_restart(client):
     relationship, _ = create_document_relationship(
         source_document_id=2,
