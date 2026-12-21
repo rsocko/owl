@@ -21,7 +21,10 @@ import DocumentOcrTab from '../tabs/DocumentOcrTab';
 import DocumentRelatedTab from '../tabs/DocumentRelatedTab';
 import DocumentRelationshipsPanel from '../../DocumentRelationshipsPanel';
 import {
+  DOCUMENT_ACTION_TYPES,
   documentActionMutation,
+  formatDocumentActionType,
+  normalizeDocumentActionType,
   type DocumentActionDraft,
   type DocumentActionStatus,
 } from '../../../lib/documentActions';
@@ -36,7 +39,6 @@ type LifecycleFilter = 'pending' | 'snoozed' | 'resolved';
 type DueFilter = 'all' | 'overdue' | 'upcoming';
 type ActionSort = 'due_asc' | 'due_desc' | 'amount_desc' | 'recent';
 type WorkspaceTab = 'metadata' | 'actions' | 'related' | 'ocr';
-type ActionType = 'PAY' | 'RESPOND' | 'REVIEW' | 'SCHEDULE' | 'SHARE' | 'SIGN' | 'TASK';
 type ActionStatus = 'completed' | 'dismissed' | 'pending' | 'acknowledged' | 'snoozed' | 'not_an_action';
 
 interface ActionHistoryEvent {
@@ -132,13 +134,7 @@ interface DocumentGroup {
 
 type ToastState = { message: string; tone?: 'success' | 'error' } | null;
 
-const ACTION_TYPES: ActionType[] = ['PAY', 'RESPOND', 'REVIEW', 'SCHEDULE', 'SHARE', 'SIGN', 'TASK'];
 const RESOLVED_STATUSES = new Set(['completed', 'dismissed', 'not_an_action']);
-
-function normalizedType(value?: string | null): ActionType {
-  const normalized = (value || 'TASK').toUpperCase();
-  return ACTION_TYPES.includes(normalized as ActionType) ? normalized as ActionType : 'TASK';
-}
 
 function normalizedStatus(value?: string | null) {
   return (value || 'pending').toLowerCase();
@@ -266,7 +262,7 @@ export default function ActionsWorkflow() {
   const [toast, setToast] = useState<ToastState>(null);
   const [lifecycleFilter, setLifecycleFilter] = useState<LifecycleFilter>('pending');
   const [dueFilters, setDueFilters] = useState<Array<Exclude<DueFilter, 'all'>>>([]);
-  const [typeFilters, setTypeFilters] = useState<ActionType[]>([]);
+  const [typeFilters, setTypeFilters] = useState<string[]>([]);
   const [actionSort, setActionSort] = useState<ActionSort>('due_asc');
   const [query, setQuery] = useState('');
   const [selectedActionId, setSelectedActionId] = useState<number | null>(linkedActionId);
@@ -321,7 +317,7 @@ export default function ActionsWorkflow() {
 
   const matchingActions = useMemo(() => actions.filter((action) => {
     if (!statusMatches(action, lifecycleFilter)) return false;
-    if (typeFilters.length && !typeFilters.includes(normalizedType(action.action_type))) return false;
+    if (typeFilters.length && !typeFilters.includes(normalizeDocumentActionType(action.action_type))) return false;
     if (dueFilters.length && !dueFilters.some((filter) => (
       filter === 'overdue' ? isOverdue(action) : isUpcoming(action)
     ))) return false;
@@ -524,9 +520,12 @@ export default function ActionsWorkflow() {
   const relatedDocuments = selectedAction?.linked_documents?.filter(
     (document) => document.document_id !== selectedGroup?.documentId,
   ) ?? [];
-  const actionTypes = ACTION_TYPES.map((type) => ({
+  const actionTypes = [...new Set<string>([
+    ...DOCUMENT_ACTION_TYPES,
+    ...actions.map((action) => normalizeDocumentActionType(action.action_type)),
+  ])].map((type) => ({
     type,
-    count: actions.filter((action) => statusMatches(action, lifecycleFilter) && normalizedType(action.action_type) === type).length,
+    count: actions.filter((action) => statusMatches(action, lifecycleFilter) && normalizeDocumentActionType(action.action_type) === type).length,
   }));
   const dueOptions = ([
     ['overdue', 'Overdue', actions.filter((action) => statusMatches(action, lifecycleFilter) && isOverdue(action)).length],
@@ -541,7 +540,7 @@ export default function ActionsWorkflow() {
   };
 
   const toggleTypeFilter = (value: string) => {
-    const filter = value as ActionType;
+    const filter = value;
     setTypeFilters((current) => current.includes(filter)
       ? current.filter((candidate) => candidate !== filter)
       : [...current, filter]);
@@ -604,7 +603,7 @@ export default function ActionsWorkflow() {
                     onSelect: toggleTypeFilter,
                     options: actionTypes.map(({ type, count }) => ({
                       value: type,
-                      label: type.charAt(0) + type.slice(1).toLowerCase(),
+                      label: formatDocumentActionType(type),
                       count,
                     })),
                   },
@@ -623,7 +622,7 @@ export default function ActionsWorkflow() {
                     const option = actionTypes.find(({ type }) => type === filter);
                     return {
                       key: `type-${filter}`,
-                      label: filter.charAt(0) + filter.slice(1).toLowerCase(),
+                      label: formatDocumentActionType(filter),
                       count: option?.count,
                       onRemove: () => toggleTypeFilter(filter),
                     };
@@ -648,7 +647,7 @@ export default function ActionsWorkflow() {
             <div className="document-workspace-queue">
               {groups.length ? groups.map((group) => {
                 const selected = selectedAction?.document_id === group.documentId;
-                const types = [...new Set(group.actions.map((action) => normalizedType(action.action_type)))];
+                const types = [...new Set(group.actions.map((action) => normalizeDocumentActionType(action.action_type)))];
                 const pending = group.actions.filter((action) => statusMatches(action, 'pending')).length;
                 const snoozed = group.actions.filter((action) => statusMatches(action, 'snoozed')).length;
                 const resolved = group.actions.filter((action) => statusMatches(action, 'resolved')).length;
@@ -801,7 +800,7 @@ export default function ActionsWorkflow() {
                         try {
                           await endpoints.actionQueue.updateAction(String(action.id), {
                             version: action.version,
-                            ...documentActionMutation(nextDraft),
+                            ...documentActionMutation(nextDraft, action),
                           });
                           await loadData();
                         } finally {
