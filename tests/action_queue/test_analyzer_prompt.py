@@ -21,6 +21,38 @@ class TestPromptBuildingWithIntegerTags:
             return OllamaAnalyzer()
 
     @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        ("content", "expected"),
+        [
+            ("Minimum Payment Due: $25.00\nNew Balance: $200.00", 200.00),
+            ("Minimum Payment Due: $25.00\nCredit Limit: $5000.00", None),
+        ],
+    )
+    async def test_credit_card_corrects_llm_minimum_payment(self, analyzer, content, expected):
+        document = {"title": "Credit Card Statement", "content": content}
+        with patch(
+            "doc_intelligence_hub.modules.action_queue.analyzer.chat_json", new_callable=AsyncMock
+        ) as mock_chat:
+            mock_chat.return_value = {
+                "actions": [
+                    {
+                        "action_type": "PAY",
+                        "title": "Pay $25.00",
+                        "summary": "Pay $25.00 by the due date.",
+                        "amount": 25.00,
+                    }
+                ],
+                "document_assessment": {"requires_action": True},
+            }
+            result = await analyzer.analyze_document(document)
+
+        action = result["actions"][0]
+        assert action["amount"] == expected
+        assert "$25.00" not in action["title"]
+        assert "$25.00" not in action["summary"]
+        assert "statement balance" in mock_chat.call_args[0][0]
+
+    @pytest.mark.asyncio
     async def test_integer_tag_ids_do_not_raise(self, analyzer):
         """Tags from Paperless API are integers — joining them must not TypeError."""
         document = {

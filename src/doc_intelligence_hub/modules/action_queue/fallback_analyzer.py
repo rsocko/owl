@@ -13,6 +13,7 @@ from doc_intelligence_hub.core.extractors.correction_hints import pick_nearest_t
 from .analyzer import (
     _OUTSTANDING_PAYMENT_REQUEST,
     _normalize_cta,
+    credit_card_statement_amount,
     normalize_extracted_data,
     receipt_classification_result,
 )
@@ -168,7 +169,10 @@ class RuleBasedAnalyzer:
             }
 
         # Extract amount if it looks like a bill
-        amount = self._extract_amount(text, correspondent) if action_type == "PAY" else None
+        amount = None
+        if action_type == "PAY":
+            is_card, statement_amount = credit_card_statement_amount(document)
+            amount = statement_amount if is_card else self._extract_amount(text, correspondent)
 
         # Extract due date
         due_date = self._extract_due_date(text)
