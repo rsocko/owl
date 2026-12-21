@@ -41,6 +41,7 @@ export interface DocumentAction {
     previous_status?: string | null;
     new_status?: string | null;
     created_at?: string | null;
+    details?: { reason?: string; previous_document_id?: number; document_id?: number };
   }>;
 }
 
@@ -99,4 +100,29 @@ export function documentActionMutation(draft: DocumentActionDraft) {
     due_date: draft.due_date || null,
     reference: schema.reference ? draft.reference.trim() || null : null,
   };
+}
+
+export function replacementDocumentId(value: string, paperlessUrl?: string | null): number {
+  const input = value.trim();
+  let id = input;
+  if (!/^\d+$/.test(input)) {
+    let url: URL;
+    try {
+      url = new URL(input);
+    } catch {
+      throw new Error('Enter a positive document ID or a Paperless document URL.');
+    }
+    if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password) {
+      throw new Error('Enter an HTTP or HTTPS Paperless document URL.');
+    }
+    if (paperlessUrl && url.origin !== new URL(paperlessUrl).origin) {
+      throw new Error('Use a document URL from the connected Paperless instance, or enter its document ID.');
+    }
+    const match = url.pathname.match(/\/(?:api\/)?documents\/(\d+)(?:\/details)?\/?$/);
+    if (!match) throw new Error('Paste a Paperless document URL, not a search or folder URL.');
+    id = match[1];
+  }
+  const parsed = Number(id);
+  if (!Number.isSafeInteger(parsed) || parsed <= 0) throw new Error('Enter a positive document ID.');
+  return parsed;
 }

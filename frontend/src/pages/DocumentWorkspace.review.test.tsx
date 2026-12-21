@@ -45,6 +45,9 @@ class ResizeObserverStub {
 }
 
 beforeEach(() => {
+  vi.stubGlobal('fetch', vi.fn().mockImplementation(() => Promise.resolve(
+    new Response('%PDF-1.4', { headers: { 'content-type': 'application/pdf' } }),
+  )));
   queueMock.mockReset();
   statsMock.mockReset();
   resolveMock.mockReset();

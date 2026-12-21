@@ -4,8 +4,73 @@ from __future__ import annotations
 
 from unittest.mock import AsyncMock, MagicMock, patch
 
+import httpx
+import pytest
+
 from doc_intelligence_hub.api.routers import load_statement_config_from_request
 from doc_intelligence_hub.modules.statements.config import resolve_api_token
+
+
+class TestDocumentPreviewRecovery:
+    @pytest.mark.parametrize(
+        ("preview_status", "lookup_status", "status", "code"),
+        [
+            (404, 404, 404, "paperless_document_unavailable"),
+            (404, None, 502, "paperless_preview_unavailable"),
+            (500, None, 502, "paperless_preview_unavailable"),
+            (404, 403, 403, "paperless_access_denied"),
+            (403, None, 403, "paperless_access_denied"),
+            (401, None, 502, "paperless_authentication_failed"),
+            (429, None, 503, "paperless_temporarily_unavailable"),
+        ],
+    )
+    def test_classifies_failures(
+        self, client, mock_paperless, preview_status, lookup_status, status, code
+    ):
+        def error(upstream_status):
+            request = httpx.Request("GET", "http://paperless.test/api/documents/99/")
+            return httpx.HTTPStatusError(
+                "private upstream diagnostic",
+                request=request,
+                response=httpx.Response(upstream_status, request=request),
+            )
+
+        mock_paperless.get_document_preview.side_effect = error(preview_status)
+        if lookup_status:
+            mock_paperless.get_document.side_effect = error(lookup_status)
+        response = client.get("/api/statements/documents/99/preview")
+        assert response.status_code == status
+        assert response.json()["error"]["code"] == code
+        assert "private upstream diagnostic" not in response.text
+        if preview_status in {401, 403, 429}:
+            mock_paperless.get_document.assert_not_awaited()
+
+    def test_connection_failure_is_retryable(self, client, mock_paperless):
+        mock_paperless.get_document_preview.side_effect = httpx.ConnectError("connection failed")
+        response = client.get("/api/statements/documents/99/preview")
+        assert response.status_code == 503
+        assert response.json()["error"]["code"] == "paperless_temporarily_unavailable"
+
+    def test_metadata_lookup_classifies_missing_without_claiming_deletion(
+        self, client, mock_paperless
+    ):
+        request = httpx.Request("GET", "http://paperless.test/api/documents/99/")
+        mock_paperless.get_document.side_effect = httpx.HTTPStatusError(
+            "Not found",
+            request=request,
+            response=httpx.Response(404, request=request),
+        )
+        response = client.get("/api/documents/99/metadata")
+        assert response.status_code == 404
+        assert response.json()["error"]["code"] == "paperless_document_unavailable"
+        assert "deleted" not in response.json()["error"]["message"].lower()
+
+    def test_success_still_returns_pdf(self, client, mock_paperless):
+        response = client.get("/api/statements/documents/99/preview")
+        assert response.status_code == 200
+        assert response.content == b"%PDF-1.4"
+        assert response.headers["content-type"] == "application/pdf"
+        mock_paperless.get_document.assert_not_awaited()
 
 
 def test_statement_config_uses_runtime_paperless_settings(app, tmp_path):
