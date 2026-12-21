@@ -942,6 +942,7 @@ export default function ActionsWorkflow() {
                 <>
                   <p>This document is tagged TODO in Paperless. Add an action or remove the tag when no further work is needed.</p>
                   <DocumentActionsTab
+                    documentId={selectedTodo.id}
                     actions={actions.filter((action) => action.document_id === selectedTodo.id)}
                     selectedActionId={null}
                     onSelectAction={selectAction}
@@ -1073,6 +1074,8 @@ export default function ActionsWorkflow() {
                   label: `Actions ${selectedGroup.actions.length}`,
                   content: (
                     <DocumentActionsTab
+                      documentId={selectedGroup.documentId}
+                      relatedDocuments={relatedDocuments}
                       actions={selectedGroup.actions}
                       selectedActionId={selectedAction.id}
                       onSelectAction={selectAction}

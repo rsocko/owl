@@ -1555,6 +1555,7 @@ export default function InboxWorkflow() {
 
                   {tab === 'actions' ? (
                     <DocumentActionsTab
+                      documentId={selectedId}
                       actions={actions}
                       selectedActionId={selectedActionId}
                       onSelectAction={setSelectedActionId}

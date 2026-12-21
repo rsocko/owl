@@ -135,20 +135,27 @@ authoritative result, source freshness, candidate reasons, and audit history. Ch
 that remain active beyond the connector timeout and finalization grace period are
 recorded as source unavailable so the operator can safely retry.
 
+The **Payment evidence** section brings Paperless tags, linked and suggested
+receipts, and Tyrion transactions together. Open a receipt thumbnail to review
+the document, or link or dismiss a suggestion. The Related tab remains available
+for broader search and restoring dismissed suggestions. The score on a transaction
+is a matching score, not a calibrated probability; open it for the signals.
+
 The workspace keeps posted, pending, multiple-match, no-match, partial-payment,
 source-unavailable, stale, conflict, and possible-double-payment results distinct. A
 posted candidate does not complete the action automatically. The operator must choose
-the matching transaction when Tyrion returns ranked alternatives, or choose **Confirm
-payment and complete** for a single result. OWL records the chosen evidence and
-completes the action and obligation atomically. Pending transactions and receipt links
-remain supporting evidence and cannot be confirmed as settlement.
+the matching transaction and confirm the consequences. Confirming a posted transaction
+completes the action and obligation atomically and rejects other candidates. A pending
+match can be recorded without completing the obligation. Partial payments, conflicting
+evidence, possible double payments, and receipt links are not confirmation of settlement.
+Use **Check again** to repeat the transaction search and independently refresh tags.
 
 For an open `PAY` action, a Paperless `PAID` tag is separate, advisory evidence:
-OWL suggests **Possibly paid** and lets the operator mark the action done or dismiss
+OWL displays the tag and lets the operator mark the action done or dismiss
 the suggestion. It never completes an action automatically or verifies a transaction.
 The tag is refreshed when the action is opened, when payment is checked, and by the
 background scheduler in batches of up to 10 open payment documents every 15 minutes.
-The last check time and stale or unavailable state are shown; a failed refresh retains
+The last check time and any unavailable state are shown; a failed refresh retains
 the last known evidence. Observing the tag removed and then reapplied allows a dismissed
 suggestion to return. Removing the tag does not reopen a completed action.
 
