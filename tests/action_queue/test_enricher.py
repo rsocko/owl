@@ -204,6 +204,21 @@ async def test_sync_status_removes_monitored_tags_when_enabled(monkeypatch):
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("status", ["completed", "dismissed", "not_an_action"])
+async def test_sync_status_never_removes_manual_todo_tag(monkeypatch, status):
+    monkeypatch.setattr(settings, "write_to_paperless", True)
+    monkeypatch.setattr(settings, "remove_source_tag_on_resolve", True)
+    monkeypatch.setattr(settings, "tags_to_monitor", "Inbox,ToDo")
+    enricher = PaperlessEnricher()
+    enricher.client = AsyncMock()
+    _prime_schema(enricher)
+
+    await enricher.sync_status(42, status)
+
+    enricher.client.remove_tags_from_document.assert_awaited_once_with(42, ["Inbox"])
+
+
+@pytest.mark.asyncio
 async def test_sync_status_keeps_monitored_tags_when_disabled(monkeypatch):
     monkeypatch.setattr(settings, "write_to_paperless", True)
     monkeypatch.setattr(settings, "remove_source_tag_on_resolve", False)

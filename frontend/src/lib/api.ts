@@ -240,6 +240,8 @@ export const endpoints = {
     run: (body?: unknown) => api.post('/api/queue/run', body),
     runStreamUrl: '/api/queue/run/stream',
     status: () => api.get('/api/queue/status'),
+    todoDocuments: () => api.get<{ documents: Array<{ id: number; title: string | null; created: string | null }> }>('/api/queue/todo-documents'),
+    clearTodoDocument: (id: number) => api.delete(`/api/queue/todo-documents/${id}`),
     actions: (params?: string) => api.get(`/api/queue/actions${params ? `?${params}` : ''}`),
     action: (id: string) => api.get(`/api/queue/actions/${id}`),
     updateAction: (id: string, body: unknown) => api.patch(`/api/queue/actions/${id}`, body),
@@ -480,7 +482,16 @@ export const endpoints = {
     updateSettings: (body: { auto_detect_enabled: boolean }) =>
       api.put<{ auto_detect_enabled: boolean }>('/api/duplicates/settings', body),
     checkSingle: (body: { document_id: number }) =>
-      api.post('/api/duplicates/check-single', body),
+      api.post<{
+        document_id: number;
+        matches: Array<{
+          document_id: number;
+          title: string | null;
+          document_date: string | null;
+          reasons: string[];
+          actions: Array<{ action_id: number; action_type: string; title: string; status: string }>;
+        }>;
+      }>('/api/duplicates/check-single', body),
   },
   relationships: {
     list: (documentId: number, direction = 'all') =>

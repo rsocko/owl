@@ -6,7 +6,7 @@ import {
   ChevronRight,
   ExternalLink,
 } from 'lucide-react';
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { Button, EmptyState, ErrorState, SkeletonLoader, Toast } from '../../ui';
 import {
@@ -37,7 +37,7 @@ import '../../../styles/document-workspace.css';
 
 type LifecycleFilter = 'pending' | 'snoozed' | 'resolved';
 type DueFilter = 'all' | 'overdue' | 'upcoming';
-type ActionSort = 'due_asc' | 'due_desc' | 'amount_desc' | 'recent';
+type ActionSort = 'due_asc' | 'due_desc' | 'created_asc' | 'created_desc' | 'amount_desc' | 'recent';
 type WorkspaceTab = 'metadata' | 'actions' | 'related' | 'ocr';
 type ActionStatus = 'completed' | 'dismissed' | 'pending' | 'acknowledged' | 'snoozed' | 'not_an_action';
 
@@ -111,6 +111,12 @@ interface ActionItem {
 interface ActionListResponse {
   actions?: ActionItem[];
   total?: number;
+}
+
+interface TodoDocument {
+  id: number;
+  title: string | null;
+  created: string | null;
 }
 
 interface QueueStatus {
@@ -211,6 +217,20 @@ function groupDue(group: DocumentGroup, direction: 'asc' | 'desc') {
   return direction === 'asc' ? dates[0] : dates.at(-1);
 }
 
+function groupDocumentDate(group: DocumentGroup) {
+  return group.primary.document_date?.slice(0, 10)
+    ?? group.matchingActions.find((action) => action.document_date)?.document_date?.slice(0, 10);
+}
+
+function compareDocumentDates(left?: string | null, right?: string | null, direction: 'asc' | 'desc' = 'asc') {
+  const leftDate = left?.slice(0, 10);
+  const rightDate = right?.slice(0, 10);
+  if (!leftDate) return rightDate ? 1 : 0;
+  if (!rightDate) return -1;
+  const comparison = leftDate.localeCompare(rightDate);
+  return direction === 'asc' ? comparison : -comparison;
+}
+
 function groupAmount(group: DocumentGroup) {
   return group.matchingActions.reduce((sum, action) => sum + (action.amount ?? 0), 0);
 }
@@ -226,6 +246,13 @@ function sortDocumentGroups(groups: DocumentGroup[], sort: ActionSort) {
     }
     if (sort === 'recent') {
       return groupCreatedAt(right) - groupCreatedAt(left) || left.documentId - right.documentId;
+    }
+    if (sort === 'created_asc' || sort === 'created_desc') {
+      return compareDocumentDates(
+        groupDocumentDate(left),
+        groupDocumentDate(right),
+        sort === 'created_asc' ? 'asc' : 'desc',
+      ) || left.documentId - right.documentId;
     }
     if (sort === 'due_desc') {
       const leftDue = groupDue(left, 'desc');
@@ -255,6 +282,9 @@ export default function ActionsWorkflow() {
   const linkedActionId = Number(searchParams.get('action')) || null;
   const ocrFocus = searchParams.get('inspect') === 'ocr';
   const [actions, setActions] = useState<ActionItem[]>([]);
+  const [todoDocuments, setTodoDocuments] = useState<TodoDocument[]>([]);
+  const [todoError, setTodoError] = useState('');
+  const [selectedTodoId, setSelectedTodoId] = useState<number | null>(null);
   const [queueStatus, setQueueStatus] = useState<QueueStatus | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -277,10 +307,15 @@ export default function ActionsWorkflow() {
   const loadData = useCallback(async (silent = false) => {
     if (!silent) setLoading(true);
     setError(null);
+    setTodoError('');
     try {
-      const [statusResponse, firstPage] = await Promise.all([
+      const [statusResponse, firstPage, todoResult] = await Promise.all([
         endpoints.actionQueue.status() as Promise<QueueStatus>,
         endpoints.actionQueue.actions('limit=200&offset=0&include_resolved_no_action=true') as Promise<ActionListResponse>,
+        endpoints.actionQueue.todoDocuments().then(
+          (result) => ({ documents: result.documents, error: '' }),
+          (loadError: unknown) => ({ documents: [] as TodoDocument[], error: loadError instanceof Error ? loadError.message : 'Could not load TODO documents.' }),
+        ),
       ]);
       const loaded = firstPage.actions ?? [];
       const total = firstPage.total ?? loaded.length;
@@ -294,6 +329,8 @@ export default function ActionsWorkflow() {
       const supported = loaded.filter((action) => !['FILE', 'ARCHIVE'].includes((action.action_type || '').toUpperCase()));
       setQueueStatus(statusResponse);
       setActions(supported);
+      setTodoDocuments(todoResult.documents);
+      setTodoError(todoResult.error);
       setSelectedActionId((current) => {
         if (current && supported.some((action) => action.id === current)) return current;
         return supported.find((action) => statusMatches(action, 'pending'))?.id ?? supported[0]?.id ?? null;
@@ -339,6 +376,23 @@ export default function ActionsWorkflow() {
     () => sortDocumentGroups(documentGroups(actions, matchingActions), actionSort),
     [actionSort, actions, matchingActions],
   );
+  const todoWithoutActiveActions = useMemo(() => todoDocuments.filter((document) => (
+    !actions.some((action) => action.document_id === document.id && !RESOLVED_STATUSES.has(normalizedStatus(action.status)))
+   )), [actions, todoDocuments]);
+  const matchingTodoDocuments = useMemo(() => {
+    const matching = todoWithoutActiveActions.filter((document) => (
+      !query.trim() || (document.title || '').toLowerCase().includes(query.trim().toLowerCase())
+    ));
+    if (actionSort === 'created_asc' || actionSort === 'created_desc') {
+      const direction = actionSort === 'created_asc' ? 'asc' : 'desc';
+      return matching.sort((left, right) => (
+        compareDocumentDates(left.created, right.created, direction) || left.id - right.id
+      ));
+    }
+    return matching;
+  }, [actionSort, query, todoWithoutActiveActions]);
+  const selectedTodo = todoDocuments.find((document) => document.id === selectedTodoId) ?? null;
+  const previousQueue = useRef({ actions, groups });
   const selectedAction = useMemo(
     () => actions.find((action) => action.id === selectedActionId) ?? null,
     [actions, selectedActionId],
@@ -363,27 +417,45 @@ export default function ActionsWorkflow() {
   }, [selectedDocumentId]);
 
   useEffect(() => {
-    if (!selectedAction) return;
+    if (!selectedAction || selectedTodoId !== null) return;
     setSearchParams((current) => {
       if (current.get('action') === String(selectedAction.id)) return current;
       const nextParams = new URLSearchParams(current);
       nextParams.set('action', String(selectedAction.id));
       return nextParams;
     }, { replace: true });
-  }, [selectedAction, setSearchParams]);
+  }, [selectedAction, selectedTodoId, setSearchParams]);
 
   useEffect(() => {
+    const previous = previousQueue.current;
+    previousQueue.current = { actions, groups };
+    if (selectedTodoId !== null) return;
     if (!groups.length) return;
     const selectedVisible = selectedAction?.document_id != null
       && groups.some((group) => group.documentId === selectedAction.document_id);
-    if (!selectedVisible) setSelectedActionId(groups[0].primary.id);
-  }, [groups, selectedAction?.document_id]);
+    if (!selectedVisible) {
+      const previousIndex = previous.groups.findIndex(
+        (group) => group.documentId === selectedAction?.document_id,
+      );
+      const candidates = previous.actions !== actions && previousIndex >= 0
+        ? [
+          ...previous.groups.slice(previousIndex + 1),
+          ...previous.groups.slice(0, previousIndex).reverse(),
+        ]
+        : [];
+      const next = candidates
+        .map((candidate) => groups.find((group) => group.documentId === candidate.documentId))
+        .find((group) => group != null);
+      setSelectedActionId((next ?? groups[0]).primary.id);
+    }
+  }, [actions, groups, selectedAction?.document_id, selectedTodoId]);
 
   const selectAction = (actionId: number) => {
     if (actionPanelDirty) {
       setToast({ message: 'Save the selected action before switching.', tone: 'error' });
       return;
     }
+    setSelectedTodoId(null);
     setSelectedActionId(actionId);
     setTab('actions');
   };
@@ -417,11 +489,13 @@ export default function ActionsWorkflow() {
       await endpoints.actionQueue.updateAction(String(actionId), payload);
       setToast({ message: successMessage, tone: 'success' });
       await loadData();
+      return true;
     } catch (updateError) {
       setToast({
         message: updateError instanceof Error ? updateError.message : 'Could not update action.',
         tone: 'error',
       });
+      return false;
     } finally {
       setBusy(null);
     }
@@ -436,7 +510,7 @@ export default function ActionsWorkflow() {
       setConfirmNotAction(action.id);
       return;
     }
-    await patchAction(action.id, {
+    const updated = await patchAction(action.id, {
       status,
       dry_run: false,
       version: action.version,
@@ -448,6 +522,14 @@ export default function ActionsWorkflow() {
         : status === 'snoozed'
           ? `${action.title || 'Action'} scheduled for later.`
           : `${action.title || 'Action'} moved to Pending.`);
+    if (updated && (status === 'completed' || status === 'dismissed') && action.document_id != null
+      && todoDocuments.some((document) => document.id === action.document_id)
+      && actions.every((sibling) => sibling.document_id !== action.document_id || sibling.id === action.id
+        || RESOLVED_STATUSES.has(normalizedStatus(sibling.status)))) {
+      setSelectedTodoId(action.document_id);
+    } else if (updated && status === 'pending') {
+      setSelectedTodoId(null);
+    }
   };
 
   const confirmNotActionOutcome = async () => {
@@ -480,6 +562,9 @@ export default function ActionsWorkflow() {
       await endpoints.actionQueue.bulk({ action: 'complete', action_ids: ids });
       setToast({ message: `${ids.length} actions marked done.`, tone: 'success' });
       await loadData();
+      if (todoDocuments.some((document) => document.id === selectedGroup.documentId)) {
+        setSelectedTodoId(selectedGroup.documentId);
+      }
     } catch (bulkError) {
       setToast({
         message: bulkError instanceof Error ? bulkError.message : 'Could not complete all actions.',
@@ -504,10 +589,10 @@ export default function ActionsWorkflow() {
   };
 
   const counts = useMemo(() => ({
-    pending: actions.filter((action) => statusMatches(action, 'pending')).length,
+    pending: actions.filter((action) => statusMatches(action, 'pending')).length + todoWithoutActiveActions.length,
     snoozed: actions.filter((action) => statusMatches(action, 'snoozed')).length,
     resolved: actions.filter((action) => statusMatches(action, 'resolved')).length,
-  }), [actions]);
+  }), [actions, todoWithoutActiveActions]);
 
   if (loading && !actions.length) {
     return <div className="document-workspace-loading"><SkeletonLoader variant="table" /></div>;
@@ -546,6 +631,11 @@ export default function ActionsWorkflow() {
       : [...current, filter]);
   };
 
+  const visibleDocumentCount = groups.length + (
+    lifecycleFilter === 'pending' && !dueFilters.length && !typeFilters.length
+      ? matchingTodoDocuments.length : 0
+  );
+
   return (
     <DocumentWorkspaceFrame
       collapsed={railCollapsed}
@@ -556,7 +646,7 @@ export default function ActionsWorkflow() {
         <header className="document-workspace-rail-header">
           <div>
             <h1>Actions</h1>
-            <p>{groups.length} documents · {matchingActions.length} {lifecycleFilter === 'snoozed' ? 'reminder' : lifecycleFilter} actions</p>
+            <p>{visibleDocumentCount} {visibleDocumentCount === 1 ? 'document' : 'documents'} · {matchingActions.length} {lifecycleFilter === 'snoozed' ? 'reminder' : lifecycleFilter} actions</p>
           </div>
           <button
             type="button"
@@ -637,6 +727,8 @@ export default function ActionsWorkflow() {
                   options: [
                     { value: 'due_asc', label: 'Oldest due first' },
                     { value: 'due_desc', label: 'Newest due first' },
+                    { value: 'created_asc', label: 'Oldest created first' },
+                    { value: 'created_desc', label: 'Newest created first' },
                     { value: 'amount_desc', label: 'Highest amount' },
                     { value: 'recent', label: 'Recently added' },
                   ],
@@ -645,13 +737,51 @@ export default function ActionsWorkflow() {
               />
             </div>
             <div className="document-workspace-queue">
+              {todoError ? <ErrorState message={`TODO documents unavailable: ${todoError}`} onRetry={() => void loadData()} /> : null}
+              {lifecycleFilter === 'pending' && !dueFilters.length && !typeFilters.length ? matchingTodoDocuments.map((document) => (
+                <button
+                  type="button"
+                  key={`todo-${document.id}`}
+                  className={`document-workspace-queue-item${selectedTodoId === document.id ? ' active' : ''}`}
+                  onClick={() => {
+                    if (actionPanelDirty) {
+                      setToast({ message: 'Save the selected action before switching.', tone: 'error' });
+                      return;
+                    }
+                    setSelectedTodoId(document.id);
+                    setTab('actions');
+                  }}
+                  aria-current={selectedTodoId === document.id || undefined}
+                >
+                  {thumbnailErrors[document.id] ? (
+                    <span className="document-thumbnail-unavailable" aria-hidden="true">No preview</span>
+                  ) : (
+                    <img src={endpoints.statements.documentThumb(String(document.id))} alt="" loading="lazy"
+                      onError={() => setThumbnailErrors((current) => ({ ...current, [document.id]: true }))} />
+                  )}
+                  <span>
+                    <strong>{document.title || `Document #${document.id}`}</strong>
+                    <small>TODO · {actions.some((action) => action.document_id === document.id) ? 'Review remaining work' : 'Needs action details'}</small>
+                    <time
+                      className="document-workspace-queue-created"
+                      dateTime={document.created || undefined}
+                      title="Created date"
+                      aria-label={`Created date: ${document.created ? formatDate(document.created) : 'Not set'}`}
+                    >
+                      {document.created ? formatDate(document.created) : 'No created date'}
+                    </time>
+                  </span>
+                  <ChevronRight size={17} aria-hidden="true" />
+                </button>
+              )) : null}
               {groups.length ? groups.map((group) => {
-                const selected = selectedAction?.document_id === group.documentId;
+                const selected = selectedTodoId === null && selectedAction?.document_id === group.documentId;
                 const types = [...new Set(group.actions.map((action) => normalizeDocumentActionType(action.action_type)))];
                 const pending = group.actions.filter((action) => statusMatches(action, 'pending')).length;
                 const snoozed = group.actions.filter((action) => statusMatches(action, 'snoozed')).length;
                 const resolved = group.actions.filter((action) => statusMatches(action, 'resolved')).length;
                 const amount = group.matchingActions.reduce((sum, action) => sum + (action.amount || 0), 0);
+                const createdDate = groupDocumentDate(group);
                 const lifecycle = [
                   pending ? `${pending} pending` : '',
                   snoozed ? `${snoozed} reminder${snoozed === 1 ? '' : 's'}` : '',
@@ -676,29 +806,100 @@ export default function ActionsWorkflow() {
                       <small>{group.primary.correspondent || 'Correspondent not set'} · {group.primary.document_type || 'Type not set'}</small>
                       <em>{types.length > 1 ? `${group.actions.length} actions · ${types.join(' + ')}` : types[0]}</em>
                       <small>{lifecycle}</small>
+                      {todoDocuments.some((document) => document.id === group.documentId) ? <small>TODO in Paperless</small> : null}
                       {availability[group.documentId] === 'source_unavailable'
                         ? <small>Source unavailable</small>
                         : thumbnailErrors[group.documentId] ? <small>Thumbnail unavailable</small> : null}
                       <span className="document-workspace-queue-meta">
-                        <b className={group.matchingActions.some(isOverdue) ? 'overdue' : ''}>
+                        <b
+                          className={group.matchingActions.some(isOverdue) ? 'overdue' : ''}
+                          title="Due date"
+                          aria-label={`Due date: ${formatDate(group.matchingActions[0]?.due_date)}`}
+                        >
                           {formatDate(group.matchingActions[0]?.due_date)}
                         </b>
+                        <time
+                          className="document-workspace-queue-created"
+                          dateTime={createdDate}
+                          title="Created date"
+                          aria-label={`Created date: ${createdDate ? formatDate(createdDate) : 'Not set'}`}
+                        >
+                          {createdDate ? formatDate(createdDate) : 'No created date'}
+                        </time>
                         <strong>{amount ? formatCurrency(amount) : '—'}</strong>
                       </span>
                     </span>
                     <ChevronRight size={17} aria-hidden="true" />
                   </button>
                 );
-              }) : (
+              }) : !(lifecycleFilter === 'pending' && !dueFilters.length && !typeFilters.length && matchingTodoDocuments.length) ? (
                 <EmptyState title="No matching documents" desc="Try another status, due-window, type, or search filter." />
-              )}
+              ) : null}
             </div>
           </>
         ) : null}
         </>
       )}
     >
-        {ocrFocus && selectedGroup ? (
+        {selectedTodo ? (
+          <DocumentWorkspaceDocumentView
+            document={{
+              id: selectedTodo.id,
+              context: `TODO · Paperless #${selectedTodo.id}`,
+              title: selectedTodo.title || `Document #${selectedTodo.id}`,
+              date: selectedTodo.created ? formatDate(selectedTodo.created) : 'Date not set',
+              correspondent: 'Not set',
+              documentType: 'Not set',
+            }}
+            activeTab="actions"
+            onTabChange={() => undefined}
+            previewUrl={`${endpoints.documents.previewUrl(selectedTodo.id)}#page=1&zoom=page-fit`}
+            preview={<DocumentPreviewPane title={selectedTodo.title || `Document #${selectedTodo.id}`} previewUrl={`${endpoints.documents.previewUrl(selectedTodo.id)}#page=1&zoom=page-fit`} />}
+            tabs={[{
+              key: 'actions',
+              label: 'Actions',
+              content: (
+                <>
+                  <p>This document is tagged TODO in Paperless. Add an action or remove the tag when no further work is needed.</p>
+                  <DocumentActionsTab
+                    actions={actions.filter((action) => action.document_id === selectedTodo.id)}
+                    selectedActionId={null}
+                    onSelectAction={selectAction}
+                    onDirtyChange={setActionPanelDirty}
+                    busy={busy !== null}
+                    onRefresh={loadData}
+                    onSave={async (action, draft) => {
+                      await endpoints.actionQueue.updateAction(String(action.id), { version: action.version, ...documentActionMutation(draft, action) });
+                      await loadData();
+                    }}
+                    onCreate={async (draft) => {
+                      setBusy('new-action');
+                      try {
+                        const created = await endpoints.intake.createAction(selectedTodo.id, documentActionMutation(draft)) as { id: number };
+                        setSelectedTodoId(null);
+                        setSelectedActionId(created.id);
+                        await loadData();
+                      } finally {
+                        setBusy(null);
+                      }
+                    }}
+                    onStatus={changeStatus}
+                  />
+                  <Button disabled={busy !== null || queueStatus?.read_only} onClick={() => {
+                    setBusy('clear-todo');
+                    void endpoints.actionQueue.clearTodoDocument(selectedTodo.id).then(async () => {
+                      setSelectedTodoId(null);
+                      setToast({ message: 'TODO tag removed from Paperless.', tone: 'success' });
+                      await loadData();
+                    }).catch((clearError: unknown) => {
+                      setToast({ message: clearError instanceof Error ? clearError.message : 'Could not remove TODO tag.', tone: 'error' });
+                    }).finally(() => setBusy(null));
+                  }}>Remove TODO tag</Button>
+                </>
+              ),
+            }]}
+          />
+        ) : ocrFocus && selectedGroup ? (
           <OcrFocusInspector documentId={selectedGroup.documentId} contextLabel="Action review" onReturn={closeOcrFocus} />
         ) : !selectedAction || !selectedGroup ? (
           <EmptyState title="Select a document" desc="Choose a document to review its actions and source evidence." />

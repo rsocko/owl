@@ -15,6 +15,9 @@ vi.mock('../components/OcrFocusInspector', () => ({
 const {
   statusMock,
   actionsMock,
+  todoDocumentsMock,
+  clearTodoDocumentMock,
+  createActionMock,
   updateActionMock,
   splitActionMock,
   bulkMock,
@@ -31,9 +34,13 @@ const {
   createPaymentEvidenceMock,
   refreshPaymentTagMock,
   dismissPaymentTagMock,
+  checkDuplicatesMock,
 } = vi.hoisted(() => ({
   statusMock: vi.fn(),
   actionsMock: vi.fn(),
+  todoDocumentsMock: vi.fn(),
+  clearTodoDocumentMock: vi.fn(),
+  createActionMock: vi.fn(),
   updateActionMock: vi.fn(),
   splitActionMock: vi.fn(),
   bulkMock: vi.fn(),
@@ -50,6 +57,7 @@ const {
   createPaymentEvidenceMock: vi.fn(),
   refreshPaymentTagMock: vi.fn(),
   dismissPaymentTagMock: vi.fn(),
+  checkDuplicatesMock: vi.fn(),
 }));
 
 vi.mock('../lib/api', () => ({
@@ -57,6 +65,8 @@ vi.mock('../lib/api', () => ({
     actionQueue: {
       status: statusMock,
       actions: actionsMock,
+      todoDocuments: todoDocumentsMock,
+      clearTodoDocument: clearTodoDocumentMock,
       updateAction: updateActionMock,
       splitAction: splitActionMock,
       bulk: bulkMock,
@@ -69,11 +79,13 @@ vi.mock('../lib/api', () => ({
     },
     intake: {
       documentOcr: documentOcrMock,
+      createAction: createActionMock,
       documentRelationships: documentRelationshipsMock,
       relationshipCandidates: relationshipCandidatesMock,
       relationshipDismissals: relationshipDismissalsMock,
     },
     relationships: { createPaymentEvidence: createPaymentEvidenceMock },
+    duplicates: { checkSingle: checkDuplicatesMock },
     ocrQuality: {
       documentDetail: ocrDocumentDetailMock,
       candidates: {
@@ -180,6 +192,143 @@ function renderWorkspace() {
 }
 
 describe('DocumentWorkspace actions mode', () => {
+  it('shows TODO documents without an action and allows adding one', async () => {
+    todoDocumentsMock.mockResolvedValue({ documents: [
+      { id: 101, title: 'Utility bill', created: '2026-10-10' },
+      { id: 404, title: 'Letter to review', created: '2026-10-10' },
+    ] });
+    createActionMock.mockResolvedValue({ id: 99 });
+    renderWorkspace();
+
+    expect(await screen.findAllByRole('button', { name: /Utility bill/ })).toHaveLength(1);
+    fireEvent.click(await screen.findByRole('button', { name: /Letter to review/ }));
+    expect(screen.getByText('TODO · Needs action details')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Add action' }));
+    fireEvent.change(screen.getByLabelText('Title'), { target: { value: 'Call the office' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Add action' }));
+    await waitFor(() => expect(createActionMock).toHaveBeenCalledWith(
+      404, expect.objectContaining({ title: 'Call the office', action_type: 'TASK' }),
+    ));
+  });
+
+  it('removes a TODO tag only when explicitly requested', async () => {
+    todoDocumentsMock.mockResolvedValue({ documents: [{ id: 404, title: 'Letter', created: null }] });
+    clearTodoDocumentMock.mockResolvedValue({});
+    renderWorkspace();
+
+    fireEvent.click(await screen.findByRole('button', { name: /Letter/ }));
+    expect(clearTodoDocumentMock).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: 'Remove TODO tag' }));
+    await waitFor(() => expect(clearTodoDocumentMock).toHaveBeenCalledWith(404));
+  });
+
+  it.each(['Done', "Won't do"])('offers TODO removal after %s resolves the last action', async (outcome) => {
+    actionsMock.mockResolvedValue({ actions: [actions[2]], total: 1 });
+    todoDocumentsMock.mockResolvedValue({ documents: [{ id: 202, title: 'Insurance renewal', created: null }] });
+    renderWorkspace();
+
+    fireEvent.click(await screen.findByRole('button', { name: outcome }));
+    expect(await screen.findByRole('button', { name: 'Remove TODO tag' })).toBeInTheDocument();
+    expect(clearTodoDocumentMock).not.toHaveBeenCalled();
+  });
+
+  it('keeps the TODO document selected after its last action resolves in a multi-document queue', async () => {
+    const queue = [
+      { ...actions[2], id: 11, document_id: 111, document_title: 'TODO document', due_date: '2026-10-01' },
+      { ...actions[2], id: 12, document_id: 112, document_title: 'Next document', due_date: '2026-10-02' },
+    ];
+    todoDocumentsMock.mockResolvedValue({ documents: [{ id: 111, title: 'TODO document', created: null }] });
+    actionsMock.mockImplementation(async () => ({ actions: queue.map((action) => ({ ...action })), total: queue.length }));
+    updateActionMock.mockImplementation(async () => { queue[0].status = 'completed'; });
+    renderWorkspace();
+
+    await screen.findByRole('heading', { name: 'TODO document' });
+    fireEvent.click(screen.getByRole('button', { name: 'Done' }));
+    expect(await screen.findByRole('button', { name: 'Remove TODO tag' })).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: 'TODO document' })).toBeInTheDocument();
+    expect(clearTodoDocumentMock).not.toHaveBeenCalled();
+  });
+
+  it('does not resurface a TODO document while its action is snoozed', async () => {
+    actionsMock.mockResolvedValue({ actions: [{ ...actions[2], status: 'snoozed' }], total: 1 });
+    todoDocumentsMock.mockResolvedValue({ documents: [{ id: 202, title: 'Insurance renewal', created: null }] });
+    renderWorkspace();
+
+    await screen.findByText('No matching documents');
+    expect(screen.queryByRole('button', { name: /Insurance renewal/ })).not.toBeInTheDocument();
+  });
+
+  it('preserves unknown action details when editing resolved TODO history', async () => {
+    actionsMock.mockResolvedValue({
+      actions: [{ ...actions[2], action_type: 'FUTURE_ACTION', status: 'completed', amount: 25 }],
+      total: 1,
+    });
+    todoDocumentsMock.mockResolvedValue({ documents: [{ id: 202, title: 'Insurance renewal', created: null }] });
+    renderWorkspace();
+
+    fireEvent.click(await screen.findByRole('button', { name: /Insurance renewal/ }));
+    fireEvent.change(screen.getByDisplayValue('Review renewal options'), { target: { value: 'Reviewed renewal' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save action' }));
+    await waitFor(() => expect(updateActionMock).toHaveBeenCalled());
+    const payload = updateActionMock.mock.calls[0][1];
+    expect(payload).toMatchObject({ title: 'Reviewed renewal' });
+    expect(payload).not.toHaveProperty('action_type');
+    expect(payload).not.toHaveProperty('amount');
+  });
+
+  it('shows document dates and sorts the action queue by created date', async () => {
+    const queue = [
+      {
+        ...actions[0],
+        id: 21,
+        document_id: 301,
+        document_title: 'Newest document',
+        document_date: '2026-10-30',
+        due_date: '2026-10-20',
+      },
+      {
+        ...actions[2],
+        id: 22,
+        document_id: 302,
+        document_title: 'Oldest document',
+        document_date: '2026-10-10',
+        due_date: '2026-10-30',
+      },
+      {
+        ...actions[2],
+        id: 23,
+        document_id: 303,
+        document_title: 'Undated document',
+        document_date: null,
+        due_date: '2026-10-01',
+      },
+    ];
+    actionsMock.mockResolvedValue({ actions: queue, total: queue.length });
+    const { container } = renderWorkspace();
+
+    const oldestCard = await screen.findByRole('button', { name: /Oldest document/ });
+    expect(oldestCard.querySelector('time[title="Created date"]')).toHaveAttribute('datetime', '2026-10-10');
+    expect(oldestCard.querySelector('[title="Due date"]')).toHaveTextContent('Oct 30, 2026');
+
+    fireEvent.click(screen.getByRole('button', { name: 'Sort: Oldest due first' }));
+    fireEvent.click(screen.getByRole('radio', { name: 'Oldest created first' }));
+
+    await waitFor(() => {
+      const titles = Array.from(container.querySelectorAll('.document-workspace-queue-item > span > strong'))
+        .map((title) => title.textContent);
+      expect(titles).toEqual(['Oldest document', 'Newest document', 'Undated document']);
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: 'Sort: Oldest created first' }));
+    fireEvent.click(screen.getByRole('radio', { name: 'Newest created first' }));
+
+    await waitFor(() => {
+      const titles = Array.from(container.querySelectorAll('.document-workspace-queue-item > span > strong'))
+        .map((title) => title.textContent);
+      expect(titles).toEqual(['Newest document', 'Oldest document', 'Undated document']);
+    });
+  });
+
   beforeEach(() => {
     vi.clearAllMocks();
     statusMock.mockResolvedValue({
@@ -187,6 +336,7 @@ describe('DocumentWorkspace actions mode', () => {
       read_only: false,
     });
     actionsMock.mockResolvedValue({ actions: actions.map((action) => ({ ...action })), total: actions.length });
+    todoDocumentsMock.mockResolvedValue({ documents: [] });
     documentRelationshipsMock.mockResolvedValue({ relationships: [] });
     relationshipCandidatesMock.mockResolvedValue({ candidates: [] });
     relationshipDismissalsMock.mockResolvedValue({ document_ids: [] });
@@ -347,6 +497,40 @@ describe('DocumentWorkspace actions mode', () => {
     expect(screen.queryByRole('link', { name: /Utility bill/ })).not.toBeInTheDocument();
   });
 
+  it('checks for possible duplicate documents and actions without changing them', async () => {
+    checkDuplicatesMock.mockResolvedValue({
+      document_id: 101,
+      matches: [{
+        document_id: 202,
+        title: 'Bill copy',
+        document_date: '2026-10-10',
+        reasons: ['Same correspondent and reference'],
+        actions: [{ action_id: 8, action_type: 'PAY', title: 'Pay electric bill', status: 'pending' }],
+      }],
+    });
+    renderWorkspace();
+    await screen.findByRole('heading', { name: 'Utility bill' });
+    fireEvent.click(screen.getByRole('tab', { name: 'Related' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Check for duplicates' }));
+    expect(await screen.findByRole('link', { name: /Bill copy/ })).toHaveAttribute('href', '/preview/202');
+    expect(screen.getByText('Same correspondent and reference')).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'PAY: Pay electric bill' })).toHaveAttribute('href', '/actions/8');
+    expect(checkDuplicatesMock).toHaveBeenCalledWith({ document_id: 101 });
+    expect(updateActionMock).not.toHaveBeenCalled();
+  });
+
+  it('reports a duplicate check failure and allows a retry', async () => {
+    checkDuplicatesMock.mockRejectedValueOnce(new Error('Paperless is unavailable'));
+    checkDuplicatesMock.mockResolvedValueOnce({ document_id: 101, matches: [] });
+    renderWorkspace();
+    await screen.findByRole('heading', { name: 'Utility bill' });
+    fireEvent.click(screen.getByRole('tab', { name: 'Related' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Check for duplicates' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('Paperless is unavailable');
+    fireEvent.click(screen.getByRole('button', { name: 'Check for duplicates' }));
+    expect(await screen.findByText('No possible matches found with the available document evidence.')).toBeInTheDocument();
+  });
+
   it('finds and links payment evidence from the action without completing it', async () => {
     const receipt = {
       document: { id: 404, title: 'Receipt 404', created: '2026-10-12', thumbnail_url: '/thumb/404', preview_url: '/preview/404' },
@@ -492,6 +676,58 @@ describe('DocumentWorkspace actions mode', () => {
     expect(await screen.findByRole('heading', { name: 'Insurance renewal' })).toBeInTheDocument();
     expect(updateActionMock).not.toHaveBeenCalled();
     expect(feedbackMock).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['Done', 'completed'],
+    ["Won't do", 'dismissed'],
+  ])('selects the following document after %s removes the current one', async (outcome, status) => {
+    const queue = [
+      { ...actions[2], id: 11, document_id: 111, document_title: 'First document', due_date: '2026-10-01' },
+      { ...actions[2], id: 12, document_id: 112, document_title: 'Middle document', due_date: '2026-10-02' },
+      { ...actions[2], id: 13, document_id: 113, document_title: 'Next document', due_date: '2026-10-03' },
+    ];
+    actionsMock.mockImplementation(async () => ({ actions: queue.map((action) => ({ ...action })), total: queue.length }));
+    updateActionMock.mockImplementation(async (_id: string, payload: { status: string }) => {
+      queue[1].status = payload.status;
+    });
+    renderWorkspace();
+
+    fireEvent.click(await screen.findByRole('button', { name: /Middle document/ }));
+    fireEvent.click(screen.getByRole('button', { name: outcome }));
+
+    await waitFor(() => expect(updateActionMock).toHaveBeenCalledWith('12', expect.objectContaining({ status })));
+    expect(await screen.findByRole('heading', { name: 'Next document' })).toBeInTheDocument();
+  });
+
+  it('selects the preceding document when the last matching document is completed', async () => {
+    const queue = [
+      { ...actions[2], id: 11, document_id: 111, document_title: 'First document', due_date: '2026-10-01' },
+      { ...actions[2], id: 12, document_id: 112, document_title: 'Previous document', due_date: '2026-10-02' },
+      { ...actions[2], id: 13, document_id: 113, document_title: 'Last document', due_date: '2026-10-03' },
+    ];
+    actionsMock.mockImplementation(async () => ({ actions: queue.map((action) => ({ ...action })), total: queue.length }));
+    updateActionMock.mockImplementation(async () => { queue[2].status = 'completed'; });
+    renderWorkspace();
+
+    fireEvent.click(await screen.findByRole('button', { name: /Last document/ }));
+    fireEvent.click(screen.getByRole('button', { name: 'Done' }));
+
+    expect(await screen.findByRole('heading', { name: 'Previous document' })).toBeInTheDocument();
+  });
+
+  it('keeps the document selected when another action still matches', async () => {
+    const queue = actions.map((action) => ({ ...action }));
+    actionsMock.mockImplementation(async () => ({ actions: queue.map((action) => ({ ...action })), total: queue.length }));
+    updateActionMock.mockImplementation(async () => { queue[0].status = 'completed'; });
+    renderWorkspace();
+
+    await screen.findByRole('heading', { name: 'Utility bill' });
+    fireEvent.click(screen.getByRole('button', { name: 'Done' }));
+
+    await screen.findByRole('button', { name: 'Move back to Pending' });
+    expect(screen.getByRole('button', { name: /Utility bill/ })).toHaveAttribute('aria-current', 'true');
+    expect(screen.getByRole('heading', { name: 'Utility bill' })).toBeInTheDocument();
   });
 
   it('uses the shared authoritative OCR summary without changing action lifecycle', async () => {

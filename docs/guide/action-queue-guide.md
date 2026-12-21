@@ -87,6 +87,15 @@ Select **Payment receipt / evidence** to link each receipt to the invoice. OWL
 stores the relationship and attempts to project it to Paperless. Linking evidence
 does not itself complete the action; any offered completion is a separate choice.
 
+Choose **Check for duplicates** in the Related tab to compare the current document
+with Paperless documents, including their Action Queue items. Matches use identical
+content, a shared correspondent and reference, or matching correspondent, date and
+document title or action. Results are suggestions, not proof; review the linked
+documents and actions. The check works independently of automatic detection and does
+not merge documents, change actions, or mark payments complete. Missing metadata can
+prevent matches from appearing. Exact duplicate invoice actions are consolidated only
+when the existing conservative invoice identity requirements are met.
+
 ### Check for payment
 
 Action Review shows **Check for payment** for eligible `PAY` actions with a payee,
@@ -407,7 +416,17 @@ lookback.
 When **Remove intake tags when resolved** is enabled (the default), OWL removes
 the configured monitored tags after an action is completed, dismissed, or
 classified as `not_an_action`. OWL uses the `Action Status` custom field for
-workflow state and does not add a separate `Todo` tag.
+workflow state and does not add a separate `Todo` tag. The Paperless `TODO` tag
+is an exception: OWL never removes it as an intake tag, even when it is monitored.
+
+Documents tagged `TODO` in Paperless appear in the pending Action Queue even
+when no action exists. Open one to add an action manually or explicitly remove
+the tag. Documents with active or snoozed actions remain represented by those
+actions rather than a duplicate TODO entry. When the last action is marked Done
+or Won't do, OWL offers the document for review and the tag can be removed
+explicitly. Marking a document as not actionable does not remove its TODO tag.
+TODO discovery reads the current Paperless tags independently of the configured
+analysis source and lookback. Removing a tag requires Paperless writes to be enabled.
 
 ## Limitations
 

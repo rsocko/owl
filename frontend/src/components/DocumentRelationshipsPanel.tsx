@@ -3,6 +3,7 @@ import {
   CheckCircle2,
   CircleDollarSign,
   Eye,
+  ExternalLink,
   FileStack,
   GitBranch,
   Link2,
@@ -145,6 +146,9 @@ export default function DocumentRelationshipsPanel({
   const [types, setTypes] = useState<Record<number, RelationshipChoice>>({});
   const [preview, setPreview] = useState<RelatedDocument | null>(null);
   const [completionOffer, setCompletionOffer] = useState<CompletionOffer | null>(null);
+  const [duplicateMatches, setDuplicateMatches] = useState<Awaited<ReturnType<typeof endpoints.duplicates.checkSingle>>['matches'] | null>(null);
+  const [checkingDuplicates, setCheckingDuplicates] = useState(false);
+  const [duplicateError, setDuplicateError] = useState('');
   const initializedDocument = useRef<number | null>(null);
   const documentContext = useRef(document);
   const loadGeneration = useRef(0);
@@ -229,6 +233,8 @@ export default function DocumentRelationshipsPanel({
     setDocumentType('');
     setSearched(false);
     setSearchWarning('');
+    setDuplicateMatches(null);
+    setDuplicateError('');
     void load();
     return () => {
       loadGeneration.current += 1;
@@ -314,6 +320,23 @@ export default function DocumentRelationshipsPanel({
       );
     } finally {
       if (searchController.current === controller) setSearching(false);
+    }
+  };
+
+  const checkDuplicates = async () => {
+    const documentId = document.id;
+    setCheckingDuplicates(true);
+    setDuplicateError('');
+    setDuplicateMatches(null);
+    try {
+      const result = await endpoints.duplicates.checkSingle({ document_id: documentId });
+      if (documentContext.current.id === documentId) setDuplicateMatches(result.matches);
+    } catch (reason) {
+      if (documentContext.current.id === documentId) {
+        setDuplicateError(reason instanceof Error ? reason.message : 'Duplicate check failed.');
+      }
+    } finally {
+      setCheckingDuplicates(false);
     }
   };
 
@@ -520,6 +543,36 @@ export default function DocumentRelationshipsPanel({
           {addOpen ? 'Close search' : 'Find related'}
         </Button>
       </div>
+
+      <section aria-label="Duplicate inquiry">
+        <Button size="sm" variant="ghost" disabled={checkingDuplicates} onClick={() => void checkDuplicates()}>
+          <Search size={15} />
+          {checkingDuplicates ? 'Checking for duplicates…' : 'Check for duplicates'}
+        </Button>
+        {duplicateError ? <p role="alert">{duplicateError}</p> : null}
+        {duplicateMatches ? (
+          <div aria-live="polite">
+            <p>
+              {duplicateMatches.length
+                ? 'Possible matches need review. No documents or actions were changed.'
+                : 'No possible matches found with the available document evidence.'}
+            </p>
+            {duplicateMatches.map((match) => (
+              <article className="intake-related-candidate" key={match.document_id}>
+                <a href={endpoints.documents.previewUrl(match.document_id)} target="_blank" rel="noopener noreferrer">
+                  {match.title || `Document #${match.document_id}`} <ExternalLink size={14} />
+                </a>
+                <p>{match.reasons.join(' · ')}</p>
+                {match.actions.map((action) => (
+                  <p key={action.action_id}>
+                    <a href={`/actions/${action.action_id}`}>{action.action_type}: {action.title}</a> ({action.status})
+                  </p>
+                ))}
+              </article>
+            ))}
+          </div>
+        ) : null}
+      </section>
 
       {completionOffer ? (
         <section className="intake-payment-completion-offer" aria-live="polite">

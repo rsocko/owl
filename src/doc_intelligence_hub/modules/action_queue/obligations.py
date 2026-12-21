@@ -172,7 +172,10 @@ def _restore_base(action: Action) -> None:
 def _action_identity(action: Action) -> tuple[str, str, str]:
     data = action.extracted_data if isinstance(action.extracted_data, dict) else {}
     reference = _normalized(
-        data.get("reference_number") or data.get("invoice_number") or data.get("claim_number")
+        action.reference
+        or data.get("reference_number")
+        or data.get("invoice_number")
+        or data.get("claim_number")
     )
     account = _normalized(data.get("account_identifier") or data.get("account_hint"))
     return _normalized(action.correspondent), reference, account
