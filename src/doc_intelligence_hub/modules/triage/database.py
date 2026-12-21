@@ -102,6 +102,16 @@ class DocumentRelationship(Base):
     removed_by = Column(String, nullable=True)
 
 
+class DismissedRelationshipSuggestion(Base):
+    """A user-hidden suggestion for an unordered document pair."""
+
+    __tablename__ = "dismissed_relationship_suggestions"
+
+    document_low_id = Column(Integer, primary_key=True)
+    document_high_id = Column(Integer, primary_key=True)
+    created_at = Column(DateTime, nullable=False, default=lambda: datetime.now(UTC))
+
+
 class RelationshipScanRun(Base):
     """Durable status and aggregate results for a historical relationship scan."""
 
