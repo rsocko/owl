@@ -307,6 +307,20 @@ describe('DocumentWorkspace actions mode', () => {
     expect(screen.getByText('2 actions · PAY + SIGN')).toBeInTheDocument();
   });
 
+  it('clears the action queue search and returns focus to the search field', async () => {
+    renderWorkspace();
+
+    const search = await screen.findByRole('textbox', { name: 'Search action documents' });
+    fireEvent.change(search, { target: { value: 'insurance' } });
+    await waitFor(() => expect(search).toHaveValue('insurance'));
+
+    fireEvent.click(screen.getByRole('button', { name: 'Clear search' }));
+
+    await waitFor(() => expect(search).toHaveValue(''));
+    expect(search).toHaveFocus();
+    expect(screen.queryByRole('button', { name: 'Clear search' })).not.toBeInTheDocument();
+  });
+
   it('excludes the current document from related evidence and counts only other documents', async () => {
     renderWorkspace();
 
