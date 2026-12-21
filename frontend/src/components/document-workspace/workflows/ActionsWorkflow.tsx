@@ -509,6 +509,9 @@ export default function ActionsWorkflow() {
   const previewUrl = selectedAction?.document_id
     ? `${endpoints.documents.previewUrl(selectedAction.document_id)}#page=1&zoom=page-fit`
     : '';
+  const relatedDocuments = selectedAction?.linked_documents?.filter(
+    (document) => document.document_id !== selectedGroup?.documentId,
+  ) ?? [];
   const actionTypes = ACTION_TYPES.map((type) => ({
     type,
     count: actions.filter((action) => statusMatches(action, lifecycleFilter) && normalizedType(action.action_type) === type).length,
@@ -758,10 +761,10 @@ export default function ActionsWorkflow() {
                 },
                 {
                   key: 'related',
-                  label: `Related ${selectedAction.linked_document_count ?? selectedAction.linked_documents?.length ?? 0}`,
+                  label: `Related ${relatedDocuments.length}`,
                   content: (
                     <DocumentRelatedTab
-                      documents={selectedAction.linked_documents ?? []}
+                      documents={relatedDocuments}
                       emptyDescription="No related documents are attached to this action."
                     />
                   ),
