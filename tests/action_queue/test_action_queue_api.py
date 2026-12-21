@@ -1679,6 +1679,7 @@ class TestRefreshMetadata:
             side_effect=[
                 {
                     "id": 42,
+                    "title": "Corrected title 42",
                     "created": None,
                     "document_type": None,
                     "tags": [],
@@ -1686,6 +1687,7 @@ class TestRefreshMetadata:
                 },
                 {
                     "id": 99,
+                    "title": "Corrected title 99",
                     "created": None,
                     "document_type": None,
                     "tags": [],
@@ -1703,6 +1705,10 @@ class TestRefreshMetadata:
                 "doc_intelligence_hub.core.paperless.PaperlessClient.get_document",
                 mock_get_doc,
             ),
+            patch(
+                "doc_intelligence_hub.core.paperless.PaperlessClient.list_custom_fields",
+                AsyncMock(return_value=[]),
+            ),
         ):
             resp = seeded_client.post(
                 "/api/queue/actions/refresh-metadata",
@@ -1715,6 +1721,7 @@ class TestRefreshMetadata:
         db = get_session()
         try:
             for action in db.query(Action).all():
+                assert action.document_title == f"Corrected title {action.document_id}"
                 assert action.document_date is None
                 assert action.document_type is None
                 assert action.tags == []

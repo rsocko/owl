@@ -1403,6 +1403,8 @@ class Pipeline:
         )
 
         if existing:
+            if document.get("title") is not None:
+                existing.document_title = str(document["title"])
             corrected_fields = {
                 str(field)
                 for field in (existing.human_corrected_fields or [])
