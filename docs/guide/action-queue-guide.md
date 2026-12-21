@@ -100,7 +100,11 @@ with Paperless documents, including their Action Queue items. Matches use identi
 content, a shared correspondent and reference, or matching correspondent, date and
 document title or action. Results are suggestions, not proof; review the linked
 documents and actions. The check works independently of automatic detection and does
-not merge documents, change actions, or mark payments complete. Missing metadata can
+not merge documents, change actions, or mark payments complete. Choose **Link as
+possible duplicate** to confirm a candidate as a visible relationship. The linked
+document's PAID tag and completed actions of the same type are advisory evidence on
+the open action; refresh payment tags to update the tag evidence. OWL never completes
+an action solely because of this link. Missing metadata can
 prevent matches from appearing. Exact duplicate invoice actions are consolidated only
 when the existing conservative invoice identity requirements are met.
 

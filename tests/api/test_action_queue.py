@@ -45,6 +45,169 @@ class TestTodoDocuments:
 
 
 class TestPaymentTagEvidence:
+    def test_completed_related_inquiry_is_advisory_for_matching_type_only(
+        self, client, seed_actions
+    ):
+        from doc_intelligence_hub.modules.action_queue.database import Action, get_session
+
+        db = get_session()
+        db.add_all(
+            [
+                Action(
+                    document_id=50,
+                    document_title="Inquiry",
+                    action_type="RESPOND",
+                    title="Reply",
+                    status="pending",
+                ),
+                Action(
+                    document_id=51,
+                    document_title="Copy",
+                    action_type="RESPOND",
+                    title="Previously replied",
+                    status="completed",
+                ),
+                Action(
+                    document_id=51,
+                    document_title="Copy",
+                    action_type="SIGN",
+                    title="Previously signed",
+                    status="completed",
+                ),
+            ]
+        )
+        db.commit()
+        current_id = db.query(Action).filter_by(document_id=50).one().id
+        db.close()
+        assert (
+            client.get(f"/api/queue/actions/{current_id}").json()["related_duplicate_evidence"]
+            == []
+        )
+        assert (
+            client.post(
+                "/api/relationships",
+                json={
+                    "source_document_id": 50,
+                    "target_document_id": 51,
+                    "relationship_type": "possible_duplicate",
+                    "project_to_paperless": False,
+                },
+            ).status_code
+            == 200
+        )
+        current = client.get(f"/api/queue/actions/{current_id}").json()
+        assert current["status"] == "pending"
+        assert [
+            item["title"] for item in current["related_duplicate_evidence"][0]["completed_actions"]
+        ] == ["Previously replied"]
+
+    def test_confirmed_possible_duplicate_shows_paid_and_completed_without_completing(
+        self, client, seed_actions, mock_paperless
+    ):
+        from doc_intelligence_hub.modules.action_queue.database import Action, get_session
+
+        db = get_session()
+        db.add(
+            Action(
+                document_id=40,
+                document_title="Related bill",
+                action_type="PAY",
+                title="Pay earlier bill",
+                status="completed",
+            )
+        )
+        db.commit()
+        db.close()
+        linked = client.post(
+            "/api/relationships",
+            json={
+                "source_document_id": 1,
+                "target_document_id": 40,
+                "relationship_type": "possible_duplicate",
+                "project_to_paperless": False,
+            },
+        )
+        assert linked.status_code == 200
+        assert client.get("/api/queue/actions/1").json()["status"] == "pending"
+        mock_paperless.list_tags.return_value = [{"id": 8, "name": "PAID"}]
+        mock_paperless.get_document.side_effect = lambda doc_id: {
+            "id": doc_id,
+            "tags": [8] if doc_id == 40 else [],
+        }
+        response = client.post("/api/queue/actions/1/payment-tag/refresh")
+        assert response.status_code == 200, response.text
+        evidence = response.json()["related_duplicate_evidence"]
+        assert len(evidence) == 1
+        assert evidence[0]["document_id"] == 40
+        assert evidence[0]["paid"] is True
+        assert evidence[0]["tag_state"] == "fresh"
+        assert evidence[0]["completed_actions"][0]["title"] == "Pay earlier bill"
+        assert client.get("/api/queue/actions/1").json()["status"] == "pending"
+
+        duplicate = client.post(
+            "/api/relationships",
+            json={
+                "source_document_id": 40,
+                "target_document_id": 1,
+                "relationship_type": "possible_duplicate",
+                "project_to_paperless": False,
+            },
+        )
+        assert duplicate.json()["created"] is False
+        assert (
+            client.delete(
+                f"/api/relationships/{linked.json()['relationship']['id']}?project_to_paperless=false"
+            ).status_code
+            == 200
+        )
+        assert client.get("/api/queue/actions/1").json()["related_duplicate_evidence"] == []
+
+    def test_related_payment_refresh_failure_is_visible_without_losing_completed_evidence(
+        self, client, seed_actions, mock_paperless
+    ):
+        import httpx
+
+        from doc_intelligence_hub.modules.action_queue.database import Action, get_session
+
+        db = get_session()
+        db.add(
+            Action(
+                document_id=40,
+                document_title="Bill copy",
+                action_type="PAY",
+                title="Prior action",
+                status="completed",
+            )
+        )
+        db.commit()
+        db.close()
+        assert (
+            client.post(
+                "/api/relationships",
+                json={
+                    "source_document_id": 1,
+                    "target_document_id": 40,
+                    "relationship_type": "possible_duplicate",
+                    "project_to_paperless": False,
+                },
+            ).status_code
+            == 200
+        )
+
+        async def get_document(document_id):
+            if document_id == 40:
+                raise httpx.ConnectError("unavailable")
+            return {"id": document_id, "tags": []}
+
+        mock_paperless.get_document.side_effect = get_document
+        response = client.post("/api/queue/actions/1/payment-tag/refresh")
+        assert response.status_code == 200
+        evidence = response.json()["related_duplicate_evidence"][0]
+        assert evidence["tag_state"] == "unavailable"
+        assert evidence["paid"] is False
+        assert evidence["completed_actions"][0]["title"] == "Prior action"
+        assert client.get("/api/queue/actions/1").json()["status"] == "pending"
+
     def test_paid_tag_is_advisory_dismissible_and_reappears_after_removal(
         self, client, seed_actions, mock_paperless
     ):

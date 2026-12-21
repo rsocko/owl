@@ -14,9 +14,11 @@ from doc_intelligence_hub.modules.triage.database import (
     get_session,
 )
 
-RELATIONSHIP_TYPES = frozenset({"follows", "supersedes", "supports", "same_sequence"})
+RELATIONSHIP_TYPES = frozenset(
+    {"follows", "supersedes", "supports", "same_sequence", "possible_duplicate"}
+)
 PROVENANCE_TYPES = frozenset({"automatic", "user", "imported"})
-SYMMETRIC_TYPES = frozenset({"same_sequence"})
+SYMMETRIC_TYPES = frozenset({"same_sequence", "possible_duplicate"})
 AUTOMATIC_CONFIDENCE_THRESHOLD = 0.85
 
 _NOTICE_PATTERNS: tuple[tuple[str, int, re.Pattern[str]], ...] = (

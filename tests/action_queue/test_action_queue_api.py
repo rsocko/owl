@@ -547,6 +547,7 @@ class TestListActions:
             "linked_documents",
             "linked_document_count",
             "completion_suggestion",
+            "related_duplicate_evidence",
             "preview_url",
             "created_at",
             "updated_at",
