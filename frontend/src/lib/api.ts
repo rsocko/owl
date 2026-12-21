@@ -475,7 +475,16 @@ export const endpoints = {
     updateSettings: (body: { auto_detect_enabled: boolean }) =>
       api.put<{ auto_detect_enabled: boolean }>('/api/duplicates/settings', body),
     checkSingle: (body: { document_id: number }) =>
-      api.post('/api/duplicates/check-single', body),
+      api.post<{
+        document_id: number;
+        matches: Array<{
+          document_id: number;
+          title: string | null;
+          document_date: string | null;
+          reasons: string[];
+          actions: Array<{ action_id: number; action_type: string; title: string; status: string }>;
+        }>;
+      }>('/api/duplicates/check-single', body),
   },
   relationships: {
     list: (documentId: number, direction = 'all') =>
