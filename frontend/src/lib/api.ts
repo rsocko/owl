@@ -82,7 +82,7 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
 }
 
 export const api = {
-  get: <T,>(path: string) => request<T>(path),
+  get: <T,>(path: string, signal?: AbortSignal) => request<T>(path, { signal }),
   post: <T,>(path: string, body?: unknown) =>
     request<T>(path, { method: 'POST', body: body !== undefined ? JSON.stringify(body) : undefined }),
   patch: <T,>(path: string, body?: unknown) =>
@@ -330,14 +330,20 @@ export const endpoints = {
     },
     document: (id: string | number) => api.get(`/api/intake/documents/${id}`),
     documentCore: (id: string | number) => api.get(`/api/intake/documents/${id}/core`),
-    documentRelationships: (id: string | number) =>
-      api.get(`/api/intake/documents/${id}/relationships`),
+    documentRelationships: (id: string | number, signal?: AbortSignal) =>
+      api.get(`/api/intake/documents/${id}/relationships`, signal),
+    relationshipDismissals: (id: string | number, signal?: AbortSignal) =>
+      api.get(`/api/intake/documents/${id}/relationship-dismissals`, signal),
+    dismissRelationship: (id: string | number, otherId: number) =>
+      api.put(`/api/intake/documents/${id}/relationship-dismissals/${otherId}`),
+    restoreRelationship: (id: string | number, otherId: number) =>
+      api.delete(`/api/intake/documents/${id}/relationship-dismissals/${otherId}`),
     relationshipCandidates: (id: string | number, query?: string, filters?: {
       correspondent?: string;
       documentType?: string;
       amount?: string;
       createdAfter?: string;
-    }) => {
+    }, options?: { stage?: 'quick' | 'references'; signal?: AbortSignal }) => {
       const params = new URLSearchParams();
       if (query?.trim()) params.set('q', query.trim());
       if (filters) {
@@ -347,8 +353,9 @@ export const endpoints = {
         if (filters.amount?.trim()) params.set('amount', filters.amount.trim());
         if (filters.createdAfter) params.set('created_after', filters.createdAfter);
       }
+      if (options?.stage) params.set('stage', options.stage);
       const suffix = params.toString();
-      return api.get(`/api/intake/documents/${id}/relationship-candidates${suffix ? `?${suffix}` : ''}`);
+      return api.get(`/api/intake/documents/${id}/relationship-candidates${suffix ? `?${suffix}` : ''}`, options?.signal);
     },
     documentSuggestions: (id: string | number, refresh = false) =>
       api.get(`/api/intake/documents/${id}/suggestions${refresh ? '?refresh=true' : ''}`),

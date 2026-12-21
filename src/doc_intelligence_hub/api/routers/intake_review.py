@@ -3,17 +3,20 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import logging
 import re
+import time
 from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal, InvalidOperation
-from typing import Annotated, Any, Literal
+from typing import Annotated, Any, Awaitable, Literal, TypeVar
 from urllib.parse import urlsplit
 
 import httpx
 from fastapi import APIRouter, HTTPException, Query, Request
 from pydantic import BaseModel, Field, field_validator, model_validator
-from sqlalchemy import func
+from sqlalchemy import delete, func, or_, select
+from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 
 from doc_intelligence_hub.api.document_summary import build_document_summary
 from doc_intelligence_hub.api.routers import make_paperless_client
@@ -81,6 +84,12 @@ from doc_intelligence_hub.modules.analysis_invalidation.targeted_reanalysis impo
     TargetedReanalysisService,
     spawn_debounced_reanalysis,
 )
+from doc_intelligence_hub.modules.triage.database import (
+    DismissedRelationshipSuggestion,
+)
+from doc_intelligence_hub.modules.triage.database import (
+    get_session as get_triage_session,
+)
 from doc_intelligence_hub.modules.triage.reference_discovery import (
     extract_explicit_references,
     resolve_references,
@@ -96,6 +105,7 @@ from doc_intelligence_hub.modules.triage.relationships import (
 
 router = APIRouter(prefix="/api/intake", tags=["intake-review"])
 logger = logging.getLogger(__name__)
+_T = TypeVar("_T")
 
 _TAXONOMY_METHODS = {
     "tag": ("list_tags", "create_tag"),
@@ -1316,6 +1326,77 @@ async def get_intake_document_relationships(
         await client.aclose()
 
 
+async def _await_relationship_check(request: Request, work: Awaitable[_T]) -> _T:
+    task = asyncio.ensure_future(work)
+    try:
+        while not task.done():
+            done, _ = await asyncio.wait({task}, timeout=0.25)
+            if done:
+                break
+            if await request.is_disconnected():
+                raise asyncio.CancelledError
+        return await task
+    finally:
+        if not task.done():
+            task.cancel()
+            with contextlib.suppress(asyncio.CancelledError):
+                await task
+
+
+def _dismissed_relationship_ids(document_id: int) -> set[int]:
+    with get_triage_session() as session:
+        rows = session.execute(
+            select(
+                DismissedRelationshipSuggestion.document_low_id,
+                DismissedRelationshipSuggestion.document_high_id,
+            ).where(
+                or_(
+                    DismissedRelationshipSuggestion.document_low_id == document_id,
+                    DismissedRelationshipSuggestion.document_high_id == document_id,
+                )
+            )
+        ).all()
+    return {high if low == document_id else low for low, high in rows}
+
+
+@router.get("/documents/{document_id}/relationship-dismissals")
+async def get_relationship_dismissals(document_id: int) -> dict[str, Any]:
+    if document_id <= 0:
+        raise HTTPException(status_code=400, detail="Document ID must be positive.")
+    return {"document_ids": sorted(_dismissed_relationship_ids(document_id))}
+
+
+@router.put("/documents/{document_id}/relationship-dismissals/{other_id}")
+async def dismiss_relationship_suggestion(document_id: int, other_id: int) -> dict[str, Any]:
+    if min(document_id, other_id) <= 0 or document_id == other_id:
+        raise HTTPException(status_code=400, detail="Choose two different positive document IDs.")
+    low, high = sorted((document_id, other_id))
+    with get_triage_session() as session:
+        session.execute(
+            sqlite_insert(DismissedRelationshipSuggestion)
+            .values(document_low_id=low, document_high_id=high)
+            .on_conflict_do_nothing()
+        )
+        session.commit()
+    return {"dismissed": True}
+
+
+@router.delete("/documents/{document_id}/relationship-dismissals/{other_id}")
+async def restore_relationship_suggestion(document_id: int, other_id: int) -> dict[str, Any]:
+    if min(document_id, other_id) <= 0 or document_id == other_id:
+        raise HTTPException(status_code=400, detail="Choose two different positive document IDs.")
+    low, high = sorted((document_id, other_id))
+    with get_triage_session() as session:
+        session.execute(
+            delete(DismissedRelationshipSuggestion).where(
+                DismissedRelationshipSuggestion.document_low_id == low,
+                DismissedRelationshipSuggestion.document_high_id == high,
+            )
+        )
+        session.commit()
+    return {"dismissed": False}
+
+
 @router.get("/documents/{document_id}/relationship-candidates")
 async def get_intake_relationship_candidates(
     request: Request,
@@ -1327,19 +1408,25 @@ async def get_intake_relationship_candidates(
     document_type: str | None = None,
     amount: Annotated[Decimal | None, Query(ge=0)] = None,
     created_after: date | None = None,
+    stage: Literal["all", "quick", "references"] = "all",
 ) -> dict[str, Any]:
     client = make_paperless_client(request, timeout=20.0)
     bounded_limit = max(1, min(limit, 25))
     scan_truncated = False
+    started = time.monotonic()
     try:
         try:
-            current, taxonomies, current_content = await asyncio.gather(
-                client.get_document(document_id),
-                _load_taxonomies(client),
-                client.get_document_content(document_id),
+            current, taxonomies = await _await_relationship_check(
+                request,
+                asyncio.gather(client.get_document(document_id), _load_taxonomies(client)),
             )
             current_relationship_metadata = _relationship_metadata(current, taxonomies)
             query = (q or "").strip()
+            logger.info(
+                "Relationship lookup metadata stage=%s duration_ms=%d",
+                stage,
+                (time.monotonic() - started) * 1000,
+            )
             direct_id = None
             if query.isdecimal():
                 direct_id = int(query)
@@ -1361,28 +1448,66 @@ async def get_intake_relationship_candidates(
             if direct_id is not None:
                 if direct_id <= 0:
                     raise HTTPException(status_code=400, detail="Document ID must be positive.")
-                documents = [await client.get_document(direct_id)]
+                documents = [
+                    await _await_relationship_check(request, client.get_document(direct_id))
+                ]
                 reference_matches: dict[int, list[str]] = {}
             elif search:
-                documents = await client.list_documents(query=query or None, limit=201)
+                documents = await _await_relationship_check(
+                    request, client.list_documents(query=query or None, limit=201)
+                )
                 scan_truncated = len(documents) > 200
                 documents = documents[:200]
                 reference_matches = {}
             elif query:
-                documents = await client.list_documents(query=query, limit=bounded_limit)
+                documents = await _await_relationship_check(
+                    request, client.list_documents(query=query, limit=bounded_limit)
+                )
                 reference_matches: dict[int, list[str]] = {}
+            elif stage == "quick":
+                reference_matches = {}
+                if isinstance(current.get("correspondent"), int):
+                    documents = await _await_relationship_check(
+                        request,
+                        client.list_documents(correspondent_id=current["correspondent"], limit=201),
+                    )
+                else:
+                    documents = await _await_relationship_check(
+                        request,
+                        client.list_documents(
+                            query=str(current.get("title") or "").strip(), limit=201
+                        ),
+                    )
+                scan_truncated = len(documents) > 200
+                documents = documents[:200]
             else:
-                references = await extract_explicit_references(
-                    current_content if isinstance(current_content, str) else "",
-                    title=str(current.get("title") or ""),
-                    document_type=str(
-                        current_relationship_metadata.get("document_type_name") or ""
+                reference_started = time.monotonic()
+                current_content = await _await_relationship_check(
+                    request, client.get_document_content(document_id)
+                )
+                references = await _await_relationship_check(
+                    request,
+                    extract_explicit_references(
+                        current_content if isinstance(current_content, str) else "",
+                        title=str(current.get("title") or ""),
+                        document_type=str(
+                            current_relationship_metadata.get("document_type_name") or ""
+                        ),
                     ),
                 )
-                resolutions = await resolve_references(
-                    client,
-                    references,
-                    exclude_document_id=document_id,
+                logger.info(
+                    "Relationship reference extraction duration_ms=%d count=%d",
+                    (time.monotonic() - reference_started) * 1000,
+                    len(references),
+                )
+                resolution_started = time.monotonic()
+                resolutions = await _await_relationship_check(
+                    request, resolve_references(client, references, exclude_document_id=document_id)
+                )
+                logger.info(
+                    "Relationship reference resolution duration_ms=%d count=%d",
+                    (time.monotonic() - resolution_started) * 1000,
+                    len(resolutions),
                 )
                 reference_matches = {}
                 reference_document_ids: set[int] = set()
@@ -1395,7 +1520,9 @@ async def get_intake_relationship_candidates(
                             resolution.reference.value
                         )
 
-                if isinstance(current.get("correspondent"), int):
+                if stage == "references":
+                    standard_documents = []
+                elif isinstance(current.get("correspondent"), int):
                     standard_documents = await client.list_documents(
                         correspondent_id=current["correspondent"],
                         limit=201,
@@ -1407,11 +1534,14 @@ async def get_intake_relationship_candidates(
                     )
                 scan_truncated = len(standard_documents) > 200
                 standard_documents = standard_documents[:200]
-                reference_documents = await asyncio.gather(
-                    *(
-                        client.get_document(related_id)
-                        for related_id in sorted(reference_document_ids)
-                    )
+                reference_documents = await _await_relationship_check(
+                    request,
+                    asyncio.gather(
+                        *(
+                            client.get_document(related_id)
+                            for related_id in sorted(reference_document_ids)
+                        )
+                    ),
                 )
                 documents_by_id = {
                     int(document["id"]): document
@@ -1431,6 +1561,9 @@ async def get_intake_relationship_candidates(
             else relationship["source_document_id"]
             for relationship in list_document_relationships(document_id)
         }
+        dismissed_ids = (
+            _dismissed_relationship_ids(document_id) if not query and not search else set()
+        )
         base_current_metadata = current_relationship_metadata
         candidates = []
         for document in documents:
@@ -1440,6 +1573,7 @@ async def get_intake_relationship_candidates(
                 or not isinstance(candidate_id, int)
                 or candidate_id == document_id
                 or candidate_id in linked_ids
+                or candidate_id in dismissed_ids
             ):
                 continue
             current_metadata = dict(base_current_metadata)
@@ -1569,6 +1703,12 @@ async def get_intake_relationship_candidates(
         for candidate in candidates:
             del candidate["_evidence_rank"]
         default_amount = _relationship_amount(current_relationship_metadata.get("amount"))
+        logger.info(
+            "Relationship lookup complete stage=%s duration_ms=%d candidates=%d",
+            stage,
+            (time.monotonic() - started) * 1000,
+            len(candidates),
+        )
         return {
             "candidates": candidates[:bounded_limit],
             "query": query,
