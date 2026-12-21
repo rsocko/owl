@@ -931,6 +931,41 @@ def manually_link_actions(db: Session, primary: Action, related: Action) -> Obli
     return primary_obligation
 
 
+def replace_action_source(
+    db: Session,
+    action: Action,
+    document: dict[str, Any],
+) -> None:
+    """Replace one action's evidence without treating it as a payment or merging actions."""
+    obligation = ensure_obligation(db, action)
+    _add_action_document(db, obligation, action, {}, source="user_link")
+    old_document_id = action.document_id
+    action.document_id = int(document["id"])
+    action.document_title = str(document.get("title") or f"Document #{action.document_id}")
+    action.correspondent = document.get("correspondent_name")
+    action.document_type = document.get("document_type_name")
+    action.document_date = _document_date(document)
+    action.tags = document.get("tag_names") or []
+    action.last_synced_status = None
+    # The work, amounts, deadlines, and lifecycle belong to the action, not the replacement.
+    _add_action_document(db, obligation, action, document, source="user_link")
+    if obligation.primary_action_id == action.id:
+        obligation.authoritative_document_id = action.document_id
+    if obligation.authoritative_document_id == old_document_id:
+        remaining = (
+            db.query(Action)
+            .filter(
+                Action.obligation_id == obligation.id,
+                Action.document_id == old_document_id,
+                Action.id != action.id,
+            )
+            .first()
+        )
+        if remaining is None:
+            obligation.authoritative_document_id = action.document_id
+    obligation.revision = (obligation.revision or 1) + 1
+
+
 def manually_link_document(
     db: Session,
     action: Action,

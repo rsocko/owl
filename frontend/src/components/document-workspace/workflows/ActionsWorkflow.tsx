@@ -13,6 +13,8 @@ import {
   DocumentWorkspaceFrame,
 } from '../../DocumentWorkspace';
 import DocumentWorkspaceDocumentView from '../DocumentWorkspaceDocumentView';
+import DocumentPreviewPane, { type PreviewAvailability } from '../DocumentPreviewPane';
+import DocumentSourceRecovery from '../DocumentSourceRecovery';
 import DocumentActionsTab from '../tabs/DocumentActionsTab';
 import DocumentMetadataTab from '../tabs/DocumentMetadataTab';
 import DocumentOcrTab from '../tabs/DocumentOcrTab';
@@ -42,6 +44,7 @@ interface ActionHistoryEvent {
   previous_status?: string | null;
   new_status?: string | null;
   created_at?: string | null;
+  details?: { reason?: string; previous_document_id?: number; document_id?: number };
 }
 
 interface LinkedDocument {
@@ -271,6 +274,8 @@ export default function ActionsWorkflow() {
   const [actionPanelDirty, setActionPanelDirty] = useState(false);
   const [confirmNotAction, setConfirmNotAction] = useState<number | null>(null);
   const [confirmAllDone, setConfirmAllDone] = useState(false);
+  const [availability, setAvailability] = useState<Record<number, PreviewAvailability>>({});
+  const [thumbnailErrors, setThumbnailErrors] = useState<Record<number, boolean>>({});
 
   const loadData = useCallback(async () => {
     setLoading(true);
@@ -353,6 +358,12 @@ export default function ActionsWorkflow() {
   const selectedGroupIndex = selectedGroup
     ? groups.findIndex((group) => group.documentId === selectedGroup.documentId)
     : -1;
+  const selectedDocumentId = selectedGroup?.documentId;
+  const onPreviewAvailability = useCallback((value: PreviewAvailability) => {
+    if (selectedDocumentId == null) return;
+    setAvailability((current) => current[selectedDocumentId] === value
+      ? current : { ...current, [selectedDocumentId]: value });
+  }, [selectedDocumentId]);
 
   useEffect(() => {
     if (!selectedAction) return;
@@ -651,12 +662,20 @@ export default function ActionsWorkflow() {
                     onClick={() => selectAction(group.matchingActions[0]?.id ?? group.primary.id)}
                     aria-current={selected || undefined}
                   >
-                    <img src={endpoints.statements.documentThumb(String(group.documentId))} alt="" loading="lazy" />
+                    {thumbnailErrors[group.documentId] ? (
+                      <span className="document-thumbnail-unavailable" aria-hidden="true">No preview</span>
+                    ) : (
+                      <img src={endpoints.statements.documentThumb(String(group.documentId))} alt="" loading="lazy"
+                        onError={() => setThumbnailErrors((current) => ({ ...current, [group.documentId]: true }))} />
+                    )}
                     <span>
                       <strong>{group.primary.document_title || `Document #${group.documentId}`}</strong>
                       <small>{group.primary.correspondent || 'Correspondent not set'} · {group.primary.document_type || 'Type not set'}</small>
                       <em>{types.length > 1 ? `${group.actions.length} actions · ${types.join(' + ')}` : types[0]}</em>
                       <small>{lifecycle}</small>
+                      {availability[group.documentId] === 'source_unavailable'
+                        ? <small>Source unavailable</small>
+                        : thumbnailErrors[group.documentId] ? <small>Thumbnail unavailable</small> : null}
                       <span className="document-workspace-queue-meta">
                         <b className={group.matchingActions.some(isOverdue) ? 'overdue' : ''}>
                           {formatDate(group.matchingActions[0]?.due_date)}
@@ -694,6 +713,48 @@ export default function ActionsWorkflow() {
               activeTab={tab}
               onTabChange={(value) => setTab(value as WorkspaceTab)}
               previewUrl={previewUrl}
+              preview={(
+                <DocumentPreviewPane
+                  title={selectedAction.document_title || `Document #${selectedGroup.documentId}`}
+                  previewUrl={previewUrl}
+                  paperlessUrl={selectedAction.preview_url}
+                  onAvailabilityChange={onPreviewAvailability}
+                  recovery={(
+                    <DocumentSourceRecovery
+                      key={`${selectedAction.id}-${selectedGroup.documentId}`}
+                      action={selectedAction}
+                      documentId={selectedGroup.documentId}
+                      paperlessUrl={selectedAction.preview_url}
+                      pendingActions={selectedGroup.actions.filter((action) => statusMatches(action, 'pending'))}
+                      disabled={busy !== null || actionPanelDirty}
+                      onReplace={async (documentId) => {
+                        setBusy('replace-source');
+                        try {
+                          await endpoints.actionQueue.replaceSource(String(selectedAction.id), documentId, selectedAction.version ?? 1);
+                          setToast({ message: 'Replacement source linked. Action history was preserved.', tone: 'success' });
+                          await loadData();
+                        } finally {
+                          setBusy(null);
+                        }
+                      }}
+                      onDismiss={async () => {
+                        setBusy('discard-source-actions');
+                        try {
+                          const result = await endpoints.actionQueue.bulk({
+                            action: 'dismiss',
+                            action_ids: selectedGroup.actions.filter((action) => statusMatches(action, 'pending')).map((action) => action.id),
+                            source_removed_document_id: selectedGroup.documentId,
+                          });
+                          setToast({ message: `${result.affected} actions marked won't do. History was preserved.`, tone: 'success' });
+                          await loadData();
+                        } finally {
+                          setBusy(null);
+                        }
+                      }}
+                    />
+                  )}
+                />
+              )}
               previewClassName="document-workspace-preview"
               panelClassName="document-workspace-panel"
               headerActions={(
