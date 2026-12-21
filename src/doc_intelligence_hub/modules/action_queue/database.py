@@ -134,6 +134,27 @@ class Action(Base):
     snoozed_until = Column(DateTime, nullable=True)  # When snooze expires; null = not snoozed
 
 
+class PaymentTagEvidence(Base):
+    """Last observed Paperless payment tag for a document."""
+
+    __tablename__ = "payment_tag_evidence"
+
+    document_id = Column(Integer, primary_key=True)
+    paid = Column(Boolean, nullable=False, default=False)
+    paid_since = Column(DateTime, nullable=True)
+    checked_at = Column(DateTime, nullable=True)
+    attempted_at = Column(DateTime, nullable=True)
+    refresh_failed = Column(Boolean, nullable=False, default=False)
+
+
+class PaymentTagDismissal(Base):
+    __tablename__ = "payment_tag_dismissals"
+
+    action_id = Column(Integer, primary_key=True)
+    document_id = Column(Integer, nullable=False)
+    paid_since = Column(DateTime, nullable=False)
+
+
 class ActionLifecycleEvent(Base):
     """Append-only action history, including corrective undo transitions."""
 

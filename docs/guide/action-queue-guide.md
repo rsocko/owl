@@ -98,6 +98,18 @@ payment and complete** for a single result. OWL records the chosen evidence and
 completes the action and obligation atomically. Pending transactions and receipt links
 remain supporting evidence and cannot be confirmed as settlement.
 
+For an open `PAY` action, a Paperless `PAID` tag is separate, advisory evidence:
+OWL suggests **Possibly paid** and lets the operator mark the action done or dismiss
+the suggestion. It never completes an action automatically or verifies a transaction.
+The tag is refreshed when the action is opened, when payment is checked, and by the
+background scheduler in batches of up to 10 open payment documents every 15 minutes.
+The last check time and stale or unavailable state are shown; a failed refresh retains
+the last known evidence. Observing the tag removed and then reapplied allows a dismissed
+suggestion to return. Removing the tag does not reopen a completed action.
+
+Keep `PAID` out of the configured monitored intake tags if it must remain on the
+document: OWL can remove monitored tags when an action is resolved.
+
 ### OCR summary
 
 Action Review uses the same OCR tab as Inbox Review. It summarizes OWL's

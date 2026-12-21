@@ -41,6 +41,8 @@ from doc_intelligence_hub.modules.action_queue.database import (
     ActionFeedback,
     ActionLifecycleEvent,
     Obligation,
+    PaymentTagDismissal,
+    PaymentTagEvidence,
     QueueConfiguration,
     get_session,
     init_db,
@@ -73,6 +75,11 @@ from doc_intelligence_hub.modules.action_queue.obligations import (
     suggest_related_actions,
     sync_obligation_status,
     unlink_document,
+)
+from doc_intelligence_hub.modules.action_queue.payment_tags import (
+    ACTIVE_STATUSES,
+    payment_tag_status,
+    refresh_payment_tag,
 )
 from doc_intelligence_hub.modules.action_queue.pipeline import get_pipeline_progress, run_pipeline
 from doc_intelligence_hub.modules.action_queue.risk_scoring import recalculate_risk_scores
@@ -672,6 +679,7 @@ def _serialize_action_with_siblings(db: Session, action: Action) -> dict[str, An
     ]
     serialized["linked_document_count"] = len(documents)
     serialized["completion_suggestion"] = completion_suggestion(db, action)
+    serialized["payment_tag"] = payment_tag_status(db, action)
     return serialized
 
 
@@ -1346,6 +1354,105 @@ async def expired_snoozes(request: Request) -> dict[str, Any]:
             "count": len(expired),
             "actions": [_serialize_action(a) for a in expired],
         }
+    finally:
+        db.close()
+
+
+@router.post("/actions/refresh-payment-tags")
+async def refresh_payment_tags(request: Request) -> dict[str, int]:
+    """Refresh a bounded batch of the least recently checked open payment documents."""
+    init_db()
+    db = get_session()
+    client = make_paperless_client(request, timeout=10.0)
+    try:
+        rows = (
+            db.query(Action.document_id)
+            .outerjoin(PaymentTagEvidence, PaymentTagEvidence.document_id == Action.document_id)
+            .filter(
+                func.upper(Action.action_type) == "PAY",
+                Action.status.in_(ACTIVE_STATUSES),
+                Action.superseded_by_action_id.is_(None),
+            )
+            .group_by(Action.document_id, PaymentTagEvidence.attempted_at)
+            .order_by(PaymentTagEvidence.attempted_at.asc(), Action.document_id.asc())
+            .limit(10)
+            .all()
+        )
+        failed = 0
+        for (document_id,) in rows:
+            try:
+                await refresh_payment_tag(db, client, document_id)
+            except (*DOCUMENT_ACCESS_ERRORS, KeyError, TypeError, ValueError):
+                logger.exception("Could not refresh payment tag for document %s", document_id)
+                failed += 1
+        if failed:
+            raise HTTPException(
+                status_code=503,
+                detail={
+                    "code": "payment_tag_refresh_failed",
+                    "message": "Some Paperless payment tags could not be refreshed.",
+                    "checked": len(rows) - failed,
+                    "failed": failed,
+                },
+            )
+        return {"checked": len(rows) - failed, "failed": failed}
+    finally:
+        await client.aclose()
+        db.close()
+
+
+@router.post("/actions/{action_id}/payment-tag/refresh")
+async def refresh_action_payment_tag(request: Request, action_id: int) -> dict[str, Any]:
+    init_db()
+    db = get_session()
+    try:
+        action = db.get(Action, action_id)
+        if not action:
+            raise HTTPException(status_code=404, detail="Action not found")
+        if payment_tag_status(db, action) is None:
+            raise HTTPException(status_code=409, detail="Action is not an open payment")
+        client = make_paperless_client(request, timeout=15.0)
+        try:
+            await refresh_payment_tag(db, client, action.document_id)
+        except DOCUMENT_ACCESS_ERRORS as exc:
+            logger.warning(
+                "Could not refresh payment tag for document %s: %s", action.document_id, exc
+            )
+            raise_document_access_error(exc, action.document_id)
+        except (KeyError, TypeError, ValueError) as exc:
+            logger.warning("Invalid Paperless tags for document %s: %s", action.document_id, exc)
+            raise HTTPException(status_code=502, detail="Paperless tags could not be read") from exc
+        finally:
+            await client.aclose()
+        return {"payment_tag": payment_tag_status(db, action)}
+    finally:
+        db.close()
+
+
+@router.post("/actions/{action_id}/payment-tag/dismiss")
+async def dismiss_action_payment_tag(action_id: int) -> dict[str, Any]:
+    init_db()
+    db = get_session()
+    try:
+        action = db.get(Action, action_id)
+        if not action:
+            raise HTTPException(status_code=404, detail="Action not found")
+        evidence = db.get(PaymentTagEvidence, action.document_id)
+        if (
+            payment_tag_status(db, action) is None
+            or not evidence
+            or not evidence.paid
+            or not evidence.paid_since
+        ):
+            raise HTTPException(status_code=409, detail="No payment tag suggestion to dismiss")
+        dismissal = db.get(PaymentTagDismissal, action.id)
+        if dismissal is None:
+            dismissal = PaymentTagDismissal(action_id=action.id)
+            db.add(dismissal)
+        dismissal.document_id = action.document_id
+        dismissal.paid_since = evidence.paid_since
+        db.commit()
+        return {"payment_tag": payment_tag_status(db, action)}
     finally:
         db.close()
 
