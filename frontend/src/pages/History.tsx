@@ -2,6 +2,7 @@
 import { Link } from 'react-router-dom';
 import { Badge, Button, Card, DataTable, ErrorState, FilterPills, PageHeader, SkeletonLoader, StatCard, StatGrid } from '../components/ui';
 import { endpoints } from '../lib/api';
+import type { RelationshipSyncRun } from '../lib/relationshipSync';
 import '../styles/history.css';
 
 type EobRun = {
@@ -55,7 +56,7 @@ type QueueStatus = {
 
 type HistoryRow = {
   id: string;
-  type: 'eob' | 'action_queue';
+  type: 'eob' | 'action_queue' | 'relationship_sync';
   startedAt?: string | null;
   finishedAt?: string | null;
   title: string;
@@ -228,6 +229,7 @@ function ConfidenceChart({ data }: { data: ConfidencePoint[] }) {
 export default function History() {
   const [runs, setRuns] = useState<EobRun[]>([]);
   const [queueStatus, setQueueStatus] = useState<QueueStatus | null>(null);
+  const [syncRuns, setSyncRuns] = useState<RelationshipSyncRun[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [typeFilter, setTypeFilter] = useState('all');
@@ -237,12 +239,14 @@ export default function History() {
     setLoading(true);
     setError(null);
     try {
-      const [runsResponse, queueResponse] = await Promise.all([
+      const [runsResponse, queueResponse, syncResponse] = await Promise.all([
         endpoints.eob.runs() as Promise<EobRunsResponse>,
         endpoints.actionQueue.status() as Promise<QueueStatus>,
+        endpoints.relationships.projectionSyncRuns() as Promise<{ runs: RelationshipSyncRun[] }>,
       ]);
       setRuns(Array.isArray(runsResponse.runs) ? runsResponse.runs : []);
       setQueueStatus(queueResponse);
+      setSyncRuns(syncResponse.runs);
     } catch (err) {
       setError(getErrorMessage(err));
     } finally {
@@ -285,12 +289,25 @@ export default function History() {
       });
     }
 
-    return [...eobRows, ...queueRows].sort((a, b) => {
+    const syncRows: HistoryRow[] = syncRuns.map((run) => ({
+      id: `relationship-sync-${run.id}`,
+      type: 'relationship_sync',
+      startedAt: run.started_at,
+      finishedAt: run.finished_at,
+      title: 'Paperless relationship sync',
+      status: run.status !== 'completed' ? 'Running or interrupted' : run.failed ? 'Completed with failures' : 'Completed',
+      tone: run.status !== 'completed' || run.failed ? 'warning' : 'success',
+      summary: `${run.attempted} relationships attempted · ${run.succeeded} synced · ${run.failed} failed`,
+      metrics: run.remaining === null ? 'Final result unavailable' : `${run.remaining} remaining unsynced`,
+      href: `/actions/operations?sync=${encodeURIComponent(run.id)}`,
+    }));
+
+    return [...eobRows, ...queueRows, ...syncRows].sort((a, b) => {
       const aTime = a.startedAt ? parseApiDate(a.startedAt).getTime() : 0;
       const bTime = b.startedAt ? parseApiDate(b.startedAt).getTime() : 0;
       return bTime - aTime;
     });
-  }, [queueStatus, runs]);
+  }, [queueStatus, runs, syncRuns]);
 
   const filteredRows = useMemo(() => {
     if (typeFilter === 'all') return rows;
@@ -355,7 +372,7 @@ export default function History() {
       ) : (
         <>
           <StatGrid>
-            <StatCard title="Total runs" metric={runs.length} desc="EOB matching runs recorded in the history endpoint." />
+            <StatCard title="EOB runs" metric={runs.length} desc="EOB matching runs recorded in the history endpoint." />
             <StatCard title="Avg match rate" metric={`${avgMatchRate}%`} desc="Average matches / documents across selected runs." />
             <StatCard title="Best match rate" metric={`${bestMatchRate}%`} desc="Highest single-run match rate achieved." />
             <StatCard title="Avg high confidence" metric={`${avgConfidence}%`} desc="Percentage of matches classified as high confidence." />
@@ -391,7 +408,7 @@ export default function History() {
             <Card title="History coverage">
               <div style={{ display: 'grid', gap: 10 }}>
                 <div className="text-muted" style={{ fontSize: '0.84rem' }}>
-                  EOB matching exposes a true <code>/api/eob/runs</code> history stream. The action queue only exposes its latest run status today, so this page renders that as a synthetic history row.
+                  EOB matching and manual Paperless relationship syncs have recorded history. The action queue only exposes its latest run status today, so this page renders that as a synthetic history row. Relationship syncs from before history was added are not available.
                 </div>
                 <div className="text-muted" style={{ fontSize: '0.84rem' }}>
                   TODO: add statement discovery history here once the backend publishes a dedicated runs endpoint instead of only live trigger/stream APIs.
@@ -409,6 +426,7 @@ export default function History() {
                   { key: 'all', label: 'All sources' },
                   { key: 'eob', label: 'EOB matching' },
                   { key: 'action_queue', label: 'Action queue' },
+                  { key: 'relationship_sync', label: 'Relationship sync' },
                 ]}
               />
             </Card>
@@ -435,7 +453,7 @@ export default function History() {
                       <div>
                         <div style={{ fontWeight: 700 }}>{row.title}</div>
                         <div className="text-muted" style={{ fontSize: '0.8rem', marginTop: 4 }}>
-                          {row.type === 'eob' ? 'Scoring, extraction, and match generation' : 'Action generation and follow-up triage'}
+                          {row.type === 'eob' ? 'Scoring, extraction, and match generation' : row.type === 'relationship_sync' ? 'Paperless relationship repair' : 'Action generation and follow-up triage'}
                         </div>
                       </div>
                     ),

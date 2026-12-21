@@ -1,5 +1,7 @@
-import { describe, expect, it } from 'vitest';
-import {
+import { fireEvent, render, screen } from '@testing-library/react';
+import { MemoryRouter } from 'react-router-dom';
+import { describe, expect, it, vi } from 'vitest';
+import History, {
   computeMatchRates,
   computeConfidence,
   formatShortDate,
@@ -7,6 +9,33 @@ import {
   rateClass,
   summarizeActionQueueRun,
 } from './History';
+
+vi.mock('../lib/api', () => ({
+  endpoints: {
+    eob: { runs: vi.fn().mockResolvedValue({ runs: [] }) },
+    actionQueue: { status: vi.fn().mockResolvedValue({ status: 'idle' }) },
+    relationships: { projectionSyncRuns: vi.fn().mockResolvedValue({ runs: [{
+      id: 'sync-1',
+      started_at: '2026-12-21T19:00:00Z',
+      finished_at: '2026-12-21T19:01:00Z',
+      status: 'completed',
+      attempted: 2,
+      succeeded: 1,
+      failed: 1,
+      remaining: 1,
+      items: [],
+    }] }) },
+  },
+}));
+
+it('lists relationship sync history and links to the recorded attempt', async () => {
+  render(<MemoryRouter><History /></MemoryRouter>);
+  expect(await screen.findByText('Paperless relationship sync')).toBeInTheDocument();
+  fireEvent.click(screen.getByRole('radio', { name: /Relationship sync/ }));
+  expect(screen.getByText('Completed with failures')).toBeInTheDocument();
+  expect(screen.getByRole('link', { name: /Open view/ }))
+    .toHaveAttribute('href', '/actions/operations?sync=sync-1');
+});
 
 /* ================================================================
  * Unit tests for History page pure helper functions

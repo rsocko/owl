@@ -120,6 +120,19 @@ class RelationshipScanRun(Base):
     created_at = Column(DateTime, default=lambda: datetime.now(UTC), index=True)
 
 
+class RelationshipSyncRun(Base):
+    """Durable audit of a manual Paperless relationship sync."""
+
+    __tablename__ = "relationship_sync_runs"
+
+    id = Column(String, primary_key=True, default=lambda: uuid.uuid4().hex)
+    started_at = Column(DateTime, nullable=False, default=lambda: datetime.now(UTC), index=True)
+    finished_at = Column(DateTime, nullable=True)
+    status = Column(String, nullable=False, default="running")
+    items_json = Column("items", Text, nullable=False, default="[]")
+    remaining = Column(Integer, nullable=True)
+
+
 class CorrectionEvent(Base):
     """Audit trail entry for all user corrections."""
 
