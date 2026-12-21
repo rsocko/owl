@@ -1,4 +1,4 @@
-export type DocumentActionType = 'PAY' | 'RESPOND' | 'REVIEW' | 'SCHEDULE' | 'SHARE' | 'SIGN' | 'TASK';
+export type DocumentActionType = 'PAY' | 'RESPOND' | 'REVIEW' | 'SCHEDULE' | 'SHARE' | 'SIGN' | 'CANCEL' | 'RENEW' | 'DISPUTE' | 'TASK';
 export type DocumentActionStatus = 'completed' | 'dismissed' | 'pending' | 'acknowledged' | 'snoozed' | 'not_an_action';
 
 export interface DocumentAction {
@@ -45,7 +45,7 @@ export interface DocumentAction {
 }
 
 export interface DocumentActionDraft {
-  action_type: DocumentActionType;
+  action_type: string;
   title: string;
   summary: string;
   payee_or_owner: string;
@@ -54,7 +54,7 @@ export interface DocumentActionDraft {
   reference: string;
 }
 
-export const DOCUMENT_ACTION_TYPES: DocumentActionType[] = ['PAY', 'RESPOND', 'REVIEW', 'SCHEDULE', 'SHARE', 'SIGN', 'TASK'];
+export const DOCUMENT_ACTION_TYPES: DocumentActionType[] = ['PAY', 'RESPOND', 'REVIEW', 'SCHEDULE', 'SHARE', 'SIGN', 'CANCEL', 'RENEW', 'DISPUTE', 'TASK'];
 
 export const DOCUMENT_ACTION_FIELD_SCHEMA: Record<DocumentActionType, {
   owner?: string;
@@ -68,12 +68,26 @@ export const DOCUMENT_ACTION_FIELD_SCHEMA: Record<DocumentActionType, {
   SCHEDULE: { owner: 'With or provider', due: 'Event date', reference: 'Confirmation or reference', amount: false },
   SHARE: { owner: 'Recipient', due: 'Share by', amount: false },
   SIGN: { owner: 'Counterparty or recipient', due: 'Sign by', reference: 'Agreement or reference', amount: false },
+  CANCEL: { owner: 'Owner', due: 'Cancel by', reference: 'Reference', amount: true },
+  RENEW: { owner: 'Owner', due: 'Renew by', reference: 'Reference', amount: true },
+  DISPUTE: { owner: 'Owner', due: 'Dispute by', reference: 'Reference', amount: true },
   TASK: { owner: 'Owner', due: 'Due date', reference: 'Reference', amount: false },
 };
 
-export function normalizeDocumentActionType(value?: string | null): DocumentActionType {
-  const normalized = (value || 'TASK').toUpperCase();
-  return DOCUMENT_ACTION_TYPES.includes(normalized as DocumentActionType) ? normalized as DocumentActionType : 'TASK';
+export function normalizeDocumentActionType(value?: string | null): string {
+  return value?.trim().toUpperCase() || 'TASK';
+}
+
+export function formatDocumentActionType(type: string): string {
+  const label = type.toLowerCase().replace(/[_-]+/g, ' ');
+  return label.charAt(0).toUpperCase() + label.slice(1);
+}
+
+export function documentActionFieldSchema(type: string) {
+  if (Object.hasOwn(DOCUMENT_ACTION_FIELD_SCHEMA, type)) {
+    return DOCUMENT_ACTION_FIELD_SCHEMA[type as DocumentActionType];
+  }
+  return { owner: 'Owner', due: 'Due date', reference: 'Reference', amount: true };
 }
 
 export function documentActionDraft(action?: DocumentAction | null): DocumentActionDraft {
@@ -88,14 +102,19 @@ export function documentActionDraft(action?: DocumentAction | null): DocumentAct
   };
 }
 
-export function documentActionMutation(draft: DocumentActionDraft) {
-  const schema = DOCUMENT_ACTION_FIELD_SCHEMA[draft.action_type];
+export function documentActionMutation(draft: DocumentActionDraft, original?: DocumentAction) {
+  const schema = documentActionFieldSchema(draft.action_type);
+  const unchangedUnknownType = original
+    && normalizeDocumentActionType(original.action_type) === draft.action_type
+    && !Object.hasOwn(DOCUMENT_ACTION_FIELD_SCHEMA, draft.action_type);
+  const amount = schema.amount && draft.amount ? Number(draft.amount) : null;
+  const genericType = !['PAY', 'RESPOND', 'REVIEW', 'SCHEDULE', 'SHARE', 'SIGN', 'TASK'].includes(draft.action_type);
   return {
-    action_type: draft.action_type,
+    ...(unchangedUnknownType ? {} : { action_type: draft.action_type }),
     title: draft.title.trim(),
     summary: draft.summary.trim() || null,
     payee_or_owner: schema.owner ? draft.payee_or_owner.trim() || null : null,
-    amount: schema.amount && draft.amount ? Number(draft.amount) : null,
+    ...(original && genericType && amount === (original.amount ?? null) ? {} : { amount }),
     due_date: draft.due_date || null,
     reference: schema.reference ? draft.reference.trim() || null : null,
   };

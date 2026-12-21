@@ -177,6 +177,11 @@ CTAs can include a `url` (deep link to pay/sign/view) and/or `phone` number extr
 4. **User acts** — In Mission Control, review the queue sorted by urgency. Mark items done, set a reminder, decline the task, or tell OWL that no action was needed.
 5. **Enrichment** — Classifications and status changes update Paperless custom fields for downstream filtering. Resolved documents have their configured intake tags removed by default.
 
+In OWL's Actions view, the action-type filter distinguishes each supported type
+and any additional type present in the queue. Editing an action preserves its
+type unless you explicitly select a different one; unrecognized types remain
+visible and can be edited without reclassifying them.
+
 ## API Reference
 
 ### Check System Health
