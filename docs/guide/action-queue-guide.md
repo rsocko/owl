@@ -67,6 +67,20 @@ If receipt metadata conflicts with text indicating a remaining balance or paymen
 request, OWL creates a low-confidence `REVIEW` action and routes it to Needs Review
 instead of suppressing it or creating a new `PAY` action.
 
+### Find related documents
+
+The **Related** tab in Action Review and Inbox Review shows suggested and linked
+documents. Choose **Find related** to search Paperless by text, document ID, or a
+URL from the configured Paperless instance. Editable correspondent, document type,
+amount, and on-or-after date filters help find payment receipts; clear filters to
+broaden the search. Documents with missing filter metadata remain eligible, so
+review the evidence before linking. Search is bounded and reports when results
+may be incomplete.
+
+Select **Payment receipt / evidence** to link each receipt to the invoice. OWL
+stores the relationship and attempts to project it to Paperless. Linking evidence
+does not itself complete the action; any offered completion is a separate choice.
+
 ### Check for payment
 
 Action Review shows **Check for payment** for eligible `PAY` actions with a payee,

@@ -4,8 +4,10 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import re
 from datetime import UTC, date, datetime, timedelta
-from typing import Any, Literal
+from decimal import Decimal, InvalidOperation
+from typing import Annotated, Any, Literal
 from urllib.parse import urlsplit
 
 import httpx
@@ -87,6 +89,7 @@ from doc_intelligence_hub.modules.triage.relationship_discovery import (
     normalize_paperless_document,
 )
 from doc_intelligence_hub.modules.triage.relationships import (
+    classify_document_role,
     classify_related_notice,
     list_document_relationships,
 )
@@ -851,6 +854,16 @@ def _relationship_metadata(
     ) or {"document_id": document.get("id"), "title": document.get("title")}
 
 
+def _relationship_amount(value: Any) -> Decimal | None:
+    if value in (None, ""):
+        return None
+    try:
+        result = Decimal(str(value).replace(",", "").replace("$", ""))
+        return result if result.is_finite() and result >= 0 else None
+    except InvalidOperation:
+        return None
+
+
 def _sanitize_tag_suggestions(
     suggestions: list[dict[str, Any]],
     taxonomies: dict[str, list[dict[str, Any]]],
@@ -1309,9 +1322,15 @@ async def get_intake_relationship_candidates(
     document_id: int,
     q: str | None = None,
     limit: int = 12,
+    search: bool = False,
+    correspondent: str | None = None,
+    document_type: str | None = None,
+    amount: Annotated[Decimal | None, Query(ge=0)] = None,
+    created_after: date | None = None,
 ) -> dict[str, Any]:
     client = make_paperless_client(request, timeout=20.0)
     bounded_limit = max(1, min(limit, 25))
+    scan_truncated = False
     try:
         try:
             current, taxonomies, current_content = await asyncio.gather(
@@ -1321,7 +1340,35 @@ async def get_intake_relationship_candidates(
             )
             current_relationship_metadata = _relationship_metadata(current, taxonomies)
             query = (q or "").strip()
-            if query:
+            direct_id = None
+            if query.isdecimal():
+                direct_id = int(query)
+            elif query.startswith(("http://", "https://")):
+                parsed = urlsplit(query)
+                settings = request.app.state.hub_settings
+                allowed_origins = {
+                    (urlsplit(value).scheme, urlsplit(value).netloc)
+                    for value in (settings.paperless_browser_url, settings.paperless_url)
+                    if value
+                }
+                match = re.search(r"/documents/(\d+)(?:/details)?/?$", parsed.path)
+                if (parsed.scheme, parsed.netloc) not in allowed_origins or not match:
+                    raise HTTPException(
+                        status_code=400,
+                        detail="Enter a document URL from the configured Paperless instance.",
+                    )
+                direct_id = int(match.group(1))
+            if direct_id is not None:
+                if direct_id <= 0:
+                    raise HTTPException(status_code=400, detail="Document ID must be positive.")
+                documents = [await client.get_document(direct_id)]
+                reference_matches: dict[int, list[str]] = {}
+            elif search:
+                documents = await client.list_documents(query=query or None, limit=201)
+                scan_truncated = len(documents) > 200
+                documents = documents[:200]
+                reference_matches = {}
+            elif query:
                 documents = await client.list_documents(query=query, limit=bounded_limit)
                 reference_matches: dict[int, list[str]] = {}
             else:
@@ -1351,13 +1398,15 @@ async def get_intake_relationship_candidates(
                 if isinstance(current.get("correspondent"), int):
                     standard_documents = await client.list_documents(
                         correspondent_id=current["correspondent"],
-                        limit=bounded_limit,
+                        limit=201,
                     )
                 else:
                     standard_documents = await client.list_documents(
                         query=str(current.get("title") or "").strip(),
-                        limit=bounded_limit,
+                        limit=201,
                     )
+                scan_truncated = len(standard_documents) > 200
+                standard_documents = standard_documents[:200]
                 reference_documents = await asyncio.gather(
                     *(
                         client.get_document(related_id)
@@ -1371,6 +1420,8 @@ async def get_intake_relationship_candidates(
                     and not isinstance(document.get("id"), bool)
                 }
                 documents = list(documents_by_id.values())
+        except HTTPException:
+            raise
         except Exception as exc:
             _raise_paperless_error(exc, "finding related documents")
 
@@ -1393,6 +1444,35 @@ async def get_intake_relationship_candidates(
                 continue
             current_metadata = dict(base_current_metadata)
             candidate_metadata = _relationship_metadata(document, taxonomies)
+            if search and direct_id is None:
+                candidate_correspondent = str(candidate_metadata.get("correspondent") or "")
+                candidate_type = str(candidate_metadata.get("document_type_name") or "")
+                if (
+                    correspondent
+                    and candidate_correspondent
+                    and (correspondent.casefold() not in candidate_correspondent.casefold())
+                ):
+                    continue
+                if (
+                    document_type
+                    and candidate_type
+                    and (document_type.casefold() not in candidate_type.casefold())
+                ):
+                    continue
+                candidate_amount = _relationship_amount(candidate_metadata.get("amount"))
+                if (
+                    amount is not None
+                    and candidate_amount is not None
+                    and candidate_amount != amount
+                ):
+                    continue
+                candidate_date = candidate_metadata.get("document_date")
+                if created_after and candidate_date:
+                    try:
+                        if date.fromisoformat(str(candidate_date)[:10]) < created_after:
+                            continue
+                    except ValueError:
+                        pass
             matched_references = reference_matches.get(candidate_id, [])
             if matched_references:
                 current_metadata["explicit_references"] = matched_references
@@ -1439,21 +1519,67 @@ async def get_intake_relationship_candidates(
                     "priority_explanation": "No relationship priority adjustment",
                     "auto_create": False,
                 }
+            reference_amount = (
+                amount
+                if search
+                else _relationship_amount(current_relationship_metadata.get("amount"))
+            )
+            candidate_amount = _relationship_amount(candidate_metadata.get("amount"))
+            if reference_amount is not None and candidate_amount == reference_amount:
+                recommendation["reason_codes"].append("amount_match")
+            reference_date = created_after or current_relationship_metadata.get("document_date")
+            candidate_date = candidate_metadata.get("document_date")
+            if reference_date and candidate_date:
+                try:
+                    if date.fromisoformat(str(candidate_date)[:10]) >= date.fromisoformat(
+                        str(reference_date)[:10]
+                    ):
+                        recommendation["reason_codes"].append("on_or_after_document_date")
+                except ValueError:
+                    pass
+            possible_receipt = (
+                classify_document_role(current_metadata) == "invoice"
+                and classify_document_role(candidate_metadata) == "receipt"
+            )
+            if possible_receipt:
+                recommendation["reason_codes"].append("possible_payment_receipt")
             candidates.append(
                 {
-                    "document": _relationship_document_payload(document, taxonomies),
+                    "document": {
+                        **_relationship_document_payload(document, taxonomies),
+                        "amount": candidate_metadata.get("amount"),
+                    },
                     "suggested": not bool(query),
                     "recommendation": recommendation,
+                    "_evidence_rank": (
+                        int("amount_match" in recommendation["reason_codes"])
+                        + int("on_or_after_document_date" in recommendation["reason_codes"])
+                        + int(possible_receipt)
+                    ),
                 }
             )
         candidates.sort(
             key=lambda candidate: (
+                -candidate["_evidence_rank"],
                 -float(candidate["recommendation"]["confidence"]),
                 str(candidate["document"].get("created") or ""),
                 candidate["document"]["id"],
             )
         )
-        return {"candidates": candidates[:bounded_limit], "query": query}
+        for candidate in candidates:
+            del candidate["_evidence_rank"]
+        default_amount = _relationship_amount(current_relationship_metadata.get("amount"))
+        return {
+            "candidates": candidates[:bounded_limit],
+            "query": query,
+            "search_defaults": {
+                "correspondent": current_relationship_metadata.get("correspondent"),
+                "amount": str(default_amount) if default_amount is not None else None,
+                "created_after": str(current_relationship_metadata.get("document_date") or "")[:10],
+            },
+            "scan_truncated": scan_truncated,
+            "results_truncated": len(candidates) > bounded_limit,
+        }
     finally:
         await client.aclose()
 

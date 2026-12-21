@@ -1572,6 +1572,7 @@ export default function InboxWorkflow() {
                   {tab === 'related' ? (
                     <DocumentRelatedTab>
                     <DocumentRelationshipsPanel
+                      key={selectedId}
                       document={{
                         id: selectedId,
                         title,
