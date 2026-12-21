@@ -461,6 +461,7 @@ export const endpoints = {
     remove: (id: string) => api.delete(`/api/relationships/${id}`),
     projectionHealth: () => api.get('/api/relationships/projection-health'),
     reconcileProjections: () => api.post('/api/relationships/reconcile-projections'),
+    projectionSyncRuns: () => api.get('/api/relationships/projection-sync-runs'),
   },
   metadata: {
     get: (docId: string | number) => api.get(`/api/metadata/${docId}?context=account_review`),

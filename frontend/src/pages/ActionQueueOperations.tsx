@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { Badge, Button, Card, ErrorState, PageHeader, Toast } from '../components/ui';
 import { endpoints } from '../lib/api';
 import { getToastDuration } from '../lib/toast';
+import { formatSyncDate, type RelationshipSyncRun } from '../lib/relationshipSync';
 import { buildBackfillBody, buildQueueRunBody } from './actionQueueRunBody';
 import '../styles/relationship-maintenance.css';
 
@@ -61,6 +62,9 @@ export default function ActionQueueOperations() {
   const [projectionHealth, setProjectionHealth] = useState<ProjectionHealth | null>(null);
   const [projectionHealthError, setProjectionHealthError] = useState<string | null>(null);
   const [projectionRepair, setProjectionRepair] = useState<ProjectionRepairResult | null>(null);
+  const [syncRuns, setSyncRuns] = useState<RelationshipSyncRun[] | null>(null);
+  const [syncRunsError, setSyncRunsError] = useState<string | null>(null);
+  const selectedSyncId = new URLSearchParams(window.location.hash.split('?')[1] ?? '').get('sync');
   const [rescanScope, setRescanScope] = useState<RescanScope>('configured');
   const [metadataReadiness, setMetadataReadiness] = useState<MetadataSchemaReadiness | null>(
     null,
@@ -100,6 +104,16 @@ export default function ActionQueueOperations() {
     }
   };
 
+  const loadSyncRuns = async () => {
+    try {
+      const result = await endpoints.relationships.projectionSyncRuns() as { runs: RelationshipSyncRun[] };
+      setSyncRuns(result.runs);
+      setSyncRunsError(null);
+    } catch (err) {
+      setSyncRunsError(err instanceof Error ? err.message : 'Sync history could not be loaded.');
+    }
+  };
+
   const loadMetadataReadiness = async () => {
     try {
       setMetadataReadiness(
@@ -121,6 +135,7 @@ export default function ActionQueueOperations() {
   useEffect(() => {
     void loadProjectionHealth();
     void loadMetadataReadiness();
+    void loadSyncRuns();
   }, []);
 
   const execute = async (key: string, operation: () => Promise<unknown>, success: string) => {
@@ -194,6 +209,7 @@ export default function ActionQueueOperations() {
       ) as ProjectionRepairResult;
       setProjectionRepair(result);
       await loadProjectionHealth();
+      await loadSyncRuns();
       setToast({
         message: result.failed
           ? `Repair completed with ${result.failed} failed projection${result.failed === 1 ? '' : 's'}.`
@@ -661,6 +677,38 @@ export default function ActionQueueOperations() {
                 )}
               </div>
             )}
+            <div className="relationship-maintenance__panel">
+              <strong>Recent relationship syncs</strong>
+              <p className="relationship-maintenance__status">
+                The latest 100 manual retries include relationship outcomes and Paperless document IDs.
+                Older retries made before history was added are not available.
+              </p>
+              {syncRunsError && <p role="alert">{syncRunsError}</p>}
+              {!syncRunsError && !syncRuns && <p>Loading sync history…</p>}
+              {syncRuns && syncRuns.length === 0 && <p>No recorded sync attempts yet.</p>}
+              {syncRuns?.map((run) => (
+                <details key={run.id} open={run.id === selectedSyncId || undefined}>
+                  <summary>
+                    {formatSyncDate(run.started_at)} — {run.status === 'completed'
+                      ? `${run.succeeded} succeeded, ${run.failed} failed`
+                      : 'Running or interrupted'} ({run.attempted} attempted)
+                  </summary>
+                  <p className="relationship-maintenance__status">
+                    These are relationships attempted, not a count of distinct documents changed.
+                    {run.remaining !== null && ` ${run.remaining} relationships remained unsynced.`}
+                  </p>
+                  <ul className="relationship-maintenance__errors">
+                    {run.items.map((item) => (
+                      <li key={item.relationship_id}>
+                        Documents #{item.source_document_id} and #{item.target_document_id}
+                        {' '}({item.relationship_type}) — {item.synced ? 'Synced' : 'Failed'}
+                        {item.error && `: ${item.error}`}
+                      </li>
+                    ))}
+                  </ul>
+                </details>
+              ))}
+            </div>
           </div>
         </Card>
       </div>

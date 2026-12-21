@@ -310,6 +310,20 @@ def test_reconcile_projection_failures_after_restart(client):
     assert response.json()["remaining"] == 0
     assert response.json()["errors"] == []
     assert get_document_relationship(relationship["id"])["paperless_synced"] is True
+    runs = client.get("/api/relationships/projection-sync-runs").json()["runs"]
+    assert len(runs) == 1
+    assert runs[0]["status"] == "completed"
+    assert runs[0]["attempted"] == runs[0]["succeeded"] == 1
+    assert runs[0]["remaining"] == 0
+    assert runs[0]["items"] == [{
+        "relationship_id": relationship["id"],
+        "source_document_id": 2,
+        "target_document_id": 1,
+        "relationship_type": "follows",
+        "synced": True,
+        "error_code": None,
+        "error": None,
+    }]
 
 
 def test_projection_health_distinguishes_opt_out_pending_and_failed(client):
@@ -404,6 +418,37 @@ def test_reconcile_projection_reports_partial_failure(client):
     }
     assert get_document_relationship(first["id"])["paperless_synced"] is True
     assert get_document_relationship(second["id"])["paperless_synced"] is False
+    run = client.get("/api/relationships/projection-sync-runs").json()["runs"][0]
+    assert (run["attempted"], run["succeeded"], run["failed"], run["remaining"]) == (2, 1, 1, 1)
+    assert run["items"][1]["relationship_id"] == second["id"]
+    assert run["items"][1]["error_code"] == "paperless_document_update_failed"
+
+
+def test_interrupted_sync_keeps_completed_items_visible(client):
+    create_document_relationship(
+        source_document_id=2, target_document_id=1,
+        relationship_type="follows", provenance="automatic",
+    )
+    create_document_relationship(
+        source_document_id=3, target_document_id=1,
+        relationship_type="supports", provenance="automatic",
+    )
+    projection = AsyncMock(side_effect=[
+        {"synced": True, "error": None},
+        RuntimeError("interrupted"),
+    ])
+    with patch(
+        "doc_intelligence_hub.api.routers.relationships._project_documents",
+        new=projection,
+    ):
+        response = client.post("/api/relationships/reconcile-projections")
+
+    assert response.status_code == 500
+    run = client.get("/api/relationships/projection-sync-runs").json()["runs"][0]
+    assert run["status"] == "running"
+    assert run["finished_at"] is None
+    assert run["attempted"] == run["succeeded"] == 1
+    assert run["remaining"] is None
 
 
 @pytest.mark.asyncio

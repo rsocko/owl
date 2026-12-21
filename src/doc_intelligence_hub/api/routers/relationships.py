@@ -33,6 +33,12 @@ from doc_intelligence_hub.modules.triage.duplicates import get_document_metadata
 from doc_intelligence_hub.modules.triage.relationship_projection import (
     project_relationships_to_paperless,
 )
+from doc_intelligence_hub.modules.triage.relationship_sync_history import (
+    finish_sync_run,
+    list_sync_runs,
+    record_sync_item,
+    start_sync_run,
+)
 from doc_intelligence_hub.modules.triage.relationships import (
     PROVENANCE_TYPES,
     RELATIONSHIP_TYPES,
@@ -333,14 +339,7 @@ async def reconcile_relationship_projections(
 ) -> dict[str, Any]:
     """Retry durable Paperless projections that did not previously sync."""
     relationships = list_pending_projection_relationships(limit)
-    if not relationships:
-        return {
-            "attempted": 0,
-            "succeeded": 0,
-            "failed": 0,
-            "remaining": 0,
-            "errors": [],
-        }
+    run_id = start_sync_run()
 
     succeeded = 0
     errors: list[dict[str, str]] = []
@@ -352,11 +351,17 @@ async def reconcile_relationship_projections(
                 relationship["target_document_id"],
             },
         )
-        set_projection_result(
-            relationship["id"],
-            synced=bool(projection["synced"]),
-            error=projection["error"],
-            error_code=projection.get("error_code"),
+        record_sync_item(
+            run_id,
+            {
+                "relationship_id": relationship["id"],
+                "source_document_id": relationship["source_document_id"],
+                "target_document_id": relationship["target_document_id"],
+                "relationship_type": relationship["relationship_type"],
+                "synced": bool(projection["synced"]),
+                "error_code": projection.get("error_code"),
+                "error": projection.get("error"),
+            },
         )
         if projection["synced"]:
             succeeded += 1
@@ -371,6 +376,7 @@ async def reconcile_relationship_projections(
             )
     health = get_projection_health()
     failed = len(relationships) - succeeded
+    finish_sync_run(run_id, health["pending"] + health["failed"])
     logger.info(
         "Relationship projection reconciliation completed: attempted=%d succeeded=%d failed=%d",
         len(relationships),
@@ -384,6 +390,14 @@ async def reconcile_relationship_projections(
         "remaining": health["pending"] + health["failed"],
         "errors": errors,
     }
+
+
+@router.get("/projection-sync-runs")
+async def relationship_projection_sync_runs(
+    limit: int = Query(default=100, ge=1, le=100),
+) -> dict[str, Any]:
+    """List recent manual sync attempts, including relationship-level outcomes."""
+    return {"runs": list_sync_runs(limit)}
 
 
 @router.get("/projection-health")

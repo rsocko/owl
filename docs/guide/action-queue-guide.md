@@ -222,6 +222,12 @@ or a saved view. **Preview scope** lists the documents a forced run would analyz
 the entire selected scope after confirmation. All-document scans can be narrowed by
 date, correspondent, document type, and a maximum document count.
 
+Manual **Paperless relationship sync** retries are recorded in History and under
+Action Queue Operations. Each record lists the relationships attempted, their Paperless
+document IDs, and whether the relationship projection succeeded or failed. Counts are
+relationships, not distinct documents. Only retries performed after this history was
+introduced are available; an unfinished record may indicate an interrupted request.
+
 ### List Actions
 
 ```bash
