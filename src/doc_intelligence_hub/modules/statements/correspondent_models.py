@@ -248,7 +248,9 @@ class ExternalSignalConnectionTest(PolicyModel):
     status: Literal["connected", "unverified"]
     message: str
     checked_at: datetime
-    monarch_status: Literal["authenticated", "authentication_required", "expired", "degraded", "unknown"]
+    monarch_status: Literal[
+        "authenticated", "authentication_required", "expired", "degraded", "unknown"
+    ]
     monarch_message: str
     monarch_mode: Literal["live", "demo"] | None = None
 

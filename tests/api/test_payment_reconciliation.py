@@ -65,8 +65,7 @@ def test_bill_matching_uses_ui_saved_tyrion_connection() -> None:
             return_value=config,
         ),
         patch(
-            "doc_intelligence_hub.api.routers.payment_reconciliation."
-            "StatementsDatabase",
+            "doc_intelligence_hub.api.routers.payment_reconciliation.StatementsDatabase",
             return_value=policy_db,
         ),
     ):

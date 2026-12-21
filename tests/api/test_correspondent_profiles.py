@@ -521,14 +521,18 @@ def test_external_connection_test_uses_effective_configuration_without_syncing(
         source_client = client_type.return_value
         from doc_intelligence_hub.modules.statements.external_signals import ConnectorHealth
 
-        source_client.check_health = AsyncMock(return_value=ConnectorHealth.model_validate({
-            "contractVersion": "1.1",
-            "status": "ok",
-            "mode": "live",
-            "reachable": True,
-            "authenticated": True,
-            "authState": "connected",
-        }))
+        source_client.check_health = AsyncMock(
+            return_value=ConnectorHealth.model_validate(
+                {
+                    "contractVersion": "1.1",
+                    "status": "ok",
+                    "mode": "live",
+                    "reachable": True,
+                    "authenticated": True,
+                    "authState": "connected",
+                }
+            )
+        )
         source_client.close = AsyncMock()
         response = client.post("/api/statements/external-candidates/connection/test")
 
@@ -564,14 +568,16 @@ def test_external_connection_reports_bridge_session_state(
     from doc_intelligence_hub.modules.statements.external_signals import ConnectorHealth
 
     _configure_statement_database(app, tmp_path, tyrion_base_url="https://tyrion.test")
-    health = ConnectorHealth.model_validate({
-        "contractVersion": "1.1",
-        "status": status,
-        "mode": "demo",
-        "reachable": True,
-        "authenticated": False,
-        "authState": auth_state,
-    })
+    health = ConnectorHealth.model_validate(
+        {
+            "contractVersion": "1.1",
+            "status": status,
+            "mode": "demo",
+            "reachable": True,
+            "authenticated": False,
+            "authState": auth_state,
+        }
+    )
     with patch(
         "doc_intelligence_hub.api.routers.statements.DocumentExpectationSignalsClient"
     ) as client_type:

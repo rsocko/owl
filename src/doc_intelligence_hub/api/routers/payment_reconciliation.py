@@ -79,9 +79,7 @@ def _effective_bill_matching_credentials(request: Request) -> dict:
     return {
         "url": settings.tyrion_bill_matching_url,
         "api_token": (
-            settings.tyrion_api_token.get_secret_value()
-            if settings.tyrion_api_token
-            else None
+            settings.tyrion_api_token.get_secret_value() if settings.tyrion_api_token else None
         ),
         "verify_ssl": True,
         "timeout_seconds": TYRION_BILL_MATCH_TIMEOUT_SECONDS,

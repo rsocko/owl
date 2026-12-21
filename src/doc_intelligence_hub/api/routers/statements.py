@@ -968,7 +968,8 @@ async def test_external_candidate_connection(
         if (
             exc.response.status_code in {502, 504}
             and isinstance(upstream_code, str)
-            and upstream_code in {
+            and upstream_code
+            in {
                 "bridge_health_check_failed",
                 "bridge_unavailable",
                 "bridge_timeout",
@@ -992,7 +993,9 @@ async def test_external_candidate_connection(
     monarch_status: Literal[
         "authenticated", "authentication_required", "expired", "degraded", "unknown"
     ] = "unknown"
-    monarch_message = "Tyrion did not return a recognized bridge status. Check its version and logs."
+    monarch_message = (
+        "Tyrion did not return a recognized bridge status. Check its version and logs."
+    )
     mode = None
     if health is not None:
         mode = health.mode

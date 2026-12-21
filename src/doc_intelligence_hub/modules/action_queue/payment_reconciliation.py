@@ -1150,7 +1150,11 @@ class PaymentReconciliationService:
             ]
         )
         message = messages[state]
-        if state == "source_unavailable" and latest_run and latest_run.status == "source_unavailable":
+        if (
+            state == "source_unavailable"
+            and latest_run
+            and latest_run.status == "source_unavailable"
+        ):
             message = {
                 "tyrion_not_configured": "Configure a Tyrion connection before checking for payment.",
                 "tyrion_timeout": "The payment check timed out. Check Tyrion and try again.",
