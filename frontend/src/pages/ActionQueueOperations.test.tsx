@@ -5,6 +5,7 @@ import ActionQueueOperations from './ActionQueueOperations';
 const {
   projectionHealthMock,
   reconcileProjectionsMock,
+  projectionSyncRunsMock,
   metadataSchemaMock,
   setupMetadataSchemaMock,
   refreshMetadataMock,
@@ -12,6 +13,7 @@ const {
 } = vi.hoisted(() => ({
   projectionHealthMock: vi.fn(),
   reconcileProjectionsMock: vi.fn(),
+  projectionSyncRunsMock: vi.fn(),
   metadataSchemaMock: vi.fn(),
   setupMetadataSchemaMock: vi.fn(),
   refreshMetadataMock: vi.fn(),
@@ -31,6 +33,7 @@ vi.mock('../lib/api', () => ({
     relationships: {
       projectionHealth: projectionHealthMock,
       reconcileProjections: reconcileProjectionsMock,
+      projectionSyncRuns: projectionSyncRunsMock,
     },
   },
 }));
@@ -49,6 +52,8 @@ describe('ActionQueueOperations', () => {
       last_error: null,
     });
     reconcileProjectionsMock.mockReset();
+    projectionSyncRunsMock.mockReset();
+    projectionSyncRunsMock.mockResolvedValue({ runs: [] });
     reconcileProjectionsMock.mockResolvedValue({
       attempted: 0,
       succeeded: 0,
@@ -174,6 +179,7 @@ describe('ActionQueueOperations', () => {
           recorded_at: null,
         },
       });
+
     reconcileProjectionsMock.mockResolvedValue({
       attempted: 2,
       succeeded: 1,
@@ -199,6 +205,36 @@ describe('ActionQueueOperations', () => {
     expect(screen.getByText('Succeeded')).toBeInTheDocument();
     expect(screen.getAllByText(/Paperless is not configured/).length).toBeGreaterThan(0);
     expect(projectionHealthMock).toHaveBeenCalledTimes(2);
+  });
+
+  it('restores recorded sync details after returning to operations', async () => {
+    window.location.hash = '#/actions/operations?sync=run-1';
+    projectionSyncRunsMock.mockResolvedValue({ runs: [{
+      id: 'run-1',
+      started_at: '2026-12-21T19:00:00Z',
+      finished_at: '2026-12-21T19:01:00Z',
+      status: 'completed',
+      attempted: 1,
+      succeeded: 1,
+      failed: 0,
+      remaining: 0,
+      items: [{
+        relationship_id: 'rel-1',
+        source_document_id: 42,
+        target_document_id: 43,
+        relationship_type: 'supports',
+        synced: true,
+        error_code: null,
+        error: null,
+      }],
+    }] });
+    const first = render(<ActionQueueOperations />);
+    expect((await screen.findByText(/1 succeeded, 0 failed/)).parentElement).toHaveAttribute('open');
+    first.unmount();
+    render(<ActionQueueOperations />);
+    await screen.findByText(/1 succeeded, 0 failed/);
+    expect(screen.getByText(/Documents #42 and #43/)).toHaveTextContent('Synced');
+    window.location.hash = '';
   });
 
   it('offers one complete setup when any active metadata field is missing', async () => {
