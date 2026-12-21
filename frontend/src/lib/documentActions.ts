@@ -36,6 +36,7 @@ export interface DocumentAction {
   origin?: 'inferred' | 'user';
   obligation_id?: string | null;
   payment_tag?: PaymentTagEvidence | null;
+  related_duplicate_evidence?: RelatedDuplicateEvidence[];
   history?: Array<{
     id: number;
     event_type?: string | null;
@@ -50,6 +51,14 @@ export interface PaymentTagEvidence {
   state: 'unchecked' | 'fresh' | 'stale' | 'unavailable';
   suggested: boolean;
   dismissed: boolean;
+  checked_at: string | null;
+}
+
+export interface RelatedDuplicateEvidence {
+  document_id: number;
+  completed_actions: Array<{ id: number; title: string; action_type: string }>;
+  paid: boolean;
+  tag_state: 'unchecked' | 'fresh' | 'stale' | 'unavailable';
   checked_at: string | null;
 }
 

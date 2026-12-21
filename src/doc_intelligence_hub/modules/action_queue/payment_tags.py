@@ -56,6 +56,70 @@ def payment_tag_status(db: Session, action: Action) -> dict[str, Any] | None:
     }
 
 
+def duplicate_document_ids(document_id: int) -> list[int]:
+    """Return directly confirmed possible-duplicate links, not inferred neighbors."""
+    from doc_intelligence_hub.modules.triage.relationships import list_document_relationships
+
+    return sorted(
+        {
+            relationship["target_document_id"]
+            if relationship["source_document_id"] == document_id
+            else relationship["source_document_id"]
+            for relationship in list_document_relationships(document_id)
+            if relationship["relationship_type"] == "possible_duplicate"
+        }
+    )
+
+
+def related_duplicate_evidence(db: Session, action: Action) -> list[dict[str, Any]]:
+    if action.status not in ACTIVE_STATUSES:
+        return []
+    document_ids = duplicate_document_ids(action.document_id)
+    if not document_ids:
+        return []
+    actions = (
+        db.query(Action)
+        .filter(Action.document_id.in_(document_ids), Action.status == "completed")
+        .all()
+    )
+    completed = {
+        document_id: [
+            {"id": item.id, "title": item.title, "action_type": item.action_type}
+            for item in actions
+            if item.document_id == document_id
+            and (item.action_type or "").upper() == (action.action_type or "").upper()
+        ]
+        for document_id in document_ids
+    }
+    results = []
+    now = datetime.now(UTC).replace(tzinfo=None)
+    for document_id in document_ids:
+        evidence = db.get(PaymentTagEvidence, document_id)
+        tag_state = (
+            "unchecked"
+            if evidence is None
+            else "unavailable"
+            if evidence.refresh_failed
+            else "stale"
+            if not evidence.checked_at or now - evidence.checked_at > FRESH_FOR
+            else "fresh"
+        )
+        results.append(
+            {
+                "document_id": document_id,
+                "completed_actions": completed[document_id],
+                "paid": bool(evidence and evidence.paid)
+                if action.action_type.upper() == "PAY"
+                else False,
+                "tag_state": tag_state,
+                "checked_at": evidence.checked_at.isoformat() + "Z"
+                if evidence and evidence.checked_at
+                else None,
+            }
+        )
+    return results
+
+
 async def refresh_payment_tag(db: Session, client: Any, document_id: int) -> None:
     """Refresh only native document tags, retaining prior evidence on failure."""
     started_at = datetime.now(UTC).replace(tzinfo=None)

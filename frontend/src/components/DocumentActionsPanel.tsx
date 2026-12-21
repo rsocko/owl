@@ -11,6 +11,7 @@ import {
   type DocumentActionDraft,
   type DocumentActionStatus,
   type PaymentTagEvidence,
+  type RelatedDuplicateEvidence,
 } from '../lib/documentActions';
 import CurrencyInput from './CurrencyInput';
 import { Button, EmptyState, ErrorState } from './ui';
@@ -163,6 +164,7 @@ export default function DocumentActionsPanel({
   const [pendingPaymentDecision, setPendingPaymentDecision] = useState<PendingPaymentDecision | null>(null);
   const [selectionWarning, setSelectionWarning] = useState('');
   const [paymentTag, setPaymentTag] = useState<PaymentTagEvidence | null>(null);
+  const [duplicateEvidence, setDuplicateEvidence] = useState<RelatedDuplicateEvidence[]>([]);
   const [tagLoading, setTagLoading] = useState(false);
   const [tagError, setTagError] = useState('');
   const [tagNow, setTagNow] = useState(Date.now);
@@ -181,6 +183,7 @@ export default function DocumentActionsPanel({
     const tracker = tagRequest;
     const requestId = ++tracker.current;
     setPaymentTag(selectedAction?.payment_tag ?? null);
+    setDuplicateEvidence(selectedAction?.related_duplicate_evidence ?? []);
     setTagError('');
     setTagLoading(false);
     if (!selectedAction || normalizeDocumentActionType(selectedAction.action_type) !== 'PAY'
@@ -188,7 +191,10 @@ export default function DocumentActionsPanel({
     setTagLoading(true);
     void endpoints.actionQueue.refreshPaymentTag(String(selectedAction.id))
       .then((response) => {
-        if (requestId === tracker.current) setPaymentTag(response.payment_tag);
+        if (requestId === tracker.current) {
+          setPaymentTag(response.payment_tag);
+          setDuplicateEvidence(response.related_duplicate_evidence ?? []);
+        }
       })
       .catch(() => {
         if (requestId === tracker.current) {
@@ -282,7 +288,10 @@ export default function DocumentActionsPanel({
     setTagError('');
     try {
       const response = await endpoints.actionQueue.refreshPaymentTag(String(actionId));
-      if (requestId === tagRequest.current) setPaymentTag(response.payment_tag);
+      if (requestId === tagRequest.current) {
+        setPaymentTag(response.payment_tag);
+        setDuplicateEvidence(response.related_duplicate_evidence ?? []);
+      }
     } catch {
       if (requestId === tagRequest.current) {
         setPaymentTag((current) => current ? { ...current, state: 'unavailable' } : null);
@@ -454,6 +463,43 @@ export default function DocumentActionsPanel({
               </div>
             )}
           />
+          {duplicateEvidence.length && OPEN_STATUSES.has((selectedAction.status || 'pending').toLowerCase()) ? (
+            <section className="payment-check-card" aria-label="Possible duplicate evidence">
+              <div className="payment-check-heading">
+                <div>
+                  <span>Possible duplicate evidence</span>
+                  <strong>Review related actions before completing</strong>
+                </div>
+              </div>
+              {duplicateEvidence.map((item) => {
+                const stale = item.tag_state === 'stale' || Boolean(
+                  item.checked_at && tagNow - new Date(item.checked_at).getTime() > 30 * 60_000,
+                );
+                const state = item.tag_state === 'unavailable' ? 'unavailable' : stale ? 'stale' : item.tag_state;
+                return (
+                  <div key={item.document_id}>
+                    <p>
+                      <a href={endpoints.documents.previewUrl(item.document_id)} target="_blank" rel="noopener noreferrer">
+                        Document #{item.document_id} <ExternalLink size={14} />
+                      </a>
+                      {normalizeDocumentActionType(selectedAction.action_type) === 'PAY'
+                        ? ` · ${item.paid ? 'PAID tag found' : state === 'fresh' ? 'No PAID tag found' : 'PAID tag not confirmed'}${state === 'stale' || state === 'unavailable' ? ` (${state})` : ''}${item.checked_at ? ` · Checked ${new Date(item.checked_at).toLocaleString()}` : ''}`
+                        : ''}
+                    </p>
+                    {item.completed_actions.map((action) => (
+                      <p key={action.id}>Completed: <a href={`/actions/${action.id}`}>{action.title}</a></p>
+                    ))}
+                  </div>
+                );
+              })}
+              {duplicateEvidence.some((item) => item.paid || item.completed_actions.length > 0) ? (
+                <div className="action-save-row">
+                  <span>This action might already be complete. Verify the related evidence first.</span>
+                  <Button size="sm" variant="primary" disabled={busy || dirty || tagLoading} onClick={() => void onStatus(selectedAction, 'completed')}>Mark done</Button>
+                </div>
+              ) : null}
+            </section>
+          ) : null}
           {normalizeDocumentActionType(selectedAction.action_type) === 'PAY'
             && OPEN_STATUSES.has((selectedAction.status || 'pending').toLowerCase()) ? (
               <section className="payment-check-card" aria-label="Paperless payment evidence">

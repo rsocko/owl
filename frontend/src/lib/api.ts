@@ -275,7 +275,10 @@ export const endpoints = {
     paymentCheck: (id: string) =>
       api.get(`/api/payment-reconciliation/v2/actions/${id}`),
     refreshPaymentTag: (id: string) =>
-      api.post<{ payment_tag: import('./documentActions').PaymentTagEvidence }>(`/api/queue/actions/${id}/payment-tag/refresh`),
+      api.post<{
+        payment_tag: import('./documentActions').PaymentTagEvidence;
+        related_duplicate_evidence: import('./documentActions').RelatedDuplicateEvidence[];
+      }>(`/api/queue/actions/${id}/payment-tag/refresh`),
     dismissPaymentTag: (id: string) =>
       api.post<{ payment_tag: import('./documentActions').PaymentTagEvidence }>(`/api/queue/actions/${id}/payment-tag/dismiss`),
     checkPayment: (id: string, body: { revision: string; idempotency_key: string }) =>

@@ -28,6 +28,7 @@ an independently editable source of relationship truth.
 | `supersedes` | source → target | Source replaces target as the current authoritative document |
 | `supports` | source → target | Source supplies evidence for target without replacing it |
 | `same_sequence` | symmetric | Documents belong to the same sequence with no stronger direction |
+| `possible_duplicate` | symmetric | User linked documents that may be duplicates; no automatic action consolidation |
 
 Every active relationship stores source and target Paperless IDs, type, provenance
 (`automatic`, `user`, or `imported`), confidence, deterministic reason codes, priority

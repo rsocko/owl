@@ -31,6 +31,7 @@ const {
   documentRelationshipsMock,
   relationshipCandidatesMock,
   createPaymentEvidenceMock,
+  createRelationshipMock,
   refreshPaymentTagMock,
   dismissPaymentTagMock,
   checkDuplicatesMock,
@@ -53,6 +54,7 @@ const {
   documentRelationshipsMock: vi.fn(),
   relationshipCandidatesMock: vi.fn(),
   createPaymentEvidenceMock: vi.fn(),
+  createRelationshipMock: vi.fn(),
   refreshPaymentTagMock: vi.fn(),
   dismissPaymentTagMock: vi.fn(),
   checkDuplicatesMock: vi.fn(),
@@ -81,7 +83,7 @@ vi.mock('../lib/api', () => ({
       documentRelationships: documentRelationshipsMock,
       relationshipCandidates: relationshipCandidatesMock,
     },
-    relationships: { createPaymentEvidence: createPaymentEvidenceMock },
+    relationships: { createPaymentEvidence: createPaymentEvidenceMock, create: createRelationshipMock },
     duplicates: { checkSingle: checkDuplicatesMock },
     ocrQuality: {
       documentDetail: ocrDocumentDetailMock,
@@ -284,6 +286,7 @@ describe('DocumentWorkspace actions mode', () => {
     documentRelationshipsMock.mockResolvedValue({ relationships: [] });
     relationshipCandidatesMock.mockResolvedValue({ candidates: [] });
     createPaymentEvidenceMock.mockResolvedValue({ completion_offer: null });
+    createRelationshipMock.mockResolvedValue({ projection: null });
     documentOcrMock.mockResolvedValue({ text: 'Extracted document text', quality_score: 86 });
     ocrDocumentDetailMock.mockImplementation((documentId: number) => Promise.resolve({
       document_id: documentId,
@@ -472,6 +475,56 @@ describe('DocumentWorkspace actions mode', () => {
     expect(await screen.findByRole('alert')).toHaveTextContent('Paperless is unavailable');
     fireEvent.click(screen.getByRole('button', { name: 'Check for duplicates' }));
     expect(await screen.findByText('No possible matches found with the available document evidence.')).toBeInTheDocument();
+  });
+
+  it('links a duplicate only when the user confirms the candidate', async () => {
+    checkDuplicatesMock.mockResolvedValue({
+      document_id: 101,
+      matches: [{ document_id: 202, title: 'Bill copy', document_date: null,
+        reasons: ['Same correspondent and reference'], actions: [] }],
+    });
+    renderWorkspace();
+    await screen.findByRole('heading', { name: 'Utility bill' });
+    fireEvent.click(screen.getByRole('tab', { name: 'Related' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Check for duplicates' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Link as possible duplicate' }));
+    await waitFor(() => expect(createRelationshipMock).toHaveBeenCalledWith(expect.objectContaining({
+      source_document_id: 101, target_document_id: 202, relationship_type: 'possible_duplicate', provenance: 'user',
+    })));
+    expect(updateActionMock).not.toHaveBeenCalled();
+  });
+
+  it('shows a confirmed duplicate in related documents', async () => {
+    documentRelationshipsMock.mockResolvedValue({
+      relationships: [{
+        id: 'r1', source_document_id: 101, target_document_id: 202,
+        relationship_type: 'possible_duplicate', provenance: 'user', reason_codes: [],
+        direction: 'outgoing',
+        related_document: { id: 202, title: 'Bill copy', thumbnail_url: '/thumb/202', preview_url: '/preview/202' },
+      }],
+    });
+    renderWorkspace();
+    await screen.findByRole('heading', { name: 'Utility bill' });
+    fireEvent.click(screen.getByRole('tab', { name: 'Related' }));
+    expect(await screen.findByText('Possible duplicate')).toBeInTheDocument();
+    expect(screen.getByText('Bill copy')).toBeInTheDocument();
+  });
+
+  it('shows related paid and completed evidence without completing until asked', async () => {
+    refreshPaymentTagMock.mockResolvedValue({
+      payment_tag: { state: 'fresh', suggested: false, dismissed: false, checked_at: null },
+      related_duplicate_evidence: [{
+        document_id: 202, paid: true, tag_state: 'fresh', checked_at: '2026-10-18T12:00:00Z',
+        completed_actions: [{ id: 8, title: 'Pay prior bill', action_type: 'PAY' }],
+      }],
+    });
+    renderWorkspace();
+    expect(await screen.findByText(/PAID tag found/)).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Pay prior bill' })).toHaveAttribute('href', '/actions/8');
+    expect(screen.getByText('This action might already be complete. Verify the related evidence first.')).toBeInTheDocument();
+    expect(updateActionMock).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: 'Mark done' }));
+    await waitFor(() => expect(updateActionMock).toHaveBeenCalledWith('1', expect.objectContaining({ status: 'completed' })));
   });
 
   it('finds and links payment evidence from the action without completing it', async () => {
