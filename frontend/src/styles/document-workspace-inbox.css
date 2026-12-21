@@ -591,6 +591,110 @@
   font-size: 0.79rem;
 }
 
+.intake-series-note,
+.intake-series-summary,
+.intake-series-recent,
+.intake-series-manage {
+  margin: 0.4rem 0 0;
+  color: var(--text-muted);
+  font-size: 0.72rem;
+}
+
+.intake-series-summary,
+.intake-series-recent {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.35rem 0.65rem;
+}
+
+.intake-series-summary a,
+.intake-series-manage a,
+.intake-series-link {
+  color: var(--accent);
+}
+
+.intake-series-timeline {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.25rem 0;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.intake-series-timeline li {
+  display: inline-flex;
+  align-items: center;
+}
+
+.intake-series-timeline li:not(:last-child)::after {
+  width: 0.75rem;
+  height: 1px;
+  background: var(--border);
+  content: '';
+}
+
+.intake-series-timeline button {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+  min-height: 1.75rem;
+  border: 0;
+  border-radius: var(--radius-sm);
+  padding: 0.2rem 0.35rem;
+  background: var(--accent-bg);
+  color: var(--accent);
+  font: inherit;
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+}
+
+.intake-series-timeline button::before {
+  width: 0.35rem;
+  height: 0.35rem;
+  border-radius: 50%;
+  background: currentColor;
+  content: '';
+}
+
+.intake-series-timeline button:hover {
+  text-decoration: underline;
+  text-underline-offset: 0.15em;
+}
+
+.intake-series-timeline button:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.intake-series-link {
+  border: 0;
+  padding: 0;
+  background: none;
+  font: inherit;
+  text-align: left;
+  text-decoration: underline;
+  text-underline-offset: 0.15em;
+  cursor: pointer;
+}
+
+.intake-series-link:focus-visible,
+.intake-series-manage summary:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.intake-series-manage summary {
+  width: fit-content;
+  cursor: pointer;
+}
+
+.intake-series-manage .intake-related-candidate-actions {
+  margin: 0.4rem 0;
+}
+
 .intake-document-timeline {
   margin: 0.8rem 0 0;
   padding: 0;
@@ -834,6 +938,7 @@
 
 .intake-related-candidate-actions {
   align-items: stretch;
+  flex-wrap: wrap;
   gap: 0.45rem;
   margin-top: 0.35rem;
 }
@@ -848,7 +953,7 @@
 
 .intake-related-candidate-actions select {
   min-width: 0;
-  flex: 1;
+  flex: 1 1 10rem;
   border: 1px solid var(--border);
   border-radius: var(--radius-sm);
   background: var(--bg);
