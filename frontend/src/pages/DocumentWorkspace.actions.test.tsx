@@ -343,6 +343,66 @@ describe('DocumentWorkspace actions mode', () => {
     expect(screen.getByRole('button', { name: 'Remove Pay filter' })).toBeInTheDocument();
   });
 
+  it.each(['RENEW', 'DISPUTE', 'CANCEL', 'FUTURE_ACTION'])(
+    'shows and filters %s actions without grouping them under Task',
+    async (type) => {
+      const special = {
+        ...actions[2],
+        id: 4,
+        document_id: 303,
+        document_title: 'Special action document',
+        action_type: type,
+        title: 'Special action',
+      };
+      actionsMock.mockResolvedValue({ actions: [...actions, special], total: 4 });
+      renderWorkspace();
+
+      expect(await screen.findByRole('button', { name: /Special action document/ })).toHaveTextContent(type);
+      fireEvent.click(screen.getByRole('button', { name: 'Filter actions' }));
+      const label = (type.charAt(0) + type.slice(1).toLowerCase()).replaceAll('_', ' ');
+      fireEvent.click(await screen.findByRole('checkbox', { name: `${label} 1` }));
+
+      expect(screen.getByRole('button', { name: /Special action document/ })).toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: /Utility bill/ })).not.toBeInTheDocument();
+    },
+  );
+
+  it.each(['RENEW', 'FUTURE_ACTION'])(
+    'preserves a %s action and its amount when editing its title',
+    async (type) => {
+      const special = {
+        ...actions[0],
+        action_type: type,
+        title: 'Original special action',
+      };
+      actionsMock.mockResolvedValue({ actions: [special], total: 1 });
+      renderWorkspace();
+
+      fireEvent.change(await screen.findByDisplayValue('Original special action'), {
+        target: { value: 'Updated special action' },
+      });
+      expect(screen.getByLabelText('Type')).toHaveValue(type);
+      fireEvent.click(screen.getByRole('button', { name: 'Save action' }));
+
+      await waitFor(() => expect(updateActionMock).toHaveBeenCalled());
+      const payload = updateActionMock.mock.calls[0][1];
+      expect(payload.title).toBe('Updated special action');
+      expect(payload).not.toHaveProperty('amount');
+      if (type === 'FUTURE_ACTION') expect(payload).not.toHaveProperty('action_type');
+      else expect(payload.action_type).toBe(type);
+    },
+  );
+
+  it('does not save an invalid amount on a renewal', async () => {
+    const renewal = { ...actions[0], action_type: 'RENEW', title: 'Renew policy' };
+    actionsMock.mockResolvedValue({ actions: [renewal], total: 1 });
+    renderWorkspace();
+
+    await screen.findByDisplayValue('Renew policy');
+    fireEvent.change(screen.getByLabelText('Amount'), { target: { value: '.' } });
+    expect(screen.getByRole('button', { name: 'Save action' })).toBeDisabled();
+  });
+
   it('requires an explicit save for action edits', async () => {
     renderWorkspace();
 
