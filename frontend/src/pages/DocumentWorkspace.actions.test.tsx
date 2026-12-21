@@ -23,6 +23,7 @@ const {
   bulkMock,
   feedbackMock,
   documentOcrMock,
+  documentCoreMock,
   ocrDocumentDetailMock,
   ocrCandidatesMock,
   paymentCheckMock,
@@ -48,6 +49,7 @@ const {
   bulkMock: vi.fn(),
   feedbackMock: vi.fn(),
   documentOcrMock: vi.fn(),
+  documentCoreMock: vi.fn(),
   ocrDocumentDetailMock: vi.fn(),
   ocrCandidatesMock: vi.fn(),
   paymentCheckMock: vi.fn(),
@@ -83,6 +85,7 @@ vi.mock('../lib/api', () => ({
     },
     intake: {
       documentOcr: documentOcrMock,
+      documentCore: documentCoreMock,
       createAction: createActionMock,
       documentRelationships: documentRelationshipsMock,
       relationshipCandidates: relationshipCandidatesMock,
@@ -343,6 +346,7 @@ describe('DocumentWorkspace actions mode', () => {
     });
     actionsMock.mockResolvedValue({ actions: actions.map((action) => ({ ...action })), total: actions.length });
     todoDocumentsMock.mockResolvedValue({ documents: [] });
+    documentCoreMock.mockImplementation(() => new Promise(() => {}));
     documentRelationshipsMock.mockResolvedValue({ relationships: [] });
     relationshipCandidatesMock.mockResolvedValue({ candidates: [] });
     relationshipDismissalsMock.mockResolvedValue({ document_ids: [] });
@@ -808,6 +812,60 @@ describe('DocumentWorkspace actions mode', () => {
       amount: 82.45,
       reference: 'INV-101',
     })));
+  });
+
+  it('refreshes current Paperless metadata without discarding an action draft', async () => {
+    let finish!: (value: unknown) => void;
+    documentCoreMock.mockImplementationOnce(() => new Promise((resolve) => { finish = resolve; }));
+    renderWorkspace();
+    const title = await screen.findByDisplayValue('Pay electric bill');
+    fireEvent.change(title, { target: { value: 'My unsaved action' } });
+    await act(async () => finish({
+      document: {
+        id: 101, title: 'Corrected bill', created: '2025-01-08',
+        correspondent_value: { name: 'Updated supplier' }, document_type_value: { name: 'Statement' },
+      },
+      analysis: { status: 'stale' },
+    }));
+
+    expect(await screen.findByRole('heading', { name: 'Corrected bill' })).toBeInTheDocument();
+    expect(screen.getByText('Analysis is stale: source inputs changed.')).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Re-evaluate in Inbox' })).toHaveAttribute('href', '#/inbox?document=101&tab=metadata');
+    expect(screen.getByRole('button', { name: /Corrected bill/ })).toHaveTextContent('Updated supplier');
+    expect(screen.getByLabelText('Created date: Jan 8, 2025')).toBeInTheDocument();
+    expect(screen.getByDisplayValue('My unsaved action')).toBeInTheDocument();
+    expect(updateActionMock).not.toHaveBeenCalled();
+  });
+
+  it('retains cached metadata on failure and lets the user retry', async () => {
+    documentCoreMock.mockRejectedValueOnce(new Error('Paperless unavailable'))
+      .mockResolvedValueOnce({
+        document: { id: 101, title: 'Updated after retry', created: null },
+        analysis: { status: 'fresh' },
+      });
+    renderWorkspace();
+    expect(await screen.findByText('Paperless refresh failed. Showing last available metadata.')).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: 'Utility bill' })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Refresh metadata' }));
+    expect(await screen.findByRole('heading', { name: 'Updated after retry' })).toBeInTheDocument();
+  });
+
+  it('ignores a late refresh after selecting another document', async () => {
+    let finish!: (value: unknown) => void;
+    documentCoreMock.mockImplementationOnce(() => new Promise((resolve) => { finish = resolve; }))
+      .mockResolvedValueOnce({
+        document: { id: 202, title: 'Current renewal', created: null },
+        analysis: { status: 'fresh' },
+      });
+    renderWorkspace();
+    fireEvent.click(await screen.findByRole('button', { name: /Insurance renewal/ }));
+    expect(await screen.findByRole('heading', { name: 'Current renewal' })).toBeInTheDocument();
+    await act(async () => finish({
+      document: { id: 101, title: 'Outdated response', created: null },
+      analysis: { status: 'stale' },
+    }));
+    expect(screen.getByRole('heading', { name: 'Current renewal' })).toBeInTheDocument();
+    expect(screen.queryByText('Outdated response')).not.toBeInTheDocument();
   });
 
   it('moves to the next document without changing action lifecycle', async () => {
