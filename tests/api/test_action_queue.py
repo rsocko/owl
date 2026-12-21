@@ -44,6 +44,68 @@ class TestTodoDocuments:
         mock_paperless.remove_tags_from_document.assert_not_awaited()
 
 
+class TestPaymentTagEvidence:
+    def test_paid_tag_is_advisory_dismissible_and_reappears_after_removal(
+        self, client, seed_actions, mock_paperless
+    ):
+        from doc_intelligence_hub.modules.action_queue.database import Action, get_session
+
+        db = get_session()
+        db.add(
+            Action(
+                document_id=1,
+                document_title="Bill",
+                action_type="SIGN",
+                title="Sign",
+                status="pending",
+            )
+        )
+        db.commit()
+        db.close()
+        mock_paperless.list_tags.return_value = [{"id": 8, "name": " PAID "}]
+        mock_paperless.get_document.return_value = {"id": 1, "tags": [8]}
+        url = "/api/queue/actions/1/payment-tag/refresh"
+        result = client.post(url)
+        assert result.status_code == 200, result.text
+        assert result.json()["payment_tag"]["suggested"] is True
+        assert client.get("/api/queue/actions/1").json()["status"] == "pending"
+        assert client.get("/api/queue/actions/4").json()["payment_tag"] is None
+        assert (
+            client.post("/api/queue/actions/1/payment-tag/dismiss").json()["payment_tag"][
+                "suggested"
+            ]
+            is False
+        )
+        assert client.post(url).json()["payment_tag"]["suggested"] is False
+        mock_paperless.get_document.return_value = {"id": 1, "tags": []}
+        assert client.post(url).json()["payment_tag"]["suggested"] is False
+        mock_paperless.get_document.return_value = {"id": 1, "tags": [8]}
+        assert client.post(url).json()["payment_tag"]["suggested"] is True
+        assert client.post("/api/queue/actions/3/payment-tag/refresh").status_code == 409
+
+    def test_failure_retains_last_evidence_and_background_only_checks_open_payments(
+        self, client, seed_actions, mock_paperless
+    ):
+        import httpx
+
+        mock_paperless.list_tags.return_value = [{"id": 8, "name": "PAID"}]
+        mock_paperless.get_document.return_value = {"id": 1, "tags": [8]}
+        assert client.post("/api/queue/actions/refresh-payment-tags").json() == {
+            "checked": 1,
+            "failed": 0,
+        }
+        mock_paperless.get_document.side_effect = httpx.ConnectError("unavailable")
+        assert client.post("/api/queue/actions/1/payment-tag/refresh").status_code == 503
+        action = client.get("/api/queue/actions/1").json()
+        assert action["status"] == "pending"
+        assert action["payment_tag"]["suggested"] is True
+        assert action["payment_tag"]["state"] == "unavailable"
+        result = client.post("/api/queue/actions/refresh-payment-tags")
+        assert result.status_code == 503
+        assert result.json()["error"]["checked"] == 0
+        assert result.json()["error"]["failed"] == 1
+
+
 class TestSourceRecovery:
     def test_replaces_only_selected_action_and_preserves_work_and_history(
         self, client, seed_actions, mock_paperless

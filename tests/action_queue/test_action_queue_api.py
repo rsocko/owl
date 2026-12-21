@@ -554,6 +554,7 @@ class TestListActions:
             "acknowledged_at",
             "snoozed_until",
             "history",
+            "payment_tag",
         }
         assert set(action.keys()) == expected_fields
         assert action["action_url"] == "#/actions/1"

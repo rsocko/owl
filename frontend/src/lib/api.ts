@@ -274,6 +274,10 @@ export const endpoints = {
     updateSettings: (body: unknown) => api.put('/api/queue/settings', body),
     paymentCheck: (id: string) =>
       api.get(`/api/payment-reconciliation/v2/actions/${id}`),
+    refreshPaymentTag: (id: string) =>
+      api.post<{ payment_tag: import('./documentActions').PaymentTagEvidence }>(`/api/queue/actions/${id}/payment-tag/refresh`),
+    dismissPaymentTag: (id: string) =>
+      api.post<{ payment_tag: import('./documentActions').PaymentTagEvidence }>(`/api/queue/actions/${id}/payment-tag/dismiss`),
     checkPayment: (id: string, body: { revision: string; idempotency_key: string }) =>
       api.post(`/api/payment-reconciliation/v2/actions/${id}/check-payment`, body),
     confirmPaymentAndComplete: (
