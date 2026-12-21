@@ -35,6 +35,7 @@ export interface DocumentAction {
   is_primary?: boolean;
   origin?: 'inferred' | 'user';
   obligation_id?: string | null;
+  payment_tag?: PaymentTagEvidence | null;
   history?: Array<{
     id: number;
     event_type?: string | null;
@@ -43,6 +44,13 @@ export interface DocumentAction {
     created_at?: string | null;
     details?: { reason?: string; previous_document_id?: number; document_id?: number };
   }>;
+}
+
+export interface PaymentTagEvidence {
+  state: 'unchecked' | 'fresh' | 'stale' | 'unavailable';
+  suggested: boolean;
+  dismissed: boolean;
+  checked_at: string | null;
 }
 
 export interface DocumentActionDraft {
