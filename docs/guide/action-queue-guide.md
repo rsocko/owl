@@ -18,6 +18,14 @@ Action Queue's **Review document** control opens that shared workspace on the
 Actions tab, keeping action lifecycle management and Paperless filing
 independent.
 
+Paperless remains the source of document metadata. Inbox saves refresh existing
+Action Queue snapshots immediately; external Paperless edits are picked up by
+the scheduled incremental reconciliation (every 15 minutes by default). This
+refresh does not change action decisions. Analysis freshness is separate:
+**Stale** means the last evaluation used older source inputs, not that metadata
+refresh requires an AI evaluation. To repair older snapshots, use **Action Queue
+Operations → Refresh all metadata**.
+
 :::info Interactive Mockup
 Preview the Needs Review UI: [Unified Review Dashboard](../../mockups/triage-correction/triage-unified.html) — The human-review workflow with keyboard shortcuts and bulk operations.
 :::
