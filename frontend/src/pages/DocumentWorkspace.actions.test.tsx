@@ -30,6 +30,7 @@ const {
   reviewPaymentCandidateMock,
   documentRelationshipsMock,
   relationshipCandidatesMock,
+  relationshipDismissalsMock,
   createPaymentEvidenceMock,
   refreshPaymentTagMock,
   dismissPaymentTagMock,
@@ -52,6 +53,7 @@ const {
   reviewPaymentCandidateMock: vi.fn(),
   documentRelationshipsMock: vi.fn(),
   relationshipCandidatesMock: vi.fn(),
+  relationshipDismissalsMock: vi.fn(),
   createPaymentEvidenceMock: vi.fn(),
   refreshPaymentTagMock: vi.fn(),
   dismissPaymentTagMock: vi.fn(),
@@ -80,6 +82,7 @@ vi.mock('../lib/api', () => ({
       createAction: createActionMock,
       documentRelationships: documentRelationshipsMock,
       relationshipCandidates: relationshipCandidatesMock,
+      relationshipDismissals: relationshipDismissalsMock,
     },
     relationships: { createPaymentEvidence: createPaymentEvidenceMock },
     duplicates: { checkSingle: checkDuplicatesMock },
@@ -336,6 +339,7 @@ describe('DocumentWorkspace actions mode', () => {
     todoDocumentsMock.mockResolvedValue({ documents: [] });
     documentRelationshipsMock.mockResolvedValue({ relationships: [] });
     relationshipCandidatesMock.mockResolvedValue({ candidates: [] });
+    relationshipDismissalsMock.mockResolvedValue({ document_ids: [] });
     createPaymentEvidenceMock.mockResolvedValue({ completion_offer: null });
     documentOcrMock.mockResolvedValue({ text: 'Extracted document text', quality_score: 86 });
     ocrDocumentDetailMock.mockImplementation((documentId: number) => Promise.resolve({
@@ -542,7 +546,9 @@ describe('DocumentWorkspace actions mode', () => {
       document: { ...receipt.document, id: 405, title: 'Receipt 405' },
       recommendation: { ...receipt.recommendation, source_document_id: 405 },
     };
-    relationshipCandidatesMock.mockResolvedValueOnce({ candidates: [] }).mockResolvedValueOnce({ candidates: [receipt, secondReceipt] });
+    relationshipCandidatesMock.mockImplementation((_id, query) => Promise.resolve({
+      candidates: query ? [receipt, secondReceipt] : [],
+    }));
     renderWorkspace();
     await screen.findByRole('heading', { name: 'Utility bill' });
     fireEvent.click(screen.getByRole('tab', { name: 'Related' }));
@@ -555,7 +561,7 @@ describe('DocumentWorkspace actions mode', () => {
     expect(await screen.findByText('Receipt 404')).toBeInTheDocument();
     expect(relationshipCandidatesMock).toHaveBeenCalledWith(101, '404', {
       correspondent: 'City Utilities', documentType: '', amount: '82.45', createdAfter: '2026-10-10',
-    });
+    }, { signal: expect.any(AbortSignal) });
     expect(screen.getByRole('combobox', { name: 'Relationship type for Receipt 404' })).toHaveValue('payment_evidence');
     fireEvent.click(screen.getAllByRole('button', { name: 'Add link' })[0]);
     await waitFor(() => expect(createPaymentEvidenceMock).toHaveBeenCalledWith({

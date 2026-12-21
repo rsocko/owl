@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import DocumentWorkspace from './DocumentWorkspace';
@@ -28,6 +28,9 @@ const {
   ocrCandidatesMock,
   documentRelationshipsMock,
   relationshipCandidatesMock,
+  relationshipDismissalsMock,
+  dismissRelationshipMock,
+  restoreRelationshipMock,
   createRelationshipMock,
   createPaymentEvidenceMock,
   removeRelationshipMock,
@@ -47,6 +50,9 @@ const {
   ocrCandidatesMock: vi.fn(),
   documentRelationshipsMock: vi.fn(),
   relationshipCandidatesMock: vi.fn(),
+  relationshipDismissalsMock: vi.fn(),
+  dismissRelationshipMock: vi.fn(),
+  restoreRelationshipMock: vi.fn(),
   createRelationshipMock: vi.fn(),
   createPaymentEvidenceMock: vi.fn(),
   removeRelationshipMock: vi.fn(),
@@ -68,6 +74,9 @@ vi.mock('../lib/api', () => ({
       documentOcr: documentOcrMock,
       documentRelationships: documentRelationshipsMock,
       relationshipCandidates: relationshipCandidatesMock,
+      relationshipDismissals: relationshipDismissalsMock,
+      dismissRelationship: dismissRelationshipMock,
+      restoreRelationship: restoreRelationshipMock,
       saveDocument: saveDocumentMock,
       refresh: refreshMock,
       createTaxonomy: createTaxonomyMock,
@@ -204,6 +213,9 @@ describe('DocumentWorkspace inbox mode', () => {
       candidates: [],
       query: '',
     });
+    relationshipDismissalsMock.mockResolvedValue({ document_ids: [] });
+    dismissRelationshipMock.mockResolvedValue({ dismissed: true });
+    restoreRelationshipMock.mockResolvedValue({ dismissed: false });
     saveDocumentMock.mockResolvedValue({ filed: false });
   });
 
@@ -484,6 +496,72 @@ describe('DocumentWorkspace inbox mode', () => {
     expect(fetch).toHaveBeenCalledWith('/api/statements/documents/7/preview', expect.objectContaining({ signal: expect.any(AbortSignal) }));
   });
 
+  it('shows quick results while reference search runs and ignores results after stopping', async () => {
+    let finishReferences!: (value: unknown) => void;
+    const pending = new Promise((resolve) => { finishReferences = resolve; });
+    const candidate = {
+      document: { id: 7, title: 'Quick result', thumbnail_url: '/thumb/7', preview_url: '/preview/7' },
+      suggested: true,
+      recommendation: {
+        source_document_id: 1, target_document_id: 7, relationship_type: 'supports',
+        confidence: 0.5, reason_codes: [], priority_adjustment: 0, priority_explanation: '',
+      },
+    };
+    relationshipCandidatesMock.mockImplementation((_id, _query, _filters, options) => (
+      options?.stage === 'references' ? pending : Promise.resolve({ candidates: [candidate] })
+    ));
+    renderPage('/inbox?document=1&tab=related');
+    expect(await screen.findByText('Quick result')).toBeInTheDocument();
+    expect(screen.getByText('No related records yet')).toBeInTheDocument();
+    expect(screen.getByText('Checking for related documents…')).toBeInTheDocument();
+    const signal = relationshipCandidatesMock.mock.calls.find((call) => call[3]?.stage === 'references')?.[3]?.signal as AbortSignal;
+    fireEvent.click(screen.getByRole('button', { name: 'Stop checking' }));
+    expect(signal.aborted).toBe(true);
+    await act(async () => finishReferences({ candidates: [{ ...candidate, document: { ...candidate.document, id: 8, title: 'Late result' } }] }));
+    expect(screen.queryByText('Late result')).not.toBeInTheDocument();
+    expect(screen.getByText('Quick result')).toBeInTheDocument();
+  });
+
+  it('dismisses and restores suggestions without removing search access', async () => {
+    const candidate = {
+      document: { id: 7, title: 'Suggested document', thumbnail_url: '/thumb/7', preview_url: '/preview/7' },
+      suggested: true,
+      recommendation: {
+        source_document_id: 1, target_document_id: 7, relationship_type: 'supports',
+        confidence: 0.5, reason_codes: [], priority_adjustment: 0, priority_explanation: '',
+      },
+    };
+    relationshipCandidatesMock.mockResolvedValue({ candidates: [candidate] });
+    renderPage('/inbox?document=1&tab=related');
+    expect(await screen.findByText('Suggested document')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Dismiss suggestion for Suggested document' }));
+    await waitFor(() => expect(dismissRelationshipMock).toHaveBeenCalledWith(1, 7));
+    expect(screen.queryByText('Suggested document')).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Show dismissed (1)' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Restore' }));
+    await waitFor(() => expect(restoreRelationshipMock).toHaveBeenCalledWith(1, 7));
+    expect(await screen.findByText('Suggested document')).toBeInTheDocument();
+  });
+
+  it('keeps links visible when a suggestion stage fails', async () => {
+    documentRelationshipsMock.mockResolvedValue({
+      relationships: [{
+        id: 'r1', source_document_id: 1, target_document_id: 7,
+        relationship_type: 'supports', direction: 'outgoing', reason_codes: [],
+        related_document: { id: 7, title: 'Linked record', thumbnail_url: '/thumb/7' },
+      }],
+    });
+    relationshipCandidatesMock.mockImplementation((_id, _query, _filters, options) => (
+      options?.stage === 'references'
+        ? Promise.reject(new Error('Reference service unavailable'))
+        : Promise.resolve({ candidates: [] })
+    ));
+    renderPage('/inbox?document=1&tab=related');
+    expect(await screen.findByText('Linked record')).toBeInTheDocument();
+    expect(await screen.findByText(/Reference check failed/)).toBeInTheDocument();
+    expect(screen.getByText('Linked record')).toBeInTheDocument();
+  });
+
   it('uses the same editable related-document lookup in Inbox', async () => {
     relationshipCandidatesMock.mockResolvedValue({
       candidates: [],
@@ -501,6 +579,7 @@ describe('DocumentWorkspace inbox mode', () => {
     await waitFor(() => expect(relationshipCandidatesMock).toHaveBeenLastCalledWith(
       1, 'https://paperless.example/documents/7/details',
       expect.objectContaining({ correspondent: 'Example Co', documentType: 'Receipt', amount: '' }),
+      { signal: expect.any(AbortSignal) },
     ));
     expect(await screen.findByText(/No unlinked documents found/)).toBeInTheDocument();
   });

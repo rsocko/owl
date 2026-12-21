@@ -559,6 +559,21 @@
   font-size: 0.66rem;
 }
 
+.intake-related-check-status,
+.intake-dismissed-suggestions > div {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  margin-top: 0.5rem;
+  color: var(--text-muted);
+  font-size: 0.75rem;
+}
+
+.intake-dismissed-suggestions {
+  margin-top: 0.75rem;
+}
+
 .intake-relationship-section {
   margin-top: 1.2rem;
   padding-top: 1rem;

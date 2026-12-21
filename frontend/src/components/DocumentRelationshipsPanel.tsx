@@ -17,7 +17,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { endpoints } from '../lib/api';
 import DocumentViewerModal from './DocumentViewerModal';
 import DocumentRelatedTab, { type RelatedDocument as LinkedEvidence } from './document-workspace/tabs/DocumentRelatedTab';
-import { Button, EmptyState, ErrorState, SkeletonLoader } from './ui';
+import { Button, EmptyState, ErrorState } from './ui';
 import '../styles/document-workspace-inbox.css';
 
 type RelationshipType = 'follows' | 'supersedes' | 'supports' | 'same_sequence';
@@ -134,6 +134,12 @@ export default function DocumentRelationshipsPanel({
   const [suggestionsLimited, setSuggestionsLimited] = useState(false);
   const [addOpen, setAddOpen] = useState(false);
   const [loading, setLoading] = useState(true);
+  const [checking, setChecking] = useState(0);
+  const [checkStopped, setCheckStopped] = useState(false);
+  const [suggestionErrors, setSuggestionErrors] = useState<string[]>([]);
+  const [dismissed, setDismissed] = useState<number[] | null>(null);
+  const [dismissalError, setDismissalError] = useState('');
+  const [showDismissed, setShowDismissed] = useState(false);
   const [searching, setSearching] = useState(false);
   const [error, setError] = useState('');
   const [busyKey, setBusyKey] = useState('');
@@ -145,37 +151,81 @@ export default function DocumentRelationshipsPanel({
   const [duplicateError, setDuplicateError] = useState('');
   const initializedDocument = useRef<number | null>(null);
   const documentContext = useRef(document);
+  const loadGeneration = useRef(0);
+  const loadControllers = useRef<AbortController[]>([]);
+  const suggestionControllers = useRef<AbortController[]>([]);
+  const searchController = useRef<AbortController | null>(null);
   documentContext.current = document;
 
   const load = useCallback(async () => {
+    loadControllers.current.forEach((controller) => controller.abort());
+    const generation = ++loadGeneration.current;
+    const linkedController = new AbortController();
+    const dismissalController = new AbortController();
+    const quickController = new AbortController();
+    const referenceController = new AbortController();
+    loadControllers.current = [linkedController, dismissalController, quickController, referenceController];
+    suggestionControllers.current = [quickController, referenceController];
+    const isCurrent = () => generation === loadGeneration.current;
     setLoading(true);
+    setChecking(2);
+    setCheckStopped(false);
     setError('');
-    try {
-      const [relationshipResponse, suggestionResponse] = await Promise.all([
-        endpoints.intake.documentRelationships(document.id),
-        endpoints.intake.relationshipCandidates(document.id),
-      ]) as [
-        { relationships: DocumentRelationship[] },
-        CandidateResponse,
-      ];
-      setRelationships(relationshipResponse.relationships);
-      setSuggestions(suggestionResponse.candidates);
-      setSuggestionsLimited(Boolean(suggestionResponse.scan_truncated || suggestionResponse.results_truncated));
-      if (initializedDocument.current !== document.id) {
-        const current = documentContext.current;
-        setCorrespondent(current.correspondent || suggestionResponse.search_defaults?.correspondent || '');
-        setAmount(String(current.amount ?? suggestionResponse.search_defaults?.amount ?? ''));
-        setCreatedAfter((current.created || suggestionResponse.search_defaults?.created_after || '').slice(0, 10));
-        initializedDocument.current = document.id;
+    setSuggestionErrors([]);
+    setDismissalError('');
+    setSuggestions([]);
+    setSuggestionsLimited(false);
+    setDismissed(null);
+    const linked = (async () => {
+      try {
+        const response = await endpoints.intake.documentRelationships(document.id, linkedController.signal) as { relationships: DocumentRelationship[] };
+        if (isCurrent() && !linkedController.signal.aborted) setRelationships(response.relationships);
+      } catch (reason) {
+        if (isCurrent() && !linkedController.signal.aborted) setError(reason instanceof Error ? reason.message : 'Related documents could not be loaded.');
+      } finally {
+        if (isCurrent() && !linkedController.signal.aborted) setLoading(false);
       }
-    } catch (reason) {
-      setError(reason instanceof Error ? reason.message : 'Related documents could not be loaded.');
-    } finally {
-      setLoading(false);
-    }
+    })();
+    const dismissals = (async () => {
+      try {
+        const response = await endpoints.intake.relationshipDismissals(document.id, dismissalController.signal) as { document_ids: number[] };
+        if (isCurrent() && !dismissalController.signal.aborted) setDismissed(response.document_ids);
+      } catch {
+        if (isCurrent() && !dismissalController.signal.aborted) setDismissalError('Dismissed suggestions could not be loaded. Retry to see suggestions.');
+      }
+    })();
+    const runStage = async (stage: 'quick' | 'references', controller: AbortController) => {
+      try {
+        const response = await endpoints.intake.relationshipCandidates(document.id, undefined, undefined, { stage, signal: controller.signal }) as CandidateResponse;
+        if (!isCurrent() || controller.signal.aborted) return;
+        setSuggestions((current) => {
+          const merged = new Map(current.map((candidate) => [candidate.document.id, candidate]));
+          for (const candidate of response.candidates) {
+            const previous = merged.get(candidate.document.id);
+            if (!previous || candidate.recommendation.confidence > previous.recommendation.confidence) merged.set(candidate.document.id, candidate);
+          }
+          return [...merged.values()];
+        });
+        setSuggestionsLimited((current) => current || Boolean(response.scan_truncated || response.results_truncated));
+        if (initializedDocument.current !== document.id) {
+          const current = documentContext.current;
+          setCorrespondent(current.correspondent || response.search_defaults?.correspondent || '');
+          setAmount(String(current.amount ?? response.search_defaults?.amount ?? ''));
+          setCreatedAfter((current.created || response.search_defaults?.created_after || '').slice(0, 10));
+          initializedDocument.current = document.id;
+        }
+      } catch (reason) {
+        if (isCurrent() && !controller.signal.aborted) setSuggestionErrors((current) => [...current, `${stage === 'quick' ? 'Quick' : 'Reference'} check failed: ${reason instanceof Error ? reason.message : 'Try again.'}`]);
+      } finally {
+        if (isCurrent() && !controller.signal.aborted) setChecking((current) => Math.max(0, current - 1));
+      }
+    };
+    await Promise.all([linked, dismissals, runStage('quick', quickController), runStage('references', referenceController)]);
   }, [document.id]);
 
   useEffect(() => {
+    setRelationships([]);
+    initializedDocument.current = null;
     setQuery('');
     setSearchResults([]);
     setAddOpen(false);
@@ -186,6 +236,11 @@ export default function DocumentRelationshipsPanel({
     setDuplicateMatches(null);
     setDuplicateError('');
     void load();
+    return () => {
+      loadGeneration.current += 1;
+      loadControllers.current.forEach((controller) => controller.abort());
+      searchController.current?.abort();
+    };
   }, [load, refreshKey]);
 
   const lifecycle = useMemo(
@@ -205,6 +260,10 @@ export default function DocumentRelationshipsPanel({
   const otherEvidence = additionalEvidence.filter((item) => !relationships.some((relationship) => (
     relationship.source_document_id === item.document_id || relationship.target_document_id === item.document_id
   )));
+  const visibleSuggestions = dismissed === null ? [] : suggestions.filter(
+    (candidate) => !dismissed.includes(candidate.document.id)
+      && !relationships.some((relationship) => relationship.source_document_id === candidate.document.id || relationship.target_document_id === candidate.document.id),
+  );
   const timeline = useMemo(() => {
     const nodes = [
       {
@@ -232,6 +291,9 @@ export default function DocumentRelationshipsPanel({
   }, [document, lifecycle]);
 
   const runSearch = async () => {
+    searchController.current?.abort();
+    const controller = new AbortController();
+    searchController.current = controller;
     setSearching(true);
     setSearched(false);
     setSearchWarning('');
@@ -241,7 +303,9 @@ export default function DocumentRelationshipsPanel({
         document.id,
         query.trim(),
         { correspondent, documentType, amount, createdAfter },
+        { signal: controller.signal },
       ) as CandidateResponse;
+      if (controller.signal.aborted) return;
       setSearchResults(response.candidates);
       setSearched(true);
       if (response.scan_truncated) {
@@ -250,12 +314,12 @@ export default function DocumentRelationshipsPanel({
         setSearchWarning('Only the top matches are shown. Add search text or filters to narrow the results.');
       }
     } catch (reason) {
-      onToast(
+      if (!controller.signal.aborted) onToast(
         reason instanceof Error ? reason.message : 'Related document search failed.',
         'error',
       );
     } finally {
-      setSearching(false);
+      if (searchController.current === controller) setSearching(false);
     }
   };
 
@@ -324,7 +388,7 @@ export default function DocumentRelationshipsPanel({
       setSearchResults((current) => current.filter(
         (item) => item.document.id !== candidate.document.id,
       ));
-      await load();
+      void load();
       await onChanged?.();
     } catch (reason) {
       onToast(reason instanceof Error ? reason.message : 'Document could not be linked.', 'error');
@@ -375,6 +439,26 @@ export default function DocumentRelationshipsPanel({
     }
   };
 
+  const changeDismissal = async (otherId: number, restore = false) => {
+    setBusyKey(`${restore ? 'restore' : 'dismiss'}-${otherId}`);
+    try {
+      if (restore) {
+        await endpoints.intake.restoreRelationship(document.id, otherId);
+        setDismissed((current) => current?.filter((id) => id !== otherId) ?? []);
+        onToast(`Suggestion for document #${otherId} restored.`, 'success');
+        void load();
+      } else {
+        await endpoints.intake.dismissRelationship(document.id, otherId);
+        setDismissed((current) => [...(current ?? []), otherId]);
+        onToast('Suggestion dismissed. You can still find it with search.', 'success');
+      }
+    } catch (reason) {
+      onToast(reason instanceof Error ? reason.message : 'Suggestion could not be updated.', 'error');
+    } finally {
+      setBusyKey('');
+    }
+  };
+
   const candidateCard = (candidate: RelationshipCandidate, suggested: boolean) => {
     const selectedType = types[candidate.document.id]
       || (candidate.recommendation.relationship_type === 'supports'
@@ -415,6 +499,11 @@ export default function DocumentRelationshipsPanel({
             </div>
           ) : null}
           <div className="intake-related-candidate-actions">
+            {suggested ? (
+              <Button size="sm" variant="ghost" aria-label={`Dismiss suggestion for ${candidate.document.title}`} disabled={Boolean(busyKey)} onClick={() => void changeDismissal(candidate.document.id)}>
+                Dismiss
+              </Button>
+            ) : null}
             <select
               aria-label={`Relationship type for ${candidate.document.title}`}
               value={selectedType}
@@ -441,15 +530,6 @@ export default function DocumentRelationshipsPanel({
       </article>
     );
   };
-
-  if (loading) return <div className="intake-relationships-panel"><SkeletonLoader variant="detail-panel" /></div>;
-  if (error) {
-    return (
-      <div className="intake-relationships-panel">
-        <ErrorState message={`Related documents unavailable: ${error}`} onRetry={() => void load()} />
-      </div>
-    );
-  }
 
   return (
     <div className="intake-relationships-panel">
@@ -542,9 +622,11 @@ export default function DocumentRelationshipsPanel({
                 }}
               />
             </label>
-            <Button disabled={searching} onClick={() => void runSearch()}>
-              {searching ? 'Searching…' : 'Search'}
-            </Button>
+            {searching ? (
+              <Button onClick={() => { searchController.current?.abort(); setSearching(false); setSearched(false); }}>
+                Stop search
+              </Button>
+            ) : <Button onClick={() => void runSearch()}>Search</Button>}
           </div>
           <div className="intake-related-filters">
             <label>Correspondent<input value={correspondent} onChange={(event) => setCorrespondent(event.target.value)} /></label>
@@ -614,7 +696,11 @@ export default function DocumentRelationshipsPanel({
           <FileStack size={17} />
           <div><h4>Related & similar</h4><p>Recurring statements and supporting records that are not one lifecycle.</p></div>
         </div>
-        {related.length ? (
+        {loading ? (
+          <p role="status">Loading linked documents…</p>
+        ) : error ? (
+          <ErrorState message={`Related documents unavailable: ${error}`} onRetry={() => void load()} />
+        ) : related.length ? (
           <div className="intake-related-grid">
             {related.map((relationship) => {
               const relatedDocument = relationship.related_document;
@@ -659,25 +745,42 @@ export default function DocumentRelationshipsPanel({
 
       {otherEvidence.length ? <DocumentRelatedTab documents={otherEvidence} /> : null}
 
-      {suggestions.length || suggestionsLimited ? (
-        <section className="intake-relationship-section intake-suggestions-section">
+      <section className="intake-relationship-section intake-suggestions-section">
           <div className="intake-relationship-section-title">
             <Sparkles size={17} />
             <div><h4>Suggested</h4><p>Potential matches from correspondent, type, account, and obligation signals.</p></div>
           </div>
+          {checking ? (
+            <div className="intake-related-check-status">
+              <span role="status">Checking for related documents…</span>
+              <Button size="sm" variant="ghost" onClick={() => {
+                suggestionControllers.current.forEach((controller) => controller.abort());
+                setChecking(0);
+                setCheckStopped(true);
+              }}>Stop checking</Button>
+            </div>
+          ) : checkStopped ? <p role="status">Check stopped. Existing results are shown.</p> : null}
+          {suggestionErrors.map((message) => <p role="alert" key={message}>{message}</p>)}
+          {!checking && (checkStopped || suggestionErrors.length > 0) ? (
+            <Button size="sm" variant="ghost" onClick={() => void load()}>Check again</Button>
+          ) : null}
+          {dismissalError ? <ErrorState message={dismissalError} onRetry={() => void load()} /> : null}
           {suggestionsLimited ? <p className="intake-related-search-hint">Suggestions are limited. Use Find related to search for other documents.</p> : null}
           <div className="intake-related-candidates">
-            {suggestions.map((candidate) => candidateCard(candidate, true))}
+            {visibleSuggestions.map((candidate) => candidateCard(candidate, true))}
           </div>
-        </section>
-      ) : null}
-
-      {!relationships.length && !suggestions.length ? (
-        <EmptyState
-          title="No document relationships"
-          desc="Search Paperless to connect a lifecycle document, recurring statement, or supporting record."
-        />
-      ) : null}
+          {!checking && !checkStopped && !suggestionErrors.length && !dismissalError && dismissed !== null && !visibleSuggestions.length ? <p>No suggestions found. Use Find related to search Paperless.</p> : null}
+          {dismissed?.length ? (
+            <div className="intake-dismissed-suggestions">
+              <Button size="sm" variant="ghost" onClick={() => setShowDismissed((value) => !value)}>
+                {showDismissed ? 'Hide dismissed' : `Show dismissed (${dismissed.length})`}
+              </Button>
+              {showDismissed ? dismissed.map((id) => (
+                <div key={id}>Document #{id} <Button size="sm" variant="ghost" disabled={Boolean(busyKey)} onClick={() => void changeDismissal(id, true)}>Restore</Button></div>
+              )) : null}
+            </div>
+          ) : null}
+      </section>
 
       {preview ? (
         <DocumentViewerModal

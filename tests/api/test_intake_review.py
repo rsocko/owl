@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
+import asyncio
 from unittest.mock import AsyncMock, patch
+
+import pytest
 
 from doc_intelligence_hub.api.routers import intake_review
 from doc_intelligence_hub.core.paperless.client import (
@@ -260,8 +263,9 @@ def test_relationship_candidates_classify_receipt_as_payment_evidence(client, mo
     assert "payment_evidence" in recommendation["reason_codes"]
 
 
+@pytest.mark.parametrize("stage", ["all", "references"])
 def test_relationship_candidates_include_cross_correspondent_reference_match(
-    client, mock_paperless
+    client, mock_paperless, stage
 ):
     intake_review._taxonomy_cache = None
     current = _document(title="Notice for case CV-2026-1042", correspondent=1)
@@ -292,7 +296,7 @@ def test_relationship_candidates_include_cross_correspondent_reference_match(
             new=AsyncMock(return_value=[resolution]),
         ),
     ):
-        response = client.get("/api/intake/documents/42/relationship-candidates")
+        response = client.get(f"/api/intake/documents/42/relationship-candidates?stage={stage}")
 
     assert response.status_code == 200
     candidate = response.json()["candidates"][0]
@@ -304,6 +308,80 @@ def test_relationship_candidates_include_cross_correspondent_reference_match(
         "chronology",
     ]
     assert candidate["recommendation"]["auto_create"] is False
+
+
+def test_quick_relationship_stage_does_not_fetch_ocr_or_call_llm(client, mock_paperless):
+    mock_paperless.get_document.return_value = _document()
+    mock_paperless.list_documents.return_value = [_document(id=77)]
+    with patch(
+        "doc_intelligence_hub.api.routers.intake_review.extract_explicit_references",
+        new=AsyncMock(),
+    ) as extract:
+        response = client.get("/api/intake/documents/42/relationship-candidates?stage=quick")
+    assert response.status_code == 200
+    assert [candidate["document"]["id"] for candidate in response.json()["candidates"]] == [77]
+    mock_paperless.get_document_content.assert_not_awaited()
+    extract.assert_not_awaited()
+
+
+def test_reference_relationship_stage_does_not_repeat_quick_search(client, mock_paperless):
+    mock_paperless.get_document.return_value = _document()
+    with patch(
+        "doc_intelligence_hub.api.routers.intake_review.extract_explicit_references",
+        new=AsyncMock(return_value=[]),
+    ):
+        response = client.get("/api/intake/documents/42/relationship-candidates?stage=references")
+    assert response.status_code == 200
+    mock_paperless.get_document_content.assert_awaited_once_with(42)
+    mock_paperless.list_documents.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_relationship_check_cancels_work_when_client_disconnects():
+    cancelled = asyncio.Event()
+
+    async def work():
+        try:
+            await asyncio.Event().wait()
+        finally:
+            cancelled.set()
+
+    request = AsyncMock()
+    request.is_disconnected.return_value = True
+    with pytest.raises(asyncio.CancelledError):
+        await intake_review._await_relationship_check(request, work())
+    assert cancelled.is_set()
+
+
+def test_dismissed_suggestions_are_symmetric_persistent_and_manual_search_can_find_them(
+    client, mock_paperless
+):
+    mock_paperless.get_document.side_effect = lambda doc_id: _document(id=doc_id)
+    mock_paperless.list_documents.return_value = [_document(id=77)]
+
+    url = "/api/intake/documents/42/relationship-dismissals/77"
+    assert client.put(url).status_code == 200
+    assert client.put(url).status_code == 200
+    assert client.get("/api/intake/documents/77/relationship-dismissals").json() == {
+        "document_ids": [42]
+    }
+    assert (
+        client.get("/api/intake/documents/42/relationship-candidates?stage=quick").json()[
+            "candidates"
+        ]
+        == []
+    )
+    assert (
+        client.get("/api/intake/documents/42/relationship-candidates?q=77&search=true").json()[
+            "candidates"
+        ][0]["document"]["id"]
+        == 77
+    )
+    assert client.delete("/api/intake/documents/77/relationship-dismissals/42").status_code == 200
+    assert client.get("/api/intake/documents/42/relationship-dismissals").json() == {
+        "document_ids": []
+    }
+    assert client.put("/api/intake/documents/42/relationship-dismissals/42").status_code == 400
 
 
 def test_relationship_search_filters_receipts_and_keeps_unknown_metadata(client, mock_paperless):
