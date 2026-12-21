@@ -488,6 +488,58 @@ describe('DocumentWorkspace actions mode', () => {
     expect(feedbackMock).not.toHaveBeenCalled();
   });
 
+  it.each([
+    ['Done', 'completed'],
+    ["Won't do", 'dismissed'],
+  ])('selects the following document after %s removes the current one', async (outcome, status) => {
+    const queue = [
+      { ...actions[2], id: 11, document_id: 111, document_title: 'First document', due_date: '2026-10-01' },
+      { ...actions[2], id: 12, document_id: 112, document_title: 'Middle document', due_date: '2026-10-02' },
+      { ...actions[2], id: 13, document_id: 113, document_title: 'Next document', due_date: '2026-10-03' },
+    ];
+    actionsMock.mockImplementation(async () => ({ actions: queue.map((action) => ({ ...action })), total: queue.length }));
+    updateActionMock.mockImplementation(async (_id: string, payload: { status: string }) => {
+      queue[1].status = payload.status;
+    });
+    renderWorkspace();
+
+    fireEvent.click(await screen.findByRole('button', { name: /Middle document/ }));
+    fireEvent.click(screen.getByRole('button', { name: outcome }));
+
+    await waitFor(() => expect(updateActionMock).toHaveBeenCalledWith('12', expect.objectContaining({ status })));
+    expect(await screen.findByRole('heading', { name: 'Next document' })).toBeInTheDocument();
+  });
+
+  it('selects the preceding document when the last matching document is completed', async () => {
+    const queue = [
+      { ...actions[2], id: 11, document_id: 111, document_title: 'First document', due_date: '2026-10-01' },
+      { ...actions[2], id: 12, document_id: 112, document_title: 'Previous document', due_date: '2026-10-02' },
+      { ...actions[2], id: 13, document_id: 113, document_title: 'Last document', due_date: '2026-10-03' },
+    ];
+    actionsMock.mockImplementation(async () => ({ actions: queue.map((action) => ({ ...action })), total: queue.length }));
+    updateActionMock.mockImplementation(async () => { queue[2].status = 'completed'; });
+    renderWorkspace();
+
+    fireEvent.click(await screen.findByRole('button', { name: /Last document/ }));
+    fireEvent.click(screen.getByRole('button', { name: 'Done' }));
+
+    expect(await screen.findByRole('heading', { name: 'Previous document' })).toBeInTheDocument();
+  });
+
+  it('keeps the document selected when another action still matches', async () => {
+    const queue = actions.map((action) => ({ ...action }));
+    actionsMock.mockImplementation(async () => ({ actions: queue.map((action) => ({ ...action })), total: queue.length }));
+    updateActionMock.mockImplementation(async () => { queue[0].status = 'completed'; });
+    renderWorkspace();
+
+    await screen.findByRole('heading', { name: 'Utility bill' });
+    fireEvent.click(screen.getByRole('button', { name: 'Done' }));
+
+    await screen.findByRole('button', { name: 'Move back to Pending' });
+    expect(screen.getByRole('button', { name: /Utility bill/ })).toHaveAttribute('aria-current', 'true');
+    expect(screen.getByRole('heading', { name: 'Utility bill' })).toBeInTheDocument();
+  });
+
   it('uses the shared authoritative OCR summary without changing action lifecycle', async () => {
     renderWorkspace();
 
