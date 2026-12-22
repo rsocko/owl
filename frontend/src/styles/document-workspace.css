@@ -839,6 +839,7 @@
 
 .action-work-links a {
   min-height: 2.2rem;
+  max-width: 100%;
   padding: .45rem .65rem;
   display: inline-flex;
   align-items: center;
@@ -850,6 +851,18 @@
   font-size: .68rem;
   font-weight: 800;
   text-decoration: none;
+}
+
+.action-work-links a > span {
+  overflow-wrap: anywhere;
+}
+
+.action-work-link-destination {
+  font-weight: 400;
+}
+
+.action-work-links a svg {
+  flex-shrink: 0;
 }
 
 .action-work-links p {
