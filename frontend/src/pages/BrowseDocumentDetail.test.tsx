@@ -6,8 +6,9 @@ import { endpoints } from '../lib/api';
 import BrowseDocumentDetail, { BrowseDocument } from './BrowseDocumentDetail';
 
 vi.mock('../lib/api', () => ({
+  api: { get: vi.fn().mockResolvedValue({ events: [] }) },
   endpoints: {
-    intake: { documentCore: vi.fn(), documentActions: vi.fn(), createAction: vi.fn() },
+    intake: { documentCore: vi.fn(), documentActions: vi.fn(), documentRelationships: vi.fn().mockResolvedValue({ relationships: [] }), createAction: vi.fn() },
     actionQueue: { updateAction: vi.fn() },
     documents: { previewUrl: (id: number) => `/preview/${id}` },
     documentViews: { browseDocuments: vi.fn() },
