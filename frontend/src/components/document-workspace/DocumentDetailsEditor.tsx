@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { Button, ErrorState, Modal, SkeletonLoader } from '../ui';
 import { endpoints } from '../../lib/api';
 import type { AccountIdentifierClass } from '../../lib/accountIdentifier';
-import DocumentDetailsFields from './DocumentDetailsFields';
+import DocumentDetailsFields, { type MetadataCheck } from './DocumentDetailsFields';
 import {
   errorMessage, formatConflictValue, initialMetadata, omitConflictField,
   sourceConflictDetails, sparseMetadataPatch,
@@ -83,6 +83,44 @@ export default function DocumentDetailsEditor({
     onDirtyChange(dirty || Boolean(busy));
   }, [busy, dirty, onDirtyChange]);
   useEffect(() => () => onDirtyChange(false), [onDirtyChange]);
+
+  const checkMetadata = async (check: MetadataCheck) => {
+    if (check === 'paperless') {
+      await loadSuggestions(true);
+      return;
+    }
+    if (!core || dirty) {
+      setMessage('Save or discard metadata changes before running OWL AI.');
+      return;
+    }
+    setBusy('refresh');
+    setMessage('');
+    try {
+      const response = await endpoints.intake.refresh(documentId, core.document.modified, check === 'both') as {
+        core: IntakeCore;
+        suggestions?: Suggestion[];
+        suggestion_sources?: Record<string, { available: boolean; error?: string | null }>;
+      };
+      setCore(response.core);
+      setMetadata(initialMetadata(response.core));
+      setBaseline(initialMetadata(response.core, true));
+      setAccountClass(response.core.document.review_fields?.find(
+        (field) => field.field_key === 'account_identifier',
+      )?.identifier_class || 'service_account');
+      if (response.suggestions && response.suggestion_sources) {
+        setSuggestions(response.suggestions);
+        setSources(response.suggestion_sources);
+        setCached(false);
+        setSuggestionError('');
+      }
+      setMessage('Metadata analysis refreshed.');
+      onSaved();
+    } catch (refreshError) {
+      setMessage(`Could not check metadata: ${errorMessage(refreshError)}`);
+    } finally {
+      setBusy('');
+    }
+  };
 
   const createTaxonomy = async (kind: TaxonomyKind, name: string) => {
     setBusy('creating-taxonomy');
@@ -192,7 +230,7 @@ export default function DocumentDetailsEditor({
         accountIdentifierClass={accountClass} setAccountIdentifierClass={setAccountClass}
         suggestions={suggestions} suggestionSources={sources} suggestionsCached={cached}
         loadingSuggestions={loadingSuggestions} suggestionError={suggestionError} busyKey={busy ? 'suggestion-busy' : ''}
-        createTaxonomy={createTaxonomy} applySuggestion={applySuggestion} onRefreshSuggestions={() => void loadSuggestions(true)}
+        createTaxonomy={createTaxonomy} applySuggestion={applySuggestion} onRefreshSuggestions={(check) => void checkMetadata(check)}
       />
       {message ? <p role="status">{message}</p> : null}
       {!core.write_enabled ? <p>Paperless writes are disabled.</p> : null}

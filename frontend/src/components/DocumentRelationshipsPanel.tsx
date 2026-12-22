@@ -1,6 +1,7 @@
 import {
   ArrowRight,
   CheckCircle2,
+  ChevronRight,
   CircleDollarSign,
   Eye,
   FileStack,
@@ -1287,7 +1288,11 @@ export default function DocumentRelationshipsPanel({
         open={!loading && relationships.length === 0 && otherEvidence.length === 0}>
           <summary className="intake-relationship-section-title">
             <Sparkles size={17} />
-            <div><h4>Suggested</h4><p>Potential matches from correspondent, type, account, and obligation signals.</p></div>
+            <div><h4>Suggested</h4>
+              {!checking && !loading && dismissed !== null ? <span>{suggestedCards.length} {suggestedCards.length === 1 ? 'suggestion' : 'suggestions'}</span> : null}
+              <p>Potential matches from correspondent, type, account, and obligation signals.</p>
+            </div>
+            <ChevronRight className="intake-suggestions-chevron" size={16} aria-hidden="true" />
           </summary>
           <Button size="sm" variant="ghost" disabled={checkingDuplicates} onClick={() => void checkDuplicates()}>
             <Search size={15} />
