@@ -942,6 +942,29 @@ describe('DocumentWorkspace actions mode', () => {
     },
   );
 
+  it('formats transaction dates and expands long account names without hiding pending status', async () => {
+    actionsMock.mockResolvedValue({ actions: actions.map((action) => action.id === 1 ? { ...action, obligation_id: 'obligation-1' } : action), total: actions.length });
+    const accountName = 'Example Financial Cooperative Rewards Credit Card';
+    paymentCheckMock.mockResolvedValue({ payment_check: { state: 'partial_payment', revision: 'v1', candidates: [
+      { id: 'posted', payee: 'Posted purchase', transaction_date: '2026-12-17', status: 'posted', account_display_name: accountName, account_last_four: '0000' },
+      { id: 'pending', payee: 'Pending purchase', transaction_date: '2026-01-02', status: 'pending', account_display_name: 'Checking' },
+      { id: 'missing', payee: 'Unknown purchase', status: null },
+    ] } });
+    renderWorkspace();
+    fireEvent.click(await screen.findByText('Review 3 transactions'));
+    const results = screen.getByRole('region', { name: 'Payment candidates' });
+    expect(within(results).getByText('12/17/2026')).toBeInTheDocument();
+    expect(within(results).queryByText('posted')).not.toBeInTheDocument();
+    expect(within(results).getByText(/1\/2\/2026/)).toHaveTextContent('pending');
+    expect(within(results).getByText(/unknown/)).toHaveTextContent('Not provided');
+    expect(within(results).getByText('•••• 0000')).toBeVisible();
+    expect(within(results).getByText('Checking')).toBeVisible();
+    const account = within(results).getByText('Example Financial Coop…');
+    expect(within(results).getByText(accountName)).not.toBeVisible();
+    fireEvent.click(account);
+    expect(within(results).getByText(accountName)).toBeVisible();
+  });
+
   it('allows rejection and only safe alternative confirmation in conflicts', async () => {
     actionsMock.mockResolvedValue({ actions: actions.map((action) => action.id === 1 ? { ...action, amount: 200, obligation_id: 'obligation-1' } : action), total: actions.length });
     paymentCheckMock.mockResolvedValue({ payment_check: { state: 'conflict', revision: 'v1', message: 'Payment evidence conflicts with another obligation.', candidates: [
@@ -2002,7 +2025,8 @@ describe('DocumentWorkspace actions mode', () => {
 
     expect(await screen.findByText('Posted payment found')).toBeInTheDocument();
     fireEvent.click(screen.getByText('Review 1 transaction'));
-    expect(screen.getByText('Household checking •••• 1234')).toBeInTheDocument();
+    expect(screen.getByText('Household checking')).toBeInTheDocument();
+    expect(screen.getByText('•••• 1234')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Not a match' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Confirm match' })).toBeInTheDocument();
     expect(screen.getByText('Recording a match leaves the action open.')).toBeInTheDocument();
