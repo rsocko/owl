@@ -1,7 +1,7 @@
 import { formatApiDateTime, parseApiDate } from '../lib/dateTime';
 import * as Popover from '@radix-ui/react-popover';
-import { Check, ChevronDown, CircleDollarSign, ExternalLink, History, MoreHorizontal, Plus, ReceiptText, RefreshCw, X } from 'lucide-react';
-import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { Check, ChevronDown, CircleDollarSign, ExternalLink, History, MoreHorizontal, Plus, ReceiptText, RefreshCw, Tag, X } from 'lucide-react';
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { ApiError, endpoints } from '../lib/api';
 import {
   DOCUMENT_ACTION_TYPES,
@@ -18,10 +18,9 @@ import {
 } from '../lib/documentActions';
 import CurrencyInput from './CurrencyInput';
 import ActionTypeBadge from './ActionTypeBadge';
-import DocumentRelationshipsPanel from './DocumentRelationshipsPanel';
+import DocumentRelationshipsPanel, { type PaymentReceiptSummary } from './DocumentRelationshipsPanel';
 import DocumentNotesHistory from './DocumentNotesHistory';
 import type { RelatedDocument } from './document-workspace/tabs/DocumentRelatedTab';
-import paperlessLogo from '../assets/paperless-logo-leaf.svg';
 import { Badge, Button, EmptyState, ErrorState } from './ui';
 
 interface PaymentCandidate {
@@ -89,6 +88,58 @@ interface PendingPaymentDecision {
 
 const RESOLVED_STATUSES = new Set(['completed', 'dismissed', 'not_an_action']);
 const OPEN_STATUSES = new Set(['pending', 'acknowledged', 'snoozed']);
+
+type EvidenceBadge = { text: string; tone: 'neutral' | 'present' | 'review' | 'unavailable' };
+
+function tagBadge(tag: PaymentTagEvidence | null, loading: boolean, error: string): EvidenceBadge {
+  if (loading) return { text: 'Checking', tone: 'neutral' };
+  if (tag?.state === 'unavailable' || (error && !tag)) return { text: 'Unavailable', tone: 'unavailable' };
+  const found = tag?.suggested || tag?.dismissed;
+  if (tag?.state === 'stale') return { text: found ? 'PAID tag · stale' : 'No PAID tag · stale', tone: 'review' };
+  if (tag?.state !== 'fresh') return { text: 'Not checked', tone: 'neutral' };
+  return found ? { text: 'PAID tag', tone: 'present' } : { text: 'No PAID tag', tone: 'neutral' };
+}
+
+function receiptBadge(summary: PaymentReceiptSummary | null): EvidenceBadge {
+  if (!summary) return { text: 'Not available', tone: 'neutral' };
+  if (summary.status === 'loading') return { text: 'Checking', tone: 'neutral' };
+  if (summary.status === 'unavailable') return { text: 'Unavailable', tone: 'unavailable' };
+  const counts = [
+    summary.linked ? `${summary.linked} linked` : '',
+    summary.possible ? `${summary.possible} possible` : '',
+  ].filter(Boolean);
+  if (summary.status === 'limited') return { text: [...counts, 'Results limited'].join(' · '), tone: 'review' };
+  if (summary.possible) return { text: counts.join(' · '), tone: 'review' };
+  if (summary.linked) return { text: counts.join(' · '), tone: 'present' };
+  return { text: 'None found', tone: 'neutral' };
+}
+
+function transactionBadge(check: PaymentCheck | null, loading: boolean, error: string, linked: boolean): EvidenceBadge {
+  if (!linked) return { text: 'No obligation', tone: 'neutral' };
+  if (loading || check?.state === 'checking') return { text: 'Checking', tone: 'neutral' };
+  if (check?.state === 'source_unavailable' || (!check && error)) return { text: 'Unavailable', tone: 'unavailable' };
+  if (error) return { text: 'Review needed', tone: 'review' };
+  if (!check || check.state === 'unchecked') return { text: 'Not checked', tone: 'neutral' };
+  const recorded = check.candidates.filter((candidate) => candidate.recorded).length;
+  const possible = check.candidates.filter((candidate) => !candidate.recorded && candidate.can_reject !== false).length;
+  const counts = [
+    recorded ? `${recorded} matched` : '',
+    possible && check.state !== 'no_match' && check.state !== 'confirmed' ? `${possible} possible` : '',
+  ].filter(Boolean);
+  if (check.state === 'stale') return { text: [...counts, 'Stale'].join(' · '), tone: 'review' };
+  if (check.state === 'conflict') return { text: [...counts, 'Conflict'].join(' · '), tone: 'review' };
+  if (check.state === 'possible_double_payment') return { text: [...counts, 'Possible double payment'].join(' · '), tone: 'review' };
+  if (check.state === 'partial_payment') return { text: [...counts, 'Partial payment'].join(' · '), tone: 'review' };
+  if (check.state === 'no_match') return { text: recorded ? `${recorded} matched · no new matches` : 'No matches', tone: recorded ? 'present' : 'neutral' };
+  if (check.state === 'confirmed') return { text: recorded ? `${recorded} matched` : 'Confirmed', tone: 'present' };
+  if (possible) return { text: counts.join(' · '), tone: 'review' };
+  if (recorded) return { text: counts.join(' · '), tone: 'present' };
+  return { text: 'Review results', tone: 'review' };
+}
+
+function PaymentEvidenceBadge({ label, badge, icon }: { label: string; badge: EvidenceBadge; icon: ReactNode }) {
+  return <span className={`payment-evidence-badge ${badge.tone}`}>{icon}<span>{label}: {badge.text}</span></span>;
+}
 
 function isPaymentRevisionConflict(error: unknown): boolean {
   if (!(error instanceof ApiError) || error.status !== 409 || !error.details || typeof error.details !== 'object') return false;
@@ -231,6 +282,8 @@ export default function DocumentActionsPanel({
   const [tagLoading, setTagLoading] = useState(false);
   const [tagError, setTagError] = useState('');
   const [receiptMessage, setReceiptMessage] = useState<{ text: string; error: boolean } | null>(null);
+  const [receiptSummary, setReceiptSummary] = useState<PaymentReceiptSummary | null>(null);
+  const handleReceiptSummary = useCallback((summary: PaymentReceiptSummary) => setReceiptSummary(summary), []);
   const tagRequest = useRef(0);
   const selectedActionIdRef = useRef(selectedAction?.id);
   selectedActionIdRef.current = selectedAction?.id;
@@ -667,10 +720,21 @@ export default function DocumentActionsPanel({
           ) : null}
           {normalizeDocumentActionType(selectedAction.action_type) === 'PAY' ? (
               <section className="payment-check-card payment-evidence" aria-label="Payment evidence">
-                <h3>Payment evidence</h3>
+                <div className="payment-evidence-heading">
+                  <h3>Payment evidence</h3>
+                  <div className="payment-evidence-summary" role="group" aria-label="Evidence summary">
+                    <PaymentEvidenceBadge label="Paperless" icon={<Tag size={15} aria-hidden="true" />} badge={tagBadge(paymentTag, tagLoading, tagError)} />
+                    <PaymentEvidenceBadge label="Receipts" icon={<ReceiptText size={15} aria-hidden="true" />} badge={receiptBadge(
+                      allowChecks && receiptSummary?.documentId === (documentId ?? selectedAction.document_id) ? receiptSummary : null,
+                    )} />
+                    <PaymentEvidenceBadge label="Transactions" icon={<CircleDollarSign size={15} aria-hidden="true" />} badge={transactionBadge(
+                      paymentCheck, paymentLoading, paymentError, Boolean(selectedAction.obligation_id),
+                    )} />
+                  </div>
+                </div>
                 {OPEN_STATUSES.has((selectedAction.status || 'pending').toLowerCase()) ? <>
                 <div className="payment-evidence-source">
-                  <span className="payment-evidence-label"><img src={paperlessLogo} alt="" /> Paperless</span>
+                  <span className="payment-evidence-label"><Tag size={16} aria-hidden="true" /> Paperless</span>
                   <div className="payment-evidence-status">
                     {paymentTag?.suggested || paymentTag?.dismissed ? <><strong className="payment-paid-tag">PAID</strong><span>{paymentTag.dismissed ? 'Suggestion dismissed' : 'Tagged in Paperless'}</span></> : <span>{paymentTag?.state === 'fresh' || paymentTag?.state === 'stale' ? 'No payment tag' : 'Payment tag not checked'}</span>}
                     {paymentTag?.state === 'stale' ? <small>May be out of date</small> : null}
@@ -706,6 +770,7 @@ export default function DocumentActionsPanel({
                         })}
                         document={{ id: (documentId ?? selectedAction.document_id)!, title: (documentTitle === undefined ? selectedAction.document_title : documentTitle) || 'Document' }}
                         additionalEvidence={relatedDocuments}
+                        onPaymentEvidenceSummary={handleReceiptSummary}
                         onToast={(message, tone) => setReceiptMessage({ text: message, error: tone === 'error' })}
                         onChanged={onRefresh}
                       />
