@@ -1,4 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
+import * as Popover from '@radix-ui/react-popover';
+import { ChevronDown, Download, ExternalLink, FileText, FolderOpen, X } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import { endpoints, type DocumentSummaryModel } from '../lib/api';
 import DocumentSummary from './DocumentSummary';
@@ -28,6 +30,7 @@ export default function DocumentViewerModal({
 }: DocumentViewerModalProps) {
   const previewSrc = endpoints.documents.previewUrl(documentId);
   const downloadUrl = endpoints.documents.downloadUrl(documentId);
+  const [openOptions, setOpenOptions] = useState(false);
   const [paperlessLookup, setPaperlessLookup] = useState<{
     documentId: number;
     url: string | null;
@@ -54,10 +57,15 @@ export default function DocumentViewerModal({
     (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         e.stopPropagation();
-        onClose();
+        if (openOptions) {
+          e.preventDefault();
+          setOpenOptions(false);
+        } else {
+          onClose();
+        }
       }
     },
-    [onClose],
+    [onClose, openOptions],
   );
 
   useEffect(() => {
@@ -87,13 +95,30 @@ export default function DocumentViewerModal({
           </div>
           <div className="doc-viewer-header-actions">
             <MonarchDeliveryAction documentId={documentId} />
-            <Link to={`/document-views/${documentId}`}>Open in OWL</Link>
-            <Link to={`/document-views/${documentId}`} target="_blank" rel="noopener noreferrer">
-              OWL in new tab
-            </Link>
+            <span className="doc-viewer-open-group">
+              <Link className="doc-viewer-open-primary" to={`/document-views/${documentId}`}>
+                <FolderOpen size={15} aria-hidden="true" /> Open in OWL
+              </Link>
+              <Popover.Root open={openOptions} onOpenChange={setOpenOptions}>
+                <Popover.Trigger asChild>
+                  <button type="button" className="doc-viewer-open-toggle" aria-label="More OWL open options">
+                    <ChevronDown size={15} aria-hidden="true" />
+                  </button>
+                </Popover.Trigger>
+                <Popover.Portal>
+                  <Popover.Content className="doc-viewer-open-menu" sideOffset={5} align="end" aria-label="OWL open options">
+                    <Popover.Close asChild>
+                      <Link to={`/document-views/${documentId}`} target="_blank" rel="noopener noreferrer">
+                        <ExternalLink size={15} aria-hidden="true" /> Open in OWL in new tab
+                      </Link>
+                    </Popover.Close>
+                  </Popover.Content>
+                </Popover.Portal>
+              </Popover.Root>
+            </span>
             {resolvedPaperlessUrl ? (
-              <a href={resolvedPaperlessUrl} target="_blank" rel="noopener noreferrer">
-                Open in Paperless
+              <a className="doc-viewer-paperless" href={resolvedPaperlessUrl} target="_blank" rel="noopener noreferrer">
+                <ExternalLink size={15} aria-hidden="true" /> Open in Paperless
               </a>
             ) : paperlessLookup?.documentId === documentId ? (
               <span className="doc-viewer-link-status" role="status">
@@ -101,14 +126,14 @@ export default function DocumentViewerModal({
               </span>
             ) : null}
             <a href={downloadUrl} download>
-              ⬇ Download
+              <Download size={15} aria-hidden="true" /> Download
             </a>
             <a href={previewSrc} target="_blank" rel="noreferrer">
-              PDF in new tab
+              <FileText size={15} aria-hidden="true" /> PDF in new tab
             </a>
           </div>
           <button className="doc-viewer-close-btn" onClick={onClose} title="Close (Esc)">
-            ✕
+            <X size={18} aria-hidden="true" />
           </button>
         </div>
         <div className="doc-viewer-preview">

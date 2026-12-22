@@ -38,8 +38,12 @@ describe('DocumentViewerModal navigation', () => {
     expect(await screen.findByRole('link', { name: 'Open in Paperless' })).toHaveAttribute(
       'href', 'https://paperless.test/documents/42/details',
     );
-    expect(screen.getByRole('link', { name: 'OWL in new tab' })).toHaveAttribute('href', '/document-views/42');
-    expect(screen.getByRole('link', { name: 'OWL in new tab' })).toHaveAttribute('target', '_blank');
+    expect(screen.queryByRole('link', { name: 'Open in OWL in new tab' })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'More OWL open options' }));
+    expect(screen.getByRole('link', { name: 'Open in OWL in new tab' })).toHaveAttribute('href', '/document-views/42');
+    expect(screen.getByRole('link', { name: 'Open in OWL in new tab' })).toHaveAttribute('target', '_blank');
+    fireEvent.keyDown(document, { key: 'Escape' });
+    expect(screen.queryByRole('link', { name: 'Open in OWL in new tab' })).not.toBeInTheDocument();
     expect(screen.getByRole('link', { name: 'PDF in new tab' })).toHaveAttribute('href', '/preview/42');
     fireEvent.click(screen.getByRole('link', { name: 'Open in OWL' }));
     expect(screen.getByText('OWL document details')).toBeInTheDocument();
