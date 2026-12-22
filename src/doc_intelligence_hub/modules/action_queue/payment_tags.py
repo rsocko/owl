@@ -4,12 +4,21 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import httpx
+from sqlalchemy import func
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from doc_intelligence_hub.core.resilience import CircuitOpenError, PaperlessError
 
-from .database import Action, PaymentTagDismissal, PaymentTagEvidence
+from .database import (
+    Action,
+    Obligation,
+    ObligationDocument,
+    ObligationPaymentEdge,
+    PaymentEvidence,
+    PaymentTagDismissal,
+    PaymentTagEvidence,
+)
 
 ACTIVE_STATUSES = ("pending", "acknowledged", "snoozed")
 FRESH_FOR = timedelta(minutes=30)
@@ -69,6 +78,141 @@ def duplicate_document_ids(document_id: int) -> list[int]:
             if relationship["relationship_type"] == "possible_duplicate"
         }
     )
+
+
+def related_document_ids(document_id: int) -> list[int]:
+    """Return directly linked documents, irrespective of relationship type."""
+    from doc_intelligence_hub.modules.triage.relationships import list_document_relationships
+
+    return sorted(
+        {
+            relationship["target_document_id"]
+            if relationship["source_document_id"] == document_id
+            else relationship["source_document_id"]
+            for relationship in list_document_relationships(document_id)
+        }
+    )
+
+
+def related_payment_evidence(db: Session, action: Action) -> list[dict[str, Any]]:
+    """Return advisory payment signals on directly linked documents."""
+    if action.status not in ACTIVE_STATUSES or (action.action_type or "").upper() != "PAY":
+        return []
+    document_ids = related_document_ids(action.document_id)
+    if not document_ids:
+        return []
+
+    actions = (
+        db.query(Action)
+        .filter(Action.document_id.in_(document_ids), func.upper(Action.action_type) == "PAY")
+        .order_by(Action.id)
+        .all()
+    )
+    documents = (
+        db.query(ObligationDocument)
+        .filter(
+            ObligationDocument.document_id.in_(document_ids), ObligationDocument.excluded.is_(False)
+        )
+        .order_by(ObligationDocument.id)
+        .all()
+    )
+    obligation_ids = {
+        obligation_id
+        for obligation_id in [
+            *(item.obligation_id for item in actions),
+            *(item.obligation_id for item in documents),
+        ]
+        if obligation_id and obligation_id != action.obligation_id
+    }
+    obligations = (
+        db.query(Obligation).filter(Obligation.id.in_(obligation_ids)).all()
+        if obligation_ids
+        else []
+    )
+    settled_ids = {item.id for item in obligations if item.status == "settled"}
+    recorded = (
+        db.query(ObligationPaymentEdge, PaymentEvidence)
+        .join(PaymentEvidence, PaymentEvidence.id == ObligationPaymentEdge.evidence_id)
+        .filter(
+            ObligationPaymentEdge.obligation_id.in_(obligation_ids),
+            ObligationPaymentEdge.state == "active",
+            ObligationPaymentEdge.removed_at.is_(None),
+            PaymentEvidence.active.is_(True),
+            PaymentEvidence.source_system != "legacy_receipt",
+            PaymentEvidence.match_state == "matched",
+            PaymentEvidence.payment_status.in_(("paid", "pending")),
+        )
+        .all()
+        if obligation_ids
+        else []
+    )
+    now = datetime.now(UTC).replace(tzinfo=None)
+    results = []
+    for document_id in document_ids:
+        doc_actions = [item for item in actions if item.document_id == document_id]
+        doc_records = [item for item in documents if item.document_id == document_id]
+        doc_obligations = {
+            obligation_id
+            for obligation_id in [
+                *(item.obligation_id for item in doc_actions),
+                *(item.obligation_id for item in doc_records),
+            ]
+            if obligation_id and obligation_id != action.obligation_id
+        }
+        completed = [item for item in doc_actions if item.status == "completed"]
+        tag = db.get(PaymentTagEvidence, document_id)
+        tag_state = (
+            "unchecked"
+            if tag is None
+            else "unavailable"
+            if tag.refresh_failed
+            else "stale"
+            if not tag.checked_at or now - tag.checked_at > FRESH_FOR
+            else "fresh"
+        )
+        payments = [
+            {
+                "status": evidence.payment_status,
+                "date": evidence.evidence_date.isoformat() if evidence.evidence_date else None,
+            }
+            for edge, evidence in recorded
+            if edge.obligation_id in doc_obligations
+        ]
+        settled = bool(doc_obligations & settled_ids)
+        paid = bool(tag and tag.paid)
+        if not (completed or paid or settled or payments):
+            continue
+        source = completed[0] if completed else next(iter(doc_actions), None)
+        record = next(iter(doc_records), None)
+        results.append(
+            {
+                "document_id": document_id,
+                "title": source.document_title if source else record.title if record else None,
+                "amount": source.amount
+                if source and source.amount is not None
+                else record.amount
+                if record
+                else None,
+                "completed_actions": [
+                    {
+                        "id": item.id,
+                        "title": item.title,
+                        "amount": item.amount,
+                        "completed_at": item.completed_at.isoformat() + "Z"
+                        if item.completed_at
+                        else None,
+                    }
+                    for item in completed
+                ],
+                "open_action": any(item.status in ACTIVE_STATUSES for item in doc_actions),
+                "paid": paid,
+                "tag_state": tag_state,
+                "checked_at": tag.checked_at.isoformat() + "Z" if tag and tag.checked_at else None,
+                "obligation_settled": settled,
+                "recorded_payments": payments,
+            }
+        )
+    return results
 
 
 def related_duplicate_evidence(db: Session, action: Action) -> list[dict[str, Any]]:

@@ -1,0 +1,240 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Payment evidence revised · OWL mockup</title>
+<style>
+  :root { color-scheme: light; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; color: #182233; background: #f3f5f8; font-size: 15px; }
+  * { box-sizing: border-box; }
+  body { margin: 0; line-height: 1.45; }
+  button { font: inherit; cursor: pointer; }
+  button:focus-visible, summary:focus-visible { outline: 3px solid #77afe0; outline-offset: 3px; }
+  .bar { padding: .65rem max(1.25rem, calc((100% - 1050px)/2)); background: #152335; color: #e8eef5; font-size: .78rem; }
+  main { max-width: 1050px; margin: auto; padding: 2rem 1.25rem 4rem; }
+  h1 { margin: 0 0 .4rem; font-size: 1.7rem; letter-spacing: -.025em; }
+  .intro { margin: 0; color: #536278; max-width: 72ch; }
+  .controls { display: flex; flex-wrap: wrap; align-items: center; gap: .6rem; margin: 1.5rem 0 1.8rem; }
+  .controls span { font-weight: 700; font-size: .82rem; margin-right: .25rem; }
+  .controls button, .button { border: 1px solid #c5ceda; border-radius: 6px; background: #fff; padding: .45rem .7rem; color: #33445a; font-size: .8rem; }
+  .controls button[aria-pressed="true"] { border-color: #2679ba; background: #e7f2fb; color: #164f7d; font-weight: 700; }
+  .layout { display: grid; grid-template-columns: minmax(0, 1fr) 235px; gap: 1.5rem; align-items: start; }
+  .context { margin-bottom: .8rem; display: flex; align-items: baseline; flex-wrap: wrap; gap: .5rem; }
+  .context strong { font-size: .95rem; }
+  .context span, .subtle { color: #536278; font-size: .78rem; }
+  .type { color: #245c81 !important; background: #e6f1f9; padding: .18rem .4rem; border-radius: 4px; font-weight: 700; }
+  .card { border: 1px solid #dce2ea; background: #fff; border-radius: 8px; padding: .95rem; min-width: 0; }
+  .card-head { display: flex; justify-content: space-between; align-items: center; gap: .75rem; flex-wrap: wrap; }
+  h2 { font-size: .95rem; margin: 0; }
+  .summary { display: flex; flex-wrap: wrap; gap: .4rem; }
+  .badge { display: inline-flex; gap: .3rem; align-items: center; border: 1px solid #dce2ea; border-radius: 5px; background: #f8f9fc; padding: .3rem .45rem; color: #44546a; font-size: .72rem; font-weight: 700; }
+  .badge.review { color: #754108; background: #fff5e3; border-color: #dbb983; }
+  .badge.ok { color: #195b36; background: #eaf5ed; border-color: #b7d9c2; }
+  .badge.error { color: #913537; background: #fdf0ef; border-color: #d7aaaa; }
+  svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; flex: none; }
+  .rows { margin-top: .75rem; }
+  .row { border-top: 1px solid #e2e7ed; padding: .75rem 0; display: grid; grid-template-columns: 105px minmax(0, 1fr) auto; align-items: start; gap: .6rem; font-size: .78rem; }
+  .row:last-child { padding-bottom: .15rem; }
+  .label { display: inline-flex; align-items: center; gap: .4rem; color: #536278; font-weight: 700; }
+  .value { color: #26364a; }
+  .value p { margin: .2rem 0 .45rem; }
+  .quiet-button { font-size: .72rem; padding: .3rem .45rem; white-space: nowrap; }
+  .related { display: block; }
+  .related-head { display: grid; grid-template-columns: 105px minmax(0, 1fr); gap: .6rem; }
+  .related-body { min-width: 0; }
+  .related-item { display: flex; align-items: flex-start; gap: .7rem; }
+  .thumbnail { flex: 0 0 3.5rem; width: 3.5rem; height: 4.5rem; padding: 0; overflow: hidden; border: 1px solid #cbd6e1; background: #edf1f5; }
+  .thumbnail-paper { display: block; width: 2.45rem; height: 3.5rem; margin: .4rem auto 0; padding: .3rem .2rem; background: white; text-align: left; color: #536278; font-size: .29rem; line-height: 1.4; }
+  .thumbnail-paper strong { display: block; font-size: .31rem; color: #34495c; }
+  .thumbnail-line { display: block; margin-top: .2rem; height: 2px; background: #dce3e9; }
+  .thumbnail-line.short { width: 60%; }
+  .related-content { flex: 1; min-width: 0; }
+  .related-document { display: flex; justify-content: space-between; gap: .6rem; align-items: center; flex-wrap: wrap; }
+  .related-document strong { font-size: .78rem; }
+  .source-meta { color: #536278; font-size: .73rem; }
+  .link-button { border: 0; padding: 0; background: transparent; color: #126ba4; text-decoration: underline; text-underline-offset: 2px; font-weight: 650; font-size: inherit; text-align: left; }
+  .evidence-list { display: flex; flex-wrap: wrap; gap: .35rem; margin: .5rem 0; }
+  .evidence-pill { color: #754108; background: #fff5e3; border: 1px solid #dbb983; border-radius: 4px; padding: .2rem .4rem; font-size: .7rem; font-weight: 700; }
+  .evidence-pill.done { color: #195b36; background: #eaf5ed; border-color: #b7d9c2; }
+  .evidence-pill.open { color: #44546a; background: #f8f9fc; border-color: #dce2ea; }
+  .evidence-pill.unavailable { color: #913537; background: #fdf0ef; border-color: #d7aaaa; }
+  .recommendation { display: flex; gap: .65rem; align-items: center; flex-wrap: wrap; margin-top: .6rem; }
+  .recommendation span { color: #754108; font-weight: 650; }
+  .recommendation .button { background: #1c6e9f; border-color: #1c6e9f; color: white; font-weight: 700; }
+  .result { margin-top: .5rem; color: #195b36; font-weight: 700; }
+  .aside { border-top: 2px solid #aebdcb; padding-top: .8rem; }
+  .aside h2 { margin: 0 0 .5rem; }
+  .aside p { font-size: .8rem; color: #536278; margin: 0 0 .8rem; }
+  .note { margin-top: 1.7rem; padding-top: 1rem; border-top: 1px solid #dce2ea; color: #536278; font-size: .8rem; }
+  dialog { width: min(460px, calc(100% - 2rem)); border: 1px solid #cbd6e1; border-radius: 8px; padding: 1.2rem; color: #182233; }
+  dialog::backdrop { background: rgb(21 35 53 / 55%); }
+  .preview-head { display: flex; justify-content: space-between; align-items: center; gap: 1rem; }
+  .preview-paper { margin-top: 1rem; min-height: 260px; padding: 2rem; background: #fafbfc; border: 1px solid #e2e7ed; }
+  .preview-paper h3 { margin: 0 0 1rem; }
+  .preview-paper p { color: #536278; font-size: .85rem; }
+  [hidden] { display: none !important; }
+  @media (max-width: 720px) { .layout { grid-template-columns: 1fr; } .aside { max-width: 65ch; } }
+  @media (max-width: 510px) { .row { grid-template-columns: 1fr auto; } .row > .label { grid-column: 1 / -1; } .related-head { grid-template-columns: 1fr; gap: .35rem; } }
+</style>
+</head>
+<body>
+<div class="bar"><strong>OWL</strong> &nbsp; / &nbsp; Action Review &nbsp; / &nbsp; Design exploration</div>
+<main>
+  <h1>Payment evidence, revised</h1>
+  <p class="intro">Related-document evidence appears alongside the other payment signals. Switch examples to compare when it appears.</p>
+  <div class="controls" role="group" aria-label="Example related-document state">
+    <span>Example</span>
+    <button type="button" data-state="completed" aria-pressed="true">Prior action done</button>
+    <button type="button" data-state="paid" aria-pressed="false">PAID tag only</button>
+    <button type="button" data-state="recorded" aria-pressed="false">Payment recorded</button>
+    <button type="button" data-state="other" aria-pressed="false">Other relationship</button>
+    <button type="button" data-state="link" aria-pressed="false">Link only</button>
+    <button type="button" data-state="none" aria-pressed="false">No related document</button>
+    <button type="button" data-state="unavailable" aria-pressed="false">Tag unavailable</button>
+  </div>
+  <p id="scenario-note" class="subtle" role="status"></p>
+  <div class="layout">
+    <div>
+      <div class="context"><span class="type">PAY</span><strong>Pay Lakeside Energy · $84.20</strong><span>Open action · Due Nov 30, 2026</span></div>
+      <section class="card" aria-labelledby="evidence-heading">
+        <div class="card-head">
+          <h2 id="evidence-heading">Payment evidence</h2>
+          <div class="summary" aria-label="Evidence summary">
+            <span class="badge" aria-label="Paperless: No PAID tag"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 13 13 20 4 11V4h7z"/><circle cx="8.5" cy="8.5" r="1"/></svg> No PAID tag</span>
+            <span class="badge"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 3h14v18l-3-2-2 2-2-2-2 2-2-2-3 2zM8 8h8M8 12h8"/></svg> Receipts: 0 linked · 0 possible</span>
+            <span class="badge review"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M15 8.5c-.6-.7-1.6-1-3-1-2 0-3 .8-3 2s1 1.8 3 2.2 3 1 3 2.3-1 2.2-3 2.2c-1.4 0-2.6-.4-3.3-1.2M12 5.5v13"/></svg> TRX: 1 possible</span>
+            <span id="related-badge" class="badge review"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10 13a5 5 0 0 0 7.1 0l2-2a5 5 0 0 0-7.1-7.1l-1.1 1.1M14 11a5 5 0 0 0-7.1 0l-2 2a5 5 0 0 0 7.1 7.1l1.1-1.1"/></svg> Related</span>
+          </div>
+        </div>
+        <div class="rows">
+          <div class="row"><span class="label"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 13 13 20 4 11V4h7z"/><circle cx="8.5" cy="8.5" r="1"/></svg> Paperless</span><span class="value">No payment tag <span class="subtle">· Checked just now</span></span><button class="button quiet-button" type="button" data-demo="Tag refresh is not connected in this mockup.">Refresh tags</button></div>
+          <div class="row"><span class="label"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 3h14v18l-3-2-2 2-2-2-2 2-2-2-3 2zM8 8h8M8 12h8"/></svg> Receipts</span><span class="value">No linked receipts</span><button class="button quiet-button" type="button" data-demo="Receipt search is not connected in this mockup.">Find receipts</button></div>
+          <div class="row"><span class="label"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M15 8.5c-.6-.7-1.6-1-3-1-2 0-3 .8-3 2s1 1.8 3 2.2 3 1 3 2.3-1 2.2-3 2.2c-1.4 0-2.6-.4-3.3-1.2M12 5.5v13"/></svg> Transactions</span><span class="value">No payment found · Review 1 transaction</span><button class="button quiet-button" type="button" data-demo="Transaction checks are not connected in this mockup.">Check again</button></div>
+          <div class="row related" id="related-row">
+            <div class="related-head">
+              <span class="label"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10 13a5 5 0 0 0 7.1 0l2-2a5 5 0 0 0-7.1-7.1l-1.1 1.1M14 11a5 5 0 0 0-7.1 0l-2 2a5 5 0 0 0 7.1 7.1l1.1-1.1"/></svg> Related</span>
+              <div class="related-body">
+                <div class="related-item">
+                  <button class="thumbnail" type="button" data-preview aria-label="Preview Lakeside Energy November statement"><span class="thumbnail-paper" aria-hidden="true"><strong>LAKESIDE</strong>STATEMENT<span class="thumbnail-line"></span><span class="thumbnail-line"></span><span class="thumbnail-line short"></span><span class="thumbnail-line"></span></span></button>
+                  <div class="related-content">
+                    <div class="related-document"><strong>Lakeside Energy · November statement</strong><button class="link-button" type="button" data-preview>Preview</button></div>
+                    <div class="source-meta"><span id="relationship-type">Possible duplicate</span> · Document #202 <strong id="related-amount">· $84.20</strong></div>
+                    <div id="evidence-list" class="evidence-list" aria-label="Related document payment signals"></div>
+                    <div class="recommendation" id="recommendation">
+                      <span>May already be paid · Verify first</span>
+                      <button class="button" type="button" id="mark-done">Mark done</button>
+                      <p id="result" class="result" role="status" hidden>Example only: action marked done. Nothing was saved.</p>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+        <p id="demo-message" class="subtle" role="status" hidden></p>
+      </section>
+    </div>
+    <aside class="aside">
+      <h2>Why this placement?</h2>
+      <p>Consider any linked relationship type. Show the row only when a PAID tag, completed PAY action, completed obligation, or recorded payment is known.</p>
+      <p>A completed PAY action takes precedence. Show other evidence only when the related action is not done.</p>
+      <p>A related document or completed action is not proof this bill was paid. Review the document before marking done.</p>
+      <p>A link alone stays in <strong>Related</strong>. An unavailable check is unknown, not a clean result.</p>
+    </aside>
+  </div>
+  <p class="note">Illustrative data only · No live data or changes.</p>
+</main>
+<dialog id="preview-dialog" aria-labelledby="preview-title">
+  <div class="preview-head"><h2 id="preview-title">Lakeside Energy · November statement</h2><button class="button" type="button" id="close-preview">Close</button></div>
+  <div class="preview-paper"><h3>Lakeside Energy</h3><p>November statement · Example document #202</p><p id="preview-amount">Amount due: $84.20</p><p>Illustrative preview only.</p></div>
+</dialog>
+<script>
+const examples = {
+  completed: {
+    note: 'Example: the related PAY action and obligation were marked complete.',
+    actionDone: 'PAY action done · Nov 22',
+    evidence: ['Obligation complete · Nov 22'],
+    amount: '$84.20',
+    show: true
+  },
+  paid: {
+    note: 'Example: a PAID tag is present on the related document.',
+    evidence: ['PAID tag · checked just now'],
+    actionOpen: true,
+    show: true
+  },
+  recorded: {
+    note: 'Example: a payment was recorded against the related obligation.',
+    evidence: ['Payment recorded · Nov 21', 'Obligation complete · Nov 22'],
+    amount: '$84.20',
+    show: true
+  },
+  other: {
+    note: 'Example: the document is linked as related, not as a possible duplicate. Its payment evidence still warrants review.',
+    relationship: 'Related document',
+    actionDone: 'PAY action done · Nov 22',
+    evidence: ['PAID tag · checked just now'],
+    amount: '$84.20',
+    show: true
+  },
+  link: {
+    note: 'Example: a possible duplicate is linked, but has no known payment evidence. It remains visible in Related.',
+    evidence: [],
+    show: false
+  },
+  none: {
+    note: 'Example: no related document exists.',
+    evidence: [],
+    show: false
+  },
+  unavailable: {
+    note: 'Example: a duplicate is linked, but its PAID tag could not be checked. No known evidence is not proof of no payment; surface the unavailable check in Related.',
+    evidence: [],
+    show: false
+  }
+};
+const badge = document.getElementById('related-badge');
+const list = document.getElementById('evidence-list');
+function showExample(name) {
+  const example = examples[name];
+  document.querySelectorAll('[data-state]').forEach(button => button.setAttribute('aria-pressed', String(button.dataset.state === name)));
+  document.getElementById('scenario-note').textContent = example.note;
+  document.getElementById('relationship-type').textContent = example.relationship || 'Possible duplicate';
+  document.getElementById('related-row').hidden = !example.show;
+  badge.hidden = !example.show;
+  badge.classList.toggle('ok', Boolean(example.actionDone));
+  badge.classList.toggle('review', !example.actionDone);
+  const amount = document.getElementById('related-amount');
+  amount.textContent = example.amount ? ` · ${example.amount}` : '';
+  amount.hidden = !example.amount;
+  document.getElementById('preview-amount').textContent = example.amount ? `Amount: ${example.amount}` : 'Amount not available';
+  const indicators = example.actionDone
+    ? [{ text: example.actionDone, tone: 'done' }]
+    : [...(example.actionOpen ? [{ text: 'PAY action open', tone: 'open' }] : []), ...example.evidence.map(text => ({ text, tone: '' }))];
+  list.replaceChildren(...indicators.map(({ text, tone }) => {
+    const item = document.createElement('span');
+    item.className = `evidence-pill ${tone}`;
+    item.textContent = text;
+    return item;
+  }));
+  document.getElementById('mark-done').hidden = false;
+  document.getElementById('result').hidden = true;
+  document.getElementById('demo-message').hidden = true;
+}
+document.querySelectorAll('[data-state]').forEach(button => button.addEventListener('click', () => showExample(button.dataset.state)));
+document.querySelectorAll('[data-preview]').forEach(button => button.addEventListener('click', () => document.getElementById('preview-dialog').showModal()));
+document.getElementById('close-preview').addEventListener('click', () => document.getElementById('preview-dialog').close());
+document.querySelectorAll('[data-demo]').forEach(button => button.addEventListener('click', () => {
+  const message = document.getElementById('demo-message');
+  message.textContent = button.dataset.demo;
+  message.hidden = false;
+}));
+document.getElementById('mark-done').addEventListener('click', event => {
+  event.currentTarget.hidden = true;
+  document.getElementById('result').hidden = false;
+});
+showExample('completed');
+</script>
+<script src="../mockup-nav.js"></script>
+</body>
+</html>
