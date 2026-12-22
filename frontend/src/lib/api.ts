@@ -101,6 +101,8 @@ export const endpoints = {
     list: () => api.get('/api/document-views'),
     browseCatalog: () => api.get('/api/document-views/browse/catalog'),
     browseDocuments: (query: string) => api.get(`/api/document-views/browse/documents?${query}`),
+    browseIndicators: (documentIds: number[]) =>
+      api.post<{ needs_attention: number[] }>('/api/document-views/browse/indicators', { document_ids: documentIds }),
     previewView: (body: unknown) => api.post('/api/document-views/browse/views/preview', body),
     createView: (body: unknown) => api.post('/api/document-views/browse/views', body),
     updateView: (id: number, body: unknown) => api.put(`/api/document-views/browse/views/${id}`, body),

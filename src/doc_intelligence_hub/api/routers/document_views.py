@@ -40,6 +40,7 @@ from doc_intelligence_hub.core.resilience import (
     PaperlessError,
     UnsupportedSavedViewError,
 )
+from doc_intelligence_hub.modules.action_queue.database import Action, get_session, init_db
 from doc_intelligence_hub.modules.triage.database import (
     count_queue_items,
     get_triage_setting,
@@ -87,17 +88,29 @@ class BrowseView(BrowseNamedItem):
     show_in_sidebar: StrictBool | None
 
 
+class BrowseTag(BrowseNamedItem):
+    colour: str | None = None
+    color: str | None = None
+
+
 class BrowseCatalog(BaseModel):
     views: list[BrowseView]
     correspondents: list[BrowseNamedItem]
     document_types: list[BrowseNamedItem]
-    tags: list[BrowseNamedItem]
+    tags: list[BrowseTag]
 
 
 class BrowseDocuments(BaseModel):
     results: list[dict[str, Any]]
     count: int
     next_page: int | None
+    custom_fields_available: bool | None
+
+
+class BrowseIndicatorsRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    document_ids: list[Annotated[StrictInt, Field(gt=0)]] = Field(max_length=100)
 
 
 class BrowseRefinements(BaseModel):
@@ -319,6 +332,7 @@ async def browse_documents(
     ordering: str | None = None,
     page: Annotated[int, Query(ge=1)] = 1,
     page_size: Annotated[int, Query(ge=1, le=100)] = 25,
+    include_custom_fields: bool = True,
 ) -> BrowseDocuments:
     if ordering in {"due", "+due", "-due"}:
         raise HTTPException(
@@ -360,12 +374,42 @@ async def browse_documents(
                 ordering=ordering,
                 page=page,
                 page_size=page_size,
+                include_custom_fields=include_custom_fields,
             )
         )
     except (PaperlessError, CircuitOpenError, httpx.HTTPError, ValidationError) as exc:
         raise _browse_error(exc) from exc
     finally:
         await paperless.aclose()
+
+
+@router.post("/browse/indicators")
+def browse_indicators(body: BrowseIndicatorsRequest) -> dict[str, list[int]]:
+    """Identify documents with actionable OWL work; this is not a Paperless tag."""
+    if not body.document_ids:
+        return {"needs_attention": []}
+    try:
+        init_db()
+        db = get_session()
+        try:
+            rows = (
+                db.query(Action.document_id)
+                .filter(
+                    Action.document_id.in_(body.document_ids),
+                    Action.action_ready.is_(True),
+                    Action.status.in_(("pending", "acknowledged")),
+                    Action.superseded_by_action_id.is_(None),
+                )
+                .distinct()
+                .all()
+            )
+            return {"needs_attention": [row[0] for row in rows]}
+        finally:
+            db.close()
+    except SQLAlchemyError as exc:
+        raise HTTPException(
+            503, detail={"message": "OWL action indicators are unavailable."}
+        ) from exc
 
 
 @router.get("/browse/groups", response_model=BrowseGroups)

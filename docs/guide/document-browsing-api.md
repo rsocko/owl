@@ -24,10 +24,17 @@ account and its permissions; they do not use the launcher's allowlist.
   or `title`, optionally prefixed by `+` for ascending or `-` for descending.
   When omitted, Paperless chooses its default ordering. `page` defaults to 1 and
   `page_size` defaults to 25 (range 1–100). The response is
-  `{"results":[{"id":123,"title":"Invoice","created":"2026-01-01","added":"2026-01-02","correspondent":1,"document_type":2,"tags":[3]}],"count":123,"next_page":2}`;
-  only `id`, `title`, `created`, `added`, `correspondent`, `document_type`,
-  and `tags` are returned (where present); OCR content is excluded.
+  `{"results":[{"id":123,"title":"Invoice","created":"2026-01-01","added":"2026-01-02","correspondent":1,"document_type":2,"tags":[3],"display_fields":[{"label":"Due date","value":"2026-02-01"}]}],"count":123,"next_page":2,"custom_fields_available":true}`.
+  Alongside the basic document fields, `display_fields` includes only supported
+  amount, due date, invoice/check number and paid custom fields. Unrelated
+  custom-field values and OCR content are excluded. When field metadata is
+  unavailable, `custom_fields_available` is false. Use
+  `include_custom_fields=false` to skip this projection; its status is then null.
   `next_page` is null on the last page. An out-of-range Paperless page is 404.
+* `POST /api/document-views/browse/indicators` accepts up to 100 positive
+  IDs as `{"document_ids":[123]}` and returns `{"needs_attention":[123]}` for
+  documents with an unsuperseded, ready OWL action in pending or acknowledged
+  status. These indicators are OWL state, not Paperless tags.
 * `GET /api/document-views/browse/groups` returns
   `{"groups":[{"id":"review","name":"Review","view_ids":[7,42]}]}`.
   `PUT` accepts and returns the same shape, atomically replacing the entire

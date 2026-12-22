@@ -46,3 +46,31 @@ it('reports unsaved note drafts to its host until saved', async () => {
   fireEvent.click(screen.getByRole('button', { name: 'Save to Paperless' }));
   await waitFor(() => expect(onDirtyChange).toHaveBeenLastCalledWith(false));
 });
+
+it('separates Paperless notes from the combined action history', async () => {
+  get.mockResolvedValue({
+    events: [
+      { id: 'n1', source: 'paperless', kind: 'note', text: 'Called today' },
+      { id: 'a1', source: 'owl', kind: 'action', action_title: 'Call', event_type: 'completed' },
+    ],
+    completion_notes: [],
+  });
+  const { rerender } = render(<DocumentNotesHistory documentId={42} mode="notes" />);
+  expect(await screen.findByText('Called today')).toBeInTheDocument();
+  expect(screen.queryByText('OWL action')).not.toBeInTheDocument();
+  rerender(<DocumentNotesHistory documentId={42} mode="history" />);
+  expect(await screen.findByText('OWL action')).toBeInTheDocument();
+  expect(screen.queryByLabelText('Add a shared document note')).not.toBeInTheDocument();
+});
+
+it('keeps the compact note entry free of old notes', async () => {
+  const onOpenNotes = vi.fn();
+  post.mockResolvedValue({});
+  render(<DocumentNotesHistory documentId={42} mode="entry" onOpenNotes={onOpenNotes} />);
+  fireEvent.change(screen.getByLabelText('Add a shared document note'), { target: { value: 'Follow up' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Save to Paperless' }));
+  await waitFor(() => expect(post).toHaveBeenCalledOnce());
+  expect(get).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole('button', { name: 'View notes' }));
+  expect(onOpenNotes).toHaveBeenCalledOnce();
+});

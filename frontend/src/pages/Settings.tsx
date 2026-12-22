@@ -5,6 +5,7 @@ import { MetadataMultiTypeahead } from '../components/MetadataTypeahead';
 import { Badge, Button, Card, ErrorState, PageHeader, SkeletonLoader, StatCard, StatGrid, Toast } from '../components/ui';
 import { getToastDuration } from '../lib/toast';
 import { CronScheduleEditor } from '../components/CronScheduleEditor';
+import ViewGroupSettings from '../components/ViewGroupSettings';
 
 type ToastState = {
   message: string;
@@ -633,6 +634,8 @@ export default function Settings() {
       />
 
       {toast && <Toast message={toast.message} tone={toast.tone} onDismiss={() => setToast(null)} />}
+
+      <div className="section" id="view-groups"><Card title="Manage view groups"><ViewGroupSettings /></Card></div>
 
       {loading ? (
         <><SkeletonLoader variant="stat-grid" /><div className="section"><SkeletonLoader variant="cards" /></div></>
