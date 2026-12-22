@@ -175,7 +175,9 @@ class TestDocumentPreview:
         assert len(data["content"]) == 3000  # truncated
         assert data["content_length"] == 5000
 
-    def test_document_preview_paperless_url_falls_back_to_server_url(self, client, mock_paperless, app):
+    def test_document_preview_paperless_url_falls_back_to_server_url(
+        self, client, mock_paperless, app
+    ):
         app.state.hub_settings.paperless_browser_url = None
         mock_paperless.get_document.return_value = {"id": 42}
         mock_paperless.get_document_content.return_value = ""
