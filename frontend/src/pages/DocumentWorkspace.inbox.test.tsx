@@ -2,6 +2,7 @@ import { act, fireEvent, render, screen, waitFor, within } from '@testing-librar
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import DocumentWorkspace from './DocumentWorkspace';
+import DocumentDetailsEditor from '../components/document-workspace/DocumentDetailsEditor';
 
 beforeEach(() => {
   vi.stubGlobal('fetch', vi.fn().mockImplementation(() => Promise.resolve(
@@ -545,6 +546,12 @@ describe('DocumentWorkspace inbox mode', () => {
     expect(await screen.findByText('September utility statement')).toBeInTheDocument();
     expect(screen.getAllByText('Suggested')).toHaveLength(2);
 
+    const suggested = screen.getByRole('heading', { name: 'Suggested' }).closest('details')!;
+    fireEvent.click(within(suggested).getByRole('heading', { name: 'Suggested' }));
+    expect(suggested).not.toHaveAttribute('open');
+    expect(within(suggested).getByText('1 suggestion')).toBeInTheDocument();
+    fireEvent.click(within(suggested).getByRole('heading', { name: 'Suggested' }));
+
     fireEvent.click(screen.getByRole('button', { name: 'Preview September utility statement' }));
     expect(await screen.findByTitle('September utility statement')).toHaveAttribute(
       'src',
@@ -1043,6 +1050,53 @@ describe('DocumentWorkspace inbox mode', () => {
       1,
       expect.objectContaining({ expected_modified: 'revision-1-refreshed' }),
     ));
+  });
+
+  it('lets the operator select Paperless or OWL checks without losing edits or suggestions', async () => {
+    renderPage();
+    fireEvent.change(await screen.findByLabelText('Title'), { target: { value: 'Unsaved title' } });
+    const choice = screen.getByLabelText('Check with');
+    fireEvent.change(choice, { target: { value: 'paperless' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Re-check metadata' }));
+    await waitFor(() => expect(documentSuggestionsMock).toHaveBeenCalledWith(1, true));
+    expect(screen.getByLabelText('Title')).toHaveValue('Unsaved title');
+    expect(refreshMock).not.toHaveBeenCalled();
+
+    fireEvent.change(choice, { target: { value: 'owl' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Re-check metadata' }));
+    expect(refreshMock).not.toHaveBeenCalled();
+    expect(await screen.findByText('Save or discard metadata changes before refreshing analysis.')).toBeInTheDocument();
+  });
+
+  it('runs OWL alone without replacing Paperless suggestions', async () => {
+    documentSuggestionsMock.mockResolvedValue({
+      suggestions: [{ field: 'title', source: 'paperless_ai', name: 'Suggested title', value: 'Suggested title' }],
+      suggestion_sources: { paperless_ai: { available: true } },
+      cached: true,
+    });
+    refreshMock.mockResolvedValue({ core: core(1), actions: { actions: [] } });
+    renderPage();
+    expect(await screen.findByRole('button', { name: 'Suggested title' })).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText('Check with'), { target: { value: 'owl' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Re-check metadata' }));
+    await waitFor(() => expect(refreshMock).toHaveBeenCalledWith(1, 'revision-1', false));
+    expect(await screen.findByRole('button', { name: 'Suggested title' })).toBeInTheDocument();
+  });
+
+  it('runs combined checks from the shared document details editor', async () => {
+    const onSaved = vi.fn();
+    refreshMock.mockResolvedValue({
+      core: core(1),
+      suggestions: [{ field: 'title', source: 'paperless_ai', name: 'New suggestion', value: 'New suggestion' }],
+      suggestion_sources: { paperless_ai: { available: true } },
+    });
+    render(<DocumentDetailsEditor documentId={1} onDirtyChange={vi.fn()} onSaved={onSaved} />);
+    const button = await screen.findByRole('button', { name: 'Re-check metadata' });
+    await waitFor(() => expect(button).toBeEnabled());
+    fireEvent.click(button);
+    await waitFor(() => expect(refreshMock).toHaveBeenCalledWith(1, 'revision-1', true));
+    expect(await screen.findByRole('button', { name: 'New suggestion' })).toBeInTheDocument();
+    expect(onSaved).toHaveBeenCalled();
   });
 
   it('shows every warning when a save has multiple partial failures', async () => {

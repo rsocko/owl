@@ -17,7 +17,7 @@ import DocumentWorkspaceDocumentView from '../DocumentWorkspaceDocumentView';
 import DocumentActionsTab from '../tabs/DocumentActionsTab';
 import DocumentNotesHistory from '../../DocumentNotesHistory';
 import DocumentMetadataTab from '../tabs/DocumentMetadataTab';
-import DocumentDetailsFields from '../DocumentDetailsFields';
+import DocumentDetailsFields, { type MetadataCheck } from '../DocumentDetailsFields';
 import useUnsavedWorkspaceWarning from '../useUnsavedWorkspaceWarning';
 import {
   errorMessage, formatConflictValue, formatDate, initialMetadata, omitConflictField,
@@ -646,8 +646,29 @@ export default function InboxWorkflow() {
     }
   };
 
-  const refreshAnalysis = async () => {
+  const refreshAnalysis = async (check: MetadataCheck = 'both') => {
     if (!core) return;
+    const currentRequest = requestId.current;
+    if (check === 'paperless') {
+      setLoadingSuggestions(true);
+      setSuggestionError('');
+      try {
+        const response = await endpoints.intake.documentSuggestions(core.document.id, true) as {
+          suggestions: Suggestion[];
+          suggestion_sources: Record<string, { available: boolean; error?: string | null }>;
+          cached: boolean;
+        };
+        if (requestId.current !== currentRequest) return;
+        setSuggestions(response.suggestions);
+        setSuggestionSources(response.suggestion_sources);
+        setSuggestionsCached(response.cached);
+      } catch (error) {
+        if (requestId.current === currentRequest) setSuggestionError(errorMessage(error));
+      } finally {
+        if (requestId.current === currentRequest) setLoadingSuggestions(false);
+      }
+      return;
+    }
     if (actionPanelDirty) {
       showToast('Save or discard action edits before refreshing analysis.', 'error');
       return;
@@ -658,12 +679,13 @@ export default function InboxWorkflow() {
     }
     setBusyKey('refresh');
     try {
-      const response = await endpoints.intake.refresh(core.document.id, core.document.modified) as {
+      const response = await endpoints.intake.refresh(core.document.id, core.document.modified, check === 'both') as {
         core: IntakeCore;
         actions: { actions: IntakeAction[] };
-        suggestions: Suggestion[];
-        suggestion_sources: Record<string, { available: boolean; error?: string | null }>;
+        suggestions?: Suggestion[];
+        suggestion_sources?: Record<string, { available: boolean; error?: string | null }>;
       };
+      if (requestId.current !== currentRequest) return;
       setCore(response.core);
       const refreshedMetadata = initialMetadata(response.core);
       setMetadata(refreshedMetadata);
@@ -674,12 +696,15 @@ export default function InboxWorkflow() {
           ? current
           : response.actions.actions[0]?.id ?? null
       ));
-      setSuggestions(response.suggestions);
-      setSuggestionSources(response.suggestion_sources);
+      if (response.suggestions && response.suggestion_sources) {
+        setSuggestions(response.suggestions);
+        setSuggestionSources(response.suggestion_sources);
+        setSuggestionsCached(false);
+        setSuggestionError('');
+      }
       ocrSummary.reload();
-      setSuggestionsCached(false);
       setRelationshipRefreshKey((current) => current + 1);
-      showToast('Metadata, suggestions, actions, and relationships refreshed.');
+      showToast(check === 'both' ? 'Metadata, suggestions, actions, and relationships refreshed.' : 'OWL analysis refreshed.');
     } catch (error) {
       showToast(errorMessage(error), 'error');
     } finally {
@@ -906,12 +931,13 @@ export default function InboxWorkflow() {
                     loadingCore || !core || !metadata ? <SkeletonLoader variant="detail-panel" /> : (
                       <DocumentMetadataTab>
                       <DocumentDetailsFields
-                        core={core} metadata={metadata} setMetadata={setMetadata}
+                        core={{ ...core, write_enabled: core.write_enabled && busyKey !== 'refresh' }} metadata={metadata} setMetadata={setMetadata}
                         accountIdentifierClass={accountIdentifierClass} setAccountIdentifierClass={setAccountIdentifierClass}
                         suggestions={suggestions} suggestionSources={suggestionSources}
                         suggestionsCached={suggestionsCached} loadingSuggestions={loadingSuggestions}
                         suggestionError={suggestionError} busyKey={busyKey}
                         createTaxonomy={createTaxonomy} applySuggestion={applySuggestion}
+                        onRefreshSuggestions={(check) => void refreshAnalysis(check)}
                       />
                       </DocumentMetadataTab>
                     )

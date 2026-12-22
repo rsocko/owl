@@ -382,9 +382,9 @@ export const endpoints = {
     documentOcr: (id: string | number) => api.get(`/api/intake/documents/${id}/ocr`),
     saveDocument: (id: string | number, body: unknown) =>
       api.put(`/api/intake/documents/${id}`, body),
-    refresh: (id: string | number, expectedModified: string) =>
+    refresh: (id: string | number, expectedModified: string, refreshSuggestions = true) =>
       api.post(
-        `/api/intake/documents/${id}/refresh?expected_modified=${encodeURIComponent(expectedModified)}`,
+        `/api/intake/documents/${id}/refresh?expected_modified=${encodeURIComponent(expectedModified)}${refreshSuggestions ? '' : '&refresh_suggestions=false'}`,
       ),
     createTaxonomy: (
       kind: 'tag' | 'correspondent' | 'document_type' | 'storage_path',

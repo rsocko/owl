@@ -2712,7 +2712,7 @@ async def save_intake_document(
 
 @router.post("/documents/{document_id}/refresh")
 async def refresh_intake_analysis(
-    request: Request, document_id: int, expected_modified: str
+    request: Request, document_id: int, expected_modified: str, refresh_suggestions: bool = True
 ) -> dict[str, Any]:
     client = make_paperless_client(request, timeout=30.0)
     try:
@@ -2774,12 +2774,13 @@ async def refresh_intake_analysis(
         content = document.get("content")
         if _needs_account_identifier_recovery(document, taxonomies["custom_fields"]):
             content = await client.get_document_content(document_id)
-        suggestions, sources, _ = await _suggestions_for_document(
-            client, document, taxonomies, force=True
-        )
+        if refresh_suggestions:
+            suggestions, sources, _ = await _suggestions_for_document(
+                client, document, taxonomies, force=True
+            )
     finally:
         await client.aclose()
-    return {
+    response = {
         "result": result,
         "core": _intake_core_payload(
             request,
@@ -2789,9 +2790,11 @@ async def refresh_intake_analysis(
             content=content if isinstance(content, str) else None,
         ),
         "actions": _action_and_quality_payload(document_id),
-        "suggestions": suggestions,
-        "suggestion_sources": sources,
     }
+    if refresh_suggestions:
+        response["suggestions"] = suggestions
+        response["suggestion_sources"] = sources
+    return response
 
 
 @router.post("/reanalysis/drain")

@@ -952,7 +952,10 @@ def test_core_exposes_unset_editable_document_fields(client, mock_paperless):
     ]
 
 
-def test_refresh_returns_updated_document_metadata(client, mock_paperless, monkeypatch):
+@pytest.mark.parametrize("refresh_suggestions", [True, False])
+def test_refresh_returns_updated_document_metadata(
+    client, mock_paperless, monkeypatch, refresh_suggestions
+):
     intake_review._taxonomy_cache = None
     mock_paperless.get_document.side_effect = [
         _document(),
@@ -973,10 +976,11 @@ def test_refresh_returns_updated_document_metadata(client, mock_paperless, monke
         "run_pipeline",
         AsyncMock(return_value={"status": "completed"}),
     )
+    suggestions = AsyncMock(return_value=([], {}, False))
     monkeypatch.setattr(
         intake_review,
         "_suggestions_for_document",
-        AsyncMock(return_value=([], {}, False)),
+        suggestions,
     )
     monkeypatch.setattr(
         intake_review,
@@ -994,7 +998,10 @@ def test_refresh_returns_updated_document_metadata(client, mock_paperless, monke
 
     response = client.post(
         "/api/intake/documents/42/refresh",
-        params={"expected_modified": "2026-10-16T12:00:00Z"},
+        params={
+            "expected_modified": "2026-10-16T12:00:00Z",
+            "refresh_suggestions": refresh_suggestions,
+        },
     )
 
     assert response.status_code == 200
@@ -1002,6 +1009,12 @@ def test_refresh_returns_updated_document_metadata(client, mock_paperless, monke
     assert refreshed["modified"] == "2026-10-17T08:00:00Z"
     assert refreshed["review_fields"][1]["name"] == "Document Amount"
     assert refreshed["review_fields"][1]["value"] == 520.0
+    if refresh_suggestions:
+        suggestions.assert_awaited_once()
+        assert response.json()["suggestions"] == []
+    else:
+        suggestions.assert_not_awaited()
+        assert "suggestions" not in response.json()
 
 
 def test_save_rejects_external_edit_conflict(client, mock_paperless):
