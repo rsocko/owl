@@ -161,6 +161,7 @@ export default function DocumentActionsPanel({
   allowChecks = true,
   onBusyChange,
   onPaymentDecision,
+  documentTitle,
 }: {
   actions: DocumentAction[];
   selectedActionId: number | null;
@@ -175,6 +176,7 @@ export default function DocumentActionsPanel({
   primaryAction?: ReactNode;
   onDirtyChange?: (dirty: boolean) => void;
   documentId?: number;
+  documentTitle?: string | null;
   relatedDocuments?: RelatedDocument[];
   triageMode?: boolean;
   allowChecks?: boolean;
@@ -632,7 +634,7 @@ export default function DocumentActionsPanel({
                           const match = candidate.payee?.match(/\b(?:check|cheque)\s*(?:number|no\.?|#)?\s*(\d+)\b/i);
                           return match ? [match[1]] : [];
                         })}
-                        document={{ id: (documentId ?? selectedAction.document_id)!, title: selectedAction.document_title || 'Document' }}
+                        document={{ id: (documentId ?? selectedAction.document_id)!, title: (documentTitle === undefined ? selectedAction.document_title : documentTitle) || 'Document' }}
                         additionalEvidence={relatedDocuments}
                         onToast={(message, tone) => setReceiptMessage({ text: message, error: tone === 'error' })}
                         onChanged={onRefresh}
