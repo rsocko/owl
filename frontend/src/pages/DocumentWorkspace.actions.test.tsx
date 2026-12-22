@@ -25,6 +25,8 @@ const {
   feedbackMock,
   documentOcrMock,
   documentCoreMock,
+  documentSuggestionsMock,
+  saveDocumentMock,
   ocrDocumentDetailMock,
   ocrCandidatesMock,
   paymentCheckMock,
@@ -54,6 +56,8 @@ const {
   feedbackMock: vi.fn(),
   documentOcrMock: vi.fn(),
   documentCoreMock: vi.fn(),
+  documentSuggestionsMock: vi.fn(),
+  saveDocumentMock: vi.fn(),
   ocrDocumentDetailMock: vi.fn(),
   ocrCandidatesMock: vi.fn(),
   paymentCheckMock: vi.fn(),
@@ -95,6 +99,8 @@ vi.mock('../lib/api', async (importOriginal) => ({
     intake: {
       documentOcr: documentOcrMock,
       documentCore: documentCoreMock,
+      documentSuggestions: documentSuggestionsMock,
+      saveDocument: saveDocumentMock,
       createAction: createActionMock,
       documentRelationships: documentRelationshipsMock,
       relationshipCandidates: relationshipCandidatesMock,
@@ -212,6 +218,94 @@ function renderWorkspace() {
 }
 
 describe('DocumentWorkspace actions mode', () => {
+  it('adds an ordinary boolean field from Other fields without touching unrelated data', async () => {
+    documentCoreMock.mockResolvedValue({
+      document: {
+        id: 101, title: 'Utility bill', modified: 'rev-1', tags: [],
+        review_fields: [{ field: 20, name: 'Verified', value: null, data_type: 'boolean', editable: true, audit: false }],
+      },
+      taxonomies: { tags: [], correspondents: [], document_types: [], storage_paths: [], custom_fields: [] },
+      preview_url: '/preview/101', write_enabled: true, analysis: { status: 'fresh' },
+    });
+    renderWorkspace();
+    fireEvent.click(await screen.findByRole('tab', { name: 'Details' }));
+    fireEvent.click(await screen.findByText('Other fields'));
+    fireEvent.change(screen.getByLabelText('Add field'), { target: { value: '20' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Edit Verified: Not set' }));
+    fireEvent.change(screen.getByLabelText('Verified'), { target: { value: 'false' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
+    await waitFor(() => expect(saveDocumentMock).toHaveBeenCalledWith(101, expect.objectContaining({
+      metadata: { custom_fields: [{ field: 20, value: false }] },
+      base_metadata: { custom_fields: [{ field: 20, value: null }] },
+    })));
+  });
+
+  it('edits document details without filing and protects unsaved changes', async () => {
+    const core = {
+      document: { id: 101, title: 'Utility bill', created: '2026-10-10', modified: 'rev-1', tags: [1], review_fields: [] },
+      taxonomies: { tags: [{ id: 1, name: 'Inbox' }], correspondents: [], document_types: [], storage_paths: [], custom_fields: [] },
+      preview_url: '/preview/101', write_enabled: true, analysis: { status: 'fresh' },
+    };
+    documentCoreMock.mockResolvedValue(core);
+    renderWorkspace();
+    fireEvent.click(await screen.findByRole('tab', { name: 'Details' }));
+    fireEvent.change(await screen.findByLabelText('Title'), { target: { value: 'Updated bill' } });
+
+    fireEvent.click(screen.getByRole('tab', { name: /Actions/ }));
+    expect(await screen.findByText('Save or discard details edits before switching tabs.')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
+    await waitFor(() => expect(saveDocumentMock).toHaveBeenCalledWith(101, expect.objectContaining({
+      expected_modified: 'rev-1',
+      metadata: { title: 'Updated bill' },
+      base_metadata: { title: 'Utility bill' },
+      disposition: 'save',
+      action_versions: {},
+    })));
+    expect(await screen.findByText('Changes saved.')).toBeInTheDocument();
+  });
+
+  it('resolves a Paperless revision conflict in document details', async () => {
+    documentCoreMock.mockResolvedValue({
+      document: { id: 101, title: 'Utility bill', modified: 'rev-1', tags: [], review_fields: [] },
+      taxonomies: { tags: [], correspondents: [], document_types: [], storage_paths: [], custom_fields: [] },
+      preview_url: '/preview/101', write_enabled: true, analysis: { status: 'fresh' },
+    });
+    saveDocumentMock.mockRejectedValueOnce(Object.assign(new Error('Conflict'), {
+      details: { error: {
+        code: 'source_revision_conflict', current_modified: 'rev-2',
+        conflicts: [{ field: 'title', label: 'Title', loaded_value: 'Utility bill', paperless_value: 'External', owl_value: 'Updated' }],
+      } },
+    }));
+    renderWorkspace();
+    fireEvent.click(await screen.findByRole('tab', { name: 'Details' }));
+    fireEvent.change(await screen.findByLabelText('Title'), { target: { value: 'Updated' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
+    fireEvent.click(await screen.findByRole('radio', { name: /Keep Paperless/ }));
+    fireEvent.click(screen.getByRole('button', { name: 'Resolve & save' }));
+    await waitFor(() => expect(saveDocumentMock).toHaveBeenLastCalledWith(101, expect.objectContaining({
+      expected_modified: 'rev-2', metadata: {}, base_metadata: {}, disposition: 'save',
+    })));
+  });
+
+  it('prevents further edits and document changes while details are saving', async () => {
+    let finishSave: ((value: { filed: boolean }) => void) | undefined;
+    documentCoreMock.mockResolvedValue({
+      document: { id: 101, title: 'Utility bill', modified: 'rev-1', tags: [], review_fields: [] },
+      taxonomies: { tags: [], correspondents: [], document_types: [], storage_paths: [], custom_fields: [] },
+      preview_url: '/preview/101', write_enabled: true, analysis: { status: 'fresh' },
+    });
+    saveDocumentMock.mockImplementation(() => new Promise((resolve) => { finishSave = resolve; }));
+    renderWorkspace();
+    fireEvent.click(await screen.findByRole('tab', { name: 'Details' }));
+    fireEvent.change(await screen.findByLabelText('Title'), { target: { value: 'Updated' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
+    expect(screen.getByLabelText('Title')).toBeDisabled();
+    fireEvent.click(screen.getByRole('tab', { name: /Actions/ }));
+    expect(screen.getByRole('tab', { name: 'Details' })).toHaveAttribute('aria-selected', 'true');
+    await act(async () => { finishSave?.({ filed: false }); });
+    await screen.findByText('Changes saved.');
+  });
+
   it('shows TODO documents without an action and allows adding one', async () => {
     todoDocumentsMock.mockResolvedValue({ documents: [
       { id: 101, title: 'Utility bill', created: '2026-10-10' },
@@ -360,6 +454,8 @@ describe('DocumentWorkspace actions mode', () => {
     actionsMock.mockResolvedValue({ actions: actions.map((action) => ({ ...action })), total: actions.length });
     todoDocumentsMock.mockResolvedValue({ documents: [] });
     documentCoreMock.mockImplementation(() => new Promise(() => {}));
+    documentSuggestionsMock.mockResolvedValue({ suggestions: [], suggestion_sources: {}, cached: false });
+    saveDocumentMock.mockResolvedValue({ filed: false });
     documentRelationshipsMock.mockResolvedValue({ relationships: [] });
     relationshipCandidatesMock.mockResolvedValue({ candidates: [] });
     relationshipDismissalsMock.mockResolvedValue({ document_ids: [] });
@@ -1253,6 +1349,148 @@ describe('DocumentWorkspace actions mode', () => {
       version: 3,
       title: 'My unsaved action',
     })));
+  });
+
+  it('retains refreshed metadata in the queue after switching documents and on a failed revisit', async () => {
+    documentCoreMock.mockResolvedValueOnce({
+      document: {
+        id: 101, title: 'Corrected bill', created: '2025-01-08',
+        correspondent_value: { name: 'Updated supplier' }, document_type_value: { name: 'Statement' },
+      },
+      analysis: { status: 'fresh' },
+      action_versions: { '1': 3, '2': 3 },
+    }).mockResolvedValueOnce({
+      document: { id: 202, title: 'Current renewal', created: null },
+      analysis: { status: 'fresh' },
+    }).mockRejectedValueOnce(new Error('Paperless unavailable'));
+    renderWorkspace();
+    await screen.findByRole('heading', { name: 'Corrected bill' });
+    fireEvent.click(screen.getByRole('button', { name: /Insurance renewal/ }));
+    await screen.findByRole('heading', { name: 'Current renewal' });
+
+    const bill = screen.getByRole('button', { name: /Corrected bill/ });
+    expect(bill).toHaveTextContent('Updated supplier · Statement');
+    expect(within(bill).getByLabelText('Created date: Jan 8, 2025')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Utility bill/ })).not.toBeInTheDocument();
+    fireEvent.click(bill);
+    await screen.findByText('Paperless refresh failed. Showing last available metadata.');
+    expect(screen.getByRole('heading', { name: 'Corrected bill' })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('tab', { name: 'Metadata' }));
+    const metadata = screen.getByText('Document metadata').closest<HTMLElement>('.workspace-metadata')!;
+    expect(within(metadata).getByText('Corrected bill')).toBeInTheDocument();
+    expect(within(metadata).getByText('Updated supplier')).toBeInTheDocument();
+    expect(within(metadata).getByText('Statement')).toBeInTheDocument();
+    expect(within(metadata).getByText('Jan 8, 2025')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('tab', { name: 'Actions 2' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Edit Title' }));
+    fireEvent.change(screen.getByDisplayValue('Pay electric bill'), { target: { value: 'Updated action' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save action' }));
+    await waitFor(() => expect(updateActionMock).toHaveBeenCalledWith('1', expect.objectContaining({
+      version: 3, title: 'Updated action',
+    })));
+  });
+
+  it('retains refreshed TODO titles and cleared dates after selecting another item', async () => {
+    todoDocumentsMock.mockResolvedValue({ documents: [
+      { id: 404, title: 'Old letter', created: '2026-10-10' },
+    ] });
+    documentCoreMock.mockImplementation((documentId: number) => Promise.resolve({
+      document: documentId === 404
+        ? { id: 404, title: 'Corrected letter', created: null }
+        : { id: 101, title: 'Utility bill', created: '2026-10-10' },
+      analysis: { status: 'fresh' },
+    }));
+    renderWorkspace();
+    fireEvent.click(await screen.findByRole('button', { name: /Old letter/ }));
+    await screen.findByRole('heading', { name: 'Corrected letter' });
+    fireEvent.click(screen.getByRole('button', { name: /Utility bill/ }));
+    await screen.findByRole('heading', { name: 'Utility bill' });
+    const letter = screen.getByRole('button', { name: /Corrected letter/ });
+    expect(within(letter).getByLabelText('Created date: Not set')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Old letter/ })).not.toBeInTheDocument();
+    expect(createActionMock).not.toHaveBeenCalled();
+    expect(updateActionMock).not.toHaveBeenCalled();
+  });
+
+  it('searches refreshed titles for actions and TODO documents', async () => {
+    todoDocumentsMock.mockResolvedValue({ documents: [{ id: 404, title: 'Old letter', created: null }] });
+    documentCoreMock.mockImplementation((documentId: number) => Promise.resolve({
+      document: { id: documentId, title: documentId === 404 ? 'Corrected letter' : 'Corrected bill', created: null },
+      analysis: { status: 'fresh' },
+    }));
+    renderWorkspace();
+    await screen.findByRole('heading', { name: 'Corrected bill' });
+    fireEvent.click(screen.getByRole('button', { name: /Old letter/ }));
+    await screen.findByRole('heading', { name: 'Corrected letter' });
+    fireEvent.change(screen.getByLabelText('Search action documents'), { target: { value: 'Corrected' } });
+    expect(screen.getByRole('button', { name: /Corrected bill/ })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /Corrected letter/ })).toBeInTheDocument();
+  });
+
+  it('keeps the header and PDF preview title current during a failed revisit', async () => {
+    const fetchMock = vi.spyOn(globalThis, 'fetch').mockImplementation(async () => new Response(
+      '%PDF', { headers: { 'content-type': 'application/pdf' } },
+    ));
+    documentCoreMock.mockResolvedValueOnce({
+      document: { id: 101, title: 'Corrected bill', created: null },
+      analysis: { status: 'fresh' },
+    }).mockResolvedValueOnce({
+      document: { id: 202, title: 'Current renewal', created: null },
+      analysis: { status: 'fresh' },
+    }).mockRejectedValueOnce(new Error('Paperless unavailable'));
+    try {
+      renderWorkspace();
+      await screen.findByRole('heading', { name: 'Corrected bill' });
+      expect(await screen.findByTitle('Preview of Corrected bill')).toBeInTheDocument();
+      fireEvent.click(screen.getByRole('button', { name: /Insurance renewal/ }));
+      await screen.findByRole('heading', { name: 'Current renewal' });
+      fireEvent.click(screen.getByRole('button', { name: /Corrected bill/ }));
+      await screen.findByText('Paperless refresh failed. Showing last available metadata.');
+      expect(screen.getByRole('heading', { name: 'Corrected bill' })).toBeInTheDocument();
+      expect(await screen.findByTitle('Preview of Corrected bill')).toBeInTheDocument();
+      expect(screen.queryByTitle('Preview of Utility bill')).not.toBeInTheDocument();
+    } finally {
+      fetchMock.mockRestore();
+    }
+  });
+
+  it('sorts by refreshed document dates and clears removed metadata everywhere', async () => {
+    documentCoreMock.mockResolvedValueOnce({
+      document: { id: 101, title: null, created: '2027-01-08', correspondent_value: null, document_type_value: null },
+      analysis: { status: 'fresh' },
+    });
+    const { container } = renderWorkspace();
+    await screen.findByRole('heading', { name: 'Document #101' });
+    const card = screen.getByRole('button', { name: /Document #101/ });
+    expect(card).toHaveTextContent('Correspondent not set · Type not set');
+    expect(card).not.toHaveTextContent('City Utilities');
+    fireEvent.click(screen.getByRole('button', { name: 'Sort: Oldest due first' }));
+    fireEvent.click(screen.getByRole('radio', { name: 'Oldest created first' }));
+    expect(Array.from(container.querySelectorAll('.document-workspace-queue-item > span > strong'))
+      .map((title) => title.textContent)).toEqual(['Insurance renewal', 'Document #101']);
+    fireEvent.click(screen.getByRole('tab', { name: 'Metadata' }));
+    const metadata = screen.getByText('Document metadata').closest<HTMLElement>('.workspace-metadata')!;
+    expect(within(metadata).getAllByText('Not set')).toHaveLength(3);
+    fireEvent.change(screen.getByLabelText('Search action documents'), { target: { value: 'Utility bill' } });
+    expect(screen.queryByRole('button', { name: /Document #101/ })).not.toBeInTheDocument();
+  });
+
+  it('uses refreshed titles for linked receipt evidence on another action', async () => {
+    actionsMock.mockResolvedValue({ actions: [
+      actions[0], actions[1],
+      { ...actions[2], action_type: 'PAY', amount: 50, linked_documents: [
+        { document_id: 101, role: 'receipt', title: 'Utility bill' },
+      ] },
+    ], total: 3 });
+    documentCoreMock.mockResolvedValueOnce({
+      document: { id: 101, title: 'Corrected bill', created: null },
+      analysis: { status: 'fresh' },
+    });
+    renderWorkspace();
+    await screen.findByRole('heading', { name: 'Corrected bill' });
+    fireEvent.click(screen.getByRole('button', { name: /Insurance renewal/ }));
+    expect(await screen.findByRole('button', { name: 'Preview Corrected bill' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Preview Utility bill' })).not.toBeInTheDocument();
   });
 
   it('retains cached metadata on failure and lets the user retry', async () => {

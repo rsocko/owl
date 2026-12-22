@@ -151,6 +151,17 @@ _HIDDEN_CUSTOM_FIELD_NAMES = {
     "Obligation ID",
     "Obligation Role",
 }
+_ORDINARY_CUSTOM_FIELD_TYPES = {
+    "string",
+    "url",
+    "date",
+    "boolean",
+    "integer",
+    "float",
+    "decimal",
+    "monetary",
+    "documentlink",
+}
 
 
 def _utcnow_naive() -> datetime:
@@ -553,6 +564,86 @@ def _metadata_spec_by_name(name: str) -> tuple[MetadataFieldKey, Any] | None:
     return None
 
 
+def _custom_field_editable(definition: dict[str, Any]) -> bool:
+    name = str(definition.get("name") or "").strip()
+    if name.casefold() in {item.casefold() for item in _HIDDEN_CUSTOM_FIELD_NAMES}:
+        return False
+    matched = _metadata_spec_by_name(name)
+    if matched:
+        allowed_types = {
+            MetadataFieldKey.ACCOUNT_IDENTIFIER: {"string"},
+            MetadataFieldKey.INVOICE_NUMBER: {"string"},
+            MetadataFieldKey.DOCUMENT_AMOUNT: {"integer", "float", "decimal", "monetary"},
+            MetadataFieldKey.DOCUMENT_DUE_DATE: {"date"},
+        }
+        return definition.get("data_type") in allowed_types.get(matched[0], set())
+    if definition.get("data_type") == "select":
+        return bool(_ordinary_select_options(definition))
+    return definition.get("data_type") in _ORDINARY_CUSTOM_FIELD_TYPES
+
+
+def _ordinary_select_options(definition: dict[str, Any]) -> list[dict[str, Any]]:
+    extra = definition.get("extra_data")
+    options = extra.get("select_options") if isinstance(extra, dict) else None
+    if not isinstance(options, list) or not options:
+        return []
+    result = []
+    for option in options:
+        if not isinstance(option, dict):
+            return []
+        option_id, label = option.get("id"), option.get("label")
+        if (
+            isinstance(option_id, bool)
+            or not isinstance(option_id, (int, str))
+            or not str(option_id).strip()
+        ):
+            return []
+        if not isinstance(label, str) or not label.strip():
+            return []
+        result.append({"id": option_id, "label": label})
+    return result if len({str(item["id"]) for item in result}) == len(result) else []
+
+
+def _validate_ordinary_custom_value(definition: dict[str, Any], value: Any) -> Any:
+    if value is None:
+        return None
+    field_type = definition.get("data_type")
+    try:
+        if field_type in {"string", "url"} and isinstance(value, str):
+            return value
+        if field_type == "boolean" and isinstance(value, bool):
+            return value
+        if field_type == "select" and not isinstance(value, bool):
+            if any(
+                type(value) is type(option["id"]) and value == option["id"]
+                for option in _ordinary_select_options(definition)
+            ):
+                return value
+        if field_type == "integer" and isinstance(value, int) and not isinstance(value, bool):
+            return value
+        if field_type == "documentlink" and isinstance(value, list):
+            if all(
+                isinstance(item, int) and not isinstance(item, bool) and item > 0 for item in value
+            ) and len(value) == len(set(value)):
+                return value
+        if field_type in {"float", "decimal", "monetary"} and not isinstance(value, bool):
+            number = Decimal(str(value))
+            if number.is_finite():
+                return value
+        if field_type == "date" and isinstance(value, str):
+            return date.fromisoformat(value).isoformat()
+    except (ValueError, InvalidOperation):
+        pass
+    raise HTTPException(
+        status_code=422,
+        detail={
+            "code": "invalid_custom_field_value",
+            "message": f"Invalid value for custom field {definition.get('name', '')}.",
+            "field_ids": [definition["id"]],
+        },
+    )
+
+
 def _review_custom_fields(
     document: dict[str, Any],
     definitions: list[dict[str, Any]],
@@ -570,7 +661,7 @@ def _review_custom_fields(
             continue
         field_id = definition["id"]
         name = str(definition.get("name") or f"Field {field_id}")
-        if name in _HIDDEN_CUSTOM_FIELD_NAMES:
+        if name.casefold() in {item.casefold() for item in _HIDDEN_CUSTOM_FIELD_NAMES}:
             continue
         matched = _metadata_spec_by_name(name)
         if (
@@ -580,7 +671,11 @@ def _review_custom_fields(
         ):
             continue
         key = matched[0] if matched else None
-        if field_id not in values_by_id and key not in _EDITABLE_CUSTOM_FIELD_KEYS:
+        if (
+            field_id not in values_by_id
+            and key is not None
+            and key not in _EDITABLE_CUSTOM_FIELD_KEYS
+        ):
             continue
         stored_value = values_by_id.get(field_id)
         value = stored_value
@@ -618,7 +713,12 @@ def _review_custom_fields(
                     else {}
                 ),
                 "data_type": definition.get("data_type"),
-                "editable": key in _EDITABLE_CUSTOM_FIELD_KEYS,
+                **(
+                    {"options": _ordinary_select_options(definition)}
+                    if definition.get("data_type") == "select"
+                    else {}
+                ),
+                "editable": _custom_field_editable(definition),
                 "audit": False,
             }
         )
@@ -2314,16 +2414,15 @@ async def save_intake_document(
                 patch[field] = value.isoformat() if isinstance(value, date) else value
 
         if body.metadata.custom_fields is not None:
-            editable_keys_by_id = {
-                definition["id"]: matched[0]
+            editable_definitions_by_id = {
+                definition["id"]: definition
                 for definition in definitions
                 if isinstance(definition, dict)
                 and definition.get("id")
-                and (matched := _metadata_spec_by_name(str(definition.get("name") or "")))
-                and matched[0] in _EDITABLE_CUSTOM_FIELD_KEYS
+                and _custom_field_editable(definition)
             }
             requested_ids = {item.field for item in body.metadata.custom_fields}
-            disallowed = sorted(requested_ids - editable_keys_by_id.keys())
+            disallowed = sorted(requested_ids - editable_definitions_by_id.keys())
             if disallowed:
                 raise HTTPException(
                     status_code=422,
@@ -2335,7 +2434,9 @@ async def save_intake_document(
                 )
             requested_by_id: dict[int, Any] = {}
             for item in body.metadata.custom_fields:
-                key = editable_keys_by_id[item.field]
+                definition = editable_definitions_by_id[item.field]
+                matched = _metadata_spec_by_name(str(definition.get("name") or ""))
+                key = matched[0] if matched else None
                 if key is MetadataFieldKey.ACCOUNT_IDENTIFIER:
                     if item.value is None or (
                         isinstance(item.value, str) and not item.value.strip()
@@ -2372,7 +2473,9 @@ async def save_intake_document(
                         ) from exc
                     requested_by_id[int(update["field"])] = update["value"]
                 else:
-                    requested_by_id[item.field] = item.value
+                    requested_by_id[item.field] = _validate_ordinary_custom_value(
+                        definition, item.value
+                    )
             merged_custom_fields = [
                 {
                     "field": item["field"],

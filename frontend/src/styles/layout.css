@@ -132,12 +132,12 @@
   margin: 0 auto;
 }
 
-@media (max-width: 1024px) {
+@media (max-width: 1150px) {
   .topnav-links { display: none; }
   .topnav-hamburger { display: inline-flex; align-items: center; justify-content: center; }
 }
 
-@media (min-width: 1025px) {
+@media (min-width: 1151px) {
   .topnav-mobile-menu { display: none; }
 }
 

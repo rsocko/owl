@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { NavLink, useLocation } from 'react-router-dom';
 import { useTheme } from '../hooks/useTheme';
+import GlobalDocumentSearch from './GlobalDocumentSearch';
 
 interface NavGroup {
   label: string;
@@ -177,6 +178,7 @@ export function TopNav() {
           );
         })}
       </div>
+      <GlobalDocumentSearch />
       <div className="topnav-actions">
         <button
           type="button"

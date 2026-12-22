@@ -166,9 +166,14 @@ class TestMCUpdateAction:
         enricher.sync_status.assert_awaited_once_with(action_data["document_id"], "completed")
         db = get_session()
         try:
+            from doc_intelligence_hub.modules.action_queue.database import CompletionNoteProjection
+
             action = db.query(Action).filter_by(id=int(action_id)).one()
             assert action.last_synced_status == "completed"
             assert action.completed_at is not None
+            projection = db.query(CompletionNoteProjection).filter_by(action_id=action.id).one()
+            assert projection.document_id == action_data["document_id"]
+            assert projection.state == "pending"
         finally:
             db.close()
 
