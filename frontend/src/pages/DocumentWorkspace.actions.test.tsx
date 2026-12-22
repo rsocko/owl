@@ -396,6 +396,22 @@ describe('DocumentWorkspace actions mode', () => {
     expect(payload).not.toHaveProperty('amount');
   });
 
+  it('saves an urgency correction without resubmitting unchanged document facts', async () => {
+    actionsMock.mockResolvedValue({
+      actions: [{ ...actions[2], urgency: 'LOW' }],
+      total: 1,
+    });
+    renderWorkspace();
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Edit Urgency' }));
+    fireEvent.change(screen.getByRole('combobox', { name: 'Urgency' }), { target: { value: 'HIGH' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save action' }));
+
+    await waitFor(() => expect(updateActionMock).toHaveBeenCalledWith(
+      '3', { version: 1, urgency: 'HIGH' },
+    ));
+  });
+
   it('shows document dates and sorts the action queue by created date', async () => {
     const queue = [
       {

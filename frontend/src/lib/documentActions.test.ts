@@ -1,5 +1,17 @@
 import { describe, expect, it } from 'vitest';
-import { formatActionPhone, sortDocumentActionsByUrgency } from './documentActions';
+import { documentActionDraft, documentActionMutation, formatActionPhone, sortDocumentActionsByUrgency } from './documentActions';
+
+describe('urgency correction', () => {
+  it('sends urgency only when explicitly changed on an existing action', () => {
+    const action = { id: 1, title: 'Review', urgency: 'HIGH' };
+    const draft = documentActionDraft(action);
+    expect(documentActionMutation(draft, action)).not.toHaveProperty('urgency');
+    expect(documentActionMutation({ ...draft, urgency: 'LOW' }, action)).toEqual({ urgency: 'LOW' });
+    expect(documentActionMutation({ ...draft, urgency: 'LOW', title: 'Updated' }, action)).not.toHaveProperty('amount');
+    expect(documentActionMutation(documentActionDraft())).not.toHaveProperty('urgency');
+    expect(documentActionMutation(documentActionDraft({ ...action, urgency: null }), { ...action, urgency: null })).not.toHaveProperty('urgency');
+  });
+});
 
 describe('sortDocumentActionsByUrgency', () => {
   it('sorts highest urgency first, keeps ties stable, and leaves the input unchanged', () => {
