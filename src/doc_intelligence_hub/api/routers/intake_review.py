@@ -1961,7 +1961,9 @@ async def mobile_triage_queue() -> dict[str, Any]:
                     "candidate": candidate,
                     "fetched_at": snapshot.fetched_at.isoformat() + "Z",
                     "stale": snapshot.fetched_at < _utcnow_naive() - timedelta(hours=24),
-                    "limited": bool(result.get("scan_truncated") or result.get("results_truncated")),
+                    "limited": bool(
+                        result.get("scan_truncated") or result.get("results_truncated")
+                    ),
                     "due_date": min(
                         (
                             due_by_document[document_id]

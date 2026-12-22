@@ -447,7 +447,10 @@ def test_mobile_triage_reads_cached_suggestions_without_discovery_or_linking(
     mock_paperless.list_documents.return_value = [
         _document(id=77, title="4826 Payment Receipt"),
     ]
-    assert client.get("/api/intake/documents/42/relationship-candidates?stage=quick").status_code == 200
+    assert (
+        client.get("/api/intake/documents/42/relationship-candidates?stage=quick").status_code
+        == 200
+    )
     mock_paperless.get_document.reset_mock()
     mock_paperless.list_documents.reset_mock()
 
@@ -464,7 +467,9 @@ def test_mobile_triage_reads_cached_suggestions_without_discovery_or_linking(
     assert client.get("/api/intake/mobile-triage").json()["related"] == []
 
 
-def test_mobile_triage_surfaces_existing_paid_tag_without_refresh(client, mock_paperless, seed_actions):
+def test_mobile_triage_surfaces_existing_paid_tag_without_refresh(
+    client, mock_paperless, seed_actions
+):
     now = datetime.now(UTC).replace(tzinfo=None)
     with get_action_session() as db:
         db.add(PaymentTagEvidence(document_id=1, paid=True, paid_since=now, checked_at=now))
@@ -487,7 +492,9 @@ def test_relationship_prefetch_rotates_after_failed_document(client, mock_paperl
             raise RuntimeError("Paperless unavailable")
         return {"candidates": []}
 
-    with patch.object(intake_review, "get_intake_relationship_candidates", side_effect=discover) as run:
+    with patch.object(
+        intake_review, "get_intake_relationship_candidates", side_effect=discover
+    ) as run:
         first = client.post("/api/intake/relationship-suggestions/prefetch", json={"limit": 1})
         second = client.post("/api/intake/relationship-suggestions/prefetch", json={"limit": 1})
 
@@ -505,16 +512,15 @@ def test_scheduled_prefetch_populates_mobile_queue_without_creating_links(
     intake_review._taxonomy_cache = None
     mock_paperless.get_document.return_value = _document(id=1, title="Invoice 4826")
     mock_paperless.list_documents.return_value = [_document(id=77, title="4826 Payment Receipt")]
-    with patch.object(
-        intake_review, "extract_explicit_references", new=AsyncMock(return_value=[])
-    ):
+    with patch.object(intake_review, "extract_explicit_references", new=AsyncMock(return_value=[])):
         response = client.post("/api/intake/relationship-suggestions/prefetch", json={"limit": 1})
 
     assert response.status_code == 200
     assert response.json()["failures"] == []
-    assert client.get("/api/intake/mobile-triage").json()["related"][0]["candidate"]["document"][
-        "id"
-    ] == 77
+    assert (
+        client.get("/api/intake/mobile-triage").json()["related"][0]["candidate"]["document"]["id"]
+        == 77
+    )
     mock_paperless.update_document.assert_not_awaited()
     with get_triage_session() as db:
         assert db.query(DocumentRelationship).count() == 0
