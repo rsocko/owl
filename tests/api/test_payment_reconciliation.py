@@ -601,9 +601,7 @@ def test_active_check_and_confirmation_leave_action_open(client, app) -> None:
     refreshed = client.get("/api/action-queue/actions").json()[0]
     assert refreshed["payment_check"]["candidates"][0]["can_reject"] is True
     confirm_action = next(
-        action
-        for action in refreshed["source_actions"]
-        if action["id"] == "confirm_payment"
+        action for action in refreshed["source_actions"] if action["id"] == "confirm_payment"
     )
     for path in (
         "/api/action-queue/actions/701/confirm-payment-and-complete",
@@ -633,7 +631,10 @@ def test_active_check_and_confirmation_leave_action_open(client, app) -> None:
 
     completed = client.patch(
         "/api/queue/actions/701",
-        json={"version": client.get("/api/queue/actions/701").json()["version"], "status": "completed"},
+        json={
+            "version": client.get("/api/queue/actions/701").json()["version"],
+            "status": "completed",
+        },
     )
     assert completed.status_code == 200
     assert completed.json()["status"] == "completed"

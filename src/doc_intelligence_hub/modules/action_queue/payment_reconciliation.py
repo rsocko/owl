@@ -1238,24 +1238,39 @@ class PaymentReconciliationService:
         if visible_raw_candidates is not None:
             visible_ids = {candidate["id"] for candidate in candidates}
             for evidence, edge in evidence_rows:
-                if not evidence.transaction_ref or edge.state != "active" or not edge.manual_precedence or evidence.id in visible_ids:
+                if (
+                    not evidence.transaction_ref
+                    or edge.state != "active"
+                    or not edge.manual_precedence
+                    or evidence.id in visible_ids
+                ):
                     continue
-                candidates.append({
-                    "id": evidence.id,
-                    "payee": evidence.payee_hint,
-                    "amount": evidence.amount_minor / 100 if evidence.amount_minor is not None else None,
-                    "currency": evidence.currency,
-                    "transaction_date": evidence.evidence_date.isoformat() if evidence.evidence_date else None,
-                    "status": evidence.source_state if evidence.source_state in {"posted", "pending"} else None,
-                    "account_display_name": evidence.account_display_name,
-                    "account_last_four": evidence.account_last_four,
-                    "confidence": evidence.confidence,
-                    "score": evidence.score_basis_points / 100 if evidence.score_basis_points is not None else None,
-                    "rank": evidence.rank,
-                    "score_gap_basis_points": evidence.score_gap_basis_points,
-                    "match_reasons": evidence.reason_codes,
-                    "receipt_association": evidence.receipt_association,
-                })
+                candidates.append(
+                    {
+                        "id": evidence.id,
+                        "payee": evidence.payee_hint,
+                        "amount": evidence.amount_minor / 100
+                        if evidence.amount_minor is not None
+                        else None,
+                        "currency": evidence.currency,
+                        "transaction_date": evidence.evidence_date.isoformat()
+                        if evidence.evidence_date
+                        else None,
+                        "status": evidence.source_state
+                        if evidence.source_state in {"posted", "pending"}
+                        else None,
+                        "account_display_name": evidence.account_display_name,
+                        "account_last_four": evidence.account_last_four,
+                        "confidence": evidence.confidence,
+                        "score": evidence.score_basis_points / 100
+                        if evidence.score_basis_points is not None
+                        else None,
+                        "rank": evidence.rank,
+                        "score_gap_basis_points": evidence.score_gap_basis_points,
+                        "match_reasons": evidence.reason_codes,
+                        "receipt_association": evidence.receipt_association,
+                    }
+                )
         reviewable_evidence_ids = {
             case.evidence_id
             for case in cases
@@ -1277,12 +1292,14 @@ class PaymentReconciliationService:
             ):
                 entries = allocated_elsewhere.setdefault(edge.evidence_id, [])
                 if other_action:
-                    entries.append({
-                        "action_id": other_action.id,
-                        "document_id": other_action.document_id,
-                        "document_title": other_action.document_title,
-                        "action_title": other_action.title,
-                    })
+                    entries.append(
+                        {
+                            "action_id": other_action.id,
+                            "document_id": other_action.document_id,
+                            "document_title": other_action.document_title,
+                            "action_title": other_action.title,
+                        }
+                    )
             other_active_edges = (
                 self.db.query(ObligationPaymentEdge.id)
                 .filter(
@@ -1297,7 +1314,9 @@ class PaymentReconciliationService:
             edge.evidence_id: (evidence, edge)
             for evidence, edge in (
                 self.db.query(PaymentEvidence, ObligationPaymentEdge)
-                .join(ObligationPaymentEdge, ObligationPaymentEdge.evidence_id == PaymentEvidence.id)
+                .join(
+                    ObligationPaymentEdge, ObligationPaymentEdge.evidence_id == PaymentEvidence.id
+                )
                 .filter(
                     ObligationPaymentEdge.obligation_id == obligation.id,
                     ObligationPaymentEdge.state == "active",
@@ -1307,8 +1326,11 @@ class PaymentReconciliationService:
             )
         }
         recorded_posted = [
-            (evidence, edge) for evidence, edge in active_edges.values()
-            if edge.manual_precedence and evidence.transaction_ref and evidence.payment_status == "paid"
+            (evidence, edge)
+            for evidence, edge in active_edges.values()
+            if edge.manual_precedence
+            and evidence.transaction_ref
+            and evidence.payment_status == "paid"
         ]
         coverage = None
         if (
@@ -1316,13 +1338,15 @@ class PaymentReconciliationService:
             and obligation.expected_amount_minor is not None
             and obligation.currency is not None
             and all(
-                evidence.currency == obligation.currency and evidence.amount_minor is not None
+                evidence.currency == obligation.currency
+                and evidence.amount_minor is not None
                 and evidence.match_state == "matched"
                 for evidence, _edge in recorded_posted
             )
         ):
             total = sum(
-                edge.allocated_amount_minor if edge.allocated_amount_minor is not None
+                edge.allocated_amount_minor
+                if edge.allocated_amount_minor is not None
                 else evidence.amount_minor
                 for evidence, edge in recorded_posted
             )
@@ -1362,7 +1386,8 @@ class PaymentReconciliationService:
                 and evidence.currency == obligation.currency
             ]
             confirmed_total = sum(
-                edge.allocated_amount_minor if edge.allocated_amount_minor is not None
+                edge.allocated_amount_minor
+                if edge.allocated_amount_minor is not None
                 else (evidence.amount_minor or 0)
                 for evidence, edge in other_confirmed
             )
@@ -1402,29 +1427,51 @@ class PaymentReconciliationService:
                 )
                 for evidence_id, (evidence, edge) in active_edges.items()
             )
-            recorded = candidate["id"] in active_edges and active_edges[candidate["id"]][1].manual_precedence
+            recorded = (
+                candidate["id"] in active_edges
+                and active_edges[candidate["id"]][1].manual_precedence
+            )
             candidate["recorded"] = recorded
             if recorded:
                 candidate["can_reject"] = False
             candidate["can_confirm"] = (
                 candidate["can_reject"]
                 and not recorded
-                and state in {"posted_match", "pending_match", "multiple_matches", "no_match", "partial_payment", "conflict"}
+                and state
+                in {
+                    "posted_match",
+                    "pending_match",
+                    "multiple_matches",
+                    "no_match",
+                    "partial_payment",
+                    "conflict",
+                }
                 and candidate["id"] not in allocated_elsewhere
                 and candidate["status"] in {"posted", "pending"}
                 and obligation.expected_amount_minor is not None
                 and obligation.currency is not None
                 and candidate["currency"] == obligation.currency
-                and amount_minor is not None and amount_minor > 0
+                and amount_minor is not None
+                and amount_minor > 0
                 and not unsafe_other_edge
-                and (state != "conflict" or can_resolve_conflict or (
-                    not other_active_edges
-                    and all(
-                        case.case_kind not in {"double_payment", "stale", "source_unavailable", "projection_failed"}
-                        and (case.case_kind != "conflict" or case.evidence_id in candidate_ids)
-                        for case in cases
+                and (
+                    state != "conflict"
+                    or can_resolve_conflict
+                    or (
+                        not other_active_edges
+                        and all(
+                            case.case_kind
+                            not in {
+                                "double_payment",
+                                "stale",
+                                "source_unavailable",
+                                "projection_failed",
+                            }
+                            and (case.case_kind != "conflict" or case.evidence_id in candidate_ids)
+                            for case in cases
+                        )
                     )
-                ))
+                )
             )
             candidate["can_confirm_conflict"] = state == "conflict" and candidate["can_confirm"]
             if candidate["can_reject"] and not candidate["can_confirm"] and not recorded:
@@ -1442,7 +1489,11 @@ class PaymentReconciliationService:
                         "Check the transaction status, amount, and currency before confirming."
                     )
         message = messages[state]
-        if state == "posted_match" and coverage and not any(item["can_reject"] for item in candidates):
+        if (
+            state == "posted_match"
+            and coverage
+            and not any(item["can_reject"] for item in candidates)
+        ):
             message = "A posted payment has been recorded."
         if (
             state == "source_unavailable"
@@ -2310,7 +2361,9 @@ class PaymentReconciliationService:
         projection = self.payment_projection(action.id)
         candidates = {candidate["id"]: candidate for candidate in projection["candidates"]}
         if request.action == "reject_all":
-            target_ids = [candidate_id for candidate_id, item in candidates.items() if item["can_reject"]]
+            target_ids = [
+                candidate_id for candidate_id, item in candidates.items() if item["can_reject"]
+            ]
         else:
             if request.evidence_id not in candidates:
                 raise ValueError("payment_candidate_not_found")
@@ -2320,8 +2373,13 @@ class PaymentReconciliationService:
         if not target_ids:
             raise ValueError("payment_candidate_not_found")
         review_ids = (
-            [candidate_id for candidate_id, candidate in candidates.items() if candidate["can_reject"]]
-            if request.action in {"confirm", "reject_all"} else target_ids
+            [
+                candidate_id
+                for candidate_id, candidate in candidates.items()
+                if candidate["can_reject"]
+            ]
+            if request.action in {"confirm", "reject_all"}
+            else target_ids
         )
 
         cases = (
