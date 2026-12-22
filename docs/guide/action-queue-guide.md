@@ -169,8 +169,9 @@ the document ID. Filters start empty and can be used to narrow the results.
 The workspace keeps posted, pending, multiple-match, no-match, partial-payment,
 source-unavailable, stale, conflict, and possible-double-payment results distinct. A
 posted candidate does not complete the action automatically. The operator must choose
-the matching transaction and confirm the consequences. Posted and pending payments can be
-recorded without completing the action or rejecting other candidates. OWL shows when
+the matching transaction; its match button records the choice without another dialog.
+Posted and pending payments can be recorded without completing the action or rejecting
+other candidates. OWL shows when
 recorded posted payments cover the expected amount; the operator separately decides
 whether to mark the action done. Conflicting
 evidence, possible double payments, and receipt links are not confirmation of settlement.

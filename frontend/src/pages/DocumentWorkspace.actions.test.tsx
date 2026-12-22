@@ -702,10 +702,6 @@ describe('DocumentWorkspace actions mode', () => {
     expect(within(results).getByText(/Other invoice/)).toBeInTheDocument();
     expect(within(results).getAllByRole('button', { name: 'Not a match' })).toHaveLength(2);
     expect(within(results).getAllByRole('button', { name: 'Confirm match' })).toHaveLength(1);
-    fireEvent.click(within(results).getByRole('button', { name: 'Confirm match' }));
-    const confirmDialog = screen.getByRole('dialog', { name: 'Confirm this transaction?' });
-    expect(within(confirmDialog).getByText(/action stays open/)).toBeInTheDocument();
-    fireEvent.click(within(confirmDialog).getByRole('button', { name: 'Cancel' }));
     fireEvent.click(within(results).getAllByRole('button', { name: 'Not a match' })[0]);
     const dialog = screen.getByRole('dialog', { name: 'Mark this as not the match?' });
     expect(within(dialog).getByText(/Other obligations will not be changed/)).toBeInTheDocument();
@@ -724,11 +720,10 @@ describe('DocumentWorkspace actions mode', () => {
     fireEvent.click(await screen.findByText('Review 2 transactions'));
     const results = screen.getByRole('region', { name: 'Payment candidates' });
     expect(within(results).getByText('Recorded')).toBeInTheDocument();
+    expect(within(results).getByText('Recording a match leaves the action open.')).toBeInTheDocument();
     fireEvent.click(within(results).getByRole('button', { name: 'Confirm match' }));
-    const dialog = screen.getByRole('dialog', { name: 'Confirm this transaction?' });
-    expect(within(dialog).getByText(/action stays open/)).toBeInTheDocument();
-    fireEvent.click(within(dialog).getByRole('button', { name: 'Record match' }));
     await waitFor(() => expect(reviewPaymentCandidateMock).toHaveBeenCalledWith('1', expect.objectContaining({ action: 'confirm', evidence_id: 'partial' })));
+    expect(updateActionMock).not.toHaveBeenCalled();
   });
 
   it('shows recorded coverage and leaves completion to the user', async () => {
@@ -753,9 +748,6 @@ describe('DocumentWorkspace actions mode', () => {
     const results = screen.getByRole('region', { name: 'Payment candidates' });
     expect(within(results).getAllByRole('button', { name: 'Not a match' })).toHaveLength(1);
     fireEvent.click(within(results).getByRole('button', { name: 'Confirm pending match' }));
-    const dialog = screen.getByRole('dialog', { name: 'Confirm this transaction?' });
-    expect(within(dialog).getByText(/without completing the obligation/)).toBeInTheDocument();
-    fireEvent.click(within(dialog).getByRole('button', { name: 'Confirm pending match' }));
     await waitFor(() => expect(reviewPaymentCandidateMock).toHaveBeenCalledWith('1', expect.objectContaining({ action: 'confirm', evidence_id: 'pending-1' })));
     expect(updateActionMock).not.toHaveBeenCalled();
   });
@@ -769,9 +761,6 @@ describe('DocumentWorkspace actions mode', () => {
     renderWorkspace();
     fireEvent.click(await screen.findByText('Review 1 transaction'));
     fireEvent.click(screen.getByRole('button', { name: 'Confirm pending match' }));
-    const dialog = screen.getByRole('dialog', { name: 'Confirm this transaction?' });
-    expect(within(dialog).getByText(/without completing the obligation/)).toBeInTheDocument();
-    fireEvent.click(within(dialog).getByRole('button', { name: 'Confirm pending match' }));
     await waitFor(() => expect(reviewPaymentCandidateMock).toHaveBeenCalledWith('1', expect.objectContaining({ action: 'confirm', evidence_id: 'pending-1' })));
     expect(updateActionMock).not.toHaveBeenCalled();
   });
@@ -1671,8 +1660,7 @@ describe('DocumentWorkspace actions mode', () => {
     expect(updateActionMock).not.toHaveBeenCalled();
 
     fireEvent.click(screen.getByRole('button', { name: 'Confirm match' }));
-    const dialog = screen.getByRole('dialog', { name: 'Confirm this transaction?' });
-    fireEvent.click(within(dialog).getByRole('button', { name: 'Record match' }));
+    expect(screen.queryByRole('dialog', { name: 'Confirm this transaction?' })).not.toBeInTheDocument();
 
     await waitFor(() => expect(reviewPaymentCandidateMock).toHaveBeenCalledWith('1', {
       action: 'confirm',
@@ -1760,8 +1748,6 @@ describe('DocumentWorkspace actions mode', () => {
     expect(screen.queryByRole('button', { name: 'Confirm payment and complete' })).not.toBeInTheDocument();
 
     fireEvent.click(screen.getAllByRole('button', { name: 'Confirm match' })[1]);
-    const dialog = screen.getByRole('dialog', { name: 'Confirm this transaction?' });
-    fireEvent.click(within(dialog).getByRole('button', { name: 'Record match' }));
 
     await waitFor(() => expect(reviewPaymentCandidateMock).toHaveBeenCalledWith('1', {
       action: 'confirm',
@@ -1771,7 +1757,7 @@ describe('DocumentWorkspace actions mode', () => {
     }));
   });
 
-  it('shows candidate review failures inside the confirmation dialog', async () => {
+  it('shows candidate review failures inline and allows retry', async () => {
     actionsMock.mockResolvedValue({
       actions: actions.map((action) => (
         action.id === 1 ? { ...action, obligation_id: 'obligation-1' } : { ...action }
@@ -1816,16 +1802,14 @@ describe('DocumentWorkspace actions mode', () => {
 
     fireEvent.click(await screen.findByText('Review 2 transactions'));
     fireEvent.click((await screen.findAllByRole('button', { name: 'Confirm match' }))[0]);
-    const dialog = screen.getByRole('dialog', { name: 'Confirm this transaction?' });
-    fireEvent.click(within(dialog).getByRole('button', { name: 'Record match' }));
 
-    expect(await within(dialog).findByRole('alert')).toHaveTextContent(
+    expect(await screen.findByRole('alert')).toHaveTextContent(
       'Payment reconciliation request was rejected.',
     );
-    expect(within(dialog).getByRole('button', { name: 'Record match' })).toBeEnabled();
+    expect(screen.getAllByRole('button', { name: 'Confirm match' })[0]).toBeEnabled();
   });
 
-  it('refreshes a stale payment check and uses the new revision on retry', async () => {
+  it('refreshes a stale payment check and retries once with the new revision', async () => {
     actionsMock.mockResolvedValue({
       actions: actions.map((action) => (
         action.id === 1 ? { ...action, obligation_id: 'obligation-1' } : { ...action }
@@ -1841,16 +1825,77 @@ describe('DocumentWorkspace actions mode', () => {
     renderWorkspace();
 
     fireEvent.click(await screen.findByRole('button', { name: 'Check for payment' }));
-    expect(await screen.findByText('Payment details changed. Review the refreshed results and try again.')).toBeInTheDocument();
-    expect(checkPaymentMock).toHaveBeenCalledTimes(1);
-    fireEvent.click(screen.getByRole('button', { name: 'Check for payment' }));
     await waitFor(() => expect(checkPaymentMock).toHaveBeenLastCalledWith('1', {
       revision: 'v1:2:2',
       idempotency_key: 'owl-check-payment:1:v1:2:2',
     }));
+    expect(checkPaymentMock).toHaveBeenCalledTimes(2);
+    expect(await screen.findByText('Posted payment found')).toBeInTheDocument();
   });
 
-  it('closes a stale confirmation and requires review of refreshed candidates', async () => {
+  it('does not retry a stale payment check when a check is already running', async () => {
+    actionsMock.mockResolvedValue({
+      actions: actions.map((action) => (
+        action.id === 1 ? { ...action, obligation_id: 'obligation-1' } : { ...action }
+      )),
+      total: actions.length,
+    });
+    paymentCheckMock
+      .mockResolvedValueOnce({ payment_check: { state: 'unchecked', revision: 'v1:2:1', candidates: [] } })
+      .mockResolvedValueOnce({ payment_check: { state: 'checking', revision: 'v1:2:2', candidates: [] } });
+    checkPaymentMock.mockRejectedValueOnce(new ApiError('stale', 409, {
+      error: { code: 'payment_check_revision_conflict' },
+    }));
+    renderWorkspace();
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Check for payment' }));
+    expect(await screen.findByText('Checking accounts')).toBeInTheDocument();
+    expect(checkPaymentMock).toHaveBeenCalledTimes(1);
+  });
+
+  it('stops retrying if the payment check conflicts again', async () => {
+    actionsMock.mockResolvedValue({
+      actions: actions.map((action) => (
+        action.id === 1 ? { ...action, obligation_id: 'obligation-1' } : { ...action }
+      )),
+      total: actions.length,
+    });
+    paymentCheckMock
+      .mockResolvedValueOnce({ payment_check: { state: 'unchecked', revision: 'v1:2:1', candidates: [] } })
+      .mockResolvedValueOnce({ payment_check: { state: 'unchecked', revision: 'v1:2:2', candidates: [] } })
+      .mockResolvedValueOnce({ payment_check: { state: 'unchecked', revision: 'v1:2:3', candidates: [] } });
+    checkPaymentMock.mockRejectedValue(new ApiError('stale', 409, {
+      error: { code: 'payment_check_revision_conflict' },
+    }));
+    renderWorkspace();
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Check for payment' }));
+    expect(await screen.findByText('Payment details changed. Review the refreshed results and try again.')).toBeInTheDocument();
+    expect(checkPaymentMock).toHaveBeenCalledTimes(2);
+  });
+
+  it('reports a failed refresh without retrying a stale payment check', async () => {
+    actionsMock.mockResolvedValue({
+      actions: actions.map((action) => (
+        action.id === 1 ? { ...action, obligation_id: 'obligation-1' } : { ...action }
+      )),
+      total: actions.length,
+    });
+    paymentCheckMock
+      .mockResolvedValueOnce({ payment_check: { state: 'unchecked', revision: 'v1:2:1', candidates: [] } })
+      .mockRejectedValueOnce(new Error('Network unavailable'));
+    checkPaymentMock.mockRejectedValueOnce(new ApiError('stale', 409, {
+      error: { code: 'payment_check_revision_conflict' },
+    }));
+    renderWorkspace();
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Check for payment' }));
+    expect(await screen.findByText('Payment details changed, but could not be refreshed. Retry the payment check.')).toBeInTheDocument();
+    expect(checkPaymentMock).toHaveBeenCalledTimes(1);
+    expect(screen.getByRole('button', { name: 'Retry check' })).toBeEnabled();
+  });
+
+  it('requires review of refreshed candidates after a stale match', async () => {
     actionsMock.mockResolvedValue({
       actions: actions.map((action) => (
         action.id === 1 ? { ...action, obligation_id: 'obligation-1' } : { ...action }
@@ -1877,7 +1922,6 @@ describe('DocumentWorkspace actions mode', () => {
 
     fireEvent.click(await screen.findByText('Review 1 transaction'));
     fireEvent.click(screen.getByRole('button', { name: 'Confirm match' }));
-    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Record match' }));
 
     expect(await screen.findByText('Payment details changed. Review the refreshed results and try again.')).toBeInTheDocument();
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
@@ -1885,7 +1929,6 @@ describe('DocumentWorkspace actions mode', () => {
     expect(screen.queryByText('Old candidate')).not.toBeInTheDocument();
     expect(await screen.findByText('New candidate')).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Confirm match' }));
-    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Record match' }));
     await waitFor(() => expect(reviewPaymentCandidateMock).toHaveBeenLastCalledWith('1', expect.objectContaining({
       revision: 'v1:2:4',
       evidence_id: 'new',
@@ -1911,7 +1954,6 @@ describe('DocumentWorkspace actions mode', () => {
 
     fireEvent.click(await screen.findByText('Review 1 transaction'));
     fireEvent.click(screen.getByRole('button', { name: 'Confirm match' }));
-    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Record match' }));
     expect(await screen.findByText('Payment details changed, but could not be refreshed. Retry the payment check.')).toBeInTheDocument();
     expect(screen.queryByText('Old candidate')).not.toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Retry check' })).toBeEnabled();
@@ -2060,8 +2102,6 @@ describe('DocumentWorkspace actions mode', () => {
 
     fireEvent.click(await screen.findByText('Review 2 transactions'));
     fireEvent.click(screen.getByRole('button', { name: 'Confirm match' }));
-    const confirmDialog = screen.getByRole('dialog', { name: 'Confirm this transaction?' });
-    fireEvent.click(within(confirmDialog).getByRole('button', { name: 'Record match' }));
 
     await waitFor(() => expect(reviewPaymentCandidateMock).toHaveBeenCalledWith('1', {
       action: 'confirm',
