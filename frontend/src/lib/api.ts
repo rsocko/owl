@@ -526,6 +526,7 @@ export const endpoints = {
     createPaymentEvidence: (body: { left_document_id: number; right_document_id: number; existing_relationship_only?: boolean }) =>
       api.post('/api/relationships/payment-evidence', body),
     remove: (id: string) => api.delete(`/api/relationships/${id}`),
+    retryProjection: (id: string) => api.post(`/api/relationships/${encodeURIComponent(id)}/retry-projection`),
     projectionHealth: () => api.get('/api/relationships/projection-health'),
     reconcileProjections: () => api.post('/api/relationships/reconcile-projections'),
     projectionSyncRuns: () => api.get('/api/relationships/projection-sync-runs'),

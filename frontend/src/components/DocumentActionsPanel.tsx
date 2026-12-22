@@ -1,6 +1,6 @@
 import { formatApiDateTime, parseApiDate } from '../lib/dateTime';
 import * as Popover from '@radix-ui/react-popover';
-import { Check, ChevronDown, CircleDollarSign, ExternalLink, History, Link2, MoreHorizontal, Plus, ReceiptText, RefreshCw, Tag, X } from 'lucide-react';
+import { Check, ChevronDown, CircleDollarSign, ExternalLink, History, Icon, Link2, MoreHorizontal, Plus, ReceiptText, RefreshCw, Tag, X } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { ApiError, endpoints } from '../lib/api';
 import {
@@ -44,6 +44,7 @@ interface PaymentCandidate {
   can_confirm?: boolean;
   covers_total?: boolean;
   recorded?: boolean;
+  confirm_warning?: string | null;
   confirm_block_reason?: string | null;
   allocated_actions?: { action_id: number; document_id: number; document_title?: string | null; action_title?: string | null }[];
 }
@@ -160,6 +161,13 @@ function formatDate(value?: string | null) {
   return parsed.toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' });
 }
 
+function formatTransactionDate(value?: string | null) {
+  if (!value) return 'Not provided';
+  const parsed = parseApiDate(value);
+  if (Number.isNaN(parsed.getTime())) return value;
+  return parsed.toLocaleDateString('en-US', { month: 'numeric', day: 'numeric', year: 'numeric' });
+}
+
 function formatCurrency(value?: number | null, currency = 'USD') {
   return value == null ? '—' : value.toLocaleString(undefined, { style: 'currency', currency });
 }
@@ -199,6 +207,9 @@ function formatMatchReason(reason: string) {
     notprovided: 'not used',
   };
   const strength = strengthParts.join('');
+  if (kind === 'payee' && (strength === 'strong' || strength === 'partial')) {
+    return `${labels[kind]}: similar (${strength})`;
+  }
   return `${labels[kind] || kind}: ${strengths[strength] || strengthParts.join(' ')}`;
 }
 
@@ -949,8 +960,9 @@ function RelatedPaymentDocument({
   const title = item?.title || inboxDocument?.title || lookup?.title || `Document #${documentId}`;
   return (
     <article className="payment-receipt">
-      <button type="button" className="payment-receipt-thumb" onClick={() => onPreview(title)} aria-label={`Preview ${title}`}>
+      <button type="button" className="payment-receipt-thumb" onClick={() => onPreview(title)} aria-label={`View ${title}`}>
         <img src={endpoints.documents.thumbnailUrl(documentId)} alt="" loading="lazy" />
+        <span className="related-thumbnail-label">View</span>
       </button>
       <div>
         <strong>{title}</strong>
@@ -1123,7 +1135,7 @@ function PaymentCheckPanel({
     pending_match: 'Pending payment found',
     multiple_matches: 'Multiple possible payments',
     no_match: 'No payment found',
-    partial_payment: 'Partial payment found',
+    partial_payment: 'Obligation partially covered',
     source_unavailable: 'Payment source unavailable',
     stale: 'Payment result is stale',
     conflict: 'Conflicting payment evidence',
@@ -1175,6 +1187,7 @@ function PaymentCheckPanel({
             <span>{candidates.length} {candidates.length === 1 ? 'result' : 'ranked results'}</span>
           </div>
           <p>Recording a match leaves the action open.</p>
+          <p>Match score: L &lt;70%, M 70–&lt;90%, H ≥90%. A score is not a payment probability. Payee: ✓ exact, ~ similar.</p>
           {paymentCheck?.state === 'no_match' ? (
             <p>These are the closest results, but none met Tyrion&apos;s match threshold.</p>
           ) : null}
@@ -1183,10 +1196,19 @@ function PaymentCheckPanel({
               <li key={item.id}>
                 <div className="payment-candidate-heading">
                 <dl className="payment-candidate">
-                  <div><dt>Payee</dt><dd>{item.payee || 'Payee not provided'}{item.match_reasons?.includes('payee_exact') ? <Check className="payment-exact" size={14} aria-label="Exact payee" /> : null}{item.recorded ? <span className="payment-recorded">Recorded</span> : null}</dd></div>
+                  <div><dt>Payee</dt><dd>{item.payee || 'Payee not provided'}{item.match_reasons?.includes('payee_exact') ? <Check className="payment-exact" size={14} aria-label="Exact payee" /> : item.match_reasons?.some((reason) => reason === 'payee_strong' || reason === 'payee_partial') ? <Icon iconNode={[['path', { d: 'M4 14c4-8 12 8 16-4', key: 'similar' }]]} className="payment-similar" size={14} role="img" aria-label={item.match_reasons.includes('payee_strong') ? 'Similar payee (strong)' : 'Similar payee (partial)'} /> : null}{item.recorded ? <span className="payment-recorded">Recorded</span> : null}</dd></div>
                   <div><dt>Amount</dt><dd>{item.amount == null ? 'Not provided' : formatCurrency(item.amount, item.currency || 'USD')}{item.match_reasons?.includes('amount_exact') ? <Check className="payment-exact" size={14} aria-label="Exact amount" /> : null}</dd></div>
-                  <div><dt>Date</dt><dd>{formatDate(item.transaction_date)}{item.match_reasons?.includes('date_exact') ? <Check className="payment-exact" size={14} aria-label="Exact date" /> : null}<br />{item.status || 'unknown'}</dd></div>
-                  <div><dt>Account</dt><dd>{item.account_display_name || 'Eligible account'}{item.account_last_four ? ` •••• ${item.account_last_four}` : ''}{item.match_reasons?.includes('account_exact') ? <Check className="payment-exact" size={14} aria-label="Exact account" /> : null}</dd></div>
+                  <div><dt>Date</dt><dd>{formatTransactionDate(item.transaction_date)}{item.match_reasons?.includes('date_exact') ? <Check className="payment-exact" size={14} aria-label="Exact date" /> : null}{item.status !== 'posted' ? <><br />{item.status || 'unknown'}</> : null}</dd></div>
+                  <div><dt>Account</dt><dd>
+                    {item.account_display_name && item.account_display_name.length > 22 ? (
+                      <details className="payment-account-name">
+                        <summary>{item.account_display_name.slice(0, 22).trimEnd()}…</summary>
+                        <span>{item.account_display_name}</span>
+                      </details>
+                    ) : item.account_display_name || 'Eligible account'}
+                    {item.account_last_four ? <span className="payment-account-last-four">•••• {item.account_last_four}</span> : null}
+                    {item.match_reasons?.includes('account_exact') ? <Check className="payment-exact" size={14} aria-label="Exact account" /> : null}
+                  </dd></div>
                 </dl>
                   <details className={`payment-score ${['high', 'medium', 'low'].includes(item.confidence || '') ? item.confidence : 'unscored'}`}>
                     <summary aria-label={`Match reasons for ${item.payee || `candidate ${index + 1}`}: ${item.confidence || 'unscored'}${item.score == null ? '' : `, ${item.score.toFixed(0)}% score`}`}>{item.confidence ? item.confidence.slice(0, 1).toUpperCase() : '—'}{item.score == null ? '' : ` · ${item.score.toFixed(0)}%`}</summary>
@@ -1197,7 +1219,7 @@ function PaymentCheckPanel({
                     </ul>
                   </details>
                 </div>
-                {closestResults || postedResults || (pendingResults && item.can_reject) || paymentCheck?.state === 'multiple_matches' || ((paymentCheck?.state === 'conflict' || paymentCheck?.state === 'partial_payment') && (item.can_reject || item.can_confirm)) ? (
+                {item.can_reject || item.can_confirm || closestResults || postedResults || paymentCheck?.state === 'multiple_matches' ? (
                   <div className="payment-candidate-actions">
                     {(item.can_reject ?? (closestResults || postedResults || paymentCheck?.state === 'multiple_matches')) ? (
                     <Button
@@ -1230,11 +1252,16 @@ function PaymentCheckPanel({
                     ) : null}
                   </div>
                 ) : null}
+                {item.confirm_warning ? (
+                  <p className="payment-candidate-warning" role="status">
+                    {item.confirm_warning}
+                    {item.allocated_actions?.map((allocated) => (
+                      <span key={allocated.action_id}> Linked to <a href={`/actions/${allocated.action_id}`}>{allocated.action_title || 'Action'}</a> — {allocated.document_title || `Document #${allocated.document_id}`} (document #{allocated.document_id}).</span>
+                    ))}
+                  </p>
+                ) : null}
                 {item.confirm_block_reason ? (
                   <p className="payment-candidate-note">{item.confirm_block_reason}
-                    {item.allocated_actions?.map((allocated) => (
-                      <span key={allocated.action_id}> <a href={`/actions/${allocated.action_id}`}>{allocated.action_title || 'Action'}</a> — {allocated.document_title || `Document #${allocated.document_id}`} (document #{allocated.document_id}).</span>
-                    ))}
                   </p>
                 ) : null}
               </li>

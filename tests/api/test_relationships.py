@@ -94,6 +94,47 @@ def test_conflict_returns_409(client):
     assert response.status_code == 409
 
 
+def test_retry_projection_preserves_one_durable_relationship(client):
+    relationship, _ = create_document_relationship(
+        source_document_id=101,
+        target_document_id=202,
+        relationship_type="supports",
+        provenance="user",
+        project_to_paperless=True,
+    )
+    with patch(
+        "doc_intelligence_hub.api.routers.relationships._project_documents",
+        new=AsyncMock(
+            side_effect=[
+                {"synced": False, "error": "Offline", "error_code": "offline"},
+                {"synced": True, "error": None, "error_code": None},
+            ]
+        ),
+    ):
+        failed = client.post(f"/api/relationships/{relationship['id']}/retry-projection")
+        assert failed.status_code == 200
+        assert failed.json()["relationship"]["projection_error"] == "Offline"
+        retried = client.post(f"/api/relationships/{relationship['id']}/retry-projection")
+        assert retried.status_code == 200
+        assert retried.json()["relationship"]["paperless_synced"] is True
+    listed = client.get("/api/relationships/documents/101").json()["relationships"]
+    assert [item["id"] for item in listed] == [relationship["id"]]
+
+
+def test_retry_projection_rejects_unknown_or_disabled_relationships(client):
+    assert client.post("/api/relationships/missing/retry-projection").status_code == 404
+    relationship, _ = create_document_relationship(
+        source_document_id=101,
+        target_document_id=202,
+        relationship_type="related",
+        provenance="user",
+        project_to_paperless=False,
+    )
+    assert (
+        client.post(f"/api/relationships/{relationship['id']}/retry-projection").status_code == 400
+    )
+
+
 def test_propose_second_notice(client):
     response = client.post(
         "/api/relationships/propose",

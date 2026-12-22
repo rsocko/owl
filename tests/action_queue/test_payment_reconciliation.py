@@ -1227,7 +1227,7 @@ def test_conflicting_ranked_candidate_can_be_rejected_without_affecting_other_ob
     assert projection["state"] == "conflict"
     assert all(candidate["can_reject"] for candidate in projection["candidates"])
     assert [candidate["can_confirm_conflict"] for candidate in projection["candidates"]] == [
-        False,
+        True,
         True,
     ]
     conflicting_id = projection["candidates"][0]["id"]
@@ -1265,7 +1265,7 @@ def test_conflicting_ranked_candidate_can_be_rejected_without_affecting_other_ob
     assert first_action.status == second_action.status == "pending"
 
 
-def test_conflicting_candidate_cannot_be_confirmed_but_unallocated_alternative_can(db) -> None:
+def test_conflicting_candidate_can_be_confirmed_across_obligations_with_warning(db) -> None:
     first = _obligation(db)
     second = Obligation(
         id="obligation-2", status="open", expected_amount_minor=10_000, currency="USD"
@@ -1289,8 +1289,8 @@ def test_conflicting_candidate_cannot_be_confirmed_but_unallocated_alternative_c
             connector_ref="tyrion-bill-matching-v2",
         )
     conflicting, alternative = projection["candidates"]
-    assert not conflicting["can_confirm_conflict"]
-    assert "already allocated to another obligation" in conflicting["confirm_block_reason"]
+    assert conflicting["can_confirm"] and conflicting["can_confirm_conflict"]
+    assert "already linked to another obligation" in conflicting["confirm_warning"]
     assert conflicting["allocated_actions"] == [
         {
             "action_id": first_action.id,
@@ -1300,30 +1300,17 @@ def test_conflicting_candidate_cannot_be_confirmed_but_unallocated_alternative_c
         }
     ]
     assert alternative["can_confirm_conflict"]
-    with pytest.raises(ValueError, match="payment_candidate_not_confirmable"):
-        service.review_candidate(
-            second_action.id,
-            PaymentCandidateDecisionRequest(
-                action="confirm",
-                revision=projection["revision"],
-                idempotency_key="confirm-conflicting-candidate",
-                evidence_id=conflicting["id"],
-            ),
-            actor="owl",
-        )
-    db.rollback()
     result = service.review_candidate(
         second_action.id,
         PaymentCandidateDecisionRequest(
             action="confirm",
             revision=projection["revision"],
-            idempotency_key="confirm-conflict-alternative",
-            evidence_id=alternative["id"],
+            idempotency_key="confirm-cross-linked-candidate",
+            evidence_id=conflicting["id"],
         ),
         actor="owl",
     )
-    assert result["payment_check"]["state"] == "conflict"
-    assert result["payment_check"]["coverage"]["covers_total"]
+    assert result["payment_check"]["candidates"][0]["recorded"]
     db.refresh(first_action)
     db.refresh(second_action)
     assert first_action.status == "pending"
@@ -1340,8 +1327,178 @@ def test_conflicting_candidate_cannot_be_confirmed_but_unallocated_alternative_c
         .filter_by(obligation_id=second.id, evidence_id=conflicting["id"])
         .one()
         .state
-        == "proposed"
+        == "active"
     )
+
+
+def test_unsafe_other_payment_evidence_warns_but_allows_confirmation(db) -> None:
+    obligation = _obligation(db)
+    action = _pay_action(db, obligation)
+    service = PaymentReconciliationService(db)
+    service.ingest_snapshot(
+        _snapshot(
+            generation="existing-payment", evidence_ref="existing-payment", amount_minor=4_000
+        )
+    )
+    existing_evidence = db.query(PaymentEvidence).filter_by(evidence_ref="existing-payment").one()
+    existing_edge = (
+        db.query(ObligationPaymentEdge)
+        .filter_by(obligation_id=obligation.id, evidence_id=existing_evidence.id)
+        .one()
+    )
+    existing_edge.manual_precedence = True
+    existing_evidence.currency = "CAD"
+    db.commit()
+
+    run, _, _ = service.start_check(
+        action.id,
+        PaymentCheckRequest(
+            revision=service.payment_projection(action.id)["revision"],
+            idempotency_key="check-with-inconsistent-existing-payment",
+        ),
+    )
+    projection = service.finish_check(
+        run.id,
+        _matched_response_with_alternatives(run.id, action.document_id),
+        connector_ref="tyrion-bill-matching-v2",
+    )
+    candidate = projection["candidates"][0]
+
+    assert candidate["amount"] == action.amount
+    assert candidate["can_confirm"]
+    assert "Another recorded payment has a different currency." in candidate["confirm_warning"]
+
+    result = service.review_candidate(
+        action.id,
+        PaymentCandidateDecisionRequest(
+            action="confirm",
+            revision=projection["revision"],
+            idempotency_key="confirm-with-inconsistent-existing-payment",
+            evidence_id=candidate["id"],
+        ),
+        actor="owl",
+    )
+    assert result["payment_check"]["candidates"][0]["recorded"]
+
+
+@pytest.mark.parametrize(
+    ("case_kind", "state", "warning"),
+    [
+        ("double_payment", "possible_double_payment", "possible additional payment"),
+        ("stale", "stale", "payment results are stale"),
+    ],
+)
+def test_exceptional_payment_evidence_warns_but_can_be_confirmed(
+    db, case_kind: str, state: str, warning: str
+) -> None:
+    obligation = _obligation(db)
+    action = _pay_action(db, obligation)
+    service = PaymentReconciliationService(db)
+    run, _, _ = service.start_check(
+        action.id,
+        PaymentCheckRequest(revision="v1:1:1", idempotency_key=f"check-{case_kind}"),
+    )
+    service.finish_check(
+        run.id,
+        _matched_response_with_alternatives(run.id, action.document_id),
+        connector_ref="tyrion-bill-matching-v2",
+    )
+    service._upsert_case(obligation, None, case_kind, {}, datetime.now(UTC))
+    db.commit()
+    projection = service.payment_projection(action.id)
+    candidate = projection["candidates"][0]
+    assert projection["state"] == state
+    assert candidate["can_confirm"]
+    assert warning in candidate["confirm_warning"]
+
+    result = service.review_candidate(
+        action.id,
+        PaymentCandidateDecisionRequest(
+            action="confirm",
+            revision=projection["revision"],
+            idempotency_key=f"confirm-{case_kind}",
+            evidence_id=candidate["id"],
+        ),
+        actor="owl",
+    )
+    assert result["payment_check"]["candidates"][0]["recorded"]
+    db.refresh(action)
+    assert action.status == "pending"
+
+
+def test_automatic_hidden_evidence_and_unmatched_payee_warn_without_blocking(db) -> None:
+    obligation = _obligation(db)
+    action = _pay_action(db, obligation)
+    service = PaymentReconciliationService(db)
+    service.ingest_snapshot(
+        _snapshot(generation="old-payment", evidence_ref="old-payment", amount_minor=4_000)
+    )
+    run, _, _ = service.start_check(
+        action.id,
+        PaymentCheckRequest(
+            revision=service.payment_projection(action.id)["revision"],
+            idempotency_key="check-with-hidden-evidence",
+        ),
+    )
+    payload = _matched_response_with_alternatives(run.id, action.document_id).model_dump(
+        by_alias=True, mode="json"
+    )
+    payload["candidates"][0]["signals"][2]["strength"] = "none"
+    projection = service.finish_check(
+        run.id,
+        TyrionBillMatchResponseV2.model_validate(payload),
+        connector_ref="tyrion-bill-matching-v2",
+    )
+    candidate = projection["candidates"][0]
+    assert candidate["can_confirm"]
+    assert "automatically linked payment evidence" in candidate["confirm_warning"]
+    assert "payee did not match" in candidate["confirm_warning"]
+
+    result = service.review_candidate(
+        action.id,
+        PaymentCandidateDecisionRequest(
+            action="confirm",
+            revision=projection["revision"],
+            idempotency_key="confirm-with-hidden-evidence",
+            evidence_id=candidate["id"],
+        ),
+        actor="owl",
+    )
+    assert result["payment_check"]["candidates"][0]["recorded"]
+
+
+def test_currency_mismatch_explains_block_and_cannot_be_confirmed(db) -> None:
+    obligation = _obligation(db)
+    action = _pay_action(db, obligation)
+    service = PaymentReconciliationService(db)
+    run, _, _ = service.start_check(
+        action.id,
+        PaymentCheckRequest(revision="v1:1:1", idempotency_key="check-currency-mismatch"),
+    )
+    service.finish_check(
+        run.id,
+        _matched_response_with_alternatives(run.id, action.document_id),
+        connector_ref="tyrion-bill-matching-v2",
+    )
+    obligation.currency = "EUR"
+    db.commit()
+    projection = service.payment_projection(action.id)
+    candidate = projection["candidates"][0]
+    assert not candidate["can_confirm"]
+    assert candidate["confirm_block_reason"] == (
+        "Transaction currency USD does not match action currency EUR."
+    )
+    with pytest.raises(ValueError, match="payment_candidate_not_confirmable"):
+        service.review_candidate(
+            action.id,
+            PaymentCandidateDecisionRequest(
+                action="confirm",
+                revision=projection["revision"],
+                idempotency_key="confirm-currency-mismatch",
+                evidence_id=candidate["id"],
+            ),
+            actor="owl",
+        )
 
 
 def test_reviewing_multiple_partial_transactions_suggests_coverage_without_completion(db) -> None:
@@ -1426,7 +1583,7 @@ def test_reviewing_multiple_partial_transactions_suggests_coverage_without_compl
     )
 
 
-def test_unallocated_partial_candidate_can_be_matched_in_conflict(db) -> None:
+def test_partial_candidates_can_be_matched_in_conflict(db) -> None:
     first = _obligation(db)
     second = Obligation(
         id="obligation-2", status="open", expected_amount_minor=10_000, currency="USD"
@@ -1452,7 +1609,8 @@ def test_unallocated_partial_candidate_can_be_matched_in_conflict(db) -> None:
             connector_ref="tyrion-bill-matching-v2",
         )
     conflicting, partial = projection["candidates"]
-    assert not conflicting["can_confirm"]
+    assert conflicting["can_confirm"]
+    assert "already linked to another obligation" in conflicting["confirm_warning"]
     assert partial["can_confirm"] and not partial["covers_total"]
     result = service.review_candidate(
         action.id,

@@ -985,7 +985,7 @@
 .payment-receipts { flex: 1; min-width: 0; font-size: .7rem; }
 .payment-receipts summary, .payment-review-disclosure > summary { cursor: pointer; font-weight: 700; }
 .payment-receipt { display: flex; gap: .7rem; padding: .65rem 0; border-top: 1px solid var(--border); }
-.payment-receipt-thumb { padding: 0; width: 3.5rem; height: 4.5rem; flex: 0 0 3.5rem; overflow: hidden; border: 1px solid var(--border); background: var(--surface); cursor: pointer; }
+.payment-receipt-thumb { position: relative; padding: 0; width: 3.5rem; height: 4.5rem; flex: 0 0 3.5rem; overflow: hidden; border: 1px solid var(--border); background: var(--surface); cursor: pointer; }
 .payment-receipt-thumb img { width: 100%; height: 100%; object-fit: cover; object-position: top; }
 .payment-receipt p { margin: .25rem 0; color: var(--text-muted); }
 .payment-receipt-actions { display: flex; flex-wrap: wrap; gap: .35rem; }
@@ -995,6 +995,7 @@
 .payment-review-disclosure[open] > summary svg { transform: rotate(180deg); }
 .payment-candidate-heading .payment-candidate { flex: 1; grid-template-columns: repeat(4, minmax(0, 1fr)); }
 .payment-exact { color: #267343; vertical-align: middle; margin-left: .2rem; }
+.payment-similar { color: #754108; vertical-align: middle; margin-left: .2rem; }
 .payment-recorded { display: block; color: var(--text-muted); font-size: .62rem; font-weight: 400; }
 .payment-score { position: relative; flex: 0 0 4.5rem; font-size: .65rem; }
 .payment-score summary { cursor: pointer; list-style: none; padding: .3rem .45rem; border: 1px solid var(--border); border-radius: .3rem; font-weight: 700; white-space: nowrap; }
@@ -1226,6 +1227,21 @@
   gap: .1rem;
 }
 
+.payment-account-name summary {
+  cursor: pointer;
+}
+
+.payment-candidate-heading .payment-account-name span,
+.payment-candidate-heading .payment-account-last-four {
+  color: inherit;
+  font-size: inherit;
+}
+
+.payment-account-last-four {
+  display: block;
+  white-space: nowrap;
+}
+
 .payment-candidate-actions {
   display: flex;
   align-items: center;
@@ -1238,6 +1254,15 @@
   grid-column: 1 / -1;
   margin: 0;
   color: var(--text-muted);
+  font-size: .66rem;
+}
+.payment-candidate-warning {
+  grid-column: 1 / -1;
+  margin: 0;
+  padding: .35rem .5rem;
+  border-left: 2px solid var(--warning);
+  background: var(--warning-bg);
+  color: color-mix(in srgb, var(--warning) 65%, var(--text));
   font-size: .66rem;
 }
 
