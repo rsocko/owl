@@ -154,6 +154,8 @@ export default function InboxWorkflow() {
   const queueButtonRefs = useRef(new Map<number, HTMLButtonElement>());
   const queueRequestId = useRef(0);
   const requestId = useRef(0);
+  const queueViewRef = useRef({ queueLength: queue.length, queueQuery, queueFilter, queueSort });
+  queueViewRef.current = { queueLength: queue.length, queueQuery, queueFilter, queueSort };
 
   const dirty = useMemo(() => Boolean(metadata && baseline && JSON.stringify(metadata) !== JSON.stringify(baseline)), [baseline, metadata]);
   useUnsavedWorkspaceWarning(dirty || actionPanelDirty);
@@ -685,6 +687,13 @@ export default function InboxWorkflow() {
         suggestions?: Suggestion[];
         suggestion_sources?: Record<string, { available: boolean; error?: string | null }>;
       };
+      const currentQueueView = queueViewRef.current;
+      void loadQueue(
+        Math.max(1, Math.ceil(currentQueueView.queueLength / QUEUE_PAGE_SIZE)),
+        currentQueueView.queueQuery,
+        currentQueueView.queueFilter,
+        currentQueueView.queueSort,
+      );
       if (requestId.current !== currentRequest) return;
       setCore(response.core);
       const refreshedMetadata = initialMetadata(response.core);

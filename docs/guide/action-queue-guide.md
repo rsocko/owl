@@ -170,7 +170,10 @@ The **Payment evidence** section brings Paperless tags, linked and suggested
 receipts, Tyrion transactions, and relevant evidence from directly linked documents
 together. Any relationship type can contribute: a completed PAY action, PAID tag,
 settled obligation, or recorded payment on a linked document is a clue, not proof
-that this action is paid. A link alone does not display a Related row. The row shows
+that this action is paid. A link alone does not display a Related row unless the
+linked document has Paperless's Inbox tag. The Inbox indicator prompts a metadata
+review; it does not mean the metadata is incorrect or that payment evidence exists.
+Linked receipts in Inbox show the same indicator in Receipts. The row shows
 the document thumbnail and available amount; a completed PAY action takes precedence
 over other signals. Refresh payment tags to update linked-document tag evidence.
 OWL never completes an action from these signals without the operator's choice.
@@ -178,8 +181,11 @@ OWL never completes an action from these signals without the operator's choice.
 Summary badges are green for present evidence, amber for possible or stale evidence
 that needs review, gray for absent or unchecked evidence, and red when a source is
 unavailable. The Related badge is green when all displayed related documents have
-completed PAY actions, otherwise amber. A limited receipt search with no current
-results shows a gray zero count and a separate incomplete-search warning. Transaction
+completed PAY actions, otherwise amber. Linked receipts remain green even when
+other receipts are possible or the suggestion search is limited. The possible count
+still identifies suggestions requiring review. The separate
+incomplete-search warning applies whether or not a receipt is linked; a limited
+search with no current results shows a gray zero count. Transaction
 candidates remain amber even when none meets the automatic match threshold. Badge
 labels distinguish these states and show linked and possible counts separately.
 A matched transaction does not complete

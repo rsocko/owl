@@ -41,6 +41,48 @@ def _document(**overrides):
     }
 
 
+@pytest.mark.parametrize(
+    ("tags", "expected"),
+    [([1], True), ([2], False), ([], False), ([99], None), ([1, 99], True), (None, None)],
+)
+def test_related_document_inbox_status_uses_paperless_tags(tags, expected):
+    payload = intake_review._relationship_document_payload(
+        _document(tags=tags),
+        {
+            "correspondents": [],
+            "document_types": [],
+            "tags": [{"id": 1, "name": " INBOX "}, {"id": 2, "name": "Filed"}],
+        },
+    )
+    assert payload["in_inbox"] is expected
+
+
+def test_related_documents_endpoint_returns_current_inbox_status(
+    client, mock_paperless, monkeypatch
+):
+    monkeypatch.setattr(intake_review, "_taxonomy_cache", None)
+    monkeypatch.setattr(
+        intake_review,
+        "list_document_relationships",
+        lambda _document_id: [
+            {"source_document_id": 42, "target_document_id": 43},
+            {"source_document_id": 42, "target_document_id": 44},
+        ],
+    )
+    mock_paperless.get_document.side_effect = lambda document_id: _document(
+        id=document_id, tags=[1] if document_id == 43 else [2]
+    )
+
+    response = client.get("/api/intake/documents/42/relationships")
+
+    assert response.status_code == 200
+    documents = [item["related_document"] for item in response.json()["relationships"]]
+    assert [(document["id"], document["in_inbox"]) for document in documents] == [
+        (43, True),
+        (44, False),
+    ]
+
+
 def test_list_intake_documents_uses_inbox_tag_independent_of_action_queue_settings(
     client, mock_paperless
 ):
@@ -937,6 +979,8 @@ def test_core_exposes_unset_editable_document_fields(client, mock_paperless):
         {"id": 12, "name": "Action Status", "data_type": "string"},
         {"id": 13, "name": "Household Note", "data_type": "string"},
         {"id": 14, "name": "Invoice Number", "data_type": "string"},
+        {"id": 15, "name": "Patient Name", "data_type": "string"},
+        {"id": 16, "name": "Claim Number", "data_type": "string"},
     ]
 
     response = client.get("/api/intake/documents/42/core")
@@ -949,6 +993,8 @@ def test_core_exposes_unset_editable_document_fields(client, mock_paperless):
         ("Document Due Date", None, True),
         ("Household Note", None, True),
         ("Invoice Number", None, True),
+        ("Patient Name", None, True),
+        ("Claim Number", None, True),
     ]
 
 
@@ -1463,6 +1509,39 @@ def test_save_updates_invoice_number(client, mock_paperless):
     mock_paperless.update_document.assert_awaited_once_with(
         42,
         {"custom_fields": [{"field": 12, "value": "INV-2026-1042"}]},
+        expected_modified="2026-10-16T12:00:00Z",
+    )
+
+
+@pytest.mark.parametrize(
+    ("name", "field_type", "value"),
+    [
+        ("Patient Name", "string", "Jane Doe"),
+        ("Provider Name", "string", "City Medical"),
+        ("Claim Number", "string", "CLM-2026-1042"),
+        ("Date of Service", "date", "2026-10-16"),
+        ("Patient Responsibility", "monetary", "84.20"),
+    ],
+)
+def test_save_updates_durable_medical_fields(client, mock_paperless, name, field_type, value):
+    mock_paperless.get_document.return_value = _document(custom_fields=[])
+    mock_paperless.list_custom_fields.return_value = [
+        {"id": 99, "name": name, "data_type": field_type},
+    ]
+
+    response = client.put(
+        "/api/intake/documents/42",
+        json={
+            "expected_modified": "2026-10-16T12:00:00Z",
+            "metadata": {"custom_fields": [{"field": 99, "value": value}]},
+            "disposition": "save",
+        },
+    )
+
+    assert response.status_code == 200
+    mock_paperless.update_document.assert_awaited_once_with(
+        42,
+        {"custom_fields": [{"field": 99, "value": value}]},
         expected_modified="2026-10-16T12:00:00Z",
     )
 
