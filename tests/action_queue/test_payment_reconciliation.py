@@ -2001,10 +2001,15 @@ def test_legacy_receipt_backfill_is_idempotent_and_preserves_exclusion(db) -> No
     assert rejected.manual_precedence is True
     proposed = next(edge for edge in edges if edge.state == "proposed")
     assert proposed.manual_precedence is False
-    assert db.query(PaymentRelationshipEvent).filter_by(
-        edge_id=proposed.id,
-        action="existing_automatic_receipt_requires_review",
-    ).count() == 1
+    assert (
+        db.query(PaymentRelationshipEvent)
+        .filter_by(
+            edge_id=proposed.id,
+            action="existing_automatic_receipt_requires_review",
+        )
+        .count()
+        == 1
+    )
     assert (
         db.query(PaymentReconciliationCase)
         .filter_by(
