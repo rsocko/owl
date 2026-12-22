@@ -316,20 +316,48 @@ export default function DocumentActionsPanel({
 
   const checkForPayment = async () => {
     if (!selectedAction) return;
-    void refreshTag(selectedAction.id);
+    const actionId = selectedAction.id;
+    void refreshTag(actionId);
     setPaymentBusy(true);
     setPaymentError('');
     try {
-      const current = paymentCheck ?? (await endpoints.actionQueue.paymentCheck(String(selectedAction.id)) as { payment_check: PaymentCheck }).payment_check;
-      const response = await endpoints.actionQueue.checkPayment(String(selectedAction.id), {
-        revision: current.revision,
-        idempotency_key: `owl-check-payment:${selectedAction.id}:${current.revision}`,
-      }) as { payment: PaymentCheck };
-      setPaymentCheck(response.payment);
+      let current = paymentCheck ?? (await endpoints.actionQueue.paymentCheck(String(actionId)) as { payment_check: PaymentCheck }).payment_check;
+      for (let attempt = 0; attempt < 2; attempt++) {
+        if (selectedActionIdRef.current !== actionId) return;
+        if (current.state === 'checking') {
+          setPaymentCheck(current);
+          return;
+        }
+        try {
+          const response = await endpoints.actionQueue.checkPayment(String(actionId), {
+            revision: current.revision,
+            idempotency_key: `owl-check-payment:${actionId}:${current.revision}`,
+          }) as { payment: PaymentCheck };
+          if (selectedActionIdRef.current === actionId) setPaymentCheck(response.payment);
+          return;
+        } catch (requestError) {
+          if (selectedActionIdRef.current !== actionId) return;
+          if (!isPaymentRevisionConflict(requestError)) throw requestError;
+          if (attempt === 1) {
+            await refreshAfterPaymentConflict(actionId);
+            return;
+          }
+          setPendingPaymentDecision(null);
+          setPaymentCheck(null);
+          try {
+            current = (await endpoints.actionQueue.paymentCheck(String(actionId)) as { payment_check: PaymentCheck }).payment_check;
+          } catch {
+            if (selectedActionIdRef.current === actionId) {
+              setPaymentError('Payment details changed, but could not be refreshed. Retry the payment check.');
+            }
+            return;
+          }
+          if (selectedActionIdRef.current !== actionId) return;
+          setPaymentCheck(current);
+        }
+      }
     } catch (requestError) {
-      if (isPaymentRevisionConflict(requestError)) {
-        await refreshAfterPaymentConflict(selectedAction.id);
-      } else {
+      if (selectedActionIdRef.current === actionId) {
         setPaymentError(requestError instanceof Error ? requestError.message : 'Could not check for payment.');
       }
     } finally {
@@ -663,7 +691,11 @@ export default function DocumentActionsPanel({
                   return;
                 }
                 setPaymentError('');
-                setPendingPaymentDecision({ action, candidate });
+                if (action === 'confirm') {
+                  void reviewPaymentCandidate({ action, candidate });
+                } else {
+                  setPendingPaymentDecision({ action, candidate });
+                }
               }}
             />
                 ) : <div className="payment-evidence-source"><span className="payment-evidence-label"><CircleDollarSign size={16} /> Transactions</span><span>No linked payment obligation.</span></div>}
@@ -712,20 +744,14 @@ export default function DocumentActionsPanel({
         <div className="workspace-dialog-backdrop">
           <section role="dialog" aria-modal="true" aria-labelledby="review-payment-candidate-title" className="workspace-dialog">
             <h2 id="review-payment-candidate-title">
-              {pendingPaymentDecision.action === 'confirm'
-                ? 'Confirm this transaction?'
-                : pendingPaymentDecision.action === 'reject_all'
+              {pendingPaymentDecision.action === 'reject_all'
                   ? 'None of these transactions match?'
                   : ['no_match', 'posted_match', 'conflict'].includes(paymentCheck.state)
                     ? 'Mark this as not the match?'
                     : 'Discard this candidate?'}
             </h2>
             <p>
-              {pendingPaymentDecision.action === 'confirm'
-                ? pendingPaymentDecision.candidate?.status === 'posted'
-                  ? 'OWL will record this payment match. The action stays open and other candidates remain available for review.'
-                  : 'OWL will record this pending transaction without completing the obligation. Other candidates remain available for review.'
-                : pendingPaymentDecision.action === 'reject_all'
+              {pendingPaymentDecision.action === 'reject_all'
                   ? 'OWL will reject every suggested transaction. The payment action will remain open.'
                   : paymentCheck.state === 'conflict'
                     ? 'OWL will reject this transaction for this obligation. Other obligations will not be changed, and this action will remain open.'
@@ -737,17 +763,13 @@ export default function DocumentActionsPanel({
             <div>
               <Button onClick={() => setPendingPaymentDecision(null)} disabled={paymentBusy}>Cancel</Button>
               <Button
-                variant={pendingPaymentDecision.action === 'confirm' ? 'primary' : 'danger'}
+                variant="danger"
                 disabled={paymentBusy}
                 onClick={() => void reviewPaymentCandidate(pendingPaymentDecision)}
               >
                 {paymentBusy
                   ? 'Saving…'
-                  : pendingPaymentDecision.action === 'confirm'
-                    ? pendingPaymentDecision.candidate?.status === 'posted'
-                      ? 'Record match'
-                      : 'Confirm pending match'
-                    : pendingPaymentDecision.action === 'reject_all'
+                  : pendingPaymentDecision.action === 'reject_all'
                       ? 'Reject all candidates'
                       : ['no_match', 'posted_match', 'conflict'].includes(paymentCheck.state)
                         ? 'Not the match'
@@ -907,7 +929,7 @@ function PaymentCheckPanel({
           <RefreshCw size={15} className={checking ? 'spin' : ''} /> {checking ? 'Checking…' : unavailable ? 'Retry check' : paymentCheck?.state === 'unchecked' ? 'Check for payment' : 'Check again'}
         </Button> : null}
       </div>
-      <p>{error || paymentCheck?.message || (allowChecks ? 'Search eligible financial accounts for a matching transaction.' : 'Showing previously discovered payment evidence.')}</p>
+      <p role={error ? 'alert' : undefined}>{error || paymentCheck?.message || (allowChecks ? 'Search eligible financial accounts for a matching transaction.' : 'Showing previously discovered payment evidence.')}</p>
       {paymentCheck?.coverage ? (
         <p role="status">
           Recorded posted payments: {formatCurrency(paymentCheck.coverage.recorded_amount, paymentCheck.coverage.currency)} of {formatCurrency(paymentCheck.coverage.expected_amount, paymentCheck.coverage.currency)}.
@@ -942,6 +964,7 @@ function PaymentCheckPanel({
             <strong>{candidateHeading}</strong>
             <span>{candidates.length} {candidates.length === 1 ? 'result' : 'ranked results'}</span>
           </div>
+          <p>Recording a match leaves the action open.</p>
           {paymentCheck?.state === 'no_match' ? (
             <p>These are the closest results, but none met Tyrion&apos;s match threshold.</p>
           ) : null}
