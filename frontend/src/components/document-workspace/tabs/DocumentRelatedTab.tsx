@@ -1,6 +1,7 @@
-import { ExternalLink } from 'lucide-react';
-import type { ReactNode } from 'react';
+import { Eye } from 'lucide-react';
+import { useState, type ReactNode } from 'react';
 import { endpoints, type DocumentSummaryModel } from '../../../lib/api';
+import DocumentViewerModal from '../../DocumentViewerModal';
 import { EmptyState } from '../../ui';
 
 export interface RelatedDocument {
@@ -15,13 +16,15 @@ export interface RelatedDocument {
 
 export default function DocumentRelatedTab({
   documents,
-  emptyDescription = 'No related documents are attached to this document.',
+  emptyDescription = 'No other documents are linked to this action.',
   children,
 }: {
   documents?: RelatedDocument[];
   emptyDescription?: string;
   children?: ReactNode;
 }) {
+  const [preview, setPreview] = useState<RelatedDocument | null>(null);
+
   if (children) {
     return <div className="document-workspace-related-tab">{children}</div>;
   }
@@ -31,18 +34,17 @@ export default function DocumentRelatedTab({
     <div className="workspace-related document-workspace-related-tab">
       <div className="workspace-panel-heading">
         <div>
-          <h3>Related evidence</h3>
-          <p>Documents connected to this record.</p>
+          <h3>Other documents for this action</h3>
+          <p>These documents are linked to the same obligation as this action.</p>
         </div>
       </div>
       {relatedDocuments.length ? relatedDocuments.map((document) => {
         const summary = document.document_summary;
         return (
-          <a
+          <button
+            type="button"
             key={document.document_id}
-            href={document.preview_url || endpoints.documents.previewUrl(document.document_id)}
-            target="_blank"
-            rel="noopener noreferrer"
+            onClick={() => setPreview(document)}
           >
             <img
               src={document.thumbnail_url || endpoints.documents.thumbnailUrl(document.document_id)}
@@ -56,10 +58,18 @@ export default function DocumentRelatedTab({
                   .join(' · ')}
               </small>
             </span>
-            <ExternalLink size={16} />
-          </a>
+            <span className="workspace-related-preview"><Eye size={16} aria-hidden="true" /> Preview</span>
+          </button>
         );
-      }) : <EmptyState title="No related evidence" desc={emptyDescription} />}
+      }) : <EmptyState title="No other documents" desc={emptyDescription} />}
+      {preview ? (
+        <DocumentViewerModal
+          documentId={preview.document_id}
+          title={preview.document_summary?.title || preview.title || `Document #${preview.document_id}`}
+          summary={preview.document_summary}
+          onClose={() => setPreview(null)}
+        />
+      ) : null}
     </div>
   );
 }
