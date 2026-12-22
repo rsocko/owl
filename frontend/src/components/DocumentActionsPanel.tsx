@@ -19,7 +19,7 @@ import {
 } from '../lib/documentActions';
 import CurrencyInput from './CurrencyInput';
 import ActionTypeBadge from './ActionTypeBadge';
-import DocumentRelationshipsPanel, { type PaymentReceiptSummary } from './DocumentRelationshipsPanel';
+import DocumentRelationshipsPanel, { type PaymentInboxDocument, type PaymentReceiptSummary } from './DocumentRelationshipsPanel';
 import DocumentNotesHistory from './DocumentNotesHistory';
 import DocumentViewerModal from './DocumentViewerModal';
 import type { RelatedDocument } from './document-workspace/tabs/DocumentRelatedTab';
@@ -110,11 +110,9 @@ function receiptBadge(summary: PaymentReceiptSummary | null): EvidenceBadge {
     summary.linked ? `${summary.linked} linked` : '',
     summary.possible ? `${summary.possible} possible` : '',
   ].filter(Boolean);
-  if (summary.status === 'limited') return counts.length
-    ? { text: [...counts, 'Results limited'].join(' · '), tone: 'review' }
-    : { text: '0 linked · 0 possible', tone: 'neutral' };
-  if (summary.possible) return { text: counts.join(' · '), tone: 'review' };
   if (summary.linked) return { text: counts.join(' · '), tone: 'present' };
+  if (summary.possible) return { text: counts.join(' · '), tone: 'review' };
+  if (summary.status === 'limited') return { text: '0 linked · 0 possible', tone: 'neutral' };
   return { text: 'None found', tone: 'neutral' };
 }
 
@@ -292,6 +290,10 @@ export default function DocumentActionsPanel({
   const [receiptMessage, setReceiptMessage] = useState<{ text: string; error: boolean } | null>(null);
   const [receiptSummary, setReceiptSummary] = useState<PaymentReceiptSummary | null>(null);
   const handleReceiptSummary = useCallback((summary: PaymentReceiptSummary) => setReceiptSummary(summary), []);
+  const inboxDocuments = allowChecks && receiptSummary && receiptSummary.documentId === (documentId ?? selectedAction?.document_id)
+    ? receiptSummary.inboxDocuments : [];
+  const inboxOnlyDocuments = inboxDocuments.filter((document) => !document.isReceipt
+    && !relatedPaymentEvidence.some((item) => item.document_id === document.id));
   const tagRequest = useRef(0);
   const selectedActionIdRef = useRef(selectedAction?.id);
   selectedActionIdRef.current = selectedAction?.id;
@@ -740,10 +742,10 @@ export default function DocumentActionsPanel({
                     <PaymentEvidenceBadge label="TRX" icon={<CircleDollarSign size={15} aria-hidden="true" />} badge={transactionBadge(
                       paymentCheck, paymentLoading, paymentError, Boolean(selectedAction.obligation_id),
                     )} />
-                    {relatedPaymentEvidence.length > 0 && OPEN_STATUSES.has((selectedAction.status || 'pending').toLowerCase()) ? (
+                    {(relatedPaymentEvidence.length > 0 || inboxOnlyDocuments.length > 0) && OPEN_STATUSES.has((selectedAction.status || 'pending').toLowerCase()) ? (
                       <PaymentEvidenceBadge label="Related" icon={<Link2 size={15} aria-hidden="true" />} badge={{
                         text: '',
-                        tone: relatedPaymentEvidence.every((item) => item.completed_actions.length > 0) ? 'present' : 'review',
+                        tone: !inboxOnlyDocuments.length && relatedPaymentEvidence.every((item) => item.completed_actions.length > 0) ? 'present' : 'review',
                       }} />
                     ) : null}
                   </div>
@@ -795,7 +797,7 @@ export default function DocumentActionsPanel({
                   </div>
                 ) : null}
                 {receiptMessage ? <p role={receiptMessage.error ? 'alert' : 'status'}>{receiptMessage.text}</p> : null}
-                {receiptSummary && receiptSummary.documentId === (documentId ?? selectedAction.document_id) && receiptSummary.status === 'limited' && !receiptSummary.linked && !receiptSummary.possible ? (
+                {receiptSummary && receiptSummary.documentId === (documentId ?? selectedAction.document_id) && receiptSummary.status === 'limited' ? (
                   <p role="status">Receipt suggestions may be incomplete. Search Related for more.</p>
                 ) : null}
                 {selectedAction.obligation_id ? (
@@ -826,18 +828,25 @@ export default function DocumentActionsPanel({
               }}
             />
                 ) : <div className="payment-evidence-source"><span className="payment-evidence-label"><CircleDollarSign size={16} /> Transactions</span><span>No linked payment obligation.</span></div>}
-                {relatedPaymentEvidence.length > 0 && OPEN_STATUSES.has((selectedAction.status || 'pending').toLowerCase()) ? (
+                {(relatedPaymentEvidence.length > 0 || inboxOnlyDocuments.length > 0) && OPEN_STATUSES.has((selectedAction.status || 'pending').toLowerCase()) ? (
                   <div className="payment-evidence-source payment-evidence-documents">
                     <span className="payment-evidence-label"><Link2 size={16} aria-hidden="true" /> Related</span>
                     <div className="payment-receipts">
                       {relatedPaymentEvidence.map((item) => {
                         return (
-                          <RelatedPaymentDocument key={item.document_id} item={item}
+                          <RelatedPaymentDocument key={item.document_id} item={item} documentId={item.document_id}
+                            inInbox={inboxDocuments.some((document) => document.id === item.document_id)}
                             disabled={busy || dirty || newActionDirty || tagLoading}
                             onPreview={(title) => setRelatedPreview({ documentId: item.document_id, title })}
                             onComplete={() => void onStatus(selectedAction, 'completed')} />
                         );
                       })}
+                      {inboxOnlyDocuments.map((document) => (
+                        <RelatedPaymentDocument key={document.id} documentId={document.id} inboxDocument={document} inInbox
+                          disabled={busy || dirty || newActionDirty || tagLoading}
+                          onPreview={(title) => setRelatedPreview({ documentId: document.id, title })}
+                          onComplete={() => void onStatus(selectedAction, 'completed')} />
+                      ))}
                     </div>
                   </div>
                 ) : null}
@@ -931,21 +940,27 @@ export default function DocumentActionsPanel({
 
 function RelatedPaymentDocument({
   item,
+  documentId,
+  inboxDocument,
+  inInbox,
   disabled,
   onPreview,
   onComplete,
 }: {
-  item: RelatedPaymentEvidence;
+  item?: RelatedPaymentEvidence;
+  documentId: number;
+  inboxDocument?: PaymentInboxDocument;
+  inInbox: boolean;
   disabled: boolean;
   onPreview: (title: string) => void;
   onComplete: () => void;
 }) {
   const [lookup, setLookup] = useState<{ title: string | null; failed: boolean } | null>(null);
   useEffect(() => {
-    if (item.title) return;
+    if (item?.title || inboxDocument?.title) return;
     let cancelled = false;
     setLookup(null);
-    void endpoints.documents.metadata(item.document_id).then(
+    void endpoints.documents.metadata(documentId).then(
       (metadata) => {
         if (!cancelled) setLookup({ title: metadata.title || null, failed: !metadata.title });
       },
@@ -954,19 +969,20 @@ function RelatedPaymentDocument({
       },
     );
     return () => { cancelled = true; };
-  }, [item.document_id, item.title]);
-  const title = item.title || lookup?.title || `Document #${item.document_id}`;
+  }, [documentId, item?.title, inboxDocument?.title]);
+  const title = item?.title || inboxDocument?.title || lookup?.title || `Document #${documentId}`;
   return (
     <article className="payment-receipt">
       <button type="button" className="payment-receipt-thumb" onClick={() => onPreview(title)} aria-label={`Preview ${title}`}>
-        <img src={endpoints.documents.thumbnailUrl(item.document_id)} alt="" loading="lazy" />
+        <img src={endpoints.documents.thumbnailUrl(documentId)} alt="" loading="lazy" />
       </button>
       <div>
         <strong>{title}</strong>
-        {item.amount != null ? <span> · {formatCurrency(item.amount)}</span> : null}
-        {lookup?.failed && !item.title ? <p role="status">Document title unavailable.</p> : null}
+        {item?.amount != null ? <span> · {formatCurrency(item.amount)}</span> : null}
+        {lookup?.failed && !item?.title && !inboxDocument?.title ? <p role="status">Document title unavailable.</p> : null}
         <div className="payment-related-signals">
-          {item.completed_actions.length ? item.completed_actions.map((completed) => (
+          {inInbox ? <span className="payment-evidence-badge review">In Inbox · review metadata</span> : null}
+          {item && (item.completed_actions.length ? item.completed_actions.map((completed) => (
             <a className="payment-evidence-badge present" key={completed.id} href={`/actions/${completed.id}`}>
               PAY action done{completed.completed_at ? ` · ${formatDate(completed.completed_at)}` : ''}
               {item.completed_actions.length > 1 && completed.amount != null ? ` · ${formatCurrency(completed.amount)}` : ''}
@@ -980,11 +996,11 @@ function RelatedPaymentDocument({
                 Payment recorded · {payment.status}{payment.date ? ` · ${formatDate(payment.date)}` : ''}
               </span>
             ))}
-          </>}
+          </>)}
         </div>
         <div className="action-save-row">
-          <span>May already be paid · Verify first</span>
-          <Button size="sm" variant="primary" disabled={disabled} onClick={onComplete}>Mark done</Button>
+          <span>{item ? 'May already be paid · Verify first' : 'No known payment evidence · Review in Related'}</span>
+          {item ? <Button size="sm" variant="primary" disabled={disabled} onClick={onComplete}>Mark done</Button> : null}
         </div>
       </div>
     </article>

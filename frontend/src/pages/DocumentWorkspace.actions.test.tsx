@@ -592,7 +592,7 @@ describe('DocumentWorkspace actions mode', () => {
     renderWorkspace();
     const summary = await screen.findByRole('group', { name: 'Evidence summary' });
     expect(await within(summary).findByLabelText('Paperless: PAID tag')).toHaveClass('present');
-    expect((await within(summary).findByText('Receipts: 1 linked · 1 possible')).parentElement).toHaveClass('review');
+    expect((await within(summary).findByText('Receipts: 1 linked · 1 possible')).parentElement).toHaveClass('present');
     expect((await within(summary).findByText('TRX: 1 matched · 1 possible')).parentElement).toHaveClass('review');
     fireEvent.click(await screen.findByText('Review documents (1 linked, 1 possible)'));
     fireEvent.click(screen.getByRole('button', { name: 'Not payment evidence' }));
@@ -642,6 +642,40 @@ describe('DocumentWorkspace actions mode', () => {
     const summary = await screen.findByRole('group', { name: 'Evidence summary' });
     expect((await within(summary).findByText('Receipts: 0 linked · 0 possible')).parentElement).toHaveClass('neutral');
     expect(await screen.findByText('Receipt suggestions may be incomplete. Search Related for more.')).toBeInTheDocument();
+  });
+
+  it('keeps a linked receipt green when the separate suggestion search is limited', async () => {
+    relationshipCandidatesMock.mockResolvedValue({ candidates: [], scan_truncated: true });
+    renderWorkspace();
+    const summary = await screen.findByRole('group', { name: 'Evidence summary' });
+    expect((await within(summary).findByText('Receipts: 1 linked')).parentElement).toHaveClass('present');
+    expect(await screen.findByText('Receipt suggestions may be incomplete. Search Related for more.')).toBeInTheDocument();
+    expect(updateActionMock).not.toHaveBeenCalled();
+  });
+
+  it('keeps the assigned receipt green when possible receipts and a search limit coexist', async () => {
+    relationshipCandidatesMock.mockResolvedValue({ results_truncated: true, candidates: [{
+      document: { id: 404, title: 'Possible receipt', thumbnail_url: '/thumb/404', preview_url: '/preview/404' },
+      recommendation: { relationship_type: 'supports', reason_codes: ['possible_payment_receipt'], confidence: 0.9 },
+    }] });
+    renderWorkspace();
+    const summary = await screen.findByRole('group', { name: 'Evidence summary' });
+    expect((await within(summary).findByText('Receipts: 1 linked · 1 possible')).parentElement).toHaveClass('present');
+    expect(await screen.findByText('Receipt suggestions may be incomplete. Search Related for more.')).toBeInTheDocument();
+  });
+
+  it('keeps possible receipts amber when none is linked', async () => {
+    actionsMock.mockResolvedValue({
+      actions: actions.map((action) => action.id === 1 ? { ...action, linked_documents: [] } : action),
+      total: actions.length,
+    });
+    relationshipCandidatesMock.mockResolvedValue({ candidates: [{
+      document: { id: 404, title: 'Possible receipt', thumbnail_url: '/thumb/404', preview_url: '/preview/404' },
+      recommendation: { relationship_type: 'supports', reason_codes: ['possible_payment_receipt'], confidence: 0.9 },
+    }] });
+    renderWorkspace();
+    const summary = await screen.findByRole('group', { name: 'Evidence summary' });
+    expect((await within(summary).findByText('Receipts: 1 possible')).parentElement).toHaveClass('review');
   });
 
   it.each([
@@ -991,14 +1025,20 @@ describe('DocumentWorkspace actions mode', () => {
     expect(screen.queryByRole('button', { name: 'Clear search' })).not.toBeInTheDocument();
   });
 
-  it('excludes the current document from related evidence and counts only other documents', async () => {
+  it('explains other obligation documents and previews them in OWL', async () => {
+    const fetchMock = vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response(null, { status: 404 }));
     renderWorkspace();
 
     await screen.findByRole('heading', { name: 'Utility bill' });
     fireEvent.click(screen.getByRole('tab', { name: /^Related(?:,|$)/ }));
 
-    expect(await screen.findByRole('link', { name: /Payment receipt/ })).toBeInTheDocument();
-    expect(screen.queryByRole('link', { name: /Utility bill/ })).not.toBeInTheDocument();
+    expect(await screen.findByRole('heading', { name: 'Other documents for this action' })).toBeInTheDocument();
+    expect(screen.getByText('These documents are linked to the same obligation as this action.')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Utility bill.*invoice/ })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: /Payment receipt/ }));
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledWith('/preview/303', expect.anything()));
+    expect(screen.getByRole('link', { name: 'Open in OWL' })).toHaveAttribute('href', '/document-views/303');
+    fetchMock.mockRestore();
   });
 
   it('adds an Action Review document to a reviewed series', async () => {
@@ -1235,6 +1275,11 @@ describe('DocumentWorkspace actions mode', () => {
   });
 
   it('shows a completed related payment in payment evidence without completing until asked', async () => {
+    documentRelationshipsMock.mockResolvedValue({ relationships: [{
+      id: 'r1', source_document_id: 101, target_document_id: 202,
+      relationship_type: 'related', provenance: 'user', reason_codes: [], direction: 'outgoing',
+      related_document: { id: 202, title: 'Bill copy', in_inbox: true, thumbnail_url: '/thumb/202', preview_url: '/preview/202' },
+    }] });
     refreshPaymentTagMock.mockResolvedValue({
       payment_tag: { state: 'fresh', suggested: false, dismissed: false, checked_at: null },
       related_payment_evidence: [{
@@ -1247,6 +1292,7 @@ describe('DocumentWorkspace actions mode', () => {
     const evidence = await screen.findByRole('region', { name: 'Payment evidence' });
     const summary = within(evidence).getByRole('group', { name: 'Evidence summary' });
     expect(await within(summary).findByLabelText('Related')).toHaveClass('present');
+    expect(await within(evidence).findByText('In Inbox · review metadata')).toBeInTheDocument();
     expect(within(evidence).getByRole('link', { name: /PAY action done/ })).toHaveAttribute('href', '/actions/8');
     expect(within(evidence).getByText(/Bill copy/)).toBeInTheDocument();
     expect(within(evidence).getByText('· $82.45')).toBeInTheDocument();
@@ -1258,6 +1304,45 @@ describe('DocumentWorkspace actions mode', () => {
     expect(updateActionMock).not.toHaveBeenCalled();
     fireEvent.click(within(evidence).getByRole('button', { name: 'Mark done' }));
     await waitFor(() => expect(updateActionMock).toHaveBeenCalledWith('1', expect.objectContaining({ status: 'completed' })));
+  });
+
+  it('highlights an inbox-tagged related document without suggesting it was paid', async () => {
+    documentRelationshipsMock.mockResolvedValue({ relationships: [
+      {
+        id: 'r1', source_document_id: 101, target_document_id: 202,
+        relationship_type: 'related', provenance: 'user', reason_codes: [], direction: 'outgoing',
+        related_document: { id: 202, title: 'Inbox bill', in_inbox: true, thumbnail_url: '/thumb/202', preview_url: '/preview/202' },
+      },
+      {
+        id: 'r2', source_document_id: 101, target_document_id: 203,
+        relationship_type: 'related', provenance: 'user', reason_codes: [], direction: 'outgoing',
+        related_document: { id: 203, title: 'Filed bill', in_inbox: false, thumbnail_url: '/thumb/203', preview_url: '/preview/203' },
+      },
+    ] });
+    renderWorkspace();
+    const evidence = await screen.findByRole('region', { name: 'Payment evidence' });
+    const card = (await within(evidence).findByText('Inbox bill')).closest('article')!;
+    expect(within(card).getByText('In Inbox · review metadata')).toBeInTheDocument();
+    expect(within(card).getByText('No known payment evidence · Review in Related')).toBeInTheDocument();
+    expect(within(card).queryByRole('button', { name: 'Mark done' })).not.toBeInTheDocument();
+    expect(within(evidence).queryByText('Filed bill')).not.toBeInTheDocument();
+    expect(within(evidence).getByLabelText('Related')).toHaveClass('review');
+    expect(updateActionMock).not.toHaveBeenCalled();
+  });
+
+  it('highlights an inbox-tagged receipt in Receipts rather than claiming no payment evidence', async () => {
+    documentRelationshipsMock.mockResolvedValue({ relationships: [{
+      id: 'r1', source_document_id: 101, target_document_id: 303,
+      relationship_type: 'supports', provenance: 'user', reason_codes: ['payment_evidence'], direction: 'outgoing',
+      related_document: { id: 303, title: 'Payment receipt', in_inbox: true, thumbnail_url: '/thumb/303', preview_url: '/preview/303' },
+    }] });
+    renderWorkspace();
+    const summary = await screen.findByRole('group', { name: 'Evidence summary' });
+    expect((await within(summary).findByText('Receipts: 1 linked')).parentElement).toHaveClass('present');
+    fireEvent.click(await screen.findByText('Review documents (1 linked, 0 possible)'));
+    expect(await screen.findByText('In Inbox · review metadata')).toBeInTheDocument();
+    expect(screen.queryByText('No known payment evidence · Review in Related')).not.toBeInTheDocument();
+    expect(updateActionMock).not.toHaveBeenCalled();
   });
 
   it('shows lesser related payment evidence in amber without implying completion', async () => {

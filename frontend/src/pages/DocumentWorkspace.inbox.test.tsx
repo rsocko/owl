@@ -688,6 +688,50 @@ describe('DocumentWorkspace inbox mode', () => {
     ).toBeInTheDocument();
   });
 
+  it('updates queue action badges and filter counts after analysis', async () => {
+    refreshMock.mockResolvedValue({
+      core: core(1),
+      actions: { actions: [{ id: 11, document_id: 1, action_type: 'REVIEW', title: 'Review', status: 'pending', version: 1, origin: 'inferred' }] },
+    });
+    const { container } = renderPage('/inbox?document=1&tab=actions');
+    const queue = within(container.querySelector('.intake-queue') as HTMLElement);
+    expect(await queue.findByRole('button', { name: /Document 1/ })).not.toHaveTextContent('Action needed');
+
+    documentsMock.mockResolvedValue({
+      documents: [
+        { id: 1, title: 'Document 1', created: '2026-10-14', thumbnail_url: '/thumb/1', pending_action_count: 1 },
+        { id: 2, title: 'Document 2', created: '2026-10-15', thumbnail_url: '/thumb/2', pending_action_count: 1 },
+      ],
+      total: 2,
+      next_cursor: null,
+      filter_counts: { all: 2, actions: 2, missing_type: 1 },
+    });
+    fireEvent.click(await screen.findByRole('button', { name: 'Re-evaluate' }));
+
+    expect(await queue.findByRole('button', { name: /Document 1.*Action needed · 1/ })).toHaveAttribute('aria-current', 'true');
+    fireEvent.click(screen.getByRole('button', { name: 'Inbox view' }));
+    expect(screen.getByRole('radio', { name: 'Action needed 2' })).toBeInTheDocument();
+  });
+
+  it('refreshes the current queue view if the user navigates during analysis', async () => {
+    let finishRefresh!: (value: unknown) => void;
+    refreshMock.mockImplementationOnce(() => new Promise((resolve) => { finishRefresh = resolve; }));
+    renderPage('/inbox?document=1');
+    fireEvent.click(await screen.findByRole('button', { name: 'Re-evaluate' }));
+    await waitFor(() => expect(refreshMock).toHaveBeenCalledTimes(1));
+    fireEvent.click(screen.getByRole('button', { name: /Document 2/ }));
+    await waitFor(() => expect(documentCoreMock).toHaveBeenCalledWith(2));
+    fireEvent.change(screen.getByRole('textbox', { name: 'Search intake documents' }), { target: { value: 'Document 2' } });
+    await waitFor(() => expect(documentsMock).toHaveBeenLastCalledWith(expect.objectContaining({ search: 'Document 2' })));
+    const callsBeforeRefresh = documentsMock.mock.calls.length;
+
+    await act(async () => finishRefresh({ core: core(1), actions: { actions: [] } }));
+
+    await waitFor(() => expect(documentsMock).toHaveBeenCalledTimes(callsBeforeRefresh + 1));
+    expect(documentsMock).toHaveBeenLastCalledWith(expect.objectContaining({ search: 'Document 2' }));
+    expect(screen.getByRole('heading', { name: 'Document 2' })).toBeInTheDocument();
+  });
+
   it('shows stale analysis without blocking metadata editing', async () => {
     documentCoreMock.mockResolvedValue({
       ...core(1),

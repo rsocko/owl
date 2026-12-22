@@ -136,6 +136,11 @@ _EDITABLE_CUSTOM_FIELD_KEYS = {
     MetadataFieldKey.DOCUMENT_AMOUNT,
     MetadataFieldKey.DOCUMENT_DUE_DATE,
     MetadataFieldKey.INVOICE_NUMBER,
+    MetadataFieldKey.PATIENT_NAME,
+    MetadataFieldKey.PROVIDER_NAME,
+    MetadataFieldKey.DATE_OF_SERVICE,
+    MetadataFieldKey.PATIENT_RESPONSIBILITY,
+    MetadataFieldKey.CLAIM_NUMBER,
 }
 _HIDDEN_CUSTOM_FIELD_NAMES = {
     "Action Status",
@@ -574,6 +579,11 @@ def _custom_field_editable(definition: dict[str, Any]) -> bool:
         allowed_types = {
             MetadataFieldKey.ACCOUNT_IDENTIFIER: {"string"},
             MetadataFieldKey.INVOICE_NUMBER: {"string"},
+            MetadataFieldKey.PATIENT_NAME: {"string"},
+            MetadataFieldKey.PROVIDER_NAME: {"string"},
+            MetadataFieldKey.DATE_OF_SERVICE: {"date"},
+            MetadataFieldKey.PATIENT_RESPONSIBILITY: {"integer", "float", "decimal", "monetary"},
+            MetadataFieldKey.CLAIM_NUMBER: {"string"},
             MetadataFieldKey.DOCUMENT_AMOUNT: {"integer", "float", "decimal", "monetary"},
             MetadataFieldKey.DOCUMENT_DUE_DATE: {"date"},
         }
@@ -933,8 +943,25 @@ def _relationship_document_payload(
     document: dict[str, Any],
     taxonomies: dict[str, list[dict[str, Any]]],
 ) -> dict[str, Any]:
-    catalogs = {key: _catalog_map(taxonomies[key]) for key in ("correspondents", "document_types")}
+    catalogs = {
+        key: _catalog_map(taxonomies[key]) for key in ("correspondents", "document_types", "tags")
+    }
     document_id = int(document["id"])
+    raw_tags = document.get("tags")
+    resolved_tags = (
+        [_catalog_value(catalogs["tags"], tag_id) for tag_id in raw_tags]
+        if isinstance(raw_tags, list)
+        else None
+    )
+    in_inbox = None
+    if resolved_tags is not None:
+        if any(
+            tag and str(tag.get("name") or "").strip().casefold() == "inbox"
+            for tag in resolved_tags
+        ):
+            in_inbox = True
+        elif all(tag and not tag.get("unresolved") and tag.get("name") for tag in resolved_tags):
+            in_inbox = False
     return {
         "id": document_id,
         "title": document.get("title") or f"Document #{document_id}",
@@ -945,6 +972,7 @@ def _relationship_document_payload(
         "document_type_name": (
             _catalog_value(catalogs["document_types"], document.get("document_type")) or {}
         ).get("name"),
+        "in_inbox": in_inbox,
         "thumbnail_url": f"/api/statements/documents/{document_id}/thumb",
         "preview_url": f"/api/statements/documents/{document_id}/preview",
     }
