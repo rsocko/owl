@@ -1210,7 +1210,7 @@ describe('DocumentWorkspace actions mode', () => {
 
     expect(await screen.findByText('Do the work')).toBeInTheDocument();
     expect(screen.getByRole('link', { name: /Pay online/ })).toHaveAttribute('href', 'https://example.com/pay');
-    expect(screen.getByRole('link', { name: /Call 5551234567/ })).toHaveAttribute('href', 'tel:5551234567');
+    expect(screen.getByRole('link', { name: /Call 555-123-4567/ })).toHaveAttribute('href', 'tel:5551234567');
     expect(screen.getByRole('link', { name: /Email billing@example.com/ })).toHaveAttribute('href', 'mailto:billing@example.com');
     expect(screen.getByRole('link', { name: /More information/ })).toHaveAttribute('href', 'https://example.com/info');
     expect(screen.getByText('A payment is due.')).toBeInTheDocument();
@@ -1341,17 +1341,24 @@ describe('DocumentWorkspace actions mode', () => {
   });
 
   it('retains refreshed metadata in the queue after switching documents and on a failed revisit', async () => {
-    documentCoreMock.mockResolvedValueOnce({
+    const core = {
       document: {
         id: 101, title: 'Corrected bill', created: '2025-01-08',
+        modified: 'rev-3', tags: [], correspondent: 7, document_type: 8,
         correspondent_value: { name: 'Updated supplier' }, document_type_value: { name: 'Statement' },
       },
+      taxonomies: {
+        tags: [], correspondents: [{ id: 7, name: 'Updated supplier' }],
+        document_types: [{ id: 8, name: 'Statement' }], storage_paths: [], custom_fields: [],
+      },
+      preview_url: '/preview/101', write_enabled: true,
       analysis: { status: 'fresh' },
       action_versions: { '1': 3, '2': 3 },
-    }).mockResolvedValueOnce({
+    };
+    documentCoreMock.mockResolvedValueOnce(core).mockResolvedValueOnce({
       document: { id: 202, title: 'Current renewal', created: null },
       analysis: { status: 'fresh' },
-    }).mockRejectedValueOnce(new Error('Paperless unavailable'));
+    }).mockRejectedValueOnce(new Error('Paperless unavailable')).mockResolvedValueOnce(core);
     renderWorkspace();
     await screen.findByRole('heading', { name: 'Corrected bill' });
     fireEvent.click(screen.getByRole('button', { name: /Insurance renewal/ }));
@@ -1364,12 +1371,13 @@ describe('DocumentWorkspace actions mode', () => {
     fireEvent.click(bill);
     await screen.findByText('Paperless refresh failed. Showing last available metadata.');
     expect(screen.getByRole('heading', { name: 'Corrected bill' })).toBeInTheDocument();
-    fireEvent.click(screen.getByRole('tab', { name: 'Metadata' }));
-    const metadata = screen.getByText('Document metadata').closest<HTMLElement>('.workspace-metadata')!;
-    expect(within(metadata).getByText('Corrected bill')).toBeInTheDocument();
-    expect(within(metadata).getByText('Updated supplier')).toBeInTheDocument();
-    expect(within(metadata).getByText('Statement')).toBeInTheDocument();
-    expect(within(metadata).getByText('Jan 8, 2025')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /Corrected bill/ })).toHaveTextContent('Updated supplier · Statement');
+    fireEvent.click(screen.getByRole('tab', { name: 'Details' }));
+    expect(await screen.findByRole('button', { name: 'Edit Title: Corrected bill' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Edit Correspondent: Updated supplier' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Edit Document type: Statement' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Edit Document date: 2025-01-08' })).toBeInTheDocument();
+    expect(documentCoreMock.mock.calls).toEqual([[101, true], [202, true], [101, true], [101]]);
     fireEvent.click(screen.getByRole('tab', { name: 'Actions 2' }));
     fireEvent.click(screen.getByRole('button', { name: 'Edit Title' }));
     fireEvent.change(screen.getByDisplayValue('Pay electric bill'), { target: { value: 'Updated action' } });
@@ -1444,8 +1452,13 @@ describe('DocumentWorkspace actions mode', () => {
   });
 
   it('sorts by refreshed document dates and clears removed metadata everywhere', async () => {
-    documentCoreMock.mockResolvedValueOnce({
-      document: { id: 101, title: null, created: '2027-01-08', correspondent_value: null, document_type_value: null },
+    documentCoreMock.mockResolvedValue({
+      document: {
+        id: 101, title: null, created: '2027-01-08', modified: 'rev-2', tags: [],
+        correspondent: null, document_type: null, correspondent_value: null, document_type_value: null,
+      },
+      taxonomies: { tags: [], correspondents: [], document_types: [], storage_paths: [], custom_fields: [] },
+      preview_url: '/preview/101', write_enabled: true,
       analysis: { status: 'fresh' },
     });
     const { container } = renderWorkspace();
@@ -1457,9 +1470,14 @@ describe('DocumentWorkspace actions mode', () => {
     fireEvent.click(screen.getByRole('radio', { name: 'Oldest created first' }));
     expect(Array.from(container.querySelectorAll('.document-workspace-queue-item > span > strong'))
       .map((title) => title.textContent)).toEqual(['Insurance renewal', 'Document #101']);
-    fireEvent.click(screen.getByRole('tab', { name: 'Metadata' }));
-    const metadata = screen.getByText('Document metadata').closest<HTMLElement>('.workspace-metadata')!;
-    expect(within(metadata).getAllByText('Not set')).toHaveLength(3);
+    fireEvent.click(screen.getByRole('tab', { name: 'Details' }));
+    expect(await screen.findByRole('button', { name: 'Edit Title: Not set' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Edit Correspondent: Not set' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Edit Document type: Not set' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Edit Document date: 2027-01-08' })).toBeInTheDocument();
+    expect(screen.getByLabelText('Title')).toHaveValue('');
+    expect(screen.getByLabelText('Correspondent')).toHaveValue('');
+    expect(screen.getByLabelText('Document type')).toHaveValue('');
     fireEvent.change(screen.getByLabelText('Search action documents'), { target: { value: 'Utility bill' } });
     expect(screen.queryByRole('button', { name: /Document #101/ })).not.toBeInTheDocument();
   });
