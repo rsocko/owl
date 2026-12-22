@@ -777,6 +777,26 @@ describe('DocumentWorkspace actions mode', () => {
     expect(within(card('Receipt 406')).queryByText(/Amount:/)).not.toBeInTheDocument();
   });
 
+  it('orders receipt evidence across checks and shows its document date', async () => {
+    const receipt = (id: number, rank: number, date: string) => ({
+      document: { id, title: `Receipt ${id}`, document_date: date, created: '2026-01-01', thumbnail_url: `/thumb/${id}`, preview_url: `/preview/${id}` },
+      suggested: true, payment_evidence_rank: rank,
+      recommendation: { source_document_id: id, target_document_id: 101, relationship_type: 'supports',
+        confidence: 0.35, reason_codes: ['possible_payment_receipt'], priority_adjustment: 0, priority_explanation: '' },
+    });
+    relationshipCandidatesMock.mockImplementation((_id, _query, _filters, options) => Promise.resolve({
+      candidates: options.stage === 'quick' ? [receipt(404, 5, '2025-01-01')] : [receipt(405, 100, '2025-12-20')],
+    }));
+    renderWorkspace();
+    fireEvent.click(await screen.findByText('Review documents (1 linked, 2 possible)'));
+    const cards = screen.getAllByRole('button', { name: /Preview Receipt 40/ }).map((button) => button.closest('article')!);
+    expect(within(cards[0]).getByText('Receipt 405')).toBeInTheDocument();
+    expect(within(cards[0]).getByText('Date: 12/20/2025')).toBeInTheDocument();
+    expect(relationshipCandidatesMock).toHaveBeenCalledWith(
+      101, undefined, undefined, expect.objectContaining({ stage: 'quick', purpose: 'payment' }),
+    );
+  });
+
   it('links a suggested receipt without completing the payment', async () => {
     relationshipCandidatesMock.mockResolvedValue({ candidates: [{
       document: { id: 404, title: 'Receipt 404', thumbnail_url: '/thumb/404', preview_url: '/preview/404' },

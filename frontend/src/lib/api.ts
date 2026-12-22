@@ -363,7 +363,7 @@ export const endpoints = {
       documentType?: string;
       amount?: string;
       createdAfter?: string;
-    }, options?: { stage?: 'quick' | 'references'; signal?: AbortSignal }) => {
+    }, options?: { stage?: 'quick' | 'references'; purpose?: 'payment'; signal?: AbortSignal }) => {
       const params = new URLSearchParams();
       if (query?.trim()) params.set('q', query.trim());
       if (filters) {
@@ -374,6 +374,7 @@ export const endpoints = {
         if (filters.createdAfter) params.set('created_after', filters.createdAfter);
       }
       if (options?.stage) params.set('stage', options.stage);
+      if (options?.purpose) params.set('purpose', options.purpose);
       const suffix = params.toString();
       return api.get(`/api/intake/documents/${id}/relationship-candidates${suffix ? `?${suffix}` : ''}`, options?.signal);
     },
