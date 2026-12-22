@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import re
 from typing import Any
 
 from fastapi import APIRouter, HTTPException, Query, Request
@@ -28,6 +29,12 @@ from doc_intelligence_hub.modules.action_queue.obligations import (
 from doc_intelligence_hub.modules.action_queue.relationship_graph import (
     RelationshipGraphNotFoundError,
     build_relationship_graph,
+)
+from doc_intelligence_hub.modules.triage.database import (
+    DismissedPaymentEvidenceSuggestion,
+)
+from doc_intelligence_hub.modules.triage.database import (
+    get_session as get_triage_session,
 )
 from doc_intelligence_hub.modules.triage.duplicates import get_document_metadata
 from doc_intelligence_hub.modules.triage.relationship_projection import (
@@ -80,6 +87,7 @@ class RelationshipProposalRequest(BaseModel):
 class PaymentEvidenceLinkRequest(BaseModel):
     left_document_id: int = Field(gt=0)
     right_document_id: int = Field(gt=0)
+    existing_relationship_only: bool = False
 
 
 @router.get("/graph")
@@ -239,7 +247,32 @@ async def create_payment_evidence_relationship(
     right = enrich(right, right_content)
     left_role = classify_document_role(left)
     right_role = classify_document_role(right)
-    if {left_role, right_role} != {"invoice", "receipt"}:
+    if body.existing_relationship_only:
+        existing = list_document_relationships(body.left_document_id)
+        if not any(
+            item["provenance"] == "user"
+            and item["relationship_type"] != "possible_duplicate"
+            and body.right_document_id in (item["source_document_id"], item["target_document_id"])
+            for item in existing
+        ):
+            raise HTTPException(
+                status_code=409, detail="A user-confirmed document link is required."
+            )
+        if not re.search(r"\breceipts?\b", str(right.get("document_type_name") or ""), re.I):
+            raise HTTPException(
+                status_code=409, detail="The linked document is not a receipt type."
+            )
+        low, high = sorted((body.left_document_id, body.right_document_id))
+        with get_triage_session() as triage:
+            if triage.get(DismissedPaymentEvidenceSuggestion, (low, high)):
+                return {
+                    "created": False,
+                    "skipped": True,
+                    "completion_offer": None,
+                    "projection": None,
+                }
+        receipt, invoice = right, left
+    elif {left_role, right_role} != {"invoice", "receipt"}:
         raise HTTPException(
             status_code=409,
             detail=(
@@ -247,8 +280,9 @@ async def create_payment_evidence_relationship(
                 "to record payment evidence."
             ),
         )
-    receipt = left if left_role == "receipt" else right
-    invoice = left if left_role == "invoice" else right
+    else:
+        receipt = left if left_role == "receipt" else right
+        invoice = left if left_role == "invoice" else right
     receipt_id = int(receipt["id"])
     invoice_id = int(invoice["id"])
 
@@ -279,6 +313,22 @@ async def create_payment_evidence_relationship(
                 status_code=409,
                 detail="The selected invoice does not have a payable obligation to update.",
             )
+
+        if body.existing_relationship_only and action.obligation_id:
+            existing_document = (
+                db.query(ObligationDocument)
+                .filter_by(obligation_id=action.obligation_id, document_id=receipt_id)
+                .first()
+            )
+            if existing_document and (
+                existing_document.excluded or existing_document.role == "receipt"
+            ):
+                return {
+                    "created": False,
+                    "skipped": True,
+                    "completion_offer": None,
+                    "projection": None,
+                }
 
         manually_link_document(db, action, receipt)
         obligation = db.get(Obligation, action.obligation_id) if action.obligation_id else None

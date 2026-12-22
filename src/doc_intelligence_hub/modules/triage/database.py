@@ -112,6 +112,16 @@ class DismissedRelationshipSuggestion(Base):
     created_at = Column(DateTime, nullable=False, default=lambda: datetime.now(UTC))
 
 
+class DismissedPaymentEvidenceSuggestion(Base):
+    """A user-hidden payment-evidence suggestion for an unordered document pair."""
+
+    __tablename__ = "dismissed_payment_evidence_suggestions"
+
+    document_low_id = Column(Integer, primary_key=True)
+    document_high_id = Column(Integer, primary_key=True)
+    created_at = Column(DateTime, nullable=False, default=lambda: datetime.now(UTC))
+
+
 class RelationshipSuggestionSnapshot(Base):
     """Last successful, non-mutating discovery for a document and discovery stage."""
 

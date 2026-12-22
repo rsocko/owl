@@ -591,12 +591,12 @@ describe('DocumentWorkspace inbox mode', () => {
     relationshipCandidatesMock.mockResolvedValue({ candidates: [candidate] });
     renderPage('/inbox?document=1&tab=related');
     expect(await screen.findByText('Suggested document')).toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: 'Dismiss suggestion for Suggested document' }));
-    await waitFor(() => expect(dismissRelationshipMock).toHaveBeenCalledWith(1, 7));
+    fireEvent.click(screen.getByRole('button', { name: 'Not related: Suggested document' }));
+    await waitFor(() => expect(dismissRelationshipMock).toHaveBeenCalledWith(1, 7, 'related'));
     expect(screen.queryByText('Suggested document')).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Show dismissed (1)' }));
     fireEvent.click(screen.getByRole('button', { name: 'Restore' }));
-    await waitFor(() => expect(restoreRelationshipMock).toHaveBeenCalledWith(1, 7));
+    await waitFor(() => expect(restoreRelationshipMock).toHaveBeenCalledWith(1, 7, 'related'));
     expect(await screen.findByText('Suggested document')).toBeInTheDocument();
   });
 

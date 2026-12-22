@@ -39,6 +39,7 @@ const {
   recentSeriesDocumentsMock,
   addSeriesMembersMock,
   dismissRelationshipMock,
+  restoreRelationshipMock,
   createPaymentEvidenceMock,
   createRelationshipMock,
   refreshPaymentTagMock,
@@ -70,6 +71,7 @@ const {
   recentSeriesDocumentsMock: vi.fn(),
   addSeriesMembersMock: vi.fn(),
   dismissRelationshipMock: vi.fn(),
+  restoreRelationshipMock: vi.fn(),
   createPaymentEvidenceMock: vi.fn(),
   createRelationshipMock: vi.fn(),
   refreshPaymentTagMock: vi.fn(),
@@ -106,6 +108,7 @@ vi.mock('../lib/api', async (importOriginal) => ({
       relationshipCandidates: relationshipCandidatesMock,
       relationshipDismissals: relationshipDismissalsMock,
       dismissRelationship: dismissRelationshipMock,
+      restoreRelationship: restoreRelationshipMock,
     },
     relationships: { createPaymentEvidence: createPaymentEvidenceMock, create: createRelationshipMock },
     duplicates: { checkSingle: checkDuplicatesMock },
@@ -463,6 +466,7 @@ describe('DocumentWorkspace actions mode', () => {
     seriesContextMock.mockResolvedValue({ correspondent_id: null, series: [] });
     recentSeriesDocumentsMock.mockResolvedValue([]);
     dismissRelationshipMock.mockResolvedValue({});
+    restoreRelationshipMock.mockResolvedValue({});
     createPaymentEvidenceMock.mockResolvedValue({ completion_offer: null });
     createRelationshipMock.mockResolvedValue({ projection: null });
     documentOcrMock.mockResolvedValue({ text: 'Extracted document text', quality_score: 86 });
@@ -575,7 +579,7 @@ describe('DocumentWorkspace actions mode', () => {
     expect((await within(summary).findByText('Receipts: 1 linked · 1 possible')).parentElement).toHaveClass('review');
     expect((await within(summary).findByText('Transactions: 1 matched · 1 possible')).parentElement).toHaveClass('review');
     fireEvent.click(await screen.findByText('Review documents (1 linked, 1 possible)'));
-    fireEvent.click(screen.getByRole('button', { name: 'Dismiss' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Not payment evidence' }));
     expect((await within(summary).findByText('Receipts: 1 linked')).parentElement).toHaveClass('present');
     expect(updateActionMock).not.toHaveBeenCalled();
   });
@@ -685,8 +689,11 @@ describe('DocumentWorkspace actions mode', () => {
       'href', 'https://paperless.test/documents/303/details',
     );
     fireEvent.click(screen.getByTitle('Close (Esc)'));
-    fireEvent.click(screen.getByRole('button', { name: 'Dismiss' }));
-    await waitFor(() => expect(dismissRelationshipMock).toHaveBeenCalledWith(101, 404));
+    fireEvent.click(screen.getByRole('button', { name: 'Not payment evidence' }));
+    await waitFor(() => expect(dismissRelationshipMock).toHaveBeenCalledWith(101, 404, 'payment'));
+    fireEvent.click(screen.getByText('Show dismissed payment evidence (1)'));
+    fireEvent.click(screen.getByRole('button', { name: 'Restore' }));
+    await waitFor(() => expect(restoreRelationshipMock).toHaveBeenCalledWith(101, 404, 'payment'));
     expect(updateActionMock).not.toHaveBeenCalled();
   });
 
@@ -707,6 +714,53 @@ describe('DocumentWorkspace actions mode', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Link receipt' }));
     await waitFor(() => expect(createPaymentEvidenceMock).toHaveBeenCalledWith({ left_document_id: 101, right_document_id: 404 }));
     expect(updateActionMock).not.toHaveBeenCalled();
+  });
+
+  it('records a user-linked receipt type as evidence but does not promote other related documents', async () => {
+    actionsMock.mockResolvedValue({
+      actions: actions.map((action) => action.id === 1 ? { ...action, linked_documents: [] } : action),
+      total: actions.length,
+    });
+    const relationships = [
+      {
+        id: 'receipt-link', source_document_id: 101, target_document_id: 404,
+        relationship_type: 'related', provenance: 'user', reason_codes: [], direction: 'outgoing',
+        related_document: { id: 404, title: 'Payment record', document_type_name: 'Receipt', thumbnail_url: '/thumb/404', preview_url: '/preview/404' },
+      },
+      {
+        id: 'other-link', source_document_id: 101, target_document_id: 405,
+        relationship_type: 'related', provenance: 'user', reason_codes: [], direction: 'outgoing',
+        related_document: { id: 405, title: 'Receipt mentioned', document_type_name: 'Letter', thumbnail_url: '/thumb/405', preview_url: '/preview/405' },
+      },
+    ];
+    documentRelationshipsMock.mockResolvedValue({ relationships });
+    createPaymentEvidenceMock.mockImplementation(async () => {
+      documentRelationshipsMock.mockResolvedValue({ relationships: [
+        { ...relationships[0], relationship_type: 'supports', reason_codes: ['payment_evidence'] },
+        relationships[1],
+      ] });
+      return { completion_offer: null };
+    });
+    renderWorkspace();
+    await waitFor(() => expect(createPaymentEvidenceMock).toHaveBeenCalledWith({
+      left_document_id: 101, right_document_id: 404, existing_relationship_only: true,
+    }));
+    expect(await screen.findByText(/Review documents \(1 linked, 0 possible\)/)).toBeInTheDocument();
+    expect(createPaymentEvidenceMock).toHaveBeenCalledTimes(1);
+    expect(updateActionMock).not.toHaveBeenCalled();
+  });
+
+  it('does not automatically promote a payment-dismissed linked receipt', async () => {
+    relationshipDismissalsMock.mockResolvedValue({ document_ids: [], payment_document_ids: [404] });
+    documentRelationshipsMock.mockResolvedValue({ relationships: [{
+      id: 'receipt-link', source_document_id: 101, target_document_id: 404,
+      relationship_type: 'related', provenance: 'user', reason_codes: [], direction: 'outgoing',
+      related_document: { id: 404, title: 'Payment record', document_type_name: 'Receipt', thumbnail_url: '/thumb/404', preview_url: '/preview/404' },
+    }] });
+    renderWorkspace();
+    expect(await screen.findByText(/Review documents/)).toBeInTheDocument();
+    await waitFor(() => expect(relationshipDismissalsMock).toHaveBeenCalled());
+    expect(createPaymentEvidenceMock).not.toHaveBeenCalled();
   });
 
   it('suggests a Paperless check for a numbered transaction without linking it automatically', async () => {
