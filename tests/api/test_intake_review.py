@@ -953,7 +953,9 @@ def test_core_exposes_unset_editable_document_fields(client, mock_paperless):
 
 
 @pytest.mark.parametrize("refresh_suggestions", [True, False])
-def test_refresh_returns_updated_document_metadata(client, mock_paperless, monkeypatch, refresh_suggestions):
+def test_refresh_returns_updated_document_metadata(
+    client, mock_paperless, monkeypatch, refresh_suggestions
+):
     intake_review._taxonomy_cache = None
     mock_paperless.get_document.side_effect = [
         _document(),
@@ -996,7 +998,10 @@ def test_refresh_returns_updated_document_metadata(client, mock_paperless, monke
 
     response = client.post(
         "/api/intake/documents/42/refresh",
-        params={"expected_modified": "2026-10-16T12:00:00Z", "refresh_suggestions": refresh_suggestions},
+        params={
+            "expected_modified": "2026-10-16T12:00:00Z",
+            "refresh_suggestions": refresh_suggestions,
+        },
     )
 
     assert response.status_code == 200
