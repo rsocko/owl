@@ -60,6 +60,7 @@ type SchedulesResponse = {
   statement_gap_check?: ScheduleConfig;
   action_queue?: ScheduleConfig;
   eob_matching?: ScheduleConfig;
+  relationship_suggestion_prefetch?: ScheduleConfig;
   payment_evidence_refresh?: ScheduleConfig;
 };
 
@@ -116,6 +117,7 @@ type ScheduleDrafts = {
   statement_gap_check: Required<ScheduleConfig>;
   action_queue: Required<ScheduleConfig>;
   eob_matching: Required<ScheduleConfig>;
+  relationship_suggestion_prefetch: Required<ScheduleConfig>;
   payment_evidence_refresh: Required<ScheduleConfig>;
 };
 
@@ -178,6 +180,11 @@ function normalizeSchedules(payload?: SchedulesResponse | null): ScheduleDrafts 
       cron: payload?.eob_matching?.cron ?? '0 2 * * *',
       limit: payload?.eob_matching?.limit ?? 200,
       enabled: payload?.eob_matching?.enabled ?? true,
+    },
+    relationship_suggestion_prefetch: {
+      cron: payload?.relationship_suggestion_prefetch?.cron ?? '*/15 * * * *',
+      limit: payload?.relationship_suggestion_prefetch?.limit ?? 4,
+      enabled: payload?.relationship_suggestion_prefetch?.enabled ?? true,
     },
     payment_evidence_refresh: {
       cron: payload?.payment_evidence_refresh?.cron ?? '*/30 * * * *',
@@ -638,7 +645,7 @@ export default function Settings() {
             <StatCard title="Writeback mode" metric={connection.writeToPaperless ? 'Enabled' : 'Read-only'} desc="Controls whether downstream automations can write metadata back to Paperless." status={{ label: connection.writeToPaperless ? 'Writable' : 'Safe mode', tone: connection.writeToPaperless ? 'success' : 'warning' }} />
             <StatCard title="Configured model" metric={llm.model || '—'} desc={llm.baseUrl || 'No LLM gateway URL configured.'} status={{ label: modelsInfo?.available === true ? 'Available' : modelsInfo?.available === false ? 'Missing' : 'Unchecked', tone: modelsInfo?.available === true ? 'success' : modelsInfo?.available === false ? 'danger' : 'warning' }} />
             <StatCard title="Tyrion" metric={tyrionConnection.configured ? (tyrionConnection.source === 'configuration' ? 'Configured' : 'Saved') : 'Not configured'} desc={tyrionVerification.message ?? (tyrionConnection.last_synced_at ? `Last synchronized ${parseApiDate(tyrionConnection.last_synced_at).toLocaleString()}` : 'Connection has not been verified in this session.')} status={tyrionStatus} />
-            <StatCard title="Enabled schedules" metric={enabledSchedules} desc="Statement discovery, gap checks, EOB matching, and the action queue are all scheduled by the built-in scheduler." />
+            <StatCard title="Enabled schedules" metric={enabledSchedules} desc="The built-in scheduler manages discovery, matching, action processing, and related-document suggestions." />
           </StatGrid>
 
           <div className="section" style={{ marginTop: 20 }}>
@@ -910,6 +917,7 @@ export default function Settings() {
                   ['statement_gap_check', 'Statement gap check'],
                   ['eob_matching', 'EOB matching'],
                   ['action_queue', 'Action queue'],
+                  ['relationship_suggestion_prefetch', 'Related-document suggestions'],
                   ['payment_evidence_refresh', 'Background payment checks'],
                 ] as const).map(([key, label]) => (
                   <div key={key} style={{ border: '1px solid var(--border)', borderRadius: 'var(--radius-sm)', padding: 16, background: 'var(--bg)' }}>
@@ -960,13 +968,13 @@ export default function Settings() {
                             id={`${key}-limit`}
                             type="number"
                             min={1}
-                            max={key === 'payment_evidence_refresh' ? 5 : 500}
+                            max={key === 'relationship_suggestion_prefetch' ? 4 : key === 'payment_evidence_refresh' ? 5 : 500}
                             value={schedules[key].limit}
                             onChange={(event) => setSchedules((current) => ({
                               ...current,
                               [key]: {
                                 ...current[key],
-                                limit: Number(event.target.value) || 1,
+                                limit: Math.min(key === 'relationship_suggestion_prefetch' ? 4 : 500, Math.max(1, Number(event.target.value) || 1)),
                               },
                             }))}
                           />

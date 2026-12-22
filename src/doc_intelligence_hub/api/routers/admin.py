@@ -99,6 +99,10 @@ class ScheduleConfig(BaseModel):
     enabled: bool = True
 
 
+class RelationshipPrefetchScheduleConfig(ScheduleConfig):
+    limit: int | None = Field(default=None, ge=1, le=4)
+
+
 class PaymentEvidenceScheduleConfig(ScheduleConfig):
     limit: int | None = Field(default=None, ge=1, le=5)
 
@@ -108,6 +112,7 @@ class SchedulesUpdate(BaseModel):
     statement_gap_check: ScheduleConfig | None = None
     action_queue: ScheduleConfig | None = None
     eob_matching: ScheduleConfig | None = None
+    relationship_suggestion_prefetch: RelationshipPrefetchScheduleConfig | None = None
     payment_evidence_refresh: PaymentEvidenceScheduleConfig | None = None
 
 
@@ -132,6 +137,7 @@ async def update_schedules(request: Request, body: SchedulesUpdate) -> dict[str,
         "statement_gap_check",
         "action_queue",
         "eob_matching",
+        "relationship_suggestion_prefetch",
         "payment_evidence_refresh",
     ):
         update = getattr(body, key, None)

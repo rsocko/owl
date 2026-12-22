@@ -18,6 +18,7 @@ type NavEntry = NavItem | NavGroup;
 const NAV_ENTRIES: NavEntry[] = [
   { to: '/', label: 'Overview' },
   { to: '/inbox', label: 'Inbox' },
+  { to: '/mobile-triage', label: 'Mobile Triage' },
   { to: '/actions', label: 'Actions' },
   { to: '/needs-review', label: 'Needs Review' },
   {

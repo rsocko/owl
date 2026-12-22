@@ -112,6 +112,28 @@ class DismissedRelationshipSuggestion(Base):
     created_at = Column(DateTime, nullable=False, default=lambda: datetime.now(UTC))
 
 
+class RelationshipSuggestionSnapshot(Base):
+    """Last successful, non-mutating discovery for a document and discovery stage."""
+
+    __tablename__ = "relationship_suggestion_snapshots"
+
+    document_id = Column(Integer, primary_key=True)
+    stage = Column(String, primary_key=True)
+    document_json = Column(Text, nullable=False)
+    response_json = Column(Text, nullable=False)
+    fetched_at = Column(DateTime, nullable=False, default=lambda: datetime.now(UTC), index=True)
+
+
+class RelationshipPrefetchState(Base):
+    """Most recent background discovery attempt, including failures."""
+
+    __tablename__ = "relationship_prefetch_state"
+
+    document_id = Column(Integer, primary_key=True)
+    attempted_at = Column(DateTime, nullable=False, index=True)
+    last_error = Column(Text, nullable=True)
+
+
 class RelationshipScanRun(Base):
     """Durable status and aggregate results for a historical relationship scan."""
 

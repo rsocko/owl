@@ -23,6 +23,39 @@ more** at the end of the list to retrieve the next page.
 Paperless must contain a tag named `Inbox`. If that tag is missing, OWL reports
 the configuration problem instead of showing an empty or broader queue.
 
+## Mobile Triage
+
+Open **Mobile Triage** from navigation for a card-by-card review. **Ready to
+review** shows stored relationship suggestions and existing payment indicators;
+opening it does not start a relationship scan or a Tyrion payment check. Dated
+items come first, with evidence cards ahead of manual work when dates match.
+Suggestions can be stale or limited, and neither a receipt nor a PAID tag
+alone proves settlement. View the original documents before deciding.
+Relationship choices match the Related workspace, including adding both
+documents to an existing reviewed recurring series. When OWL can infer a
+specific notice relationship, accepting its Related suggestion preserves that
+underlying relationship type.
+
+Choose **View all items** for manual action and Inbox review. Inbox cards open
+the existing Inbox workspace for metadata correction and filing, preserving its
+conflict handling and separate action decisions. Action cards allow editing or
+marking an action done; transaction confirmation follows the existing payment
+review safeguards. Manual payment and relationship checks are available only in
+the all-items path. Skips last for the current session, and a dismissed
+relationship suggestion can be undone; links and payment decisions are not
+silently reversed.
+
+When the built-in scheduler is enabled, OWL prefetches relationship suggestions
+for active action documents and the Paperless Inbox in small rotating batches
+(four documents every 15 minutes by default). This discovery does not create
+links or check Tyrion. The Related tab's quick and reference checks also save
+their results for Mobile Triage. Background failures and old results are
+indicated in the queue. A new installation may initially have no cached
+suggestions; the first scheduled pass can take up to 15 minutes. Change or
+disable **Related-document suggestions** under **Settings → Schedules**.
+The separate **Background payment checks** schedule is opt-in and uses the
+existing payment-review safeguards; opening Mobile Triage never starts it.
+
 ## Review workflow
 
 The workspace keeps the live document date, correspondent, and document type
