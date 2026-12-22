@@ -265,6 +265,12 @@ open-status results. MC must retire existing tasks for these records and must no
 create new open tasks from them. This connector projection does not change OWL's
 stored lifecycle status.
 
+Status and snooze writes to a superseded action return HTTP `409` with
+`error.code=action_superseded` and `error.superseded_by_action_id` identifying
+the surviving action. The connector checks this atomically with the mutation;
+Mission Control must retain unsent edits as a conflict rather than retrying them
+against the superseded action.
+
 ### Readiness and review fields
 
 The following fields are additive. Older consumers may ignore them, but MC task

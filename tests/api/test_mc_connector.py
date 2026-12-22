@@ -5,6 +5,9 @@ from __future__ import annotations
 from datetime import datetime
 from unittest.mock import AsyncMock, patch
 
+import pytest
+from sqlalchemy import event
+
 from doc_intelligence_hub.modules.action_queue.database import (
     Action,
     ActionFeedback,
@@ -119,6 +122,99 @@ class TestMCListActions:
 
 class TestMCUpdateAction:
     """Tests for PATCH /api/action-queue/actions/{id}."""
+
+    @pytest.mark.parametrize(
+        ("method", "path", "body"),
+        [
+            ("patch", "", {"status": "pending"}),
+            ("patch", "", {"status": "completed"}),
+            ("post", "/snooze", {"until": "2099-01-01T09:00:00Z"}),
+        ],
+    )
+    def test_superseded_action_rejects_status_and_snooze(
+        self, client, seed_actions, method, path, body
+    ):
+        db = get_session()
+        try:
+            action = db.query(Action).filter_by(status="pending").first()
+            action_id = action.id
+            action.superseded_by_action_id = 999
+            action.action_ready = False
+            action.review_state = "linked_document"
+            db.commit()
+        finally:
+            db.close()
+
+        patcher, enricher = _paperless_enricher()
+        with patcher:
+            response = getattr(client, method)(
+                f"/api/action-queue/actions/{action_id}{path}", json=body
+            )
+            enricher.sync_status.assert_not_awaited()
+
+        assert response.status_code == 409
+        assert response.json()["error"] == {
+            "code": "action_superseded",
+            "superseded_by_action_id": "999",
+        }
+        db = get_session()
+        try:
+            stored = db.query(Action).filter_by(id=action_id).one()
+            assert stored.status == "pending"
+            assert stored.snoozed_until is None
+        finally:
+            db.close()
+
+    def test_supersession_before_reservation_rejects_stale_write(self, client, seed_actions):
+        db = get_session()
+        try:
+            action_id = db.query(Action).filter_by(status="pending").first().id
+        finally:
+            db.close()
+
+        superseded = False
+        engines = []
+
+        def supersede_before_reservation(
+            connection, cursor, statement, parameters, context, executemany
+        ):
+            nonlocal superseded
+            if superseded or not statement.lstrip().upper().startswith("UPDATE ACTIONS"):
+                return
+            superseded = True
+            other = get_session()
+            try:
+                action = other.query(Action).filter_by(id=action_id).one()
+                action.superseded_by_action_id = 999
+                other.commit()
+            finally:
+                other.close()
+
+        def instrumented_session():
+            session = get_session()
+            engine = session.get_bind()
+            engines.append(engine)
+            event.listen(engine, "before_cursor_execute", supersede_before_reservation)
+            return session
+
+        with patch(
+            "doc_intelligence_hub.api.routers.mc_connector.get_aq_session",
+            side_effect=instrumented_session,
+        ):
+            response = client.patch(
+                f"/api/action-queue/actions/{action_id}", json={"status": "completed"}
+            )
+        for engine in engines:
+            event.remove(engine, "before_cursor_execute", supersede_before_reservation)
+
+        assert superseded
+        assert response.status_code == 409
+        assert response.json()["error"]["code"] == "action_superseded"
+        db = get_session()
+        try:
+            assert db.query(Action).filter_by(id=action_id).one().status == "pending"
+        finally:
+            db.close()
 
     def test_mark_done(self, client, seed_actions):
         actions = client.get("/api/action-queue/actions?status=pending").json()
