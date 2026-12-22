@@ -1,3 +1,4 @@
+import { parseApiDate } from '../lib/dateTime';
 import { Fragment, useCallback, useEffect, useState } from 'react';
 import { Badge, Button, EmptyState, ErrorState, PageHeader, SkeletonLoader, Toast } from '../components/ui';
 import { endpoints } from '../lib/api';
@@ -43,13 +44,13 @@ type ToastState = { message: string; tone: 'success' | 'error' };
 
 function fmtDate(iso: string | null): string {
   if (!iso) return '—';
-  const d = new Date(iso);
+  const d = parseApiDate(iso);
   return d.toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' });
 }
 
 function fmtTime(iso: string | null): string {
   if (!iso) return '';
-  const d = new Date(iso);
+  const d = parseApiDate(iso);
   return d.toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' });
 }
 

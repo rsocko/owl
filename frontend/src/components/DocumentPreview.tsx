@@ -1,3 +1,4 @@
+import { parseApiDate } from '../lib/dateTime';
 import { useEffect, useState } from 'react';
 import { endpoints, type DocumentSummaryModel } from '../lib/api';
 import DocumentViewerModal from './DocumentViewerModal';
@@ -32,7 +33,7 @@ interface DocumentPreviewProps {
 
 function formatDate(value?: string | null) {
   if (!value) return '—';
-  const d = new Date(value);
+  const d = parseApiDate(value);
   return Number.isNaN(d.getTime()) ? value : d.toLocaleDateString();
 }
 

@@ -1,3 +1,4 @@
+import { parseApiDate } from '../lib/dateTime';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { Badge, Button, Card, EmptyState, ErrorState, PageHeader, SkeletonLoader, StatCard, StatGrid, Toast, type Tone } from '../components/ui';
@@ -69,7 +70,7 @@ export function statusTone(status: string): Tone {
 
 export function formatDate(value?: string | null) {
   if (!value) return '—';
-  const d = new Date(value);
+  const d = parseApiDate(value);
   return Number.isNaN(d.getTime()) ? value : d.toLocaleString();
 }
 

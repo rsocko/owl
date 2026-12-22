@@ -1,3 +1,4 @@
+import { parseApiDate } from '../lib/dateTime';
 import { ArrowLeft, RefreshCw, Settings2 } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { endpoints } from '../lib/api';
@@ -216,7 +217,7 @@ export default function OcrFocusInspector({
     : detail?.has_accepted_ocr_candidate
       ? 'Scores describe the pre-acceptance version'
       : detail?.assessed_at
-        ? `Assessed ${new Date(detail.assessed_at).toLocaleString()}`
+        ? `Assessed ${parseApiDate(detail.assessed_at).toLocaleString()}`
         : 'Not yet assessed';
 
   const suggestedRead = useMemo(() => {

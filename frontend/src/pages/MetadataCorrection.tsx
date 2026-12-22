@@ -1,3 +1,4 @@
+import { parseApiDate } from '../lib/dateTime';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
 import {
@@ -159,7 +160,7 @@ function getFieldStatus(
 
 function formatDate(value?: string | null): string {
   if (!value) return '';
-  const d = new Date(value);
+  const d = parseApiDate(value);
   if (Number.isNaN(d.getTime())) return value;
   return d.toLocaleString();
 }
