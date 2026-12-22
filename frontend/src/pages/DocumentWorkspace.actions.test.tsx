@@ -2,6 +2,7 @@ import { act, fireEvent, render, screen, waitFor, within } from '@testing-librar
 import { MemoryRouter } from 'react-router-dom';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import DocumentWorkspace from './DocumentWorkspace';
+import { ApiError } from '../lib/api';
 
 vi.mock('../components/OcrFocusInspector', () => ({
   default: ({ documentId, onReturn }: { documentId: number; onReturn?: () => void }) => (
@@ -72,7 +73,8 @@ const {
   checkDuplicatesMock: vi.fn(),
 }));
 
-vi.mock('../lib/api', () => ({
+vi.mock('../lib/api', async (importOriginal) => ({
+  ...await importOriginal<typeof import('../lib/api')>(),
   endpoints: {
     documentSources: { seriesContext: seriesContextMock, recentSeriesDocuments: recentSeriesDocumentsMock, addSeriesMembers: addSeriesMembersMock },
     actionQueue: {
@@ -1513,6 +1515,98 @@ describe('DocumentWorkspace actions mode', () => {
       'Payment reconciliation request was rejected.',
     );
     expect(within(dialog).getByRole('button', { name: 'Confirm and complete' })).toBeEnabled();
+  });
+
+  it('refreshes a stale payment check and uses the new revision on retry', async () => {
+    actionsMock.mockResolvedValue({
+      actions: actions.map((action) => (
+        action.id === 1 ? { ...action, obligation_id: 'obligation-1' } : { ...action }
+      )),
+      total: actions.length,
+    });
+    paymentCheckMock
+      .mockResolvedValueOnce({ payment_check: { state: 'unchecked', revision: 'v1:2:1', candidates: [] } })
+      .mockResolvedValueOnce({ payment_check: { state: 'unchecked', revision: 'v1:2:2', candidates: [] } });
+    checkPaymentMock.mockRejectedValueOnce(new ApiError('stale', 409, {
+      error: { code: 'payment_check_revision_conflict' },
+    }));
+    renderWorkspace();
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Check for payment' }));
+    expect(await screen.findByText('Payment details changed. Review the refreshed results and try again.')).toBeInTheDocument();
+    expect(checkPaymentMock).toHaveBeenCalledTimes(1);
+    fireEvent.click(screen.getByRole('button', { name: 'Check for payment' }));
+    await waitFor(() => expect(checkPaymentMock).toHaveBeenLastCalledWith('1', {
+      revision: 'v1:2:2',
+      idempotency_key: 'owl-check-payment:1:v1:2:2',
+    }));
+  });
+
+  it('closes a stale confirmation and requires review of refreshed candidates', async () => {
+    actionsMock.mockResolvedValue({
+      actions: actions.map((action) => (
+        action.id === 1 ? { ...action, obligation_id: 'obligation-1' } : { ...action }
+      )),
+      total: actions.length,
+    });
+    paymentCheckMock.mockResolvedValueOnce({
+      payment_check: {
+        state: 'posted_match', revision: 'v1:2:3', candidates: [
+          { id: 'old', payee: 'Old candidate', amount: 82.45, status: 'posted' },
+        ],
+      },
+    }).mockResolvedValueOnce({
+      payment_check: {
+        state: 'posted_match', revision: 'v1:2:4', candidates: [
+          { id: 'new', payee: 'New candidate', amount: 82.45, status: 'posted' },
+        ],
+      },
+    });
+    reviewPaymentCandidateMock.mockRejectedValueOnce(new ApiError('stale', 409, {
+      error: { code: 'payment_reconciliation_revision_conflict' },
+    }));
+    renderWorkspace();
+
+    fireEvent.click(await screen.findByText('Review 1 transaction'));
+    fireEvent.click(screen.getByRole('button', { name: 'Confirm match' }));
+    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Confirm and complete' }));
+
+    expect(await screen.findByText('Payment details changed. Review the refreshed results and try again.')).toBeInTheDocument();
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    expect(reviewPaymentCandidateMock).toHaveBeenCalledTimes(1);
+    expect(screen.queryByText('Old candidate')).not.toBeInTheDocument();
+    expect(await screen.findByText('New candidate')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Confirm match' }));
+    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Confirm and complete' }));
+    await waitFor(() => expect(reviewPaymentCandidateMock).toHaveBeenLastCalledWith('1', expect.objectContaining({
+      revision: 'v1:2:4',
+      evidence_id: 'new',
+    })));
+  });
+
+  it('disables stale candidates when refreshing after a conflict fails', async () => {
+    actionsMock.mockResolvedValue({
+      actions: actions.map((action) => (
+        action.id === 1 ? { ...action, obligation_id: 'obligation-1' } : { ...action }
+      )),
+      total: actions.length,
+    });
+    paymentCheckMock.mockResolvedValueOnce({
+      payment_check: { state: 'posted_match', revision: 'v1:2:3', candidates: [
+        { id: 'old', payee: 'Old candidate', amount: 82.45, status: 'posted' },
+      ] },
+    }).mockRejectedValueOnce(new Error('Network unavailable'));
+    reviewPaymentCandidateMock.mockRejectedValueOnce(new ApiError('stale', 409, {
+      error: { code: 'payment_check_revision_conflict' },
+    }));
+    renderWorkspace();
+
+    fireEvent.click(await screen.findByText('Review 1 transaction'));
+    fireEvent.click(screen.getByRole('button', { name: 'Confirm match' }));
+    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Confirm and complete' }));
+    expect(await screen.findByText('Payment details changed, but could not be refreshed. Retry the payment check.')).toBeInTheDocument();
+    expect(screen.queryByText('Old candidate')).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Retry check' })).toBeEnabled();
   });
 
   it('explains the full ranked result set when no candidate meets the threshold', async () => {
