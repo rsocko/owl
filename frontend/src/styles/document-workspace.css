@@ -983,8 +983,18 @@
 .payment-paid-tag { padding: .2rem .45rem; border-radius: .25rem; color: #195b36; background: #e2f1e7; font-size: .65rem; }
 .payment-evidence-documents { align-items: flex-start; }
 .payment-receipts { flex: 1; min-width: 0; font-size: .7rem; }
+.payment-receipts-toolbar { display: flex; justify-content: flex-end; margin-bottom: .35rem; }
 .payment-receipts summary, .payment-review-disclosure > summary { cursor: pointer; font-weight: 700; }
-.payment-receipt { display: flex; gap: .7rem; padding: .65rem 0; border-top: 1px solid var(--border); }
+.payment-receipt-group-heading { display: flex; align-items: center; gap: .4rem; margin: .85rem 0 .4rem; color: var(--text-muted); font-size: .66rem; text-transform: uppercase; }
+.payment-receipt-group-heading span { padding: .1rem .35rem; border-radius: 1rem; background: var(--surface-hover); }
+.payment-receipt { display: flex; gap: .7rem; margin-top: .4rem; padding: .65rem; border: 1px solid var(--border); border-radius: .5rem; background: var(--card); }
+.payment-receipt-linked { border-color: color-mix(in srgb, var(--success) 48%, var(--border)); background: var(--success-bg); }
+.payment-receipt-content { flex: 1; min-width: 0; }
+.payment-receipt-heading { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: flex-start; gap: .35rem; }
+.payment-receipt-heading strong { min-width: 0; overflow-wrap: anywhere; }
+.payment-receipt-status { display: inline-flex; align-items: center; gap: .25rem; padding: .2rem .4rem; border-radius: .3rem; background: var(--surface-hover); color: var(--text-muted); font-size: .65rem; font-weight: 700; }
+.payment-receipt-status.linked { background: color-mix(in srgb, var(--success) 18%, var(--success-bg)); color: var(--success); }
+.payment-receipt-meta { display: flex; flex-wrap: wrap; gap: .2rem .8rem; margin-top: .3rem; color: var(--text-muted); }
 .payment-receipt-thumb { padding: 0; width: 3.5rem; height: 4.5rem; flex: 0 0 3.5rem; overflow: hidden; border: 1px solid var(--border); background: var(--surface); cursor: pointer; }
 .payment-receipt-thumb img { width: 100%; height: 100%; object-fit: cover; object-position: top; }
 .payment-receipt p { margin: .25rem 0; color: var(--text-muted); }

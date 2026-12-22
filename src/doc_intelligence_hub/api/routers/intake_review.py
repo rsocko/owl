@@ -104,6 +104,7 @@ from doc_intelligence_hub.modules.triage.database import (
 from doc_intelligence_hub.modules.triage.database import init_db as init_triage_db
 from doc_intelligence_hub.modules.triage.reference_discovery import (
     extract_explicit_references,
+    extract_title_references,
     resolve_references,
 )
 from doc_intelligence_hub.modules.triage.relationship_discovery import (
@@ -942,6 +943,8 @@ def _native_document_payload(
 def _relationship_document_payload(
     document: dict[str, Any],
     taxonomies: dict[str, list[dict[str, Any]]],
+    *,
+    metadata: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     catalogs = {
         key: _catalog_map(taxonomies[key]) for key in ("correspondents", "document_types", "tags")
@@ -962,6 +965,15 @@ def _relationship_document_payload(
             in_inbox = True
         elif all(tag and not tag.get("unresolved") and tag.get("name") for tag in resolved_tags):
             in_inbox = False
+    metadata = metadata if metadata is not None else _relationship_metadata(document, taxonomies)
+    invoice_number = metadata.get("invoice_number")
+    if invoice_number in (None, ""):
+        invoice_references = [
+            ref.value
+            for ref in extract_title_references(str(document.get("title") or ""))
+            if ref.kind == "invoice"
+        ]
+        invoice_number = invoice_references[0] if len(invoice_references) == 1 else None
     return {
         "id": document_id,
         "title": document.get("title") or f"Document #{document_id}",
@@ -973,6 +985,9 @@ def _relationship_document_payload(
             _catalog_value(catalogs["document_types"], document.get("document_type")) or {}
         ).get("name"),
         "in_inbox": in_inbox,
+        "invoice_number": invoice_number,
+        "amount": metadata.get("amount"),
+        "document_date": metadata.get("document_date"),
         "thumbnail_url": f"/api/statements/documents/{document_id}/thumb",
         "preview_url": f"/api/statements/documents/{document_id}/preview",
     }
@@ -989,7 +1004,7 @@ def _relationship_metadata(
     }
     field_names = {
         int(item["id"]): str(item["name"])
-        for item in taxonomies["custom_fields"]
+        for item in taxonomies.get("custom_fields", [])
         if isinstance(item.get("id"), int) and item.get("name")
     }
     document_types = {
@@ -2006,9 +2021,7 @@ async def get_intake_relationship_candidates(
             candidates.append(
                 {
                     "document": {
-                        **_relationship_document_payload(document, taxonomies),
-                        "amount": candidate_metadata.get("amount"),
-                        "document_date": candidate_metadata.get("document_date"),
+                        **_relationship_document_payload(document, taxonomies, metadata=candidate_metadata),
                     },
                     "suggested": not bool(query),
                     "recommendation": recommendation,

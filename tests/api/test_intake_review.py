@@ -61,6 +61,29 @@ def test_related_document_inbox_status_uses_paperless_tags(tags, expected):
     assert payload["in_inbox"] is expected
 
 
+@pytest.mark.parametrize(
+    ("title", "fields", "expected_invoice", "expected_amount"),
+    [
+        ("Receipt Invoice 1048", [], "1048", None),
+        ("Receipt Invoice 1048", [{"field": 10, "value": "A-42"}, {"field": 11, "value": 0}], "A-42", 0),
+        ("Receipt 1048", [], None, None),
+        ("Invoice 1048 and Invoice 1072", [], None, None),
+    ],
+)
+def test_related_document_receipt_metadata(title, fields, expected_invoice, expected_amount):
+    payload = intake_review._relationship_document_payload(
+        _document(title=title, custom_fields=fields),
+        {
+            "correspondents": [],
+            "document_types": [],
+            "tags": [],
+            "custom_fields": [{"id": 10, "name": "Invoice Number"}, {"id": 11, "name": "Amount"}],
+        },
+    )
+    assert payload["invoice_number"] == expected_invoice
+    assert payload["amount"] == expected_amount
+
+
 def test_related_documents_endpoint_returns_current_inbox_status(
     client, mock_paperless, monkeypatch
 ):
@@ -440,16 +463,28 @@ def test_relationship_candidates_suggest_same_recurring_series(client, mock_pape
 
 def test_relationship_candidates_classify_receipt_as_payment_evidence(client, mock_paperless):
     intake_review._taxonomy_cache = None
+    mock_paperless.list_custom_fields.return_value = [
+        {"id": 10, "name": "Invoice Number"},
+        {"id": 11, "name": "Amount"},
+    ]
     mock_paperless.get_document.return_value = _document(title="New invoice 4826")
     mock_paperless.list_documents.return_value = [
         _document(title="New invoice 4826"),
-        _document(id=77, title="Pool Fence - 4826 Payment Receipt", created="2026-02-05"),
+        _document(
+            id=77,
+            title="Pool Fence - 4826 Payment Receipt",
+            created="2026-02-05",
+            custom_fields=[{"field": 10, "value": "4826"}, {"field": 11, "value": "24.50"}],
+        ),
     ]
 
     response = client.get("/api/intake/documents/42/relationship-candidates")
 
     assert response.status_code == 200
-    recommendation = response.json()["candidates"][0]["recommendation"]
+    candidate = response.json()["candidates"][0]
+    assert candidate["document"]["invoice_number"] == "4826"
+    assert candidate["document"]["amount"] == "24.50"
+    recommendation = candidate["recommendation"]
     assert recommendation["source_document_id"] == 77
     assert recommendation["target_document_id"] == 42
     assert recommendation["relationship_type"] == "supports"
