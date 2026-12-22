@@ -942,6 +942,36 @@ describe('DocumentWorkspace actions mode', () => {
     },
   );
 
+  it.each([
+    ['payee_strong', 'Similar payee (strong)', 'Vendor: similar (strong)'],
+    ['payee_partial', 'Similar payee (partial)', 'Vendor: similar (partial)'],
+    ['payee_none', null, 'Vendor: no match'],
+    ['payee_notprovided', null, 'Vendor: not used'],
+  ])('distinguishes %s payees from exact matches', async (reason, iconLabel, explanation) => {
+    actionsMock.mockResolvedValue({ actions: actions.map((action) => action.id === 1 ? { ...action, obligation_id: 'obligation-1' } : action), total: actions.length });
+    paymentCheckMock.mockResolvedValue({ payment_check: {
+      state: 'multiple_matches', revision: 'v1', candidates: [{
+        id: 'lima', payee: 'Lima Brothers Irrigat', amount: 95, currency: 'USD',
+        status: 'pending', confidence: 'medium', score: 83, match_reasons: [reason, 'amount_exact'],
+      }],
+    } });
+    renderWorkspace();
+    fireEvent.click(await screen.findByText('Review 1 transaction'));
+    const candidates = within(screen.getByRole('region', { name: 'Payment candidates' }));
+    expect(candidates.queryByLabelText('Exact payee')).not.toBeInTheDocument();
+    if (iconLabel) {
+      expect(candidates.getByRole('img', { name: iconLabel })).toBeInTheDocument();
+    } else {
+      expect(candidates.queryByRole('img', { name: /Similar payee/ })).not.toBeInTheDocument();
+    }
+    expect(candidates.getByLabelText('Exact amount')).toBeInTheDocument();
+    expect(candidates.getByText(/Match score: L <70%, M 70–<90%, H ≥90%/)).toBeInTheDocument();
+    fireEvent.click(candidates.getByLabelText(/Match reasons for Lima Brothers Irrigat/));
+    expect(candidates.getByText(explanation)).toBeVisible();
+    expect(candidates.getByText('M · 83%')).toBeInTheDocument();
+    expect(bulkMock).not.toHaveBeenCalled();
+  });
+
   it('formats transaction dates and expands long account names without hiding pending status', async () => {
     actionsMock.mockResolvedValue({ actions: actions.map((action) => action.id === 1 ? { ...action, obligation_id: 'obligation-1' } : action), total: actions.length });
     const accountName = 'Example Financial Cooperative Rewards Credit Card';

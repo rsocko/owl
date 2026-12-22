@@ -203,6 +203,12 @@ the action. Open a receipt thumbnail to review
 the document, or link or dismiss a suggestion. The Related tab remains available
 for broader search and restoring dismissed suggestions. The score on a transaction
 is a matching score, not a calibrated probability; open it for the signals.
+Transaction confidence is **Low** below 70%, **Medium** from 70% to below 90%,
+and **High** at 90% or above. Tyrion weights amount at 55%, date at 25%, payee at
+15%, and account at 5%. A high score alone does not prove payment; candidates
+within five score points can still be ambiguous. Exact payees show a check mark;
+non-exact strong or partial payee similarities show a `~` icon, with the strength
+explained in the score details. Unmatched payees have no match icon.
 When a transaction payee identifies a check number, OWL also looks for matching
 Paperless check titles and check-number custom fields. These are suggestions to
 review and link, not proof of settlement. Related search uses Paperless full text
