@@ -8,6 +8,8 @@
   border-radius: var(--radius);
   overflow: hidden;
 }
+.document-browser.browser-views-collapsed { grid-template-columns: 3.5rem minmax(0, 1fr); }
+.app-main:has(.browser-split-mode) { max-width: none; }
 
 .browser-rail {
   padding: 18px 12px;
@@ -15,7 +17,11 @@
   border-right: 1px solid var(--border);
 }
 
-.browser-rail > strong, .browser-rail h3 { display: block; margin: 0 8px 10px; font-size: .85rem; }
+.browser-rail-heading { display: flex; justify-content: space-between; align-items: center; gap: .35rem; margin-bottom: 10px; }
+.browser-rail-heading strong, .browser-rail h3 { display: block; margin: 0 8px; font-size: .85rem; }
+.document-browser .browser-rail-collapse { display: grid; }
+.browser-views-collapsed .browser-rail { padding-inline: .7rem; }
+.browser-views-collapsed .browser-rail-heading { justify-content: center; }
 .browser-rail h3 { margin-top: 20px; color: var(--text-muted); }
 .browser-rail details { margin-top: 8px; }
 .browser-rail summary { padding: 8px; cursor: pointer; font-weight: 650; }
@@ -75,6 +81,24 @@
 .browser-documents.list.small .browser-thumbnail { height: 80px; }
 .browser-documents.list.large .browser-document { grid-template-columns: 150px minmax(0, 1fr); }
 .browser-documents.list.large .browser-thumbnail { height: 150px; }
+.browser-split { display: grid; grid-template-columns: minmax(280px, 330px) minmax(0, 1fr); min-height: 42rem; border: 1px solid var(--border); border-radius: var(--radius-sm); }
+.browser-split-list { min-width: 0; max-height: 70rem; display: flex; flex-direction: column; border-right: 1px solid var(--border); background: var(--accent-bg); }
+.browser-split-list .document-workspace-tools { padding-top: .75rem; }
+.document-browser .browser-split-list .document-workspace-search input { padding: 0; border: 0; background: transparent; }
+.browser-split-list .document-workspace-queue { min-height: 8rem; }
+.browser-split-list .document-thumbnail-unavailable { width: 3.25rem; }
+.document-workspace-search-submit { padding: .2rem; border: 0; background: transparent; color: var(--accent); font-size: .7rem; font-weight: 700; cursor: pointer; }
+.browser-split-detail { min-width: 0; padding: 12px; container-type: inline-size; }
+.browser-split-placeholder { padding: 1rem; color: var(--text-muted); }
+.browser-split-list .browser-pagination { flex-wrap: wrap; margin: 12px; }
+.browse-document-detail--embedded { height: max(42rem, calc(100dvh - var(--topnav-height) - 100px)); }
+@container (max-width: 820px) {
+  .browse-document-detail--embedded { height: auto; }
+  .browse-document-detail--embedded .document-workspace-frame-header { grid-template-columns: minmax(0, 1fr) auto; }
+  .browse-document-detail--embedded .document-workspace-frame-metadata { grid-column: 1 / -1; grid-row: 2; }
+  .browse-document-detail--embedded .document-workspace-frame-body { min-height: 48rem; grid-template-columns: 1fr; grid-template-rows: minmax(24rem, 46vh) minmax(28rem, auto); overflow: visible; }
+  .browse-document-detail--embedded .document-workspace-frame-panel { border-top: 1px solid var(--border); border-left: 0; }
+}
 .browser-pagination { display: flex; align-items: center; justify-content: center; gap: 12px; margin-top: 20px; }
 .browser-group-row { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-top: 14px; }
 .browser-group-row fieldset { display: flex; flex-basis: 100%; flex-wrap: wrap; gap: 10px; border: 1px solid var(--border); }
@@ -88,9 +112,13 @@
 .browse-document-detail .browser-back { align-self: flex-start; }
 @media (max-width: 1080px) {
   .browse-document-detail { height: auto; }
+  .browser-split { grid-template-columns: 1fr; }
+  .browser-split-list { max-height: none; border-right: 0; border-bottom: 1px solid var(--border); }
+  .browser-split-list .document-workspace-queue { max-height: 16rem; display: block; overflow-y: auto; }
+  .browser-split-list .document-workspace-queue-item { min-width: 0; }
 }
 @media (max-width: 720px) {
-  .document-browser { grid-template-columns: 1fr; }
+  .document-browser, .document-browser.browser-views-collapsed { grid-template-columns: 1fr; }
   .browser-rail { border-right: 0; border-bottom: 1px solid var(--border); }
   .browser-toolbar, .browser-results, .browser-group-editor, .browser-save-view { padding: 16px; }
   .browser-documents.grid, .browser-documents.grid.large { grid-template-columns: repeat(auto-fill, minmax(145px, 1fr)); }

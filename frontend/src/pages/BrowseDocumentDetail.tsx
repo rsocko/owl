@@ -26,7 +26,11 @@ export default function BrowseDocumentDetail() {
   return <BrowseDocument key={id} documentId={id} />;
 }
 
-function BrowseDocument({ documentId }: { documentId: number }) {
+export function BrowseDocument({ documentId, embedded = false, onDirtyChange }: {
+  documentId: number;
+  embedded?: boolean;
+  onDirtyChange?: (dirty: boolean) => void;
+}) {
   const location = useLocation();
   const [core, setCore] = useState<IntakeCore | null>(null);
   const [actions, setActions] = useState<DocumentAction[]>([]);
@@ -42,6 +46,10 @@ function BrowseDocument({ documentId }: { documentId: number }) {
   const [busy, setBusy] = useState(false);
   const ocr = useOcrSummary(documentId);
   useUnsavedWorkspaceWarning(detailsDirty || actionDirty || busy);
+  useEffect(() => {
+    onDirtyChange?.(detailsDirty || actionDirty || busy);
+  }, [detailsDirty, actionDirty, busy, onDirtyChange]);
+  useEffect(() => () => onDirtyChange?.(false), [onDirtyChange]);
 
   const loadCore = useCallback(async () => {
     setLoading(true);
@@ -97,8 +105,8 @@ function BrowseDocument({ documentId }: { documentId: number }) {
   if (!core || error) return <ErrorState message={`Document unavailable: ${error}`} onRetry={() => void loadCore()} />;
   const correspondent = core.taxonomies.correspondents.find((item) => item.id === core.document.correspondent);
   const documentType = core.taxonomies.document_types.find((item) => item.id === core.document.document_type);
-  return <div className="browse-document-detail">
-    <Link className="browser-back" to={`/document-views${location.search}`}>Back to documents</Link>
+  return <div className={`browse-document-detail${embedded ? ' browse-document-detail--embedded' : ''}`}>
+    {!embedded ? <Link className="browser-back" to={`/document-views${location.search}`}>Back to documents</Link> : null}
     {message ? <p role="status">{message}</p> : null}
     <DocumentWorkspaceDocumentView
       document={{

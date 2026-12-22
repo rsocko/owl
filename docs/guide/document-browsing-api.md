@@ -1,5 +1,13 @@
 # Documents and Views browsing API
 
+In Documents & Views, the optional Split layout keeps an Actions-style document
+queue beside the selected document's preview and details. The saved-view rail
+collapses when Split is opened and can be expanded again. The queue includes
+thumbnails, document information, and search, filter, and sort controls; search
+is submitted explicitly. Split opens the first matching document automatically
+and prompts before discarding unsaved edits when changing documents, filters,
+pages, or layouts.
+
 These endpoints are separate from the existing `GET /api/document-views`
 configured launcher, which remains unchanged. They use the configured Paperless
 account and its permissions; they do not use the launcher's allowlist.

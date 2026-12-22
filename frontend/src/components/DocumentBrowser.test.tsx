@@ -4,6 +4,11 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { ApiError, endpoints } from '../lib/api';
 import DocumentBrowser from './DocumentBrowser';
 
+vi.mock('../pages/BrowseDocumentDetail', () => ({
+  BrowseDocument: ({ documentId, onDirtyChange }: { documentId: number; onDirtyChange: (dirty: boolean) => void }) =>
+    <div>Document details {documentId}<button onClick={() => onDirtyChange(true)}>Edit document</button></div>,
+}));
+
 vi.mock('../lib/api', () => ({
   ApiError: class ApiError extends Error {
     status: number;
@@ -82,6 +87,83 @@ describe('DocumentBrowser', () => {
     expect(image).not.toBeNull();
     fireEvent.error(image!);
     expect(screen.getByText('Preview unavailable')).toBeInTheDocument();
+  });
+
+  it('opens the first result in split view and navigates the filtered page', async () => {
+    vi.mocked(endpoints.documentViews.browseDocuments).mockResolvedValue({
+      results: [{ id: 42, title: 'Bill', correspondent: 3, created: '2026-01-02' }, { id: 43, title: 'Statement' }], count: 2, next_page: null,
+    });
+    render(<MemoryRouter><DocumentBrowser /></MemoryRouter>);
+    await screen.findByRole('link', { name: 'Bill' });
+    fireEvent.click(screen.getByRole('button', { name: 'Split' }));
+    expect(screen.getByRole('button', { name: 'Expand saved views' })).toHaveAttribute('aria-expanded', 'false');
+    const bill = screen.getByRole('button', { name: /Bill/ });
+    expect(bill.querySelector('img')).toHaveAttribute('src', '/thumb/42');
+    expect(bill).toHaveTextContent('Energy · Type not set');
+    expect(bill).toHaveTextContent('2026-01-02');
+    fireEvent.error(bill.querySelector('img')!);
+    expect(bill).toHaveTextContent('Thumbnail unavailable');
+    expect(screen.getByText('Document details 42')).toBeInTheDocument();
+    expect(bill).toHaveAttribute('aria-current', 'true');
+    fireEvent.click(screen.getByRole('button', { name: /Statement/ }));
+    expect(screen.getByText('Document details 43')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /Statement/ })).toHaveAttribute('aria-current', 'true');
+    fireEvent.click(screen.getByRole('button', { name: 'Expand saved views' }));
+    expect(screen.getByRole('button', { name: 'Collapse saved views' })).toHaveAttribute('aria-expanded', 'true');
+  });
+
+  it('opens the first result after changing filters and clears the detail for no results', async () => {
+    vi.mocked(endpoints.documentViews.browseDocuments).mockResolvedValueOnce({
+      results: [{ id: 42, title: 'Bill' }, { id: 43, title: 'Statement' }], count: 2, next_page: null,
+    }).mockResolvedValueOnce({
+      results: [{ id: 42, title: 'Bill' }, { id: 43, title: 'Statement' }], count: 2, next_page: null,
+    }).mockResolvedValueOnce({ results: [], count: 0, next_page: null });
+    render(<MemoryRouter><DocumentBrowser /></MemoryRouter>);
+    await screen.findByRole('link', { name: 'Bill' });
+    fireEvent.click(screen.getByRole('button', { name: 'Split' }));
+    fireEvent.click(screen.getByRole('button', { name: /Statement/ }));
+    expect(screen.getByText('Document details 43')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Saved view' }));
+    fireEvent.click(screen.getByRole('radio', { name: 'Invoices' }));
+    expect(await screen.findByText('Document details 42')).toBeInTheDocument();
+    fireEvent.change(screen.getByRole('textbox', { name: 'Search documents' }), { target: { value: 'nothing' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Search' }));
+    expect(await screen.findByText('No documents match these criteria.')).toBeInTheDocument();
+    expect(screen.queryByText(/Document details/)).not.toBeInTheDocument();
+  });
+
+  it('protects unsaved split-view edits when changing documents, filters, pages, or layout', async () => {
+    vi.mocked(endpoints.documentViews.browseDocuments).mockResolvedValue({
+      results: [{ id: 42, title: 'Bill' }, { id: 43, title: 'Statement' }], count: 21, next_page: 2,
+    });
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false);
+    render(<MemoryRouter><DocumentBrowser /></MemoryRouter>);
+    await screen.findByRole('link', { name: 'Bill' });
+    fireEvent.click(screen.getByRole('button', { name: 'Split' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Edit document' }));
+    fireEvent.click(screen.getByRole('button', { name: /Statement/ }));
+    fireEvent.click(screen.getByRole('button', { name: 'Saved view' }));
+    fireEvent.click(screen.getByRole('radio', { name: 'Invoices' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Next' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Grid' }));
+    expect(confirm).toHaveBeenCalledTimes(4);
+    expect(screen.getByText('Document details 42')).toBeInTheDocument();
+    expect(endpoints.documentViews.browseDocuments).toHaveBeenCalledTimes(1);
+    confirm.mockRestore();
+  });
+
+  it('uses the Actions-style controls to refine and sort the split list', async () => {
+    render(<MemoryRouter><DocumentBrowser /></MemoryRouter>);
+    await screen.findByRole('link', { name: 'Bill' });
+    fireEvent.click(screen.getByRole('button', { name: 'Split' }));
+    fireEvent.click(screen.getByRole('button', { name: /Filter documents/ }));
+    fireEvent.click(screen.getByRole('radio', { name: 'Energy' }));
+    await waitFor(() => expect(endpoints.documentViews.browseDocuments).toHaveBeenLastCalledWith('correspondent=3'));
+    expect(screen.getByRole('button', { name: 'Remove Correspondent: Energy filter' })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: /Filter documents/ }));
+    fireEvent.click(screen.getByRole('button', { name: 'Sort: Default' }));
+    fireEvent.click(screen.getByRole('radio', { name: 'Created · newest' }));
+    await waitFor(() => expect(endpoints.documentViews.browseDocuments).toHaveBeenLastCalledWith('correspondent=3&ordering=-created'));
   });
 
   it('previews and creates a view from the active refinements', async () => {

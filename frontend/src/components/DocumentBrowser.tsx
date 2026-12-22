@@ -1,7 +1,9 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
-import { FileText } from 'lucide-react';
+import { ChevronLeft, ChevronRight, FileText } from 'lucide-react';
 import { ApiError, endpoints } from '../lib/api';
+import { BrowseDocument } from '../pages/BrowseDocumentDetail';
+import WorkspaceQueueControls from './document-workspace/WorkspaceQueueControls';
 import '../styles/document-browser.css';
 
 type Named = { id: number; name: string };
@@ -24,6 +26,30 @@ function DocumentThumbnail({ document, target }: { document: Document; target: s
   </Link>;
 }
 
+function DocumentQueueItem({ document, selected, correspondent, documentType, onSelect }: {
+  document: Document;
+  selected: boolean;
+  correspondent: string;
+  documentType: string;
+  onSelect: () => void;
+}) {
+  const [unavailable, setUnavailable] = useState(false);
+  return <button type="button" className={`document-workspace-queue-item${selected ? ' active' : ''}`}
+    aria-current={selected || undefined} onClick={onSelect}>
+    {unavailable ? <span className="document-thumbnail-unavailable" aria-hidden="true">No preview</span>
+      : <img src={endpoints.documents.thumbnailUrl(document.id)} alt="" loading="lazy" onError={() => setUnavailable(true)} />}
+    <span>
+      <strong>{document.title}</strong>
+      <small>{correspondent} · {documentType}</small>
+      <time className="document-workspace-queue-created" dateTime={document.created || undefined}>
+        {document.created || 'No created date'}
+      </time>
+      {unavailable ? <small>Thumbnail unavailable</small> : null}
+    </span>
+    <ChevronRight size={17} aria-hidden="true" />
+  </button>;
+}
+
 export default function DocumentBrowser() {
   const [params, setParams] = useSearchParams();
   const [catalog, setCatalog] = useState<Catalog | null>(null);
@@ -37,7 +63,10 @@ export default function DocumentBrowser() {
   const [groupsLoaded, setGroupsLoaded] = useState(false);
   const [viewSearch, setViewSearch] = useState('');
   const [query, setQuery] = useState(params.get('search') || '');
-  const [layout, setLayout] = useState<'grid' | 'list'>('grid');
+  const [layout, setLayout] = useState<'grid' | 'list' | 'split'>('grid');
+  const [viewsCollapsed, setViewsCollapsed] = useState(false);
+  const [selectedDocument, setSelectedDocument] = useState<number | null>(null);
+  const [detailDirty, setDetailDirty] = useState(false);
   const [size, setSize] = useState('medium');
   const [newGroup, setNewGroup] = useState('');
   const [managing, setManaging] = useState(false);
@@ -76,7 +105,13 @@ export default function DocumentBrowser() {
     setLoading(true);
     setPageError('');
     endpoints.documentViews.browseDocuments(requestQuery)
-      .then((response) => { if (active) setPage(response as Page); })
+      .then((response) => {
+        if (active) {
+          const nextPage = response as Page;
+          setPage(nextPage);
+          setSelectedDocument((current) => nextPage.results.some((item) => item.id === current) ? current : nextPage.results[0]?.id ?? null);
+        }
+      })
       .catch((error: unknown) => { if (active) { setPage(null); setPageError(message(error)); } })
       .finally(() => { if (active) setLoading(false); });
     return () => { active = false; };
@@ -114,6 +149,10 @@ export default function DocumentBrowser() {
   };
   const saveView = async () => {
     if (!saveMode || !saveState || saveState.query !== requestQuery || saveBusy || saveUncertain || saveStale) return;
+    if (detailDirty) {
+      setSaveError('Save or discard your document changes before saving a view.');
+      return;
+    }
     const { refinements, preview } = saveState;
     if (!preview.writes_enabled || (saveMode === 'update' && (preview.can_update !== true || !preview.source_id || !preview.revision))) return;
     setSaveBusy(true);
@@ -147,15 +186,30 @@ export default function DocumentBrowser() {
     }
   };
 
+  const canLeaveDetail = () => !detailDirty || window.confirm('Leave this document and discard unsaved changes?');
   const update = (changes: Record<string, string>, resetPage = true) => {
     const next = new URLSearchParams(params);
     Object.entries(changes).forEach(([key, value]) => value ? next.set(key, value) : next.delete(key));
     if (resetPage) next.delete('page');
+    if (next.toString() === requestQuery) return true;
+    if (!canLeaveDetail()) return false;
+    setSelectedDocument(null);
     setParams(next);
+    return true;
   };
   const selectView = (id: string) => {
+    const next = new URLSearchParams(id ? { saved_view: id } : {});
+    if (next.toString() !== requestQuery) {
+      if (!canLeaveDetail()) return;
+      setSelectedDocument(null);
+    }
     setQuery('');
-    setParams(id ? { saved_view: id } : {});
+    setParams(next);
+  };
+  const changeLayout = (next: 'grid' | 'list' | 'split') => {
+    if (next !== layout && !canLeaveDetail()) return;
+    if (next === 'split' && layout !== 'split') setViewsCollapsed(true);
+    setLayout(next);
   };
   const saveGroups = async (next: Group[]) => {
     setGroupBusy(true);
@@ -184,11 +238,25 @@ export default function DocumentBrowser() {
       {item.name}
     </button>
   );
+  const filters = [
+    { key: 'correspondent', label: 'Correspondent', items: catalog?.correspondents ?? [] },
+    { key: 'document_type', label: 'Type', items: catalog?.document_types ?? [] },
+    { key: 'tag', label: 'Tag', items: catalog?.tags ?? [] },
+  ];
 
   return (
-    <section className="document-browser" aria-label="Browse documents">
+    <section className={`document-browser${viewsCollapsed ? ' browser-views-collapsed' : ''}${layout === 'split' ? ' browser-split-mode' : ''}`} aria-label="Browse documents">
       <aside className="browser-rail" aria-label="Document navigation">
-        <strong>Browse documents</strong>
+        <div className="browser-rail-heading">
+          {!viewsCollapsed ? <strong>Browse documents</strong> : null}
+          <button type="button" className="document-workspace-collapse browser-rail-collapse"
+            aria-label={viewsCollapsed ? 'Expand saved views' : 'Collapse saved views'}
+            aria-expanded={!viewsCollapsed} aria-controls="browser-view-navigation"
+            onClick={() => setViewsCollapsed((current) => !current)}>
+            {viewsCollapsed ? <ChevronRight size={17} /> : <ChevronLeft size={17} />}
+          </button>
+        </div>
+        <div id="browser-view-navigation" hidden={viewsCollapsed}>
         <label className="browser-label">Find a saved view
           <input type="search" value={viewSearch} onChange={(event) => setViewSearch(event.target.value)} placeholder="Find a view…" />
         </label>
@@ -215,19 +283,21 @@ export default function DocumentBrowser() {
           <Link className="browser-rail-item" to="/sources">Correspondents</Link>
           <button type="button" className="browser-rail-item" disabled={!groupsLoaded} onClick={() => setManaging(!managing)} aria-expanded={managing}>Manage view groups</button>
         </> : !catalogError ? <p role="status">Loading views…</p> : null}
+        </div>
       </aside>
       <div className="browser-main">
         <div className="browser-toolbar">
           <p className="browser-crumb">Documents / {view?.name || (selectedView ? 'Saved view' : 'All documents')}</p>
           <h2>{view?.name || (selectedView ? 'Saved view' : 'All documents')}</h2>
           <p>Paperless documents{selectedView ? ' · temporary refinements do not change this saved view' : ''}</p>
-          <form className="browser-search" onSubmit={(event) => { event.preventDefault(); update({ search: query.trim() }); }}>
+          {layout !== 'split' ? <form className="browser-search" onSubmit={(event) => { event.preventDefault(); update({ search: query.trim() }); }}>
             <label className="browser-label">Search {view ? `within ${view.name}` : 'all documents'}
               <input type="search" value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Search documents…" />
             </label>
             <button type="submit" className="btn">Search</button>
-          </form>
+          </form> : null}
           <div className="browser-controls">
+            {layout !== 'split' ? <>
             <label>Correspondent <select value={params.get('correspondent') || ''} onChange={(event) => update({ correspondent: event.target.value })}>
               <option value="">All correspondents</option>{catalog?.correspondents.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
             </select></label>
@@ -242,6 +312,7 @@ export default function DocumentBrowser() {
               <option value="-added">Added · newest</option><option value="added">Added · oldest</option><option value="title">Title · A–Z</option><option value="-title">Title · Z–A</option>
               <option value="due-unavailable" disabled>Due date · unavailable</option>
             </select></label>
+            </> : null}
             <button type="button" className="btn" onClick={() => selectView(selectedView)}>Reset refinements</button>
             <button type="button" className="btn" disabled={saveBusy} onClick={() => void previewSave('create')}>Save as view</button>
             {selectedView ? <button type="button" className="btn" disabled={saveBusy} onClick={() => void previewSave('update')}>Update view</button> : null}
@@ -297,14 +368,15 @@ export default function DocumentBrowser() {
         <div className="browser-results">
           <div className="browser-resultbar"><strong>{loading ? 'Loading documents…' : page ? `${page.count} documents` : 'Documents unavailable'}</strong>
             <div className="browser-controls">
-              <label>Preview size <select value={size} onChange={(event) => setSize(event.target.value)}><option value="small">Small</option><option value="medium">Medium</option><option value="large">Large</option></select></label>
-              <button type="button" className="btn" aria-pressed={layout === 'grid'} onClick={() => setLayout('grid')}>Grid</button>
-              <button type="button" className="btn" aria-pressed={layout === 'list'} onClick={() => setLayout('list')}>List</button>
+              {layout !== 'split' ? <label>Preview size <select value={size} onChange={(event) => setSize(event.target.value)}><option value="small">Small</option><option value="medium">Medium</option><option value="large">Large</option></select></label> : null}
+              <button type="button" className="btn" aria-pressed={layout === 'grid'} onClick={() => changeLayout('grid')}>Grid</button>
+              <button type="button" className="btn" aria-pressed={layout === 'list'} onClick={() => changeLayout('list')}>List</button>
+              <button type="button" className="btn" aria-pressed={layout === 'split'} onClick={() => changeLayout('split')}>Split</button>
             </div>
           </div>
-          {pageError ? <div role="alert"><p>{pageError}</p><button className="btn" onClick={() => setPageRevision((current) => current + 1)}>Retry documents</button></div> : null}
-          {!loading && page && !page.results.length ? <p>No documents match these criteria.</p> : null}
-          {!loading && page ? <div className={`browser-documents ${layout} ${size}`}>
+          {layout !== 'split' && pageError ? <div role="alert"><p>{pageError}</p><button className="btn" onClick={() => setPageRevision((current) => current + 1)}>Retry documents</button></div> : null}
+          {layout !== 'split' && !loading && page && !page.results.length ? <p>No documents match these criteria.</p> : null}
+          {!loading && page && layout !== 'split' ? <div className={`browser-documents ${layout} ${size}`}>
             {page.results.map((document) => <article className="browser-document" key={document.id}>
               <DocumentThumbnail document={document} target={`/document-views/${document.id}${requestQuery ? `?${requestQuery}` : ''}`} />
               <div className="browser-document-body">
@@ -315,7 +387,61 @@ export default function DocumentBrowser() {
               </div>
             </article>)}
           </div> : null}
-          {page && (selectedPage > 1 || page.next_page) ? <nav className="browser-pagination" aria-label="Document pages">
+          {layout === 'split' ? <div className="browser-split">
+            <nav className="browser-split-list" aria-label="Documents on this page">
+              <div className="document-workspace-tools">
+                <WorkspaceQueueControls
+                  search={{ value: query, placeholder: 'Search documents', ariaLabel: 'Search documents',
+                    onChange: setQuery, onSubmit: (value) => {
+                      if (!update({ search: value.trim() }) && !value) setQuery(params.get('search') || '');
+                    } }}
+                  primary={{ value: selectedView, ariaLabel: 'Saved view',
+                    options: [{ value: '', label: 'All documents' },
+                      ...(selectedView && !view ? [{ value: selectedView, label: 'Saved view' }] : []),
+                      ...(catalog?.views ?? []).map((item) => ({ value: String(item.id), label: item.name }))],
+                    onChange: selectView }}
+                  filterLabel="Filter documents"
+                  filterGroups={filters.map(({ key, label, items }) => ({
+                    label, mode: 'single' as const, selected: params.get(key) || '',
+                    options: [{ value: '', label: `All ${label.toLowerCase()}s` }, ...items.map((item) => ({ value: String(item.id), label: item.name }))],
+                    onSelect: (value: string) => update({ [key]: value }),
+                  }))}
+                  activeFilters={filters.flatMap(({ key, label, items }) => {
+                    const value = params.get(key);
+                    return value ? [{ key, label: `${label}: ${items.find((item) => String(item.id) === value)?.name || `#${value}`}`, onRemove: () => update({ [key]: '' }) }] : [];
+                  })}
+                  onClearFilters={() => update({ correspondent: '', document_type: '', tag: '' })}
+                  sort={{ value: params.get('ordering') || '', options: [
+                    { value: '', label: 'Default' }, { value: '-created', label: 'Created · newest' }, { value: 'created', label: 'Created · oldest' },
+                    { value: '-added', label: 'Added · newest' }, { value: 'added', label: 'Added · oldest' },
+                    { value: 'title', label: 'Title · A–Z' }, { value: '-title', label: 'Title · Z–A' },
+                  ], onChange: (value) => update({ ordering: value }) }}
+                />
+              </div>
+              <div className="document-workspace-queue">
+              {loading ? <p role="status">Loading documents…</p> : null}
+              {pageError ? <div role="alert"><p>{pageError}</p><button className="btn" onClick={() => setPageRevision((current) => current + 1)}>Retry documents</button></div> : null}
+              {!loading && page && !page.results.length ? <p>No documents match these criteria.</p> : null}
+              {!loading && page && !pageError ? page.results.map((document) => <DocumentQueueItem
+                key={document.id} document={document} selected={selectedDocument === document.id}
+                correspondent={document.correspondent ? names.correspondents.get(document.correspondent) || `Correspondent #${document.correspondent}` : 'Correspondent not set'}
+                documentType={document.document_type ? names.types.get(document.document_type) || `Type #${document.document_type}` : 'Type not set'}
+                onSelect={() => { if (document.id !== selectedDocument && canLeaveDetail()) setSelectedDocument(document.id); }}
+              />) : null}
+              </div>
+              {!loading && page && (selectedPage > 1 || page.next_page) ? <div className="browser-pagination">
+                <button className="btn" disabled={selectedPage <= 1} onClick={() => update({ page: String(selectedPage - 1) }, false)}>Previous</button>
+                <span>Page {selectedPage}</span>
+                <button className="btn" disabled={!page.next_page} onClick={() => update({ page: String(page.next_page) }, false)}>Next</button>
+              </div> : null}
+            </nav>
+            <div className="browser-split-detail">
+              {!loading && !pageError && selectedDocument !== null && page?.results.some((item) => item.id === selectedDocument)
+                ? <BrowseDocument key={selectedDocument} documentId={selectedDocument} embedded onDirtyChange={setDetailDirty} />
+                : <p className="browser-split-placeholder">Select a document to see its details.</p>}
+            </div>
+          </div> : null}
+          {layout !== 'split' && page && (selectedPage > 1 || page.next_page) ? <nav className="browser-pagination" aria-label="Document pages">
             <button className="btn" disabled={selectedPage <= 1} onClick={() => update({ page: String(selectedPage - 1) }, false)}>Previous</button>
             <span>Page {selectedPage}</span>
             <button className="btn" disabled={!page.next_page} onClick={() => update({ page: String(page.next_page) }, false)}>Next</button>
