@@ -10,6 +10,9 @@ from pydantic import ValidationError
 from doc_intelligence_hub.modules.action_queue.config import settings
 from doc_intelligence_hub.modules.action_queue.database import (
     Action,
+    DocumentPaymentCheck,
+    DocumentPaymentEvidenceEvent,
+    DocumentPaymentEvidenceLink,
     Obligation,
     ObligationDocument,
     ObligationPaymentEdge,
@@ -23,6 +26,9 @@ from doc_intelligence_hub.modules.action_queue.database import (
 )
 from doc_intelligence_hub.modules.action_queue.obligations import sync_obligation_status
 from doc_intelligence_hub.modules.action_queue.payment_reconciliation import (
+    DocumentPaymentCheckRequest,
+    DocumentPaymentDecisionRequest,
+    DocumentPaymentReconciliationService,
     IdempotencyConflictError,
     PaymentCandidateDecisionRequest,
     PaymentCheckInProgressError,
@@ -582,14 +588,16 @@ def test_replay_freshness_and_generation_collision_are_fail_closed(db) -> None:
         service.ingest_snapshot(collision)
 
 
-def test_posted_evidence_suggests_but_does_not_settle_obligation(db) -> None:
+def test_posted_evidence_requires_review_before_it_affects_obligation(db) -> None:
     obligation = _obligation(db)
     result = PaymentReconciliationService(db).ingest_snapshot(_snapshot())
     db.refresh(obligation)
+    edge = db.query(ObligationPaymentEdge).one()
 
-    assert result.active_edge_count == 1
-    assert obligation.status == "payment_detected"
-    assert obligation.completion_suggested is True
+    assert result.active_edge_count == 0
+    assert edge.state == "proposed"
+    assert obligation.status == "open"
+    assert obligation.completion_suggested is False
     assert obligation.status != "settled"
 
 
@@ -613,7 +621,7 @@ def test_payment_projection_serializes_database_timestamps_as_utc(db) -> None:
     assert service.payment_projection(action.id)["checked_at"] == "2026-10-18T16:14:53Z"
 
 
-def test_payment_projection_shows_active_automatic_and_manual_evidence(db) -> None:
+def test_payment_projection_only_links_reviewed_receipts(db) -> None:
     obligation = _obligation(db)
     action = _pay_action(db, obligation)
     service = PaymentReconciliationService(db)
@@ -644,7 +652,7 @@ def test_payment_projection_shows_active_automatic_and_manual_evidence(db) -> No
             source="receipt_match",
         )
     )
-    automatic_receipt = service.record_legacy_receipt(
+    service.record_legacy_receipt(
         obligation,
         document_id=989,
         amount_minor=2_000,
@@ -652,7 +660,7 @@ def test_payment_projection_shows_active_automatic_and_manual_evidence(db) -> No
         confidence=0.9,
         manual=False,
     )
-    imported_receipt = service.record_legacy_receipt(
+    service.record_legacy_receipt(
         obligation,
         document_id=990,
         amount_minor=3_000,
@@ -673,15 +681,31 @@ def test_payment_projection_shows_active_automatic_and_manual_evidence(db) -> No
 
     projection = service.payment_projection(action.id)
     linked = projection["linked_evidence"]
-    assert len(linked) == 4
-    assert (
-        next(item for item in linked if item["id"] == automatic_receipt.id)["link_origin"]
-        == "automatic"
+    assert len(linked) == 1
+    automatic_evidence = db.query(PaymentEvidence).filter_by(evidence_ref="automatic-payment").one()
+    automatic_edge = (
+        db.query(ObligationPaymentEdge).filter_by(evidence_id=automatic_evidence.id).one()
     )
+    assert automatic_edge.state == "proposed"
     assert (
-        next(item for item in linked if item["id"] == imported_receipt.id)["link_origin"]
-        == "imported"
+        db.query(PaymentReconciliationCase)
+        .filter_by(evidence_id=automatic_evidence.id, case_kind="confirmation_required")
+        .one()
+        .active
     )
+    for document_id in (989, 990):
+        evidence = (
+            db.query(PaymentEvidence).filter_by(evidence_ref=f"legacy-receipt-{document_id}").one()
+        )
+        edge = db.query(ObligationPaymentEdge).filter_by(evidence_id=evidence.id).one()
+        case = (
+            db.query(PaymentReconciliationCase)
+            .filter_by(evidence_id=evidence.id, case_kind="confirmation_required")
+            .one()
+        )
+        assert edge.state == "proposed"
+        assert case.active is True
+        assert evidence.id not in {item["id"] for item in linked}
     receipt_item = next(item for item in linked if item["id"] == receipt.id)
     assert receipt_item == {
         "id": receipt.id,
@@ -698,11 +722,7 @@ def test_payment_projection_shows_active_automatic_and_manual_evidence(db) -> No
         "document_id": 987,
         "document_title": "Payment receipt",
     }
-    transaction = next(item for item in linked if item["kind"] == "transaction")
-    assert transaction["amount"] == 40
-    assert transaction["currency"] == "USD"
-    assert transaction["link_origin"] == "automatic"
-    assert transaction["document_id"] is None
+    assert all(item["kind"] != "transaction" for item in linked)
 
 
 def test_orphaned_check_expires_with_audit_and_allows_retry(db) -> None:
@@ -1337,7 +1357,10 @@ def test_conflicting_ranked_candidate_can_be_rejected_without_affecting_other_ob
     assert conflicting_id not in {
         candidate["id"] for candidate in result["payment_check"]["candidates"]
     }
-    assert result["payment_check"]["state"] != "conflict"
+    assert result["payment_check"]["state"] == "conflict"
+    assert all(
+        candidate["can_confirm_conflict"] for candidate in result["payment_check"]["candidates"]
+    )
     assert (
         db.query(ObligationPaymentEdge)
         .filter_by(obligation_id=second.id, evidence_id=conflicting_id)
@@ -1350,7 +1373,7 @@ def test_conflicting_ranked_candidate_can_be_rejected_without_affecting_other_ob
         .filter_by(obligation_id=first.id, evidence_id=conflicting_id)
         .one()
         .state
-        == "active"
+        == "proposed"
     )
     db.refresh(first_action)
     db.refresh(second_action)
@@ -1382,13 +1405,14 @@ def test_conflicting_candidate_can_be_confirmed_across_obligations_with_warning(
         )
     conflicting, alternative = projection["candidates"]
     assert conflicting["can_confirm"] and conflicting["can_confirm_conflict"]
-    assert "already linked to another obligation" in conflicting["confirm_warning"]
+    assert "suggested for another obligation" in conflicting["confirm_warning"]
     assert conflicting["allocated_actions"] == [
         {
             "action_id": first_action.id,
             "document_id": first_action.document_id,
             "document_title": first_action.document_title,
             "action_title": first_action.title,
+            "edge_state": "proposed",
         }
     ]
     assert alternative["can_confirm_conflict"]
@@ -1412,7 +1436,7 @@ def test_conflicting_candidate_can_be_confirmed_across_obligations_with_warning(
         .filter_by(obligation_id=first.id, evidence_id=conflicting["id"])
         .one()
         .state
-        == "active"
+        == "proposed"
     )
     assert (
         db.query(ObligationPaymentEdge)
@@ -1452,6 +1476,7 @@ def test_unsafe_other_payment_evidence_warns_but_allows_confirmation(
         .one()
     )
     existing_edge.manual_precedence = True
+    existing_edge.state = "active"
     existing_evidence.currency = currency
     db.commit()
 
@@ -1588,10 +1613,7 @@ def test_automatic_hidden_evidence_and_unmatched_payee_warn_without_blocking(db)
     )
     candidate = projection["candidates"][0]
     assert candidate["can_confirm"]
-    assert (
-        "Another linked payment item appears under Linked evidence above."
-        in candidate["confirm_warning"]
-    )
+    assert "Another payment suggestion is awaiting review." in candidate["confirm_warning"]
     assert "payee did not match" in candidate["confirm_warning"]
 
     result = service.review_candidate(
@@ -1750,7 +1772,7 @@ def test_partial_candidates_can_be_matched_in_conflict(db) -> None:
         )
     conflicting, partial = projection["candidates"]
     assert conflicting["can_confirm"]
-    assert "already linked to another obligation" in conflicting["confirm_warning"]
+    assert "suggested for another obligation" in conflicting["confirm_warning"]
     assert partial["can_confirm"] and not partial["covers_total"]
     result = service.review_candidate(
         action.id,
@@ -1770,7 +1792,7 @@ def test_partial_candidates_can_be_matched_in_conflict(db) -> None:
         .filter_by(obligation_id=first.id, evidence_id=conflicting["id"])
         .one()
         .state
-        == "active"
+        == "proposed"
     )
 
 
@@ -1811,6 +1833,22 @@ def test_partial_many_payment_and_double_payment_review(db) -> None:
     service.ingest_snapshot(
         _snapshot(generation="partial-1", evidence_ref="payment-one", amount_minor=4_000)
     )
+    first_case = (
+        db.query(PaymentReconciliationCase)
+        .filter_by(obligation_id=obligation.id, case_kind="confirmation_required", active=True)
+        .one()
+    )
+    service.act(
+        first_case.id,
+        PaymentReviewAction(
+            action="confirm",
+            expected_revision=first_case.revision,
+            idempotency_key="confirm-first-partial-payment",
+            evidence_id=first_case.evidence_id,
+            allocated_amount_minor=4_000,
+        ),
+        actor="user",
+    )
     assert db.query(PaymentReconciliationCase).filter_by(case_kind="partial_payment").one().active
     service.ingest_snapshot(
         _snapshot(
@@ -1822,8 +1860,31 @@ def test_partial_many_payment_and_double_payment_review(db) -> None:
     )
     partial = db.query(PaymentReconciliationCase).filter_by(case_kind="partial_payment").one()
     db.refresh(obligation)
-    assert partial.active is False
+    assert partial.active is True
+    assert obligation.completion_suggested is False
+    second_case = (
+        db.query(PaymentReconciliationCase)
+        .filter_by(
+            obligation_id=obligation.id,
+            case_kind="confirmation_required",
+            active=True,
+        )
+        .one()
+    )
+    service.act(
+        second_case.id,
+        PaymentReviewAction(
+            action="confirm",
+            expected_revision=second_case.revision,
+            idempotency_key="confirm-second-partial-payment",
+            evidence_id=second_case.evidence_id,
+            allocated_amount_minor=6_000,
+        ),
+        actor="user",
+    )
+    db.refresh(obligation)
     assert obligation.completion_suggested is True
+    assert partial.active is False
 
     obligation.status = "settled"
     db.commit()
@@ -1835,7 +1896,15 @@ def test_partial_many_payment_and_double_payment_review(db) -> None:
             amount_minor=2_000,
         )
     )
-    double = db.query(PaymentReconciliationCase).filter_by(case_kind="double_payment").one()
+    double = (
+        db.query(PaymentReconciliationCase)
+        .filter_by(
+            obligation_id=obligation.id,
+            case_kind="confirmation_required",
+            active=True,
+        )
+        .one()
+    )
     db.refresh(obligation)
     assert double.active is True
     assert obligation.status == "settled"
@@ -1907,6 +1976,17 @@ def test_legacy_receipt_backfill_is_idempotent_and_preserves_exclusion(db) -> No
     )
     db.commit()
     service = PaymentReconciliationService(db)
+    old_receipt = service.record_legacy_receipt(
+        obligation,
+        document_id=10,
+        amount_minor=4_000,
+        evidence_date=None,
+        confidence=0.9,
+        manual=False,
+    )
+    old_edge = db.query(ObligationPaymentEdge).filter_by(evidence_id=old_receipt.id).one()
+    old_edge.state = "active"
+    db.commit()
 
     assert service.backfill_legacy_receipts() == 2
     db.commit()
@@ -1916,9 +1996,105 @@ def test_legacy_receipt_backfill_is_idempotent_and_preserves_exclusion(db) -> No
     assert db.query(PaymentEvidence).count() == 2
     edges = db.query(ObligationPaymentEdge).order_by(ObligationPaymentEdge.evidence_id).all()
     assert len(edges) == 2
-    assert {edge.state for edge in edges} == {"active", "rejected"}
+    assert {edge.state for edge in edges} == {"proposed", "rejected"}
     rejected = next(edge for edge in edges if edge.state == "rejected")
     assert rejected.manual_precedence is True
+    proposed = next(edge for edge in edges if edge.state == "proposed")
+    assert proposed.manual_precedence is False
+    assert db.query(PaymentRelationshipEvent).filter_by(
+        edge_id=proposed.id,
+        action="existing_automatic_receipt_requires_review",
+    ).count() == 1
+    assert (
+        db.query(PaymentReconciliationCase)
+        .filter_by(
+            evidence_id=proposed.evidence_id,
+            case_kind="confirmation_required",
+            active=True,
+        )
+        .count()
+        == 1
+    )
+
+
+def test_backfill_migrates_existing_automatic_edges_but_preserves_user_decisions(db) -> None:
+    _obligation(db)
+    service = PaymentReconciliationService(db)
+    service.ingest_snapshot(_snapshot(evidence_ref="old-automatic"))
+    automatic_evidence = db.query(PaymentEvidence).filter_by(evidence_ref="old-automatic").one()
+    automatic_edge = (
+        db.query(ObligationPaymentEdge).filter_by(evidence_id=automatic_evidence.id).one()
+    )
+    automatic_edge.state = "active"
+    db.commit()
+
+    service.ingest_snapshot(
+        _snapshot(generation="confirmed-generation", evidence_ref="already-confirmed")
+    )
+    confirmed_evidence = db.query(PaymentEvidence).filter_by(evidence_ref="already-confirmed").one()
+    confirmed_edge = (
+        db.query(ObligationPaymentEdge).filter_by(evidence_id=confirmed_evidence.id).one()
+    )
+    confirmation_case = (
+        db.query(PaymentReconciliationCase)
+        .filter_by(
+            evidence_id=confirmed_evidence.id,
+            case_kind="confirmation_required",
+            active=True,
+        )
+        .one()
+    )
+    service.act(
+        confirmation_case.id,
+        PaymentReviewAction(
+            action="confirm",
+            expected_revision=confirmation_case.revision,
+            idempotency_key="confirm-before-migration",
+            evidence_id=confirmed_evidence.id,
+            allocated_amount_minor=confirmed_evidence.amount_minor,
+        ),
+        actor="user",
+    )
+
+    service.backfill_legacy_receipts()
+    db.commit()
+    db.refresh(automatic_edge)
+    db.refresh(confirmed_edge)
+
+    assert automatic_edge.state == "proposed"
+    assert automatic_edge.manual_precedence is False
+    assert (
+        db.query(PaymentReconciliationCase)
+        .filter_by(
+            evidence_id=automatic_evidence.id,
+            case_kind="confirmation_required",
+            active=True,
+        )
+        .count()
+        == 1
+    )
+    assert (
+        db.query(PaymentRelationshipEvent)
+        .filter_by(
+            edge_id=automatic_edge.id,
+            action="existing_automatic_payment_requires_review",
+        )
+        .count()
+        == 1
+    )
+    assert confirmed_edge.state == "active"
+    assert confirmed_edge.manual_precedence is True
+    assert confirmed_edge.provenance == "user"
+    assert (
+        db.query(PaymentReconciliationCase)
+        .filter_by(
+            evidence_id=confirmed_evidence.id,
+            case_kind="confirmation_required",
+            active=True,
+        )
+        .count()
+        == 0
+    )
 
 
 def test_complete_snapshot_is_scoped_to_one_obligation(db) -> None:
@@ -1955,7 +2131,7 @@ def test_complete_snapshot_is_scoped_to_one_obligation(db) -> None:
     first_edge = db.query(ObligationPaymentEdge).filter_by(obligation_id=first.id).one()
     second_edge = db.query(ObligationPaymentEdge).filter_by(obligation_id=second.id).one()
     assert first_edge.state == "removed"
-    assert second_edge.state == "active"
+    assert second_edge.state == "proposed"
     assert db.query(PaymentEvidence).filter_by(evidence_ref="second-payment").one().active
 
 
@@ -1995,8 +2171,8 @@ def test_reopen_uses_normalized_payment_state_without_legacy_receipt(db) -> None
     action.status = "pending"
     sync_obligation_status(db, action)
 
-    assert obligation.status == "payment_detected"
-    assert obligation.completion_suggested is True
+    assert obligation.status == "open"
+    assert obligation.completion_suggested is False
 
 
 def test_one_evidence_item_cannot_auto_allocate_to_two_obligations(db) -> None:
@@ -2024,11 +2200,89 @@ def test_one_evidence_item_cannot_auto_allocate_to_two_obligations(db) -> None:
         .filter(ObligationPaymentEdge.evidence_id == db.query(PaymentEvidence.id).scalar())
         .all()
     )
-    assert [edge.state for edge in edges].count("active") == 1
-    assert [edge.state for edge in edges].count("proposed") == 1
+    assert [edge.state for edge in edges].count("active") == 0
+    assert [edge.state for edge in edges].count("proposed") == 2
     assert (
         db.query(PaymentReconciliationCase)
         .filter_by(obligation_id=second.id, case_kind="conflict")
         .one()
         .active
     )
+
+
+def test_document_only_payment_search_and_confirmation_needs_no_action_or_obligation(db) -> None:
+    service = DocumentPaymentReconciliationService(db)
+    check, tyrion_request, replay = service.start_check(
+        8779,
+        DocumentPaymentCheckRequest(
+            revision=1,
+            idempotency_key="document-check-8779-v1",
+            payee="City Utilities",
+            amount_minor=10_000,
+            currency="USD",
+            bill_date=date(2026, 10, 10),
+        ),
+    )
+
+    assert not replay
+    assert tyrion_request.bill_ref == "paperless:8779"
+    assert tyrion_request.expected_amount_minor == 10_000
+    response = _matched_response_with_alternatives(check.run_id, 8779)
+    projection = service.finish_check(8779, check.run_id, response)
+    candidate = projection["candidates"][0]
+    assert projection["state"] == "posted_match"
+    assert candidate["can_confirm"]
+
+    reviewed = service.decide(
+        8779,
+        DocumentPaymentDecisionRequest(
+            revision=projection["revision"],
+            idempotency_key="document-confirm-8779-txn",
+            action="confirm",
+            transaction_ref=candidate["id"],
+        ),
+        actor="owl",
+    )
+
+    assert reviewed["candidates"][0]["recorded"]
+    assert reviewed["confirmed_evidence"][0]["transaction_ref"] == candidate["id"]
+    assert db.query(Action).count() == 0
+    assert db.query(Obligation).count() == 0
+    assert db.query(DocumentPaymentCheck).filter_by(document_id=8779).one().revision == 3
+    assert db.query(DocumentPaymentEvidenceLink).filter_by(state="confirmed").count() == 1
+    event = db.query(DocumentPaymentEvidenceEvent).one()
+    assert event.action == "confirm"
+    assert event.actor == "owl"
+
+
+def test_document_payment_check_requires_an_anchor_date() -> None:
+    with pytest.raises(ValidationError, match="bill_date or due_date is required"):
+        DocumentPaymentCheckRequest(
+            revision=1,
+            idempotency_key="document-check-no-date",
+            payee="City Utilities",
+            amount_minor=10_000,
+        )
+
+
+def test_automatic_transaction_evidence_stays_proposed_until_review(db) -> None:
+    obligation = _obligation(db)
+    action = _pay_action(db, obligation)
+    service = PaymentReconciliationService(db)
+    run, _, _ = service.start_check(
+        action.id,
+        PaymentCheckRequest(
+            revision=service.payment_projection(action.id)["revision"],
+            idempotency_key="automatic-link-review-check",
+        ),
+    )
+    service.finish_check(
+        run.id,
+        _matched_response_with_alternatives(run.id, action.document_id),
+        connector_ref="tyrion-bill-matching-v2",
+    )
+
+    edges = db.query(ObligationPaymentEdge).filter_by(obligation_id=obligation.id).all()
+    assert len(edges) == 2
+    assert {edge.state for edge in edges} == {"proposed"}
+    assert all(edge.provenance == "automatic" and not edge.manual_precedence for edge in edges)

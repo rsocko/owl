@@ -9,6 +9,15 @@ export interface RelatedDocument {
   role?: string | null;
   title?: string | null;
   correspondent?: string | null;
+  source?: string | null;
+  payment_evidence_id?: string | null;
+  payment_evidence_state?: 'active' | 'proposed' | 'rejected' | 'removed' | 'replaced' | null;
+  payment_evidence_manual_precedence?: boolean;
+  payment_evidence_case_id?: string | null;
+  payment_evidence_case_revision?: number | null;
+  amount?: number | string | null;
+  document_date?: string | null;
+  document_type?: string | null;
   thumbnail_url?: string | null;
   preview_url?: string | null;
   document_summary?: DocumentSummaryModel;

@@ -199,6 +199,7 @@ export default function DocumentRelationshipsPanel({
   additionalEvidence = EMPTY_LINKED_EVIDENCE,
   paymentEvidenceOnly = false,
   allowAutomaticReceiptLinking = true,
+  paymentActionId,
   checkNumbers = [],
   onPaymentEvidenceSummary,
 }: {
@@ -209,6 +210,7 @@ export default function DocumentRelationshipsPanel({
   additionalEvidence?: LinkedEvidence[];
   paymentEvidenceOnly?: boolean;
   allowAutomaticReceiptLinking?: boolean;
+  paymentActionId?: number;
   checkNumbers?: string[];
   onPaymentEvidenceSummary?: (summary: PaymentReceiptSummary) => void;
 }) {
@@ -847,6 +849,67 @@ export default function DocumentRelationshipsPanel({
     }
   };
 
+  const confirmPaymentRelationship = async (relationship: DocumentRelationship) => {
+    setBusyKey(`confirm-${relationship.id}`);
+    try {
+      const response = await endpoints.relationships.confirmPaymentEvidence(relationship.id) as {
+        relationship: DocumentRelationship;
+      };
+      if (!mounted.current || currentDocumentId.current !== document.id) return;
+      setRelationships((current) => current.map((item) => (
+        item.id === relationship.id ? response.relationship : item
+      )));
+      onToast('Automatic payment-evidence suggestion confirmed. Paperless fields were not changed.', 'success');
+      await onChanged?.();
+    } catch (reason) {
+      if (mounted.current && currentDocumentId.current === document.id) {
+        onToast(reason instanceof Error ? reason.message : 'Payment-evidence suggestion could not be confirmed.', 'error');
+      }
+    } finally {
+      if (mounted.current && currentDocumentId.current === document.id) setBusyKey('');
+    }
+  };
+
+  const reviewLegacyReceipt = async (
+    receipt: LinkedEvidence,
+    action: 'confirm' | 'reject',
+  ) => {
+    if (
+      paymentActionId == null
+      || !receipt.payment_evidence_case_id
+      || receipt.payment_evidence_case_revision == null
+    ) {
+      onToast('This receipt suggestion is not ready for review. Refresh payment evidence and try again.', 'error');
+      return;
+    }
+    setBusyKey(`receipt-review-${receipt.document_id}`);
+    try {
+      await endpoints.actionQueue.reviewLegacyReceipt(
+        paymentActionId,
+        receipt.document_id,
+        {
+          action,
+          expected_revision: receipt.payment_evidence_case_revision,
+          idempotency_key: `owl-legacy-receipt-${action}:${paymentActionId}:${receipt.document_id}:${receipt.payment_evidence_case_revision}`,
+        },
+      );
+      if (!mounted.current || currentDocumentId.current !== document.id) return;
+      onToast(
+        action === 'confirm'
+          ? 'Automatic receipt suggestion confirmed as payment evidence.'
+          : 'Receipt suggestion dismissed as payment evidence; the document link is preserved.',
+        'success',
+      );
+      await onChanged?.();
+    } catch (reason) {
+      if (mounted.current && currentDocumentId.current === document.id) {
+        onToast(reason instanceof Error ? reason.message : 'Receipt suggestion could not be reviewed.', 'error');
+      }
+    } finally {
+      if (mounted.current && currentDocumentId.current === document.id) setBusyKey('');
+    }
+  };
+
   const retryProjection = async (relationship: DocumentRelationship) => {
     const sourceId = document.id;
     const otherId = relationship.source_document_id === sourceId ? relationship.target_document_id : relationship.source_document_id;
@@ -1034,6 +1097,9 @@ export default function DocumentRelationshipsPanel({
   const linkedCard = (relationship: DocumentRelationship) => {
     const other = relationship.related_document;
     if (!other) return null;
+    const automaticPaymentSuggestion = relationship.provenance === 'automatic'
+      && relationship.relationship_type === 'supports'
+      && isPaymentEvidence(relationship.reason_codes);
     const kind = relationshipLabel(relationship);
     const tone = relationshipTone(kind === 'Payment receipt / evidence' ? 'payment_evidence' : relationship.relationship_type);
     return <article className={`intake-related-document related-linked-card tone-${tone}`} key={relationship.id}>
@@ -1043,10 +1109,11 @@ export default function DocumentRelationshipsPanel({
       </button>
       <div>
         <div className="related-document-badges"><DocumentTypeBadge document={other} />
-          <span className={`related-relationship-badge tone-${tone}`}>{kind}</span>
+          <span className={`related-relationship-badge tone-${tone}`}>{automaticPaymentSuggestion ? 'Automatic suggestion · review required' : kind}</span>
         </div>
         <strong>{other.title}</strong>
         <RelatedDocumentDetails document={other} current={matchingDocument || document} />
+        {automaticPaymentSuggestion ? <p role="status">This existing automatic link remains in OWL until reviewed; it is not user-confirmed payment evidence.</p> : null}
         {relationship.paperless_projection_enabled && !relationship.paperless_synced ? <div className="related-sync-status">
           <span role="status" title={relationship.projection_error || undefined}>
             Saved in OWL · {relationship.projection_error ? 'Paperless sync failed' : 'Paperless sync pending'}
@@ -1064,8 +1131,13 @@ export default function DocumentRelationshipsPanel({
           <Button size="sm" disabled={Boolean(busyKey) || !(seriesSelection[other.id] ?? suggestedSeries(other.id)?.id)}
             onClick={() => void addToSeries(seriesSelection[other.id] ?? suggestedSeries(other.id)?.id ?? '', [document.id, other.id], other.id)}>Add both to series</Button>
         </> : null}
-        <Button size="sm" variant="ghost" aria-label={`Remove relationship to ${other.title}`} disabled={Boolean(busyKey)}
-          onClick={() => void removeRelationship(relationship)}><Trash2 size={14} /> Remove</Button>
+        {automaticPaymentSuggestion ? <div className="payment-receipt-actions">
+          <Button size="sm" variant="primary" disabled={Boolean(busyKey)}
+            onClick={() => void confirmPaymentRelationship(relationship)}><CheckCircle2 size={14} /> Confirm payment link</Button>
+          <Button size="sm" variant="ghost" disabled={Boolean(busyKey)}
+            onClick={() => void changeDismissal(other.id, false, 'payment')}>Not payment evidence</Button>
+        </div> : <Button size="sm" variant="ghost" aria-label={`Remove relationship to ${other.title}`} disabled={Boolean(busyKey)}
+          onClick={() => void removeRelationship(relationship)}><Trash2 size={14} /> Remove</Button>}
       </div>
     </article>;
   };
@@ -1114,9 +1186,46 @@ export default function DocumentRelationshipsPanel({
     linkedGroups.set(key, [...(linkedGroups.get(key) || []), item]);
   }
 
-  const linked = relationships.filter((item) => item.relationship_type === 'supports' && isPaymentEvidence(item.reason_codes));
-  const linkedReceipts = additionalEvidence.filter((item) => item.role?.toLowerCase() === 'receipt'
-    && !linked.some((relationship) => relationship.source_document_id === item.document_id || relationship.target_document_id === item.document_id));
+  const paymentRelationships = relationships.filter((item) => (
+    item.relationship_type === 'supports' && isPaymentEvidence(item.reason_codes)
+  ));
+  const automaticPaymentSuggestions = paymentRelationships.filter((item) => (
+    item.provenance === 'automatic'
+    && !paymentDismissed.includes(
+      item.source_document_id === document.id ? item.target_document_id : item.source_document_id,
+    )
+  ));
+  const linked = paymentRelationships.filter((item) => item.provenance !== 'automatic');
+  const automaticReceiptSuggestions = additionalEvidence.filter((item) => (
+    item.role?.toLowerCase() === 'receipt'
+    && item.source !== 'user_link'
+    && !(
+      item.payment_evidence_manual_precedence
+      && item.payment_evidence_state !== 'proposed'
+    )
+    && item.payment_evidence_state !== 'rejected'
+    && item.payment_evidence_state !== 'removed'
+    && item.payment_evidence_state !== 'replaced'
+    && !paymentRelationships.some((relationship) => (
+      relationship.source_document_id === item.document_id
+      || relationship.target_document_id === item.document_id
+    ))
+  ));
+  const linkedReceipts = additionalEvidence.filter((item) => (
+    item.role?.toLowerCase() === 'receipt'
+    && !automaticReceiptSuggestions.some((suggestion) => suggestion.document_id === item.document_id)
+    && item.payment_evidence_state !== 'rejected'
+    && item.payment_evidence_state !== 'removed'
+    && item.payment_evidence_state !== 'replaced'
+    && (item.source === 'user_link' || (
+      item.payment_evidence_state === 'active'
+      && item.payment_evidence_manual_precedence
+    ))
+    && !paymentRelationships.some((relationship) => (
+      relationship.source_document_id === item.document_id
+      || relationship.target_document_id === item.document_id
+    ))
+  ));
   const possible = visibleSuggestions.filter((item) => item.recommendation.relationship_type === 'supports'
     && isPaymentEvidence(item.recommendation.reason_codes)
     && !paymentDismissed.includes(item.document.id)
@@ -1133,7 +1242,7 @@ export default function DocumentRelationshipsPanel({
       ? 'loading'
       : suggestionsLimited || checkResultsLimited ? 'limited' : 'ready';
   const linkedCount = linked.length + linkedReceipts.length;
-  const possibleCount = possible.length;
+  const possibleCount = possible.length + automaticPaymentSuggestions.length + automaticReceiptSuggestions.length;
   const inboxDocuments = useMemo(() => {
     if (loading || error) return [];
     return [...new Map(relationships.flatMap((relationship) => {
@@ -1162,7 +1271,7 @@ export default function DocumentRelationshipsPanel({
           </Button>
         </div>
         <details>
-          <summary>Review documents ({linked.length + linkedReceipts.length} linked, {possible.length} possible)</summary>
+          <summary>Review documents ({linked.length + linkedReceipts.length} linked, {possibleCount} suggested)</summary>
           {loading ? <p role="status">Loading linked documents…</p> : null}
           {error ? <ErrorState message={`Related documents unavailable: ${error}`} onRetry={() => void load()} /> : null}
           {checking || checkingChecks ? <p role="status">Checking for related documents…</p> : null}
@@ -1215,6 +1324,55 @@ export default function DocumentRelationshipsPanel({
               </article>
             );
           })}
+          {automaticPaymentSuggestions.length + automaticReceiptSuggestions.length > 0 ? <h4 className="payment-receipt-group-heading">Existing automatic links to review <span>{automaticPaymentSuggestions.length + automaticReceiptSuggestions.length}</span></h4> : null}
+          {automaticPaymentSuggestions.map((item) => linkedCard(item))}
+          {automaticReceiptSuggestions.map((item) => {
+            const title = item.title || `Document #${item.document_id}`;
+            const related: RelatedDocument = {
+              id: item.document_id,
+              title,
+              document_date: item.document_summary?.document_date,
+              correspondent_name: item.document_summary?.correspondent,
+              document_type_name: item.document_type || item.document_summary?.document_type,
+              amount: item.amount,
+              thumbnail_url: item.thumbnail_url || endpoints.documents.thumbnailUrl(item.document_id),
+              preview_url: item.preview_url || endpoints.documents.previewUrl(item.document_id),
+            };
+            return (
+              <article className="payment-receipt related-linked-card" key={`legacy-receipt-${item.document_id}`}>
+                <button type="button" className="payment-receipt-thumb" onClick={() => setPreview(related)} aria-label={`View ${title}`}>
+                  <img src={related.thumbnail_url} alt="" loading="lazy" />
+                  <span className="related-thumbnail-label"><Eye size={14} /> View</span>
+                </button>
+                <div className="payment-receipt-content">
+                  <div className="payment-receipt-heading">
+                    <strong>{title}</strong>
+                    <span className="payment-receipt-status">Automatic suggestion · review required</span>
+                  </div>
+                  <ReceiptMetadata document={related} />
+                  <p>This existing receipt association is preserved but is not confirmed payment evidence.</p>
+                  <div className="payment-receipt-actions">
+                    <Button
+                      size="sm"
+                      variant="primary"
+                      disabled={Boolean(busyKey) || !paymentActionId || !item.payment_evidence_case_id}
+                      onClick={() => void reviewLegacyReceipt(item, 'confirm')}
+                    >
+                      <CheckCircle2 size={14} /> Confirm receipt evidence
+                    </Button>
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      disabled={Boolean(busyKey) || !paymentActionId || !item.payment_evidence_case_id}
+                      onClick={() => void reviewLegacyReceipt(item, 'reject')}
+                    >
+                      Not payment evidence
+                    </Button>
+                  </div>
+                </div>
+              </article>
+            );
+          })}
           {possibleCount > 0 ? <h4 className="payment-receipt-group-heading">Possible documents <span>{possibleCount}</span></h4> : null}
           {possible.map((candidate) => (
             <article className="payment-receipt" key={candidate.document.id}>
@@ -1232,7 +1390,7 @@ export default function DocumentRelationshipsPanel({
               </div>
             </article>
           ))}
-          {!loading && !checking && !checkingChecks && !checkLookupError && !checkResultsLimited && !error && !dismissalError && !suggestionErrors.length && !linked.length && !linkedReceipts.length && !possible.length ? <p>No linked or suggested receipts. Use Related to search for other documents.</p> : null}
+          {!loading && !checking && !checkingChecks && !checkLookupError && !checkResultsLimited && !error && !dismissalError && !suggestionErrors.length && !linked.length && !linkedReceipts.length && !automaticPaymentSuggestions.length && !automaticReceiptSuggestions.length && !possible.length ? <p>No linked or suggested receipts. Use Related to search for other documents.</p> : null}
           {paymentDismissed.length ? (
             <details>
               <summary>Show dismissed payment evidence ({paymentDismissed.length})</summary>

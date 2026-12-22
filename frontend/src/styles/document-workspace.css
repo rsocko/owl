@@ -980,6 +980,24 @@
 .payment-evidence-status, .payment-transaction-status { flex: 1; min-width: 9rem; font-size: .72rem; }
 .payment-check-heading > .payment-check-controls { display: grid; justify-items: end; gap: .25rem; }
 .payment-check-controls small { color: var(--text-muted); font-size: .66rem; }
+.payment-document-criteria {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(10rem, 1fr));
+  gap: .55rem;
+  margin: .6rem 0;
+}
+.payment-document-criteria label { display: grid; gap: .2rem; color: var(--text-muted); font-size: .68rem; }
+.payment-document-criteria input {
+  width: 100%;
+  min-width: 0;
+  padding: .4rem .5rem;
+  border: 1px solid var(--border);
+  border-radius: .3rem;
+  background: var(--card);
+  color: var(--text);
+  font: inherit;
+}
+.payment-document-criteria + .payment-check-controls { display: flex; align-items: center; gap: .5rem; flex-wrap: wrap; }
 .payment-linked-evidence { margin: .6rem 0; font-size: .68rem; }
 .payment-linked-evidence > p { margin: .2rem 0; color: var(--text-muted); }
 .payment-linked-evidence ul { margin: .35rem 0 0; padding: 0; list-style: none; }

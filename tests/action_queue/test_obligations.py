@@ -15,7 +15,6 @@ from doc_intelligence_hub.modules.action_queue.database import (
 )
 from doc_intelligence_hub.modules.action_queue.obligations import (
     associate_pay_action,
-    associate_receipt,
     backfill_obligations,
     completion_suggestion,
     linked_documents,
@@ -23,6 +22,7 @@ from doc_intelligence_hub.modules.action_queue.obligations import (
     manually_link_document,
     reconcile_deleted_source_documents,
     reconcile_relationship_obligations,
+    suggest_receipt_match,
     suggest_related_actions,
     sync_obligation_status,
     unlink_document,
@@ -564,12 +564,12 @@ def test_manual_link_receipt_suggests_completion_without_receipt_action(db):
     assert completion_suggestion(db, action)["receipt_document_id"] == 9
 
 
-def test_unlink_document_hides_auto_match_and_prevents_relink(db):
+def test_receipt_match_is_only_a_suggestion_until_user_links(db):
     action = _pay_action(1, "Utility invoice")
     db.add(action)
     db.flush()
     associate_pay_action(db, action, {"id": 1, "title": action.document_title})
-    associate_receipt(
+    match = suggest_receipt_match(
         db,
         {
             "id": 9,
@@ -580,22 +580,21 @@ def test_unlink_document_hides_auto_match_and_prevents_relink(db):
         "Invoice INV-42 paid $100.00",
     )
 
-    assert unlink_document(db, action, 9) == []
+    assert match is not None
     assert [document["document_id"] for document in linked_documents(db, action)] == [1]
     assert completion_suggestion(db, action) is None
-    assert (
-        associate_receipt(
-            db,
-            {
-                "id": 9,
-                "title": "Payment Receipt",
-                "document_type_name": "Receipt",
-                "correspondent_name": "Utility Co",
-            },
-            "Invoice INV-42 paid $100.00",
-        )
-        is None
+    repeated_match = suggest_receipt_match(
+        db,
+        {
+            "id": 9,
+            "title": "Payment Receipt",
+            "document_type_name": "Receipt",
+            "correspondent_name": "Utility Co",
+        },
+        "Invoice INV-42 paid $100.00",
     )
+    assert repeated_match is not None
+    assert [document["document_id"] for document in linked_documents(db, action)] == [1]
 
 
 def test_unlink_action_document_restores_suppressed_action(db):
@@ -623,7 +622,7 @@ def test_receipt_suggests_completion_without_closing_action(db):
     db.flush()
     associate_pay_action(db, action, {"id": 1, "title": action.document_title})
 
-    match = associate_receipt(
+    match = suggest_receipt_match(
         db,
         {
             "id": 9,
@@ -634,22 +633,12 @@ def test_receipt_suggests_completion_without_closing_action(db):
         },
         "Payment completed. Invoice INV-42. Total $104.00",
     )
-    db.flush()
-
     assert match is not None
     assert match[0].id == action.id
     assert action.status == "pending"
-    assert [document["role"] for document in linked_documents(db, action)] == [
-        "invoice",
-        "receipt",
-    ]
-    suggestion = completion_suggestion(db, action)
-    assert suggestion is not None
-    assert suggestion["receipt_document_id"] == 9
-    relationship = list_document_relationships(9, direction="outgoing")[0]
-    assert relationship["target_document_id"] == 1
-    assert relationship["relationship_type"] == "supports"
-    assert relationship["provenance"] == "automatic"
+    assert [document["role"] for document in linked_documents(db, action)] == ["invoice"]
+    assert completion_suggestion(db, action) is None
+    assert list_document_relationships(9, direction="outgoing") == []
 
 
 def test_explicit_completion_settles_obligation_and_reopen_preserves_receipt(db):
@@ -657,15 +646,15 @@ def test_explicit_completion_settles_obligation_and_reopen_preserves_receipt(db)
     db.add(action)
     db.flush()
     associate_pay_action(db, action, {"id": 1, "title": action.document_title})
-    associate_receipt(
+    manually_link_document(
         db,
+        action,
         {
             "id": 9,
             "title": "Payment Receipt",
             "document_type_name": "Receipt",
             "correspondent_name": "Utility Co",
         },
-        "Invoice INV-42 paid $100.00",
     )
 
     action.status = "completed"

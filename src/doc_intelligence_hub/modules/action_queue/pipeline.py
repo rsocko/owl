@@ -26,13 +26,6 @@ from doc_intelligence_hub.modules.analysis_invalidation.fingerprint import (
 )
 from doc_intelligence_hub.modules.analysis_invalidation.models import FreshnessStatus
 from doc_intelligence_hub.modules.analysis_invalidation.service import AnalysisFreshnessService
-from doc_intelligence_hub.modules.triage.relationship_projection import (
-    project_relationships_to_paperless,
-)
-from doc_intelligence_hub.modules.triage.relationships import (
-    list_document_relationships,
-    set_projection_result,
-)
 
 from .analyzer import (
     ANALYSIS_PROMPT,
@@ -57,8 +50,8 @@ from .obligation_projection import (
 )
 from .obligations import (
     associate_pay_action,
-    associate_receipt,
     reconcile_deleted_source_documents,
+    suggest_receipt_match,
 )
 from .risk_scoring import compute_risk_score
 
@@ -842,11 +835,11 @@ class Pipeline:
                             existing_action.version = (existing_action.version or 1) + 1
                     receipt_match = None
                     if is_non_actionable_receipt(doc):
-                        receipt_match = associate_receipt(db, doc, content)
+                        receipt_match = suggest_receipt_match(db, doc, content)
                         if receipt_match:
                             matched_action, match_confidence = receipt_match
                             logger.info(
-                                "doc_id=%s: linked receipt to action %s at %.1f%% confidence",
+                                "doc_id=%s: suggested receipt match to action %s at %.1f%% confidence",
                                 doc_id,
                                 matched_action.id,
                                 match_confidence * 100,
@@ -858,32 +851,6 @@ class Pipeline:
                                 # Never retain a SQLite write lock during network I/O.
                                 db.commit()
                                 await self.enricher.sync_status(doc_id, "not_an_action")
-                                if receipt_match:
-                                    matched_action, _ = receipt_match
-                                    relationships = [
-                                        relationship
-                                        for relationship in list_document_relationships(doc_id)
-                                        if relationship["relationship_type"] == "supports"
-                                        and relationship["target_document_id"]
-                                        == matched_action.document_id
-                                    ]
-                                    if not relationships:
-                                        raise RuntimeError(
-                                            "The matched receipt relationship was not persisted."
-                                        )
-                                    projection = await project_relationships_to_paperless(
-                                        self.paperless,
-                                        {doc_id, matched_action.document_id},
-                                    )
-                                    for relationship in relationships:
-                                        set_projection_result(
-                                            relationship["id"],
-                                            synced=bool(projection["synced"]),
-                                            error=projection["error"],
-                                            error_code=projection.get("error_code"),
-                                        )
-                                    if not projection["synced"]:
-                                        raise RuntimeError(projection["error"])
                                 for existing_action in existing_actions:
                                     existing_action.last_synced_status = "not_an_action"
                             except Exception as exc:

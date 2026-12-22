@@ -17,6 +17,9 @@ from doc_intelligence_hub.core.datetime_utils import serialize_utc_datetime
 
 from .database import (
     Action,
+    DocumentPaymentCheck,
+    DocumentPaymentEvidenceEvent,
+    DocumentPaymentEvidenceLink,
     Obligation,
     ObligationDocument,
     ObligationPaymentEdge,
@@ -626,6 +629,36 @@ class PaymentCheckRequest(BaseModel):
     idempotency_key: str = Field(min_length=8, max_length=200, pattern=r"^[A-Za-z0-9._:-]+$")
 
 
+class DocumentPaymentCheckRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+    contract_version: Literal["1.0"] = "1.0"
+    revision: int = Field(ge=1)
+    idempotency_key: str = Field(min_length=8, max_length=200, pattern=r"^[A-Za-z0-9._:-]+$")
+    payee: str = Field(min_length=1, max_length=120)
+    amount_minor: int = Field(ge=1, le=100_000_000_000)
+    currency: str = Field(default="USD", pattern=r"^[A-Z]{3}$")
+    bill_date: date | None = None
+    due_date: date | None = None
+    reference: str | None = Field(default=None, max_length=160)
+
+    @model_validator(mode="after")
+    def validate_anchor_date(self) -> DocumentPaymentCheckRequest:
+        if self.bill_date is None and self.due_date is None:
+            raise ValueError("bill_date or due_date is required")
+        return self
+
+
+class DocumentPaymentDecisionRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+    contract_version: Literal["1.0"] = "1.0"
+    revision: int = Field(ge=1)
+    idempotency_key: str = Field(min_length=8, max_length=200, pattern=r"^[A-Za-z0-9._:-]+$")
+    action: Literal["confirm", "reject"]
+    transaction_ref: str = Field(min_length=1, max_length=160, pattern=_SOURCE_REFERENCE_PATTERN)
+
+
 class TyrionBillCheckRequestV2(BaseModel):
     model_config = ConfigDict(
         extra="forbid",
@@ -888,6 +921,265 @@ class TyrionBillMatchingClient:
             return TyrionBillMatchResponseV2.model_validate(response.json())
         except ValueError as exc:
             raise TyrionInvalidResponseError("tyrion_response_invalid") from exc
+
+
+class DocumentPaymentReconciliationService:
+    """Document-scoped transaction search and review without an Action or Obligation."""
+
+    def __init__(
+        self,
+        db: Session,
+        *,
+        bill_matching_connector_ref: str = TYRION_BILL_MATCH_CONNECTOR_REF,
+    ):
+        self.db = db
+        self.bill_matching_connector_ref = bill_matching_connector_ref
+
+    def projection(self, document_id: int) -> dict:
+        check = self.db.get(DocumentPaymentCheck, document_id)
+        links = (
+            self.db.query(DocumentPaymentEvidenceLink)
+            .filter_by(document_id=document_id)
+            .order_by(DocumentPaymentEvidenceLink.created_at, DocumentPaymentEvidenceLink.id)
+            .all()
+        )
+        link_by_ref = {link.transaction_ref: link for link in links}
+        response = check.response_payload if check and check.response_payload else {}
+        raw_candidates = response.get("candidates") or []
+        candidates = []
+        for raw in raw_candidates:
+            transaction_ref = raw["transactionRef"]
+            link = link_by_ref.get(transaction_ref)
+            candidates.append(
+                {
+                    "id": transaction_ref,
+                    "payee": raw["payee"],
+                    "amount": raw["amountMinor"] / 100,
+                    "currency": raw["currency"],
+                    "transaction_date": raw["transactionDate"],
+                    "status": raw["transactionState"],
+                    "account_display_name": raw["accountDisplayName"],
+                    "account_last_four": raw.get("accountLastFour"),
+                    "confidence": raw["confidence"],
+                    "score": raw["scoreBasisPoints"] / 100,
+                    "rank": raw["rank"],
+                    "score_gap_basis_points": raw.get("scoreGapBasisPoints"),
+                    "match_reasons": [
+                        f"{signal['kind']}_{signal['strength']}".lower()
+                        for signal in raw["signals"]
+                    ],
+                    "recorded": bool(link and link.state == "confirmed"),
+                    "rejected": bool(link and link.state == "rejected"),
+                    "can_confirm": not link or link.state != "confirmed",
+                    "can_reject": not link or link.state != "rejected",
+                }
+            )
+        match_status = response.get("matchStatus")
+        selected = next(
+            (item for item in candidates if item["id"] == response.get("selectedTransactionRef")),
+            None,
+        )
+        if check is None:
+            state = "unchecked"
+        elif check.status == "checking":
+            state = "checking"
+        elif check.status == "source_unavailable":
+            state = "source_unavailable"
+        elif match_status == "ambiguous":
+            state = "multiple_matches"
+        elif match_status == "noMatch":
+            state = "no_match"
+        elif selected and selected["status"] == "posted":
+            state = "posted_match"
+        elif selected:
+            state = "pending_match"
+        else:
+            state = "unchecked"
+        return {
+            "state": state,
+            "revision": check.revision if check else 1,
+            "criteria": (
+                {
+                    "payee": check.request_payload.get("payee"),
+                    "amount_minor": check.request_payload.get("expectedAmountMinor"),
+                    "currency": check.request_payload.get("currency"),
+                    "bill_date": check.request_payload.get("billDate"),
+                    "due_date": check.request_payload.get("dueDate"),
+                    "reference": check.request_payload.get("reference"),
+                }
+                if check and check.request_payload
+                else None
+            ),
+            "checked_at": check.checked_at.isoformat() if check and check.checked_at else None,
+            "message": (check.error_code.replace("_", " ") if check and check.error_code else None),
+            "candidates": candidates,
+            "confirmed_evidence": [
+                {
+                    "id": link.id,
+                    "transaction_ref": link.transaction_ref,
+                    "candidate": link.candidate,
+                    "state": link.state,
+                    "updated_at": link.updated_at.isoformat() if link.updated_at else None,
+                }
+                for link in links
+                if link.state == "confirmed"
+            ],
+            "search_context": response.get("searchContext"),
+        }
+
+    def start_check(
+        self,
+        document_id: int,
+        request: DocumentPaymentCheckRequest,
+    ) -> tuple[DocumentPaymentCheck, TyrionBillCheckRequestV2, bool]:
+        request_payload = request.model_dump(mode="json", exclude={"revision", "idempotency_key"})
+        digest = _digest(request_payload)
+        existing = self.db.get(DocumentPaymentCheck, document_id)
+        if existing and existing.idempotency_key == request.idempotency_key:
+            if existing.request_digest != digest:
+                raise IdempotencyConflictError("idempotency_key_payload_conflict")
+            return existing, TyrionBillCheckRequestV2.model_validate(existing.request_payload), True
+        if existing and existing.status == "checking":
+            raise PaymentCheckInProgressError("payment_check_in_progress")
+        if (existing.revision if existing else 1) != request.revision:
+            raise RevisionConflictError("document_payment_check_revision_conflict")
+
+        run_id = _stable_id("document_payment_check", str(document_id), request.idempotency_key)
+        tyrion_request = TyrionBillCheckRequestV2(
+            requestRef=run_id,
+            billRef=f"paperless:{document_id}",
+            payee=request.payee,
+            expectedAmountMinor=request.amount_minor,
+            currency=request.currency,
+            billDate=request.bill_date,
+            dueDate=request.due_date,
+            reference=request.reference,
+        )
+        if existing is None:
+            check = DocumentPaymentCheck(
+                document_id=document_id,
+                revision=2,
+                status="checking",
+                run_id=run_id,
+                idempotency_key=request.idempotency_key,
+                request_digest=digest,
+                request_payload=tyrion_request.model_dump(by_alias=True, mode="json"),
+            )
+            self.db.add(check)
+        else:
+            existing.revision += 1
+            existing.status = "checking"
+            existing.run_id = run_id
+            existing.idempotency_key = request.idempotency_key
+            existing.request_digest = digest
+            existing.request_payload = tyrion_request.model_dump(by_alias=True, mode="json")
+            existing.error_code = None
+            existing.response_payload = None
+            check = existing
+        self.db.commit()
+        self.db.refresh(check)
+        return check, tyrion_request, False
+
+    def finish_check(
+        self, document_id: int, run_id: str, response: TyrionBillMatchResponseV2
+    ) -> dict:
+        check = self.db.get(DocumentPaymentCheck, document_id)
+        if not check or check.run_id != run_id or check.status != "checking":
+            raise RevisionConflictError("document_payment_check_revision_conflict")
+        if response.request_ref != run_id:
+            raise ValueError("tyrion_request_ref_mismatch")
+        if response.bill_ref != f"paperless:{document_id}":
+            raise ValueError("tyrion_bill_ref_mismatch")
+        check.status = "completed"
+        check.response_payload = response.model_dump(by_alias=True, mode="json")
+        check.error_code = None
+        check.checked_at = response.search_context.searched_at.replace(tzinfo=None)
+        self.db.commit()
+        return self.projection(document_id)
+
+    def fail_check(self, document_id: int, run_id: str, error_code: str) -> dict:
+        check = self.db.get(DocumentPaymentCheck, document_id)
+        if check and check.run_id == run_id and check.status == "checking":
+            check.status = "source_unavailable"
+            check.error_code = error_code
+            check.checked_at = _utcnow()
+            self.db.commit()
+        return self.projection(document_id)
+
+    def decide(
+        self,
+        document_id: int,
+        request: DocumentPaymentDecisionRequest,
+        *,
+        actor: str,
+    ) -> dict:
+        payload = request.model_dump(mode="json")
+        payload_digest = _digest(payload)
+        prior = (
+            self.db.query(DocumentPaymentEvidenceEvent)
+            .filter_by(document_id=document_id, idempotency_key=request.idempotency_key)
+            .first()
+        )
+        if prior:
+            if prior.new_state.get("payload_digest") != payload_digest:
+                raise IdempotencyConflictError("idempotency_key_payload_conflict")
+            return {**self.projection(document_id), "idempotent": True}
+        check = self.db.get(DocumentPaymentCheck, document_id)
+        if not check or check.status != "completed":
+            raise ValueError("document_payment_candidates_unavailable")
+        if check.revision != request.revision:
+            raise RevisionConflictError("document_payment_check_revision_conflict")
+        response = check.response_payload or {}
+        candidate = next(
+            (
+                item
+                for item in response.get("candidates", [])
+                if item["transactionRef"] == request.transaction_ref
+            ),
+            None,
+        )
+        if candidate is None:
+            raise ValueError("document_payment_candidate_not_found")
+
+        link = (
+            self.db.query(DocumentPaymentEvidenceLink)
+            .filter_by(document_id=document_id, transaction_ref=request.transaction_ref)
+            .first()
+        )
+        previous_state = {"state": link.state} if link else {}
+        new_state = {
+            "state": "confirmed" if request.action == "confirm" else "rejected",
+            "payload_digest": payload_digest,
+        }
+        if link is None:
+            link = DocumentPaymentEvidenceLink(
+                id=_stable_id("document_payment_link", str(document_id), request.transaction_ref),
+                document_id=document_id,
+                transaction_ref=request.transaction_ref,
+                state=new_state["state"],
+                candidate=candidate,
+            )
+            self.db.add(link)
+        else:
+            link.state = new_state["state"]
+            link.candidate = candidate
+            link.revision += 1
+        check.revision += 1
+        self.db.add(
+            DocumentPaymentEvidenceEvent(
+                id=_stable_id("document_payment_event", str(document_id), request.idempotency_key),
+                document_id=document_id,
+                transaction_ref=request.transaction_ref,
+                action=request.action,
+                actor=actor,
+                idempotency_key=request.idempotency_key,
+                previous_state=previous_state,
+                new_state=new_state,
+                revision=check.revision,
+            )
+        )
+        self.db.commit()
+        return {**self.projection(document_id), "idempotent": False}
 
 
 class PaymentReconciliationService:
@@ -1289,7 +1581,7 @@ class PaymentReconciliationService:
                 .filter(
                     ObligationPaymentEdge.evidence_id.in_(candidate_ids),
                     ObligationPaymentEdge.obligation_id != obligation.id,
-                    ObligationPaymentEdge.state == "active",
+                    ObligationPaymentEdge.state.in_(("active", "proposed")),
                 )
                 .all()
             ):
@@ -1301,6 +1593,7 @@ class PaymentReconciliationService:
                             "document_id": other_action.document_id,
                             "document_title": other_action.document_title,
                             "action_title": other_action.title,
+                            "edge_state": edge.state,
                         }
                     )
         active_edges = {
@@ -1446,11 +1739,17 @@ class PaymentReconciliationService:
                 action.status in {"pending", "acknowledged", "snoozed"}
                 and candidate["id"] in reviewable_evidence_ids
             )
-            other_automatic_evidence = any(
-                evidence_id != candidate["id"]
-                and not edge.manual_precedence
-                and (evidence_id not in candidate_ids or evidence_id not in reviewable_evidence_ids)
-                for evidence_id, (_evidence, edge) in active_edges.items()
+            other_proposed_evidence = (
+                self.db.query(ObligationPaymentEdge.id)
+                .join(PaymentEvidence, PaymentEvidence.id == ObligationPaymentEdge.evidence_id)
+                .filter(
+                    ObligationPaymentEdge.obligation_id == obligation.id,
+                    ObligationPaymentEdge.state == "proposed",
+                    ObligationPaymentEdge.evidence_id != candidate["id"],
+                    PaymentEvidence.active.is_(True),
+                )
+                .first()
+                is not None
             )
             other_recorded_evidence = [
                 evidence
@@ -1490,14 +1789,20 @@ class PaymentReconciliationService:
             candidate["can_confirm_conflict"] = state == "conflict" and candidate["can_confirm"]
             confirm_warnings = []
             if candidate["id"] in allocated_elsewhere:
-                confirm_warnings.append(
-                    "This transaction is already linked to another obligation. "
-                    "Confirming here will link it to both obligations."
-                )
-            if other_automatic_evidence:
-                confirm_warnings.append(
-                    "Another linked payment item appears under Linked evidence above."
-                )
+                if any(
+                    item["edge_state"] == "active" for item in allocated_elsewhere[candidate["id"]]
+                ):
+                    confirm_warnings.append(
+                        "This transaction is linked to another obligation. "
+                        "Confirming here will link it to both obligations."
+                    )
+                else:
+                    confirm_warnings.append(
+                        "This transaction is suggested for another obligation. "
+                        "Confirming here will link it to both obligations."
+                    )
+            if other_proposed_evidence:
+                confirm_warnings.append("Another payment suggestion is awaiting review.")
             if any(evidence.currency is None for evidence in other_recorded_evidence):
                 confirm_warnings.append(
                     "Linked evidence above has no currency recorded, so OWL cannot "
@@ -2667,6 +2972,7 @@ class PaymentReconciliationService:
         confidence: float,
         manual: bool,
         rejected: bool = False,
+        explicit_user_link: bool = False,
     ) -> PaymentEvidence:
         """Idempotently project an existing receipt link into normalized evidence."""
         evidence_ref = f"legacy-receipt-{document_id}"
@@ -2717,7 +3023,7 @@ class PaymentReconciliationService:
                 id=_stable_id("edge", obligation.id, evidence.id),
                 obligation_id=obligation.id,
                 evidence_id=evidence.id,
-                state="rejected" if rejected else "active",
+                state="rejected" if rejected else "active" if manual else "proposed",
                 provenance="user" if manual else "imported_legacy",
                 allocated_amount_minor=amount_minor,
                 confidence=evidence.confidence,
@@ -2729,20 +3035,100 @@ class PaymentReconciliationService:
             self.db.flush()
             self._append_event(
                 edge,
-                action="rejected" if rejected else "imported",
-                actor="migration" if not manual else "user",
+                action="rejected" if rejected else "confirmed" if manual else "proposed",
+                actor="migration" if not explicit_user_link else "user",
                 idempotency_key=f"legacy:{obligation.id}:{document_id}",
                 previous={},
             )
+        elif rejected and (edge.state != "rejected" or not edge.manual_precedence):
+            edge.manual_precedence = True
+            edge.provenance = "user"
+            evidence.active = False
+            self._transition_edge(
+                edge,
+                "rejected",
+                actor="migration",
+                action="legacy_exclusion_applied",
+                idempotency_key=f"legacy:{obligation.id}:{document_id}:excluded",
+            )
+        elif manual and (
+            not edge.manual_precedence or (explicit_user_link and edge.state != "active")
+        ):
+            evidence.active = True
+            edge.manual_precedence = True
+            edge.provenance = "user"
+            self._transition_edge(
+                edge,
+                "active",
+                actor="user" if explicit_user_link else "migration",
+                action="confirmed",
+                idempotency_key=(
+                    f"legacy:{obligation.id}:{document_id}:user-link"
+                    if explicit_user_link
+                    else f"legacy:{obligation.id}:{document_id}:historical-user-link"
+                ),
+            )
+        elif (
+            not manual
+            and not edge.manual_precedence
+            and edge.provenance != "user"
+            and edge.state == "active"
+        ):
+            edge.provenance = "imported_legacy"
+            self._transition_edge(
+                edge,
+                "proposed",
+                actor="migration",
+                action="existing_automatic_receipt_requires_review",
+                idempotency_key=f"legacy:{obligation.id}:{document_id}:requires-review",
+            )
+
+        if edge.manual_precedence:
+            self._resolve_evidence_cases(obligation.id, evidence.id, except_kind=None)
+        elif edge.state == "proposed":
+            case_kind = self._case_kind(evidence)
+            if case_kind:
+                self._upsert_case(
+                    obligation,
+                    evidence,
+                    case_kind,
+                    {"reason_codes": evidence.reason_codes, "legacy_receipt": document_id},
+                    evidence.source_as_of,
+                )
         return evidence
 
     def backfill_legacy_receipts(self) -> int:
         """Backfill receipt timeline rows without deleting or rewriting legacy records."""
         rows = self.db.query(ObligationDocument).filter_by(role="receipt").all()
+        affected_obligations: set[str] = set()
         for row in rows:
             obligation = self.db.query(Obligation).filter_by(id=row.obligation_id).first()
             if obligation is None:
                 continue
+            evidence = (
+                self.db.query(PaymentEvidence)
+                .filter_by(
+                    source_system="legacy_receipt",
+                    connector_ref="owl-action-queue",
+                    evidence_ref=f"legacy-receipt-{row.document_id}",
+                )
+                .first()
+            )
+            before_edge = (
+                self.db.query(ObligationPaymentEdge)
+                .filter_by(
+                    obligation_id=obligation.id,
+                    evidence_id=evidence.id,
+                )
+                .first()
+                if evidence
+                else None
+            )
+            previous_state = (
+                (before_edge.state, before_edge.manual_precedence, before_edge.provenance)
+                if before_edge
+                else None
+            )
             self.record_legacy_receipt(
                 obligation,
                 document_id=row.document_id,
@@ -2752,6 +3138,62 @@ class PaymentReconciliationService:
                 manual=row.source == "user_link",
                 rejected=bool(row.excluded),
             )
+            updated_evidence = (
+                self.db.query(PaymentEvidence)
+                .filter_by(
+                    source_system="legacy_receipt",
+                    connector_ref="owl-action-queue",
+                    evidence_ref=f"legacy-receipt-{row.document_id}",
+                )
+                .one()
+            )
+            edge = (
+                self.db.query(ObligationPaymentEdge)
+                .filter_by(obligation_id=obligation.id, evidence_id=updated_evidence.id)
+                .one()
+            )
+            current_state = (edge.state, edge.manual_precedence, edge.provenance)
+            if previous_state != current_state:
+                affected_obligations.add(obligation.id)
+
+        automatic_edges = (
+            self.db.query(ObligationPaymentEdge, PaymentEvidence)
+            .join(PaymentEvidence, PaymentEvidence.id == ObligationPaymentEdge.evidence_id)
+            .filter(
+                ObligationPaymentEdge.state == "active",
+                ObligationPaymentEdge.manual_precedence.is_(False),
+                ObligationPaymentEdge.provenance.in_(("automatic", "imported_legacy")),
+                PaymentEvidence.active.is_(True),
+                PaymentEvidence.source_system != "legacy_receipt",
+            )
+            .all()
+        )
+        for edge, evidence in automatic_edges:
+            obligation = self.db.query(Obligation).filter_by(id=edge.obligation_id).first()
+            if obligation is None:
+                continue
+            self._transition_edge(
+                edge,
+                "proposed",
+                actor="migration",
+                action="existing_automatic_payment_requires_review",
+                idempotency_key=f"migration:payment-review-v1:{edge.id}",
+            )
+            case_kind = self._case_kind(evidence)
+            if case_kind:
+                self._upsert_case(
+                    obligation,
+                    evidence,
+                    case_kind,
+                    {"reason_codes": evidence.reason_codes, "migrated_association": True},
+                    evidence.source_as_of,
+                )
+            affected_obligations.add(obligation.id)
+
+        for obligation_id in affected_obligations:
+            obligation = self.db.query(Obligation).filter_by(id=obligation_id).first()
+            if obligation:
+                self._recompute_obligation(obligation)
         self.db.flush()
         return len(rows)
 
@@ -2838,18 +3280,11 @@ class PaymentReconciliationService:
             .filter(
                 ObligationPaymentEdge.evidence_id == evidence.id,
                 ObligationPaymentEdge.obligation_id != obligation.id,
-                ObligationPaymentEdge.state == "active",
+                ObligationPaymentEdge.state.in_(("active", "proposed")),
             )
             .first()
         )
-        desired = (
-            "active"
-            if evidence.match_state == "matched"
-            and evidence.payment_status in {"paid", "pending"}
-            and evidence.confidence == "high"
-            and conflicting_edge is None
-            else "proposed"
-        )
+        desired = "proposed"
         if edge is None:
             edge = ObligationPaymentEdge(
                 id=_stable_id("edge", obligation.id, evidence.id),

@@ -694,6 +694,50 @@ def remove_document_relationship(
         session.close()
 
 
+def confirm_payment_evidence_relationship(relationship_id: str) -> dict[str, Any] | None:
+    """Promote an existing automatic payment-evidence suggestion without Paperless writes."""
+    session = get_session()
+    try:
+        relationship = (
+            session.query(DocumentRelationship)
+            .filter(DocumentRelationship.id == relationship_id)
+            .first()
+        )
+        if relationship is None:
+            return None
+        reasons = json.loads(relationship.reason_codes_json or "[]")
+        if relationship.relationship_type != "supports" or not any(
+            reason in {"payment_evidence", "possible_payment_receipt", "check_number_match"}
+            for reason in reasons
+        ):
+            raise ValueError("relationship_not_payment_evidence")
+        if relationship.removed_at is not None:
+            raise ValueError("relationship_removed")
+        if relationship.provenance != "user":
+            previous_provenance = relationship.provenance
+            relationship.provenance = "user"
+            session.add(
+                CorrectionEvent(
+                    event_type="payment_evidence_relationship_confirmed",
+                    target_type="document_relationship",
+                    target_id=relationship.id,
+                    payload_json=json.dumps(
+                        {
+                            "source_document_id": relationship.source_document_id,
+                            "target_document_id": relationship.target_document_id,
+                            "previous_provenance": previous_provenance,
+                            "provenance": "user",
+                        }
+                    ),
+                )
+            )
+            session.commit()
+            session.refresh(relationship)
+        return _relationship_to_dict(relationship)
+    finally:
+        session.close()
+
+
 def set_projection_result(
     relationship_id: str,
     *,

@@ -57,6 +57,12 @@ class TestPaymentTagEvidence:
             PaymentEvidence,
             get_session,
         )
+        from doc_intelligence_hub.modules.triage.database import (
+            DocumentRelationship,
+        )
+        from doc_intelligence_hub.modules.triage.database import (
+            get_session as get_relationship_session,
+        )
 
         assert (
             client.post(
@@ -98,11 +104,40 @@ class TestPaymentTagEvidence:
                     obligation_id="other-obligation",
                     evidence_id="related-payment",
                     state="active",
+                    manual_precedence=True,
+                    provenance="user",
                 ),
             ]
         )
         db.commit()
         db.close()
+        relationship_db = get_relationship_session()
+        relationship = (
+            relationship_db.query(DocumentRelationship)
+            .filter_by(
+                source_document_id=1,
+                target_document_id=43,
+            )
+            .one()
+        )
+        relationship.provenance = "automatic"
+        relationship_db.commit()
+        relationship_db.close()
+        evidence = client.get("/api/queue/actions/1").json()["related_payment_evidence"]
+        assert evidence == []
+
+        relationship_db = get_relationship_session()
+        relationship = (
+            relationship_db.query(DocumentRelationship)
+            .filter_by(
+                source_document_id=1,
+                target_document_id=43,
+            )
+            .one()
+        )
+        relationship.provenance = "user"
+        relationship_db.commit()
+        relationship_db.close()
         evidence = client.get("/api/queue/actions/1").json()["related_payment_evidence"]
         assert len(evidence) == 1
         assert evidence[0]["title"] == "Prior invoice"
