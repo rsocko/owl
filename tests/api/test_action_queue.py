@@ -45,6 +45,157 @@ class TestTodoDocuments:
 
 
 class TestPaymentTagEvidence:
+    def test_related_payment_evidence_includes_other_obligation_and_recorded_payment(
+        self, client, seed_actions
+    ):
+        from datetime import date, datetime
+
+        from doc_intelligence_hub.modules.action_queue.database import (
+            Obligation,
+            ObligationDocument,
+            ObligationPaymentEdge,
+            PaymentEvidence,
+            get_session,
+        )
+
+        assert (
+            client.post(
+                "/api/relationships",
+                json={
+                    "source_document_id": 1,
+                    "target_document_id": 43,
+                    "relationship_type": "related",
+                    "project_to_paperless": False,
+                },
+            ).status_code
+            == 200
+        )
+        db = get_session()
+        db.add_all(
+            [
+                Obligation(id="other-obligation", status="settled"),
+                ObligationDocument(
+                    obligation_id="other-obligation",
+                    document_id=43,
+                    title="Prior invoice",
+                    amount=30,
+                ),
+                PaymentEvidence(
+                    id="related-payment",
+                    source_system="tyrion_bill_match",
+                    connector_ref="connector",
+                    evidence_ref="related-payment",
+                    kind="posted_transaction",
+                    source_state="posted",
+                    match_state="matched",
+                    payment_status="paid",
+                    evidence_date=date(2026, 10, 18),
+                    source_generation="generation",
+                    source_as_of=datetime(2026, 10, 18),
+                    payload_digest="digest",
+                ),
+                ObligationPaymentEdge(
+                    obligation_id="other-obligation",
+                    evidence_id="related-payment",
+                    state="active",
+                ),
+            ]
+        )
+        db.commit()
+        db.close()
+        evidence = client.get("/api/queue/actions/1").json()["related_payment_evidence"]
+        assert len(evidence) == 1
+        assert evidence[0]["title"] == "Prior invoice"
+        assert evidence[0]["amount"] == 30
+        assert evidence[0]["obligation_settled"] is True
+        assert evidence[0]["recorded_payments"] == [{"status": "paid", "date": "2026-10-18"}]
+        assert client.get("/api/queue/actions/1").json()["status"] == "pending"
+
+        for match_state, payment_status, expected in (
+            ("matched", "pending", True),
+            ("unmatched", "paid", False),
+            ("matched", "unknown", False),
+        ):
+            db = get_session()
+            db.get(Obligation, "other-obligation").status = "open"
+            payment = db.get(PaymentEvidence, "related-payment")
+            payment.match_state = match_state
+            payment.payment_status = payment_status
+            db.commit()
+            db.close()
+            evidence = client.get("/api/queue/actions/1").json()["related_payment_evidence"]
+            assert bool(evidence) is expected
+
+    def test_related_payment_evidence_uses_all_link_types_and_remains_advisory(
+        self, client, seed_actions, mock_paperless
+    ):
+        from datetime import datetime
+
+        from doc_intelligence_hub.modules.action_queue.database import Action, get_session
+
+        db = get_session()
+        db.add_all(
+            [
+                Action(
+                    document_id=41,
+                    document_title="Related bill",
+                    action_type="PAY",
+                    title="Pay earlier bill",
+                    amount=42.75,
+                    status="completed",
+                    completed_at=datetime(2026, 10, 18, 12),
+                ),
+                Action(
+                    document_id=42,
+                    document_title="No evidence",
+                    action_type="PAY",
+                    title="Other bill",
+                    status="pending",
+                ),
+            ]
+        )
+        db.commit()
+        db.close()
+        for document_id in (41, 42):
+            assert (
+                client.post(
+                    "/api/relationships",
+                    json={
+                        "source_document_id": 1,
+                        "target_document_id": document_id,
+                        "relationship_type": "related",
+                        "project_to_paperless": False,
+                    },
+                ).status_code
+                == 200
+            )
+
+        response = client.get("/api/queue/actions/1").json()
+        assert response["status"] == "pending"
+        assert response["related_duplicate_evidence"] == []
+        assert len(response["related_payment_evidence"]) == 1
+        evidence = response["related_payment_evidence"][0]
+        assert (evidence["document_id"], evidence["title"], evidence["amount"]) == (
+            41,
+            "Related bill",
+            42.75,
+        )
+        assert evidence["completed_actions"][0]["completed_at"] == "2026-10-18T12:00:00Z"
+        assert evidence["completed_actions"][0]["amount"] == 42.75
+
+        mock_paperless.list_tags.return_value = [{"id": 8, "name": "PAID"}]
+        mock_paperless.get_document.side_effect = lambda doc_id: {
+            "id": doc_id,
+            "tags": [8] if doc_id == 42 else [],
+        }
+        refreshed = client.post("/api/queue/actions/1/payment-tag/refresh")
+        assert refreshed.status_code == 200, refreshed.text
+        related = refreshed.json()["related_payment_evidence"]
+        assert [item["document_id"] for item in related] == [41, 42]
+        assert related[1]["paid"] is True
+        assert related[1]["open_action"] is True
+        assert client.get("/api/queue/actions/1").json()["status"] == "pending"
+
     def test_completed_related_inquiry_is_advisory_for_matching_type_only(
         self, client, seed_actions
     ):
