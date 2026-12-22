@@ -1185,9 +1185,13 @@ class PaymentReconciliationService:
             and candidate_ids <= reviewable_evidence_ids
             and not other_active_edges
             and all(
-                case.case_kind not in {
-                    "partial_payment", "double_payment", "stale",
-                    "source_unavailable", "projection_failed",
+                case.case_kind
+                not in {
+                    "partial_payment",
+                    "double_payment",
+                    "stale",
+                    "source_unavailable",
+                    "projection_failed",
                 }
                 and (case.case_kind != "conflict" or case.evidence_id in candidate_ids)
                 for case in cases
