@@ -965,13 +965,18 @@ def _relationship_document_payload(
     metadata = _relationship_metadata(document, taxonomies)
     invoice_number = metadata.get("invoice_number")
     currency_fields = {
-        field["id"] for field in taxonomies.get("custom_fields", [])
+        field["id"]
+        for field in taxonomies.get("custom_fields", [])
         if str(field.get("name") or "").strip().casefold().replace("_", " ")
         in {"currency", "currency code"}
     }
     currency = next(
-        (field.get("value") for field in document.get("custom_fields") or []
-         if field.get("field") in currency_fields and field.get("value") is not None), None
+        (
+            field.get("value")
+            for field in document.get("custom_fields") or []
+            if field.get("field") in currency_fields and field.get("value") is not None
+        ),
+        None,
     )
     return {
         "id": document_id,

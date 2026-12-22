@@ -207,7 +207,9 @@ async def retry_relationship_projection(request: Request, relationship_id: str) 
     if relationship is None:
         raise HTTPException(status_code=404, detail="Relationship not found")
     if not relationship["paperless_projection_enabled"]:
-        raise HTTPException(status_code=400, detail="Paperless projection is disabled for this link")
+        raise HTTPException(
+            status_code=400, detail="Paperless projection is disabled for this link"
+        )
     return await _project_and_record(request, relationship)
 
 
