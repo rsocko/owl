@@ -95,6 +95,11 @@ stopping manual search. You can dismiss a suggestion and restore it from **Show
 dismissed**. Dismissal only hides that suggestion for the document pair; it does not
 delete a link, block automatic linking, or prevent manual search.
 
+In a related document's preview, **Open in OWL** opens its document details in
+the current tab; **OWL in new tab** keeps the current workspace open. **Open in
+Paperless** opens the source document when its link is available, while **PDF in
+new tab** opens only the PDF preview.
+
 Choose **Find related** to search Paperless by text, document ID, or a
 URL from the configured Paperless instance. Editable correspondent, document type,
 amount, and on-or-after date filters help find payment receipts; clear filters to

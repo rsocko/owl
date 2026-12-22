@@ -119,6 +119,7 @@ vi.mock('../lib/api', async (importOriginal) => ({
       documentThumb: (id: string) => `/thumb/${id}`,
     },
     documents: {
+      metadata: vi.fn().mockResolvedValue({ paperless_url: 'https://paperless.test/documents/303/details' }),
       previewUrl: (id: number) => `/preview/${id}`,
       downloadUrl: (id: number) => `/download/${id}`,
       monarchDelivery: { status: vi.fn().mockResolvedValue({ state: 'not_submitted', can_send: false }) },
@@ -604,7 +605,11 @@ describe('DocumentWorkspace actions mode', () => {
     expect(screen.getByText('Receipt 404')).toBeInTheDocument();
     expect(screen.queryByText('Receipt 405')).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Preview Linked receipt' }));
-    expect(screen.getByRole('link', { name: /New Tab/ })).toHaveAttribute('href', '/preview/303');
+    expect(screen.getByRole('link', { name: 'PDF in new tab' })).toHaveAttribute('href', '/preview/303');
+    expect(screen.getByRole('link', { name: 'Open in OWL' })).toHaveAttribute('href', '/document-views/303');
+    expect(await screen.findByRole('link', { name: 'Open in Paperless' })).toHaveAttribute(
+      'href', 'https://paperless.test/documents/303/details',
+    );
     fireEvent.click(screen.getByTitle('Close (Esc)'));
     fireEvent.click(screen.getByRole('button', { name: 'Dismiss' }));
     await waitFor(() => expect(dismissRelationshipMock).toHaveBeenCalledWith(101, 404));

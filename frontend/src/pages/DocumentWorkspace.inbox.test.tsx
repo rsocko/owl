@@ -108,6 +108,7 @@ vi.mock('../lib/api', () => ({
       remove: removeRelationshipMock,
     },
     documents: {
+      metadata: (id: number) => Promise.resolve({ paperless_url: `https://paperless.test/documents/${id}/details` }),
       previewUrl: (id: number) => `/api/statements/documents/${id}/preview`,
       downloadUrl: (id: number) => `/api/documents/${id}/download`,
       monarchDelivery: {
