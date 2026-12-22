@@ -18,11 +18,7 @@ from .database import ObligationDocument
 
 logger = logging.getLogger(__name__)
 
-_PROJECTION_FIELDS = (
-    MetadataFieldKey.OBLIGATION_RELATED_DOCUMENTS,
-    MetadataFieldKey.OBLIGATION_ID,
-    MetadataFieldKey.OBLIGATION_ROLE,
-)
+_PROJECTION_FIELDS = (MetadataFieldKey.OBLIGATION_RELATED_DOCUMENTS,)
 
 
 def obligation_projection_document_ids(
@@ -54,8 +50,6 @@ def _projection_updates(db: Session, document_id: int, schema: Any) -> list[dict
 
     if not memberships:
         related_ids: list[int] = []
-        obligation_id: str | None = None
-        role: str | None = None
     else:
         membership = memberships[0]
         related_ids = [
@@ -66,8 +60,6 @@ def _projection_updates(db: Session, document_id: int, schema: Any) -> list[dict
             .all()
             if row.document_id != document_id
         ]
-        obligation_id = membership.obligation_id
-        role = membership.role
 
     return [
         build_metadata_update(
@@ -75,8 +67,6 @@ def _projection_updates(db: Session, document_id: int, schema: Any) -> list[dict
             related_ids,
             schema,
         ),
-        build_metadata_update(MetadataFieldKey.OBLIGATION_ID, obligation_id, schema),
-        build_metadata_update(MetadataFieldKey.OBLIGATION_ROLE, role, schema),
     ]
 
 

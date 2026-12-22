@@ -73,7 +73,8 @@ def test_relationship_projection_fields_are_creatable() -> None:
     assert related.canonical_name == "OWL Related Documents"
     assert related.create_policy is MetadataCreatePolicy.IF_MISSING
     assert related.create_definition()["data_type"] == "documentlink"
-    assert summary.create_policy is MetadataCreatePolicy.IF_MISSING
+    assert summary.create_policy is MetadataCreatePolicy.NEVER
+    assert summary.write_policy is MetadataWritePolicy.DISABLED
 
 
 def test_complete_provisioning_set_contains_every_active_owned_field() -> None:
@@ -84,6 +85,9 @@ def test_complete_provisioning_set_contains_every_active_owned_field() -> None:
     assert MetadataFieldKey.OBLIGATION_RELATED_DOCUMENTS in keys
     assert MetadataFieldKey.ACTION_ANALYZED not in keys
     assert MetadataFieldKey.LEGACY_ACTION_TYPE not in keys
+    assert MetadataFieldKey.OBLIGATION_ID not in keys
+    assert MetadataFieldKey.OBLIGATION_ROLE not in keys
+    assert MetadataFieldKey.RELATIONSHIP_SUMMARY not in keys
     assert all(get_metadata_field_spec(key).create_type is not None for key in keys)
 
 
@@ -95,9 +99,12 @@ def test_obligation_projection_fields_are_creatable() -> None:
     assert related.canonical_name == "Related Documents"
     assert related.create_definition()["data_type"] == "documentlink"
     assert obligation_id.canonical_name == "Obligation ID"
-    assert obligation_id.create_definition()["data_type"] == "string"
+    assert obligation_id.create_policy is MetadataCreatePolicy.NEVER
+    assert obligation_id.write_policy is MetadataWritePolicy.DISABLED
     assert role.canonical_name == "Obligation Role"
     assert role.select_options == ("invoice", "receipt", "reminder", "revision", "supporting")
+    assert role.create_policy is MetadataCreatePolicy.NEVER
+    assert role.write_policy is MetadataWritePolicy.DISABLED
 
 
 def test_action_analyzed_is_disabled_and_approved_for_retirement() -> None:
