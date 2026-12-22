@@ -451,7 +451,7 @@ def test_replica_write_back_uses_independent_owl_revision(client, mock_paperless
     assert stale.json()["error"]["code"] == "external_replica_revision_conflict"
 
 
-def test_active_check_and_confirmation_complete_action_atomically(client, app) -> None:
+def test_active_check_and_confirmation_leave_action_open(client, app) -> None:
     db = get_session()
     try:
         obligation = Obligation(
@@ -591,16 +591,23 @@ def test_active_check_and_confirmation_complete_action_atomically(client, app) -
         "receipt_association": None,
         "can_reject": True,
         "can_confirm_conflict": False,
+        "can_confirm": True,
+        "covers_total": True,
+        "recorded": False,
+        "allocated_actions": [],
     }
     assert checked_payment["search_context"]["eligible_account_count"] == 3
 
     refreshed = client.get("/api/action-queue/actions").json()[0]
     assert refreshed["payment_check"]["candidates"][0]["can_reject"] is True
     confirm_action = next(
-        action
-        for action in refreshed["source_actions"]
-        if action["id"] == "confirm_payment_and_complete"
+        action for action in refreshed["source_actions"] if action["id"] == "confirm_payment"
     )
+    for path in (
+        "/api/action-queue/actions/701/confirm-payment-and-complete",
+        "/api/payment-reconciliation/v2/actions/701/confirm-payment-and-complete",
+    ):
+        assert client.post(path, json={}).status_code == 410
     confirmed = client.post(
         confirm_action["url"],
         json={
@@ -610,16 +617,27 @@ def test_active_check_and_confirmation_complete_action_atomically(client, app) -
     )
 
     assert confirmed.status_code == 200
-    assert confirmed.json()["action"]["status"] == "completed"
-    assert confirmed.json()["payment_check"]["state"] == "confirmed"
+    assert confirmed.json()["action"]["status"] == "pending"
+    assert confirmed.json()["payment_check"]["coverage"]["covers_total"]
     db = get_session()
     try:
         stored_action = db.query(Action).filter_by(id=701).one()
         stored_obligation = db.query(Obligation).filter_by(id="active-check-obligation").one()
-        assert stored_action.status == "completed"
-        assert stored_obligation.status == "settled"
+        assert stored_action.status == "pending"
+        assert stored_obligation.status != "settled"
+        assert stored_obligation.completion_suggested
     finally:
         db.close()
+
+    completed = client.patch(
+        "/api/queue/actions/701",
+        json={
+            "version": client.get("/api/queue/actions/701").json()["version"],
+            "status": "completed",
+        },
+    )
+    assert completed.status_code == 200
+    assert completed.json()["status"] == "completed"
 
 
 @pytest.mark.asyncio

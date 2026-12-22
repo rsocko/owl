@@ -635,7 +635,7 @@ async def _confirm_payment(
                 db,
                 bill_matching_connector_ref=settings.tyrion_bill_matching_connector_ref,
             )
-            result = service.confirm_and_complete(action_id, body, actor=actor)
+            result = service.confirm_payment(action_id, body, actor=actor)
             action = db.query(Action).filter_by(id=action_id).one()
             return {
                 "contract_version": "2.0",
@@ -650,7 +650,7 @@ async def _confirm_payment(
 
 
 @router.post(
-    "/api/payment-reconciliation/v2/actions/{action_id}/confirm-payment-and-complete",
+    "/api/payment-reconciliation/v2/actions/{action_id}/confirm-payment",
 )
 async def confirm_action_payment(
     request: Request,
@@ -690,7 +690,7 @@ async def review_action_payment_candidate(
 
 
 @router.post(
-    "/api/action-queue/actions/{action_id}/confirm-payment-and-complete",
+    "/api/action-queue/actions/{action_id}/confirm-payment",
 )
 async def mc_confirm_action_payment(
     request: Request,
@@ -698,3 +698,12 @@ async def mc_confirm_action_payment(
     body: PaymentConfirmRequest,
 ) -> dict:
     return await _confirm_payment(request, action_id, body, actor="mission_control")
+
+
+@router.post("/api/payment-reconciliation/v2/actions/{action_id}/confirm-payment-and-complete")
+@router.post("/api/action-queue/actions/{action_id}/confirm-payment-and-complete")
+async def retired_confirm_and_complete(action_id: int) -> None:
+    raise HTTPException(
+        status_code=410,
+        detail="This operation is retired. Confirm the payment and mark the action done separately.",
+    )
