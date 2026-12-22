@@ -335,7 +335,7 @@ function TagPicker({
 export default function DocumentDetailsFields({
   core, metadata, setMetadata, accountIdentifierClass, setAccountIdentifierClass,
   suggestions, suggestionSources, suggestionsCached, loadingSuggestions, suggestionError,
-  busyKey, createTaxonomy, applySuggestion,
+  busyKey, createTaxonomy, applySuggestion, onRefreshSuggestions,
 }: {
   core: IntakeCore;
   metadata: MetadataDraft;
@@ -350,13 +350,15 @@ export default function DocumentDetailsFields({
   busyKey: string;
   createTaxonomy: (kind: TaxonomyKind, name: string) => Promise<void>;
   applySuggestion: (suggestion: Suggestion) => Promise<void>;
+  onRefreshSuggestions?: () => void;
 }) {
   const [addedFields, setAddedFields] = useState<string[]>([]);
   const fields = core.document.review_fields || [];
   const documentType = core.taxonomies.document_types.find((item) => String(item.id) === metadata.document_type)?.name || '';
   const financialDocument = /invoice|bill|statement/i.test(documentType);
   const isFocused = (field: typeof fields[number]) => field.field_key === 'account_identifier'
-    || (financialDocument && ['document_amount', 'document_due_date', 'invoice_number'].includes(field.field_key || ''));
+    || (financialDocument && ['document_amount', 'document_due_date', 'invoice_number'].includes(field.field_key || ''))
+    || (/\b(?:check|cheque)\b/i.test(documentType) && /\b(?:check|cheque)\s*(?:number|no\.?|#)/i.test(field.name));
   const visibleField = (field: typeof fields[number]) => isFocused(field)
     || Boolean(metadata.customFields[String(field.field)])
     || addedFields.includes(String(field.field));
@@ -371,24 +373,35 @@ export default function DocumentDetailsFields({
   };
   return (
                       <div className="intake-metadata-panel">
+                        {onRefreshSuggestions ? <button type="button" className="btn intake-refresh-suggestions"
+                          disabled={loadingSuggestions} onClick={onRefreshSuggestions}>
+                          <RefreshCw size={15} /> Refresh suggestions
+                        </button> : null}
                         {loadingSuggestions ? <div className="intake-inline-state"><RefreshCw className="intake-spin" size={15} /> Loading Paperless suggestions in the background…</div> : null}
                         {suggestionError ? <div className="intake-inline-error">Suggestions unavailable: {suggestionError}</div> : null}
                         {!loadingSuggestions && !suggestionError && !suggestions.length ? (
                           <div className="intake-inline-state">
                             No unapplied suggestions.
-                            {Object.values(suggestionSources).some((state) => !state.available) ? ' One or more suggestion services are unavailable.' : ''}
                             {suggestionsCached ? ' Checked from the saved analysis.' : ''}
                           </div>
                         ) : null}
+                        {!loadingSuggestions && !suggestionError && Object.values(suggestionSources).some((state) => !state.available)
+                          ? <div className="intake-inline-state">One or more suggestion services are unavailable.</div> : null}
 
                         <div className="intake-form-grid">
-                          <div className="intake-field-wide">
+                          <div>
                             <InlineField label="Title" value={metadata.title} disabled={!core.write_enabled}>
                               <label className="intake-field"><span>Title</span>
                                 <input value={metadata.title} disabled={!core.write_enabled} onChange={(event) => setMetadata({ ...metadata, title: event.target.value })} />
                               </label>
                             </InlineField>
                             <SuggestionLinks field="title" suggestions={suggestions} busy={!core.write_enabled || busyKey.startsWith('suggestion-')} onApply={(suggestion) => void applySuggestion(suggestion)} />
+                          </div>
+                          <div>
+                            <InlineField label="Document type" value={nameFor(core.taxonomies.document_types, metadata.document_type)} disabled={!core.write_enabled}>
+                            <CreatableCombobox label="Document type" value={metadata.document_type} values={core.taxonomies.document_types} disabled={!core.write_enabled} onChange={(value) => setMetadata({ ...metadata, document_type: value })} onCreate={(name) => createTaxonomy('document_type', name)} />
+                            </InlineField>
+                            <SuggestionLinks field="document_type" suggestions={suggestions} busy={!core.write_enabled || busyKey.startsWith('suggestion-')} onApply={(suggestion) => void applySuggestion(suggestion)} />
                           </div>
                           <div>
                             <InlineField label="Document date" value={metadata.created} disabled={!core.write_enabled}>
@@ -404,19 +417,14 @@ export default function DocumentDetailsFields({
                             </InlineField>
                             <SuggestionLinks field="correspondent" suggestions={suggestions} busy={!core.write_enabled || busyKey.startsWith('suggestion-')} onApply={(suggestion) => void applySuggestion(suggestion)} />
                           </div>
-                          <div>
-                            <InlineField label="Document type" value={nameFor(core.taxonomies.document_types, metadata.document_type)} disabled={!core.write_enabled}>
-                            <CreatableCombobox label="Document type" value={metadata.document_type} values={core.taxonomies.document_types} disabled={!core.write_enabled} onChange={(value) => setMetadata({ ...metadata, document_type: value })} onCreate={(name) => createTaxonomy('document_type', name)} />
-                            </InlineField>
-                            <SuggestionLinks field="document_type" suggestions={suggestions} busy={!core.write_enabled || busyKey.startsWith('suggestion-')} onApply={(suggestion) => void applySuggestion(suggestion)} />
-                          </div>
-                          <div>
-                            <InlineField label="Storage path" value={nameFor(core.taxonomies.storage_paths, metadata.storage_path)} disabled={!core.write_enabled}>
-                            <CreatableCombobox label="Storage path" value={metadata.storage_path} values={core.taxonomies.storage_paths} disabled={!core.write_enabled} onChange={(value) => setMetadata({ ...metadata, storage_path: value })} onCreate={(name) => createTaxonomy('storage_path', name)} />
-                            </InlineField>
-                            <SuggestionLinks field="storage_path" suggestions={suggestions} busy={!core.write_enabled || busyKey.startsWith('suggestion-')} onApply={(suggestion) => void applySuggestion(suggestion)} />
-                          </div>
                         </div>
+                        <details className="intake-storage-path">
+                          <summary>Storage path</summary>
+                          <InlineField label="Storage path" value={nameFor(core.taxonomies.storage_paths, metadata.storage_path)} disabled={!core.write_enabled}>
+                            <CreatableCombobox label="Storage path" value={metadata.storage_path} values={core.taxonomies.storage_paths} disabled={!core.write_enabled} onChange={(value) => setMetadata({ ...metadata, storage_path: value })} onCreate={(name) => createTaxonomy('storage_path', name)} />
+                          </InlineField>
+                          <SuggestionLinks field="storage_path" suggestions={suggestions} busy={!core.write_enabled || busyKey.startsWith('suggestion-')} onApply={(suggestion) => void applySuggestion(suggestion)} />
+                        </details>
 
                         <InlineField label="Tags" value={metadata.tags.map((id) => nameFor(core.taxonomies.tags, id)).filter(Boolean).join(', ')} disabled={!core.write_enabled}
                           preview={metadata.tags.length ? metadata.tags.map((id) => {
@@ -438,19 +446,24 @@ export default function DocumentDetailsFields({
                             { title: '', fields: fields.filter((field) => isFocused(field)) },
                             { title: 'Other fields', fields: fields.filter((field) => !isFocused(field) && visibleField(field)) },
                           ].map((group) => (
-                          <details key={group.title || 'focused'} open={!group.title || undefined}>
-                            <summary>{group.title || 'Document fields'}</summary>
+                          <details className="intake-field-group" key={group.title || 'focused'} open={!group.title || undefined}>
+                            <summary><span>{group.title || 'Document fields'}</span>
                             {group.title && addable.length ? (
-                              <label className="intake-field">
-                                <span>Add field</span>
+                              <label className="intake-add-field" onClick={(event) => event.stopPropagation()}>
+                                <span>Add field </span>
                                 <select value="" disabled={!core.write_enabled} onChange={(event) => {
-                                  if (event.target.value) setAddedFields((current) => [...current, event.target.value]);
+                                  if (event.target.value) {
+                                    setAddedFields((current) => [...current, event.target.value]);
+                                    const group = event.currentTarget.closest('details');
+                                    if (group) group.open = true;
+                                  }
                                 }}>
                                   <option value="">Choose an existing field…</option>
                                   {addable.map((field) => <option key={field.field} value={field.field}>{field.name}</option>)}
                                 </select>
                               </label>
                             ) : null}
+                            </summary>
                           <div className="intake-form-grid intake-review-fields">
                             {group.fields.map((field) => field.editable ? (
                               <InlineField key={field.field} label={field.name} value={customDisplay(field)} disabled={!core.write_enabled}>

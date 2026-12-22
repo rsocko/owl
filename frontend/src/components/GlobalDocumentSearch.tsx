@@ -36,6 +36,7 @@ export default function GlobalDocumentSearch() {
           });
         catalogRequest.current = { promise, expires: Date.now() + 30_000 };
       }
+      params.set('include_custom_fields', 'false');
       Promise.all([endpoints.documentViews.browseDocuments(params.toString()), catalogRequest.current.promise])
         .then(([documentResponse, catalog]) => {
           if (!active) return;

@@ -7,6 +7,7 @@ import {
   GitBranch,
   Link2,
   Plus,
+  Repeat2,
   Search,
   Sparkles,
   Trash2,
@@ -983,7 +984,7 @@ export default function DocumentRelationshipsPanel({
 
       <section className="intake-relationship-section">
         <div className="intake-relationship-section-title">
-          <FileStack size={17} />
+          <Repeat2 size={17} />
           <div><h4>Recurring series</h4></div>
         </div>
         {seriesLoading ? <p className="intake-series-note" role="status">Checking series…</p> : seriesError ? (
@@ -1169,10 +1170,12 @@ export default function DocumentRelationshipsPanel({
       {otherEvidence.length ? <DocumentRelatedTab documents={otherEvidence} /> : null}
 
       <section className="intake-relationship-section intake-suggestions-section">
-          <div className="intake-relationship-section-title">
+        <details
+        open={!loading && relationships.length === 0 && otherEvidence.length === 0}>
+          <summary className="intake-relationship-section-title">
             <Sparkles size={17} />
             <div><h4>Suggested</h4><p>Potential matches from correspondent, type, account, and obligation signals.</p></div>
-          </div>
+          </summary>
           <Button size="sm" variant="ghost" disabled={checkingDuplicates} onClick={() => void checkDuplicates()}>
             <Search size={15} />
             {checkingDuplicates ? 'Checking for duplicates…' : 'Check for duplicates'}
@@ -1213,6 +1216,7 @@ export default function DocumentRelationshipsPanel({
               )) : null}
             </div>
           ) : null}
+        </details>
       </section>
 
       {preview ? (

@@ -214,6 +214,7 @@ export default function DocumentActionsPanel({
   onBusyChange,
   onPaymentDecision,
   documentTitle,
+  onOpenNotes,
 }: {
   actions: DocumentAction[];
   selectedActionId: number | null;
@@ -234,6 +235,7 @@ export default function DocumentActionsPanel({
   allowChecks?: boolean;
   onBusyChange?: (busy: boolean) => void;
   onPaymentDecision?: () => void;
+  onOpenNotes?: () => void;
 }) {
   const selectedAction = useMemo(
     () => actions.find((action) => action.id === selectedActionId) ?? actions[0] ?? null,
@@ -541,8 +543,6 @@ export default function DocumentActionsPanel({
         />
       ) : null}
       {newActionOpen && dirty ? <p>Save or discard the selected action before adding another.</p> : null}
-      {documentId ? <DocumentNotesHistory documentId={documentId} onDirtyChange={setNoteDirty} /> : null}
-
       {!loading && !error && !actions.length ? (
         <EmptyState title="No action analysis yet" desc="Refresh analysis or add an action manually." />
       ) : null}
@@ -792,6 +792,9 @@ export default function DocumentActionsPanel({
           {primaryAction}
         </>
       ) : null}
+
+      {documentId ? <DocumentNotesHistory documentId={documentId} onDirtyChange={setNoteDirty}
+        mode={onOpenNotes ? 'entry' : 'combined'} onOpenNotes={onOpenNotes} /> : null}
 
       {confirmNotAction ? (
         <div className="workspace-dialog-backdrop">

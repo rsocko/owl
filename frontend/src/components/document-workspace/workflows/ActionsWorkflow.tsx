@@ -23,6 +23,7 @@ import useUnsavedWorkspaceWarning from '../useUnsavedWorkspaceWarning';
 import DocumentOcrTab from '../tabs/DocumentOcrTab';
 import DocumentRelatedTab from '../tabs/DocumentRelatedTab';
 import DocumentRelationshipsPanel from '../../DocumentRelationshipsPanel';
+import DocumentNotesHistory from '../../DocumentNotesHistory';
 import ActionTypeBadge from '../../ActionTypeBadge';
 import {
   DOCUMENT_ACTION_TYPES,
@@ -42,7 +43,7 @@ import '../../../styles/document-workspace.css';
 type LifecycleFilter = 'pending' | 'snoozed' | 'resolved';
 type DueFilter = 'all' | 'overdue' | 'upcoming';
 type ActionSort = 'due_asc' | 'due_desc' | 'created_asc' | 'created_desc' | 'amount_desc' | 'recent';
-type WorkspaceTab = 'metadata' | 'actions' | 'related' | 'ocr';
+type WorkspaceTab = 'metadata' | 'actions' | 'related' | 'notes' | 'history' | 'ocr';
 type ActionStatus = 'completed' | 'dismissed' | 'pending' | 'acknowledged' | 'snoozed' | 'not_an_action';
 
 interface ActionHistoryEvent {
@@ -318,7 +319,9 @@ export default function ActionsWorkflow() {
   const [selectedActionId, setSelectedActionId] = useState<number | null>(linkedActionId);
   const [tab, setTab] = useState<WorkspaceTab>('actions');
   const [railCollapsed, setRailCollapsed] = useState(false);
-  const [actionPanelDirty, setActionPanelDirty] = useState(false);
+  const [actionEditorDirty, setActionPanelDirty] = useState(false);
+  const [noteDirty, setNoteDirty] = useState(false);
+  const actionPanelDirty = actionEditorDirty || noteDirty;
   const [detailsDirty, setDetailsDirty] = useState(false);
   useUnsavedWorkspaceWarning(actionPanelDirty || detailsDirty);
   const [confirmNotAction, setConfirmNotAction] = useState<number | null>(null);
@@ -1014,6 +1017,11 @@ export default function ActionsWorkflow() {
                     selectedActionId={null}
                     onSelectAction={selectAction}
                     onDirtyChange={setActionPanelDirty}
+                    onOpenNotes={() => {
+                      if (actionPanelDirty || detailsDirty) {
+                        setToast({ message: 'Save or discard your changes before switching tabs.', tone: 'error' });
+                      } else setTab('notes');
+                    }}
                     busy={busy !== null}
                     onRefresh={loadData}
                     onSave={async (action, draft) => {
@@ -1045,6 +1053,12 @@ export default function ActionsWorkflow() {
                   }}>Remove TODO tag</Button>
                 </>
               ),
+            }, {
+              key: 'notes', label: 'Notes',
+              content: <DocumentNotesHistory documentId={selectedTodo.id} mode="notes" onDirtyChange={setNoteDirty} />,
+            }, {
+              key: 'history', label: 'History',
+              content: <DocumentNotesHistory documentId={selectedTodo.id} mode="history" />,
             }]}
           />
         ) : ocrFocus && selectedGroup ? (
@@ -1146,6 +1160,11 @@ export default function ActionsWorkflow() {
                       onSelectAction={selectAction}
                       busy={busy !== null}
                       onDirtyChange={setActionPanelDirty}
+                      onOpenNotes={() => {
+                        if (actionPanelDirty || detailsDirty) {
+                          setToast({ message: 'Save or discard your changes before switching tabs.', tone: 'error' });
+                        } else setTab('notes');
+                      }}
                       onRefresh={loadData}
                       onSave={async (action, nextDraft) => {
                         setBusy(`action-${action.id}`);
@@ -1193,6 +1212,14 @@ export default function ActionsWorkflow() {
                         />
                       </DocumentRelatedTab>
                   ),
+                },
+                {
+                  key: 'notes', label: 'Notes',
+                  content: <DocumentNotesHistory documentId={selectedGroup.documentId} mode="notes" onDirtyChange={setNoteDirty} />,
+                },
+                {
+                  key: 'history', label: 'History',
+                  content: <DocumentNotesHistory documentId={selectedGroup.documentId} mode="history" />,
                 },
                 {
                   key: 'ocr',

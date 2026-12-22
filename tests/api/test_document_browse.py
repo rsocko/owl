@@ -58,10 +58,11 @@ def test_catalog_fetches_all_pages_independent_of_launcher(client, paperless_tra
     )
     for path in ("correspondents", "document_types", "tags"):
         responses[f"/api/{path}/", 1] = (200, _page([{"id": 9, "name": path, "extra": 1}]))
+    responses["/api/tags/", 1] = (200, _page([{"id": 9, "name": "tags", "colour": "#127722"}]))
     result = client.get("/api/document-views/browse/catalog")
     assert result.status_code == 200
     assert [v["id"] for v in result.json()["views"]] == [1, 2]
-    assert result.json()["tags"] == [{"id": 9, "name": "tags"}]
+    assert result.json()["tags"] == [{"id": 9, "name": "tags", "colour": "#127722", "color": None}]
     assert [r.url.params["page"] for r in requests if r.url.path == "/api/saved_views/"] == [
         "1",
         "2",
@@ -154,17 +155,111 @@ def test_browse_server_side_filters_and_pagination(client, paperless_transport):
         },
     )
     assert result.status_code == 200
-    assert result.json() == {"results": [{"id": 3, "title": "Invoice"}], "count": 4, "next_page": 3}
+    assert result.json() == {
+        "results": [{"id": 3, "title": "Invoice"}],
+        "count": 4,
+        "next_page": 3,
+        "custom_fields_available": False,
+    }
     assert dict(requests[0].url.params) == {
         "page": "2",
         "page_size": "1",
-        "fields": "id,title,created,added,correspondent,document_type,tags",
+        "fields": "id,title,created,added,correspondent,document_type,tags,custom_fields",
         "query": "invoice",
         "correspondent__id": "2",
         "document_type__id": "3",
         "tags__id__all": "4",
         "ordering": "-added",
     }
+
+
+def test_browse_indicators_include_only_ready_open_actions(client):
+    from doc_intelligence_hub.modules.action_queue.database import Action, get_session
+
+    db = get_session()
+    try:
+        db.add_all(
+            [
+                Action(
+                    document_id=201,
+                    document_title="A",
+                    action_type="REVIEW",
+                    title="Review",
+                    status="pending",
+                    action_ready=True,
+                ),
+                Action(
+                    document_id=202,
+                    document_title="B",
+                    action_type="REVIEW",
+                    title="Review",
+                    status="completed",
+                    action_ready=True,
+                ),
+                Action(
+                    document_id=203,
+                    document_title="C",
+                    action_type="REVIEW",
+                    title="Review",
+                    status="pending",
+                    action_ready=False,
+                ),
+                Action(
+                    document_id=204,
+                    document_title="D",
+                    action_type="REVIEW",
+                    title="Review",
+                    status="snoozed",
+                    action_ready=True,
+                ),
+            ]
+        )
+        db.commit()
+    finally:
+        db.close()
+    response = client.post(
+        "/api/document-views/browse/indicators", json={"document_ids": [201, 202, 203, 204]}
+    )
+    assert response.status_code == 200
+    assert response.json() == {"needs_attention": [201]}
+
+
+def test_browse_displays_only_supported_custom_fields(client, paperless_transport):
+    responses, _ = paperless_transport
+    responses["/api/documents/", 1] = (
+        200,
+        _page(
+            [
+                {
+                    "id": 3,
+                    "title": "Invoice",
+                    "custom_fields": [
+                        {"field": 1, "value": "25.50"},
+                        {"field": 2, "value": "2026-03-01"},
+                        {"field": 3, "value": "private"},
+                    ],
+                }
+            ]
+        ),
+    )
+    responses["/api/custom_fields/", 1] = (
+        200,
+        _page(
+            [
+                {"id": 1, "name": "Document Amount"},
+                {"id": 2, "name": "Document Due Date"},
+                {"id": 3, "name": "Account Identifier"},
+            ]
+        ),
+    )
+    result = client.get("/api/document-views/browse/documents")
+    assert result.status_code == 200
+    assert result.json()["custom_fields_available"] is True
+    assert result.json()["results"][0]["display_fields"] == [
+        {"label": "Amount", "value": "25.50"},
+        {"label": "Due date", "value": "2026-03-01"},
+    ]
+    assert "private" not in result.text
 
 
 def test_positive_order_prefix_is_translated(client, paperless_transport):
@@ -193,7 +288,7 @@ def test_saved_view_rules_and_sort_are_preserved(client, paperless_transport):
     assert dict(requests[-1].url.params) == {
         "page": "1",
         "page_size": "25",
-        "fields": "id,title,created,added,correspondent,document_type,tags",
+        "fields": "id,title,created,added,correspondent,document_type,tags,custom_fields",
         "correspondent__id": "4",
         "tags__id__all": "2,3",
         "ordering": "-title",
@@ -218,7 +313,7 @@ def test_empty_saved_view_is_unfiltered_with_its_sort(client, paperless_transpor
         "page": "1",
         "page_size": "25",
         "ordering": "created",
-        "fields": "id,title,created,added,correspondent,document_type,tags",
+        "fields": "id,title,created,added,correspondent,document_type,tags,custom_fields",
     }
 
 
@@ -276,7 +371,7 @@ def test_saved_view_refinements_preserve_rules_and_override_sort(client, paperle
     assert dict(requests[-1].url.params) == {
         "page": "2",
         "page_size": "25",
-        "fields": "id,title,created,added,correspondent,document_type,tags",
+        "fields": "id,title,created,added,correspondent,document_type,tags,custom_fields",
         "correspondent__id__in": "4,5",
         "correspondent__id": "4",
         "document_type__id": "9",

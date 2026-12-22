@@ -10,6 +10,7 @@ vi.mock('../lib/api', () => ({
       list: vi.fn(),
       browseCatalog: vi.fn(),
       browseDocuments: vi.fn(),
+      browseIndicators: vi.fn().mockResolvedValue({ needs_attention: [] }),
       groups: vi.fn(),
       saveGroups: vi.fn(),
     },
