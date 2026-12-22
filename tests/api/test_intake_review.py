@@ -87,6 +87,39 @@ def test_related_documents_endpoint_returns_current_inbox_status(
     ]
 
 
+@pytest.mark.parametrize("status", [404, 403, 500])
+def test_related_documents_handles_only_missing_links(client, mock_paperless, monkeypatch, status):
+    monkeypatch.setattr(intake_review, "_taxonomy_cache", None)
+    monkeypatch.setattr(
+        intake_review,
+        "list_document_relationships",
+        lambda _document_id: [
+            {"source_document_id": 42, "target_document_id": 43},
+            {"source_document_id": 44, "target_document_id": 42},
+        ],
+    )
+
+    def get_document(document_id):
+        if document_id == 44:
+            request = httpx.Request("GET", "https://paperless.test/api/documents/44/")
+            response = httpx.Response(status, request=request)
+            raise httpx.HTTPStatusError("Paperless error", request=request, response=response)
+        return _document(id=document_id)
+
+    mock_paperless.get_document.side_effect = get_document
+    response = client.get("/api/intake/documents/42/relationships")
+
+    if status == 404:
+        assert response.status_code == 200
+        relationships = response.json()["relationships"]
+        assert relationships[0]["related_document"]["id"] == 43
+        assert relationships[1]["related_document"] is None
+        assert relationships[1]["direction"] == "incoming"
+        assert response.json()["count"] == 2
+    else:
+        assert response.status_code == (403 if status == 403 else 502)
+
+
 def test_list_intake_documents_uses_inbox_tag_independent_of_action_queue_settings(
     client, mock_paperless
 ):

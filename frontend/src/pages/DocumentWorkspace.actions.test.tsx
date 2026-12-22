@@ -644,6 +644,28 @@ describe('DocumentWorkspace actions mode', () => {
     expect(await screen.findByText('Receipt suggestions may be incomplete. Search Related for more.')).toBeInTheDocument();
   });
 
+  it('reports an unavailable linked receipt without hiding other suggestions', async () => {
+    actionsMock.mockResolvedValue({
+      actions: actions.map((action) => action.id === 1 ? { ...action, linked_documents: [] } : action),
+      total: actions.length,
+    });
+    documentRelationshipsMock.mockResolvedValue({ relationships: [{
+      id: 'missing', source_document_id: 101, target_document_id: 303,
+      relationship_type: 'supports', provenance: 'user', reason_codes: ['payment_evidence'],
+      direction: 'outgoing', related_document: null,
+    }] });
+    relationshipCandidatesMock.mockResolvedValue({ candidates: [{
+      document: { id: 404, title: 'Possible receipt', thumbnail_url: '/thumb/404', preview_url: '/preview/404' },
+      recommendation: { relationship_type: 'supports', reason_codes: ['possible_payment_receipt'], confidence: 0.9 },
+    }] });
+    renderWorkspace();
+    const summary = await screen.findByRole('group', { name: 'Evidence summary' });
+    expect((await within(summary).findByText('Receipts: Unavailable')).parentElement).toHaveClass('unavailable');
+    fireEvent.click(await screen.findByText('Review documents (1 linked, 1 possible)'));
+    expect(screen.getByText(/Linked document #303 was not found/)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Preview Possible receipt' })).toBeInTheDocument();
+  });
+
   it('keeps a linked receipt green when the separate suggestion search is limited', async () => {
     relationshipCandidatesMock.mockResolvedValue({ candidates: [], scan_truncated: true });
     renderWorkspace();

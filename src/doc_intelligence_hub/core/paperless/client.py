@@ -499,6 +499,7 @@ class PaperlessClient:
         path: str,
         *,
         max_attempts: int = 3,
+        breaker_name: str = "paperless",
         **kwargs: Any,
     ) -> httpx.Response:
         """Execute an HTTP request with retry logic and circuit breaker.
@@ -517,7 +518,7 @@ class PaperlessClient:
         import asyncio
 
         client = self._get_client()
-        breaker = get_circuit_breaker("paperless", failure_threshold=5, recovery_timeout=60.0)
+        breaker = get_circuit_breaker(breaker_name, failure_threshold=5, recovery_timeout=60.0)
         is_multipart = "files" in kwargs
         is_idempotent = method.upper() in _IDEMPOTENT_METHODS and not is_multipart
 
@@ -1277,7 +1278,9 @@ class PaperlessClient:
 
     async def get_document_ai_suggestions(self, document_id: int) -> dict:
         """Get Paperless AI suggestions for a document when the capability is enabled."""
-        resp = await self._request("GET", f"/api/documents/{document_id}/ai_suggestions/")
+        resp = await self._request(
+            "GET", f"/api/documents/{document_id}/ai_suggestions/", breaker_name="paperless_ai"
+        )
         resp.raise_for_status()
         suggestions = resp.json()
         if not isinstance(suggestions, dict):

@@ -171,6 +171,9 @@ In Details, **Re-check metadata** can run Paperless AI/ML suggestions, OWL AI
 action analysis, or both. OWL analysis can update extracted metadata and
 inferred actions; save or discard metadata edits first. A changed Paperless
 revision returns a conflict. The workspace **Re-evaluate** action runs both.
+Paperless AI suggestion failures do not block ordinary Paperless document and
+Inbox requests; check the Paperless AI model and tool-calling configuration if
+that suggestion source remains unavailable.
 
 **Inspect OCR** enters a focus inspector without leaving Inbox Review. The
 originating queue becomes a compact thumbnail rail, and **Return to review**
