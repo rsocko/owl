@@ -65,7 +65,12 @@ def test_related_document_inbox_status_uses_paperless_tags(tags, expected):
     ("title", "fields", "expected_invoice", "expected_amount"),
     [
         ("Receipt Invoice 1048", [], None, None),
-        ("Receipt Invoice 1048", [{"field": 10, "value": "A-42"}, {"field": 11, "value": 0}], "A-42", 0),
+        (
+            "Receipt Invoice 1048",
+            [{"field": 10, "value": "A-42"}, {"field": 11, "value": 0}],
+            "A-42",
+            0,
+        ),
         ("Receipt 1048", [], None, None),
         ("Invoice 1048 and Invoice 1072", [], None, None),
     ],

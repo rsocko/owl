@@ -2028,7 +2028,9 @@ async def get_intake_relationship_candidates(
             candidates.append(
                 {
                     "document": {
-                        **_relationship_document_payload(document, taxonomies, metadata=candidate_metadata),
+                        **_relationship_document_payload(
+                            document, taxonomies, metadata=candidate_metadata
+                        ),
                     },
                     "suggested": not bool(query),
                     "recommendation": recommendation,
