@@ -688,6 +688,76 @@
   gap: .7rem;
 }
 
+.action-workspace-form--compact {
+  grid-template-columns: minmax(0, 1fr);
+  gap: .2rem;
+}
+
+.action-workspace-form--compact label,
+.action-compact-field {
+  display: grid;
+  grid-template-columns: minmax(6rem, 30%) minmax(0, 1fr);
+  align-items: start;
+  gap: .5rem;
+}
+
+.action-compact-field > span {
+  padding-top: .45rem;
+  color: var(--text-muted);
+  font-size: .68rem;
+}
+
+.action-compact-field > button {
+  min-width: 0;
+  padding: .35rem;
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  text-align: left;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+
+.action-compact-field > button:hover,
+.action-compact-field > button:focus-visible {
+  border-color: var(--selected-border);
+  background: var(--selected-bg);
+}
+
+.action-type-badge {
+  display: inline-block;
+  padding: .12rem .35rem;
+  border-radius: var(--radius-sm);
+  background: var(--muted-bg);
+  color: var(--text);
+  font-size: .65rem;
+  font-weight: 750;
+}
+
+.action-type-badge[data-action-type='PAY'],
+.action-type-badge[data-action-type='RENEW'] {
+  background: var(--accent-bg);
+}
+
+.action-type-badge[data-action-type='REVIEW'],
+.action-type-badge[data-action-type='DISPUTE'] {
+  background: color-mix(in srgb, var(--purple) 20%, transparent);
+}
+
+.action-type-badge[data-action-type='RESPOND'],
+.action-type-badge[data-action-type='SHARE'] {
+  background: var(--success-bg);
+}
+
+.action-type-badge[data-action-type='SCHEDULE'],
+.action-type-badge[data-action-type='SIGN'] {
+  background: var(--warning-bg);
+}
+
+.action-type-badge[data-action-type='CANCEL'] {
+  background: var(--danger-bg);
+}
+
 .action-workspace-form label {
   min-width: 0;
   display: grid;

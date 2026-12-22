@@ -20,6 +20,7 @@ import DocumentMetadataTab from '../tabs/DocumentMetadataTab';
 import DocumentOcrTab from '../tabs/DocumentOcrTab';
 import DocumentRelatedTab from '../tabs/DocumentRelatedTab';
 import DocumentRelationshipsPanel from '../../DocumentRelationshipsPanel';
+import ActionTypeBadge from '../../ActionTypeBadge';
 import {
   DOCUMENT_ACTION_TYPES,
   documentActionMutation,
@@ -399,7 +400,7 @@ export default function ActionsWorkflow() {
   useEffect(() => {
     const previous = previousQueue.current;
     previousQueue.current = { actions, groups };
-    if (selectedTodoId !== null) return;
+    if (selectedTodoId !== null || actionPanelDirty) return;
     if (!groups.length) return;
     const selectedVisible = selectedAction?.document_id != null
       && groups.some((group) => group.documentId === selectedAction.document_id);
@@ -418,7 +419,7 @@ export default function ActionsWorkflow() {
         .find((group) => group != null);
       setSelectedActionId((next ?? groups[0]).primary.id);
     }
-  }, [actions, groups, selectedAction?.document_id, selectedTodoId]);
+  }, [actionPanelDirty, actions, groups, selectedAction?.document_id, selectedTodoId]);
 
   const selectAction = (actionId: number) => {
     if (actionPanelDirty) {
@@ -472,8 +473,8 @@ export default function ActionsWorkflow() {
   };
 
   const changeStatus = async (action: ActionItem, status: ActionStatus, snoozedUntil?: string) => {
-    if (actionPanelDirty && action.id === selectedActionId) {
-      setToast({ message: 'Save the selected action before choosing an outcome.', tone: 'error' });
+    if (actionPanelDirty) {
+      setToast({ message: 'Save or discard action edits before choosing an outcome.', tone: 'error' });
       return;
     }
     if (status === 'not_an_action') {
@@ -760,7 +761,12 @@ export default function ActionsWorkflow() {
                     <span>
                       <strong>{group.primary.document_title || `Document #${group.documentId}`}</strong>
                       <small>{group.primary.correspondent || 'Correspondent not set'} · {group.primary.document_type || 'Type not set'}</small>
-                      <em>{types.length > 1 ? `${group.actions.length} actions · ${types.join(' + ')}` : types[0]}</em>
+                      <em>
+                        {types.length > 1 ? `${group.actions.length} actions · ` : null}
+                        {types.map((type, index) => (
+                          <span key={type}>{index ? ' + ' : null}<ActionTypeBadge type={type} /></span>
+                        ))}
+                      </em>
                       <small>{lifecycle}</small>
                       {todoDocuments.some((document) => document.id === group.documentId) ? <small>TODO in Paperless</small> : null}
                       {availability[group.documentId] === 'source_unavailable'
@@ -829,7 +835,7 @@ export default function ActionsWorkflow() {
                     }}
                     onStatus={changeStatus}
                   />
-                  <Button disabled={busy !== null || queueStatus?.read_only} onClick={() => {
+                  <Button disabled={busy !== null || actionPanelDirty || queueStatus?.read_only} onClick={() => {
                     setBusy('clear-todo');
                     void endpoints.actionQueue.clearTodoDocument(selectedTodo.id).then(async () => {
                       setSelectedTodoId(null);
@@ -859,7 +865,13 @@ export default function ActionsWorkflow() {
                 documentType: selectedAction.document_type || 'Not set',
               }}
               activeTab={tab}
-              onTabChange={(value) => setTab(value as WorkspaceTab)}
+              onTabChange={(value) => {
+                if (actionPanelDirty && value !== tab) {
+                  setToast({ message: 'Save or discard action edits before switching tabs.', tone: 'error' });
+                  return;
+                }
+                setTab(value as WorkspaceTab);
+              }}
               previewUrl={previewUrl}
               preview={(
                 <DocumentPreviewPane

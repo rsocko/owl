@@ -199,6 +199,7 @@ describe('DocumentWorkspace actions mode', () => {
     expect(screen.getByText('TODO · Needs action details')).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Add action' }));
     fireEvent.change(screen.getByLabelText('Title'), { target: { value: 'Call the office' } });
+    expect(screen.getByRole('button', { name: 'Remove TODO tag' })).toBeDisabled();
     fireEvent.click(screen.getByRole('button', { name: 'Add action' }));
     await waitFor(() => expect(createActionMock).toHaveBeenCalledWith(
       404, expect.objectContaining({ title: 'Call the office', action_type: 'TASK' }),
@@ -261,6 +262,7 @@ describe('DocumentWorkspace actions mode', () => {
     renderWorkspace();
 
     fireEvent.click(await screen.findByRole('button', { name: /Insurance renewal/ }));
+    fireEvent.click(screen.getByRole('button', { name: 'Edit Title' }));
     fireEvent.change(screen.getByDisplayValue('Review renewal options'), { target: { value: 'Reviewed renewal' } });
     fireEvent.click(screen.getByRole('button', { name: 'Save action' }));
     await waitFor(() => expect(updateActionMock).toHaveBeenCalled());
@@ -410,7 +412,7 @@ describe('DocumentWorkspace actions mode', () => {
     expect(screen.getByRole('tab', { name: 'Actions 2' })).toHaveAttribute('aria-selected', 'true');
     expect(screen.getByRole('button', { name: /PAY · Pay electric bill/ })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: /SIGN · Sign autopay authorization/ })).toBeInTheDocument();
-    expect(screen.getByText('2 actions · PAY + SIGN')).toBeInTheDocument();
+    expect(utilityRows[0]).toHaveTextContent('2 actions · PAY + SIGN');
   });
 
   it('clears the action queue search and returns focus to the search field', async () => {
@@ -526,10 +528,11 @@ describe('DocumentWorkspace actions mode', () => {
       actionsMock.mockResolvedValue({ actions: [special], total: 1 });
       renderWorkspace();
 
-      fireEvent.change(await screen.findByDisplayValue('Original special action'), {
+      fireEvent.click(await screen.findByRole('button', { name: 'Edit Title' }));
+      fireEvent.change(screen.getByDisplayValue('Original special action'), {
         target: { value: 'Updated special action' },
       });
-      expect(screen.getByLabelText('Type')).toHaveValue(type);
+      expect(screen.getByRole('button', { name: 'Edit Type' })).toHaveTextContent(type);
       fireEvent.click(screen.getByRole('button', { name: 'Save action' }));
 
       await waitFor(() => expect(updateActionMock).toHaveBeenCalled());
@@ -546,7 +549,7 @@ describe('DocumentWorkspace actions mode', () => {
     actionsMock.mockResolvedValue({ actions: [renewal], total: 1 });
     renderWorkspace();
 
-    await screen.findByDisplayValue('Renew policy');
+    fireEvent.click(await screen.findByRole('button', { name: 'Edit Amount' }));
     fireEvent.change(screen.getByLabelText('Amount'), { target: { value: '.' } });
     expect(screen.getByRole('button', { name: 'Save action' })).toBeDisabled();
   });
@@ -554,8 +557,9 @@ describe('DocumentWorkspace actions mode', () => {
   it('requires an explicit save for action edits', async () => {
     renderWorkspace();
 
-    const title = await screen.findByDisplayValue('Pay electric bill');
-    expect(screen.getByLabelText('Amount')).toHaveValue('$82.45');
+    fireEvent.click(await screen.findByRole('button', { name: 'Edit Title' }));
+    const title = screen.getByDisplayValue('Pay electric bill');
+    expect(screen.getByRole('button', { name: 'Edit Amount' })).toHaveTextContent('82.45');
     fireEvent.change(title, { target: { value: 'Pay utility balance' } });
 
     expect(screen.getByText('Unsaved changes')).toBeInTheDocument();
@@ -569,6 +573,85 @@ describe('DocumentWorkspace actions mode', () => {
       amount: 82.45,
       reference: 'INV-101',
     })));
+  });
+
+  it('discards inline edits and keeps document work links available', async () => {
+    actionsMock.mockResolvedValue({
+      actions: [{
+        ...actions[0],
+        ai_reasoning: 'A payment is due.',
+        extracted_data: {
+          payment_url: 'https://example.com/pay',
+          phone: '5551234567',
+          email: 'billing@example.com',
+          links: [{ url: 'https://example.com/info', label: 'More information' }],
+        },
+        history: [{ id: 5, event_type: 'created', created_at: '2026-10-10' }],
+      }],
+      total: 1,
+    });
+
+    renderWorkspace();
+
+    expect(await screen.findByText('Do the work')).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: /Pay online/ })).toHaveAttribute('href', 'https://example.com/pay');
+    expect(screen.getByRole('link', { name: /Call 5551234567/ })).toHaveAttribute('href', 'tel:5551234567');
+    expect(screen.getByRole('link', { name: /Email billing@example.com/ })).toHaveAttribute('href', 'mailto:billing@example.com');
+    expect(screen.getByRole('link', { name: /More information/ })).toHaveAttribute('href', 'https://example.com/info');
+    expect(screen.getByText('A payment is due.')).toBeInTheDocument();
+    expect(screen.getByText('created')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Edit Details' }));
+    fireEvent.change(screen.getByLabelText('Details'), { target: { value: 'Changed details' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Discard action edits' }));
+    expect(screen.getByLabelText('Details')).toHaveValue('Pay the current balance.');
+    expect(screen.getByRole('button', { name: 'Save action' })).toBeDisabled();
+  });
+
+  it('keeps unsaved action edits when another tab is selected', async () => {
+    renderWorkspace();
+    fireEvent.click(await screen.findByRole('button', { name: 'Edit Details' }));
+    fireEvent.change(screen.getByLabelText('Details'), { target: { value: 'Unsaved details' } });
+    fireEvent.click(screen.getByRole('tab', { name: 'Related' }));
+    expect(screen.getByText('Save or discard action edits before switching tabs.')).toBeInTheDocument();
+    expect(screen.getByLabelText('Details')).toHaveValue('Unsaved details');
+    fireEvent.click(screen.getByRole('button', { name: 'Discard action edits' }));
+    fireEvent.click(screen.getByRole('tab', { name: 'Related' }));
+    expect(screen.getByRole('tab', { name: 'Related' })).toHaveAttribute('aria-selected', 'true');
+  });
+
+  it('protects a new action draft until it is saved or cancelled', async () => {
+    renderWorkspace();
+    fireEvent.click(await screen.findByRole('button', { name: 'Add action' }));
+    fireEvent.change(screen.getByLabelText('Title'), { target: { value: 'New task' } });
+    fireEvent.click(screen.getByRole('tab', { name: 'Related' }));
+    expect(screen.getByText('Save or discard action edits before switching tabs.')).toBeInTheDocument();
+    expect(screen.getByLabelText('Title')).toHaveValue('New task');
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Add action' }));
+    expect(screen.getByLabelText('Title')).toHaveValue('');
+  });
+
+  it('retains the selected draft when filtering the queue', async () => {
+    renderWorkspace();
+    fireEvent.click(await screen.findByRole('button', { name: 'Edit Details' }));
+    fireEvent.change(screen.getByLabelText('Details'), { target: { value: 'Unsaved details' } });
+    fireEvent.change(screen.getByRole('textbox', { name: 'Search action documents' }), {
+      target: { value: 'Insurance' },
+    });
+    expect(await screen.findByRole('button', { name: /Insurance renewal/ })).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: 'Utility bill' })).toBeInTheDocument();
+    expect(screen.getByLabelText('Details')).toHaveValue('Unsaved details');
+  });
+
+  it('protects the selected draft from a sibling action outcome', async () => {
+    renderWorkspace();
+    fireEvent.click(await screen.findByRole('button', { name: 'Edit Details' }));
+    fireEvent.change(screen.getByLabelText('Details'), { target: { value: 'Unsaved details' } });
+    fireEvent.click(screen.getByRole('button', { name: 'More outcomes for Sign autopay authorization' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Mark done' }));
+    expect(screen.getByText('Save or discard action edits before choosing an outcome.')).toBeInTheDocument();
+    expect(screen.getByLabelText('Details')).toHaveValue('Unsaved details');
+    expect(updateActionMock).not.toHaveBeenCalled();
   });
 
   it('moves to the next document without changing action lifecycle', async () => {

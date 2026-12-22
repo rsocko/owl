@@ -13,6 +13,7 @@ import {
   type PaymentTagEvidence,
 } from '../lib/documentActions';
 import CurrencyInput from './CurrencyInput';
+import ActionTypeBadge from './ActionTypeBadge';
 import { Button, EmptyState, ErrorState } from './ui';
 
 interface PaymentCandidate {
@@ -154,6 +155,7 @@ export default function DocumentActionsPanel({
   const [newActionOpen, setNewActionOpen] = useState(false);
   const [newAction, setNewAction] = useState<DocumentActionDraft>(() => documentActionDraft());
   const [createError, setCreateError] = useState('');
+  const [saveError, setSaveError] = useState('');
   const [confirmNotAction, setConfirmNotAction] = useState<DocumentAction | null>(null);
   const [paymentCheck, setPaymentCheck] = useState<PaymentCheck | null>(null);
   const [paymentLoading, setPaymentLoading] = useState(false);
@@ -226,14 +228,15 @@ export default function DocumentActionsPanel({
   }, [selectedAction]);
 
   const dirty = Boolean(selectedAction && JSON.stringify(draft) !== JSON.stringify(documentActionDraft(selectedAction)));
+  const newActionDirty = newActionOpen && JSON.stringify(newAction) !== JSON.stringify(documentActionDraft());
   const valid = validActionDraft(draft);
   const tagStale = paymentTag?.state === 'stale' || Boolean(
     paymentTag?.checked_at && tagNow - new Date(paymentTag.checked_at).getTime() > 30 * 60_000,
   );
 
   useEffect(() => {
-    onDirtyChange?.(dirty);
-  }, [dirty, onDirtyChange]);
+    onDirtyChange?.(dirty || newActionDirty);
+  }, [dirty, newActionDirty, onDirtyChange]);
 
   useEffect(() => {
     if (!selectedAction || paymentCheck?.state !== 'checking') return;
@@ -345,7 +348,13 @@ export default function DocumentActionsPanel({
     <div className="action-workspace-tab">
       <div className="action-set-header">
         <div><strong>Actions on this document</strong><span>Each action has an independent lifecycle.</span></div>
-        <Button size="sm" onClick={() => setNewActionOpen((current) => !current)}>
+        <Button size="sm" onClick={() => {
+          if (newActionOpen) {
+            setNewAction(documentActionDraft());
+            setCreateError('');
+          }
+          setNewActionOpen((current) => !current);
+        }}>
           <Plus size={15} /> {newActionOpen ? 'Cancel' : 'Add action'}
         </Button>
       </div>
@@ -354,6 +363,7 @@ export default function DocumentActionsPanel({
       {loading ? <div className="intake-inline-state"><RefreshCw className="intake-spin" size={15} /> Loading actions…</div> : null}
       {selectionWarning ? <div className="intake-inline-error" role="alert">{selectionWarning}</div> : null}
       {createError ? <div className="intake-inline-error" role="alert">{createError}</div> : null}
+      {saveError ? <div className="intake-inline-error" role="alert">{saveError}</div> : null}
 
       {newActionOpen ? (
         <ActionForm
@@ -363,7 +373,7 @@ export default function DocumentActionsPanel({
             <Button
               variant="primary"
               size="sm"
-              disabled={!validActionDraft(newAction) || busy}
+              disabled={!validActionDraft(newAction) || busy || dirty}
               onClick={() => {
                 setCreateError('');
                 void onCreate(newAction).then(() => {
@@ -379,6 +389,7 @@ export default function DocumentActionsPanel({
           )}
         />
       ) : null}
+      {newActionOpen && dirty ? <p>Save or discard the selected action before adding another.</p> : null}
 
       {!loading && !error && !actions.length ? (
         <EmptyState title="No action analysis yet" desc="Refresh analysis or add an action manually." />
@@ -392,8 +403,8 @@ export default function DocumentActionsPanel({
                 type="button"
                 className={action.id === selectedAction?.id ? 'active' : ''}
                 onClick={() => {
-                  if (dirty && action.id !== selectedAction?.id) {
-                    setSelectionWarning('Save the selected action before switching.');
+                  if ((dirty || newActionDirty) && action.id !== selectedAction?.id) {
+                    setSelectionWarning('Save or discard action edits before switching.');
                     return;
                   }
                   setSelectionWarning('');
@@ -401,7 +412,7 @@ export default function DocumentActionsPanel({
                 }}
               >
                 <span>
-                  <strong>{normalizeDocumentActionType(action.action_type)} · {action.title || `Action #${action.id}`}</strong>
+                  <strong><ActionTypeBadge type={action.action_type} /> · {action.title || `Action #${action.id}`}</strong>
                   <small>{formatDate(action.due_date)}</small>
                 </span>
                 <em>{action.status === 'not_an_action' ? 'Not an action' : action.status || 'pending'}</em>
@@ -410,14 +421,18 @@ export default function DocumentActionsPanel({
                 action={action}
                 disabled={busy}
                 onStatus={(status, until) => {
-                  if (dirty && action.id === selectedAction?.id) {
-                    setSelectionWarning('Save the selected action before choosing an outcome.');
+                  if (dirty || newActionDirty) {
+                    setSelectionWarning('Save or discard action edits before choosing an outcome.');
                     return;
                   }
                   if (status === 'not_an_action') setConfirmNotAction(action);
                   else void onStatus(action, status, until);
                 }}
                 onHistory={() => {
+                  if ((dirty || newActionDirty) && action.id !== selectedAction?.id) {
+                    setSelectionWarning('Save or discard the selected action before switching.');
+                    return;
+                  }
                   onSelectAction(action.id);
                   document.querySelector<HTMLDetailsElement>('#selected-action-history')?.setAttribute('open', '');
                 }}
@@ -438,6 +453,8 @@ export default function DocumentActionsPanel({
             <strong>{Math.round(selectedAction.confidence ?? 0)}% confidence</strong>
           </div>
           <ActionForm
+            key={selectedAction.id}
+            compact
             draft={draft}
             onChange={setDraft}
             footer={(
@@ -446,9 +463,24 @@ export default function DocumentActionsPanel({
                   variant="primary"
                   size="sm"
                   disabled={!dirty || !valid || busy}
-                  onClick={() => void onSave(selectedAction, draft)}
+                  onClick={() => {
+                    setSaveError('');
+                    void onSave(selectedAction, draft).catch((error: unknown) => {
+                      setSaveError(error instanceof Error ? error.message : 'Could not save action.');
+                    });
+                  }}
                 >
                   Save action
+                </Button>
+                <Button
+                  size="sm"
+                  disabled={!dirty || busy}
+                  onClick={() => {
+                    setDraft(documentActionDraft(selectedAction));
+                    setSaveError('');
+                  }}
+                >
+                  Discard action edits
                 </Button>
                 <span>{dirty ? 'Unsaved changes' : 'Saved'}</span>
               </div>
@@ -482,7 +514,7 @@ export default function DocumentActionsPanel({
                 ) : null}
                 {paymentTag?.suggested ? (
                   <div className="action-save-row">
-                    <Button size="sm" variant="primary" disabled={busy || dirty || tagLoading} onClick={() => void onStatus(selectedAction, 'completed')}>Mark done</Button>
+                    <Button size="sm" variant="primary" disabled={busy || dirty || newActionDirty || tagLoading} onClick={() => void onStatus(selectedAction, 'completed')}>Mark done</Button>
                     <Button size="sm" disabled={tagLoading} onClick={() => void dismissTag(selectedAction.id)}>Dismiss suggestion</Button>
                     {dirty ? <span>Save changes before marking done.</span> : null}
                   </div>
@@ -504,6 +536,10 @@ export default function DocumentActionsPanel({
               selectedCandidateId={selectedPaymentCandidateId}
               onSelectCandidate={setSelectedPaymentCandidateId}
               onReviewCandidate={(action, candidate) => {
+                if (dirty || newActionDirty) {
+                  setSelectionWarning('Save or discard action edits before reviewing payment.');
+                  return;
+                }
                 setPaymentError('');
                 setPendingPaymentDecision({ action, candidate });
               }}
@@ -603,29 +639,45 @@ function ActionForm({
   draft,
   onChange,
   footer,
+  compact = false,
 }: {
   draft: DocumentActionDraft;
   onChange: (draft: DocumentActionDraft) => void;
   footer: ReactNode;
+  compact?: boolean;
 }) {
+  const [editing, setEditing] = useState<keyof DocumentActionDraft | null>(null);
   const schema = documentActionFieldSchema(draft.action_type);
   const types: string[] = DOCUMENT_ACTION_TYPES.some((type) => type === draft.action_type)
     ? DOCUMENT_ACTION_TYPES
     : [draft.action_type, ...DOCUMENT_ACTION_TYPES];
+  const field = (key: keyof DocumentActionDraft, label: string, input: ReactNode, wide = false) => {
+    if (!compact || editing === key) {
+      return <label className={wide ? 'wide' : undefined}><span>{label}</span>{input}</label>;
+    }
+    return (
+      <div className={`action-compact-field${wide ? ' wide' : ''}`}>
+        <span>{label}</span>
+        <button type="button" aria-label={`Edit ${label}`} onClick={() => setEditing(key)}>
+          {key === 'action_type' ? <ActionTypeBadge type={draft.action_type} />
+            : key === 'amount' && draft.amount && Number.isFinite(Number(draft.amount))
+              ? formatCurrency(Number(draft.amount))
+              : draft[key] || 'Not set'}
+        </button>
+      </div>
+    );
+  };
   return (
-    <div className="action-workspace-form">
-      <label><span>Type</span><select value={draft.action_type} onChange={(event) => onChange({ ...draft, action_type: event.target.value })}>{types.map((type) => <option key={type}>{type}</option>)}</select></label>
-      <label className="wide"><span>Title</span><input value={draft.title} onChange={(event) => onChange({ ...draft, title: event.target.value })} /></label>
-      {schema.owner ? <label><span>{schema.owner}</span><input value={draft.payee_or_owner} onChange={(event) => onChange({ ...draft, payee_or_owner: event.target.value })} /></label> : null}
+    <div className={`action-workspace-form${compact ? ' action-workspace-form--compact' : ''}`}>
+      {field('action_type', 'Type', <select autoFocus={compact && editing === 'action_type'} value={draft.action_type} onChange={(event) => onChange({ ...draft, action_type: event.target.value })}>{types.map((type) => <option key={type}>{type}</option>)}</select>)}
+      {field('title', 'Title', <input autoFocus={compact && editing === 'title'} value={draft.title} onChange={(event) => onChange({ ...draft, title: event.target.value })} />, true)}
+      {schema.owner ? field('payee_or_owner', schema.owner, <input autoFocus={compact && editing === 'payee_or_owner'} value={draft.payee_or_owner} onChange={(event) => onChange({ ...draft, payee_or_owner: event.target.value })} />) : null}
       {schema.amount ? (
-        <label>
-          <span>Amount</span>
-          <CurrencyInput value={draft.amount} onChange={(amount) => onChange({ ...draft, amount })} />
-        </label>
+        field('amount', 'Amount', <CurrencyInput autoFocus={compact && editing === 'amount'} value={draft.amount} onChange={(amount) => onChange({ ...draft, amount })} />)
       ) : null}
-      <label><span>{schema.due}</span><input type="date" value={draft.due_date} onChange={(event) => onChange({ ...draft, due_date: event.target.value })} /></label>
-      {schema.reference ? <label><span>{schema.reference}</span><input value={draft.reference} onChange={(event) => onChange({ ...draft, reference: event.target.value })} /></label> : null}
-      <label className="wide"><span>Details</span><textarea rows={3} value={draft.summary} onChange={(event) => onChange({ ...draft, summary: event.target.value })} /></label>
+      {field('due_date', schema.due, <input autoFocus={compact && editing === 'due_date'} type="date" value={draft.due_date} onChange={(event) => onChange({ ...draft, due_date: event.target.value })} />)}
+      {schema.reference ? field('reference', schema.reference, <input autoFocus={compact && editing === 'reference'} value={draft.reference} onChange={(event) => onChange({ ...draft, reference: event.target.value })} />) : null}
+      {field('summary', 'Details', <textarea autoFocus={compact && editing === 'summary'} rows={3} value={draft.summary} onChange={(event) => onChange({ ...draft, summary: event.target.value })} />, true)}
       <div className="wide">{footer}</div>
     </div>
   );
