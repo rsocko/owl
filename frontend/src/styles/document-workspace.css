@@ -989,6 +989,7 @@
 .payment-receipt-thumb img { width: 100%; height: 100%; object-fit: cover; object-position: top; }
 .payment-receipt p { margin: .25rem 0; color: var(--text-muted); }
 .payment-receipt-actions { display: flex; flex-wrap: wrap; gap: .35rem; }
+.payment-related-signals { display: flex; flex-wrap: wrap; gap: .35rem; margin-top: .4rem; }
 .payment-transactions > p { margin: .35rem 0; color: var(--text-muted); font-size: .66rem; }
 .payment-review-disclosure > summary { display: flex; align-items: center; gap: .3rem; padding: .4rem 0; font-size: .68rem; }
 .payment-review-disclosure[open] > summary svg { transform: rotate(180deg); }
