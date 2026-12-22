@@ -26,7 +26,7 @@ describe('DocumentBrowser', () => {
 
   it('browses a view, submits refinements, pages, and links to the existing document and correspondent workflows', async () => {
     render(<MemoryRouter><DocumentBrowser /></MemoryRouter>);
-    expect(await screen.findByRole('link', { name: 'Bill' })).toHaveAttribute('href', '/inbox?document=42');
+    expect(await screen.findByRole('link', { name: 'Bill' })).toHaveAttribute('href', '/document-views/42');
     expect(screen.getByRole('link', { name: 'Energy' })).toHaveAttribute('href', '/sources/3');
     fireEvent.click(await screen.findByRole('button', { name: 'Invoices' }));
     await waitFor(() => expect(endpoints.documentViews.browseDocuments).toHaveBeenLastCalledWith('saved_view=7'));
@@ -64,5 +64,14 @@ describe('DocumentBrowser', () => {
     expect(await screen.findByText('View groups: Groups unavailable')).toBeInTheDocument();
     expect(await screen.findByRole('button', { name: 'Manage view groups' })).toBeDisabled();
     expect(endpoints.documentViews.saveGroups).not.toHaveBeenCalled();
+  });
+
+  it('shows an explicit fallback when a document thumbnail fails', async () => {
+    render(<MemoryRouter><DocumentBrowser /></MemoryRouter>);
+    const preview = await screen.findByRole('link', { name: 'Open Bill in document review' });
+    const image = preview.querySelector('img');
+    expect(image).not.toBeNull();
+    fireEvent.error(image!);
+    expect(screen.getByText('Preview unavailable')).toBeInTheDocument();
   });
 });

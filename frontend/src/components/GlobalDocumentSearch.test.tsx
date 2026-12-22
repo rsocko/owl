@@ -23,7 +23,7 @@ describe('GlobalDocumentSearch', () => {
   it('offers document and correspondent suggestions and submits a global search', async () => {
     render(<MemoryRouter><GlobalDocumentSearch /><Routes><Route path="*" element={<Location />} /></Routes></MemoryRouter>);
     fireEvent.change(screen.getByRole('searchbox', { name: 'Search all documents' }), { target: { value: 'energy' } });
-    expect(await screen.findByRole('link', { name: 'Energy bill' })).toHaveAttribute('href', '/inbox?document=8');
+    expect(await screen.findByRole('link', { name: 'Energy bill' })).toHaveAttribute('href', '/document-views/8');
     expect(screen.getByRole('link', { name: 'Energy Co' })).toHaveAttribute('href', '/sources/3');
     fireEvent.click(screen.getByRole('button', { name: 'Search' }));
     expect(screen.getByText('/document-views?search=energy')).toBeInTheDocument();

@@ -22,6 +22,7 @@ import OrphansDupes from './pages/OrphansDupes';
 import Settings from './pages/Settings';
 import NotFound from './pages/NotFound';
 import DocumentViews from './pages/DocumentViews';
+import BrowseDocumentDetail from './pages/BrowseDocumentDetail';
 import OcrQualityDashboard from './pages/OcrQualityDashboard';
 import OcrFocusInspectorPage from './pages/OcrFocusInspectorPage';
 import { endpoints } from './lib/api';
@@ -99,6 +100,7 @@ function AppShell() {
             <Route path="/" element={<OverviewDashboard />} />
             <Route path="/dashboard-view" element={<DashboardView />} />
             <Route path="/document-views" element={<DocumentViews />} />
+            <Route path="/document-views/:documentId" element={<BrowseDocumentDetail />} />
             <Route path="/corrections" element={<CorrectionHistory />} />
             <Route path="/coverage" element={<DocumentCoverage />} />
             <Route path="/coverage/series/:seriesId" element={<DocumentSeriesDetail />} />

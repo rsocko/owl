@@ -68,7 +68,7 @@ export default function GlobalDocumentSearch() {
     {query.trim().length >= 2 && (documents.length > 0 || correspondents.length > 0 || error) ?
       <div className="global-document-suggestions" aria-label="Search suggestions">
         {error ? <p role="status">{error}</p> : null}
-        {documents.length ? <><strong>Documents</strong>{documents.map((item) => <Link key={item.id} to={`/inbox?document=${item.id}`} onClick={() => setQuery('')}>{item.name}</Link>)}</> : null}
+        {documents.length ? <><strong>Documents</strong>{documents.map((item) => <Link key={item.id} to={`/document-views/${item.id}`} onClick={() => setQuery('')}>{item.name}</Link>)}</> : null}
         {correspondents.length ? <><strong>Correspondents</strong>{correspondents.map((item) => <Link key={item.id} to={`/sources/${item.id}`} onClick={() => setQuery('')}>{item.name}</Link>)}</> : null}
       </div> : null}
   </div>;

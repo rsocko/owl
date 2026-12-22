@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
+import { FileText } from 'lucide-react';
 import { endpoints } from '../lib/api';
 import '../styles/document-browser.css';
 
@@ -11,6 +12,14 @@ type Document = { id: number; title: string; created?: string; correspondent?: n
 type Page = { results: Document[]; count: number; next_page: number | null };
 
 const message = (error: unknown) => error instanceof Error ? error.message : 'The request failed.';
+
+function DocumentThumbnail({ document, target }: { document: Document; target: string }) {
+  const [unavailable, setUnavailable] = useState(false);
+  return <Link className="browser-thumbnail" to={target} aria-label={`Open ${document.title} in document review`}>
+    {unavailable ? <span className="browser-preview-unavailable"><FileText size={28} aria-hidden="true" />Preview unavailable</span>
+      : <img src={endpoints.documents.thumbnailUrl(document.id)} alt="" loading="lazy" onError={() => setUnavailable(true)} />}
+  </Link>;
+}
 
 export default function DocumentBrowser() {
   const [params, setParams] = useSearchParams();
@@ -199,11 +208,9 @@ export default function DocumentBrowser() {
           {!loading && page && !page.results.length ? <p>No documents match these criteria.</p> : null}
           {!loading && page ? <div className={`browser-documents ${layout} ${size}`}>
             {page.results.map((document) => <article className="browser-document" key={document.id}>
-              <Link className="browser-thumbnail" to={`/inbox?document=${document.id}`} aria-label={`Open ${document.title} in document review`}>
-                <img src={endpoints.documents.thumbnailUrl(document.id)} alt="" loading="lazy" />
-              </Link>
+              <DocumentThumbnail document={document} target={`/document-views/${document.id}${requestQuery ? `?${requestQuery}` : ''}`} />
               <div className="browser-document-body">
-                <Link className="browser-document-title" to={`/inbox?document=${document.id}`}>{document.title}</Link>
+                <Link className="browser-document-title" to={`/document-views/${document.id}${requestQuery ? `?${requestQuery}` : ''}`}>{document.title}</Link>
                 <p>{document.created || 'Date not set'}{document.document_type ? ` · ${names.types.get(document.document_type) || `Type #${document.document_type}`}` : ''}</p>
                 {document.correspondent ? <Link to={`/sources/${document.correspondent}`}>{names.correspondents.get(document.correspondent) || `Correspondent #${document.correspondent}`}</Link> : null}
                 <div>{document.tags?.map((id) => <span className="browser-tag" key={id}>{names.tags.get(id) || `Tag #${id}`}</span>)}</div>
