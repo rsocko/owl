@@ -1,0 +1,457 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>OWL · Mobile Triage concept</title>
+  <style>
+    :root { color-scheme: light; --ink:#18283a; --muted:#586b7e; --blue:#176ba6; --navy:#203951; --line:#dce4ec; --pale:#edf4f9; --green:#16754f; --amber:#845111; }
+    * { box-sizing:border-box; }
+    body { margin:0; color:var(--ink); background:#e9eff4; font:15px/1.45 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif; }
+    button,select,input { font:inherit; }
+    button { cursor:pointer; }
+    button:focus-visible,select:focus-visible,input:focus-visible,a:focus-visible,summary:focus-visible { outline:3px solid #6ab4e4; outline-offset:3px; }
+    button:disabled { cursor:not-allowed; opacity:.5; }
+    .board { max-width:1250px; margin:auto; padding:32px 32px 64px; }
+    .board-header { display:flex; justify-content:space-between; gap:24px; align-items:center; }
+    .board-header a { color:#285f88; font-weight:700; text-decoration:none; }
+    .demo-badge { border:1px solid #b9c9d6; border-radius:30px; padding:7px 12px; color:#465f74; font-size:12px; font-weight:700; }
+    .heading { max-width:720px; margin:55px 0 34px; }
+    .heading h1 { font-size:clamp(34px,5vw,56px); letter-spacing:-.035em; line-height:1.04; margin:0 0 16px; }
+    .heading p { color:#526779; max-width:650px; font-size:17px; margin:0; }
+    .layout { display:grid; grid-template-columns:minmax(320px,420px) minmax(0,1fr); gap:clamp(36px,7vw,100px); align-items:start; }
+    .phone { background:#f6f9fc; border:8px solid #233b50; border-radius:36px; box-shadow:0 22px 55px #0000001c; overflow:hidden; min-height:780px; display:flex; flex-direction:column; }
+    .phone-header { background:var(--navy); color:white; padding:20px 20px 18px; }
+    .phone-top { display:flex; align-items:center; justify-content:space-between; font-size:13px; font-weight:700; }
+    .brand { display:flex; align-items:center; gap:8px; letter-spacing:.04em; }
+    .owl { width:27px; height:27px; border-radius:8px; background:#fff; color:#1e6b9e; display:grid; place-items:center; }
+    svg { width:18px; height:18px; fill:none; stroke:currentColor; stroke-width:1.8; stroke-linecap:round; stroke-linejoin:round; }
+    .phone-title { display:flex; align-items:end; justify-content:space-between; margin-top:25px; }
+    .phone-title h2 { font-size:28px; letter-spacing:-.025em; line-height:1; margin:0; }
+    .phone-title span { font-size:12px; color:#c6d8e6; }
+    .session { background:#2c4b65; margin-top:18px; border-radius:12px; padding:12px 13px; }
+    .session-row { display:flex; align-items:center; justify-content:space-between; gap:8px; font-size:12px; color:#deebf4; }
+    .session-row strong { color:white; }
+    .track { height:5px; background:#587186; border-radius:10px; margin-top:9px; overflow:hidden; }
+    .track span { display:block; height:100%; background:#8fd7bd; transform:scaleX(0); transform-origin:left; transition:transform .25s ease; }
+    .phone-body { padding:18px 16px 16px; flex:1; display:flex; flex-direction:column; }
+    .queue-scope { display:grid; grid-template-columns:1fr 1fr; gap:7px; margin-bottom:12px; }
+    .queue-scope button { min-height:44px; border:1px solid #cbdbe6; border-radius:9px; color:#245d83; background:#fff; font-weight:750; font-size:12px; }
+    .queue-scope button[aria-pressed="true"] { color:#fff; background:#176ba6; border-color:#176ba6; }
+    .filters { display:flex; gap:7px; overflow-x:auto; padding:1px 1px 12px; scrollbar-width:thin; }
+    .filter { border:1px solid #d4dfe8; background:#fff; border-radius:30px; white-space:nowrap; padding:8px 11px; min-height:40px; font-size:12px; font-weight:700; color:#4d6274; }
+    .filter[aria-pressed="true"] { background:#dceef9; border-color:#9fcbe8; color:#145f94; }
+    .queue-meta { display:flex; align-items:center; justify-content:space-between; gap:10px; color:var(--muted); font-size:12px; margin:2px 2px 10px; }
+    .queue-meta strong { color:#334b5f; }
+    .queue-meta button { border:0; background:none; padding:6px; color:#176ba6; font-size:12px; font-weight:700; }
+    .stack { position:relative; margin-bottom:16px; }
+    .stack:after { content:""; position:absolute; z-index:0; top:10px; bottom:-7px; left:9px; right:9px; border:1px solid #d6e0e9; border-radius:16px; background:#e8eff5; }
+    .card { position:relative; z-index:1; background:white; border:1px solid #d7e1e9; border-radius:16px; overflow:hidden; }
+    .card-head { padding:17px 17px 14px; border-bottom:1px solid #edf1f4; }
+    .card-label { display:flex; justify-content:space-between; align-items:center; gap:8px; font-size:11px; font-weight:800; letter-spacing:.035em; text-transform:uppercase; color:#246d9b; }
+    .card-label .cue { color:#6b7b89; letter-spacing:0; text-transform:none; font-weight:600; }
+    .card h3 { margin:10px 0 3px; font-size:22px; line-height:1.17; letter-spacing:-.02em; }
+    .sub { margin:0; color:var(--muted); font-size:13px; }
+    .card-body { padding:16px 17px; }
+    .prompt { font-size:15px; font-weight:750; margin:0 0 12px; }
+    .document { width:100%; display:flex; gap:11px; align-items:center; text-align:left; color:var(--ink); background:#fff; border:1px solid #cbdbe6; border-radius:10px; padding:10px; margin-bottom:9px; }
+    .document:after { content:"View"; margin-left:auto; color:var(--blue); font-size:12px; font-weight:750; }
+    .doc-icon { flex:none; width:34px; height:40px; border-radius:5px; display:grid; place-items:center; background:#e9f2f8; color:#3278a4; }
+    .document strong { display:block; font-size:13px; }
+    .document span { display:block; font-size:12px; color:var(--muted); }
+    .evidence { background:#edf5fb; border-radius:10px; padding:11px 12px; color:#31566f; font-size:12px; margin:12px 0; }
+    .evidence strong { display:block; margin-bottom:3px; color:#1d516f; }
+    .amount { display:flex; justify-content:space-between; gap:10px; align-items:center; padding:12px 0; border-bottom:1px solid #e5ebf0; }
+    .amount strong { font-size:21px; }
+    .amount span { color:var(--muted); font-size:12px; }
+    .bill-facts { margin:0 0 13px; padding:12px; background:#f4f8fb; border-radius:10px; display:grid; grid-template-columns:1fr 1fr; gap:10px; }
+    .bill-facts div { min-width:0; }
+    .bill-facts dt { color:var(--muted); font-size:11px; }
+    .bill-facts dd { margin:2px 0 0; font-size:13px; font-weight:750; overflow-wrap:anywhere; }
+    .status { display:inline-block; background:#e7f5ed; color:#176940; border-radius:20px; padding:4px 8px; font-size:11px; font-weight:800; }
+    .status.warn { color:#80500e; background:#fff2dc; }
+    label.select-label { display:block; margin:14px 0 6px; font-size:12px; font-weight:700; }
+    select { width:100%; min-height:44px; padding:8px 10px; background:white; border:1px solid #bacbd8; border-radius:8px; }
+    .detail-fields { display:grid; grid-template-columns:1fr 1fr; gap:0 10px; }
+    .detail-fields label { display:block; min-width:0; font-size:12px; font-weight:700; }
+    .detail-fields label.full { grid-column:1 / -1; }
+    .detail-fields input { width:100%; min-width:0; min-height:44px; margin:5px 0 10px; padding:8px; border:1px solid #bacbd8; border-radius:8px; color:var(--ink); background:#fff; }
+    .detail-save { min-height:44px; padding:8px 12px; border:1px solid #cbdbe6; border-radius:8px; background:#fff; color:#245d83; font-weight:750; }
+    .detail-result { min-height:1em; color:#176940; }
+    .hint { margin:8px 0 0; color:#596f80; font-size:12px; }
+    details { margin-top:13px; font-size:12px; color:#4d667a; }
+    summary { cursor:pointer; color:#176ba6; font-weight:700; min-height:32px; }
+    details p { margin:4px 0 8px; }
+    .actions { display:grid; grid-template-columns:1fr 1fr; gap:8px; padding:0 17px 17px; }
+    .actions button,.empty button { min-height:46px; border-radius:9px; padding:8px; font-size:13px; font-weight:750; }
+    .actions .wide { grid-column:1 / -1; }
+    .primary { color:white; border:1px solid #176ba6; background:#176ba6; }
+    .secondary { color:#245d83; border:1px solid #cbdbe6; background:white; }
+    .ghost { color:#5c7181; border:0; background:transparent; }
+    .notice { min-height:38px; margin-top:auto; padding:9px 10px; background:#e9f5ef; color:#215d42; border-radius:8px; font-size:12px; }
+    .notice:empty { visibility:hidden; }
+    .phone-foot { padding:11px 18px 16px; text-align:center; font-size:11px; color:#738394; }
+    .empty { padding:30px 18px; text-align:center; }
+    .empty h3 { margin:0 0 8px; }
+    .empty p { color:var(--muted); font-size:13px; }
+    .empty button { padding:0 16px; }
+    .guide { padding:8px 0; }
+    .guide h2 { font-size:25px; letter-spacing:-.025em; margin:0 0 10px; }
+    .guide > p { max-width:54ch; color:#4d6477; margin:0 0 24px; }
+    .moments { border-top:1px solid #cbd7e0; }
+    .moment { display:grid; grid-template-columns:1fr auto; gap:10px 20px; align-items:start; padding:18px 0; border-bottom:1px solid #cbd7e0; }
+    .moment h3 { font-size:15px; margin:0 0 4px; }
+    .moment p { margin:0; color:#50687a; font-size:13px; max-width:50ch; }
+    .moment button { min-height:44px; border:1px solid #b8cad8; border-radius:8px; background:#f7fafc; padding:0 12px; color:#226994; font-weight:700; font-size:12px; }
+    .principles { display:grid; grid-template-columns:1fr 1fr; gap:22px; margin-top:32px; }
+    .principles h3 { margin:0 0 8px; font-size:14px; }
+    .principles p { margin:0; font-size:13px; color:#50687a; }
+    .scope { margin-top:28px; padding:16px 18px; border-radius:10px; background:#dbe8f0; color:#39576c; font-size:13px; }
+    .scope strong { color:#243d50; }
+    .viewer { width:min(94vw,620px); max-height:90dvh; padding:0; border:0; border-radius:14px; color:var(--ink); background:#e5edf3; box-shadow:0 20px 60px #0005; }
+    .viewer::backdrop { background:#15283abf; }
+    .viewer-head { position:sticky; top:0; display:flex; justify-content:space-between; align-items:center; gap:12px; padding:14px 16px; background:#fff; border-bottom:1px solid var(--line); }
+    .viewer-head h2 { font-size:15px; margin:0; }
+    .viewer-head p { font-size:11px; color:var(--muted); margin:2px 0 0; }
+    .viewer-head button { border:1px solid #cbdbe6; border-radius:8px; background:#fff; padding:10px 13px; min-height:44px; color:#245d83; font-weight:700; }
+    .viewer-content { padding:18px; }
+    .paper { background:#fff; min-height:460px; padding:clamp(22px,6vw,48px); color:#263645; box-shadow:0 5px 15px #0000001a; }
+    .paper-title { margin:0 0 4px; font-size:22px; font-weight:800; }
+    .paper-kind { margin:0 0 28px; color:#5b7080; font-size:12px; }
+    .paper h3 { margin:25px 0 8px; font-size:16px; }
+    .paper p { font-size:13px; line-height:1.6; }
+    .paper-rule { border:0; border-top:1px solid #d5dfe6; margin:22px 0; }
+    @media (max-width:760px) {
+      .board { padding:20px 16px 48px; }
+      .heading { margin:34px 0 24px; }
+      .heading p { font-size:15px; }
+      .layout { display:flex; flex-direction:column; gap:34px; }
+      .phone { width:min(100%,420px); align-self:center; min-height:0; }
+      .guide { width:100%; }
+    }
+    @media (prefers-reduced-motion:reduce) { * { scroll-behavior:auto !important; transition:none !important; } }
+  </style>
+</head>
+<body>
+  <main class="board">
+    <header class="board-header">
+      <a href="../index.html">← OWL mockups</a>
+      <span class="demo-badge">Design study · synthetic data · no writes</span>
+    </header>
+    <div class="heading">
+      <h1>A little clarity, one card at a time.</h1>
+      <p>Mobile triage brings OWL’s evidence and decisions into a quick, satisfying review rhythm—without turning uncertainty into certainty.</p>
+    </div>
+    <div class="layout">
+      <section class="phone" aria-label="Interactive mobile triage mockup">
+        <div class="phone-header">
+          <div class="phone-top">
+            <div class="brand"><span class="owl"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9.5 7.5 5 12 8l4.5-3L20 9.5V15a8 8 0 0 1-16 0Z"/><circle cx="9" cy="13" r="1.5"/><circle cx="15" cy="13" r="1.5"/><path d="m10.5 16 1.5 1.2 1.5-1.2"/></svg></span> OWL</div>
+            <span>Mobile review</span>
+          </div>
+          <div class="phone-title"><h2>Triage</h2><span>One decision at a time</span></div>
+          <div class="session">
+            <div class="session-row"><span><strong id="reviewed">0</strong> reviewed in this queue</span><span id="session-total">0 of 3 decisions</span></div>
+            <div class="track" role="progressbar" aria-label="Example queue progress" aria-valuemin="0" aria-valuemax="3" aria-valuenow="0"><span id="progress"></span></div>
+          </div>
+        </div>
+        <div class="phone-body">
+          <div class="queue-scope" role="group" aria-label="Queue scope">
+            <button type="button" data-scope="ready" aria-pressed="true">Ready to review</button>
+            <button type="button" data-scope="all" aria-pressed="false">View all items</button>
+          </div>
+          <p class="hint" id="scope-hint">Related suggestions and payment evidence already found by OWL.</p>
+          <div class="filters" role="group" aria-label="Choose review type">
+            <button class="filter" data-filter="all" aria-pressed="true">All</button>
+            <button class="filter" data-filter="inbox" aria-pressed="false">Inbox</button>
+            <button class="filter" data-filter="related" aria-pressed="false">Related</button>
+            <button class="filter" data-filter="payment" aria-pressed="false">Payment</button>
+            <button class="filter" data-filter="action" aria-pressed="false">Actions</button>
+          </div>
+          <div class="queue-meta"><strong id="queue-label"></strong><button id="undo" type="button" disabled>Undo last</button></div>
+          <div id="card-region" aria-live="polite"></div>
+          <div class="notice" id="notice" role="status"></div>
+        </div>
+        <div class="phone-foot">Concept only · decisions are not saved</div>
+      </section>
+      <aside class="guide">
+        <h2>Four decisions, one rhythm</h2>
+        <p>Start with evidence already found; there is no manual checking step. Choose View all items to review Inbox and actions manually, or jump straight to a type.</p>
+        <div class="moments">
+          <div class="moment"><div><h3>Ready to file?</h3><p>Review suggested metadata, expand and correct custom fields, and compare the proposed action to the source.</p></div><button data-jump="inbox">Try inbox</button></div>
+          <div class="moment"><div><h3>Are these connected?</h3><p>Compare the documents and evidence. OWL can suggest a relationship type, but you choose whether to link.</p></div><button data-jump="related">Try related</button></div>
+          <div class="moment"><div><h3>Could this already be paid?</h3><p>See the source and matching signals. A posted transaction becomes payment only after an explicit confirm-and-complete choice.</p></div><button data-jump="payment">Try payment</button></div>
+          <div class="moment"><div><h3>Is the work done?</h3><p>Correct action details or review payment evidence where relevant. Mark done only when the real-world work is complete.</p></div><button data-jump="action">Try action</button></div>
+        </div>
+        <div class="principles">
+          <div><h3>Momentum, not pressure</h3><p>A small stack, session progress, clear feedback, skip and undo borrow SORT’s satisfying cadence—without streaks or scores that reward rushed decisions.</p></div>
+          <div><h3>Evidence before confidence</h3><p>Show why OWL surfaced a candidate. Dismissal is not a permanent block; linking isn’t payment; opening a document doesn’t complete work.</p></div>
+          <div><h3>Built for a thumb</h3><p>Paired decisions sit side by side with room for clear labels; skip stays distinct. Each document opens in a viewer without losing the review.</p></div>
+          <div><h3>Honest boundaries</h3><p>A real version must handle stale or unavailable evidence, partial or pending payments, conflicts, failed writes, and safe undo before advancing.</p></div>
+        </div>
+        <div class="scope"><strong>Design boundary:</strong> The examples are synthetic; this prototype does not discover or load real suggestions. The connected view needs background discovery and freshness/error reporting, and should reuse OWL’s document viewer. View all is an explicit manual-review path.</div>
+      </aside>
+    </div>
+  </main>
+  <dialog class="viewer" id="viewer" aria-labelledby="viewer-title">
+    <div class="viewer-head"><div><h2 id="viewer-title"></h2><p>Example document · synthetic content</p></div><button type="button" id="close-viewer">Close</button></div>
+    <div class="viewer-content"><article class="paper" id="viewer-page"></article></div>
+  </dialog>
+  <script>
+    const documents = {
+      reminder: { title:'Cedar Dental · reminder', page:`<p class="paper-title">Cedar Dental</p><p class="paper-kind">PATIENT STATEMENT · REMINDER</p><hr class="paper-rule"><p>Statement date: October 15, 2026<br>Invoice: CD-1043</p><h3>Balance due: $125.50</h3><p>Please pay the outstanding balance by October 30, 2026. This is a reminder for your September statement.</p><hr class="paper-rule"><p>Example document for design review only.</p>` },
+      original: { title:'Cedar Dental · original bill', page:`<p class="paper-title">Cedar Dental</p><p class="paper-kind">PATIENT STATEMENT</p><hr class="paper-rule"><p>Statement date: September 18, 2026<br>Invoice: CD-1043</p><h3>Patient balance: $125.50</h3><p>Please pay the balance shown above by October 30, 2026. A subsequent reminder may be issued if a balance remains.</p><hr class="paper-rule"><p>Example document for design review only.</p>` },
+      renewal: { title:'Harbor Insurance · renewal form', page:`<p class="paper-title">Harbor Insurance</p><p class="paper-kind">POLICY RENEWAL</p><hr class="paper-rule"><p>October 12, 2026</p><h3>Renewal form</h3><p>Please review, sign, and return your policy renewal form by October 28, 2026.</p><hr class="paper-rule"><p>Example document for design review only.</p>` },
+      coverage: { title:'Harbor Insurance · coverage letter', page:`<p class="paper-title">Harbor Insurance</p><p class="paper-kind">COVERAGE LETTER</p><hr class="paper-rule"><p>October 10, 2026</p><h3>Policy coverage</h3><p>Your policy information accompanies this letter. Please review the renewal materials separately.</p><hr class="paper-rule"><p>Example document for design review only.</p>` },
+      utility: { title:'Northlight Energy · October bill', page:`<p class="paper-title">Northlight Energy</p><p class="paper-kind">OCTOBER BILL</p><hr class="paper-rule"><p>Statement date: October 17, 2026<br>Invoice: NE-2084</p><h3>Balance due: $82.00</h3><p>Please pay the balance shown by November 4, 2026.</p><hr class="paper-rule"><p>Example document for design review only.</p>` },
+      water: { title:'Maple Water · bill', page:`<p class="paper-title">Maple Water</p><p class="paper-kind">UTILITY BILL</p><hr class="paper-rule"><p>Statement date: October 18, 2026<br>Invoice: MW-3021</p><h3>Balance due: $48.00</h3><p>Please pay the balance by November 6, 2026.</p><hr class="paper-rule"><p>Example document for design review only.</p>` }
+    };
+    const items = [
+      { id:'related', name:'Related', correspondent:'Cedar Dental', subtitle:'Patient balance · possible follow-up', markup:`
+        <p class="prompt">Do these documents belong together?</p>
+        <button type="button" class="document" data-document="reminder" aria-label="View Cedar Dental reminder document"><span class="doc-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3h8l4 4v14H6zM14 3v5h5M9 12h6M9 16h6"/></svg></span><span><strong>Patient balance · reminder</strong><span>Oct 15 · $125.50</span></span></button>
+        <button type="button" class="document" data-document="original" aria-label="View Cedar Dental original bill"><span class="doc-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3h8l4 4v14H6zM14 3v5h5M9 12h6M9 16h6"/></svg></span><span><strong>Patient balance · original</strong><span>Sep 18 · $125.50</span></span></button>
+        <div class="evidence"><strong>Why OWL suggested this</strong>Same provider, invoice reference, and amount. The newer document says “reminder.”</div>
+        <label class="select-label" for="relation-type">Relationship type · OWL suggestion</label>
+        <select id="relation-type"><option value="">Choose a type</option><option value="follows" selected>Reminder follows original</option><option value="supersedes">Replaces original</option><option value="supports">Supports original</option><option value="same_sequence">Same sequence</option><option value="possible_duplicate">Possible duplicate</option><option value="related">Other related document</option></select>
+        <p class="hint">Suggested, not linked. Change the type if needed.</p>
+        <p class="hint">Both documents remain in Paperless. Linking does not complete an action.</p>
+        `,
+        actions:`<button class="secondary" data-action="not-related">Not related</button><button class="primary" data-action="link">Link documents</button><button class="ghost wide" data-action="skip">Skip for now</button>` },
+      { id:'related-unknown', type:'related', name:'Related', correspondent:'Harbor Insurance', subtitle:'Two documents · type needs your judgment', markup:`
+        <p class="prompt">Do these documents belong together?</p>
+        <button type="button" class="document" data-document="renewal" aria-label="View Harbor Insurance renewal form"><span class="doc-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3h8l4 4v14H6zM14 3v5h5M9 12h6M9 16h6"/></svg></span><span><strong>Policy renewal form</strong><span>Oct 12, 2026</span></span></button>
+        <button type="button" class="document" data-document="coverage" aria-label="View Harbor Insurance coverage letter"><span class="doc-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3h8l4 4v14H6zM14 3v5h5M9 12h6M9 16h6"/></svg></span><span><strong>Coverage letter</strong><span>Oct 10, 2026</span></span></button>
+        <div class="evidence"><strong>Why OWL suggested this</strong>Same correspondent and policy reference. OWL has not suggested a relationship type.</div>
+        <label class="select-label" for="relation-type">Relationship type</label>
+        <select id="relation-type"><option value="">Choose a type</option><option value="follows">Renewal follows letter</option><option value="supersedes">Renewal replaces letter</option><option value="supports">Renewal supports letter</option><option value="same_sequence">Same sequence</option><option value="possible_duplicate">Possible duplicate</option><option value="related">Other related document</option></select>
+        <p class="hint">Choose a type to enable linking. Neither document is changed by viewing.</p>`,
+        actions:`<button class="secondary" data-action="not-related">Not related</button><button class="primary" data-action="link" disabled>Link documents</button><button class="ghost wide" data-action="skip">Skip for now</button>` },
+      { id:'inbox', name:'Inbox', correspondent:'Northlight Energy', subtitle:'New document · review before filing', markup:`
+        <p class="prompt">Review this document for filing</p>
+        <button type="button" class="document" data-document="utility" aria-label="View Northlight Energy October bill"><span class="doc-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3h8l4 4v14H6zM14 3v5h5M9 12h6M9 16h6"/></svg></span><span><strong>October bill</strong><span>Oct 17 · $82.00 due Nov 4</span></span></button>
+        <label class="select-label" for="inbox-correspondent">Correspondent · Paperless suggestion</label>
+        <select id="inbox-correspondent"><option>Northlight Energy</option><option>Other correspondent</option></select>
+        <label class="select-label" for="inbox-type">Document type · Paperless suggestion</label>
+        <select id="inbox-type"><option>Utility bill</option><option>Statement</option><option>Other</option></select>
+        <label class="select-label" for="inbox-tag">Tag · Paperless suggestion</label>
+        <select id="inbox-tag"><option>Utilities</option><option>Household</option><option>No tag</option></select>
+        <details><summary>More details · custom fields</summary>
+          <p>OWL-extracted values from the document. Review or correct before saving.</p>
+          <div class="detail-fields">
+            <label>Amount (USD)<input type="number" min="0" step="0.01" data-detail="doc-amount" value="82.00"></label>
+            <label>Due date<input type="date" data-detail="doc-due" value="2026-11-04"></label>
+            <label class="full">Invoice reference<input type="text" data-detail="doc-ref" value="NE-2084"></label>
+          </div>
+          <button type="button" class="detail-save" data-save-details="document">Save field corrections</button>
+          <p class="detail-result" id="document-result" role="status"></p>
+          <p>Changing these fields can make the action assessment stale; filing and action confirmation are separate.</p>
+        </details>
+        <div class="evidence"><strong>Proposed action · OWL</strong>Pay $82.00 by Nov 4 · invoice NE-2084. Check the original before confirming.</div>
+        <label class="select-label" for="inbox-action">Action decision</label>
+        <select id="inbox-action"><option value="defer">Leave action for review</option><option value="confirm">Confirm proposed Pay action</option></select>
+        <p class="hint" id="inbox-action-hint">Save &amp; file removes Inbox after saving metadata. It does not confirm the action unless you explicitly choose to.</p>`,
+        actions:`<button class="secondary" data-action="skip">Defer &amp; next</button><button class="primary" data-action="file">Save &amp; file</button>` },
+      { id:'payment', name:'Payment', correspondent:'Cedar Dental', subtitle:'Patient balance · payment evidence found', markup:`
+        <p class="prompt">Does this transaction pay the bill?</p>
+        <dl class="bill-facts"><div><dt>Bill amount</dt><dd>$125.50</dd></div><div><dt>Due date</dt><dd>Oct 30, 2026</dd></div><div><dt>Bill date</dt><dd>Oct 15, 2026</dd></div><div><dt>Invoice</dt><dd>CD-1043</dd></div></dl>
+        <button type="button" class="document" data-document="original" aria-label="View Cedar Dental original bill"><span class="doc-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3h8l4 4v14H6zM14 3v5h5M9 12h6M9 16h6"/></svg></span><span><strong>Original bill</strong><span>Sep 18, 2026</span></span></button>
+        <button type="button" class="document" data-document="reminder" aria-label="View Cedar Dental bill reminder"><span class="doc-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3h8l4 4v14H6zM14 3v5h5M9 12h6M9 16h6"/></svg></span><span><strong>Bill reminder</strong><span>Oct 15, 2026</span></span></button>
+        <span class="status">Posted transaction</span>
+        <div class="amount"><div><strong>$125.50</strong><br><span>Cedar Dental · Oct 16</span></div><span>Checking · •• 2841</span></div>
+        <div class="evidence"><strong>Why this might match</strong>Same payee and amount, one day after the reminder. Transaction from Tyrion; illustrative data.</div>
+        <p class="hint">A match is a suggestion, not proof of payment. Confirming this posted transaction will also mark the action done.</p>`,
+        actions:`<button class="secondary" data-action="not-payment">Not a match</button><button class="primary" data-action="confirm-payment">Confirm payment &amp; mark done</button><button class="ghost wide" data-action="skip">Skip for now</button>` },
+      { id:'action', name:'Action', correspondent:'Harbor Insurance', subtitle:'Policy renewal · sign the renewal form', markup:`
+        <p class="prompt">Have you finished this action?</p>
+        <button type="button" class="document" data-document="renewal" aria-label="View Harbor Insurance renewal form"><span class="doc-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3h8l4 4v14H6zM14 3v5h5M9 12h6M9 16h6"/></svg></span><span><strong>Policy renewal form</strong><span>Oct 12, 2026</span></span></button>
+        <div class="amount"><span>Action needed</span><strong id="sign-summary" style="font-size:14px">Sign by Oct 28</strong></div>
+        <details><summary>Edit action details</summary>
+          <p>Action details are OWL-owned; the source document stays unchanged.</p>
+          <div class="detail-fields">
+            <label class="full">Action title<input type="text" data-detail="sign-title" value="Sign the renewal form" required></label>
+            <label class="full">Counterparty<input type="text" data-detail="sign-party" value="Harbor Insurance"></label>
+            <label class="full">Sign by<input type="date" data-detail="sign-due" value="2026-10-28"></label>
+          </div>
+          <button type="button" class="detail-save" data-save-details="sign">Save action corrections</button>
+          <p class="detail-result" id="sign-result" role="status"></p>
+        </details>
+        <p class="hint">Mark done after signing. Opening a document or leaving this screen never completes the action.</p>`,
+        actions:`<button class="secondary" data-action="skip">Skip for now</button><button class="primary" data-action="done">Mark action done</button>` },
+      { id:'action-pay', type:'action', name:'Action', correspondent:'Maple Water', subtitle:'Utility bill · Pay action', markup:`
+        <p class="prompt">Have you finished this action?</p>
+        <button type="button" class="document" data-document="water" aria-label="View Maple Water bill"><span class="doc-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3h8l4 4v14H6zM14 3v5h5M9 12h6M9 16h6"/></svg></span><span><strong>Utility bill</strong><span>Oct 18 · invoice MW-3021</span></span></button>
+        <div class="amount"><span>Action needed</span><strong id="pay-summary" style="font-size:14px">Pay $48.00 by Nov 6</strong></div>
+        <details><summary>Payment evidence · PAID tag found</summary>
+          <p>Paperless shows a PAID tag on this bill. The tag is advisory; it does not verify a transaction or complete the action.</p>
+        </details>
+        <details><summary>Edit action details</summary>
+          <p>Action details are OWL-owned; the source document stays unchanged.</p>
+          <div class="detail-fields">
+            <label class="full">Action title<input type="text" data-detail="pay-title" value="Pay the water bill" required></label>
+            <label class="full">Payee<input type="text" data-detail="pay-payee" value="Maple Water"></label>
+            <label>Amount (USD)<input type="number" min="0" step="0.01" data-detail="pay-amount" value="48.00" required></label>
+            <label>Pay by<input type="date" data-detail="pay-due" value="2026-11-06"></label>
+          </div>
+          <button type="button" class="detail-save" data-save-details="pay">Save action corrections</button>
+          <p class="detail-result" id="pay-result" role="status"></p>
+        </details>
+        <p class="hint">Review the evidence, then mark done only if the real-world work is complete.</p>`,
+        actions:`<button class="secondary" data-action="skip">Skip for now</button><button class="primary" data-action="done">Mark action done</button>` }
+    ];
+    let filter = 'all';
+    let scope = 'ready';
+    let completed = new Set();
+    let skipped = new Set();
+    let history = [];
+    const savedDetails = {};
+    const draftDetails = {};
+    const region = document.getElementById('card-region');
+    const notice = document.getElementById('notice');
+    const readyOrder = ['related', 'payment', 'related-unknown'];
+    function inScope(item) { return scope === 'all' || readyOrder.includes(item.id); }
+    function queueItems() {
+      return items.filter(item => inScope(item) && (filter === 'all' || (item.type || item.id) === filter) && !completed.has(item.id) && !skipped.has(item.id))
+        .sort((a, b) => {
+          const aOrder = readyOrder.indexOf(a.id);
+          const bOrder = readyOrder.indexOf(b.id);
+          return (aOrder < 0 ? readyOrder.length : aOrder) - (bOrder < 0 ? readyOrder.length : bOrder);
+        });
+    }
+    function render() {
+      document.querySelectorAll('[data-scope]').forEach(button => button.setAttribute('aria-pressed', String(button.dataset.scope === scope)));
+      document.querySelectorAll('.filter').forEach(button => {
+        button.hidden = scope === 'ready' && ['inbox', 'action'].includes(button.dataset.filter);
+        button.setAttribute('aria-pressed', String(button.dataset.filter === filter));
+      });
+      document.getElementById('scope-hint').textContent = scope === 'ready'
+        ? 'Related suggestions and payment evidence already found by OWL.'
+        : 'Manual review includes Inbox and actions as well as ready evidence.';
+      const available = queueItems();
+      const item = available[0];
+      document.getElementById('queue-label').textContent = `${available.length} ${available.length === 1 ? 'card' : 'cards'} ready · ${filter === 'all' ? 'All types' : items.find(i => i.id === filter).name}`;
+      const scopedItems = items.filter(inScope);
+      const reviewed = scopedItems.filter(i => completed.has(i.id)).length;
+      document.getElementById('reviewed').textContent = reviewed;
+      document.getElementById('session-total').textContent = `${reviewed} of ${scopedItems.length} decisions`;
+      document.getElementById('progress').style.transform = `scaleX(${reviewed / scopedItems.length})`;
+      document.querySelector('.track').setAttribute('aria-valuemax', scopedItems.length);
+      document.querySelector('.track').setAttribute('aria-valuenow', reviewed);
+      document.getElementById('undo').disabled = history.length === 0;
+      if (!item) {
+        const deferred = items.some(i => inScope(i) && (filter === 'all' || (i.type || i.id) === filter) && skipped.has(i.id));
+        region.innerHTML = `<div class="card empty"><h3>${deferred ? 'That’s all for now.' : 'All caught up.'}</h3><p>${deferred ? 'Skipped cards are set aside in this demo, not resolved.' : 'No more cards in this example queue.'}</p><button class="secondary" data-action="${deferred ? 'restore-skipped' : 'reset'}">${deferred ? 'Review skipped cards' : 'Restart example'}</button></div>`;
+        return;
+      }
+      region.innerHTML = `<div class="stack"><article class="card"><div class="card-head"><div class="card-label"><span>${item.name} review</span><span class="cue">Example</span></div><h3>${item.correspondent}</h3><p class="sub">${item.subtitle}</p></div><div class="card-body">${item.markup}</div><div class="actions">${item.actions}</div></article></div>`;
+      region.querySelectorAll('[data-detail]').forEach(input => {
+        const key = input.dataset.detail;
+        if (Object.hasOwn(draftDetails, key)) input.value = draftDetails[key];
+        else if (Object.hasOwn(savedDetails, key)) input.value = savedDetails[key];
+      });
+      if (item.id === 'inbox') updateInboxActionAvailability();
+      updateActionSummary();
+    }
+    function chooseFilter(value) { filter = value; notice.textContent = ''; render(); }
+    function updateInboxActionAvailability() {
+      const inputs = region.querySelectorAll('[data-detail^="doc-"]');
+      if (!inputs.length) return;
+      const stale = [...inputs].some(input => input.value !== input.defaultValue);
+      const choice = document.getElementById('inbox-action');
+      choice.querySelector('[value="confirm"]').disabled = stale;
+      if (stale) choice.value = 'defer';
+      document.querySelector('[data-action="file"]').textContent = choice.value === 'confirm' ? 'Confirm action & file' : 'Save & file';
+      document.getElementById('inbox-action-hint').textContent = stale
+        ? 'Document details changed. Re-evaluate the proposed action before confirming it; this demo cannot re-evaluate.'
+        : 'Save & file removes Inbox after saving metadata. It does not confirm the action unless you explicitly choose to.';
+    }
+    function updateActionSummary() {
+      const sign = document.querySelector('#sign-summary');
+      const pay = document.querySelector('#pay-summary');
+      const dateLabel = value => value ? new Date(`${value}T12:00:00`).toLocaleDateString('en-US', {month:'short', day:'numeric'}) : 'no due date';
+      if (sign) {
+        sign.textContent = `Sign by ${dateLabel(savedDetails['sign-due'] ?? '2026-10-28')}`;
+        document.querySelector('.card .sub').textContent = `Policy renewal · ${savedDetails['sign-title'] ?? 'Sign the renewal form'}`;
+      }
+      if (pay) {
+        pay.textContent = `Pay $${Number(savedDetails['pay-amount'] ?? '48.00').toFixed(2)} by ${dateLabel(savedDetails['pay-due'] ?? '2026-11-06')}`;
+        document.querySelector('.card .sub').textContent = `Utility bill · ${savedDetails['pay-title'] ?? 'Pay the water bill'}`;
+      }
+    }
+    document.addEventListener('input', event => {
+      if (event.target.matches('[data-detail]')) {
+        draftDetails[event.target.dataset.detail] = event.target.value;
+        if (event.target.matches('[data-detail^="doc-"]')) updateInboxActionAvailability();
+      }
+    });
+    document.addEventListener('change', event => {
+      if (event.target.id === 'relation-type') document.querySelector('[data-action="link"]').disabled = !event.target.value;
+      if (event.target.id === 'inbox-action') document.querySelector('[data-action="file"]').textContent = event.target.value === 'confirm' ? 'Confirm action & file' : 'Save & file';
+    });
+    document.addEventListener('click', event => {
+      const button = event.target.closest('button');
+      if (!button) return;
+      if (button.dataset.saveDetails) {
+        const key = button.dataset.saveDetails;
+        const details = button.closest('details');
+        const inputs = [...details.querySelectorAll('[data-detail]')];
+        const invalid = inputs.find(input => !input.checkValidity() || (input.required && !input.value.trim()));
+        if (invalid && invalid.validity.valid) {
+          document.getElementById(`${key}-result`).textContent = 'Enter a value for the required field.';
+          invalid.focus(); return;
+        }
+        if (invalid) { invalid.reportValidity(); invalid.focus(); return; }
+        inputs.forEach(input => { savedDetails[input.dataset.detail] = input.value; delete draftDetails[input.dataset.detail]; });
+        document.getElementById(`${key}-result`).textContent = 'Corrections saved in this demo; no real data changed.';
+        updateActionSummary(); return;
+      }
+      if (button.dataset.document) {
+        const documentExample = documents[button.dataset.document];
+        document.getElementById('viewer-title').textContent = documentExample.title;
+        document.getElementById('viewer-page').innerHTML = documentExample.page;
+        document.getElementById('viewer').showModal(); return;
+      }
+      if (button.id === 'close-viewer') { document.getElementById('viewer').close(); return; }
+      if (button.dataset.scope) {
+        scope = button.dataset.scope;
+        if (scope === 'ready' && ['inbox', 'action'].includes(filter)) filter = 'all';
+        notice.textContent = ''; render(); return;
+      }
+      if (button.dataset.filter) { chooseFilter(button.dataset.filter); return; }
+      if (button.dataset.jump) { if (['inbox', 'action'].includes(button.dataset.jump)) scope = 'all'; chooseFilter(button.dataset.jump); document.querySelector('.phone').scrollIntoView({behavior:'smooth',block:'start'}); return; }
+      if (button.id === 'undo') {
+        const previous = history.pop();
+        if (!previous) return;
+        completed.delete(previous.id); skipped.delete(previous.id); filter = previous.filter; scope = previous.scope;
+        notice.textContent = `${previous.label} undone in this demo.`; render(); return;
+      }
+      const action = button.dataset.action;
+      if (!action) return;
+      if (action === 'reset') { completed.clear(); skipped.clear(); history = []; Object.keys(savedDetails).forEach(key => delete savedDetails[key]); Object.keys(draftDetails).forEach(key => delete draftDetails[key]); notice.textContent = 'Example restarted.'; render(); return; }
+      if (action === 'restore-skipped') { skipped.clear(); notice.textContent = 'Skipped cards are available again.'; render(); return; }
+      const item = queueItems()[0];
+      if (!item) return;
+      if (action === 'link' && !document.getElementById('relation-type').value) {
+        notice.textContent = 'Choose a relationship type before linking.';
+        document.getElementById('relation-type').focus(); return;
+      }
+      const fieldInputs = [...region.querySelectorAll('[data-detail]')];
+      if (action === 'done' && fieldInputs.some(input => Object.hasOwn(draftDetails, input.dataset.detail))) {
+        notice.textContent = 'Save action corrections before marking this action done.'; return;
+      }
+      if (action === 'file') {
+        const invalid = fieldInputs.find(input => !input.checkValidity());
+        if (invalid) { invalid.closest('details').open = true; invalid.reportValidity(); return; }
+        fieldInputs.forEach(input => { savedDetails[input.dataset.detail] = input.value; delete draftDetails[input.dataset.detail]; });
+      }
+      if (action === 'skip') fieldInputs.forEach(input => delete draftDetails[input.dataset.detail]);
+      const messages = {link:'Documents linked.', 'not-related':'Suggestion dismissed.', 'confirm-payment':'Payment confirmed and action marked done.', 'not-payment':'Transaction rejected for this bill.', done:'Action marked done.', skip:'Card skipped for now.', file: document.getElementById('inbox-action')?.value === 'confirm' ? 'Action confirmed and document filed.' : 'Document filed; action remains for review.'};
+      history.push({id:item.id, filter, scope, label:messages[action]});
+      if (action === 'skip') skipped.add(item.id); else completed.add(item.id);
+      notice.textContent = `${messages[action]} Undo is available.`;
+      render();
+    });
+    render();
+  </script>
+</body>
+</html>
