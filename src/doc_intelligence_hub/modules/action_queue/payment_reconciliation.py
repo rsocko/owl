@@ -18,6 +18,7 @@ from doc_intelligence_hub.core.datetime_utils import serialize_utc_datetime
 from .database import (
     Action,
     Obligation,
+    ObligationDocument,
     ObligationPaymentEdge,
     PaymentActionReceipt,
     PaymentCheckRun,
@@ -1317,6 +1318,73 @@ class PaymentReconciliationService:
                 .all()
             )
         }
+        receipt_document_ids = {}
+        for evidence_id, (evidence, _edge) in active_edges.items():
+            ref = (
+                evidence.evidence_ref.removeprefix("legacy-receipt-")
+                if evidence.source_system == "legacy_receipt"
+                and evidence.evidence_ref.startswith("legacy-receipt-")
+                else evidence.canonical_document_ref.removeprefix("paperless:")
+                if evidence.source_system == "tyrion_receipt"
+                and evidence.canonical_document_ref
+                and evidence.canonical_document_ref.startswith("paperless:")
+                else None
+            )
+            if ref and ref.isascii() and ref.isdecimal():
+                receipt_document_ids[evidence_id] = int(ref)
+        receipt_documents = {
+            document.document_id: document
+            for document in (
+                self.db.query(ObligationDocument)
+                .filter(
+                    ObligationDocument.obligation_id == obligation.id,
+                    ObligationDocument.document_id.in_(receipt_document_ids.values()),
+                    ObligationDocument.excluded.is_(False),
+                )
+                .all()
+            )
+        }
+        linked_evidence = []
+        for evidence_id, (evidence, edge) in sorted(active_edges.items()):
+            document_id = receipt_document_ids.get(evidence_id)
+            document = receipt_documents.get(document_id)
+            linked_evidence.append(
+                {
+                    "id": evidence_id,
+                    "kind": (
+                        "receipt"
+                        if evidence.kind == "receipt"
+                        else "transaction"
+                        if evidence.transaction_ref
+                        else "other"
+                    ),
+                    "payee": evidence.payee_hint,
+                    "amount": (
+                        evidence.amount_minor / 100 if evidence.amount_minor is not None else None
+                    ),
+                    "allocated_amount": (
+                        edge.allocated_amount_minor / 100
+                        if edge.allocated_amount_minor is not None
+                        else None
+                    ),
+                    "currency": evidence.currency,
+                    "date": evidence.evidence_date.isoformat() if evidence.evidence_date else None,
+                    "status": evidence.payment_status,
+                    "account_display_name": evidence.account_display_name,
+                    "account_last_four": evidence.account_last_four,
+                    "link_origin": (
+                        "user"
+                        if edge.provenance == "user"
+                        else "automatic"
+                        if document and document.source == "receipt_match"
+                        else "imported"
+                        if edge.provenance == "imported_legacy"
+                        else "automatic"
+                    ),
+                    "document_id": document_id,
+                    "document_title": document.title if document else None,
+                }
+            )
         recorded_posted = [
             (evidence, edge)
             for evidence, edge in active_edges.values()
@@ -1428,17 +1496,31 @@ class PaymentReconciliationService:
                 )
             if other_automatic_evidence:
                 confirm_warnings.append(
-                    "Other automatically linked payment evidence is missing from these results "
-                    "or cannot be reviewed here."
+                    "Another linked payment item appears under Linked evidence above."
                 )
-            if any(
-                evidence.currency != obligation.currency for evidence in other_recorded_evidence
-            ):
-                confirm_warnings.append("Another recorded payment has a different currency.")
+            if any(evidence.currency is None for evidence in other_recorded_evidence):
+                confirm_warnings.append(
+                    "Linked evidence above has no currency recorded, so OWL cannot "
+                    "compare it with this bill."
+                )
+            different_currencies = sorted(
+                {
+                    evidence.currency
+                    for evidence in other_recorded_evidence
+                    if evidence.currency is not None
+                    and obligation.currency is not None
+                    and evidence.currency != obligation.currency
+                }
+            )
+            if different_currencies:
+                confirm_warnings.append(
+                    f"Linked evidence above uses {', '.join(different_currencies)}; "
+                    f"this bill uses {obligation.currency}."
+                )
             if any(evidence.amount_minor is None for evidence in other_recorded_evidence):
-                confirm_warnings.append("Another recorded payment has no amount.")
+                confirm_warnings.append("Linked evidence above has no amount.")
             if any(evidence.match_state != "matched" for evidence in other_recorded_evidence):
-                confirm_warnings.append("Another recorded payment is not marked as matched.")
+                confirm_warnings.append("Linked evidence above is not marked as matched.")
             if state == "conflict" and candidate["id"] not in allocated_elsewhere:
                 confirm_warnings.append("Other payment evidence conflicts with another obligation.")
             if state == "possible_double_payment":
@@ -1570,6 +1652,7 @@ class PaymentReconciliationService:
             "revision": revision,
             "message": message,
             "candidates": candidates,
+            "linked_evidence": linked_evidence,
             "coverage": coverage,
             "search_context": search_context,
             "_confirmation_case_id": confirmation_case.id if confirmable else None,
@@ -2655,8 +2738,6 @@ class PaymentReconciliationService:
 
     def backfill_legacy_receipts(self) -> int:
         """Backfill receipt timeline rows without deleting or rewriting legacy records."""
-        from .database import ObligationDocument
-
         rows = self.db.query(ObligationDocument).filter_by(role="receipt").all()
         for row in rows:
             obligation = self.db.query(Obligation).filter_by(id=row.obligation_id).first()

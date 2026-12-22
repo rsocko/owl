@@ -613,6 +613,98 @@ def test_payment_projection_serializes_database_timestamps_as_utc(db) -> None:
     assert service.payment_projection(action.id)["checked_at"] == "2026-10-18T16:14:53Z"
 
 
+def test_payment_projection_shows_active_automatic_and_manual_evidence(db) -> None:
+    obligation = _obligation(db)
+    action = _pay_action(db, obligation)
+    service = PaymentReconciliationService(db)
+    service.ingest_snapshot(_snapshot(evidence_ref="automatic-payment", amount_minor=4_000))
+    db.add(
+        ObligationDocument(
+            obligation_id=obligation.id,
+            document_id=987,
+            role="receipt",
+            title="Payment receipt",
+            source="user_link",
+        )
+    )
+    receipt = service.record_legacy_receipt(
+        obligation,
+        document_id=987,
+        amount_minor=6_000,
+        evidence_date=date(2026, 10, 11),
+        confidence=1.0,
+        manual=True,
+    )
+    db.add(
+        ObligationDocument(
+            obligation_id=obligation.id,
+            document_id=989,
+            role="receipt",
+            title="Automatically matched receipt",
+            source="receipt_match",
+        )
+    )
+    automatic_receipt = service.record_legacy_receipt(
+        obligation,
+        document_id=989,
+        amount_minor=2_000,
+        evidence_date=None,
+        confidence=0.9,
+        manual=False,
+    )
+    imported_receipt = service.record_legacy_receipt(
+        obligation,
+        document_id=990,
+        amount_minor=3_000,
+        evidence_date=None,
+        confidence=0.9,
+        manual=False,
+    )
+    service.record_legacy_receipt(
+        obligation,
+        document_id=988,
+        amount_minor=1_000,
+        evidence_date=None,
+        confidence=1.0,
+        manual=True,
+        rejected=True,
+    )
+    db.commit()
+
+    projection = service.payment_projection(action.id)
+    linked = projection["linked_evidence"]
+    assert len(linked) == 4
+    assert (
+        next(item for item in linked if item["id"] == automatic_receipt.id)["link_origin"]
+        == "automatic"
+    )
+    assert (
+        next(item for item in linked if item["id"] == imported_receipt.id)["link_origin"]
+        == "imported"
+    )
+    receipt_item = next(item for item in linked if item["id"] == receipt.id)
+    assert receipt_item == {
+        "id": receipt.id,
+        "kind": "receipt",
+        "payee": None,
+        "amount": 60,
+        "allocated_amount": 60,
+        "currency": None,
+        "date": "2026-10-11",
+        "status": "paid",
+        "account_display_name": None,
+        "account_last_four": None,
+        "link_origin": "user",
+        "document_id": 987,
+        "document_title": "Payment receipt",
+    }
+    transaction = next(item for item in linked if item["kind"] == "transaction")
+    assert transaction["amount"] == 40
+    assert transaction["currency"] == "USD"
+    assert transaction["link_origin"] == "automatic"
+    assert transaction["document_id"] is None
+
+
 def test_orphaned_check_expires_with_audit_and_allows_retry(db) -> None:
     obligation = _obligation(db)
     action = _pay_action(db, obligation)
@@ -1331,7 +1423,20 @@ def test_conflicting_candidate_can_be_confirmed_across_obligations_with_warning(
     )
 
 
-def test_unsafe_other_payment_evidence_warns_but_allows_confirmation(db) -> None:
+@pytest.mark.parametrize(
+    ("currency", "warning"),
+    [
+        ("CAD", "Linked evidence above uses CAD; this bill uses USD."),
+        (
+            None,
+            "Linked evidence above has no currency recorded, so OWL cannot "
+            "compare it with this bill.",
+        ),
+    ],
+)
+def test_unsafe_other_payment_evidence_warns_but_allows_confirmation(
+    db, currency: str | None, warning: str
+) -> None:
     obligation = _obligation(db)
     action = _pay_action(db, obligation)
     service = PaymentReconciliationService(db)
@@ -1347,7 +1452,7 @@ def test_unsafe_other_payment_evidence_warns_but_allows_confirmation(db) -> None
         .one()
     )
     existing_edge.manual_precedence = True
-    existing_evidence.currency = "CAD"
+    existing_evidence.currency = currency
     db.commit()
 
     run, _, _ = service.start_check(
@@ -1366,7 +1471,7 @@ def test_unsafe_other_payment_evidence_warns_but_allows_confirmation(db) -> None
 
     assert candidate["amount"] == action.amount
     assert candidate["can_confirm"]
-    assert "Another recorded payment has a different currency." in candidate["confirm_warning"]
+    assert warning in candidate["confirm_warning"]
 
     result = service.review_candidate(
         action.id,
@@ -1379,6 +1484,38 @@ def test_unsafe_other_payment_evidence_warns_but_allows_confirmation(db) -> None
         actor="owl",
     )
     assert result["payment_check"]["candidates"][0]["recorded"]
+
+
+def test_linked_receipt_without_currency_is_not_reported_as_foreign_payment(db) -> None:
+    obligation = _obligation(db)
+    action = _pay_action(db, obligation)
+    service = PaymentReconciliationService(db)
+    receipt = service.record_legacy_receipt(
+        obligation,
+        document_id=987,
+        amount_minor=4_000,
+        evidence_date=date(2026, 10, 10),
+        confidence=1.0,
+        manual=True,
+    )
+    db.commit()
+    assert receipt.currency is None
+    run, _, _ = service.start_check(
+        action.id,
+        PaymentCheckRequest(
+            revision=service.payment_projection(action.id)["revision"],
+            idempotency_key="check-with-receipt-no-currency",
+        ),
+    )
+    projection = service.finish_check(
+        run.id,
+        _matched_response_with_alternatives(run.id, action.document_id),
+        connector_ref="tyrion-bill-matching-v2",
+    )
+    for candidate in projection["candidates"]:
+        assert candidate["can_confirm"]
+        assert "no currency recorded" in candidate["confirm_warning"]
+        assert "different currency" not in candidate["confirm_warning"]
 
 
 @pytest.mark.parametrize(
@@ -1451,7 +1588,10 @@ def test_automatic_hidden_evidence_and_unmatched_payee_warn_without_blocking(db)
     )
     candidate = projection["candidates"][0]
     assert candidate["can_confirm"]
-    assert "automatically linked payment evidence" in candidate["confirm_warning"]
+    assert (
+        "Another linked payment item appears under Linked evidence above."
+        in candidate["confirm_warning"]
+    )
     assert "payee did not match" in candidate["confirm_warning"]
 
     result = service.review_candidate(

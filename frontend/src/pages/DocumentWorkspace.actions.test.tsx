@@ -1038,18 +1038,87 @@ describe('DocumentWorkspace actions mode', () => {
     expect(updateActionMock).not.toHaveBeenCalled();
   });
 
+  it('does not present unrecorded partial evidence as a recorded payment', async () => {
+    actionsMock.mockResolvedValue({ actions: actions.map((action) => action.id === 1 ? { ...action, obligation_id: 'obligation-1' } : action), total: actions.length });
+    paymentCheckMock.mockResolvedValue({ payment_check: {
+      state: 'partial_payment', revision: 'v1', checked_at: '2026-10-18T16:14:53Z',
+      message: 'Posted evidence covers only part of the obligation.',
+      candidates: [],
+    } });
+    renderWorkspace();
+    expect(await screen.findByText('Transactions need review')).toBeInTheDocument();
+    const button = screen.getByRole('button', { name: 'Check again' });
+    expect(within(button.parentElement as HTMLElement).getByText(/Last checked/)).toBeInTheDocument();
+    expect(screen.queryByText('Posted evidence covers only part of the obligation.')).not.toBeInTheDocument();
+  });
+
+  it('identifies recorded partial coverage', async () => {
+    actionsMock.mockResolvedValue({ actions: actions.map((action) => action.id === 1 ? { ...action, obligation_id: 'obligation-1' } : action), total: actions.length });
+    paymentCheckMock.mockResolvedValue({ payment_check: {
+      state: 'partial_payment', revision: 'v1', candidates: [],
+      message: 'Posted evidence covers only part of the obligation.',
+      coverage: { recorded_amount: 40, expected_amount: 100, currency: 'USD', covers_total: false },
+    } });
+    renderWorkspace();
+    expect(await screen.findByText('Partial payment recorded')).toBeInTheDocument();
+    expect(screen.getByText(/Recorded posted payments: \$40\.00 of \$100\.00/)).toBeInTheDocument();
+  });
+
+  it.each(['unchecked', 'checking', 'source_unavailable', 'partial_payment'])(
+    'shows linked evidence independently of %s transaction search results',
+    async (state) => {
+      actionsMock.mockResolvedValue({ actions: actions.map((action) => action.id === 1 ? { ...action, obligation_id: 'obligation-1' } : action), total: actions.length });
+      paymentCheckMock.mockResolvedValue({ payment_check: {
+        state, revision: 'v1', candidates: [],
+        linked_evidence: [
+          { id: 'receipt', kind: 'receipt', payee: 'Utility', amount: 95, allocated_amount: 50, currency: null, date: '2026-12-17', status: 'paid', account_display_name: null, account_last_four: null, link_origin: 'user', document_id: 987, document_title: 'Utility receipt' },
+          { id: 'transaction', kind: 'transaction', payee: 'Other merchant', amount: 20, allocated_amount: 20, currency: 'USD', date: null, status: 'pending', account_display_name: 'Checking', account_last_four: '1234', link_origin: 'automatic', document_id: null, document_title: null },
+        ],
+      } });
+      renderWorkspace();
+      const evidence = await screen.findByRole('region', { name: 'Linked payment evidence' });
+      expect(within(evidence).getByText('Links are evidence, not proof of payment.')).toBeVisible();
+      expect(within(evidence).getByRole('button', { name: 'Utility receipt' })).toBeVisible();
+      expect(within(evidence).getByText(/95 \(currency unknown\).*Linked amount: 50 \(currency unknown\).*User-linked.*Source status: paid/)).toBeVisible();
+      expect(within(evidence).getByText(/Other merchant/)).toBeVisible();
+      expect(within(evidence).getByText(/\$20\.00.*Automatically linked.*Source status: pending.*Checking.*1234/)).toBeVisible();
+      if (state === 'partial_payment') {
+        fireEvent.click(within(evidence).getByRole('button', { name: 'Utility receipt' }));
+        expect(screen.getByRole('link', { name: 'Open in OWL' })).toHaveAttribute('href', '/document-views/987');
+      }
+    },
+  );
+
+  it('shows material candidate warnings and permits review when explicitly allowed', async () => {
+    actionsMock.mockResolvedValue({ actions: actions.map((action) => action.id === 1 ? { ...action, obligation_id: 'obligation-1' } : action), total: actions.length });
+    paymentCheckMock.mockResolvedValue({ payment_check: {
+      state: 'stale', revision: 'v1', candidates: [{
+        id: 'linked', payee: 'City Utilities', amount: 40, currency: 'USD', status: 'posted', can_reject: true, can_confirm: true,
+        confirm_warning: 'This transaction is already linked to another obligation.',
+        allocated_actions: [{ action_id: 17, document_id: 45, document_title: 'Other invoice', action_title: 'Pay other invoice' }],
+      }],
+    } });
+    renderWorkspace();
+    fireEvent.click(await screen.findByText('Review 1 transaction'));
+    const results = screen.getByRole('region', { name: 'Payment candidates' });
+    expect(within(results).getByText(/This transaction is already linked to another obligation/)).toBeVisible();
+    expect(within(results).getByRole('link', { name: 'Pay other invoice' })).toHaveAttribute('href', '/actions/17');
+    fireEvent.click(within(results).getByRole('button', { name: 'Confirm match' }));
+    await waitFor(() => expect(reviewPaymentCandidateMock).toHaveBeenCalledWith('1', expect.objectContaining({ action: 'confirm', evidence_id: 'linked' })));
+  });
+
   it('records a partial match without claiming the action will be completed', async () => {
     actionsMock.mockResolvedValue({ actions: actions.map((action) => action.id === 1 ? { ...action, obligation_id: 'obligation-1' } : action), total: actions.length });
     paymentCheckMock.mockResolvedValue({ payment_check: { state: 'partial_payment', revision: 'v1', candidates: [
       { id: 'recorded', payee: 'First payment', amount: 20, currency: 'USD', status: 'posted', recorded: true, can_reject: false, can_confirm: false },
-      { id: 'partial', payee: 'Second payment', amount: 30, currency: 'USD', status: 'posted', can_reject: true, can_confirm: true, covers_total: false, confirm_warning: 'Another recorded payment has a different currency.' },
+      { id: 'partial', payee: 'Second payment', amount: 30, currency: 'USD', status: 'posted', can_reject: true, can_confirm: true, covers_total: false, confirm_warning: 'Linked evidence above has no currency recorded, so OWL cannot compare it with this bill.' },
     ] } });
     renderWorkspace();
     fireEvent.click(await screen.findByText('Review 2 transactions'));
     const results = screen.getByRole('region', { name: 'Payment candidates' });
     expect(within(results).getByText('Recorded')).toBeInTheDocument();
     expect(within(results).getByText('Recording a match leaves the action open.')).toBeInTheDocument();
-    expect(within(results).getByText(/Another recorded payment has a different currency/)).toBeInTheDocument();
+    expect(within(results).getByText(/Linked evidence above has no currency recorded/)).toBeInTheDocument();
     fireEvent.click(within(results).getByRole('button', { name: 'Confirm match' }));
     await waitFor(() => expect(reviewPaymentCandidateMock).toHaveBeenCalledWith('1', expect.objectContaining({ action: 'confirm', evidence_id: 'partial' })));
     expect(updateActionMock).not.toHaveBeenCalled();
