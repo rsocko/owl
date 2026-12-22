@@ -7,12 +7,13 @@ from unittest.mock import AsyncMock, patch
 
 import httpx
 import pytest
-from fastapi import Request
+from fastapi import HTTPException, Request
 from pydantic import SecretStr
 
 from doc_intelligence_hub.api.routers.payment_reconciliation import (
     _check_payment,
     _effective_bill_matching_credentials,
+    _raise_service_error,
 )
 from doc_intelligence_hub.modules.action_queue.database import (
     Action,
@@ -33,6 +34,24 @@ from doc_intelligence_hub.modules.action_queue.payment_reconciliation import (
 
 RECEIPT_HEADERS = {"Authorization": "Bearer receipt-intake-test-token"}
 MC_HEADERS = {"Authorization": "Bearer mc-secret"}
+
+
+@pytest.mark.parametrize(
+    ("code", "message"),
+    [
+        ("payment_candidate_not_found", "This transaction is no longer in the payment results."),
+        ("payment_candidate_not_reviewable", "This transaction can no longer be reviewed."),
+        ("payment_candidate_not_confirmable", "This transaction cannot be recorded"),
+        ("payment_evidence_already_allocated", "already linked to another obligation"),
+        ("payment_match_not_confirmable", "This payment match can no longer be recorded."),
+    ],
+)
+def test_candidate_rejections_explain_the_reason(code: str, message: str) -> None:
+    with pytest.raises(HTTPException) as raised:
+        _raise_service_error(ValueError(code))
+    assert raised.value.status_code == 409
+    assert raised.value.detail["code"] == code
+    assert message in raised.value.detail["message"]
 
 
 def test_bill_matching_uses_ui_saved_tyrion_connection() -> None:

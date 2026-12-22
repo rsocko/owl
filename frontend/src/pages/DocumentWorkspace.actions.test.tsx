@@ -1657,6 +1657,7 @@ describe('DocumentWorkspace actions mode', () => {
     expect(screen.getByText('Household checking •••• 1234')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Not a match' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Confirm match' })).toBeInTheDocument();
+    expect(screen.getByText('Recording a match leaves the action open.')).toBeInTheDocument();
     expect(updateActionMock).not.toHaveBeenCalled();
 
     fireEvent.click(screen.getByRole('button', { name: 'Confirm match' }));
@@ -1668,6 +1669,7 @@ describe('DocumentWorkspace actions mode', () => {
       idempotency_key: 'owl-review-payment:confirm:1:v1:2:3:evidence-1',
       evidence_id: 'evidence-1',
     }));
+    expect(updateActionMock).not.toHaveBeenCalled();
   });
 
   it('lets the user reject a single posted payment match', async () => {
