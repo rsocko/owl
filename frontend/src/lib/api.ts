@@ -291,6 +291,7 @@ export const endpoints = {
       api.post<{
         payment_tag: import('./documentActions').PaymentTagEvidence;
         related_duplicate_evidence: import('./documentActions').RelatedDuplicateEvidence[];
+        related_payment_evidence: import('./documentActions').RelatedPaymentEvidence[];
       }>(`/api/queue/actions/${id}/payment-tag/refresh`),
     dismissPaymentTag: (id: string) =>
       api.post<{ payment_tag: import('./documentActions').PaymentTagEvidence }>(`/api/queue/actions/${id}/payment-tag/dismiss`),
