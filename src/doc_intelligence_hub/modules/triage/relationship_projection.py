@@ -30,7 +30,6 @@ logger = logging.getLogger(__name__)
 
 _PROJECTION_FIELDS = (
     MetadataFieldKey.RELATED_DOCUMENTS,
-    MetadataFieldKey.RELATIONSHIP_SUMMARY,
 )
 _LEGACY_RELATED_DOCUMENT_IDS_FIELD = "Related Document IDs"
 
@@ -112,14 +111,13 @@ async def project_relationships_to_paperless(
     errors: list[dict[str, Any]] = []
     for document_id in targets:
         try:
-            related_ids, summary = _projection_values(document_id)
+            related_ids, _summary = _projection_values(document_id)
             updates = [
                 build_metadata_update(
                     MetadataFieldKey.RELATED_DOCUMENTS,
                     related_ids,
                     schema,
                 ),
-                build_metadata_update(MetadataFieldKey.RELATIONSHIP_SUMMARY, summary, schema),
             ]
             if legacy_field_id is not None:
                 updates.append({"field": legacy_field_id, "value": None})

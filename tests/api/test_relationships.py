@@ -7,6 +7,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
+from doc_intelligence_hub.core.paperless import MetadataFieldKey
 from doc_intelligence_hub.modules.action_queue.database import (
     Action,
     Obligation,
@@ -706,6 +707,7 @@ async def test_projection_uses_injected_runtime_client_without_loading_statement
 
     assert result["synced"] is True
     client.update_custom_fields_verified.assert_awaited_once()
+    resolver.ensure.assert_awaited_once_with((MetadataFieldKey.RELATED_DOCUMENTS,))
 
 
 @pytest.mark.asyncio

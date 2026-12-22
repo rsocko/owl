@@ -54,7 +54,8 @@ be retired. Unknown fields are user-owned and are always preserved.
 | Outcome | Fields |
 |---|---|
 | Keep — durable archive metadata | `Account Identifier`, `Patient Name`, `Provider Name`, `Date of Service`, `Patient Responsibility`, `Claim Number`, `Invoice Number`, `Series Name`, `Document Amount`, `Document Due Date` |
-| Keep — OWL projection | `OWL Related Documents`, `Relationship Summary`, `Related Documents`, `Obligation ID`, `Obligation Role`, `Action Status` |
+| Keep — OWL projection | `OWL Related Documents`, `Related Documents`, `Action Status` |
+| No longer projected | `Relationship Summary`, `Obligation ID`, `Obligation Role` |
 | Migrate, then retire when empty | `di_account_id`, `di_patient_name`, `di_provider_name`, `di_date_of_service`, `di_patient_resp`, `di_claim_number`, `di_invoice_number`, `Action Amount` |
 | Retire when empty | `Related Document IDs`, `Action Analyzed`, `Action Type`, `Action Due Date`, `Action Urgency`, `Action Summary`, `Action Count`, `EOB Match Status`, `EOB Match Score`, `EOB Match Confidence`, `EOB Matched Document`, `EOB Document Type`, `EOB Patient Responsibility`, `EOB Analyzed` |
 | Preserve | Every unregistered/custom deployment field |
@@ -67,21 +68,20 @@ analytics or duplicate metadata that now remains OWL-local or uses canonical dur
 
 ## OWL obligation projection
 
-OWL provisions three additional Paperless custom fields for obligation navigation:
+OWL projects one Paperless custom field for obligation navigation:
 
 | Field | Paperless type | Purpose |
 |---|---|---|
 | `Related Documents` | Document Link | Multi-value links to every other active document in the obligation |
-| `Obligation ID` | Text | Stable OWL-owned obligation identifier shared by all projected documents |
-| `Obligation Role` | Select | `invoice`, `receipt`, `reminder`, `revision`, or `supporting` |
 
-These are new fields; `OWL Related Documents` and `Relationship Summary` describe
-generic typed document relationships, while the obligation fields provide obligation
-membership and identity. OWL remains authoritative for confidence, provenance,
+`OWL Related Documents` describes generic typed document relationships, while
+`Related Documents` provides obligation membership navigation. OWL no longer reads,
+writes, or provisions `Obligation ID`, `Obligation Role`, or `Relationship Summary`.
+Existing field values are not automatically removed. OWL remains authoritative for confidence, provenance,
 rejected-link tombstones, action suppression, and completion state.
 
 Link and unlink operations rebuild the projection on every affected document. The
-projection merges only these three owned values into each document's custom fields, so
+projection merges only the owned link value into each document's custom fields, so
 unrelated Paperless metadata is preserved. A removed or rejected link clears stale OWL
 values without deleting the document. Operators can idempotently backfill or repair all
 known obligations with:
