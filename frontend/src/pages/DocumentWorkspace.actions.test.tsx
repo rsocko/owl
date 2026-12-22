@@ -935,10 +935,8 @@ describe('DocumentWorkspace actions mode', () => {
     expect(within(results).getByText(/Other invoice/)).toBeInTheDocument();
     expect(within(results).getAllByRole('button', { name: 'Not a match' })).toHaveLength(2);
     expect(within(results).getAllByRole('button', { name: 'Confirm match' })).toHaveLength(1);
+    expect(screen.getByRole('button', { name: 'None of these' })).toBeInTheDocument();
     fireEvent.click(within(results).getAllByRole('button', { name: 'Not a match' })[0]);
-    const dialog = screen.getByRole('dialog', { name: 'Mark this as not the match?' });
-    expect(within(dialog).getByText(/Other obligations will not be changed/)).toBeInTheDocument();
-    fireEvent.click(within(dialog).getByRole('button', { name: 'Not the match' }));
     await waitFor(() => expect(reviewPaymentCandidateMock).toHaveBeenCalledWith('1', expect.objectContaining({ action: 'reject', evidence_id: 'conflicting', revision: 'v1' })));
     expect(updateActionMock).not.toHaveBeenCalled();
   });
@@ -2013,14 +2011,18 @@ describe('DocumentWorkspace actions mode', () => {
     fireEvent.click(await screen.findByText('Review 1 transaction'));
     fireEvent.click(await screen.findByRole('button', { name: 'Not a match' }));
 
-    const dialog = screen.getByRole('dialog', { name: 'Mark this as not the match?' });
-    fireEvent.click(within(dialog).getByRole('button', { name: 'Not the match' }));
-
     await waitFor(() => expect(reviewPaymentCandidateMock).toHaveBeenCalledWith('1', {
       action: 'reject',
       revision: 'v1:2:3',
       idempotency_key: 'owl-review-payment:reject:1:v1:2:3:evidence-1',
       evidence_id: 'evidence-1',
+    }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Undo' }));
+    await waitFor(() => expect(reviewPaymentCandidateMock).toHaveBeenCalledWith('1', {
+      action: 'undo_reject',
+      revision: 'v1:2:3',
+      idempotency_key: 'owl-review-payment:undo_reject:1:v1:2:3:all',
+      rejection_key: 'owl-review-payment:reject:1:v1:2:3:evidence-1',
     }));
   });
 
@@ -2075,6 +2077,7 @@ describe('DocumentWorkspace actions mode', () => {
     expect(await screen.findByText('2 ranked results')).toBeInTheDocument();
     fireEvent.click(screen.getByText('Review 2 transactions'));
     expect(screen.getAllByRole('button', { name: 'Confirm match' })).toHaveLength(2);
+    expect(screen.getByRole('button', { name: 'None of these' })).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Confirm payment and complete' })).not.toBeInTheDocument();
 
     fireEvent.click(screen.getAllByRole('button', { name: 'Confirm match' })[1]);
@@ -2366,8 +2369,6 @@ describe('DocumentWorkspace actions mode', () => {
     expect(screen.getByRole('button', { name: 'None of these' })).toBeInTheDocument();
 
     fireEvent.click(screen.getAllByRole('button', { name: 'Not a match' })[0]);
-    const rejectDialog = screen.getByRole('dialog', { name: 'Mark this as not the match?' });
-    fireEvent.click(within(rejectDialog).getByRole('button', { name: 'Not the match' }));
 
     await waitFor(() => expect(reviewPaymentCandidateMock).toHaveBeenCalledWith('1', {
       action: 'reject',
@@ -2441,7 +2442,7 @@ describe('DocumentWorkspace actions mode', () => {
     }));
   });
 
-  it('confirms rejecting every ambiguous candidate', async () => {
+  it('dismisses all ambiguous candidates without a dialog', async () => {
     actionsMock.mockResolvedValue({
       actions: actions.map((action) => (
         action.id === 1 ? { ...action, obligation_id: 'obligation-1' } : { ...action }
@@ -2464,20 +2465,20 @@ describe('DocumentWorkspace actions mode', () => {
           confidence: 'high',
           score: 92,
           match_reasons: ['amount_exact'],
+        }, {
+          id: 'evidence-2',
+          payee: 'City Services',
+          amount: 82.45,
+          currency: 'USD',
+          status: 'posted',
         }],
       },
     });
 
     renderWorkspace();
 
-    fireEvent.click(await screen.findByText('Review 1 transaction'));
-    fireEvent.click((await screen.findAllByRole('button', { name: 'Not a match' }))[0]);
-    const discardDialog = screen.getByRole('dialog', { name: 'Discard this candidate?' });
-    fireEvent.click(within(discardDialog).getByRole('button', { name: 'Cancel' }));
-
+    fireEvent.click(await screen.findByText('Review 2 transactions'));
     fireEvent.click(await screen.findByRole('button', { name: 'None of these' }));
-    const rejectDialog = screen.getByRole('dialog', { name: 'None of these transactions match?' });
-    fireEvent.click(within(rejectDialog).getByRole('button', { name: 'Reject all candidates' }));
 
     await waitFor(() => expect(reviewPaymentCandidateMock).toHaveBeenCalledWith('1', {
       action: 'reject_all',
