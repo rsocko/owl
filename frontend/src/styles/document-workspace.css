@@ -1597,7 +1597,7 @@
 
 .document-workspace-frame-metadata dt {
   color: var(--text-muted);
-  font-size: .58rem;
+  font-size: .68rem;
   font-weight: 750;
   letter-spacing: .05em;
   text-transform: uppercase;
@@ -1606,7 +1606,7 @@
 .document-workspace-frame-metadata dd {
   margin: .1rem 0 0;
   overflow: hidden;
-  font-size: .68rem;
+  font-size: .82rem;
   font-weight: 700;
   text-overflow: ellipsis;
   white-space: nowrap;
