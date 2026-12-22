@@ -1,6 +1,6 @@
 import { formatApiDateTime, parseApiDate } from '../lib/dateTime';
 import * as Popover from '@radix-ui/react-popover';
-import { Check, ChevronDown, CircleDollarSign, ExternalLink, History, MoreHorizontal, Plus, ReceiptText, RefreshCw } from 'lucide-react';
+import { Check, ChevronDown, CircleDollarSign, ExternalLink, History, MoreHorizontal, Plus, ReceiptText, RefreshCw, X } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { ApiError, endpoints } from '../lib/api';
 import {
@@ -37,7 +37,11 @@ interface PaymentCandidate {
   match_reasons?: string[];
   can_reject?: boolean;
   can_confirm_conflict?: boolean;
+  can_confirm?: boolean;
+  covers_total?: boolean;
+  recorded?: boolean;
   confirm_block_reason?: string | null;
+  allocated_actions?: { action_id: number; document_id: number; document_title?: string | null; action_title?: string | null }[];
 }
 
 interface PaymentSearchContext {
@@ -68,6 +72,7 @@ interface PaymentCheck {
   message?: string | null;
   revision: string;
   candidates: PaymentCandidate[];
+  coverage?: { recorded_amount: number; expected_amount: number; currency: string; covers_total: boolean } | null;
   checked_at?: string | null;
   search_context?: PaymentSearchContext | null;
 }
@@ -151,6 +156,10 @@ export default function DocumentActionsPanel({
   onDirtyChange,
   documentId,
   relatedDocuments,
+  triageMode = false,
+  allowChecks = true,
+  onBusyChange,
+  onPaymentDecision,
 }: {
   actions: DocumentAction[];
   selectedActionId: number | null;
@@ -166,6 +175,10 @@ export default function DocumentActionsPanel({
   onDirtyChange?: (dirty: boolean) => void;
   documentId?: number;
   relatedDocuments?: RelatedDocument[];
+  triageMode?: boolean;
+  allowChecks?: boolean;
+  onBusyChange?: (busy: boolean) => void;
+  onPaymentDecision?: () => void;
 }) {
   const selectedAction = useMemo(
     () => actions.find((action) => action.id === selectedActionId) ?? actions[0] ?? null,
@@ -193,6 +206,11 @@ export default function DocumentActionsPanel({
   selectedActionIdRef.current = selectedAction?.id;
 
   useEffect(() => {
+    onBusyChange?.(paymentBusy || tagLoading);
+    return () => onBusyChange?.(false);
+  }, [onBusyChange, paymentBusy, tagLoading]);
+
+  useEffect(() => {
     setDraft(documentActionDraft(selectedAction));
     setReceiptMessage(null);
   }, [selectedAction]);
@@ -204,6 +222,7 @@ export default function DocumentActionsPanel({
     setDuplicateEvidence(selectedAction?.related_duplicate_evidence ?? []);
     setTagError('');
     setTagLoading(false);
+    if (triageMode) return;
     if (!selectedAction || normalizeDocumentActionType(selectedAction.action_type) !== 'PAY'
       || !OPEN_STATUSES.has((selectedAction.status || 'pending').toLowerCase())) return;
     setTagLoading(true);
@@ -224,7 +243,7 @@ export default function DocumentActionsPanel({
         if (requestId === tracker.current) setTagLoading(false);
       });
     return () => { tracker.current++; };
-  }, [selectedAction]);
+  }, [selectedAction, triageMode]);
 
   useEffect(() => {
     setPaymentCheck(null);
@@ -341,6 +360,10 @@ export default function DocumentActionsPanel({
     try {
       const response = await endpoints.actionQueue.dismissPaymentTag(String(actionId));
       if (requestId === tagRequest.current) setPaymentTag(response.payment_tag);
+      if (triageMode) {
+        onPaymentDecision?.();
+        await onRefresh();
+      }
     } catch {
       if (requestId === tagRequest.current) setTagError('Could not dismiss this suggestion. Try again.');
     } finally {
@@ -371,7 +394,8 @@ export default function DocumentActionsPanel({
       ) as { payment_check: PaymentCheck };
       setPaymentCheck(response.payment_check);
       setPendingPaymentDecision(null);
-      if (decision.action === 'confirm' && decision.candidate?.status === 'posted') {
+      if (triageMode) onPaymentDecision?.();
+      if (triageMode || (decision.action === 'confirm' && decision.candidate?.status === 'posted')) {
         await onRefresh();
       }
     } catch (requestError) {
@@ -389,7 +413,7 @@ export default function DocumentActionsPanel({
     <div className="action-workspace-tab">
       <div className="action-set-header">
         <div><strong>Actions on this document</strong><span>Each action has an independent lifecycle.</span></div>
-        <Button size="sm" onClick={() => {
+        {!triageMode ? <Button size="sm" onClick={() => {
           if (newActionOpen) {
             setNewAction(documentActionDraft());
             setCreateError('');
@@ -397,7 +421,7 @@ export default function DocumentActionsPanel({
           setNewActionOpen((current) => !current);
         }}>
           <Plus size={15} /> {newActionOpen ? 'Cancel' : 'Add action'}
-        </Button>
+        </Button> : null}
       </div>
 
       {error ? <ErrorState message={`Actions unavailable: ${error}`} onRetry={() => void onRefresh()} /> : null}
@@ -458,7 +482,7 @@ export default function DocumentActionsPanel({
                 </span>
                 <em>{action.status === 'not_an_action' ? 'Not an action' : action.status || 'pending'}</em>
               </button>
-              <ActionOutcomeMenu
+              {!triageMode ? <ActionOutcomeMenu
                 action={action}
                 disabled={busy}
                 onStatus={(status, until) => {
@@ -477,7 +501,7 @@ export default function DocumentActionsPanel({
                   onSelectAction(action.id);
                   document.querySelector<HTMLDetailsElement>('#selected-action-history')?.setAttribute('open', '');
                 }}
-              />
+              /> : null}
             </div>
           ))}
         </div>
@@ -527,6 +551,11 @@ export default function DocumentActionsPanel({
               </div>
             )}
           />
+          {triageMode && OPEN_STATUSES.has((selectedAction.status || 'pending').toLowerCase()) ? (
+            <Button variant="primary" disabled={busy || dirty} onClick={() => void onStatus(selectedAction, 'completed')}>
+              Mark action done
+            </Button>
+          ) : null}
           {duplicateEvidence.length && OPEN_STATUSES.has((selectedAction.status || 'pending').toLowerCase()) ? (
             <section className="payment-check-card" aria-label="Possible duplicate evidence">
               <div className="payment-check-heading">
@@ -544,7 +573,7 @@ export default function DocumentActionsPanel({
                         Document #{item.document_id} <ExternalLink size={14} />
                       </a>
                       {normalizeDocumentActionType(selectedAction.action_type) === 'PAY'
-                        ? ` · ${item.paid ? 'PAID tag found' : state === 'fresh' || state === 'stale' ? 'No PAID tag found' : 'PAID tag not confirmed'}${state === 'unavailable' ? ' (unavailable)' : ''}${item.checked_at ? ` · Checked ${formatApiDateTime(item.checked_at)}` : ''}`
+                        ? ` · ${item.paid ? 'PAID tag found' : state === 'fresh' || state === 'stale' ? 'No PAID tag found' : 'PAID tag not confirmed'}${state === 'unavailable' ? ' (unavailable)' : state === 'stale' ? ' (stale)' : ''}${item.checked_at ? ` · Checked ${formatApiDateTime(item.checked_at)}` : ''}`
                         : ''}
                     </p>
                     {item.completed_actions.map((action) => (
@@ -569,11 +598,12 @@ export default function DocumentActionsPanel({
                   <span className="payment-evidence-label"><img src={paperlessLogo} alt="" /> Paperless</span>
                   <div className="payment-evidence-status">
                     {paymentTag?.suggested || paymentTag?.dismissed ? <><strong className="payment-paid-tag">PAID</strong><span>{paymentTag.dismissed ? 'Suggestion dismissed' : 'Tagged in Paperless'}</span></> : <span>{paymentTag?.state === 'fresh' || paymentTag?.state === 'stale' ? 'No payment tag' : 'Payment tag not checked'}</span>}
+                    {paymentTag?.state === 'stale' ? <small>May be out of date</small> : null}
                     {paymentTag?.checked_at ? <small>Checked {formatApiDateTime(paymentTag.checked_at)}</small> : null}
                   </div>
-                  <Button size="sm" disabled={tagLoading} onClick={() => void refreshTag(selectedAction.id)}>
+                  {allowChecks ? <Button size="sm" disabled={tagLoading} onClick={() => void refreshTag(selectedAction.id)}>
                     <RefreshCw size={15} className={tagLoading ? 'spin' : ''} /> {tagLoading ? 'Refreshing…' : 'Refresh tags'}
-                  </Button>
+                  </Button> : null}
                 </div>
                 {tagError || paymentTag?.state === 'unavailable' ? (
                   <p role="alert">{tagError || 'Paperless tags are unavailable. The last result may be out of date.'}</p>
@@ -586,7 +616,7 @@ export default function DocumentActionsPanel({
                   </div>
                 ) : null}
                 </> : null}
-                {(documentId ?? selectedAction.document_id) ? (
+                {allowChecks && (documentId ?? selectedAction.document_id) ? (
                   <div className="payment-evidence-source payment-evidence-documents">
                     <span className="payment-evidence-label"><ReceiptText size={16} /> Receipts</span>
                     {dirty || newActionDirty ? <p>Save or discard action edits before changing receipt links.</p> : null}
@@ -613,13 +643,14 @@ export default function DocumentActionsPanel({
               paymentCheck={paymentCheck}
               error={paymentError}
               loading={paymentLoading}
-              busy={paymentBusy}
+              busy={paymentBusy || dirty}
               eligible={Boolean(
                 selectedAction.amount
                 && (selectedAction.payee_or_owner || selectedAction.correspondent)
                 && (selectedAction.due_date || selectedAction.document_date),
               )}
               obligationAmount={selectedAction.amount}
+              allowChecks={allowChecks}
               onCheck={() => void checkForPayment()}
               onReviewCandidate={(action, candidate) => {
                 if (dirty || newActionDirty) {
@@ -687,8 +718,8 @@ export default function DocumentActionsPanel({
             <p>
               {pendingPaymentDecision.action === 'confirm'
                 ? pendingPaymentDecision.candidate?.status === 'posted'
-                  ? 'OWL will use this posted transaction as payment evidence and complete the action and obligation. Other candidates will be rejected.'
-                  : 'OWL will record this pending transaction as the selected match without completing the obligation. Other candidates will be rejected.'
+                  ? 'OWL will record this payment match. The action stays open and other candidates remain available for review.'
+                  : 'OWL will record this pending transaction without completing the obligation. Other candidates remain available for review.'
                 : pendingPaymentDecision.action === 'reject_all'
                   ? 'OWL will reject every suggested transaction. The payment action will remain open.'
                   : paymentCheck.state === 'conflict'
@@ -709,7 +740,7 @@ export default function DocumentActionsPanel({
                   ? 'Saving…'
                   : pendingPaymentDecision.action === 'confirm'
                     ? pendingPaymentDecision.candidate?.status === 'posted'
-                      ? 'Confirm and complete'
+                      ? 'Record match'
                       : 'Confirm pending match'
                     : pendingPaymentDecision.action === 'reject_all'
                       ? 'Reject all candidates'
@@ -816,6 +847,7 @@ function PaymentCheckPanel({
   busy,
   eligible,
   obligationAmount,
+  allowChecks,
   onCheck,
   onReviewCandidate,
 }: {
@@ -825,6 +857,7 @@ function PaymentCheckPanel({
   busy: boolean;
   eligible: boolean;
   obligationAmount?: number | null;
+  allowChecks: boolean;
   onCheck: () => void;
   onReviewCandidate: (action: PaymentCandidateDecision, candidate?: PaymentCandidate) => void;
 }) {
@@ -847,7 +880,7 @@ function PaymentCheckPanel({
         ? 'Matched transaction'
         : 'Transactions';
   const stateLabel: Record<PaymentCheckState, string> = {
-    unchecked: 'Ready to check',
+    unchecked: allowChecks ? 'Ready to check' : 'No transaction evidence yet',
     checking: 'Checking accounts',
     posted_match: 'Posted payment found',
     pending_match: 'Pending payment found',
@@ -865,11 +898,17 @@ function PaymentCheckPanel({
       <div className="payment-check-heading">
         <span className="payment-evidence-label"><CircleDollarSign size={16} /> Transactions</span>
         <div className="payment-transaction-status" aria-live="polite">{loading ? 'Loading payment status…' : unavailable ? 'Payment status unavailable' : stateLabel[paymentCheck?.state || 'unchecked']}</div>
-        <Button size="sm" disabled={!eligible || loading || checking} onClick={onCheck}>
+        {allowChecks ? <Button size="sm" disabled={!eligible || loading || checking} onClick={onCheck}>
           <RefreshCw size={15} className={checking ? 'spin' : ''} /> {checking ? 'Checking…' : unavailable ? 'Retry check' : paymentCheck?.state === 'unchecked' ? 'Check for payment' : 'Check again'}
-        </Button>
+        </Button> : null}
       </div>
-      <p>{error || paymentCheck?.message || 'Search eligible financial accounts for a matching transaction.'}</p>
+      <p>{error || paymentCheck?.message || (allowChecks ? 'Search eligible financial accounts for a matching transaction.' : 'Showing previously discovered payment evidence.')}</p>
+      {paymentCheck?.coverage ? (
+        <p role="status">
+          Recorded posted payments: {formatCurrency(paymentCheck.coverage.recorded_amount, paymentCheck.coverage.currency)} of {formatCurrency(paymentCheck.coverage.expected_amount, paymentCheck.coverage.currency)}.
+          {paymentCheck.state === 'confirmed' ? '' : paymentCheck.coverage.covers_total ? ' The amount is covered; mark the action done when ready.' : ' The action remains open.'}
+        </p>
+      ) : null}
       {paymentCheck?.checked_at ? <p>Last checked {formatApiDateTime(paymentCheck.checked_at)}</p> : null}
       <details className="payment-review-disclosure">
         <summary>Review {candidates.length ? `${candidates.length} ${candidates.length === 1 ? 'transaction' : 'transactions'}` : 'results'} <ChevronDown size={15} /></summary>
@@ -906,7 +945,7 @@ function PaymentCheckPanel({
               <li key={item.id}>
                 <div className="payment-candidate-heading">
                 <dl className="payment-candidate">
-                  <div><dt>Payee</dt><dd>{item.payee || 'Payee not provided'}{item.match_reasons?.includes('payee_exact') ? <Check className="payment-exact" size={14} aria-label="Exact payee" /> : null}</dd></div>
+                  <div><dt>Payee</dt><dd>{item.payee || 'Payee not provided'}{item.match_reasons?.includes('payee_exact') ? <Check className="payment-exact" size={14} aria-label="Exact payee" /> : null}{item.recorded ? <span className="payment-recorded">Recorded</span> : null}</dd></div>
                   <div><dt>Amount</dt><dd>{item.amount == null ? 'Not provided' : formatCurrency(item.amount, item.currency || 'USD')}{item.match_reasons?.includes('amount_exact') ? <Check className="payment-exact" size={14} aria-label="Exact amount" /> : null}</dd></div>
                   <div><dt>Date</dt><dd>{formatDate(item.transaction_date)}{item.match_reasons?.includes('date_exact') ? <Check className="payment-exact" size={14} aria-label="Exact date" /> : null}<br />{item.status || 'unknown'}</dd></div>
                   <div><dt>Account</dt><dd>{item.account_display_name || 'Eligible account'}{item.account_last_four ? ` •••• ${item.account_last_four}` : ''}{item.match_reasons?.includes('account_exact') ? <Check className="payment-exact" size={14} aria-label="Exact account" /> : null}</dd></div>
@@ -920,37 +959,45 @@ function PaymentCheckPanel({
                     </ul>
                   </details>
                 </div>
-                {closestResults || postedResults || (pendingResults && item.can_reject) || paymentCheck?.state === 'multiple_matches' || (paymentCheck?.state === 'conflict' && (item.can_reject || item.can_confirm_conflict)) ? (
+                {closestResults || postedResults || (pendingResults && item.can_reject) || paymentCheck?.state === 'multiple_matches' || ((paymentCheck?.state === 'conflict' || paymentCheck?.state === 'partial_payment') && (item.can_reject || item.can_confirm)) ? (
                   <div className="payment-candidate-actions">
-                    {(closestResults || postedResults || (pendingResults && item.can_reject) || paymentCheck?.state === 'multiple_matches' || (paymentCheck?.state === 'conflict' && item.can_reject)) ? (
+                    {(item.can_reject ?? (closestResults || postedResults || paymentCheck?.state === 'multiple_matches')) ? (
                     <Button
                       variant="ghost"
                       size="sm"
+                      aria-label="Not a match"
+                      title="Not a match"
                       disabled={busy}
                       onClick={() => onReviewCandidate('reject', item)}
                     >
-                      Not a match
+                      <X size={16} aria-hidden="true" />
                     </Button>
                     ) : null}
-                    {((paymentCheck?.state === 'conflict' && item.can_confirm_conflict) || (
+                    {(item.can_confirm ?? ((paymentCheck?.state === 'conflict' && item.can_confirm_conflict) || (
                       (closestResults || postedResults || (pendingResults && item.can_reject) || paymentCheck?.state === 'multiple_matches')
                       && (item.status === 'posted' || item.status === 'pending')
                       && (!item.currency || item.currency.toUpperCase() === 'USD')
                       && obligationAmount != null && item.amount != null && item.amount >= obligationAmount
-                    )) ? (
+                    ))) ? (
                     <Button
                       variant="primary"
                       size="sm"
+                      aria-label={item.status === 'pending' ? 'Confirm pending match' : 'Confirm match'}
+                      title={item.status === 'pending' ? 'Confirm pending match' : 'Confirm match'}
                       disabled={busy}
                       onClick={() => onReviewCandidate('confirm', item)}
                     >
-                      {item.status === 'pending' ? 'Confirm pending match' : 'Confirm match'}
+                      <Check size={16} aria-hidden="true" />
                     </Button>
                     ) : null}
                   </div>
                 ) : null}
-                {paymentCheck?.state === 'conflict' && item.confirm_block_reason ? (
-                  <p>{item.confirm_block_reason}</p>
+                {item.confirm_block_reason ? (
+                  <p className="payment-candidate-note">{item.confirm_block_reason}
+                    {item.allocated_actions?.map((allocated) => (
+                      <span key={allocated.action_id}> <a href={`/actions/${allocated.action_id}`}>{allocated.action_title || 'Action'}</a> — {allocated.document_title || `Document #${allocated.document_id}`} (document #{allocated.document_id}).</span>
+                    ))}
+                  </p>
                 ) : null}
               </li>
             ))}

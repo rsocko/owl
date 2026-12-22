@@ -507,6 +507,17 @@ class QueueConfiguration(Base):
     updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
 
 
+class PaymentEvidenceSchedule(Base):
+    """Persistent settings for background Tyrion payment checks."""
+
+    __tablename__ = "payment_evidence_schedule"
+
+    id = Column(Integer, primary_key=True, default=1)
+    cron = Column(String, nullable=False, default="*/30 * * * *")
+    enabled = Column(Boolean, nullable=False, default=False)
+    limit = Column(Integer, nullable=False, default=5)
+
+
 def get_engine():
     engine_kwargs = {"echo": False}
     if settings.database_url.startswith("sqlite"):

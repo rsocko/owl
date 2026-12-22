@@ -594,25 +594,55 @@ describe('DocumentWorkspace actions mode', () => {
   it('allows rejection and only safe alternative confirmation in conflicts', async () => {
     actionsMock.mockResolvedValue({ actions: actions.map((action) => action.id === 1 ? { ...action, amount: 200, obligation_id: 'obligation-1' } : action), total: actions.length });
     paymentCheckMock.mockResolvedValue({ payment_check: { state: 'conflict', revision: 'v1', message: 'Payment evidence conflicts with another obligation.', candidates: [
-      { id: 'conflicting', payee: 'First transaction', amount: 82.45, currency: 'USD', status: 'posted', can_reject: true, can_confirm_conflict: false, confirm_block_reason: 'This transaction is already allocated to another obligation.' },
+      { id: 'conflicting', payee: 'First transaction', amount: 82.45, currency: 'USD', status: 'posted', can_reject: true, can_confirm_conflict: false, confirm_block_reason: 'This transaction is already allocated to another obligation.', allocated_actions: [{ action_id: 17, document_id: 45, document_title: 'Other invoice', action_title: 'Pay other invoice' }] },
       { id: 'other', payee: 'Second transaction', amount: 82.45, currency: 'USD', status: 'posted', can_reject: true, can_confirm_conflict: true },
       { id: 'unreviewable', payee: 'Third transaction', amount: 82.45, currency: 'USD', status: 'posted', can_reject: false },
     ] } });
     renderWorkspace();
     fireEvent.click(await screen.findByText('Review 3 transactions'));
     const results = screen.getByRole('region', { name: 'Payment candidates' });
-    expect(within(results).getByText('This transaction is already allocated to another obligation.')).toBeInTheDocument();
+    expect(within(results).getByText(/This transaction is already allocated to another obligation./)).toBeInTheDocument();
+    expect(within(results).getByRole('link', { name: 'Pay other invoice' })).toHaveAttribute('href', '/actions/17');
+    expect(within(results).getByText(/Other invoice/)).toBeInTheDocument();
     expect(within(results).getAllByRole('button', { name: 'Not a match' })).toHaveLength(2);
     expect(within(results).getAllByRole('button', { name: 'Confirm match' })).toHaveLength(1);
     fireEvent.click(within(results).getByRole('button', { name: 'Confirm match' }));
     const confirmDialog = screen.getByRole('dialog', { name: 'Confirm this transaction?' });
-    expect(within(confirmDialog).getByText(/complete the action and obligation/)).toBeInTheDocument();
+    expect(within(confirmDialog).getByText(/action stays open/)).toBeInTheDocument();
     fireEvent.click(within(confirmDialog).getByRole('button', { name: 'Cancel' }));
     fireEvent.click(within(results).getAllByRole('button', { name: 'Not a match' })[0]);
     const dialog = screen.getByRole('dialog', { name: 'Mark this as not the match?' });
     expect(within(dialog).getByText(/Other obligations will not be changed/)).toBeInTheDocument();
     fireEvent.click(within(dialog).getByRole('button', { name: 'Not the match' }));
     await waitFor(() => expect(reviewPaymentCandidateMock).toHaveBeenCalledWith('1', expect.objectContaining({ action: 'reject', evidence_id: 'conflicting', revision: 'v1' })));
+    expect(updateActionMock).not.toHaveBeenCalled();
+  });
+
+  it('records a partial match without claiming the action will be completed', async () => {
+    actionsMock.mockResolvedValue({ actions: actions.map((action) => action.id === 1 ? { ...action, obligation_id: 'obligation-1' } : action), total: actions.length });
+    paymentCheckMock.mockResolvedValue({ payment_check: { state: 'partial_payment', revision: 'v1', candidates: [
+      { id: 'recorded', payee: 'First payment', amount: 20, currency: 'USD', status: 'posted', recorded: true, can_reject: false, can_confirm: false },
+      { id: 'partial', payee: 'Second payment', amount: 30, currency: 'USD', status: 'posted', can_reject: true, can_confirm: true, covers_total: false },
+    ] } });
+    renderWorkspace();
+    fireEvent.click(await screen.findByText('Review 2 transactions'));
+    const results = screen.getByRole('region', { name: 'Payment candidates' });
+    expect(within(results).getByText('Recorded')).toBeInTheDocument();
+    fireEvent.click(within(results).getByRole('button', { name: 'Confirm match' }));
+    const dialog = screen.getByRole('dialog', { name: 'Confirm this transaction?' });
+    expect(within(dialog).getByText(/action stays open/)).toBeInTheDocument();
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Record match' }));
+    await waitFor(() => expect(reviewPaymentCandidateMock).toHaveBeenCalledWith('1', expect.objectContaining({ action: 'confirm', evidence_id: 'partial' })));
+  });
+
+  it('shows recorded coverage and leaves completion to the user', async () => {
+    actionsMock.mockResolvedValue({ actions: actions.map((action) => action.id === 1 ? { ...action, obligation_id: 'obligation-1' } : action), total: actions.length });
+    paymentCheckMock.mockResolvedValue({ payment_check: {
+      state: 'posted_match', revision: 'v1', candidates: [],
+      coverage: { recorded_amount: 82.45, expected_amount: 82.45, currency: 'USD', covers_total: true },
+    } });
+    renderWorkspace();
+    expect(await screen.findByText(/The amount is covered; mark the action done when ready/)).toBeInTheDocument();
     expect(updateActionMock).not.toHaveBeenCalled();
   });
 
@@ -1364,7 +1394,7 @@ describe('DocumentWorkspace actions mode', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'Confirm match' }));
     const dialog = screen.getByRole('dialog', { name: 'Confirm this transaction?' });
-    fireEvent.click(within(dialog).getByRole('button', { name: 'Confirm and complete' }));
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Record match' }));
 
     await waitFor(() => expect(reviewPaymentCandidateMock).toHaveBeenCalledWith('1', {
       action: 'confirm',
@@ -1453,7 +1483,7 @@ describe('DocumentWorkspace actions mode', () => {
 
     fireEvent.click(screen.getAllByRole('button', { name: 'Confirm match' })[1]);
     const dialog = screen.getByRole('dialog', { name: 'Confirm this transaction?' });
-    fireEvent.click(within(dialog).getByRole('button', { name: 'Confirm and complete' }));
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Record match' }));
 
     await waitFor(() => expect(reviewPaymentCandidateMock).toHaveBeenCalledWith('1', {
       action: 'confirm',
@@ -1509,12 +1539,12 @@ describe('DocumentWorkspace actions mode', () => {
     fireEvent.click(await screen.findByText('Review 2 transactions'));
     fireEvent.click((await screen.findAllByRole('button', { name: 'Confirm match' }))[0]);
     const dialog = screen.getByRole('dialog', { name: 'Confirm this transaction?' });
-    fireEvent.click(within(dialog).getByRole('button', { name: 'Confirm and complete' }));
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Record match' }));
 
     expect(await within(dialog).findByRole('alert')).toHaveTextContent(
       'Payment reconciliation request was rejected.',
     );
-    expect(within(dialog).getByRole('button', { name: 'Confirm and complete' })).toBeEnabled();
+    expect(within(dialog).getByRole('button', { name: 'Record match' })).toBeEnabled();
   });
 
   it('refreshes a stale payment check and uses the new revision on retry', async () => {
@@ -1569,7 +1599,7 @@ describe('DocumentWorkspace actions mode', () => {
 
     fireEvent.click(await screen.findByText('Review 1 transaction'));
     fireEvent.click(screen.getByRole('button', { name: 'Confirm match' }));
-    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Confirm and complete' }));
+    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Record match' }));
 
     expect(await screen.findByText('Payment details changed. Review the refreshed results and try again.')).toBeInTheDocument();
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
@@ -1577,7 +1607,7 @@ describe('DocumentWorkspace actions mode', () => {
     expect(screen.queryByText('Old candidate')).not.toBeInTheDocument();
     expect(await screen.findByText('New candidate')).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Confirm match' }));
-    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Confirm and complete' }));
+    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Record match' }));
     await waitFor(() => expect(reviewPaymentCandidateMock).toHaveBeenLastCalledWith('1', expect.objectContaining({
       revision: 'v1:2:4',
       evidence_id: 'new',
@@ -1603,7 +1633,7 @@ describe('DocumentWorkspace actions mode', () => {
 
     fireEvent.click(await screen.findByText('Review 1 transaction'));
     fireEvent.click(screen.getByRole('button', { name: 'Confirm match' }));
-    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Confirm and complete' }));
+    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Record match' }));
     expect(await screen.findByText('Payment details changed, but could not be refreshed. Retry the payment check.')).toBeInTheDocument();
     expect(screen.queryByText('Old candidate')).not.toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Retry check' })).toBeEnabled();
@@ -1753,7 +1783,7 @@ describe('DocumentWorkspace actions mode', () => {
     fireEvent.click(await screen.findByText('Review 2 transactions'));
     fireEvent.click(screen.getByRole('button', { name: 'Confirm match' }));
     const confirmDialog = screen.getByRole('dialog', { name: 'Confirm this transaction?' });
-    fireEvent.click(within(confirmDialog).getByRole('button', { name: 'Confirm and complete' }));
+    fireEvent.click(within(confirmDialog).getByRole('button', { name: 'Record match' }));
 
     await waitFor(() => expect(reviewPaymentCandidateMock).toHaveBeenCalledWith('1', {
       action: 'confirm',
