@@ -33,6 +33,8 @@ interface PaymentCandidate {
   rank?: number | null;
   score_gap_basis_points?: number | null;
   match_reasons?: string[];
+  can_reject?: boolean;
+  can_confirm_conflict?: boolean;
 }
 
 interface PaymentSearchContext {
@@ -601,7 +603,7 @@ export default function DocumentActionsPanel({
                 ? 'Confirm this transaction?'
                 : pendingPaymentDecision.action === 'reject_all'
                   ? 'None of these transactions match?'
-                  : paymentCheck.state === 'no_match' || paymentCheck.state === 'posted_match'
+                  : ['no_match', 'posted_match', 'conflict'].includes(paymentCheck.state)
                     ? 'Mark this as not the match?'
                     : 'Discard this candidate?'}
             </h2>
@@ -612,7 +614,9 @@ export default function DocumentActionsPanel({
                   : 'OWL will record this pending transaction as the selected match without completing the obligation. Other candidates will be rejected.'
                 : pendingPaymentDecision.action === 'reject_all'
                   ? 'OWL will reject every suggested transaction. The payment action will remain open.'
-                  : paymentCheck.state === 'no_match' || paymentCheck.state === 'posted_match'
+                  : paymentCheck.state === 'conflict'
+                    ? 'OWL will reject this transaction for this obligation. Other obligations will not be changed, and this action will remain open.'
+                    : paymentCheck.state === 'no_match' || paymentCheck.state === 'posted_match'
                     ? 'OWL will record that this transaction is not the payment and remove it from the ranked results.'
                     : 'OWL will remove this transaction from the candidate list. You can run the payment check again later.'}
             </p>
@@ -632,7 +636,7 @@ export default function DocumentActionsPanel({
                       : 'Confirm pending match'
                     : pendingPaymentDecision.action === 'reject_all'
                       ? 'Reject all candidates'
-                      : paymentCheck.state === 'no_match' || paymentCheck.state === 'posted_match'
+                      : ['no_match', 'posted_match', 'conflict'].includes(paymentCheck.state)
                         ? 'Not the match'
                         : 'Discard candidate'}
               </Button>
@@ -740,6 +744,7 @@ function PaymentCheckPanel({
   const unavailable = !loading && !paymentCheck && Boolean(error);
   const closestResults = paymentCheck?.state === 'no_match';
   const postedResults = paymentCheck?.state === 'posted_match';
+  const pendingResults = paymentCheck?.state === 'pending_match';
   const rankedPostedResults = postedResults && candidates.length > 1;
   const candidateHeading = paymentCheck?.state === 'multiple_matches'
     ? 'Candidates requiring review'
@@ -822,8 +827,9 @@ function PaymentCheckPanel({
                     </ul>
                   </details>
                 </div>
-                {closestResults || postedResults || paymentCheck?.state === 'multiple_matches' ? (
+                {closestResults || postedResults || (pendingResults && item.can_reject) || paymentCheck?.state === 'multiple_matches' || (paymentCheck?.state === 'conflict' && (item.can_reject || item.can_confirm_conflict)) ? (
                   <div className="payment-candidate-actions">
+                    {(closestResults || postedResults || (pendingResults && item.can_reject) || paymentCheck?.state === 'multiple_matches' || (paymentCheck?.state === 'conflict' && item.can_reject)) ? (
                     <Button
                       variant="ghost"
                       size="sm"
@@ -832,7 +838,13 @@ function PaymentCheckPanel({
                     >
                       Not a match
                     </Button>
-                    {(item.status === 'posted' || item.status === 'pending') && (!item.currency || item.currency.toUpperCase() === 'USD') && obligationAmount != null && item.amount != null && item.amount >= obligationAmount ? (
+                    ) : null}
+                    {((paymentCheck?.state === 'conflict' && item.can_confirm_conflict) || (
+                      (closestResults || postedResults || (pendingResults && item.can_reject) || paymentCheck?.state === 'multiple_matches')
+                      && (item.status === 'posted' || item.status === 'pending')
+                      && (!item.currency || item.currency.toUpperCase() === 'USD')
+                      && obligationAmount != null && item.amount != null && item.amount >= obligationAmount
+                    )) ? (
                     <Button
                       variant="primary"
                       size="sm"

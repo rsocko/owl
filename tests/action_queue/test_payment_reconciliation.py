@@ -1034,6 +1034,148 @@ def test_ambiguous_candidates_can_all_be_rejected(db) -> None:
     assert action.status == "pending"
 
 
+def test_selected_pending_transaction_can_be_reviewed_without_completing(db) -> None:
+    obligation = _obligation(db)
+    action = _pay_action(db, obligation)
+    service = PaymentReconciliationService(db)
+    run, _, _ = service.start_check(
+        action.id,
+        PaymentCheckRequest(revision="v1:1:1", idempotency_key="check-pending-selected"),
+    )
+    payload = _matched_response_with_alternatives(run.id, action.document_id).model_dump(
+        by_alias=True, mode="json"
+    )
+    payload["paymentStatus"] = "pending"
+    payload["candidates"][0]["transactionState"] = "pending"
+    projection = service.finish_check(
+        run.id, TyrionBillMatchResponseV2.model_validate(payload),
+        connector_ref="tyrion-bill-matching-v2",
+    )
+    assert projection["state"] == "pending_match"
+    selected = projection["candidates"][0]
+    assert selected["can_reject"]
+    result = service.review_candidate(
+        action.id,
+        PaymentCandidateDecisionRequest(
+            action="confirm", revision=projection["revision"],
+            idempotency_key="confirm-pending-selected", evidence_id=selected["id"],
+        ),
+        actor="owl",
+    )
+    db.refresh(action)
+    assert action.status == "pending"
+    assert result["payment_check"]["state"] == "pending_match"
+    assert not result["payment_check"]["candidates"][0]["can_reject"]
+
+
+def test_conflicting_ranked_candidate_can_be_rejected_without_affecting_other_obligation(db) -> None:
+    first = _obligation(db)
+    second = Obligation(id="obligation-2", status="open", expected_amount_minor=10_000, currency="USD")
+    db.add(second)
+    db.commit()
+    first_action = _pay_action(db, first)
+    second_action = _pay_action(db, second, action_id=2)
+    service = PaymentReconciliationService(db)
+
+    for action in (first_action, second_action):
+        run, _, _ = service.start_check(
+            action.id,
+            PaymentCheckRequest(
+                revision=service.payment_projection(action.id)["revision"],
+                idempotency_key=f"check-conflicting-{action.id}",
+            ),
+        )
+        projection = service.finish_check(
+            run.id,
+            _matched_response_with_alternatives(run.id, action.document_id),
+            connector_ref="tyrion-bill-matching-v2",
+        )
+
+    assert projection["state"] == "conflict"
+    assert all(candidate["can_reject"] for candidate in projection["candidates"])
+    assert [candidate["can_confirm_conflict"] for candidate in projection["candidates"]] == [
+        False, True
+    ]
+    conflicting_id = projection["candidates"][0]["id"]
+    result = service.review_candidate(
+        second_action.id,
+        PaymentCandidateDecisionRequest(
+            action="reject",
+            revision=projection["revision"],
+            idempotency_key="reject-conflicting-transaction",
+            evidence_id=conflicting_id,
+        ),
+        actor="owl",
+    )
+
+    assert conflicting_id not in {candidate["id"] for candidate in result["payment_check"]["candidates"]}
+    assert result["payment_check"]["state"] != "conflict"
+    assert db.query(ObligationPaymentEdge).filter_by(
+        obligation_id=second.id, evidence_id=conflicting_id
+    ).one().state == "rejected"
+    assert db.query(ObligationPaymentEdge).filter_by(
+        obligation_id=first.id, evidence_id=conflicting_id
+    ).one().state == "active"
+    db.refresh(first_action)
+    db.refresh(second_action)
+    assert first_action.status == second_action.status == "pending"
+
+
+def test_conflicting_candidate_cannot_be_confirmed_but_unallocated_alternative_can(db) -> None:
+    first = _obligation(db)
+    second = Obligation(id="obligation-2", status="open", expected_amount_minor=10_000, currency="USD")
+    db.add(second)
+    db.commit()
+    first_action = _pay_action(db, first)
+    second_action = _pay_action(db, second, action_id=2)
+    service = PaymentReconciliationService(db)
+    for action in (first_action, second_action):
+        run, _, _ = service.start_check(
+            action.id,
+            PaymentCheckRequest(
+                revision=service.payment_projection(action.id)["revision"],
+                idempotency_key=f"check-conflict-confirm-{action.id}",
+            ),
+        )
+        projection = service.finish_check(
+            run.id,
+            _matched_response_with_alternatives(run.id, action.document_id),
+            connector_ref="tyrion-bill-matching-v2",
+        )
+    conflicting, alternative = projection["candidates"]
+    assert not conflicting["can_confirm_conflict"]
+    assert alternative["can_confirm_conflict"]
+    with pytest.raises(ValueError, match="payment_candidate_not_confirmable"):
+        service.review_candidate(
+            second_action.id,
+            PaymentCandidateDecisionRequest(
+                action="confirm", revision=projection["revision"],
+                idempotency_key="confirm-conflicting-candidate", evidence_id=conflicting["id"],
+            ),
+            actor="owl",
+        )
+    db.rollback()
+    result = service.review_candidate(
+        second_action.id,
+        PaymentCandidateDecisionRequest(
+            action="confirm", revision=projection["revision"],
+            idempotency_key="confirm-conflict-alternative", evidence_id=alternative["id"],
+        ),
+        actor="owl",
+    )
+    assert result["payment_check"]["state"] == "confirmed"
+    db.refresh(first_action)
+    db.refresh(second_action)
+    assert first_action.status == "pending"
+    assert second_action.status == "completed"
+    assert db.query(ObligationPaymentEdge).filter_by(
+        obligation_id=first.id, evidence_id=conflicting["id"]
+    ).one().state == "active"
+    assert db.query(ObligationPaymentEdge).filter_by(
+        obligation_id=second.id, evidence_id=conflicting["id"]
+    ).one().state == "rejected"
+
+
 def test_manual_rejection_survives_newer_generation(db) -> None:
     _obligation(db)
     service = PaymentReconciliationService(db)
