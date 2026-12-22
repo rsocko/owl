@@ -203,6 +203,29 @@ async def test_list_documents_filters_by_correspondent_id_without_name_lookup(mo
 
 
 @pytest.mark.asyncio
+async def test_list_documents_serializes_custom_field_query(monkeypatch):
+    requests_seen = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        requests_seen.append(request)
+        return httpx.Response(200, json={"count": 0, "next": None, "results": []})
+
+    transport = httpx.MockTransport(handler)
+
+    class MockAsyncClient(httpx.AsyncClient):
+        def __init__(self, *args, **kwargs):
+            kwargs["transport"] = transport
+            super().__init__(*args, **kwargs)
+
+    monkeypatch.setattr(httpx, "AsyncClient", MockAsyncClient)
+    paperless = PaperlessClient(base_url="https://paperless.test", token="test-token")
+    await paperless.list_documents(custom_field_query=["OR", [[13, "icontains", "1978"]]])
+    assert json.loads(requests_seen[0].url.params["custom_field_query"]) == [
+        "OR", [[13, "icontains", "1978"]]
+    ]
+
+
+@pytest.mark.asyncio
 async def test_list_documents_supports_bounded_id_range_and_ordering(monkeypatch):
     requests_seen: list[httpx.Request] = []
 

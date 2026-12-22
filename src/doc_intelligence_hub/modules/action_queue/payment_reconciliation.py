@@ -1212,6 +1212,20 @@ class PaymentReconciliationService:
                 and candidate["amount"] is not None
                 and round(candidate["amount"] * 100) >= obligation.expected_amount_minor
             )
+            if state == "conflict" and not candidate["can_confirm_conflict"]:
+                if candidate["id"] in allocated_elsewhere:
+                    candidate["confirm_block_reason"] = (
+                        "This transaction is already allocated to another obligation. "
+                        "Resolve that allocation before confirming it here."
+                    )
+                elif not can_resolve_conflict:
+                    candidate["confirm_block_reason"] = (
+                        "Other payment evidence must be resolved before confirming this transaction."
+                    )
+                else:
+                    candidate["confirm_block_reason"] = (
+                        "This transaction is not eligible to settle the full obligation."
+                    )
         message = messages[state]
         if (
             state == "source_unavailable"

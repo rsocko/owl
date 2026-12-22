@@ -525,6 +525,32 @@ describe('DocumentWorkspace actions mode', () => {
     expect(updateActionMock).not.toHaveBeenCalled();
   });
 
+  it('suggests a Paperless check for a numbered transaction without linking it automatically', async () => {
+    actionsMock.mockResolvedValue({
+      actions: actions.map((action) => action.id === 1 ? { ...action, obligation_id: 'obligation-1' } : action),
+      total: actions.length,
+    });
+    paymentCheckMock.mockResolvedValue({ payment_check: {
+      state: 'conflict', revision: 'v1', candidates: [
+        { id: 'check', payee: 'Check #1978', amount: 82.45, currency: 'USD', status: 'posted' },
+      ],
+    } });
+    relationshipCandidatesMock.mockImplementation((_id, query) => Promise.resolve({ candidates: query === '1978' ? [{
+      document: { id: 404, title: 'Check 1978', thumbnail_url: '/thumb/404', preview_url: '/preview/404' },
+      suggested: false, recommendation: { source_document_id: 404, target_document_id: 101, relationship_type: 'supports',
+        confidence: 0.35, reason_codes: ['check_number_match'], priority_adjustment: 0, priority_explanation: '' },
+    }] : [] }));
+    renderWorkspace();
+    fireEvent.click(await screen.findByText('Review documents (1 linked, 1 possible)'));
+    expect(screen.getByText('Possible check')).toBeInTheDocument();
+    expect(createPaymentEvidenceMock).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: 'Link check' }));
+    await waitFor(() => expect(createRelationshipMock).toHaveBeenCalledWith(expect.objectContaining({
+      source_document_id: 101, target_document_id: 404, relationship_type: 'supports', reason_codes: ['check_number_match'],
+    })));
+    expect(updateActionMock).not.toHaveBeenCalled();
+  });
+
   it('shows an old tag check time without implying an absent tag is present', async () => {
     refreshPaymentTagMock.mockResolvedValue({ payment_tag: { state: 'stale', suggested: false, dismissed: false, checked_at: '2020-01-01T00:00:00Z' } });
     renderWorkspace();
@@ -559,13 +585,14 @@ describe('DocumentWorkspace actions mode', () => {
   it('allows rejection and only safe alternative confirmation in conflicts', async () => {
     actionsMock.mockResolvedValue({ actions: actions.map((action) => action.id === 1 ? { ...action, amount: 200, obligation_id: 'obligation-1' } : action), total: actions.length });
     paymentCheckMock.mockResolvedValue({ payment_check: { state: 'conflict', revision: 'v1', message: 'Payment evidence conflicts with another obligation.', candidates: [
-      { id: 'conflicting', payee: 'First transaction', amount: 82.45, currency: 'USD', status: 'posted', can_reject: true, can_confirm_conflict: false },
+      { id: 'conflicting', payee: 'First transaction', amount: 82.45, currency: 'USD', status: 'posted', can_reject: true, can_confirm_conflict: false, confirm_block_reason: 'This transaction is already allocated to another obligation.' },
       { id: 'other', payee: 'Second transaction', amount: 82.45, currency: 'USD', status: 'posted', can_reject: true, can_confirm_conflict: true },
       { id: 'unreviewable', payee: 'Third transaction', amount: 82.45, currency: 'USD', status: 'posted', can_reject: false },
     ] } });
     renderWorkspace();
     fireEvent.click(await screen.findByText('Review 3 transactions'));
     const results = screen.getByRole('region', { name: 'Payment candidates' });
+    expect(within(results).getByText('This transaction is already allocated to another obligation.')).toBeInTheDocument();
     expect(within(results).getAllByRole('button', { name: 'Not a match' })).toHaveLength(2);
     expect(within(results).getAllByRole('button', { name: 'Confirm match' })).toHaveLength(1);
     fireEvent.click(within(results).getByRole('button', { name: 'Confirm match' }));
@@ -888,14 +915,14 @@ describe('DocumentWorkspace actions mode', () => {
     await screen.findByRole('heading', { name: 'Utility bill' });
     fireEvent.click(screen.getByRole('tab', { name: 'Related' }));
     fireEvent.click(await screen.findByRole('button', { name: 'Find related' }));
-    expect(screen.getByLabelText('Correspondent')).toHaveValue('City Utilities');
-    expect(screen.getByLabelText('Amount')).toHaveValue(82.45);
-    expect(screen.getByLabelText('On or after')).toHaveValue('2026-10-10');
+    expect(screen.getByLabelText('Correspondent')).toHaveValue('');
+    expect(screen.getByLabelText('Amount')).toHaveValue(null);
+    expect(screen.getByLabelText('On or after')).toHaveValue('');
     fireEvent.change(screen.getByLabelText('Search Paperless documents'), { target: { value: '404' } });
     fireEvent.click(screen.getByRole('button', { name: 'Search' }));
     expect(await screen.findByText('Receipt 404')).toBeInTheDocument();
     expect(relationshipCandidatesMock).toHaveBeenCalledWith(101, '404', {
-      correspondent: 'City Utilities', documentType: '', amount: '82.45', createdAfter: '2026-10-10',
+      correspondent: '', documentType: '', amount: '', createdAfter: '',
     }, { signal: expect.any(AbortSignal) });
     expect(screen.getByRole('combobox', { name: 'Relationship type for Receipt 404' })).toHaveValue('payment_evidence');
     fireEvent.click(screen.getAllByRole('button', { name: 'Add link' })[0]);
