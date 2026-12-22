@@ -886,6 +886,41 @@
   font-size: .85rem;
 }
 
+.payment-evidence-heading {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: .5rem;
+}
+
+.payment-evidence-summary {
+  display: flex;
+  flex-wrap: wrap;
+  gap: .35rem;
+}
+
+.payment-evidence-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: .3rem;
+  padding: .25rem .4rem;
+  border: 1px solid #dce2ea;
+  border-radius: .3rem;
+  background: #f8f9fc;
+  color: #49566b;
+  font-size: .68rem;
+  font-weight: 700;
+}
+.payment-evidence-badge svg { flex: 0 0 auto; }
+.payment-evidence-badge.present { color: #195b36; background: #eaf5ed; border-color: #b7d9c2; }
+.payment-evidence-badge.review { color: #754108; background: #fff5e3; border-color: #dbb983; }
+.payment-evidence-badge.unavailable { color: #913537; background: #fdf0ef; border-color: #d7aaaa; }
+[data-theme='dark'] .payment-evidence-badge { color: #c1ccda; background: #262d3a; border-color: #495466; }
+[data-theme='dark'] .payment-evidence-badge.present { color: #a4e1b8; background: #173c2b; border-color: #386e4d; }
+[data-theme='dark'] .payment-evidence-badge.review { color: #f2cf89; background: #463312; border-color: #816129; }
+[data-theme='dark'] .payment-evidence-badge.unavailable { color: #f0b1ad; background: #48282a; border-color: #805052; }
+
 .payment-evidence-source,
 .payment-transactions .payment-check-heading {
   display: flex;
@@ -906,7 +941,6 @@
   font-weight: 700;
 }
 
-.payment-evidence-label img { width: 16px; height: 16px; }
 .payment-evidence-status, .payment-transaction-status { flex: 1; min-width: 9rem; font-size: .72rem; }
 .payment-evidence-status { display: flex; align-items: center; flex-wrap: wrap; gap: .45rem; }
 .payment-evidence-status small { color: var(--text-muted); }
