@@ -26,6 +26,12 @@ refresh does not change action decisions. Analysis freshness is separate:
 refresh requires an AI evaluation. To repair older snapshots, use **Action Queue
 Operations → Refresh all metadata**.
 
+Opening an Action Queue document also checks Paperless in the background and
+displays its current metadata without changing action drafts. Use **Refresh
+metadata** to check again. If the check fails, the last available values remain
+visible. When analysis is stale, **Re-evaluate in Inbox** opens the document
+where you can choose to run a new evaluation.
+
 :::info Interactive Mockup
 Preview the Needs Review UI: [Unified Review Dashboard](../../mockups/triage-correction/triage-unified.html) — The human-review workflow with keyboard shortcuts and bulk operations.
 :::
