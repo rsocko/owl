@@ -786,6 +786,41 @@ describe('DocumentWorkspace actions mode', () => {
     })));
   });
 
+  it('offers the simplified relationship choices and preserves inferred notice direction', async () => {
+    relationshipCandidatesMock.mockResolvedValue({
+      candidates: [{
+        document: { id: 202, title: 'Later notice', created: '2026-10-20', thumbnail_url: '/thumb/202', preview_url: '/preview/202' },
+        suggested: true,
+        recommendation: {
+          source_document_id: 202, target_document_id: 101, relationship_type: 'follows',
+          confidence: 0.9, reason_codes: ['notice_stage_progression'], priority_adjustment: 12,
+          priority_explanation: 'Later notice.',
+        },
+      }],
+    });
+    renderWorkspace();
+    await screen.findByRole('heading', { name: 'Utility bill' });
+    fireEvent.click(screen.getByRole('tab', { name: 'Related' }));
+
+    const relationshipType = await screen.findByLabelText('Relationship type for Later notice');
+    expect(relationshipType).toHaveValue('related');
+    expect(Array.from(relationshipType.querySelectorAll('option')).map((option) => option.textContent)).toEqual([
+      'Choose relationship',
+      'Payment receipt / evidence',
+      'Add to recurring series',
+      'Possible duplicate',
+      'Related document',
+      'Replacement / supersedes',
+    ]);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Add link' }));
+    await waitFor(() => expect(createRelationshipMock).toHaveBeenCalledWith(expect.objectContaining({
+      source_document_id: 202,
+      target_document_id: 101,
+      relationship_type: 'follows',
+    })));
+  });
+
   it('lets a duplicate candidate be explicitly added to a reviewed series instead', async () => {
     const series = { id: 's1', name: 'Utility statements', document_ids: [202] };
     seriesContextMock.mockResolvedValue({ correspondent_id: 1, series: [series] });
