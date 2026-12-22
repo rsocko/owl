@@ -4,9 +4,12 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import uuid
+from datetime import UTC, datetime
 
 import httpx
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from pydantic import BaseModel, Field
 
 from doc_intelligence_hub.api.routers import (
     load_statement_config_from_request,
@@ -314,7 +317,9 @@ async def get_action_payment_check(request: Request, action_id: int) -> dict:
         db.close()
 
 
-async def _check_payment(request: Request, action_id: int, body: PaymentCheckRequest) -> dict:
+async def _check_payment(
+    request: Request, action_id: int, body: PaymentCheckRequest, *, background: bool = False
+) -> dict:
     init_db()
     db = get_session()
     try:
@@ -324,7 +329,9 @@ async def _check_payment(request: Request, action_id: int, body: PaymentCheckReq
             bill_matching_connector_ref=settings.tyrion_bill_matching_connector_ref,
         )
         try:
-            run, tyrion_request, replay = service.start_check(action_id, body)
+            run, tyrion_request, replay = service.start_check(
+                action_id, body, actor="system" if background else "user"
+            )
             if replay:
                 projection = service.payment_projection(action_id)
                 return PaymentCheckResult(
@@ -521,6 +528,59 @@ async def _check_payment(request: Request, action_id: int, body: PaymentCheckReq
         db.close()
 
 
+class BackgroundPaymentCheckRequest(BaseModel):
+    limit: int = Field(default=5, ge=1, le=5)
+
+
+@router.post("/api/payment-reconciliation/v2/background-checks")
+async def background_payment_checks(request: Request, body: BackgroundPaymentCheckRequest) -> dict:
+    """Check a small batch of due obligations without confirming payment."""
+    init_db()
+    db = get_session()
+    try:
+        service = PaymentReconciliationService(db)
+        candidates = [
+            (action.id, service._action_revision(action, obligation))
+            for action, obligation in service.background_check_candidates(
+                now=datetime.now(UTC).replace(tzinfo=None), limit=body.limit
+            )
+        ]
+    finally:
+        db.close()
+
+    if candidates and not _effective_bill_matching_credentials(request)["url"]:
+        raise HTTPException(status_code=503, detail="tyrion_not_configured")
+
+    checked = skipped = 0
+    for action_id, revision in candidates:
+        try:
+            result = await _check_payment(
+                request,
+                action_id,
+                PaymentCheckRequest(
+                    revision=revision,
+                    idempotency_key=f"background:{uuid.uuid4().hex}",
+                ),
+                background=True,
+            )
+        except HTTPException as exc:
+            if exc.status_code not in (404, 409):
+                raise
+            skipped += 1
+            continue
+        checked += 1
+        if result["status"] == "source_unavailable":
+            raise HTTPException(
+                status_code=503,
+                detail={
+                    "code": "payment_source_unavailable",
+                    "checked": checked,
+                    "skipped": skipped,
+                },
+            )
+    return {"checked": checked, "skipped": skipped}
+
+
 @router.post(
     "/api/payment-reconciliation/v2/actions/{action_id}/check-payment",
 )
@@ -575,7 +635,7 @@ async def _confirm_payment(
                 db,
                 bill_matching_connector_ref=settings.tyrion_bill_matching_connector_ref,
             )
-            result = service.confirm_and_complete(action_id, body, actor=actor)
+            result = service.confirm_payment(action_id, body, actor=actor)
             action = db.query(Action).filter_by(id=action_id).one()
             return {
                 "contract_version": "2.0",
@@ -590,7 +650,7 @@ async def _confirm_payment(
 
 
 @router.post(
-    "/api/payment-reconciliation/v2/actions/{action_id}/confirm-payment-and-complete",
+    "/api/payment-reconciliation/v2/actions/{action_id}/confirm-payment",
 )
 async def confirm_action_payment(
     request: Request,
@@ -630,7 +690,7 @@ async def review_action_payment_candidate(
 
 
 @router.post(
-    "/api/action-queue/actions/{action_id}/confirm-payment-and-complete",
+    "/api/action-queue/actions/{action_id}/confirm-payment",
 )
 async def mc_confirm_action_payment(
     request: Request,
@@ -638,3 +698,12 @@ async def mc_confirm_action_payment(
     body: PaymentConfirmRequest,
 ) -> dict:
     return await _confirm_payment(request, action_id, body, actor="mission_control")
+
+
+@router.post("/api/payment-reconciliation/v2/actions/{action_id}/confirm-payment-and-complete")
+@router.post("/api/action-queue/actions/{action_id}/confirm-payment-and-complete")
+async def retired_confirm_and_complete(action_id: int) -> None:
+    raise HTTPException(
+        status_code=410,
+        detail="This operation is retired. Confirm the payment and mark the action done separately.",
+    )

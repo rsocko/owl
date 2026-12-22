@@ -5,10 +5,16 @@ from __future__ import annotations
 import logging
 from typing import Any
 
-from fastapi import APIRouter, Request
+from apscheduler.triggers.cron import CronTrigger
+from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel, Field
 
-from doc_intelligence_hub.core.scheduler import DEFAULT_SCHEDULES
+from doc_intelligence_hub.core.scheduler import (
+    DEFAULT_SCHEDULES,
+    _parse_cron,
+    load_payment_evidence_schedule,
+    save_payment_evidence_schedule,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -83,6 +89,7 @@ async def get_schedules(request: Request) -> dict[str, Any]:
     schedules = getattr(request.app.state, "admin_schedules", None)
     if schedules is None:
         schedules = {k: dict(v) for k, v in _DEFAULT_SCHEDULES.items()}
+        schedules["payment_evidence_refresh"].update(load_payment_evidence_schedule())
     return schedules
 
 
@@ -92,11 +99,16 @@ class ScheduleConfig(BaseModel):
     enabled: bool = True
 
 
+class PaymentEvidenceScheduleConfig(ScheduleConfig):
+    limit: int | None = Field(default=None, ge=1, le=5)
+
+
 class SchedulesUpdate(BaseModel):
     statement_discovery: ScheduleConfig | None = None
     statement_gap_check: ScheduleConfig | None = None
     action_queue: ScheduleConfig | None = None
     eob_matching: ScheduleConfig | None = None
+    payment_evidence_refresh: PaymentEvidenceScheduleConfig | None = None
 
 
 @router.put("/schedules")
@@ -111,15 +123,38 @@ async def update_schedules(request: Request, body: SchedulesUpdate) -> dict[str,
         current = getattr(request.app.state, "admin_schedules", None) or {
             k: dict(v) for k, v in _DEFAULT_SCHEDULES.items()
         }
+        if getattr(request.app.state, "admin_schedules", None) is None:
+            current["payment_evidence_refresh"].update(load_payment_evidence_schedule())
 
-    for key in ("statement_discovery", "statement_gap_check", "action_queue", "eob_matching"):
+    updates = {}
+    for key in (
+        "statement_discovery",
+        "statement_gap_check",
+        "action_queue",
+        "eob_matching",
+        "payment_evidence_refresh",
+    ):
         update = getattr(body, key, None)
         if update:
-            merged = {**current.get(key, {}), **update.model_dump(exclude_none=True)}
-            current[key] = merged
-            # Live-update the scheduler if running
-            if scheduler and scheduler.running:
-                scheduler.update_schedule(key, merged)
+            merged = {
+                **current.get(key, {}),
+                **update.model_dump(exclude_unset=True, exclude_none=True),
+            }
+            try:
+                CronTrigger(**_parse_cron(merged["cron"]))
+            except ValueError as exc:
+                raise HTTPException(
+                    status_code=422, detail=f"Invalid schedule for {key}: {exc}"
+                ) from exc
+            updates[key] = merged
+
+    if "payment_evidence_refresh" in updates:
+        save_payment_evidence_schedule(updates["payment_evidence_refresh"])
+
+    for key, merged in updates.items():
+        current[key] = merged
+        if scheduler and scheduler.running:
+            scheduler.update_schedule(key, merged)
 
     request.app.state.admin_schedules = current
 

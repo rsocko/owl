@@ -296,4 +296,3 @@ export function formatConflictValue(field: string, value: unknown, core: IntakeC
   }
   return String(value);
 }
-

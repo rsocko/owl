@@ -137,6 +137,20 @@ authoritative result, source freshness, candidate reasons, and audit history. Ch
 that remain active beyond the connector timeout and finalization grace period are
 recorded as source unavailable so the operator can safely retry.
 
+An optional `payment_evidence_refresh` schedule checks up to five eligible open,
+ready payment actions at a time, prioritizing those least recently checked and then
+earliest due. It covers overdue actions and those due within 30 days with an amount
+and payee; snoozed actions, deferred reviews, and obligations with manual payment
+decisions are excluded.
+Successful checks are refreshed after 24 hours; failed checks retry after six hours.
+The job stops on a source failure, records it, and does not complete an action. It is
+disabled by default. After configuring Tyrion, enable it in **Settings → Schedules**
+or with `PUT /api/admin/schedules` and
+`{"payment_evidence_refresh":{"cron":"*/30 * * * *","enabled":true}}`.
+The payment-check schedule is saved in OWL's Action Queue database and survives service
+restarts. Other schedule changes remain session-only. Scheduler status and the existing
+payment-check results show failures and evidence respectively.
+
 The **Payment evidence** section brings Paperless tags, linked and suggested
 receipts, and Tyrion transactions together. Open a receipt thumbnail to review
 the document, or link or dismiss a suggestion. The Related tab remains available
@@ -151,14 +165,16 @@ the document ID. Filters start empty and can be used to narrow the results.
 The workspace keeps posted, pending, multiple-match, no-match, partial-payment,
 source-unavailable, stale, conflict, and possible-double-payment results distinct. A
 posted candidate does not complete the action automatically. The operator must choose
-the matching transaction and confirm the consequences. Confirming a posted transaction
-completes the action and obligation atomically and rejects other candidates. A pending
-match can be recorded without completing the obligation. Partial payments, conflicting
+the matching transaction and confirm the consequences. Posted and pending payments can be
+recorded without completing the action or rejecting other candidates. OWL shows when
+recorded posted payments cover the expected amount; the operator separately decides
+whether to mark the action done. Conflicting
 evidence, possible double payments, and receipt links are not confirmation of settlement.
 For conflicting evidence, **Not a match** rejects an individually reviewable
 transaction for this obligation without changing other obligations.
 An unallocated alternative can also be confirmed when resolving the conflict is safe;
-transactions already allocated to another obligation cannot be confirmed.
+transactions already allocated to another obligation cannot be confirmed. The review
+shows the other action and document so the operator can investigate the relationship.
 Use **Check again** to repeat the transaction search and independently refresh tags.
 
 For an open `PAY` action, a Paperless `PAID` tag is separate, advisory evidence:

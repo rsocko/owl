@@ -99,6 +99,21 @@ beforeEach(() => {
 });
 
 describe('Action Queue settings', () => {
+  it('lets the user enable and save background payment checks', async () => {
+    render(<Settings />);
+    const checkbox = await screen.findByRole('checkbox', { name: /enable background payment checks/i });
+    expect(checkbox).not.toBeChecked();
+    fireEvent.click(checkbox);
+    fireEvent.click(screen.getByRole('button', { name: /save schedules/i }));
+    await waitFor(() => {
+      expect(endpoints.admin.schedules.update).toHaveBeenCalledWith(
+        expect.objectContaining({
+          payment_evidence_refresh: { enabled: true, cron: '*/30 * * * *', limit: 5 },
+        }),
+      );
+    });
+  });
+
   it('saves the source-tag removal preference', async () => {
     render(<Settings />);
 
