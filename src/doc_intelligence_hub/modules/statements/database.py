@@ -324,6 +324,16 @@ CREATE TABLE IF NOT EXISTS external_signal_connections (
     updated_at TEXT NOT NULL DEFAULT (datetime('now'))
 );
 
+CREATE TABLE IF NOT EXISTS external_signal_connection_tests (
+    deployment_id TEXT PRIMARY KEY,
+    source TEXT NOT NULL,
+    base_url TEXT NOT NULL,
+    verify_ssl INTEGER NOT NULL,
+    timeout_seconds INTEGER NOT NULL,
+    tested_at TEXT NOT NULL,
+    status TEXT
+);
+
 CREATE TABLE IF NOT EXISTS external_signal_sources (
     deployment_id TEXT NOT NULL,
     connector_ref TEXT NOT NULL,
@@ -2072,6 +2082,75 @@ class Database:
         ).fetchone()
         return dict(row) if row is not None else None
 
+    def get_latest_external_signal_source(self, deployment_id: str) -> dict[str, Any]:
+        row = (
+            self.connect()
+            .execute(
+                """SELECT source_generation AS last_source_generation,
+                      source_as_of AS last_source_as_of, updated_at AS last_synced_at
+               FROM external_signal_sources WHERE deployment_id = ?
+               ORDER BY updated_at DESC LIMIT 1""",
+                (deployment_id,),
+            )
+            .fetchone()
+        )
+        return dict(row) if row else {}
+
+    def get_external_signal_last_tested(
+        self, deployment_id: str, source: str, connection: dict[str, Any]
+    ) -> dict[str, Any] | None:
+        row = (
+            self.connect()
+            .execute(
+                """SELECT tested_at, status FROM external_signal_connection_tests
+               WHERE deployment_id = ? AND source = ? AND base_url = ?
+                 AND verify_ssl = ? AND timeout_seconds = ?""",
+                (
+                    deployment_id,
+                    source,
+                    connection["base_url"],
+                    int(connection["verify_ssl"]),
+                    connection["timeout_seconds"],
+                ),
+            )
+            .fetchone()
+        )
+        return dict(row) if row else None
+
+    def record_external_signal_test(
+        self, deployment_id: str, source: str, connection: dict[str, Any], tested_at: datetime
+    ) -> None:
+        conn = self.connect()
+        with conn:
+            conn.execute(
+                """INSERT INTO external_signal_connection_tests
+                       (deployment_id, source, base_url, verify_ssl, timeout_seconds, tested_at)
+                   VALUES (?, ?, ?, ?, ?, ?)
+                   ON CONFLICT(deployment_id) DO UPDATE SET
+                       source = excluded.source, base_url = excluded.base_url,
+                       verify_ssl = excluded.verify_ssl, timeout_seconds = excluded.timeout_seconds,
+                       tested_at = excluded.tested_at, status = NULL""",
+                (
+                    deployment_id,
+                    source,
+                    connection["base_url"],
+                    int(connection["verify_ssl"]),
+                    connection["timeout_seconds"],
+                    tested_at.isoformat(),
+                ),
+            )
+
+    def finish_external_signal_test(
+        self, deployment_id: str, tested_at: datetime, status: str
+    ) -> None:
+        conn = self.connect()
+        with conn:
+            conn.execute(
+                """UPDATE external_signal_connection_tests SET status = ?
+                   WHERE deployment_id = ? AND tested_at = ?""",
+                (status, deployment_id, tested_at.isoformat()),
+            )
+
     def update_external_signal_connection(
         self, deployment_id: str, update: ExternalSignalConnectionUpdate
     ) -> ExternalSignalConnection:
@@ -2104,6 +2183,10 @@ class Database:
             raise ValueError("API tokens require HTTPS except for loopback development URLs")
         with conn:
             conn.execute(
+                "DELETE FROM external_signal_connection_tests WHERE deployment_id = ?",
+                (deployment_id,),
+            )
+            conn.execute(
                 """INSERT INTO external_signal_connections (
                        deployment_id, base_url, api_token,
                        verify_ssl, timeout_seconds
@@ -2129,6 +2212,10 @@ class Database:
     def delete_external_signal_connection(self, deployment_id: str) -> bool:
         conn = self.connect()
         with conn:
+            conn.execute(
+                "DELETE FROM external_signal_connection_tests WHERE deployment_id = ?",
+                (deployment_id,),
+            )
             cursor = conn.execute(
                 "DELETE FROM external_signal_connections WHERE deployment_id = ?",
                 (deployment_id,),

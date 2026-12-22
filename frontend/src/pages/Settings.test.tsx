@@ -6,11 +6,13 @@ import Settings from './Settings';
 const {
   getTyrionMock,
   testTyrionMock,
+  syncTyrionMock,
   updateSettingsMock,
   updateTyrionMock,
 } = vi.hoisted(() => ({
   getTyrionMock: vi.fn(),
   testTyrionMock: vi.fn(),
+  syncTyrionMock: vi.fn(),
   updateSettingsMock: vi.fn(),
   updateTyrionMock: vi.fn(),
 }));
@@ -52,6 +54,7 @@ vi.mock('../lib/api', () => ({
       externalCandidateConnection: getTyrionMock,
       updateExternalCandidateConnection: updateTyrionMock,
       testExternalCandidateConnection: testTyrionMock,
+      syncExternalCandidates: syncTyrionMock,
       deleteExternalCandidateConnection: vi.fn(),
     },
     actionQueue: {
@@ -93,6 +96,7 @@ beforeEach(() => {
     monarch_message: 'The bridge reports an authenticated session. This does not test a live Monarch transaction query.',
     monarch_mode: 'live',
   });
+  syncTyrionMock.mockResolvedValue({ idempotent: false });
   updateSettingsMock.mockResolvedValue({ status: 'ok' });
   updateTyrionMock.mockResolvedValue({
     configured: true,
@@ -206,7 +210,7 @@ describe('Action Queue settings', () => {
       });
       render(<Settings />);
 
-      expect(await screen.findAllByText('Saved · not tested')).toHaveLength(3);
+      expect(await screen.findAllByText('Saved · not tested this session')).toHaveLength(3);
       expect(screen.getAllByText('Connected')).toHaveLength(1);
 
       fireEvent.click(screen.getAllByRole('button', { name: /test connection/i })[0]);
@@ -215,7 +219,7 @@ describe('Action Queue settings', () => {
       expect(screen.getAllByText('OWL successfully connected to Tyrion.')).toHaveLength(2);
       expect(screen.getByText('Authenticated')).toBeInTheDocument();
       expect(screen.getByText(/does not test a live Monarch transaction query/i)).toBeInTheDocument();
-      expect(screen.getByText(/Last tested/)).toBeInTheDocument();
+      expect(screen.getByText(/Last test started/)).toBeInTheDocument();
       expect(testTyrionMock).toHaveBeenCalledWith();
     });
 
@@ -237,12 +241,52 @@ describe('Action Queue settings', () => {
         monarch_mode: 'demo',
       });
       render(<Settings />);
-      await screen.findAllByText('Saved · not tested');
+      await screen.findAllByText('Saved · not tested this session');
       fireEvent.click(screen.getAllByRole('button', { name: /test connection/i })[0]);
       expect(await screen.findByText(/Session expired/)).toBeInTheDocument();
       expect(screen.getByText(/Sign in again in Tyrion/)).toBeInTheDocument();
       expect(screen.getByText(/demo mode/)).toBeInTheDocument();
       expect(screen.getAllByText('Connected')).toHaveLength(4);
+    });
+
+    it('shows the previous test time without presenting its result as current', async () => {
+      getTyrionMock.mockResolvedValue({
+        configured: true,
+        source: 'saved',
+        base_url: 'https://tyrion.test',
+        token_configured: true,
+        verify_ssl: true,
+        timeout_seconds: 30,
+        last_tested_at: '2026-10-18T12:00:00Z',
+        last_test_status: 'connected',
+        last_source_as_of: '2026-08-24T12:00:00Z',
+      });
+      render(<Settings />);
+      expect(await screen.findByText(/Last test started.*OWL reached Tyrion.*previous result/)).toBeInTheDocument();
+      expect(screen.getAllByText('Saved · not tested this session')).toHaveLength(3);
+      expect(screen.getByText(/Document signals snapshot from/)).toHaveTextContent(
+        'Testing the connection does not refresh these signals.',
+      );
+      fireEvent.click(screen.getAllByRole('button', { name: 'Refresh' })[0]);
+      expect(await screen.findByText(/Last test started.*OWL reached Tyrion.*previous result/)).toBeInTheDocument();
+      expect(getTyrionMock).toHaveBeenCalledTimes(2);
+    });
+
+    it('syncs document signals and reports an unchanged snapshot', async () => {
+      getTyrionMock.mockResolvedValue({
+        configured: true,
+        source: 'saved',
+        base_url: 'https://tyrion.test',
+        token_configured: true,
+        verify_ssl: true,
+        timeout_seconds: 30,
+      });
+      syncTyrionMock.mockResolvedValueOnce({ idempotent: true });
+      render(<Settings />);
+      fireEvent.click(await screen.findByRole('button', { name: 'Sync document signals' }));
+      expect(await screen.findByText('Tyrion returned no newer document signals.')).toBeInTheDocument();
+      expect(syncTyrionMock).toHaveBeenCalledOnce();
+      expect(getTyrionMock).toHaveBeenCalledTimes(2);
     });
 
     it('saves a user-managed Tyrion connection and verifies it server-side', async () => {

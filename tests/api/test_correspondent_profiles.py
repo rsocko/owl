@@ -475,6 +475,8 @@ def test_saved_external_connection_drives_candidate_sync(client, app, tmp_path) 
         "last_source_generation": None,
         "last_source_as_of": None,
         "last_synced_at": None,
+        "last_tested_at": None,
+        "last_test_status": None,
     }
     assert "saved-secret" not in saved.text
 
@@ -552,6 +554,31 @@ def test_external_connection_test_uses_effective_configuration_without_syncing(
     connection = client.get("/api/statements/external-candidates/connection").json()
     assert connection["last_source_generation"] is None
     assert connection["last_synced_at"] is None
+    assert connection["last_tested_at"] == response.json()["checked_at"]
+    assert connection["last_test_status"] == "connected"
+
+
+def test_deployment_managed_connection_reports_synced_snapshot(client, app, tmp_path) -> None:
+    _configure_statement_database(app, tmp_path, tyrion_base_url="https://tyrion.test")
+    snapshot = DocumentExpectationSignalsV1.model_validate(
+        {
+            "contractVersion": "1",
+            "connectorRef": "deployment-connector",
+            "sourceGeneration": "generation-1",
+            "sourceAsOf": "2026-08-23T10:00:00Z",
+            "completeness": "complete",
+            "signals": [],
+        }
+    )
+    with patch(
+        "doc_intelligence_hub.api.routers.statements.DocumentExpectationSignalsClient"
+    ) as client_type:
+        client_type.return_value.fetch_latest = AsyncMock(return_value=snapshot)
+        client_type.return_value.close = AsyncMock()
+        assert client.post("/api/statements/external-candidates/sync").status_code == 200
+    connection = client.get("/api/statements/external-candidates/connection").json()
+    assert connection["source"] == "configuration"
+    assert connection["last_source_as_of"] == "2026-08-23T10:00:00Z"
 
 
 @pytest.mark.parametrize(
@@ -678,6 +705,16 @@ def test_external_connection_test_sanitizes_upstream_errors(
         "details": {"upstream_status": upstream_status},
     }
     assert secret not in response.text
+    last_test = client.get("/api/statements/external-candidates/connection").json()
+    assert last_test["last_tested_at"]
+    assert last_test["last_test_status"] == "failed"
+    assert (
+        client.put(
+            "/api/statements/external-candidates/connection",
+            json={"base_url": "https://tyrion.test"},
+        ).json()["last_tested_at"]
+        is None
+    )
     assert secret not in caplog.text
     source_client.check_health.assert_awaited_once_with()
 
