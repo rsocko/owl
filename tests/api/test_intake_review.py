@@ -1481,9 +1481,7 @@ def test_save_updates_invoice_number(client, mock_paperless):
         ("Patient Responsibility", "monetary", "84.20"),
     ],
 )
-def test_save_updates_durable_medical_fields(
-    client, mock_paperless, name, field_type, value
-):
+def test_save_updates_durable_medical_fields(client, mock_paperless, name, field_type, value):
     mock_paperless.get_document.return_value = _document(custom_fields=[])
     mock_paperless.list_custom_fields.return_value = [
         {"id": 99, "name": name, "data_type": field_type},
