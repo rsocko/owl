@@ -302,6 +302,10 @@ Actions are bucketed into 3 display severity tiers (mapped from urgency):
 
 Each action includes an AI-recommended primary action button with optional deep links:
 
+In **Do the work**, repeated destinations appear once even if they were extracted
+more than once. Distinct destinations with the same label show their URLs so you
+can choose the appropriate link. Review extracted links before opening them.
+
 | CTA ID | Label Example | When Used |
 |--------|---------------|-----------|
 | `pay-online` | "Pay Online" | Bills with a payment URL |

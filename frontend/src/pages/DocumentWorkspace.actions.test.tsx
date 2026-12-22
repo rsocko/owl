@@ -1233,6 +1233,46 @@ describe('DocumentWorkspace actions mode', () => {
     expect(screen.getByRole('button', { name: 'Save action' })).toBeDisabled();
   });
 
+  it('deduplicates equivalent work URLs while distinguishing similarly labeled destinations', async () => {
+    actionsMock.mockResolvedValue({
+      actions: [{
+        ...actions[0],
+        recommended_cta: { id: 'pay-online', label: 'Pay Online', url: 'https://EXAMPLE.com:443' },
+        extracted_data: {
+          payment_url: 'https://example.com/',
+          links: [
+            { url: 'https://example.com', label: 'Payment' },
+            { url: 'https://example.com/pay?account=1', label: 'Pay online' },
+            { url: ' https://EXAMPLE.com:443/pay?account=1 ', label: 'Payment' },
+            { url: 'https://example.com/pay?account=2', label: 'Pay Online' },
+            { url: 'https://example.com/Pay', label: 'Pay online' },
+            { url: 'http://example.com/', label: 'Pay online' },
+            { url: 'https://example.com/help', label: 'Help' },
+          ],
+        },
+      }],
+      total: 1,
+    });
+
+    renderWorkspace();
+
+    const section = (await screen.findByText('Do the work')).parentElement!;
+    const links = within(section).getAllByRole('link');
+    expect(links).toHaveLength(6);
+    expect(links.map((link) => link.getAttribute('href'))).toEqual([
+      'https://EXAMPLE.com:443',
+      'https://example.com/pay?account=1',
+      'https://example.com/pay?account=2',
+      'https://example.com/Pay',
+      'http://example.com/',
+      'https://example.com/help',
+    ]);
+    expect(links[0]).toHaveTextContent('Pay Online https://EXAMPLE.com:443');
+    expect(links[1]).toHaveTextContent('Pay online https://example.com/pay?account=1');
+    expect(links[2]).toHaveTextContent('Pay Online https://example.com/pay?account=2');
+    expect(links[5]).toHaveTextContent(/^Help$/);
+  });
+
   it('keeps unsaved action edits when another tab is selected', async () => {
     renderWorkspace();
     fireEvent.click(await screen.findByRole('button', { name: 'Edit Details' }));
