@@ -43,6 +43,7 @@ export interface DocumentAction {
   }>;
   payment_tag?: PaymentTagEvidence | null;
   related_duplicate_evidence?: RelatedDuplicateEvidence[];
+  related_payment_evidence?: RelatedPaymentEvidence[];
   history?: Array<{
     id: number;
     event_type?: string | null;
@@ -66,6 +67,19 @@ export interface RelatedDuplicateEvidence {
   paid: boolean;
   tag_state: 'unchecked' | 'fresh' | 'stale' | 'unavailable';
   checked_at: string | null;
+}
+
+export interface RelatedPaymentEvidence {
+  document_id: number;
+  title: string | null;
+  amount: number | null;
+  completed_actions: Array<{ id: number; title: string; amount: number | null; completed_at: string | null }>;
+  open_action: boolean;
+  paid: boolean;
+  tag_state: 'unchecked' | 'fresh' | 'stale' | 'unavailable';
+  checked_at: string | null;
+  obligation_settled: boolean;
+  recorded_payments: Array<{ status: string; date: string | null }>;
 }
 
 export interface DocumentActionDraft {

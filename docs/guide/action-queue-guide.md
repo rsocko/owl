@@ -130,9 +130,9 @@ document title or action. Results are suggestions, not proof; review the linked
 documents and actions. Matches appear as **Possible duplicate** suggestions, alongside
 other suggested relationships. The check works independently of automatic detection and does
 not merge documents, change actions, or mark payments complete. Choose **Possible duplicate**
-and **Add link** to confirm a candidate as a visible relationship. The linked
-document's PAID tag and completed actions of the same type are advisory evidence on
-the open action; refresh payment tags to update the tag evidence. OWL never completes
+and **Add link** to confirm a candidate as a visible relationship. A linked
+document's completed actions of the same type are advisory evidence on the open
+action. OWL never completes
 an action solely because of this link. Missing metadata can
 prevent matches from appearing. Exact duplicate invoice actions are consolidated only
 when the existing conservative invoice identity requirements are met.
@@ -161,11 +161,22 @@ restarts. Other schedule changes remain session-only. Scheduler status and the e
 payment-check results show failures and evidence respectively.
 
 The **Payment evidence** section brings Paperless tags, linked and suggested
-receipts, and Tyrion transactions together. Its summary badges show the tag,
-receipt, and transaction states: green for present evidence, amber for possible
-or stale evidence that needs review, gray for absent or unchecked evidence, and
-red when a source is unavailable. Badge labels distinguish these states and show
-linked and possible counts separately. A matched transaction does not complete
+receipts, Tyrion transactions, and relevant evidence from directly linked documents
+together. Any relationship type can contribute: a completed PAY action, PAID tag,
+settled obligation, or recorded payment on a linked document is a clue, not proof
+that this action is paid. A link alone does not display a Related row. The row shows
+the document thumbnail and available amount; a completed PAY action takes precedence
+over other signals. Refresh payment tags to update linked-document tag evidence.
+OWL never completes an action from these signals without the operator's choice.
+
+Summary badges are green for present evidence, amber for possible or stale evidence
+that needs review, gray for absent or unchecked evidence, and red when a source is
+unavailable. The Related badge is green when all displayed related documents have
+completed PAY actions, otherwise amber. A limited receipt search with no current
+results shows a gray zero count and a separate incomplete-search warning. Transaction
+candidates remain amber even when none meets the automatic match threshold. Badge
+labels distinguish these states and show linked and possible counts separately.
+A matched transaction does not complete
 the action. Open a receipt thumbnail to review
 the document, or link or dismiss a suggestion. The Related tab remains available
 for broader search and restoring dismissed suggestions. The score on a transaction

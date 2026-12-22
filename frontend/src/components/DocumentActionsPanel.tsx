@@ -1,6 +1,6 @@
 import { formatApiDateTime, parseApiDate } from '../lib/dateTime';
 import * as Popover from '@radix-ui/react-popover';
-import { Check, ChevronDown, CircleDollarSign, ExternalLink, History, MoreHorizontal, Plus, ReceiptText, RefreshCw, Tag, X } from 'lucide-react';
+import { Check, ChevronDown, CircleDollarSign, ExternalLink, History, Link2, MoreHorizontal, Plus, ReceiptText, RefreshCw, Tag, X } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { ApiError, endpoints } from '../lib/api';
 import {
@@ -15,11 +15,13 @@ import {
   type DocumentActionStatus,
   type PaymentTagEvidence,
   type RelatedDuplicateEvidence,
+  type RelatedPaymentEvidence,
 } from '../lib/documentActions';
 import CurrencyInput from './CurrencyInput';
 import ActionTypeBadge from './ActionTypeBadge';
 import DocumentRelationshipsPanel, { type PaymentReceiptSummary } from './DocumentRelationshipsPanel';
 import DocumentNotesHistory from './DocumentNotesHistory';
+import DocumentViewerModal from './DocumentViewerModal';
 import type { RelatedDocument } from './document-workspace/tabs/DocumentRelatedTab';
 import { Badge, Button, EmptyState, ErrorState } from './ui';
 
@@ -108,7 +110,9 @@ function receiptBadge(summary: PaymentReceiptSummary | null): EvidenceBadge {
     summary.linked ? `${summary.linked} linked` : '',
     summary.possible ? `${summary.possible} possible` : '',
   ].filter(Boolean);
-  if (summary.status === 'limited') return { text: [...counts, 'Results limited'].join(' · '), tone: 'review' };
+  if (summary.status === 'limited') return counts.length
+    ? { text: [...counts, 'Results limited'].join(' · '), tone: 'review' }
+    : { text: '0 linked · 0 possible', tone: 'neutral' };
   if (summary.possible) return { text: counts.join(' · '), tone: 'review' };
   if (summary.linked) return { text: counts.join(' · '), tone: 'present' };
   return { text: 'None found', tone: 'neutral' };
@@ -121,24 +125,24 @@ function transactionBadge(check: PaymentCheck | null, loading: boolean, error: s
   if (error) return { text: 'Review needed', tone: 'review' };
   if (!check || check.state === 'unchecked') return { text: 'Not checked', tone: 'neutral' };
   const recorded = check.candidates.filter((candidate) => candidate.recorded).length;
-  const possible = check.candidates.filter((candidate) => !candidate.recorded && candidate.can_reject !== false).length;
+  const possible = check.candidates.filter((candidate) => !candidate.recorded).length;
   const counts = [
     recorded ? `${recorded} matched` : '',
-    possible && check.state !== 'no_match' && check.state !== 'confirmed' ? `${possible} possible` : '',
+    possible ? `${possible} possible` : '',
   ].filter(Boolean);
   if (check.state === 'stale') return { text: [...counts, 'Stale'].join(' · '), tone: 'review' };
   if (check.state === 'conflict') return { text: [...counts, 'Conflict'].join(' · '), tone: 'review' };
   if (check.state === 'possible_double_payment') return { text: [...counts, 'Possible double payment'].join(' · '), tone: 'review' };
   if (check.state === 'partial_payment') return { text: [...counts, 'Partial payment'].join(' · '), tone: 'review' };
+  if (possible) return { text: counts.join(' · '), tone: 'review' };
   if (check.state === 'no_match') return { text: recorded ? `${recorded} matched · no new matches` : 'No matches', tone: recorded ? 'present' : 'neutral' };
   if (check.state === 'confirmed') return { text: recorded ? `${recorded} matched` : 'Confirmed', tone: 'present' };
-  if (possible) return { text: counts.join(' · '), tone: 'review' };
   if (recorded) return { text: counts.join(' · '), tone: 'present' };
   return { text: 'Review results', tone: 'review' };
 }
 
-function PaymentEvidenceBadge({ label, badge, icon }: { label: string; badge: EvidenceBadge; icon: ReactNode }) {
-  return <span className={`payment-evidence-badge ${badge.tone}`}>{icon}<span>{label}: {badge.text}</span></span>;
+function PaymentEvidenceBadge({ label, badge, icon, hideLabel = false }: { label: string; badge: EvidenceBadge; icon: ReactNode; hideLabel?: boolean }) {
+  return <span className={`payment-evidence-badge ${badge.tone}`} aria-label={`${label}${badge.text ? `: ${badge.text}` : ''}`}>{icon}<span>{hideLabel ? badge.text : `${label}${badge.text ? `: ${badge.text}` : ''}`}</span></span>;
 }
 
 function isPaymentRevisionConflict(error: unknown): boolean {
@@ -281,6 +285,8 @@ export default function DocumentActionsPanel({
   const [selectionWarning, setSelectionWarning] = useState('');
   const [paymentTag, setPaymentTag] = useState<PaymentTagEvidence | null>(null);
   const [duplicateEvidence, setDuplicateEvidence] = useState<RelatedDuplicateEvidence[]>([]);
+  const [relatedPaymentEvidence, setRelatedPaymentEvidence] = useState<RelatedPaymentEvidence[]>([]);
+  const [relatedPreview, setRelatedPreview] = useState<{ documentId: number; title: string } | null>(null);
   const [tagLoading, setTagLoading] = useState(false);
   const [tagError, setTagError] = useState('');
   const [receiptMessage, setReceiptMessage] = useState<{ text: string; error: boolean } | null>(null);
@@ -305,6 +311,8 @@ export default function DocumentActionsPanel({
     const requestId = ++tracker.current;
     setPaymentTag(selectedAction?.payment_tag ?? null);
     setDuplicateEvidence(selectedAction?.related_duplicate_evidence ?? []);
+    setRelatedPaymentEvidence(selectedAction?.related_payment_evidence ?? []);
+    setRelatedPreview(null);
     setTagError('');
     setTagLoading(false);
     if (triageMode) return;
@@ -316,6 +324,7 @@ export default function DocumentActionsPanel({
         if (requestId === tracker.current) {
           setPaymentTag(response.payment_tag);
           setDuplicateEvidence(response.related_duplicate_evidence ?? []);
+          setRelatedPaymentEvidence(response.related_payment_evidence ?? []);
         }
       })
       .catch(() => {
@@ -455,6 +464,7 @@ export default function DocumentActionsPanel({
       if (requestId === tagRequest.current) {
         setPaymentTag(response.payment_tag);
         setDuplicateEvidence(response.related_duplicate_evidence ?? []);
+        setRelatedPaymentEvidence(response.related_payment_evidence ?? []);
       }
     } catch {
       if (requestId === tagRequest.current) {
@@ -684,7 +694,7 @@ export default function DocumentActionsPanel({
               Mark action done
             </Button>
           ) : null}
-          {duplicateEvidence.length && OPEN_STATUSES.has((selectedAction.status || 'pending').toLowerCase()) ? (
+          {normalizeDocumentActionType(selectedAction.action_type) !== 'PAY' && duplicateEvidence.length > 0 && OPEN_STATUSES.has((selectedAction.status || 'pending').toLowerCase()) ? (
             <section className="payment-check-card" aria-label="Possible duplicate evidence">
               <div className="payment-check-heading">
                 <div>
@@ -723,13 +733,19 @@ export default function DocumentActionsPanel({
                 <div className="payment-evidence-heading">
                   <h3>Payment evidence</h3>
                   <div className="payment-evidence-summary" role="group" aria-label="Evidence summary">
-                    <PaymentEvidenceBadge label="Paperless" icon={<Tag size={15} aria-hidden="true" />} badge={tagBadge(paymentTag, tagLoading, tagError)} />
+                    <PaymentEvidenceBadge label="Paperless" hideLabel icon={<Tag size={15} aria-hidden="true" />} badge={tagBadge(paymentTag, tagLoading, tagError)} />
                     <PaymentEvidenceBadge label="Receipts" icon={<ReceiptText size={15} aria-hidden="true" />} badge={receiptBadge(
                       allowChecks && receiptSummary?.documentId === (documentId ?? selectedAction.document_id) ? receiptSummary : null,
                     )} />
-                    <PaymentEvidenceBadge label="Transactions" icon={<CircleDollarSign size={15} aria-hidden="true" />} badge={transactionBadge(
+                    <PaymentEvidenceBadge label="TRX" icon={<CircleDollarSign size={15} aria-hidden="true" />} badge={transactionBadge(
                       paymentCheck, paymentLoading, paymentError, Boolean(selectedAction.obligation_id),
                     )} />
+                    {relatedPaymentEvidence.length > 0 && OPEN_STATUSES.has((selectedAction.status || 'pending').toLowerCase()) ? (
+                      <PaymentEvidenceBadge label="Related" icon={<Link2 size={15} aria-hidden="true" />} badge={{
+                        text: '',
+                        tone: relatedPaymentEvidence.every((item) => item.completed_actions.length > 0) ? 'present' : 'review',
+                      }} />
+                    ) : null}
                   </div>
                 </div>
                 {OPEN_STATUSES.has((selectedAction.status || 'pending').toLowerCase()) ? <>
@@ -778,6 +794,9 @@ export default function DocumentActionsPanel({
                   </div>
                 ) : null}
                 {receiptMessage ? <p role={receiptMessage.error ? 'alert' : 'status'}>{receiptMessage.text}</p> : null}
+                {receiptSummary && receiptSummary.documentId === (documentId ?? selectedAction.document_id) && receiptSummary.status === 'limited' && !receiptSummary.linked && !receiptSummary.possible ? (
+                  <p role="status">Receipt suggestions may be incomplete. Search Related for more.</p>
+                ) : null}
                 {selectedAction.obligation_id ? (
             <PaymentCheckPanel
               paymentCheck={paymentCheck}
@@ -806,8 +825,24 @@ export default function DocumentActionsPanel({
               }}
             />
                 ) : <div className="payment-evidence-source"><span className="payment-evidence-label"><CircleDollarSign size={16} /> Transactions</span><span>No linked payment obligation.</span></div>}
+                {relatedPaymentEvidence.length > 0 && OPEN_STATUSES.has((selectedAction.status || 'pending').toLowerCase()) ? (
+                  <div className="payment-evidence-source payment-evidence-documents">
+                    <span className="payment-evidence-label"><Link2 size={16} aria-hidden="true" /> Related</span>
+                    <div className="payment-receipts">
+                      {relatedPaymentEvidence.map((item) => {
+                        return (
+                          <RelatedPaymentDocument key={item.document_id} item={item}
+                            disabled={busy || dirty || newActionDirty || tagLoading}
+                            onPreview={(title) => setRelatedPreview({ documentId: item.document_id, title })}
+                            onComplete={() => void onStatus(selectedAction, 'completed')} />
+                        );
+                      })}
+                    </div>
+                  </div>
+                ) : null}
               </section>
             ) : null}
+          {relatedPreview ? <DocumentViewerModal documentId={relatedPreview.documentId} title={relatedPreview.title} onClose={() => setRelatedPreview(null)} /> : null}
           <QuickWorkLinks action={selectedAction} />
           <details className="action-disclosure">
             <summary>Why OWL suggested this <ChevronDown size={16} /></summary>
@@ -890,6 +925,68 @@ export default function DocumentActionsPanel({
         </div>
       ) : null}
     </div>
+  );
+}
+
+function RelatedPaymentDocument({
+  item,
+  disabled,
+  onPreview,
+  onComplete,
+}: {
+  item: RelatedPaymentEvidence;
+  disabled: boolean;
+  onPreview: (title: string) => void;
+  onComplete: () => void;
+}) {
+  const [lookup, setLookup] = useState<{ title: string | null; failed: boolean } | null>(null);
+  useEffect(() => {
+    if (item.title) return;
+    let cancelled = false;
+    setLookup(null);
+    void endpoints.documents.metadata(item.document_id).then(
+      (metadata) => {
+        if (!cancelled) setLookup({ title: metadata.title || null, failed: !metadata.title });
+      },
+      () => {
+        if (!cancelled) setLookup({ title: null, failed: true });
+      },
+    );
+    return () => { cancelled = true; };
+  }, [item.document_id, item.title]);
+  const title = item.title || lookup?.title || `Document #${item.document_id}`;
+  return (
+    <article className="payment-receipt">
+      <button type="button" className="payment-receipt-thumb" onClick={() => onPreview(title)} aria-label={`Preview ${title}`}>
+        <img src={endpoints.documents.thumbnailUrl(item.document_id)} alt="" loading="lazy" />
+      </button>
+      <div>
+        <strong>{title}</strong>
+        {item.amount != null ? <span> · {formatCurrency(item.amount)}</span> : null}
+        {lookup?.failed && !item.title ? <p role="status">Document title unavailable.</p> : null}
+        <div className="payment-related-signals">
+          {item.completed_actions.length ? item.completed_actions.map((completed) => (
+            <a className="payment-evidence-badge present" key={completed.id} href={`/actions/${completed.id}`}>
+              PAY action done{completed.completed_at ? ` · ${formatDate(completed.completed_at)}` : ''}
+              {item.completed_actions.length > 1 && completed.amount != null ? ` · ${formatCurrency(completed.amount)}` : ''}
+            </a>
+          )) : <>
+            {item.open_action ? <span className="payment-evidence-badge neutral">PAY action open</span> : null}
+            {item.paid ? <span className="payment-evidence-badge review">PAID tag{item.tag_state === 'stale' ? ' · stale' : item.tag_state === 'unavailable' ? ' · unavailable' : ''}</span> : null}
+            {item.obligation_settled ? <span className="payment-evidence-badge review">Obligation settled</span> : null}
+            {item.recorded_payments.map((payment, index) => (
+              <span className="payment-evidence-badge review" key={`${payment.status}-${payment.date}-${index}`}>
+                Payment recorded · {payment.status}{payment.date ? ` · ${formatDate(payment.date)}` : ''}
+              </span>
+            ))}
+          </>}
+        </div>
+        <div className="action-save-row">
+          <span>May already be paid · Verify first</span>
+          <Button size="sm" variant="primary" disabled={disabled} onClick={onComplete}>Mark done</Button>
+        </div>
+      </div>
+    </article>
   );
 }
 

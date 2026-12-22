@@ -571,9 +571,9 @@ describe('DocumentWorkspace actions mode', () => {
     ] } });
     renderWorkspace();
     const summary = await screen.findByRole('group', { name: 'Evidence summary' });
-    expect((await within(summary).findByText('Paperless: PAID tag')).parentElement).toHaveClass('present');
+    expect(await within(summary).findByLabelText('Paperless: PAID tag')).toHaveClass('present');
     expect((await within(summary).findByText('Receipts: 1 linked · 1 possible')).parentElement).toHaveClass('review');
-    expect((await within(summary).findByText('Transactions: 1 matched · 1 possible')).parentElement).toHaveClass('review');
+    expect((await within(summary).findByText('TRX: 1 matched · 1 possible')).parentElement).toHaveClass('review');
     fireEvent.click(await screen.findByText('Review documents (1 linked, 1 possible)'));
     fireEvent.click(screen.getByRole('button', { name: 'Dismiss' }));
     expect((await within(summary).findByText('Receipts: 1 linked')).parentElement).toHaveClass('present');
@@ -589,9 +589,9 @@ describe('DocumentWorkspace actions mode', () => {
     relationshipCandidatesMock.mockRejectedValue(new Error('Search unavailable'));
     renderWorkspace();
     const summary = await screen.findByRole('group', { name: 'Evidence summary' });
-    expect((await within(summary).findByText('Paperless: Unavailable')).parentElement).toHaveClass('unavailable');
+    expect(await within(summary).findByLabelText('Paperless: Unavailable')).toHaveClass('unavailable');
     expect((await within(summary).findByText('Receipts: Unavailable')).parentElement).toHaveClass('unavailable');
-    expect((await within(summary).findByText('Transactions: Not checked')).parentElement).toHaveClass('neutral');
+    expect((await within(summary).findByText('TRX: Not checked')).parentElement).toHaveClass('neutral');
   });
 
   it('does not report missing receipts while suggestions are still loading', async () => {
@@ -609,11 +609,25 @@ describe('DocumentWorkspace actions mode', () => {
       resolveCandidates.forEach((resolve) => resolve({ candidates: [] }));
     });
     expect((await within(summary).findByText('Receipts: None found')).parentElement).toHaveClass('neutral');
-    expect((await within(summary).findByText('Paperless: No PAID tag')).parentElement).toHaveClass('neutral');
+    expect(await within(summary).findByLabelText('Paperless: No PAID tag')).toHaveClass('neutral');
+  });
+
+  it('keeps an empty limited receipt count gray while warning that suggestions are incomplete', async () => {
+    actionsMock.mockResolvedValue({
+      actions: actions.map((action) => action.id === 1 ? { ...action, linked_documents: [] } : action),
+      total: actions.length,
+    });
+    relationshipCandidatesMock.mockResolvedValue({ candidates: [], scan_truncated: true });
+    renderWorkspace();
+    const summary = await screen.findByRole('group', { name: 'Evidence summary' });
+    expect((await within(summary).findByText('Receipts: 0 linked · 0 possible')).parentElement).toHaveClass('neutral');
+    expect(await screen.findByText('Receipt suggestions may be incomplete. Search Related for more.')).toBeInTheDocument();
   });
 
   it.each([
-    ['no_match', [{ id: 'closest' }], 'No matches', 'neutral'],
+    ['no_match', [{ id: 'closest' }], '1 possible', 'review'],
+    ['no_match', [], 'No matches', 'neutral'],
+    ['confirmed', [{ id: 'recorded', recorded: true }, { id: 'candidate' }], '1 matched · 1 possible', 'review'],
     ['posted_match', [{ id: 'candidate' }], '1 possible', 'review'],
     ['posted_match', [{ id: 'recorded', recorded: true }], '1 matched', 'present'],
     ['stale', [], 'Stale', 'review'],
@@ -626,7 +640,7 @@ describe('DocumentWorkspace actions mode', () => {
     paymentCheckMock.mockResolvedValue({ payment_check: { state, revision: 'v1', candidates } });
     renderWorkspace();
     const summary = await screen.findByRole('group', { name: 'Evidence summary' });
-    expect((await within(summary).findByText(`Transactions: ${label}`)).parentElement).toHaveClass(tone);
+    expect((await within(summary).findByText(`TRX: ${label}`)).parentElement).toHaveClass(tone);
   });
 
   it('only completes the selected payment when the user confirms the PAID suggestion', async () => {
@@ -1114,21 +1128,47 @@ describe('DocumentWorkspace actions mode', () => {
     expect(screen.getByText('Bill copy')).toBeInTheDocument();
   });
 
-  it('shows related paid and completed evidence without completing until asked', async () => {
+  it('shows a completed related payment in payment evidence without completing until asked', async () => {
     refreshPaymentTagMock.mockResolvedValue({
       payment_tag: { state: 'fresh', suggested: false, dismissed: false, checked_at: null },
-      related_duplicate_evidence: [{
+      related_payment_evidence: [{
         document_id: 202, paid: true, tag_state: 'fresh', checked_at: '2026-10-18T12:00:00Z',
-        completed_actions: [{ id: 8, title: 'Pay prior bill', action_type: 'PAY' }],
+        title: 'Bill copy', amount: 82.45, open_action: false, obligation_settled: true,
+        recorded_payments: [], completed_actions: [{ id: 8, title: 'Pay prior bill', amount: 82.45, completed_at: '2026-10-18T12:00:00Z' }],
       }],
     });
     renderWorkspace();
-    expect(await screen.findByText(/PAID tag found/)).toBeInTheDocument();
-    expect(screen.getByRole('link', { name: 'Pay prior bill' })).toHaveAttribute('href', '/actions/8');
-    expect(screen.getByText('This action might already be complete. Verify the related evidence first.')).toBeInTheDocument();
+    const evidence = await screen.findByRole('region', { name: 'Payment evidence' });
+    const summary = within(evidence).getByRole('group', { name: 'Evidence summary' });
+    expect(await within(summary).findByLabelText('Related')).toHaveClass('present');
+    expect(within(evidence).getByRole('link', { name: /PAY action done/ })).toHaveAttribute('href', '/actions/8');
+    expect(within(evidence).getByText(/Bill copy/)).toBeInTheDocument();
+    expect(within(evidence).getByText('· $82.45')).toBeInTheDocument();
+    expect(within(evidence).queryByText(/PAID tag ·/)).not.toBeInTheDocument();
+    expect(within(evidence).queryByText('Obligation settled')).not.toBeInTheDocument();
+    fireEvent.click(within(evidence).getByRole('button', { name: 'Preview Bill copy' }));
+    expect(await screen.findByRole('link', { name: 'PDF in new tab' })).toHaveAttribute('href', '/preview/202');
+    fireEvent.click(screen.getByTitle('Close (Esc)'));
     expect(updateActionMock).not.toHaveBeenCalled();
-    fireEvent.click(screen.getByRole('button', { name: 'Mark done' }));
+    fireEvent.click(within(evidence).getByRole('button', { name: 'Mark done' }));
     await waitFor(() => expect(updateActionMock).toHaveBeenCalledWith('1', expect.objectContaining({ status: 'completed' })));
+  });
+
+  it('shows lesser related payment evidence in amber without implying completion', async () => {
+    refreshPaymentTagMock.mockResolvedValue({
+      payment_tag: { state: 'fresh', suggested: false, dismissed: false, checked_at: null },
+      related_payment_evidence: [{
+        document_id: 202, title: 'Related bill', amount: null, paid: true, tag_state: 'stale',
+        checked_at: '2026-10-18T12:00:00Z', completed_actions: [], open_action: true,
+        obligation_settled: false, recorded_payments: [],
+      }],
+    });
+    renderWorkspace();
+    const summary = await screen.findByRole('group', { name: 'Evidence summary' });
+    expect(await within(summary).findByLabelText('Related')).toHaveClass('review');
+    expect(screen.getByText('PAY action open')).toBeInTheDocument();
+    expect(screen.getByText('PAID tag · stale')).toBeInTheDocument();
+    expect(updateActionMock).not.toHaveBeenCalled();
   });
 
   it('finds and links payment evidence from the action without completing it', async () => {
