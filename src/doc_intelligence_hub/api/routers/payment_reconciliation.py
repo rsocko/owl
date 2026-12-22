@@ -153,10 +153,6 @@ def _raise_service_error(exc: Exception) -> None:
             "This transaction cannot be recorded as a payment match. "
             "Review its amount, currency, status, and other payment evidence."
         ),
-        "payment_evidence_already_allocated": (
-            "This transaction is already linked to another obligation. "
-            "Review that link before recording it here."
-        ),
         "payment_match_not_confirmable": (
             "This payment match can no longer be recorded. Check for payment again."
         ),

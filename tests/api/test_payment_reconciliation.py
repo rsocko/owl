@@ -43,7 +43,6 @@ MC_HEADERS = {"Authorization": "Bearer mc-secret"}
         ("payment_candidate_not_reviewable", "This transaction can no longer be reviewed."),
         ("payment_rejection_not_undoable", "This transaction dismissal can no longer be undone."),
         ("payment_candidate_not_confirmable", "This transaction cannot be recorded"),
-        ("payment_evidence_already_allocated", "already linked to another obligation"),
         ("payment_match_not_confirmable", "This payment match can no longer be recorded."),
     ],
 )
@@ -615,6 +614,7 @@ def test_active_check_and_confirmation_leave_action_open(client, app) -> None:
         "can_confirm": True,
         "covers_total": True,
         "recorded": False,
+        "confirm_warning": None,
         "allocated_actions": [],
     }
     assert checked_payment["search_context"]["eligible_account_count"] == 3

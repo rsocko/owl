@@ -228,9 +228,13 @@ For conflicting evidence, **Not a match** rejects an individually reviewable
 transaction for this obligation without changing other obligations.
 Dismissed transactions can be restored using **Undo**. When multiple transactions
 are shown, **None of these** dismisses all reviewable suggestions, not recorded payments.
-An unallocated alternative can also be confirmed when resolving the conflict is safe;
-transactions already allocated to another obligation cannot be confirmed. The review
-shows the other action and document so the operator can investigate the relationship.
+The operator may confirm a transaction even when it is already linked to another
+action or other payment evidence conflicts; OWL warns about the existing link or
+evidence and records the user's choice without removing the other link. This supports
+duplicate or split actions while keeping the relationship visible for review. Reviewable
+stale results and possible additional payments can also be recorded with a warning.
+OWL explains remaining blocks, such as a missing review record or invalid amount,
+currency, or transaction status.
 Use **Check again** to repeat the transaction search and independently refresh tags.
 
 For an open `PAY` action, a Paperless `PAID` tag is separate, advisory evidence:
