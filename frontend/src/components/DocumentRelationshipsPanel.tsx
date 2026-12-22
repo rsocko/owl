@@ -584,6 +584,9 @@ export default function DocumentRelationshipsPanel({
         return remaining?.length ? remaining : null;
       });
       void load();
+      window.dispatchEvent(new CustomEvent('owl-relationship-changed', {
+        detail: { pair: [document.id, documentId], source: dismissalEventSource.current },
+      }));
       await onChanged?.();
     } catch (reason) {
       onToast(reason instanceof Error ? reason.message : 'Possible duplicate could not be linked.', 'error');

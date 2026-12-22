@@ -196,6 +196,8 @@ export function BrowseDocument({ documentId, embedded = false, onDirtyChange, na
         documentType: documentType?.name || 'Not set',
       }}
       activeTab={tab}
+      showCounts
+      countActions={actionsLoading || actionError ? undefined : actions}
       onTabChange={(value) => {
         if ((detailsDirty || actionDirty || noteDirty || busy) && value !== tab) {
           setMessage('Save or discard your changes before switching tabs.');
