@@ -14,6 +14,7 @@ Provides:
 
 from __future__ import annotations
 
+import hashlib
 import json
 import logging
 import mimetypes
@@ -99,6 +100,23 @@ class PaperlessRevisionConflict(PaperlessError):
         super().__init__("Paperless document revision changed", status_code=409)
         self.expected_modified = expected_modified
         self.current_document = current_document
+
+
+class SavedViewWriteConflict(PaperlessError):
+    """A saved view changed since the caller previewed it."""
+
+
+class SavedViewWriteForbidden(PaperlessError):
+    """Paperless did not confirm permission to change this view."""
+
+
+class SavedViewWriteUnconfirmed(PaperlessError):
+    """Paperless may have saved the view, but OWL could not confirm the result."""
+
+
+def _saved_view_revision(view: dict[str, Any]) -> str:
+    encoded = json.dumps(view, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+    return hashlib.sha256(encoded.encode("utf-8")).hexdigest()
 
 
 _CUSTOM_FIELD_QUERY_DATE_COMPONENTS = frozenset(
@@ -891,7 +909,7 @@ class PaperlessClient:
                     params["ordering"] = ordering
                 else:
                     sort_field, reverse = view.get("sort_field"), view.get("sort_reverse")
-                    if sort_field not in {"created", "added", "title"} or not isinstance(reverse, bool):
+                    if not isinstance(sort_field, str) or sort_field not in {"created", "added", "title"} or not isinstance(reverse, bool):
                         raise PaperlessError("Saved view ordering is not supported; choose a supported ordering")
                     params["ordering"] = ("-" if reverse else "") + sort_field
             except PaperlessError as exc:
@@ -916,6 +934,141 @@ class PaperlessClient:
             ],
             "count": result["count"],
             "next_page": page + 1 if result["next"] is not None else None,
+        }
+
+    async def preview_browse_view(
+        self,
+        *,
+        saved_view: int | None,
+        search: str | None,
+        correspondent: int | None,
+        document_type: int | None,
+        tag: int | None,
+        ordering: str | None,
+    ) -> dict[str, Any]:
+        view = await self.get_saved_view(saved_view) if saved_view is not None else None
+        rules = view.get("filter_rules") if view is not None else []
+        if not isinstance(rules, list):
+            raise UnsupportedSavedViewError("Saved view has an unknown rule definition")
+        for rule in rules:
+            if (
+                not isinstance(rule, dict)
+                or set(rule) != {"rule_type", "value"}
+                or isinstance(rule["rule_type"], bool)
+                or not isinstance(rule["rule_type"], int)
+                or (rule["value"] is not None and not isinstance(rule["value"], str))
+                or (isinstance(rule["value"], str) and len(rule["value"]) > 255)
+            ):
+                raise UnsupportedSavedViewError("Saved view has an unknown rule definition")
+        try:
+            original_params = _saved_view_filter_params(rules) if rules else {}
+            refined_params = dict(original_params)
+            _refine_saved_view(
+                refined_params, search=search, correspondent=correspondent,
+                document_type=document_type, tag=tag,
+            )
+        except PaperlessError as exc:
+            raise UnsupportedSavedViewError(str(exc)) from exc
+
+        updated_rules = [dict(rule) for rule in rules]
+        for value, rule_type, param in (
+            (correspondent, 3, "correspondent__id"),
+            (document_type, 4, "document_type__id"),
+            (tag, 6, "tags__id__all"),
+            (search, 20, "query"),
+        ):
+            if value is None:
+                continue
+            if rule_type == 6:
+                existing = original_params.get(param, "").split(",")
+                if str(value) in existing:
+                    continue
+            elif param in original_params:
+                continue
+            rendered = str(value)
+            if len(rendered) > 255:
+                raise UnsupportedSavedViewError("Search is too long to save in Paperless (maximum 255 characters)")
+            updated_rules.append({"rule_type": rule_type, "value": rendered})
+
+        if ordering is not None:
+            sort_field = ordering.lstrip("+-")
+            reverse = ordering.startswith("-")
+        elif view is not None:
+            sort_field, reverse = view.get("sort_field"), view.get("sort_reverse")
+            if not isinstance(sort_field, str) or sort_field not in {"created", "added", "title"} or not isinstance(reverse, bool):
+                raise UnsupportedSavedViewError("Choose a supported ordering for this saved view")
+        else:
+            raise UnsupportedSavedViewError("Choose an ordering before saving a new view")
+        return {
+            "source_id": saved_view,
+            "revision": _saved_view_revision(view) if view is not None else None,
+            "can_update": view.get("user_can_change") if view is not None and isinstance(view.get("user_can_change"), bool) else None,
+            "filter_rules": updated_rules,
+            "sort_field": sort_field,
+            "sort_reverse": reverse,
+        }
+
+    async def write_browse_view(
+        self,
+        *,
+        source_id: int | None,
+        expected_revision: str | None,
+        name: str | None,
+        update: bool,
+        refinements: dict[str, Any],
+    ) -> dict[str, Any]:
+        preview = await self.preview_browse_view(saved_view=source_id, **refinements)
+        if source_id is not None and preview["revision"] != expected_revision:
+            raise SavedViewWriteConflict("The Paperless view changed; preview it again before saving")
+        if update and preview["can_update"] is not True:
+            raise SavedViewWriteForbidden("Paperless has not confirmed permission to change this view")
+        payload = {
+            "filter_rules": preview["filter_rules"],
+            "sort_field": preview["sort_field"],
+            "sort_reverse": preview["sort_reverse"],
+        }
+        if update:
+            path, method = f"/api/saved_views/{source_id}/", "PATCH"
+        else:
+            path, method = "/api/saved_views/", "POST"
+            payload["name"] = name
+        try:
+            response = await self._request(method, path, json=payload, max_attempts=1)
+        except (PaperlessError, CircuitOpenError, httpx.RequestError) as exc:
+            raise SavedViewWriteUnconfirmed(
+                "The write could not be confirmed; check Paperless before retrying"
+            ) from exc
+        if response.status_code >= 500:
+            raise SavedViewWriteUnconfirmed(
+                "Paperless returned a server error; check the view before retrying"
+            )
+        response.raise_for_status()
+        try:
+            result = response.json()
+        except ValueError as exc:
+            raise SavedViewWriteUnconfirmed(
+                "Paperless returned an invalid response; check the view before retrying"
+            ) from exc
+        if (
+            not isinstance(result, dict)
+            or type(result.get("id")) is not int
+            or result["id"] <= 0
+            or (update and result["id"] != source_id)
+            or (not update and result.get("name") != name)
+            or not isinstance(result.get("name"), str)
+            or any(result.get(key) != payload[key] for key in ("filter_rules", "sort_field", "sort_reverse"))
+        ):
+            raise SavedViewWriteUnconfirmed(
+                "Paperless returned an unexpected definition; check the view before retrying"
+            )
+        return {
+            "id": result["id"],
+            "name": result.get("name"),
+            "revision": _saved_view_revision(result),
+            "can_update": result.get("user_can_change") if isinstance(result.get("user_can_change"), bool) else None,
+            "filter_rules": result.get("filter_rules"),
+            "sort_field": result.get("sort_field"),
+            "sort_reverse": result.get("sort_reverse"),
         }
 
     async def list_documents_by_tag_ids(

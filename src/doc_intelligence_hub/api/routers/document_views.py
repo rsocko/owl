@@ -30,6 +30,11 @@ from doc_intelligence_hub.core.document_views import (
     ViewProvider,
 )
 from doc_intelligence_hub.core.paperless import PaperlessClient
+from doc_intelligence_hub.core.paperless.client import (
+    SavedViewWriteConflict,
+    SavedViewWriteForbidden,
+    SavedViewWriteUnconfirmed,
+)
 from doc_intelligence_hub.core.resilience import (
     CircuitOpenError,
     PaperlessError,
@@ -95,14 +100,143 @@ class BrowseDocuments(BaseModel):
     next_page: int | None
 
 
+class BrowseRefinements(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    search: str | None = Field(default=None, min_length=1, max_length=4096, pattern=r".*\S.*")
+    correspondent: Annotated[StrictInt | None, Field(gt=0)] = None
+    document_type: Annotated[StrictInt | None, Field(gt=0)] = None
+    tag: Annotated[StrictInt | None, Field(gt=0)] = None
+    ordering: str | None = None
+
+    @model_validator(mode="after")
+    def validate_ordering(self) -> BrowseRefinements:
+        if self.ordering is not None:
+            if self.ordering not in {
+                "created", "+created", "-created", "added", "+added", "-added",
+                "title", "+title", "-title",
+            }:
+                raise ValueError("Ordering must be created, added, or title, optionally prefixed by + or -")
+            self.ordering = self.ordering.removeprefix("+")
+        return self
+
+    def refinement_args(self) -> dict[str, Any]:
+        return self.model_dump(include={"search", "correspondent", "document_type", "tag", "ordering"})
+
+
+class BrowseViewPreviewRequest(BrowseRefinements):
+    saved_view: Annotated[StrictInt | None, Field(gt=0)] = None
+
+
+class BrowseViewCreateRequest(BrowseViewPreviewRequest):
+    name: str = Field(min_length=1, max_length=128, pattern=r".*\S.*")
+    expected_revision: str | None = Field(default=None, min_length=64, max_length=64)
+
+    @model_validator(mode="after")
+    def validate_revision(self) -> BrowseViewCreateRequest:
+        if (self.saved_view is None) != (self.expected_revision is None):
+            raise ValueError("expected_revision is required exactly when saved_view is provided")
+        return self
+
+
+class BrowseViewUpdateRequest(BrowseRefinements):
+    expected_revision: str = Field(min_length=64, max_length=64)
+
+
+class BrowseViewPreview(BaseModel):
+    source_id: int | None
+    revision: str | None
+    can_update: bool | None
+    writes_enabled: bool
+    filter_rules: list[dict[str, Any]]
+    sort_field: str
+    sort_reverse: bool
+
+
+class BrowseViewWriteResponse(BaseModel):
+    id: int
+    name: str
+    revision: str
+    can_update: bool | None
+    filter_rules: list[dict[str, Any]]
+    sort_field: str
+    sort_reverse: bool
+
+
 def _browse_error(exc: Exception) -> HTTPException:
+    if isinstance(exc, SavedViewWriteConflict):
+        return HTTPException(409, detail={"code": "saved_view_changed", "message": str(exc)})
+    if isinstance(exc, SavedViewWriteForbidden):
+        return HTTPException(403, detail={"code": "saved_view_forbidden", "message": str(exc)})
+    if isinstance(exc, SavedViewWriteUnconfirmed):
+        return HTTPException(502, detail={"code": "paperless_write_unconfirmed", "message": str(exc)})
     if isinstance(exc, UnsupportedSavedViewError):
         return HTTPException(422, detail={"code": "saved_view_unsupported", "message": str(exc)})
     if isinstance(exc, httpx.HTTPStatusError):
         status = exc.response.status_code
+        if status == 400:
+            return HTTPException(422, detail={"code": "paperless_rejected", "message": "Paperless rejected the saved view or document query."})
+        if status == 409:
+            return HTTPException(409, detail={"code": "paperless_conflict", "message": "Paperless rejected a conflicting change."})
         if status in (403, 404):
             return HTTPException(status, detail={"code": "paperless_request_failed", "message": "Paperless denied or could not find the requested resource or page."})
     return HTTPException(502, detail={"code": "paperless_unavailable", "message": "Paperless returned an error or invalid response."})
+
+
+def _require_paperless_writes(request: Request) -> None:
+    if not request.app.state.hub_settings.write_to_paperless:
+        raise HTTPException(403, detail={
+            "code": "paperless_writes_disabled",
+            "message": "Enable Paperless writes before saving views.",
+        })
+
+
+@router.post("/browse/views/preview", response_model=BrowseViewPreview)
+async def preview_browse_view(request: Request, body: BrowseViewPreviewRequest) -> BrowseViewPreview:
+    paperless = make_paperless_client(request, timeout=15.0)
+    try:
+        preview = await paperless.preview_browse_view(
+            saved_view=body.saved_view, **body.refinement_args(),
+        )
+        return BrowseViewPreview.model_validate({
+            **preview, "writes_enabled": bool(request.app.state.hub_settings.write_to_paperless),
+        })
+    except (PaperlessError, CircuitOpenError, httpx.HTTPError, ValidationError) as exc:
+        raise _browse_error(exc) from exc
+    finally:
+        await paperless.aclose()
+
+
+@router.post("/browse/views", response_model=BrowseViewWriteResponse, status_code=201)
+async def create_browse_view(request: Request, body: BrowseViewCreateRequest) -> BrowseViewWriteResponse:
+    _require_paperless_writes(request)
+    paperless = make_paperless_client(request, timeout=15.0)
+    try:
+        return BrowseViewWriteResponse.model_validate(await paperless.write_browse_view(
+            source_id=body.saved_view, expected_revision=body.expected_revision,
+            name=body.name, update=False, refinements=body.refinement_args(),
+        ))
+    except (PaperlessError, CircuitOpenError, httpx.HTTPError, ValidationError) as exc:
+        raise _browse_error(exc) from exc
+    finally:
+        await paperless.aclose()
+
+
+@router.put("/browse/views/{view_id}", response_model=BrowseViewWriteResponse)
+async def update_browse_view(
+    request: Request, body: BrowseViewUpdateRequest, view_id: Annotated[int, Field(gt=0)]
+) -> BrowseViewWriteResponse:
+    _require_paperless_writes(request)
+    paperless = make_paperless_client(request, timeout=15.0)
+    try:
+        return BrowseViewWriteResponse.model_validate(await paperless.write_browse_view(
+            source_id=view_id, expected_revision=body.expected_revision,
+            name=None, update=True, refinements=body.refinement_args(),
+        ))
+    except (PaperlessError, CircuitOpenError, httpx.HTTPError, ValidationError) as exc:
+        raise _browse_error(exc) from exc
+    finally:
+        await paperless.aclose()
 
 
 @router.get("/browse/catalog", response_model=BrowseCatalog)
@@ -128,6 +262,11 @@ async def browse_documents(
     page: Annotated[int, Query(ge=1)] = 1,
     page_size: Annotated[int, Query(ge=1, le=100)] = 25,
 ) -> BrowseDocuments:
+    if ordering in {"due", "+due", "-due"}:
+        raise HTTPException(422, detail={
+            "code": "due_ordering_unavailable",
+            "message": "Due-date ordering cannot be verified for this Paperless deployment.",
+        })
     if ordering is not None and ordering not in {
         "created", "+created", "-created", "added", "+added", "-added",
         "title", "+title", "-title",
