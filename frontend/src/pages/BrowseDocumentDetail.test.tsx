@@ -10,6 +10,7 @@ vi.mock('../lib/api', () => ({
     intake: { documentCore: vi.fn(), documentActions: vi.fn(), createAction: vi.fn() },
     actionQueue: { updateAction: vi.fn() },
     documents: { previewUrl: (id: number) => `/preview/${id}` },
+    documentViews: { browseDocuments: vi.fn() },
   },
 }));
 vi.mock('../hooks/useOcrSummary', () => ({ useOcrSummary: () => ({}) }));
@@ -49,6 +50,9 @@ describe('BrowseDocumentDetail', () => {
       taxonomies: { correspondents: [{ id: 3, name: 'Energy' }], document_types: [{ id: 4, name: 'Invoice' }] },
     });
     vi.mocked(endpoints.intake.documentActions).mockResolvedValue({ actions: [] });
+    vi.mocked(endpoints.documentViews.browseDocuments).mockResolvedValue({
+      results: [{ id: 42 }], count: 1, next_page: null,
+    });
   });
 
   it('preserves browser state and exposes correspondent and workflow tabs', async () => {
@@ -115,5 +119,66 @@ describe('BrowseDocumentDetail', () => {
     await waitFor(() => expect(onDirtyChange).toHaveBeenLastCalledWith(true));
     unmount();
     expect(onDirtyChange).toHaveBeenLastCalledWith(false);
+  });
+
+  it('navigates through filtered results across pages and disables navigation for unsaved changes', async () => {
+    vi.mocked(endpoints.intake.documentCore).mockImplementation(async (id) => ({
+      document: { id, title: `Document ${id}` },
+      taxonomies: { correspondents: [], document_types: [] },
+    }));
+    vi.mocked(endpoints.documentViews.browseDocuments).mockImplementation(async (query) => query.includes('page=3')
+      ? { results: [{ id: 44 }, { id: 45 }], count: 4, next_page: null }
+      : { results: [{ id: 42 }, { id: 43 }], count: 4, next_page: 3 });
+    const router = openDocument();
+    await screen.findByText('Document 42');
+    const next = await screen.findByRole('button', { name: 'Next document' });
+    await waitFor(() => expect(next).toBeEnabled());
+    fireEvent.click(next);
+    await waitFor(() => expect(router.state.location.pathname).toBe('/document-views/43'));
+    expect(await screen.findByText('Document 43')).toBeInTheDocument();
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Next document' })).toBeEnabled());
+    fireEvent.click(screen.getByRole('button', { name: 'Next document' }));
+    await waitFor(() => expect(router.state.location.pathname).toBe('/document-views/44'));
+    expect(router.state.location.search).toBe('?saved_view=7&page=3');
+    await screen.findByText('Document 44');
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Previous document' })).toBeEnabled());
+    fireEvent.click(screen.getByRole('button', { name: 'Previous document' }));
+    await waitFor(() => expect(router.state.location.pathname).toBe('/document-views/43'));
+    await screen.findByText('Document 43');
+    fireEvent.click(screen.getByRole('button', { name: 'Edit details' }));
+    expect(screen.getByRole('button', { name: 'Previous document' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Next document' })).toBeDisabled();
+  });
+
+  it('reports when the document is missing from the current results page', async () => {
+    vi.mocked(endpoints.documentViews.browseDocuments).mockResolvedValue({ results: [], count: 0, next_page: null });
+    openDocument();
+    expect(await screen.findByRole('alert')).toHaveTextContent('no longer on this results page');
+    expect(screen.getByRole('button', { name: 'Next document' })).toBeDisabled();
+  });
+
+  it('retries a failed results lookup', async () => {
+    vi.mocked(endpoints.documentViews.browseDocuments).mockRejectedValueOnce(new Error('Paperless unavailable'))
+      .mockResolvedValueOnce({ results: [{ id: 42 }, { id: 43 }], count: 2, next_page: null });
+    openDocument();
+    expect(await screen.findByRole('alert')).toHaveTextContent('Paperless unavailable');
+    fireEvent.click(screen.getByRole('button', { name: 'Retry navigation' }));
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Next document' })).toBeEnabled());
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+  });
+
+  it('does not navigate if edits begin while an adjacent page is loading', async () => {
+    let finishPage!: (value: { results: { id: number }[]; count: number; next_page: null }) => void;
+    vi.mocked(endpoints.documentViews.browseDocuments)
+      .mockResolvedValueOnce({ results: [{ id: 42 }], count: 2, next_page: 3 })
+      .mockReturnValueOnce(new Promise((resolve) => { finishPage = resolve; }));
+    const router = openDocument();
+    await screen.findByText('Bill');
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Next document' })).toBeEnabled());
+    fireEvent.click(screen.getByRole('button', { name: 'Next document' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Edit details' }));
+    finishPage({ results: [{ id: 43 }], count: 2, next_page: null });
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Next document' })).toBeDisabled());
+    expect(router.state.location.pathname).toBe('/document-views/42');
   });
 });

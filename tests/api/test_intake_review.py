@@ -582,7 +582,8 @@ def test_dismissed_suggestions_are_symmetric_persistent_and_manual_search_can_fi
     assert client.put(url).status_code == 200
     assert client.put(url).status_code == 200
     assert client.get("/api/intake/documents/77/relationship-dismissals").json() == {
-        "document_ids": [42]
+        "document_ids": [42],
+        "payment_document_ids": [],
     }
     assert (
         client.get("/api/intake/documents/42/relationship-candidates?stage=quick").json()[
@@ -598,9 +599,29 @@ def test_dismissed_suggestions_are_symmetric_persistent_and_manual_search_can_fi
     )
     assert client.delete("/api/intake/documents/77/relationship-dismissals/42").status_code == 200
     assert client.get("/api/intake/documents/42/relationship-dismissals").json() == {
-        "document_ids": []
+        "document_ids": [],
+        "payment_document_ids": [],
     }
     assert client.put("/api/intake/documents/42/relationship-dismissals/42").status_code == 400
+
+
+def test_payment_dismissal_does_not_hide_related_suggestions(client, mock_paperless):
+    mock_paperless.get_document.side_effect = lambda doc_id: _document(id=doc_id)
+    mock_paperless.list_documents.return_value = [_document(id=77)]
+    url = "/api/intake/documents/42/relationship-dismissals/77?scope=payment"
+    assert client.put(url).status_code == 200
+    assert client.get("/api/intake/documents/77/relationship-dismissals").json() == {
+        "document_ids": [],
+        "payment_document_ids": [42],
+    }
+    candidates = client.get("/api/intake/documents/42/relationship-candidates?stage=quick").json()
+    assert candidates["candidates"][0]["document"]["id"] == 77
+    assert client.put("/api/intake/documents/42/relationship-dismissals/77").status_code == 200
+    assert client.delete(url).status_code == 200
+    assert client.get("/api/intake/documents/42/relationship-dismissals").json() == {
+        "document_ids": [77],
+        "payment_document_ids": [],
+    }
 
 
 def test_relationship_search_filters_receipts_and_keeps_unknown_metadata(client, mock_paperless):

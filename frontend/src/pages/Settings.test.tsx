@@ -170,6 +170,31 @@ describe('Action Queue settings', () => {
   });
 
   describe('Tyrion settings', () => {
+    it('links to the entered Tyrion URL only when it is a valid web URL', async () => {
+      getTyrionMock.mockResolvedValueOnce({
+        configured: true,
+        source: 'saved',
+        base_url: 'https://tyrion.test',
+        token_configured: true,
+        verify_ssl: true,
+        timeout_seconds: 30,
+      });
+      render(<Settings />);
+
+      const link = await screen.findByRole('link', { name: 'Open Tyrion (new tab)' });
+      expect(link).toHaveAttribute('href', 'https://tyrion.test/');
+      expect(link).toHaveAttribute('target', '_blank');
+      expect(link).toHaveAttribute('rel', 'noopener noreferrer');
+
+      const url = screen.getByLabelText('Tyrion base URL');
+      fireEvent.change(url, { target: { value: 'http://localhost:3000/tyrion' } });
+      expect(link).toHaveAttribute('href', 'http://localhost:3000/tyrion');
+      fireEvent.change(url, { target: { value: 'javascript:alert(1)' } });
+      expect(screen.queryByRole('link', { name: 'Open Tyrion (new tab)' })).not.toBeInTheDocument();
+      fireEvent.change(url, { target: { value: '' } });
+      expect(screen.queryByRole('link', { name: 'Open Tyrion (new tab)' })).not.toBeInTheDocument();
+    });
+
     it('shows saved configuration as unverified until a test succeeds', async () => {
       getTyrionMock.mockResolvedValueOnce({
         configured: true,

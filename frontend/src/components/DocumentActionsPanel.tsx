@@ -779,6 +779,7 @@ export default function DocumentActionsPanel({
                       <DocumentRelationshipsPanel
                         key={documentId ?? selectedAction.document_id}
                         paymentEvidenceOnly
+                        allowAutomaticReceiptLinking={!dirty && !newActionDirty}
                         checkNumbers={(paymentCheck?.candidates || []).flatMap((candidate) => {
                           if (candidate.status !== 'posted' && candidate.status !== 'pending') return [];
                           const match = candidate.payee?.match(/\b(?:check|cheque)\s*(?:number|no\.?|#)?\s*(\d+)\b/i);
