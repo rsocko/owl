@@ -24,6 +24,8 @@ const {
   feedbackMock,
   documentOcrMock,
   documentCoreMock,
+  documentSuggestionsMock,
+  saveDocumentMock,
   ocrDocumentDetailMock,
   ocrCandidatesMock,
   paymentCheckMock,
@@ -53,6 +55,8 @@ const {
   feedbackMock: vi.fn(),
   documentOcrMock: vi.fn(),
   documentCoreMock: vi.fn(),
+  documentSuggestionsMock: vi.fn(),
+  saveDocumentMock: vi.fn(),
   ocrDocumentDetailMock: vi.fn(),
   ocrCandidatesMock: vi.fn(),
   paymentCheckMock: vi.fn(),
@@ -93,6 +97,8 @@ vi.mock('../lib/api', () => ({
     intake: {
       documentOcr: documentOcrMock,
       documentCore: documentCoreMock,
+      documentSuggestions: documentSuggestionsMock,
+      saveDocument: saveDocumentMock,
       createAction: createActionMock,
       documentRelationships: documentRelationshipsMock,
       relationshipCandidates: relationshipCandidatesMock,
@@ -210,6 +216,72 @@ function renderWorkspace() {
 }
 
 describe('DocumentWorkspace actions mode', () => {
+  it('edits document details without filing and protects unsaved changes', async () => {
+    const core = {
+      document: { id: 101, title: 'Utility bill', created: '2026-10-10', modified: 'rev-1', tags: [1], review_fields: [] },
+      taxonomies: { tags: [{ id: 1, name: 'Inbox' }], correspondents: [], document_types: [], storage_paths: [], custom_fields: [] },
+      preview_url: '/preview/101', write_enabled: true, analysis: { status: 'fresh' },
+    };
+    documentCoreMock.mockResolvedValue(core);
+    renderWorkspace();
+    fireEvent.click(await screen.findByRole('tab', { name: 'Details' }));
+    fireEvent.change(await screen.findByLabelText('Title'), { target: { value: 'Updated bill' } });
+
+    fireEvent.click(screen.getByRole('tab', { name: /Actions/ }));
+    expect(await screen.findByText('Save or discard details edits before switching tabs.')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
+    await waitFor(() => expect(saveDocumentMock).toHaveBeenCalledWith(101, expect.objectContaining({
+      expected_modified: 'rev-1',
+      metadata: { title: 'Updated bill' },
+      base_metadata: { title: 'Utility bill' },
+      disposition: 'save',
+      action_versions: {},
+    })));
+    expect(await screen.findByText('Changes saved.')).toBeInTheDocument();
+  });
+
+  it('resolves a Paperless revision conflict in document details', async () => {
+    documentCoreMock.mockResolvedValue({
+      document: { id: 101, title: 'Utility bill', modified: 'rev-1', tags: [], review_fields: [] },
+      taxonomies: { tags: [], correspondents: [], document_types: [], storage_paths: [], custom_fields: [] },
+      preview_url: '/preview/101', write_enabled: true, analysis: { status: 'fresh' },
+    });
+    saveDocumentMock.mockRejectedValueOnce(Object.assign(new Error('Conflict'), {
+      details: { error: {
+        code: 'source_revision_conflict', current_modified: 'rev-2',
+        conflicts: [{ field: 'title', label: 'Title', loaded_value: 'Utility bill', paperless_value: 'External', owl_value: 'Updated' }],
+      } },
+    }));
+    renderWorkspace();
+    fireEvent.click(await screen.findByRole('tab', { name: 'Details' }));
+    fireEvent.change(await screen.findByLabelText('Title'), { target: { value: 'Updated' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
+    fireEvent.click(await screen.findByRole('radio', { name: /Keep Paperless/ }));
+    fireEvent.click(screen.getByRole('button', { name: 'Resolve & save' }));
+    await waitFor(() => expect(saveDocumentMock).toHaveBeenLastCalledWith(101, expect.objectContaining({
+      expected_modified: 'rev-2', metadata: {}, base_metadata: {}, disposition: 'save',
+    })));
+  });
+
+  it('prevents further edits and document changes while details are saving', async () => {
+    let finishSave: ((value: { filed: boolean }) => void) | undefined;
+    documentCoreMock.mockResolvedValue({
+      document: { id: 101, title: 'Utility bill', modified: 'rev-1', tags: [], review_fields: [] },
+      taxonomies: { tags: [], correspondents: [], document_types: [], storage_paths: [], custom_fields: [] },
+      preview_url: '/preview/101', write_enabled: true, analysis: { status: 'fresh' },
+    });
+    saveDocumentMock.mockImplementation(() => new Promise((resolve) => { finishSave = resolve; }));
+    renderWorkspace();
+    fireEvent.click(await screen.findByRole('tab', { name: 'Details' }));
+    fireEvent.change(await screen.findByLabelText('Title'), { target: { value: 'Updated' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
+    expect(screen.getByLabelText('Title')).toBeDisabled();
+    fireEvent.click(screen.getByRole('tab', { name: /Actions/ }));
+    expect(screen.getByRole('tab', { name: 'Details' })).toHaveAttribute('aria-selected', 'true');
+    await act(async () => { finishSave?.({ filed: false }); });
+    await screen.findByText('Changes saved.');
+  });
+
   it('shows TODO documents without an action and allows adding one', async () => {
     todoDocumentsMock.mockResolvedValue({ documents: [
       { id: 101, title: 'Utility bill', created: '2026-10-10' },
@@ -358,6 +430,8 @@ describe('DocumentWorkspace actions mode', () => {
     actionsMock.mockResolvedValue({ actions: actions.map((action) => ({ ...action })), total: actions.length });
     todoDocumentsMock.mockResolvedValue({ documents: [] });
     documentCoreMock.mockImplementation(() => new Promise(() => {}));
+    documentSuggestionsMock.mockResolvedValue({ suggestions: [], suggestion_sources: {}, cached: false });
+    saveDocumentMock.mockResolvedValue({ filed: false });
     documentRelationshipsMock.mockResolvedValue({ relationships: [] });
     relationshipCandidatesMock.mockResolvedValue({ candidates: [] });
     relationshipDismissalsMock.mockResolvedValue({ document_ids: [] });

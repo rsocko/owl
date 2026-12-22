@@ -1,5 +1,4 @@
 import {
-  Check,
   CheckCircle2,
   ChevronRight,
   CircleAlert,
@@ -7,11 +6,8 @@ import {
   FileCheck2,
   FileClock,
   Minimize2,
-  Plus,
   RefreshCw,
   Save,
-  Search,
-  X,
 } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useParams, useSearchParams } from 'react-router-dom';
@@ -20,9 +16,15 @@ import { DocumentWorkspaceFrame } from '../../DocumentWorkspace';
 import DocumentWorkspaceDocumentView from '../DocumentWorkspaceDocumentView';
 import DocumentActionsTab from '../tabs/DocumentActionsTab';
 import DocumentMetadataTab from '../tabs/DocumentMetadataTab';
+import DocumentDetailsFields from '../DocumentDetailsFields';
+import {
+  errorMessage, formatConflictValue, formatDate, initialMetadata, omitConflictField,
+  optionName, sourceConflictDetails, sparseMetadataPatch,
+  type Disposition, type IntakeCore, type IntakeSavePayload, type MetadataDraft,
+  type PendingWriteConflict, type Suggestion, type TaxonomyKind, type TaxonomyValue,
+} from '../documentDetailsModel';
 import DocumentOcrTab from '../tabs/DocumentOcrTab';
 import DocumentRelatedTab from '../tabs/DocumentRelatedTab';
-import CurrencyInput from '../../CurrencyInput';
 import {
   documentActionMutation,
   type DocumentAction,
@@ -35,7 +37,6 @@ import WorkspaceQueueControls from '../WorkspaceQueueControls';
 import { ocrNeedsAttention, useOcrSummary } from '../../../hooks/useOcrSummary';
 import { endpoints } from '../../../lib/api';
 import {
-  ACCOUNT_IDENTIFIER_CLASSES,
   type AccountIdentifierClass,
 } from '../../../lib/accountIdentifier';
 import { getToastDuration } from '../../../lib/toast';
@@ -43,18 +44,8 @@ import '../../../styles/document-workspace-inbox.css';
 import '../../../styles/document-workspace.css';
 
 type ReviewTab = 'metadata' | 'actions' | 'related' | 'ocr';
-type Disposition = 'save' | 'file_only' | 'confirm_and_file';
-type TaxonomyKind = 'tag' | 'correspondent' | 'document_type' | 'storage_path';
 type QueueFilter = 'all' | 'actions' | 'missing_type';
 type QueueSort = 'newest' | 'oldest' | 'document_date' | 'title';
-
-interface TaxonomyValue {
-  id: number;
-  name: string;
-  colour?: string | null;
-  color?: string | null;
-  data_type?: string | null;
-}
 
 interface IntakeListItem {
   id: number;
@@ -91,549 +82,12 @@ interface IntakeAction extends DocumentAction {
   origin: 'inferred' | 'user';
 }
 
-interface Suggestion {
-  field: 'title' | 'created' | 'correspondent' | 'document_type' | 'storage_path' | 'tags';
-  source: 'paperless_ml' | 'paperless_ai';
-  id?: number | null;
-  name: string;
-  value?: string;
-  create?: boolean;
-}
-
-interface ReviewField {
-  field: number;
-  field_key?: string | null;
-  name: string;
-  value: unknown;
-  stored_value?: unknown;
-  identifier_class?: AccountIdentifierClass | null;
-  recovered_from_document?: boolean;
-  data_type?: string | null;
-  editable: boolean;
-  audit: boolean;
-}
-
-interface IntakeCore {
-  document: {
-    id: number;
-    title: string;
-    created?: string | null;
-    modified: string;
-    correspondent?: number | null;
-    document_type?: number | null;
-    storage_path?: number | null;
-    tags?: number[];
-    review_fields?: ReviewField[];
-  };
-  taxonomies: {
-    tags: TaxonomyValue[];
-    correspondents: TaxonomyValue[];
-    document_types: TaxonomyValue[];
-    storage_paths: TaxonomyValue[];
-    custom_fields: TaxonomyValue[];
-  };
-  preview_url: string;
-  paperless_url?: string | null;
-  write_enabled: boolean;
-  analysis: AnalysisFreshness;
-}
-
-interface AnalysisFreshness {
-  status: 'fresh' | 'stale' | 'reanalyzing' | 'failed' | 'not_analyzed';
-  available: boolean;
-  reasons: string[];
-  reason?: string | null;
-  analyzer_version: string;
-  current_source_fingerprint: string;
-  evaluated_source_fingerprint?: string | null;
-  evaluated_at?: string | null;
-  requested_at?: string | null;
-  due_at?: string | null;
-  last_error_code?: string | null;
-}
-
-interface MetadataDraft {
-  title: string;
-  created: string;
-  correspondent: string;
-  document_type: string;
-  storage_path: string;
-  tags: string[];
-  customFields: Record<string, string>;
-}
-
-type ConflictChoice = 'paperless' | 'owl';
-
-interface WriteConflict {
-  field: string;
-  label: string;
-  loaded_value: unknown;
-  paperless_value: unknown;
-  owl_value: unknown;
-}
-
-interface SourceConflictDetails {
-  code: 'source_revision_conflict';
-  message: string;
-  expected_modified: string;
-  current_modified: string;
-  conflicts: WriteConflict[];
-}
-
-interface IntakeMetadataPatch {
-  title?: string;
-  created?: string | null;
-  correspondent?: number | null;
-  document_type?: number | null;
-  storage_path?: number | null;
-  tags?: number[];
-  custom_fields?: Array<{
-    field: number;
-    value: string | number | null;
-    identifier_class?: AccountIdentifierClass;
-  }>;
-}
-
-interface IntakeSavePayload {
-  expected_modified: string;
-  metadata: IntakeMetadataPatch;
-  base_metadata: IntakeMetadataPatch;
-  disposition: Disposition;
-  action_versions: Record<number, number>;
-  initiated_by: 'owl-intake-review';
-}
-
-interface PendingWriteConflict {
-  details: SourceConflictDetails;
-  payload: IntakeSavePayload;
-  choices: Record<string, ConflictChoice>;
-}
-
-function reviewFieldValue(field: ReviewField, useStoredValue: boolean): string {
-  const value = useStoredValue && field.recovered_from_document
-    ? field.stored_value
-    : field.value;
-  return value == null ? '' : String(value);
-}
-
-function initialMetadata(core: IntakeCore, useStoredValues = false): MetadataDraft {
-  return {
-    title: core.document.title || '',
-    created: core.document.created?.slice(0, 10) || '',
-    correspondent: core.document.correspondent?.toString() || '',
-    document_type: core.document.document_type?.toString() || '',
-    storage_path: core.document.storage_path?.toString() || '',
-    tags: (core.document.tags || []).map(String),
-    customFields: Object.fromEntries(
-      (core.document.review_fields || []).map((field) => [
-        String(field.field),
-        reviewFieldValue(field, useStoredValues),
-      ]),
-    ),
-  };
-}
-
-function optionName(values: TaxonomyValue[], id: string): string {
-  return values.find((value) => String(value.id) === id)?.name || 'Not set';
-}
-
-function formatDate(value?: string | null): string {
-  if (!value) return 'Date not set';
-  const parsed = new Date(`${value.slice(0, 10)}T00:00:00`);
-  return Number.isNaN(parsed.getTime()) ? value : parsed.toLocaleDateString();
-}
-
-function errorMessage(error: unknown): string {
-  return error instanceof Error ? error.message : 'The operation failed.';
-}
-
-function sourceConflictDetails(error: unknown): SourceConflictDetails | null {
-  if (!(error instanceof Error) || !('details' in error)) return null;
-  const details = (error as {
-    details?: {
-      detail?: SourceConflictDetails;
-      error?: SourceConflictDetails;
-    };
-  }).details;
-  const conflict = details?.detail || details?.error;
-  return conflict?.code === 'source_revision_conflict' ? conflict : null;
-}
-
-function equalDraftValue(left: unknown, right: unknown): boolean {
-  const normalize = (value: unknown) => (
-    Array.isArray(value) ? [...value].map(String).sort() : value
-  );
-  return JSON.stringify(normalize(left)) === JSON.stringify(normalize(right));
-}
-
-function customFieldPatchValue(field: ReviewField, value: string): string | number | null {
-  if (!value) return null;
-  return ['float', 'decimal', 'integer', 'monetary'].includes(field.data_type || '')
-    ? Number(value)
-    : value;
-}
-
-function sparseMetadataPatch(
-  metadata: MetadataDraft,
-  baseline: MetadataDraft,
-  core: IntakeCore,
-  accountIdentifierClass: AccountIdentifierClass,
-): { metadata: IntakeMetadataPatch; base_metadata: IntakeMetadataPatch } {
-  const patch: IntakeMetadataPatch = {};
-  const base: IntakeMetadataPatch = {};
-  const nativeFields = [
-    ['title', metadata.title, baseline.title],
-    ['created', metadata.created || null, baseline.created || null],
-    ['correspondent', metadata.correspondent ? Number(metadata.correspondent) : null,
-      baseline.correspondent ? Number(baseline.correspondent) : null],
-    ['document_type', metadata.document_type ? Number(metadata.document_type) : null,
-      baseline.document_type ? Number(baseline.document_type) : null],
-    ['storage_path', metadata.storage_path ? Number(metadata.storage_path) : null,
-      baseline.storage_path ? Number(baseline.storage_path) : null],
-    ['tags', metadata.tags.map(Number), baseline.tags.map(Number)],
-  ] as const;
-  for (const [field, value, loadedValue] of nativeFields) {
-    if (!equalDraftValue(value, loadedValue)) {
-      (patch as Record<string, unknown>)[field] = value;
-      (base as Record<string, unknown>)[field] = loadedValue;
-    }
-  }
-
-  const changedCustomFields = (core.document.review_fields || [])
-    .filter((field) => field.editable)
-    .filter((field) => !equalDraftValue(
-      metadata.customFields[String(field.field)] || '',
-      baseline.customFields[String(field.field)] || '',
-    ));
-  if (changedCustomFields.length) {
-    patch.custom_fields = changedCustomFields.map((field) => ({
-      field: field.field,
-      value: customFieldPatchValue(field, metadata.customFields[String(field.field)] || ''),
-      ...(field.field_key === 'account_identifier'
-        ? { identifier_class: accountIdentifierClass }
-        : {}),
-    }));
-    base.custom_fields = changedCustomFields.map((field) => ({
-      field: field.field,
-      value: customFieldPatchValue(field, baseline.customFields[String(field.field)] || ''),
-    }));
-  }
-  return { metadata: patch, base_metadata: base };
-}
-
-function omitConflictField(patch: IntakeMetadataPatch, field: string): IntakeMetadataPatch {
-  const next = { ...patch };
-  if (field.startsWith('custom_fields.')) {
-    const fieldId = Number(field.split('.')[1]);
-    next.custom_fields = next.custom_fields?.filter((item) => item.field !== fieldId);
-    if (!next.custom_fields?.length) delete next.custom_fields;
-  } else {
-    delete (next as Record<string, unknown>)[field];
-  }
-  return next;
-}
-
-function formatConflictValue(field: string, value: unknown, core: IntakeCore | null): string {
-  if (value == null || value === '') return 'Not set';
-  if (!core) return String(value);
-  if (field === 'correspondent') {
-    return optionName(core.taxonomies.correspondents, String(value));
-  }
-  if (field === 'document_type') {
-    return optionName(core.taxonomies.document_types, String(value));
-  }
-  if (field === 'storage_path') {
-    return optionName(core.taxonomies.storage_paths, String(value));
-  }
-  if (field === 'tags' && Array.isArray(value)) {
-    return value.map((id) => optionName(core.taxonomies.tags, String(id))).join(', ') || 'No tags';
-  }
-  return String(value);
-}
-
-function tagHierarchy(name: string): { parents: string[]; leaf: string } {
-  const parts = name.split(/\s*(?:::|\/|>)\s*/).filter(Boolean);
-  return { parents: parts.slice(0, -1), leaf: parts.at(-1) || name };
-}
-
-function normalizeTagColour(tag?: TaxonomyValue): string | null {
-  const raw = tag?.colour || tag?.color;
-  if (!raw) return null;
-  const match = raw.trim().match(/^#?([0-9a-f]{3}|[0-9a-f]{6})$/i);
-  if (!match) return null;
-  const hex = match[1].length === 3
-    ? match[1].split('').map((value) => value + value).join('')
-    : match[1];
-  return `#${hex}`;
-}
-
-function contrastText(colour: string | null): string {
-  if (!colour) return '#243147';
-  const hex = colour.slice(1);
-  const [r, g, b] = [0, 2, 4].map((index) => Number.parseInt(hex.slice(index, index + 2), 16));
-  return (r * 299 + g * 587 + b * 114) / 1000 > 150 ? '#172033' : '#ffffff';
-}
-
 function matchesQueueFilter(item: IntakeListItem, query: string, filter: QueueFilter): boolean {
   if (filter === 'actions' && item.pending_action_count === 0) return false;
   if (filter === 'missing_type' && item.document_type_name) return false;
   const needle = query.trim().toLocaleLowerCase();
   return !needle || [item.title, item.correspondent_name, item.document_type_name]
     .some((value) => value?.toLocaleLowerCase().includes(needle));
-}
-
-function SuggestionLinks({
-  field,
-  suggestions,
-  busy,
-  onApply,
-}: {
-  field: Suggestion['field'];
-  suggestions: Suggestion[];
-  busy: boolean;
-  onApply: (suggestion: Suggestion) => void;
-}) {
-  const matches = suggestions.filter((suggestion) => suggestion.field === field);
-  if (!matches.length) return null;
-  return (
-    <div className="intake-field-suggestions" aria-label={`Suggestions for ${field.replace('_', ' ')}`}>
-      <span>Suggested:</span>
-      {matches.map((suggestion) => (
-        <button
-          type="button"
-          key={`${suggestion.source}-${suggestion.id ?? suggestion.name}`}
-          disabled={busy}
-          onClick={() => onApply(suggestion)}
-          title={suggestion.source === 'paperless_ai' ? 'Paperless AI suggestion' : 'Paperless suggestion'}
-        >
-          {suggestion.name}{suggestion.create ? ' (new)' : ''}
-        </button>
-      ))}
-    </div>
-  );
-}
-
-function CreatableCombobox({
-  label,
-  value,
-  values,
-  disabled,
-  onChange,
-  onCreate,
-}: {
-  label: string;
-  value: string;
-  values: TaxonomyValue[];
-  disabled: boolean;
-  onChange: (value: string) => void;
-  onCreate: (name: string) => Promise<void>;
-}) {
-  const [query, setQuery] = useState('');
-  const [open, setOpen] = useState(false);
-  const [creating, setCreating] = useState(false);
-  const selected = values.find((item) => String(item.id) === value);
-  const filtered = values
-    .filter((item) => item.name.toLocaleLowerCase().includes(query.toLocaleLowerCase()))
-    .slice(0, 30);
-  const exact = values.some((item) => item.name.trim().toLocaleLowerCase() === query.trim().toLocaleLowerCase());
-  return (
-    <div className="intake-field intake-combobox">
-      <label>
-        <span>{label}</span>
-        <div className="intake-combobox-input">
-          <Search aria-hidden="true" size={16} />
-          <input
-            role="combobox"
-            aria-label={label}
-            aria-expanded={open}
-            aria-controls={`${label.replaceAll(' ', '-').toLowerCase()}-options`}
-            value={open ? query : selected?.name || ''}
-            placeholder={`Search ${label.toLowerCase()}…`}
-            disabled={disabled}
-            onFocus={() => {
-              setQuery('');
-              setOpen(true);
-            }}
-            onChange={(event) => {
-              setQuery(event.target.value);
-              setOpen(true);
-            }}
-            onBlur={() => window.setTimeout(() => setOpen(false), 120)}
-          />
-          {value ? (
-            <button
-              type="button"
-              aria-label={`Clear ${label.toLowerCase()}`}
-              disabled={disabled}
-              onMouseDown={(event) => event.preventDefault()}
-              onClick={() => onChange('')}
-            >
-              <X size={15} />
-            </button>
-          ) : null}
-        </div>
-      </label>
-      {open ? (
-        <div className="intake-combobox-menu" id={`${label.replaceAll(' ', '-').toLowerCase()}-options`} role="listbox">
-          {filtered.map((item) => (
-            <button
-              type="button"
-              role="option"
-              aria-selected={String(item.id) === value}
-              key={item.id}
-              onMouseDown={(event) => event.preventDefault()}
-              onClick={() => {
-                onChange(String(item.id));
-                setOpen(false);
-              }}
-            >
-              <span>{item.name}</span>
-              {String(item.id) === value ? <Check size={16} /> : null}
-            </button>
-          ))}
-          {query.trim() && !exact ? (
-            <button
-              type="button"
-              className="intake-create-option"
-              disabled={creating}
-              onMouseDown={(event) => event.preventDefault()}
-              onClick={() => {
-                setCreating(true);
-                void onCreate(query.trim()).finally(() => {
-                  setCreating(false);
-                  setOpen(false);
-                });
-              }}
-            >
-              <Plus size={16} />
-              {creating ? 'Creating…' : `Create “${query.trim()}”`}
-            </button>
-          ) : null}
-          {!filtered.length && (!query.trim() || exact) ? <p>No matching values</p> : null}
-        </div>
-      ) : null}
-    </div>
-  );
-}
-
-function TagPicker({
-  selectedIds,
-  values,
-  disabled,
-  onChange,
-  onCreate,
-}: {
-  selectedIds: string[];
-  values: TaxonomyValue[];
-  disabled: boolean;
-  onChange: (values: string[]) => void;
-  onCreate: (name: string) => Promise<void>;
-}) {
-  const [query, setQuery] = useState('');
-  const [open, setOpen] = useState(false);
-  const [creating, setCreating] = useState(false);
-  const available = values
-    .filter((tag) => !selectedIds.includes(String(tag.id)))
-    .filter((tag) => tag.name.toLocaleLowerCase().includes(query.toLocaleLowerCase()))
-    .slice(0, 40);
-  const exact = values.some((tag) => tag.name.trim().toLocaleLowerCase() === query.trim().toLocaleLowerCase());
-  return (
-    <section className="intake-tags">
-      <div className="intake-field-label">Tags</div>
-      <div className="intake-combobox intake-tag-combobox">
-        <div className="intake-tag-control">
-          {selectedIds.map((tagId) => {
-            const tag = values.find((item) => String(item.id) === tagId);
-            if (!tag) return null;
-            const colour = normalizeTagColour(tag);
-            return (
-              <span
-                className="intake-tag-pill"
-                key={tagId}
-                style={{
-                  backgroundColor: colour || undefined,
-                  borderColor: colour || undefined,
-                  color: contrastText(colour),
-                }}
-              >
-                {tag.name}
-                <button
-                  type="button"
-                  aria-label={`Remove ${tag.name}`}
-                  disabled={disabled}
-                  onClick={() => onChange(selectedIds.filter((value) => value !== tagId))}
-                >
-                  <X size={13} />
-                </button>
-              </span>
-            );
-          })}
-          <Search aria-hidden="true" size={16} />
-          <input
-            role="combobox"
-            aria-label="Add tag"
-            aria-expanded={open}
-            value={query}
-            placeholder="Find or create a tag…"
-            disabled={disabled}
-            onFocus={() => setOpen(true)}
-            onChange={(event) => {
-              setQuery(event.target.value);
-              setOpen(true);
-            }}
-            onBlur={() => window.setTimeout(() => setOpen(false), 120)}
-          />
-        </div>
-        {open ? (
-          <div className="intake-combobox-menu" role="listbox">
-            {available.map((tag) => {
-              const hierarchy = tagHierarchy(tag.name);
-              const colour = normalizeTagColour(tag);
-              return (
-                <button
-                  type="button"
-                  role="option"
-                  aria-selected="false"
-                  key={tag.id}
-                  onMouseDown={(event) => event.preventDefault()}
-                  onClick={() => {
-                    onChange([...selectedIds, String(tag.id)]);
-                    setQuery('');
-                  }}
-                >
-                  <i style={{ backgroundColor: colour || undefined }} />
-                  <span className="intake-tag-option">
-                    {hierarchy.parents.length ? <small>{hierarchy.parents.join(' / ')}</small> : null}
-                    <strong>{hierarchy.leaf}</strong>
-                  </span>
-                  {hierarchy.parents.length ? <ChevronRight size={15} /> : null}
-                </button>
-              );
-            })}
-            {query.trim() && !exact ? (
-              <button
-                type="button"
-                className="intake-create-option"
-                disabled={creating}
-                onMouseDown={(event) => event.preventDefault()}
-                onClick={() => {
-                  setCreating(true);
-                  void onCreate(query.trim()).finally(() => {
-                    setCreating(false);
-                    setOpen(false);
-                    setQuery('');
-                  });
-                }}
-              >
-                <Plus size={16} />
-                {creating ? 'Creating…' : `Create “${query.trim()}”`}
-              </button>
-            ) : null}
-          </div>
-        ) : null}
-      </div>
-    </section>
-  );
 }
 
 export default function InboxWorkflow() {
@@ -1431,7 +885,7 @@ export default function InboxWorkflow() {
                 </>
               )}
               tabs={[
-                { key: 'metadata', label: 'Metadata' },
+                { key: 'metadata', label: 'Details' },
                 {
                   key: 'actions',
                   className: pendingActions.length ? 'needs-attention' : '',
@@ -1449,120 +903,14 @@ export default function InboxWorkflow() {
                   {tab === 'metadata' && !coreError ? (
                     loadingCore || !core || !metadata ? <SkeletonLoader variant="detail-panel" /> : (
                       <DocumentMetadataTab>
-                      <div className="intake-metadata-panel">
-                        {loadingSuggestions ? <div className="intake-inline-state"><RefreshCw className="intake-spin" size={15} /> Loading Paperless suggestions in the background…</div> : null}
-                        {suggestionError ? <div className="intake-inline-error">Suggestions unavailable: {suggestionError}</div> : null}
-                        {!loadingSuggestions && !suggestionError && !suggestions.length ? (
-                          <div className="intake-inline-state">
-                            No unapplied suggestions.
-                            {Object.values(suggestionSources).some((state) => !state.available) ? ' One or more suggestion services are unavailable.' : ''}
-                            {suggestionsCached ? ' Checked from the saved analysis.' : ''}
-                          </div>
-                        ) : null}
-
-                        <div className="intake-form-grid">
-                          <label className="intake-field intake-field-wide">
-                            <span>Title</span>
-                            <input value={metadata.title} disabled={!core.write_enabled} onChange={(event) => setMetadata({ ...metadata, title: event.target.value })} />
-                            <SuggestionLinks field="title" suggestions={suggestions} busy={busyKey.startsWith('suggestion-')} onApply={(suggestion) => void applySuggestion(suggestion)} />
-                          </label>
-                          <label className="intake-field">
-                            <span>Document date</span>
-                            <input type="date" value={metadata.created} disabled={!core.write_enabled} onChange={(event) => setMetadata({ ...metadata, created: event.target.value })} />
-                            <SuggestionLinks field="created" suggestions={suggestions} busy={busyKey.startsWith('suggestion-')} onApply={(suggestion) => void applySuggestion(suggestion)} />
-                          </label>
-                          <div>
-                            <CreatableCombobox label="Correspondent" value={metadata.correspondent} values={core.taxonomies.correspondents} disabled={!core.write_enabled} onChange={(value) => setMetadata({ ...metadata, correspondent: value })} onCreate={(name) => createTaxonomy('correspondent', name)} />
-                            <SuggestionLinks field="correspondent" suggestions={suggestions} busy={busyKey.startsWith('suggestion-')} onApply={(suggestion) => void applySuggestion(suggestion)} />
-                          </div>
-                          <div>
-                            <CreatableCombobox label="Document type" value={metadata.document_type} values={core.taxonomies.document_types} disabled={!core.write_enabled} onChange={(value) => setMetadata({ ...metadata, document_type: value })} onCreate={(name) => createTaxonomy('document_type', name)} />
-                            <SuggestionLinks field="document_type" suggestions={suggestions} busy={busyKey.startsWith('suggestion-')} onApply={(suggestion) => void applySuggestion(suggestion)} />
-                          </div>
-                          <div>
-                            <CreatableCombobox label="Storage path" value={metadata.storage_path} values={core.taxonomies.storage_paths} disabled={!core.write_enabled} onChange={(value) => setMetadata({ ...metadata, storage_path: value })} onCreate={(name) => createTaxonomy('storage_path', name)} />
-                            <SuggestionLinks field="storage_path" suggestions={suggestions} busy={busyKey.startsWith('suggestion-')} onApply={(suggestion) => void applySuggestion(suggestion)} />
-                          </div>
-                        </div>
-
-                        <TagPicker selectedIds={metadata.tags} values={core.taxonomies.tags} disabled={!core.write_enabled} onChange={(tags) => setMetadata({ ...metadata, tags })} onCreate={(name) => createTaxonomy('tag', name)} />
-                        <SuggestionLinks field="tags" suggestions={suggestions} busy={busyKey.startsWith('suggestion-')} onApply={(suggestion) => void applySuggestion(suggestion)} />
-
-                        {(core.document.review_fields || []).length ? (
-                          <div className="intake-form-grid intake-review-fields">
-                            {(core.document.review_fields || []).map((field) => field.editable ? (
-                              field.field_key === 'account_identifier' ? (
-                                <div className="intake-field" key={field.field}>
-                                  <label className="intake-field-label" htmlFor={`review-field-${field.field}`}>
-                                    {field.name}
-                                  </label>
-                                  <input
-                                    id={`review-field-${field.field}`}
-                                    value={metadata.customFields[String(field.field)] || ''}
-                                    disabled={!core.write_enabled}
-                                    onChange={(event) => setMetadata({
-                                      ...metadata,
-                                      customFields: {
-                                        ...metadata.customFields,
-                                        [String(field.field)]: event.target.value,
-                                      },
-                                    })}
-                                  />
-                                  <label className="intake-field-label" htmlFor={`review-field-class-${field.field}`}>
-                                    Identifier type
-                                  </label>
-                                  <select
-                                    id={`review-field-class-${field.field}`}
-                                    value={accountIdentifierClass}
-                                    disabled={!core.write_enabled}
-                                    onChange={(event) =>
-                                      setAccountIdentifierClass(event.target.value as AccountIdentifierClass)
-                                    }
-                                  >
-                                    {ACCOUNT_IDENTIFIER_CLASSES.map((option) => (
-                                      <option key={option.value} value={option.value}>
-                                        {option.label}
-                                      </option>
-                                    ))}
-                                  </select>
-                                  <small>
-                                    {field.recovered_from_document
-                                      ? 'Recovered from document text. Save changes to replace the masked Paperless value.'
-                                      : 'The full value is stored exactly in Paperless.'}
-                                  </small>
-                                </div>
-                              ) : (
-                                <label className="intake-field" key={field.field}>
-                                  <span>{field.name}</span>
-                                  {field.name === 'Document Amount' ? (
-                                    <CurrencyInput
-                                      label={field.name}
-                                      value={metadata.customFields[String(field.field)] || ''}
-                                      disabled={!core.write_enabled}
-                                      allowNegative
-                                      className="intake-currency-input"
-                                      onChange={(value) => setMetadata({ ...metadata, customFields: { ...metadata.customFields, [String(field.field)]: value } })}
-                                    />
-                                  ) : (
-                                    <input
-                                      type={field.data_type === 'date' ? 'date' : ['float', 'decimal', 'integer', 'monetary'].includes(field.data_type || '') ? 'number' : 'text'}
-                                      step={['float', 'decimal', 'monetary'].includes(field.data_type || '') ? '0.01' : undefined}
-                                      value={metadata.customFields[String(field.field)] || ''}
-                                      disabled={!core.write_enabled}
-                                      onChange={(event) => setMetadata({ ...metadata, customFields: { ...metadata.customFields, [String(field.field)]: event.target.value } })}
-                                    />
-                                  )}
-                                </label>
-                              )
-                            ) : (
-                              <div className="intake-readonly-field" key={field.field}>
-                                <span>{field.name}{field.audit ? ' · audit' : ''}</span>
-                                <strong>{String(field.value ?? 'Not set')}</strong>
-                              </div>
-                            ))}
-                          </div>
-                        ) : null}
-                      </div>
+                      <DocumentDetailsFields
+                        core={core} metadata={metadata} setMetadata={setMetadata}
+                        accountIdentifierClass={accountIdentifierClass} setAccountIdentifierClass={setAccountIdentifierClass}
+                        suggestions={suggestions} suggestionSources={suggestionSources}
+                        suggestionsCached={suggestionsCached} loadingSuggestions={loadingSuggestions}
+                        suggestionError={suggestionError} busyKey={busyKey}
+                        createTaxonomy={createTaxonomy} applySuggestion={applySuggestion}
+                      />
                       </DocumentMetadataTab>
                     )
                   ) : null}

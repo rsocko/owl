@@ -18,7 +18,7 @@ import DocumentWorkspaceDocumentView from '../DocumentWorkspaceDocumentView';
 import DocumentPreviewPane, { type PreviewAvailability } from '../DocumentPreviewPane';
 import DocumentSourceRecovery from '../DocumentSourceRecovery';
 import DocumentActionsTab from '../tabs/DocumentActionsTab';
-import DocumentMetadataTab from '../tabs/DocumentMetadataTab';
+import DocumentDetailsEditor from '../DocumentDetailsEditor';
 import DocumentOcrTab from '../tabs/DocumentOcrTab';
 import DocumentRelatedTab from '../tabs/DocumentRelatedTab';
 import DocumentRelationshipsPanel from '../../DocumentRelationshipsPanel';
@@ -314,6 +314,7 @@ export default function ActionsWorkflow() {
   const [tab, setTab] = useState<WorkspaceTab>('actions');
   const [railCollapsed, setRailCollapsed] = useState(false);
   const [actionPanelDirty, setActionPanelDirty] = useState(false);
+  const [detailsDirty, setDetailsDirty] = useState(false);
   const [confirmNotAction, setConfirmNotAction] = useState<number | null>(null);
   const [confirmAllDone, setConfirmAllDone] = useState(false);
   const [availability, setAvailability] = useState<Record<number, PreviewAvailability>>({});
@@ -375,7 +376,9 @@ export default function ActionsWorkflow() {
 
   useEffect(() => {
     if (!toast) return undefined;
-    const timeout = window.setTimeout(() => setToast(null), getToastDuration(toast.tone));
+    const duration = getToastDuration(toast.tone);
+    if (!duration) return undefined;
+    const timeout = window.setTimeout(() => setToast(null), duration);
     return () => window.clearTimeout(timeout);
   }, [toast]);
 
@@ -512,7 +515,7 @@ export default function ActionsWorkflow() {
   useEffect(() => {
     const previous = previousQueue.current;
     previousQueue.current = { actions, groups };
-    if (selectedTodoId !== null || actionPanelDirty) return;
+    if (selectedTodoId !== null || actionPanelDirty || detailsDirty) return;
     if (!groups.length) return;
     const selectedVisible = selectedAction?.document_id != null
       && groups.some((group) => group.documentId === selectedAction.document_id);
@@ -531,11 +534,11 @@ export default function ActionsWorkflow() {
         .find((group) => group != null);
       setSelectedActionId((next ?? groups[0]).primary.id);
     }
-  }, [actionPanelDirty, actions, groups, selectedAction?.document_id, selectedTodoId]);
+  }, [actionPanelDirty, actions, detailsDirty, groups, selectedAction?.document_id, selectedTodoId]);
 
   const selectAction = (actionId: number) => {
-    if (actionPanelDirty) {
-      setToast({ message: 'Save the selected action before switching.', tone: 'error' });
+    if (actionPanelDirty || detailsDirty) {
+      setToast({ message: 'Save or discard your changes before switching.', tone: 'error' });
       return;
     }
     setSelectedTodoId(null);
@@ -590,8 +593,8 @@ export default function ActionsWorkflow() {
   };
 
   const changeStatus = async (action: ActionItem, status: ActionStatus, snoozedUntil?: string) => {
-    if (actionPanelDirty) {
-      setToast({ message: 'Save or discard action edits before choosing an outcome.', tone: 'error' });
+    if (actionPanelDirty || detailsDirty) {
+      setToast({ message: 'Save or discard your changes before choosing an outcome.', tone: 'error' });
       return;
     }
     if (status === 'not_an_action') {
@@ -664,8 +667,8 @@ export default function ActionsWorkflow() {
   };
 
   const nextDocument = () => {
-    if (actionPanelDirty) {
-      setToast({ message: 'Save the selected action before moving to the next document.', tone: 'error' });
+    if (actionPanelDirty || detailsDirty) {
+      setToast({ message: 'Save or discard your changes before moving to the next document.', tone: 'error' });
       return;
     }
     const next = groups[selectedGroupIndex + 1];
@@ -835,8 +838,8 @@ export default function ActionsWorkflow() {
                   key={`todo-${document.id}`}
                   className={`document-workspace-queue-item${selectedTodoId === document.id ? ' active' : ''}`}
                   onClick={() => {
-                    if (actionPanelDirty) {
-                      setToast({ message: 'Save the selected action before switching.', tone: 'error' });
+                    if (actionPanelDirty || detailsDirty) {
+                      setToast({ message: 'Save or discard your changes before switching.', tone: 'error' });
                       return;
                     }
                     setSelectedTodoId(document.id);
@@ -949,12 +952,23 @@ export default function ActionsWorkflow() {
               correspondent: liveDocument?.correspondent_value?.name || 'Not set',
               documentType: liveDocument?.document_type_value?.name || 'Not set',
             }}
-            activeTab="actions"
-            onTabChange={() => undefined}
+            activeTab={tab}
+            onTabChange={(value) => {
+              if ((actionPanelDirty || detailsDirty) && value !== tab) {
+                setToast({ message: detailsDirty ? 'Save or discard details edits before switching tabs.' : 'Save or discard action edits before switching tabs.', tone: 'error' });
+                return;
+              }
+              setTab(value as WorkspaceTab);
+            }}
             headerActions={metadataControls}
             previewUrl={`${endpoints.documents.previewUrl(selectedTodo.id)}#page=1&zoom=page-fit`}
             preview={<DocumentPreviewPane title={(liveDocument ? liveDocument.title : selectedTodo.title) || `Document #${selectedTodo.id}`} previewUrl={`${endpoints.documents.previewUrl(selectedTodo.id)}#page=1&zoom=page-fit`} />}
             tabs={[{
+              key: 'metadata',
+              label: 'Details',
+              content: <DocumentDetailsEditor key={selectedTodo.id} documentId={selectedTodo.id}
+                onDirtyChange={setDetailsDirty} onSaved={() => void refreshDocumentMetadata(selectedTodo.id)} />,
+            }, {
               key: 'actions',
               label: 'Actions',
               content: (
@@ -1016,8 +1030,8 @@ export default function ActionsWorkflow() {
               }}
               activeTab={tab}
               onTabChange={(value) => {
-                if (actionPanelDirty && value !== tab) {
-                  setToast({ message: 'Save or discard action edits before switching tabs.', tone: 'error' });
+                if ((actionPanelDirty || detailsDirty) && value !== tab) {
+                  setToast({ message: detailsDirty ? 'Save or discard details edits before switching tabs.' : 'Save or discard action edits before switching tabs.', tone: 'error' });
                   return;
                 }
                 setTab(value as WorkspaceTab);
@@ -1078,20 +1092,11 @@ export default function ActionsWorkflow() {
               tabs={[
                 {
                   key: 'metadata',
-                  label: 'Metadata',
+                  label: 'Details',
                   content: (
-                    <DocumentMetadataTab
-                      document={{
-                        document_id: selectedGroup.documentId,
-                        title: liveDocument ? liveDocument.title : selectedAction.document_title,
-                        correspondent: liveDocument ? liveDocument.correspondent_value?.name : selectedAction.correspondent,
-                        document_type: liveDocument ? liveDocument.document_type_value?.name : selectedAction.document_type,
-                        document_date: liveDocument ? liveDocument.created : selectedAction.document_date,
-                        date_label: formatDate(liveDocument ? liveDocument.created : selectedAction.document_date),
-                      }}
-                      editHref={`#/inbox?document=${selectedGroup.documentId}&tab=metadata`}
-                      note="Resolving an action never files the document or changes Paperless metadata."
-                    />
+                    <DocumentDetailsEditor key={selectedGroup.documentId} documentId={selectedGroup.documentId}
+                      onDirtyChange={setDetailsDirty}
+                      onSaved={() => void refreshDocumentMetadata(selectedGroup.documentId)} />
                   ),
                 },
                 {
@@ -1173,20 +1178,20 @@ export default function ActionsWorkflow() {
                 <span><strong>{selectedAction.title || `Action #${selectedAction.id}`}</strong><small>{selectedGroup.actions.length > 1 ? 'These outcomes apply only to the selected action.' : 'Choose an outcome or move to the next document.'}</small></span>
               </div>
               {RESOLVED_STATUSES.has(normalizedStatus(selectedAction.status)) ? (
-                <Button disabled={busy !== null} onClick={() => void changeStatus(selectedAction, 'pending')}>Move back to Pending</Button>
+                <Button disabled={busy !== null || detailsDirty} onClick={() => void changeStatus(selectedAction, 'pending')}>Move back to Pending</Button>
               ) : (
                 <div className="lifecycle-buttons">
                   <Button
                     variant="ghost"
-                    disabled={busy !== null || actionPanelDirty}
+                    disabled={busy !== null || actionPanelDirty || detailsDirty}
                     onClick={() => setConfirmNotAction(selectedAction.id)}
                   >
                     Not an action
                   </Button>
-                  <Button variant="ghost" disabled={busy !== null || actionPanelDirty} onClick={() => void changeStatus(selectedAction, 'dismissed')}>Won't do</Button>
+                  <Button variant="ghost" disabled={busy !== null || actionPanelDirty || detailsDirty} onClick={() => void changeStatus(selectedAction, 'dismissed')}>Won't do</Button>
                   <Popover.Root>
                     <Popover.Trigger asChild>
-                      <Button disabled={busy !== null || actionPanelDirty}>Remind me later</Button>
+                      <Button disabled={busy !== null || actionPanelDirty || detailsDirty}>Remind me later</Button>
                     </Popover.Trigger>
                     <Popover.Portal>
                       <Popover.Content className="workspace-popover" sideOffset={6}>
@@ -1198,15 +1203,15 @@ export default function ActionsWorkflow() {
                       </Popover.Content>
                     </Popover.Portal>
                   </Popover.Root>
-                  <Button disabled={busy !== null || actionPanelDirty} onClick={nextDocument}>Next doc</Button>
+                  <Button disabled={busy !== null || actionPanelDirty || detailsDirty} onClick={nextDocument}>Next doc</Button>
                   <div className="done-split-production">
-                    <Button variant="primary" disabled={busy !== null || actionPanelDirty} onClick={() => void changeStatus(selectedAction, 'completed')}>
+                    <Button variant="primary" disabled={busy !== null || actionPanelDirty || detailsDirty} onClick={() => void changeStatus(selectedAction, 'completed')}>
                       <Check size={16} /> Done
                     </Button>
                     {selectedGroup.actions.filter((action) => !RESOLVED_STATUSES.has(normalizedStatus(action.status))).length > 1 ? (
                       <Popover.Root>
                         <Popover.Trigger asChild>
-                          <Button variant="primary" aria-label="More completion options"><ChevronDown size={15} /></Button>
+                          <Button variant="primary" disabled={busy !== null || actionPanelDirty || detailsDirty} aria-label="More completion options"><ChevronDown size={15} /></Button>
                         </Popover.Trigger>
                         <Popover.Portal>
                           <Popover.Content className="workspace-popover" sideOffset={6} align="end">
