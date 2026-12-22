@@ -36,6 +36,7 @@ interface WorkspaceQueueControlsProps {
     placeholder: string;
     ariaLabel: string;
     onChange: (value: string) => void;
+    onSubmit?: (value: string) => void;
   };
   primary: {
     value: string;
@@ -77,7 +78,10 @@ export default function WorkspaceQueueControls({
 
   return (
     <div className="workspace-queue-controls">
-      <div className="document-workspace-search">
+      <form className="document-workspace-search" onSubmit={(event) => {
+        event.preventDefault();
+        search.onSubmit?.(search.value);
+      }}>
         <Search size={16} />
         <input
           ref={searchInputRef}
@@ -94,13 +98,15 @@ export default function WorkspaceQueueControls({
             title="Clear search"
             onClick={() => {
               search.onChange('');
+              search.onSubmit?.('');
               searchInputRef.current?.focus();
             }}
           >
             <X size={14} aria-hidden="true" />
           </button>
         ) : null}
-      </div>
+        {search.onSubmit ? <button type="submit" className="document-workspace-search-submit">Search</button> : null}
+      </form>
 
       <div className={`workspace-control-row${filterGroups.length ? '' : ' without-filters'}`}>
         <Popover.Root>
