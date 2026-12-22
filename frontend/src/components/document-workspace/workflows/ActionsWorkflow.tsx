@@ -5,6 +5,7 @@ import {
   ChevronLeft,
   ChevronRight,
   ExternalLink,
+  RefreshCw,
 } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
@@ -117,6 +118,17 @@ interface TodoDocument {
   id: number;
   title: string | null;
   created: string | null;
+}
+
+interface LiveDocumentCore {
+  document: {
+    id: number;
+    title: string | null;
+    created?: string | null;
+    correspondent_value?: { name: string } | null;
+    document_type_value?: { name: string } | null;
+  };
+  analysis: { status: 'fresh' | 'stale' | 'reanalyzing' | 'failed' | 'not_analyzed' };
 }
 
 interface QueueStatus {
@@ -303,6 +315,13 @@ export default function ActionsWorkflow() {
   const [confirmAllDone, setConfirmAllDone] = useState(false);
   const [availability, setAvailability] = useState<Record<number, PreviewAvailability>>({});
   const [thumbnailErrors, setThumbnailErrors] = useState<Record<number, boolean>>({});
+  const [metadataRefresh, setMetadataRefresh] = useState<{
+    documentId: number;
+    state: 'loading' | 'ready' | 'error';
+    analysis?: LiveDocumentCore['analysis']['status'];
+    document?: LiveDocumentCore['document'];
+  } | null>(null);
+  const metadataRequest = useRef(0);
 
   const loadData = useCallback(async (silent = false) => {
     if (!silent) setLoading(true);
@@ -410,6 +429,61 @@ export default function ActionsWorkflow() {
     ? groups.findIndex((group) => group.documentId === selectedGroup.documentId)
     : -1;
   const selectedDocumentId = selectedGroup?.documentId;
+  const activeDocumentId = selectedTodo?.id ?? selectedDocumentId ?? null;
+  const refreshDocumentMetadata = useCallback(async (documentId: number) => {
+    const requestId = ++metadataRequest.current;
+    setMetadataRefresh((current) => ({
+      documentId,
+      state: 'loading',
+      document: current?.documentId === documentId ? current.document : undefined,
+    }));
+    try {
+      const core = await endpoints.intake.documentCore(documentId) as LiveDocumentCore;
+      if (requestId !== metadataRequest.current) return;
+      if (core.document.id !== documentId) throw new Error('Unexpected document returned');
+      setMetadataRefresh({
+        documentId, state: 'ready', analysis: core.analysis.status, document: core.document,
+      });
+    } catch {
+      if (requestId === metadataRequest.current) {
+        setMetadataRefresh((current) => ({
+          documentId, state: 'error', document: current?.documentId === documentId ? current.document : undefined,
+        }));
+      }
+    }
+  }, []);
+
+  useEffect(() => {
+    if (activeDocumentId !== null) void refreshDocumentMetadata(activeDocumentId);
+    return () => { metadataRequest.current += 1; };
+  }, [activeDocumentId, refreshDocumentMetadata]);
+
+  const metadataStatus = metadataRefresh?.documentId === activeDocumentId ? metadataRefresh : null;
+  const liveDocument = metadataStatus?.document;
+  const metadataControls = activeDocumentId === null ? null : (
+    <>
+      <span role="status">
+        {metadataStatus?.state === 'loading' ? 'Refreshing metadata...' : null}
+        {metadataStatus?.state === 'error' ? 'Paperless refresh failed. Showing last available metadata.' : null}
+        {metadataStatus?.state === 'ready' && metadataStatus.analysis === 'stale'
+          ? 'Analysis is stale: source inputs changed.' : null}
+        {metadataStatus?.state === 'ready' && metadataStatus.analysis === 'failed'
+          ? 'The last analysis failed.' : null}
+        {metadataStatus?.state === 'ready' && metadataStatus.analysis === 'reanalyzing'
+          ? 'Analysis is updating.' : null}
+      </span>
+      {metadataStatus?.state === 'ready' && ['stale', 'failed'].includes(metadataStatus.analysis ?? '') ? (
+        <a className="btn" href={`#/inbox?document=${activeDocumentId}&tab=metadata`}>Re-evaluate in Inbox</a>
+      ) : null}
+      <Button
+        variant="ghost"
+        disabled={metadataStatus?.state === 'loading'}
+        onClick={() => void refreshDocumentMetadata(activeDocumentId)}
+      >
+        <RefreshCw size={16} /> Refresh metadata
+      </Button>
+    </>
+  );
   const onPreviewAvailability = useCallback((value: PreviewAvailability) => {
     if (selectedDocumentId == null) return;
     setAvailability((current) => current[selectedDocumentId] === value
@@ -738,7 +812,10 @@ export default function ActionsWorkflow() {
             </div>
             <div className="document-workspace-queue">
               {todoError ? <ErrorState message={`TODO documents unavailable: ${todoError}`} onRetry={() => void loadData()} /> : null}
-              {lifecycleFilter === 'pending' && !dueFilters.length && !typeFilters.length ? matchingTodoDocuments.map((document) => (
+              {lifecycleFilter === 'pending' && !dueFilters.length && !typeFilters.length ? matchingTodoDocuments.map((document) => {
+                const currentDocument = document.id === activeDocumentId ? liveDocument : undefined;
+                const createdDate = currentDocument ? currentDocument.created : document.created;
+                return (
                 <button
                   type="button"
                   key={`todo-${document.id}`}
@@ -760,20 +837,21 @@ export default function ActionsWorkflow() {
                       onError={() => setThumbnailErrors((current) => ({ ...current, [document.id]: true }))} />
                   )}
                   <span>
-                    <strong>{document.title || `Document #${document.id}`}</strong>
+                    <strong>{(currentDocument ? currentDocument.title : document.title) || `Document #${document.id}`}</strong>
                     <small>TODO · {actions.some((action) => action.document_id === document.id) ? 'Review remaining work' : 'Needs action details'}</small>
                     <time
                       className="document-workspace-queue-created"
-                      dateTime={document.created || undefined}
+                      dateTime={createdDate || undefined}
                       title="Created date"
-                      aria-label={`Created date: ${document.created ? formatDate(document.created) : 'Not set'}`}
+                      aria-label={`Created date: ${createdDate ? formatDate(createdDate) : 'Not set'}`}
                     >
-                      {document.created ? formatDate(document.created) : 'No created date'}
+                      {createdDate ? formatDate(createdDate) : 'No created date'}
                     </time>
                   </span>
                   <ChevronRight size={17} aria-hidden="true" />
                 </button>
-              )) : null}
+                );
+              }) : null}
               {groups.length ? groups.map((group) => {
                 const selected = selectedTodoId === null && selectedAction?.document_id === group.documentId;
                 const types = [...new Set(group.actions.map((action) => normalizeDocumentActionType(action.action_type)))];
@@ -781,7 +859,8 @@ export default function ActionsWorkflow() {
                 const snoozed = group.actions.filter((action) => statusMatches(action, 'snoozed')).length;
                 const resolved = group.actions.filter((action) => statusMatches(action, 'resolved')).length;
                 const amount = group.matchingActions.reduce((sum, action) => sum + (action.amount || 0), 0);
-                const createdDate = groupDocumentDate(group);
+                const currentDocument = group.documentId === activeDocumentId ? liveDocument : undefined;
+                const createdDate = currentDocument ? currentDocument.created : groupDocumentDate(group);
                 const lifecycle = [
                   pending ? `${pending} pending` : '',
                   snoozed ? `${snoozed} reminder${snoozed === 1 ? '' : 's'}` : '',
@@ -802,8 +881,8 @@ export default function ActionsWorkflow() {
                         onError={() => setThumbnailErrors((current) => ({ ...current, [group.documentId]: true }))} />
                     )}
                     <span>
-                      <strong>{group.primary.document_title || `Document #${group.documentId}`}</strong>
-                      <small>{group.primary.correspondent || 'Correspondent not set'} · {group.primary.document_type || 'Type not set'}</small>
+                      <strong>{(currentDocument ? currentDocument.title : group.primary.document_title) || `Document #${group.documentId}`}</strong>
+                      <small>{(currentDocument ? currentDocument.correspondent_value?.name : group.primary.correspondent) || 'Correspondent not set'} · {(currentDocument ? currentDocument.document_type_value?.name : group.primary.document_type) || 'Type not set'}</small>
                       <em>{types.length > 1 ? `${group.actions.length} actions · ${types.join(' + ')}` : types[0]}</em>
                       <small>{lifecycle}</small>
                       {todoDocuments.some((document) => document.id === group.documentId) ? <small>TODO in Paperless</small> : null}
@@ -820,7 +899,7 @@ export default function ActionsWorkflow() {
                         </b>
                         <time
                           className="document-workspace-queue-created"
-                          dateTime={createdDate}
+                          dateTime={createdDate ?? undefined}
                           title="Created date"
                           aria-label={`Created date: ${createdDate ? formatDate(createdDate) : 'Not set'}`}
                         >
@@ -846,15 +925,16 @@ export default function ActionsWorkflow() {
             document={{
               id: selectedTodo.id,
               context: `TODO · Paperless #${selectedTodo.id}`,
-              title: selectedTodo.title || `Document #${selectedTodo.id}`,
-              date: selectedTodo.created ? formatDate(selectedTodo.created) : 'Date not set',
-              correspondent: 'Not set',
-              documentType: 'Not set',
+              title: (liveDocument ? liveDocument.title : selectedTodo.title) || `Document #${selectedTodo.id}`,
+              date: (liveDocument ? liveDocument.created : selectedTodo.created) ? formatDate(liveDocument ? liveDocument.created : selectedTodo.created) : 'Date not set',
+              correspondent: liveDocument?.correspondent_value?.name || 'Not set',
+              documentType: liveDocument?.document_type_value?.name || 'Not set',
             }}
             activeTab="actions"
             onTabChange={() => undefined}
+            headerActions={metadataControls}
             previewUrl={`${endpoints.documents.previewUrl(selectedTodo.id)}#page=1&zoom=page-fit`}
-            preview={<DocumentPreviewPane title={selectedTodo.title || `Document #${selectedTodo.id}`} previewUrl={`${endpoints.documents.previewUrl(selectedTodo.id)}#page=1&zoom=page-fit`} />}
+            preview={<DocumentPreviewPane title={(liveDocument ? liveDocument.title : selectedTodo.title) || `Document #${selectedTodo.id}`} previewUrl={`${endpoints.documents.previewUrl(selectedTodo.id)}#page=1&zoom=page-fit`} />}
             tabs={[{
               key: 'actions',
               label: 'Actions',
@@ -910,17 +990,17 @@ export default function ActionsWorkflow() {
               document={{
                 id: selectedGroup.documentId,
                 context: `Document ${selectedGroupIndex >= 0 ? selectedGroupIndex + 1 : '—'} of ${groups.length} · Paperless #${selectedGroup.documentId}`,
-                title: selectedAction.document_title || `Document #${selectedGroup.documentId}`,
-                date: formatDate(selectedAction.document_date),
-                correspondent: selectedAction.correspondent || 'Not set',
-                documentType: selectedAction.document_type || 'Not set',
+                title: (liveDocument ? liveDocument.title : selectedAction.document_title) || `Document #${selectedGroup.documentId}`,
+                date: formatDate(liveDocument ? liveDocument.created : selectedAction.document_date),
+                correspondent: (liveDocument ? liveDocument.correspondent_value?.name : selectedAction.correspondent) || 'Not set',
+                documentType: (liveDocument ? liveDocument.document_type_value?.name : selectedAction.document_type) || 'Not set',
               }}
               activeTab={tab}
               onTabChange={(value) => setTab(value as WorkspaceTab)}
               previewUrl={previewUrl}
               preview={(
                 <DocumentPreviewPane
-                  title={selectedAction.document_title || `Document #${selectedGroup.documentId}`}
+                  title={(liveDocument ? liveDocument.title : selectedAction.document_title) || `Document #${selectedGroup.documentId}`}
                   previewUrl={previewUrl}
                   paperlessUrl={selectedAction.preview_url}
                   onAvailabilityChange={onPreviewAvailability}
@@ -963,9 +1043,12 @@ export default function ActionsWorkflow() {
               previewClassName="document-workspace-preview"
               panelClassName="document-workspace-panel"
               headerActions={(
-                <a className="btn ghost" href={selectedAction.preview_url || previewUrl} target="_blank" rel="noopener noreferrer">
-                  <ExternalLink size={16} /> Paperless
-                </a>
+                <>
+                  {metadataControls}
+                  <a className="btn ghost" href={selectedAction.preview_url || previewUrl} target="_blank" rel="noopener noreferrer">
+                    <ExternalLink size={16} /> Paperless
+                  </a>
+                </>
               )}
               tabs={[
                 {
@@ -975,11 +1058,11 @@ export default function ActionsWorkflow() {
                     <DocumentMetadataTab
                       document={{
                         document_id: selectedGroup.documentId,
-                        title: selectedAction.document_title,
-                        correspondent: selectedAction.correspondent,
-                        document_type: selectedAction.document_type,
-                        document_date: selectedAction.document_date,
-                        date_label: formatDate(selectedAction.document_date),
+                        title: liveDocument ? liveDocument.title : selectedAction.document_title,
+                        correspondent: liveDocument ? liveDocument.correspondent_value?.name : selectedAction.correspondent,
+                        document_type: liveDocument ? liveDocument.document_type_value?.name : selectedAction.document_type,
+                        document_date: liveDocument ? liveDocument.created : selectedAction.document_date,
+                        date_label: formatDate(liveDocument ? liveDocument.created : selectedAction.document_date),
                       }}
                       editHref={`#/inbox?document=${selectedGroup.documentId}&tab=metadata`}
                       note="Resolving an action never files the document or changes Paperless metadata."
@@ -1033,10 +1116,10 @@ export default function ActionsWorkflow() {
                           key={selectedGroup.documentId}
                           document={{
                             id: selectedGroup.documentId,
-                            title: selectedAction.document_title || `Document #${selectedGroup.documentId}`,
-                            created: selectedAction.document_date,
-                            document_type_name: selectedAction.document_type,
-                            correspondent: selectedAction.correspondent,
+                            title: (liveDocument ? liveDocument.title : selectedAction.document_title) || `Document #${selectedGroup.documentId}`,
+                            created: liveDocument ? liveDocument.created : selectedAction.document_date,
+                            document_type_name: liveDocument ? liveDocument.document_type_value?.name : selectedAction.document_type,
+                            correspondent: liveDocument ? liveDocument.correspondent_value?.name : selectedAction.correspondent,
                             amount: selectedAction.amount,
                           }}
                           onToast={(message, tone) => setToast({ message, tone })}
