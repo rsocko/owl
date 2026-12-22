@@ -247,7 +247,10 @@ def test_core_persists_metadata_for_all_actions_without_changing_decisions(clien
                     human_reviewed=True,
                     version=3,
                 )
-                for title, status in (("Pay MRI balance", "pending"), ("Second action", "completed"))
+                for title, status in (
+                    ("Pay MRI balance", "pending"),
+                    ("Second action", "completed"),
+                )
             ]
         )
         db.commit()
@@ -301,10 +304,15 @@ def test_core_does_not_replace_saved_metadata_when_paperless_fails(client, mock_
 
     db = get_session()
     try:
-        db.add(Action(
-            document_id=42, document_title="Saved title", title="Pay balance",
-            action_type="PAY", version=3,
-        ))
+        db.add(
+            Action(
+                document_id=42,
+                document_title="Saved title",
+                title="Pay balance",
+                action_type="PAY",
+                version=3,
+            )
+        )
         db.commit()
     finally:
         db.close()
