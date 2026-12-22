@@ -161,6 +161,13 @@ function formatDate(value?: string | null) {
   return parsed.toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' });
 }
 
+function formatTransactionDate(value?: string | null) {
+  if (!value) return 'Not provided';
+  const parsed = parseApiDate(value);
+  if (Number.isNaN(parsed.getTime())) return value;
+  return parsed.toLocaleDateString('en-US', { month: 'numeric', day: 'numeric', year: 'numeric' });
+}
+
 function formatCurrency(value?: number | null, currency = 'USD') {
   return value == null ? '—' : value.toLocaleString(undefined, { style: 'currency', currency });
 }
@@ -1186,8 +1193,17 @@ function PaymentCheckPanel({
                 <dl className="payment-candidate">
                   <div><dt>Payee</dt><dd>{item.payee || 'Payee not provided'}{item.match_reasons?.includes('payee_exact') ? <Check className="payment-exact" size={14} aria-label="Exact payee" /> : null}{item.recorded ? <span className="payment-recorded">Recorded</span> : null}</dd></div>
                   <div><dt>Amount</dt><dd>{item.amount == null ? 'Not provided' : formatCurrency(item.amount, item.currency || 'USD')}{item.match_reasons?.includes('amount_exact') ? <Check className="payment-exact" size={14} aria-label="Exact amount" /> : null}</dd></div>
-                  <div><dt>Date</dt><dd>{formatDate(item.transaction_date)}{item.match_reasons?.includes('date_exact') ? <Check className="payment-exact" size={14} aria-label="Exact date" /> : null}<br />{item.status || 'unknown'}</dd></div>
-                  <div><dt>Account</dt><dd>{item.account_display_name || 'Eligible account'}{item.account_last_four ? ` •••• ${item.account_last_four}` : ''}{item.match_reasons?.includes('account_exact') ? <Check className="payment-exact" size={14} aria-label="Exact account" /> : null}</dd></div>
+                  <div><dt>Date</dt><dd>{formatTransactionDate(item.transaction_date)}{item.match_reasons?.includes('date_exact') ? <Check className="payment-exact" size={14} aria-label="Exact date" /> : null}{item.status !== 'posted' ? <><br />{item.status || 'unknown'}</> : null}</dd></div>
+                  <div><dt>Account</dt><dd>
+                    {item.account_display_name && item.account_display_name.length > 22 ? (
+                      <details className="payment-account-name">
+                        <summary>{item.account_display_name.slice(0, 22).trimEnd()}…</summary>
+                        <span>{item.account_display_name}</span>
+                      </details>
+                    ) : item.account_display_name || 'Eligible account'}
+                    {item.account_last_four ? <span className="payment-account-last-four">•••• {item.account_last_four}</span> : null}
+                    {item.match_reasons?.includes('account_exact') ? <Check className="payment-exact" size={14} aria-label="Exact account" /> : null}
+                  </dd></div>
                 </dl>
                   <details className={`payment-score ${['high', 'medium', 'low'].includes(item.confidence || '') ? item.confidence : 'unscored'}`}>
                     <summary aria-label={`Match reasons for ${item.payee || `candidate ${index + 1}`}: ${item.confidence || 'unscored'}${item.score == null ? '' : `, ${item.score.toFixed(0)}% score`}`}>{item.confidence ? item.confidence.slice(0, 1).toUpperCase() : '—'}{item.score == null ? '' : ` · ${item.score.toFixed(0)}%`}</summary>

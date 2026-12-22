@@ -1226,6 +1226,21 @@
   gap: .1rem;
 }
 
+.payment-account-name summary {
+  cursor: pointer;
+}
+
+.payment-candidate-heading .payment-account-name span,
+.payment-candidate-heading .payment-account-last-four {
+  color: inherit;
+  font-size: inherit;
+}
+
+.payment-account-last-four {
+  display: block;
+  white-space: nowrap;
+}
+
 .payment-candidate-actions {
   display: flex;
   align-items: center;
