@@ -241,7 +241,7 @@ describe('Needs Review actions', () => {
     expect(container.querySelector('.document-workspace-detail-host .document-workspace-document')).toBeInTheDocument();
     expect(container.querySelector('.document-workspace-frame-preview > iframe')).toBeInTheDocument();
     expect(screen.getByRole('tab', { name: 'Actions' })).toHaveAttribute('aria-selected', 'true');
-    expect(screen.getByRole('tab', { name: 'Metadata' })).toBeInTheDocument();
+    expect(screen.getByRole('tab', { name: 'Details' })).toBeInTheDocument();
     expect(screen.getByRole('tab', { name: 'OCR' })).toBeInTheDocument();
     expect(screen.queryByRole('checkbox')).toBeNull();
     fireEvent.change(type, { target: { value: 'TASK' } });

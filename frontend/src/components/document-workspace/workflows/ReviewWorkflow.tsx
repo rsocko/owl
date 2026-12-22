@@ -1250,7 +1250,7 @@ export default function ReviewWorkflow() {
                     : undefined}
                   tabs={[
                     { key: 'actions', label: 'Actions' },
-                    { key: 'metadata', label: 'Metadata' },
+                    { key: 'metadata', label: 'Details' },
                     { key: 'ocr', label: 'OCR' },
                   ]}
                 >
@@ -1477,7 +1477,7 @@ export default function ReviewWorkflow() {
                   onTabChange={(key) => setDocumentTab(key as ReviewDocumentTab)}
                   tabs={[
                     { key: 'ocr', label: 'OCR' },
-                    { key: 'metadata', label: 'Metadata' },
+                    { key: 'metadata', label: 'Details' },
                   ]}
                   headerActions={(
                     <div className="btn-group">
