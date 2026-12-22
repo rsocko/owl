@@ -6,6 +6,7 @@ export interface DocumentAction {
   document_id?: number | null;
   document_title?: string | null;
   action_type?: string | null;
+  urgency?: string | null;
   title?: string | null;
   summary?: string | null;
   payee_or_owner?: string | null;
@@ -104,6 +105,25 @@ export function normalizeDocumentActionType(value?: string | null): string {
 export function formatDocumentActionType(type: string): string {
   const label = type.toLowerCase().replace(/[_-]+/g, ' ');
   return label.charAt(0).toUpperCase() + label.slice(1);
+}
+
+export function sortDocumentActionsByUrgency<T extends { urgency?: string | null }>(
+  actions: readonly T[],
+): T[] {
+  const urgencyRank: Record<string, number> = {
+    CRITICAL: 0,
+    HIGH: 1,
+    MEDIUM: 2,
+    LOW: 3,
+  };
+  return actions
+    .map((action, index) => ({ action, index }))
+    .sort((left, right) => {
+      const leftRank = urgencyRank[left.action.urgency?.toUpperCase() ?? ''] ?? 4;
+      const rightRank = urgencyRank[right.action.urgency?.toUpperCase() ?? ''] ?? 4;
+      return leftRank - rightRank || left.index - right.index;
+    })
+    .map(({ action }) => action);
 }
 
 export function formatActionPhone(value: string): string {

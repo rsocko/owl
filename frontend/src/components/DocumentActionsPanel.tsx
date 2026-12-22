@@ -9,6 +9,7 @@ import {
   documentActionDraft,
   formatActionPhone,
   normalizeDocumentActionType,
+  sortDocumentActionsByUrgency,
   type DocumentAction,
   type DocumentActionDraft,
   type DocumentActionStatus,
@@ -20,7 +21,7 @@ import ActionTypeBadge from './ActionTypeBadge';
 import DocumentRelationshipsPanel, { type PaymentReceiptSummary } from './DocumentRelationshipsPanel';
 import DocumentNotesHistory from './DocumentNotesHistory';
 import type { RelatedDocument } from './document-workspace/tabs/DocumentRelatedTab';
-import { Button, EmptyState, ErrorState } from './ui';
+import { Badge, Button, EmptyState, ErrorState } from './ui';
 
 interface PaymentCandidate {
   id: string;
@@ -158,6 +159,25 @@ function formatCurrency(value?: number | null, currency = 'USD') {
   return value == null ? '—' : value.toLocaleString(undefined, { style: 'currency', currency });
 }
 
+function formatUrgency(urgency?: string | null) {
+  switch (urgency?.toUpperCase()) {
+    case 'CRITICAL': return 'Critical';
+    case 'HIGH': return 'High';
+    case 'MEDIUM': return 'Medium';
+    case 'LOW': return 'Low';
+    default: return 'Not set';
+  }
+}
+
+function urgencyTone(urgency?: string | null): 'err' | 'warn' | 'muted' {
+  switch (urgency?.toUpperCase()) {
+    case 'CRITICAL': return 'err';
+    case 'HIGH':
+    case 'MEDIUM': return 'warn';
+    default: return 'muted';
+  }
+}
+
 function formatMatchReason(reason: string) {
   const [kind, ...strengthParts] = reason.split('_');
   const labels: Record<string, string> = {
@@ -237,9 +257,14 @@ export default function DocumentActionsPanel({
   onPaymentDecision?: () => void;
   onOpenNotes?: () => void;
 }) {
+  const [sortByUrgency, setSortByUrgency] = useState(false);
+  const orderedActions = useMemo(
+    () => sortByUrgency ? sortDocumentActionsByUrgency(actions) : actions,
+    [actions, sortByUrgency],
+  );
   const selectedAction = useMemo(
-    () => actions.find((action) => action.id === selectedActionId) ?? actions[0] ?? null,
-    [actions, selectedActionId],
+    () => orderedActions.find((action) => action.id === selectedActionId) ?? orderedActions[0] ?? null,
+    [orderedActions, selectedActionId],
   );
   const [draft, setDraft] = useState<DocumentActionDraft>(() => documentActionDraft(selectedAction));
   const [newActionOpen, setNewActionOpen] = useState(false);
@@ -549,7 +574,20 @@ export default function DocumentActionsPanel({
 
       {actions.length ? (
         <div className="action-set-list">
-          {actions.map((action) => (
+          <div className="action-set-list-header">
+            <label className="action-set-sort-control">
+              Sort by
+              <select
+                aria-label="Sort actions"
+                value={sortByUrgency ? 'urgency' : 'document'}
+                onChange={(event) => setSortByUrgency(event.target.value === 'urgency')}
+              >
+                <option value="document">Document order</option>
+                <option value="urgency">Urgency (highest first)</option>
+              </select>
+            </label>
+          </div>
+          {orderedActions.map((action) => (
             <div className="action-set-row" key={action.id}>
               <button
                 type="button"
@@ -565,7 +603,10 @@ export default function DocumentActionsPanel({
               >
                 <span>
                   <strong><ActionTypeBadge type={action.action_type} /> · {action.title || `Action #${action.id}`}</strong>
-                  <small>{formatDate(action.due_date)}</small>
+                  <span className="action-set-meta">
+                    <Badge tone={urgencyTone(action.urgency)}>{formatUrgency(action.urgency)} urgency</Badge>
+                    <small>{formatDate(action.due_date)}</small>
+                  </span>
                 </span>
                 <em>{action.status === 'not_an_action' ? 'Not an action' : action.status || 'pending'}</em>
               </button>

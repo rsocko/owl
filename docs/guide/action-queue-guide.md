@@ -309,6 +309,9 @@ Actions are bucketed into 3 display severity tiers (mapped from urgency):
 | `focus` | HIGH, MEDIUM | Amber badge, prominent placement |
 | `safe` | LOW | Normal display, no special treatment |
 
+The Actions panel shows each action's urgency and can sort the list by urgency
+from highest to lowest. The default document order is unchanged.
+
 ### Recommended CTAs (Call-to-Action)
 
 Each action includes an AI-recommended primary action button with optional deep links:
