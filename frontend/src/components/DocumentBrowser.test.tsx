@@ -88,6 +88,19 @@ describe('DocumentBrowser', () => {
     await waitFor(() => expect(endpoints.documentViews.browseDocuments).toHaveBeenLastCalledWith(''));
   });
 
+  it('shows a Paperless paid tag instead of the due date without asserting payment', async () => {
+    vi.mocked(endpoints.documentViews.browseCatalog).mockResolvedValue({
+      views: [], correspondents: [], document_types: [], tags: [{ id: 8, name: 'PAID', colour: '#228855' }],
+    });
+    vi.mocked(endpoints.documentViews.browseDocuments).mockResolvedValue({
+      results: [{ id: 42, title: 'Bill', tags: [8], display_fields: [{ label: 'Due date', value: '2026-03-20' }] }],
+      count: 1, next_page: null,
+    });
+    render(<MemoryRouter><DocumentBrowser /></MemoryRouter>);
+    expect(await screen.findByText('PAID tag in Paperless')).toBeInTheDocument();
+    expect(screen.queryByText('Due date: 2026-03-20')).not.toBeInTheDocument();
+  });
+
   it('shows an explicit fallback when a document thumbnail fails', async () => {
     render(<MemoryRouter><DocumentBrowser /></MemoryRouter>);
     const preview = await screen.findByRole('link', { name: 'Open Bill in document review' });

@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { FileText, Grid2X2, List, X } from 'lucide-react';
 import { ApiError, endpoints } from '../lib/api';
+import { formatUsdCurrency } from '../lib/currency';
 import '../styles/document-browser.css';
 
 type Named = { id: number; name: string };
@@ -309,19 +310,27 @@ export default function DocumentBrowser() {
           {page?.custom_fields_available === false ? <p role="status">Paperless custom fields are unavailable for this page.</p> : null}
           {!loading && page && !page.results.length ? <p>No documents match these criteria.</p> : null}
           {!loading && page ? <div className={`browser-documents ${layout} ${size}`}>
-            {page.results.map((document) => <article className="browser-document" key={document.id}>
+            {page.results.map((document) => {
+              const paidTag = document.tags?.some((id) => names.tags.get(id)?.trim().toLocaleLowerCase() === 'paid');
+              const paidField = document.display_fields?.some((field) => field.label === 'Paid' && field.value === true);
+              return <article className="browser-document" key={document.id}>
               <DocumentThumbnail document={document} target={`/document-views/${document.id}${requestQuery ? `?${requestQuery}` : ''}`} />
               <div className="browser-document-body">
                 <Link className="browser-document-title" to={`/document-views/${document.id}${requestQuery ? `?${requestQuery}` : ''}`}>{document.title}</Link>
                 {attention.includes(document.id) ? <p className="browser-attention">Needs attention · Open OWL action</p> : null}
                 <p>{document.created || 'Date not set'}{document.document_type ? ` · ${names.types.get(document.document_type) || `Type #${document.document_type}`}` : ''}</p>
                 {document.correspondent ? <Link to={`/sources/${document.correspondent}`}>{names.correspondents.get(document.correspondent) || `Correspondent #${document.correspondent}`}</Link> : null}
-                {document.display_fields?.filter((field) => field.label !== 'Check number' || /\b(?:check|cheque)\b/i.test(document.document_type ? names.types.get(document.document_type) || '' : '')).map((field) => (
-                  <p key={`${field.label}-${String(field.value)}`}>{field.label}: {typeof field.value === 'boolean' ? field.value ? 'Yes' : 'No' : String(field.value)}</p>
+                {paidTag ? <p>PAID tag in Paperless</p> : paidField ? <p>Paid · Paperless field</p> : null}
+                {document.display_fields?.filter((field) => field.label !== 'Paid'
+                  && (!(paidTag || paidField) || field.label !== 'Due date')
+                  && (field.label !== 'Check number' || /\b(?:check|cheque)\b/i.test(document.document_type ? names.types.get(document.document_type) || '' : ''))).map((field) => (
+                  <p key={`${field.label}-${String(field.value)}`}>{field.label}: {field.label === 'Amount'
+                    ? formatUsdCurrency(field.value) || String(field.value) : String(field.value)}</p>
                 ))}
                 <div>{document.tags?.map((id) => <span className="browser-tag" key={id}><i aria-hidden="true" style={{ backgroundColor: names.tagColours.get(id) }} />{names.tags.get(id) || `Tag #${id}`}</span>)}</div>
               </div>
-            </article>)}
+            </article>;
+            })}
           </div> : null}
           {page && (selectedPage > 1 || page.next_page) ? <nav className="browser-pagination" aria-label="Document pages">
             <button className="btn" disabled={selectedPage <= 1} onClick={() => update({ page: String(selectedPage - 1) }, false)}>Previous</button>
