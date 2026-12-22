@@ -164,12 +164,13 @@ analysis remain explicit through **Inspect OCR**. The searchable-text preview
 is collapsed by default so assessment evidence and actions stay above the fold.
 
 Suggestions are cached by document ID and Paperless `modified` revision for up
-to six hours. Changing the source revision or choosing **Refresh analysis**
+to six hours. Changing the source revision or re-checking with Paperless
 bypasses the snapshot.
 
-**Refresh analysis** reloads Paperless suggestions and forces action analysis
-for the current source revision. It is blocked while metadata edits are
-unsaved, and a changed Paperless revision returns a conflict.
+In Details, **Re-check metadata** can run Paperless AI/ML suggestions, OWL AI
+action analysis, or both. OWL analysis can update extracted metadata and
+inferred actions; save or discard metadata edits first. A changed Paperless
+revision returns a conflict. The workspace **Re-evaluate** action runs both.
 
 **Inspect OCR** enters a focus inspector without leaving Inbox Review. The
 originating queue becomes a compact thumbnail rail, and **Return to review**

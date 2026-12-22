@@ -7,6 +7,8 @@ import '../../styles/document-workspace-inbox.css';
 
 import type { IntakeCore, MetadataDraft, Suggestion, TaxonomyKind, TaxonomyValue } from './documentDetailsModel';
 
+export type MetadataCheck = 'paperless' | 'owl' | 'both';
+
 function tagHierarchy(name: string): { parents: string[]; leaf: string } {
   const parts = name.split(/\s*(?:::|\/|>|›)\s*/).filter(Boolean);
   return { parents: parts.slice(0, -1), leaf: parts.at(-1) || name };
@@ -350,9 +352,10 @@ export default function DocumentDetailsFields({
   busyKey: string;
   createTaxonomy: (kind: TaxonomyKind, name: string) => Promise<void>;
   applySuggestion: (suggestion: Suggestion) => Promise<void>;
-  onRefreshSuggestions?: () => void;
+  onRefreshSuggestions?: (check: MetadataCheck) => void;
 }) {
   const [addedFields, setAddedFields] = useState<string[]>([]);
+  const [check, setCheck] = useState<MetadataCheck>('both');
   const fields = core.document.review_fields || [];
   const documentType = core.taxonomies.document_types.find((item) => String(item.id) === metadata.document_type)?.name || '';
   const financialDocument = /invoice|bill|statement/i.test(documentType);
@@ -373,10 +376,19 @@ export default function DocumentDetailsFields({
   };
   return (
                       <div className="intake-metadata-panel">
-                        {onRefreshSuggestions ? <button type="button" className="btn intake-refresh-suggestions"
-                          disabled={loadingSuggestions} onClick={onRefreshSuggestions}>
-                          <RefreshCw size={15} /> Refresh suggestions
-                        </button> : null}
+                        {onRefreshSuggestions ? <div className="intake-metadata-check">
+                          <label>Check with
+                            <select value={check} disabled={loadingSuggestions || Boolean(busyKey)} onChange={(event) => setCheck(event.target.value as MetadataCheck)}>
+                              <option value="both">Paperless AI/ML and OWL AI</option>
+                              <option value="paperless">Paperless AI/ML only</option>
+                              <option value="owl">OWL AI only</option>
+                            </select>
+                          </label>
+                          <button type="button" className="btn intake-refresh-suggestions"
+                            disabled={loadingSuggestions || Boolean(busyKey)} onClick={() => onRefreshSuggestions(check)}>
+                            <RefreshCw size={15} /> {busyKey === 'refresh' ? 'Checking metadata…' : 'Re-check metadata'}
+                          </button>
+                        </div> : null}
                         {loadingSuggestions ? <div className="intake-inline-state"><RefreshCw className="intake-spin" size={15} /> Loading Paperless suggestions in the background…</div> : null}
                         {suggestionError ? <div className="intake-inline-error">Suggestions unavailable: {suggestionError}</div> : null}
                         {!loadingSuggestions && !suggestionError && !suggestions.length ? (
