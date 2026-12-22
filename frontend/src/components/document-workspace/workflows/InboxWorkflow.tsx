@@ -908,6 +908,10 @@ export default function InboxWorkflow() {
   };
 
   const chooseTab = (next: ReviewTab) => {
+    if (actionPanelDirty && next !== tab) {
+      showToast('Save or discard action edits before switching tabs.', 'error');
+      return;
+    }
     setTab(next);
     updateUrl(selectedId, next);
   };
@@ -936,12 +940,20 @@ export default function InboxWorkflow() {
   };
 
   const selectDocument = (id: number) => {
+    if (actionPanelDirty) {
+      showToast('Save or discard action edits before opening another document.', 'error');
+      return;
+    }
     if (dirty && !window.confirm('Discard unsaved metadata changes and open another document?')) return;
     activateDocument(id);
   };
 
   const reloadCurrentDocument = async () => {
     if (!core) return;
+    if (actionPanelDirty) {
+      showToast('Save or discard action edits before reloading.', 'error');
+      return;
+    }
     if (dirty && !window.confirm('Reload this document and discard your unsaved changes?')) return;
     const documentId = core.document.id;
     setToast(null);
@@ -1173,8 +1185,6 @@ export default function InboxWorkflow() {
       setActions((current) => [...current, created]);
       setSelectedActionId(created.id);
       showToast('Action added.');
-    } catch (error) {
-      showToast(errorMessage(error), 'error');
     } finally {
       setBusyKey('');
     }
@@ -1182,6 +1192,10 @@ export default function InboxWorkflow() {
 
   const refreshAnalysis = async () => {
     if (!core) return;
+    if (actionPanelDirty) {
+      showToast('Save or discard action edits before refreshing analysis.', 'error');
+      return;
+    }
     if (dirty) {
       showToast('Save or discard metadata changes before refreshing analysis.', 'error');
       return;

@@ -16,6 +16,7 @@ export default function CurrencyInput({
   disabled = false,
   allowNegative = false,
   className,
+  autoFocus = false,
 }: {
   value: string;
   onChange: (value: string) => void;
@@ -23,12 +24,14 @@ export default function CurrencyInput({
   disabled?: boolean;
   allowNegative?: boolean;
   className?: string;
+  autoFocus?: boolean;
 }) {
   const [focused, setFocused] = useState(false);
 
   return (
     <input
       aria-label={label}
+      autoFocus={autoFocus}
       className={className}
       inputMode="decimal"
       value={focused ? value : formatUsdCurrency(value) || value}
