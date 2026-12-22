@@ -1123,13 +1123,16 @@ def test_undo_reject_refuses_stale_revision(db) -> None:
         action.id, PaymentCheckRequest(revision="v1:1:1", idempotency_key="check-stale-undo")
     )
     projection = service.finish_check(
-        run.id, _ambiguous_response_with_candidates(run.id, action.document_id),
+        run.id,
+        _ambiguous_response_with_candidates(run.id, action.document_id),
         connector_ref="tyrion-bill-matching-v2",
     )
     rejected = service.review_candidate(
         action.id,
         PaymentCandidateDecisionRequest(
-            action="reject", revision=projection["revision"], idempotency_key="reject-stale-undo",
+            action="reject",
+            revision=projection["revision"],
+            idempotency_key="reject-stale-undo",
             evidence_id=projection["candidates"][0]["id"],
         ),
         actor="owl",
@@ -1137,7 +1140,8 @@ def test_undo_reject_refuses_stale_revision(db) -> None:
     service.review_candidate(
         action.id,
         PaymentCandidateDecisionRequest(
-            action="reject", revision=rejected["payment_check"]["revision"],
+            action="reject",
+            revision=rejected["payment_check"]["revision"],
             idempotency_key="reject-another-candidate",
             evidence_id=projection["candidates"][1]["id"],
         ),
@@ -1147,8 +1151,10 @@ def test_undo_reject_refuses_stale_revision(db) -> None:
         service.review_candidate(
             action.id,
             PaymentCandidateDecisionRequest(
-                action="undo_reject", revision=rejected["payment_check"]["revision"],
-                idempotency_key="undo-stale-rejection", rejection_key="reject-stale-undo",
+                action="undo_reject",
+                revision=rejected["payment_check"]["revision"],
+                idempotency_key="undo-stale-rejection",
+                rejection_key="reject-stale-undo",
             ),
             actor="owl",
         )

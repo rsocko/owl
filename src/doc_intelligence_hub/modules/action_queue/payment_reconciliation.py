@@ -2380,9 +2380,11 @@ class PaymentReconciliationService:
             if not snapshots:
                 raise ValueError("payment_rejection_not_undoable")
             for snapshot in snapshots:
-                case = self.db.query(PaymentReconciliationCase).filter_by(
-                    id=snapshot["case_id"], obligation_id=obligation.id
-                ).one()
+                case = (
+                    self.db.query(PaymentReconciliationCase)
+                    .filter_by(id=snapshot["case_id"], obligation_id=obligation.id)
+                    .one()
+                )
                 edge = self._edge_for_action(obligation.id, case.evidence_id)
                 if (
                     case.active
@@ -2393,9 +2395,7 @@ class PaymentReconciliationService:
                     raise RevisionConflictError("payment_check_revision_conflict")
             for snapshot in snapshots:
                 case = (
-                    self.db.query(PaymentReconciliationCase)
-                    .filter_by(id=snapshot["case_id"])
-                    .one()
+                    self.db.query(PaymentReconciliationCase).filter_by(id=snapshot["case_id"]).one()
                 )
                 edge = self._edge_for_action(obligation.id, case.evidence_id)
                 previous = self._edge_state(edge)
@@ -2415,12 +2415,14 @@ class PaymentReconciliationService:
                 case.revision += 1
             self._recompute_obligation(obligation)
             self.db.flush()
-            self.db.add(PaymentActionReceipt(
-                case_id=receipt.case_id,
-                idempotency_key=request.idempotency_key,
-                payload_digest=_digest(request.model_dump(mode="json", exclude_none=True)),
-                result={"action": "undo_reject"},
-            ))
+            self.db.add(
+                PaymentActionReceipt(
+                    case_id=receipt.case_id,
+                    idempotency_key=request.idempotency_key,
+                    payload_digest=_digest(request.model_dump(mode="json", exclude_none=True)),
+                    result={"action": "undo_reject"},
+                )
+            )
             self.db.commit()
             return {"payment_check": self.payment_projection(action.id), "idempotent": False}
 
@@ -2473,16 +2475,18 @@ class PaymentReconciliationService:
         if request.action != "confirm":
             for case in cases_by_evidence.values():
                 edge = self._edge_for_action(obligation.id, case.evidence_id)
-                undo_snapshot.append({
-                    "case_id": case.id,
-                    "case_revision": case.revision,
-                    "case_state": case.state,
-                    "attention_state": case.attention_state,
-                    "edge_state": edge.state,
-                    "edge_revision": edge.revision,
-                    "manual_precedence": bool(edge.manual_precedence),
-                    "provenance": edge.provenance,
-                })
+                undo_snapshot.append(
+                    {
+                        "case_id": case.id,
+                        "case_revision": case.revision,
+                        "case_state": case.state,
+                        "attention_state": case.attention_state,
+                        "edge_state": edge.state,
+                        "edge_revision": edge.revision,
+                        "manual_precedence": bool(edge.manual_precedence),
+                        "provenance": edge.provenance,
+                    }
+                )
 
         def reject_case(case: PaymentReconciliationCase, key: str) -> None:
             edge = self._edge_for_action(obligation.id, case.evidence_id)
