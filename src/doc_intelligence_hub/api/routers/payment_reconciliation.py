@@ -146,6 +146,9 @@ def _raise_service_error(exc: Exception) -> None:
         "payment_candidate_not_reviewable": (
             "This transaction can no longer be reviewed. Check for payment again."
         ),
+        "payment_rejection_not_undoable": (
+            "This transaction dismissal can no longer be undone. Check for payment again."
+        ),
         "payment_candidate_not_confirmable": (
             "This transaction cannot be recorded as a payment match. "
             "Review its amount, currency, status, and other payment evidence."

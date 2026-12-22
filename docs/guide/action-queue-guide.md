@@ -204,6 +204,8 @@ whether to mark the action done. Conflicting
 evidence, possible double payments, and receipt links are not confirmation of settlement.
 For conflicting evidence, **Not a match** rejects an individually reviewable
 transaction for this obligation without changing other obligations.
+Dismissed transactions can be restored using **Undo**. When multiple transactions
+are shown, **None of these** dismisses all reviewable suggestions, not recorded payments.
 An unallocated alternative can also be confirmed when resolving the conflict is safe;
 transactions already allocated to another obligation cannot be confirmed. The review
 shows the other action and document so the operator can investigate the relationship.

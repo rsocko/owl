@@ -134,12 +134,16 @@ describe('mobile triage', () => {
     render(<MemoryRouter><MobileTriage /></MemoryRouter>);
     fireEvent.click(await screen.findByText('Review 1 transaction'));
     fireEvent.click(screen.getByRole('button', { name: 'Not a match' }));
-    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Not the match' }));
     await waitFor(() => expect(mocks.reviewPayment).toHaveBeenCalledWith('10', expect.objectContaining({
       action: 'reject', revision: 'r1', evidence_id: 'evidence-1',
     })));
     expect(await screen.findByText('1 decision this session')).toBeInTheDocument();
     expect(await screen.findByText('Nothing ready')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Undo' }));
+    await waitFor(() => expect(mocks.reviewPayment).toHaveBeenCalledWith('10', expect.objectContaining({
+      action: 'undo_reject', revision: 'r2', rejection_key: 'owl-review-payment:reject:10:r1:evidence-1',
+    })));
+    expect(await screen.findByText('0 decisions this session')).toBeInTheDocument();
     expect(mocks.check).not.toHaveBeenCalled();
   });
 

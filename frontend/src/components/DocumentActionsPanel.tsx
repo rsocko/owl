@@ -81,12 +81,15 @@ interface PaymentCheck {
   search_context?: PaymentSearchContext | null;
 }
 
-type PaymentCandidateDecision = 'confirm' | 'reject' | 'reject_all';
+type PaymentCandidateDecision = 'confirm' | 'reject' | 'reject_all' | 'undo_reject';
 
 interface PendingPaymentDecision {
   action: PaymentCandidateDecision;
   candidate?: PaymentCandidate;
+  rejectionKey?: string;
 }
+
+export type PaymentDismissalUndo = { actionId: number; rejectionKey: string; revision: string; all: boolean };
 
 const RESOLVED_STATUSES = new Set(['completed', 'dismissed', 'not_an_action']);
 const OPEN_STATUSES = new Set(['pending', 'acknowledged', 'snoozed']);
@@ -237,6 +240,7 @@ export default function DocumentActionsPanel({
   allowChecks = true,
   onBusyChange,
   onPaymentDecision,
+  onPaymentDismissal,
   documentTitle,
   onOpenNotes,
 }: {
@@ -259,6 +263,7 @@ export default function DocumentActionsPanel({
   allowChecks?: boolean;
   onBusyChange?: (busy: boolean) => void;
   onPaymentDecision?: () => void;
+  onPaymentDismissal?: (undo: PaymentDismissalUndo | null) => void;
   onOpenNotes?: () => void;
 }) {
   const [sortByUrgency, setSortByUrgency] = useState(false);
@@ -281,7 +286,7 @@ export default function DocumentActionsPanel({
   const [paymentLoading, setPaymentLoading] = useState(false);
   const [paymentError, setPaymentError] = useState('');
   const [paymentBusy, setPaymentBusy] = useState(false);
-  const [pendingPaymentDecision, setPendingPaymentDecision] = useState<PendingPaymentDecision | null>(null);
+  const [paymentUndo, setPaymentUndo] = useState<{ actionId: number; rejectionKey: string; all: boolean } | null>(null);
   const [selectionWarning, setSelectionWarning] = useState('');
   const [paymentTag, setPaymentTag] = useState<PaymentTagEvidence | null>(null);
   const [duplicateEvidence, setDuplicateEvidence] = useState<RelatedDuplicateEvidence[]>([]);
@@ -342,7 +347,6 @@ export default function DocumentActionsPanel({
   useEffect(() => {
     setPaymentCheck(null);
     setPaymentError('');
-    setPendingPaymentDecision(null);
     if (!selectedAction || normalizeDocumentActionType(selectedAction.action_type) !== 'PAY' || !selectedAction.obligation_id) return;
     let cancelled = false;
     setPaymentLoading(true);
@@ -391,7 +395,6 @@ export default function DocumentActionsPanel({
   }, [paymentCheck?.state, selectedAction]);
 
   const refreshAfterPaymentConflict = async (actionId: number) => {
-    setPendingPaymentDecision(null);
     setPaymentCheck(null);
     try {
       const response = await endpoints.actionQueue.paymentCheck(String(actionId)) as { payment_check: PaymentCheck };
@@ -432,7 +435,6 @@ export default function DocumentActionsPanel({
             await refreshAfterPaymentConflict(actionId);
             return;
           }
-          setPendingPaymentDecision(null);
           setPaymentCheck(null);
           try {
             current = (await endpoints.actionQueue.paymentCheck(String(actionId)) as { payment_check: PaymentCheck }).payment_check;
@@ -497,27 +499,38 @@ export default function DocumentActionsPanel({
   const reviewPaymentCandidate = async (decision: PendingPaymentDecision) => {
     if (!selectedAction || !paymentCheck) return;
     const evidenceId = decision.candidate?.id;
+    const actionId = selectedAction.id;
+    const idempotencyKey = [
+      'owl-review-payment',
+      decision.action,
+      actionId,
+      paymentCheck.revision,
+      evidenceId || 'all',
+    ].join(':');
     setPaymentBusy(true);
     setPaymentError('');
     try {
       const response = await endpoints.actionQueue.reviewPaymentCandidate(
-        String(selectedAction.id),
+        String(actionId),
         {
           action: decision.action,
           revision: paymentCheck.revision,
-          idempotency_key: [
-            'owl-review-payment',
-            decision.action,
-            selectedAction.id,
-            paymentCheck.revision,
-            evidenceId || 'all',
-          ].join(':'),
+          idempotency_key: idempotencyKey,
           ...(evidenceId ? { evidence_id: evidenceId } : {}),
+          ...(decision.rejectionKey ? { rejection_key: decision.rejectionKey } : {}),
         },
       ) as { payment_check: PaymentCheck };
+      if (selectedActionIdRef.current !== actionId) return;
       setPaymentCheck(response.payment_check);
-      setPendingPaymentDecision(null);
-      if (triageMode) onPaymentDecision?.();
+      setPaymentUndo(decision.action === 'reject' || decision.action === 'reject_all'
+        ? { actionId, rejectionKey: idempotencyKey, all: decision.action === 'reject_all' }
+        : null);
+      if (triageMode) {
+        onPaymentDismissal?.(decision.action === 'reject' || decision.action === 'reject_all'
+          ? { actionId, rejectionKey: idempotencyKey, revision: response.payment_check.revision, all: decision.action === 'reject_all' }
+          : null);
+        onPaymentDecision?.();
+      }
       if (triageMode || (decision.action === 'confirm' && decision.candidate?.status === 'posted')) {
         await onRefresh();
       }
@@ -818,14 +831,16 @@ export default function DocumentActionsPanel({
                   return;
                 }
                 setPaymentError('');
-                if (action === 'confirm') {
-                  void reviewPaymentCandidate({ action, candidate });
-                } else {
-                  setPendingPaymentDecision({ action, candidate });
-                }
+                void reviewPaymentCandidate({ action, candidate });
               }}
             />
                 ) : <div className="payment-evidence-source"><span className="payment-evidence-label"><CircleDollarSign size={16} /> Transactions</span><span>No linked payment obligation.</span></div>}
+                {!triageMode && paymentUndo?.actionId === selectedAction.id ? (
+                  <div role="status">
+                    {paymentUndo.all ? 'Transaction suggestions dismissed.' : 'Transaction dismissed.'}{' '}
+                    <Button size="sm" disabled={paymentBusy || dirty} onClick={() => void reviewPaymentCandidate({ action: 'undo_reject', rejectionKey: paymentUndo.rejectionKey })}>Undo</Button>
+                  </div>
+                ) : null}
                 {relatedPaymentEvidence.length > 0 && OPEN_STATUSES.has((selectedAction.status || 'pending').toLowerCase()) ? (
                   <div className="payment-evidence-source payment-evidence-documents">
                     <span className="payment-evidence-label"><Link2 size={16} aria-hidden="true" /> Related</span>
@@ -886,45 +901,6 @@ export default function DocumentActionsPanel({
         </div>
       ) : null}
 
-      {pendingPaymentDecision && selectedAction && paymentCheck ? (
-        <div className="workspace-dialog-backdrop">
-          <section role="dialog" aria-modal="true" aria-labelledby="review-payment-candidate-title" className="workspace-dialog">
-            <h2 id="review-payment-candidate-title">
-              {pendingPaymentDecision.action === 'reject_all'
-                  ? 'None of these transactions match?'
-                  : ['no_match', 'posted_match', 'conflict'].includes(paymentCheck.state)
-                    ? 'Mark this as not the match?'
-                    : 'Discard this candidate?'}
-            </h2>
-            <p>
-              {pendingPaymentDecision.action === 'reject_all'
-                  ? 'OWL will reject every suggested transaction. The payment action will remain open.'
-                  : paymentCheck.state === 'conflict'
-                    ? 'OWL will reject this transaction for this obligation. Other obligations will not be changed, and this action will remain open.'
-                    : paymentCheck.state === 'no_match' || paymentCheck.state === 'posted_match'
-                    ? 'OWL will record that this transaction is not the payment and remove it from the ranked results.'
-                    : 'OWL will remove this transaction from the candidate list. You can run the payment check again later.'}
-            </p>
-            {paymentError ? <p className="workspace-dialog-error" role="alert">{paymentError}</p> : null}
-            <div>
-              <Button onClick={() => setPendingPaymentDecision(null)} disabled={paymentBusy}>Cancel</Button>
-              <Button
-                variant="danger"
-                disabled={paymentBusy}
-                onClick={() => void reviewPaymentCandidate(pendingPaymentDecision)}
-              >
-                {paymentBusy
-                  ? 'Saving…'
-                  : pendingPaymentDecision.action === 'reject_all'
-                      ? 'Reject all candidates'
-                      : ['no_match', 'posted_match', 'conflict'].includes(paymentCheck.state)
-                        ? 'Not the match'
-                        : 'Discard candidate'}
-              </Button>
-            </div>
-          </section>
-        </div>
-      ) : null}
     </div>
   );
 }
@@ -1114,6 +1090,9 @@ function PaymentCheckPanel({
   const postedResults = paymentCheck?.state === 'posted_match';
   const pendingResults = paymentCheck?.state === 'pending_match';
   const rankedPostedResults = postedResults && candidates.length > 1;
+  const rejectableCount = candidates.filter((item) => item.can_reject ?? (
+    closestResults || postedResults || paymentCheck?.state === 'multiple_matches'
+  )).length;
   const candidateHeading = paymentCheck?.state === 'multiple_matches'
     ? 'Candidates requiring review'
     : closestResults
@@ -1254,29 +1233,14 @@ function PaymentCheckPanel({
           <span>Choose the transaction that belongs to this obligation.</span>
         </div>
       ) : null}
-      {paymentCheck?.state === 'multiple_matches' ? (
+      {candidates.length > 1 ? (
         <div className="payment-check-confirm">
-          <span>Review each transaction, or reject all suggestions.</span>
+          <span>{rejectableCount ? 'Review each transaction, or dismiss all reviewable suggestions.' : 'No reviewable suggestions to dismiss.'}</span>
           <div className="payment-review-actions">
             <Button
               variant="ghost"
               size="sm"
-              disabled={busy}
-              onClick={() => onReviewCandidate('reject_all')}
-            >
-              None of these
-            </Button>
-          </div>
-        </div>
-      ) : null}
-      {closestResults && candidates.length ? (
-        <div className="payment-check-confirm">
-          <span>Review the ranked results or confirm that none belongs to this payment.</span>
-          <div className="payment-review-actions">
-            <Button
-              variant="ghost"
-              size="sm"
-              disabled={busy}
+              disabled={busy || rejectableCount === 0}
               onClick={() => onReviewCandidate('reject_all')}
             >
               None of these
