@@ -1482,6 +1482,7 @@ async def get_intake_relationship_candidates(
                 ]
                 reference_matches: dict[int, list[str]] = {}
             elif search:
+
                 async def find_document_by_id(value: int) -> list[dict]:
                     try:
                         return [await client.get_document(value)]
@@ -1519,12 +1520,14 @@ async def get_intake_relationship_candidates(
                         searches.append(find_document_by_id(int(query)))
                 batches = await _await_relationship_check(request, asyncio.gather(*searches))
                 scan_truncated = any(len(batch) > 200 for batch in batches)
-                documents = list({
-                    document["id"]: document
-                    for batch in batches
-                    for document in batch[:200]
-                    if isinstance(document.get("id"), int)
-                }.values())
+                documents = list(
+                    {
+                        document["id"]: document
+                        for batch in batches
+                        for document in batch[:200]
+                        if isinstance(document.get("id"), int)
+                    }.values()
+                )
                 reference_matches = {}
             elif query:
                 documents = await _await_relationship_check(

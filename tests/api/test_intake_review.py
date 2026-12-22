@@ -601,7 +601,8 @@ def test_numeric_related_search_includes_full_text_and_custom_field_matches(clie
     async def lookup(**kwargs):
         if "custom_field_query" in kwargs:
             assert kwargs["custom_field_query"] == [
-                "OR", [[13, "exact", 1978], [14, "icontains", "1978"]]
+                "OR",
+                [[13, "exact", 1978], [14, "icontains", "1978"]],
             ]
             return [check]
         if kwargs.get("query") == "1978":
@@ -626,7 +627,10 @@ def test_numeric_search_handles_missing_id_and_batches_custom_fields(client, moc
         for field_id in range(1, 23)
     ]
     request = httpx.Request("GET", "http://paperless.test/api/documents/1978/")
-    missing = httpx.HTTPStatusError("Not found", request=request, response=httpx.Response(404, request=request))
+    missing = httpx.HTTPStatusError(
+        "Not found", request=request, response=httpx.Response(404, request=request)
+    )
+
     def get_document(doc_id):
         if doc_id == 42:
             return _document()

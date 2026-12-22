@@ -221,7 +221,8 @@ async def test_list_documents_serializes_custom_field_query(monkeypatch):
     paperless = PaperlessClient(base_url="https://paperless.test", token="test-token")
     await paperless.list_documents(custom_field_query=["OR", [[13, "icontains", "1978"]]])
     assert json.loads(requests_seen[0].url.params["custom_field_query"]) == [
-        "OR", [[13, "icontains", "1978"]]
+        "OR",
+        [[13, "icontains", "1978"]],
     ]
 
 
