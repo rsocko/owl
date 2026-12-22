@@ -960,8 +960,9 @@ function RelatedPaymentDocument({
   const title = item?.title || inboxDocument?.title || lookup?.title || `Document #${documentId}`;
   return (
     <article className="payment-receipt">
-      <button type="button" className="payment-receipt-thumb" onClick={() => onPreview(title)} aria-label={`Preview ${title}`}>
+      <button type="button" className="payment-receipt-thumb" onClick={() => onPreview(title)} aria-label={`View ${title}`}>
         <img src={endpoints.documents.thumbnailUrl(documentId)} alt="" loading="lazy" />
+        <span className="related-thumbnail-label">View</span>
       </button>
       <div>
         <strong>{title}</strong>

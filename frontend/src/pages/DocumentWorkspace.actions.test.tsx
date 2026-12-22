@@ -4,6 +4,23 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import DocumentWorkspace from './DocumentWorkspace';
 import { ApiError } from '../lib/api';
 
+vi.mock('../lib/relationshipOperations', () => {
+  const empty: unknown[] = [];
+  return {
+    relationshipOperations: { subscribe: () => () => {}, snapshot: () => empty },
+    trackRelationshipOperation: async (_context: unknown, request: () => Promise<unknown>) => request(),
+  };
+});
+
+async function runDuplicateScan() {
+  const section = (await screen.findByRole('heading', { name: 'Suggested' })).closest('section')!;
+  const details = section.querySelector('details')!;
+  if (!details.open) fireEvent.click(details.querySelector('summary')!);
+  const more = within(section).getByText('More', { selector: 'summary' });
+  if (!more.closest('details')!.open) fireEvent.click(more);
+  fireEvent.click(within(section).getByRole('button', { name: 'Run duplicate scan' }));
+}
+
 vi.mock('../components/OcrFocusInspector', () => ({
   default: ({ documentId, onReturn }: { documentId: number; onReturn?: () => void }) => (
     <section aria-label="OCR focus inspector">
@@ -663,7 +680,7 @@ describe('DocumentWorkspace actions mode', () => {
     expect((await within(summary).findByText('Receipts: Unavailable')).parentElement).toHaveClass('unavailable');
     fireEvent.click(await screen.findByText('Review documents (1 linked, 1 possible)'));
     expect(screen.getByText(/Linked document #303 was not found/)).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Preview Possible receipt' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'View Possible receipt' })).toBeInTheDocument();
   });
 
   it('keeps a linked receipt green when the separate suggestion search is limited', async () => {
@@ -768,7 +785,7 @@ describe('DocumentWorkspace actions mode', () => {
     expect(screen.getByText('Linked receipt')).toBeInTheDocument();
     expect(screen.getByText('Receipt 404')).toBeInTheDocument();
     expect(screen.queryByText('Receipt 405')).not.toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: 'Preview Linked receipt' }));
+    fireEvent.click(screen.getByRole('button', { name: 'View Linked receipt' }));
     expect(screen.getByRole('link', { name: 'PDF in new tab' })).toHaveAttribute('href', '/preview/303');
     expect(screen.getByRole('link', { name: 'Open in OWL' })).toHaveAttribute('href', '/document-views/303');
     expect(await screen.findByRole('link', { name: 'Open in Paperless' })).toHaveAttribute(
@@ -811,7 +828,7 @@ describe('DocumentWorkspace actions mode', () => {
     }));
     renderWorkspace();
     fireEvent.click(await screen.findByText('Review documents (1 linked, 2 possible)'));
-    const cards = screen.getAllByRole('button', { name: /Preview Receipt 40/ }).map((button) => button.closest('article')!);
+    const cards = screen.getAllByRole('button', { name: /View Receipt 40/ }).map((button) => button.closest('article')!);
     expect(within(cards[0]).getByText('Receipt 405')).toBeInTheDocument();
     expect(within(cards[0]).getByText('Date: 12/20/2025')).toBeInTheDocument();
     expect(relationshipCandidatesMock).toHaveBeenCalledWith(
@@ -1165,12 +1182,12 @@ describe('DocumentWorkspace actions mode', () => {
     renderWorkspace();
     await screen.findByRole('heading', { name: 'Utility bill' });
     fireEvent.click(screen.getByRole('tab', { name: /^Related(?:,|$)/ }));
-    fireEvent.click(await screen.findByRole('button', { name: 'Check for duplicates' }));
-    expect(await screen.findByRole('button', { name: 'Preview Bill copy' })).toBeInTheDocument();
-    expect(screen.getByText('Possible duplicate', { selector: 'span' })).toBeInTheDocument();
+    await runDuplicateScan();
+    expect(await screen.findByRole('button', { name: 'View Bill copy' })).toBeInTheDocument();
+    expect(screen.getByText('Possible duplicate', { selector: '.related-relationship-badge' })).toBeInTheDocument();
     expect(screen.getByText('Same correspondent and reference')).toBeInTheDocument();
     expect(screen.getByRole('link', { name: 'PAY: Pay electric bill' })).toHaveAttribute('href', '/actions/8');
-    expect(screen.getByLabelText('Relationship type for Bill copy')).toHaveValue('possible_duplicate');
+    expect(screen.getByLabelText('Relationship type for Bill copy').closest('.related-relationship-select')).toHaveTextContent('Possible duplicate');
     expect(checkDuplicatesMock).toHaveBeenCalledWith({ document_id: 101 });
     expect(updateActionMock).not.toHaveBeenCalled();
   });
@@ -1181,9 +1198,9 @@ describe('DocumentWorkspace actions mode', () => {
     renderWorkspace();
     await screen.findByRole('heading', { name: 'Utility bill' });
     fireEvent.click(screen.getByRole('tab', { name: /^Related(?:,|$)/ }));
-    fireEvent.click(await screen.findByRole('button', { name: 'Check for duplicates' }));
+    await runDuplicateScan();
     expect(await screen.findByRole('alert')).toHaveTextContent('Paperless is unavailable');
-    fireEvent.click(screen.getByRole('button', { name: 'Check for duplicates' }));
+    await runDuplicateScan();
     expect(await screen.findByText('No possible matches found with the available document evidence.')).toBeInTheDocument();
   });
 
@@ -1196,8 +1213,8 @@ describe('DocumentWorkspace actions mode', () => {
     renderWorkspace();
     await screen.findByRole('heading', { name: 'Utility bill' });
     fireEvent.click(screen.getByRole('tab', { name: /^Related(?:,|$)/ }));
-    fireEvent.click(await screen.findByRole('button', { name: 'Check for duplicates' }));
-    await screen.findByRole('button', { name: 'Preview Bill copy' });
+    await runDuplicateScan();
+    await screen.findByRole('button', { name: 'View Bill copy' });
     fireEvent.click(screen.getByRole('button', { name: 'Add link' }));
     await waitFor(() => expect(createRelationshipMock).toHaveBeenCalledWith(expect.objectContaining({
       source_document_id: 101, target_document_id: 202, relationship_type: 'possible_duplicate', provenance: 'user',
@@ -1223,15 +1240,16 @@ describe('DocumentWorkspace actions mode', () => {
     renderWorkspace();
     await screen.findByRole('heading', { name: 'Utility bill' });
     fireEvent.click(screen.getByRole('tab', { name: /^Related(?:,|$)/ }));
-    await screen.findByRole('button', { name: 'Preview Bill copy' });
-    fireEvent.click(screen.getByRole('button', { name: 'Check for duplicates' }));
-    expect(await screen.findByText('Possible duplicate', { selector: 'span' })).toBeInTheDocument();
-    expect(screen.getAllByRole('button', { name: 'Preview Bill copy' })).toHaveLength(1);
+    await screen.findByRole('button', { name: 'View Bill copy' });
+    await runDuplicateScan();
+    expect(await screen.findByText('Possible duplicate', { selector: '.related-relationship-badge' })).toBeInTheDocument();
+    expect(screen.getAllByRole('button', { name: 'View Bill copy' })).toHaveLength(1);
     expect(screen.getByText('correspondent match')).toBeInTheDocument();
     expect(screen.getByText('Same correspondent and reference')).toBeInTheDocument();
     const relationshipType = screen.getByLabelText('Relationship type for Bill copy');
-    expect(relationshipType).toHaveValue('possible_duplicate');
-    fireEvent.change(relationshipType, { target: { value: 'related' } });
+    expect(relationshipType.closest('.related-relationship-select')).toHaveTextContent('Possible duplicate');
+    fireEvent.keyDown(relationshipType, { key: 'ArrowDown', code: 'ArrowDown' });
+    fireEvent.click(screen.getByRole('option', { name: 'Related document' }));
     fireEvent.click(screen.getByRole('button', { name: 'Add link' }));
     await waitFor(() => expect(createRelationshipMock).toHaveBeenCalledWith(expect.objectContaining({
       relationship_type: 'related',
@@ -1255,15 +1273,16 @@ describe('DocumentWorkspace actions mode', () => {
     fireEvent.click(screen.getByRole('tab', { name: /^Related(?:,|$)/ }));
 
     const relationshipType = await screen.findByLabelText('Relationship type for Later notice');
-    expect(relationshipType).toHaveValue('related');
-    expect(Array.from(relationshipType.querySelectorAll('option')).map((option) => option.textContent)).toEqual([
-      'Choose relationship',
+    expect(relationshipType.closest('.related-relationship-select')).toHaveTextContent('Related document');
+    fireEvent.keyDown(relationshipType, { key: 'ArrowDown', code: 'ArrowDown' });
+    expect(screen.getAllByRole('option').map((option) => option.textContent)).toEqual([
       'Payment receipt / evidence',
       'Add to recurring series',
       'Possible duplicate',
       'Related document',
       'Replacement / supersedes',
     ]);
+    fireEvent.keyDown(relationshipType, { key: 'Escape', code: 'Escape' });
 
     fireEvent.click(screen.getByRole('button', { name: 'Add link' }));
     await waitFor(() => expect(createRelationshipMock).toHaveBeenCalledWith(expect.objectContaining({
@@ -1295,11 +1314,12 @@ describe('DocumentWorkspace actions mode', () => {
     await screen.findByRole('heading', { name: 'Utility bill' });
     fireEvent.click(screen.getByRole('tab', { name: /^Related(?:,|$)/ }));
     expect(await screen.findByText(/Possible series:/)).toHaveTextContent('Utility statements');
-    fireEvent.click(screen.getByRole('button', { name: 'Check for duplicates' }));
+    await runDuplicateScan();
     const type = await screen.findByLabelText('Relationship type for Prior bill');
-    await waitFor(() => expect(type).toHaveValue('possible_duplicate'));
+    await waitFor(() => expect(type.closest('.related-relationship-select')).toHaveTextContent('Possible duplicate'));
     expect(screen.queryByText(/Possible series:/)).not.toBeInTheDocument();
-    fireEvent.change(type, { target: { value: 'series_membership' } });
+    fireEvent.keyDown(type, { key: 'ArrowDown', code: 'ArrowDown' });
+    fireEvent.click(screen.getByRole('option', { name: 'Add to recurring series' }));
     fireEvent.click(screen.getByRole('button', { name: 'Add to series' }));
     await waitFor(() => expect(addSeriesMembersMock).toHaveBeenCalledWith('s1', [101, 202]));
     expect(createRelationshipMock).not.toHaveBeenCalled();
@@ -1320,7 +1340,7 @@ describe('DocumentWorkspace actions mode', () => {
     renderWorkspace();
     await screen.findByRole('heading', { name: 'Utility bill' });
     fireEvent.click(screen.getByRole('tab', { name: /^Related(?:,|$)/ }));
-    fireEvent.click(await screen.findByRole('button', { name: 'Check for duplicates' }));
+    await runDuplicateScan();
     expect(await screen.findByText('Already related')).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Add link' }));
     await waitFor(() => expect(createRelationshipMock).toHaveBeenCalledWith(expect.objectContaining({
@@ -1347,11 +1367,11 @@ describe('DocumentWorkspace actions mode', () => {
     renderWorkspace();
     await screen.findByRole('heading', { name: 'Utility bill' });
     fireEvent.click(screen.getByRole('tab', { name: /^Related(?:,|$)/ }));
-    fireEvent.click(await screen.findByRole('button', { name: 'Check for duplicates' }));
+    await runDuplicateScan();
     expect(await screen.findByText('Duplicate check complete. New matches appear below.')).toBeInTheDocument();
     const suggested = screen.getByRole('heading', { name: 'Suggested' }).closest('section')!;
-    expect(within(suggested).queryByRole('button', { name: 'Preview Dismissed copy' })).not.toBeInTheDocument();
-    expect(within(suggested).queryByRole('button', { name: 'Preview Confirmed copy' })).not.toBeInTheDocument();
+    expect(within(suggested).queryByRole('button', { name: 'View Dismissed copy' })).not.toBeInTheDocument();
+    expect(within(suggested).queryByRole('button', { name: 'View Confirmed copy' })).not.toBeInTheDocument();
   });
 
   it('shows a confirmed duplicate in related documents', async () => {
@@ -1394,7 +1414,7 @@ describe('DocumentWorkspace actions mode', () => {
     expect(within(evidence).getByText('· $82.45')).toBeInTheDocument();
     expect(within(evidence).queryByText(/PAID tag ·/)).not.toBeInTheDocument();
     expect(within(evidence).queryByText('Obligation settled')).not.toBeInTheDocument();
-    fireEvent.click(within(evidence).getByRole('button', { name: 'Preview Bill copy' }));
+    fireEvent.click(within(evidence).getByRole('button', { name: 'View Bill copy' }));
     expect(await screen.findByRole('link', { name: 'PDF in new tab' })).toHaveAttribute('href', '/preview/202');
     fireEvent.click(screen.getByTitle('Close (Esc)'));
     expect(updateActionMock).not.toHaveBeenCalled();
@@ -1489,7 +1509,7 @@ describe('DocumentWorkspace actions mode', () => {
     expect(relationshipCandidatesMock).toHaveBeenCalledWith(101, '404', {
       correspondent: '', documentType: '', amount: '', createdAfter: '',
     }, { signal: expect.any(AbortSignal) });
-    expect(screen.getByRole('combobox', { name: 'Relationship type for Receipt 404' })).toHaveValue('payment_evidence');
+    expect(screen.getByRole('combobox', { name: 'Relationship type for Receipt 404' }).closest('.related-relationship-select')).toHaveTextContent('Payment receipt / evidence');
     fireEvent.click(screen.getAllByRole('button', { name: 'Add link' })[0]);
     await waitFor(() => expect(createPaymentEvidenceMock).toHaveBeenCalledWith({
       left_document_id: 101, right_document_id: 404,
@@ -1902,8 +1922,8 @@ describe('DocumentWorkspace actions mode', () => {
     renderWorkspace();
     await screen.findByRole('heading', { name: 'Corrected bill' });
     fireEvent.click(screen.getByRole('button', { name: /Insurance renewal/ }));
-    expect(await screen.findByRole('button', { name: 'Preview Corrected bill' })).toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: 'Preview Utility bill' })).not.toBeInTheDocument();
+    expect(await screen.findByRole('button', { name: 'View Corrected bill' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'View Utility bill' })).not.toBeInTheDocument();
   });
 
   it('retains cached metadata on failure and lets the user retry', async () => {

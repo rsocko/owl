@@ -320,6 +320,33 @@ before using **Retry missing note**; Paperless does not provide an idempotency
 key, so exactly-once delivery cannot be guaranteed. A reopened and subsequently
 completed action creates a new completion note.
 
+### Related documents and suggestions
+
+**Related** opens with linked document cards. Document type and relationship are
+separate badges; relationship colors also appear in the link selector. Amount,
+document date and structured invoice number are shown when available. Checkmarks
+indicate exact field matches, not approximate amounts or references inferred only
+from titles. Confidence badges expand to show suggestion evidence.
+
+Choose **Cards**, **List** or **Timeline** for linked documents. With more than
+three items, linked documents and suggestions each have their own type and
+relationship filters and sort controls. Linked cards can also group by document
+type or relationship; Timeline remains chronological. Date gaps are highlighted
+only at 60 days or more: a receipt before its invoice is red; other long gaps are
+amber. Ordinary payment offsets remain neutral. **More → Run duplicate scan** is
+a read-only check for additional candidates, not an automatic link or removal.
+
+Linking remains server-confirmed, not optimistic. OWL saves the link before
+projecting it to Paperless. Switching documents does not cancel a save; app-wide
+notices retain the original document names, result and any sync failure. Closing
+or reloading the browser while a save is unconfirmed prompts a warning. An
+interrupted response is **Save not confirmed**, not proof that the link was lost:
+use **Check status** to read OWL before retrying. Confirmed links remain saved even
+when Paperless sync fails; **Retry sync** retries only the projection, without
+creating another link. Pending and failed projections are stored in OWL and
+remain visible after reloading. Payment evidence never completes a PAY action
+automatically.
+
 ### Unavailable source documents
 
 When a preview fails, OWL checks whether the document can still be read in

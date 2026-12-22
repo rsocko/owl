@@ -66,7 +66,7 @@ describe('DocumentSeriesDetail', () => {
     fireEvent.change(screen.getByLabelText('Find documents'), { target: { value: '1234' } });
     expect(screen.getByText('March checking statement')).toBeInTheDocument();
     expect(screen.queryByText('Savings statement')).not.toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: 'Open March checking statement' }));
+    fireEvent.click(screen.getByRole('button', { name: 'View document: March checking statement' }));
     expect(screen.getByTitle('Preview of March checking statement')).toHaveAttribute('src', '/preview/4');
     fireEvent.keyDown(window, { key: 'Escape' });
     expect(screen.queryByTitle('Preview of March checking statement')).not.toBeInTheDocument();

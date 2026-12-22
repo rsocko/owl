@@ -19,7 +19,7 @@ export function SourceDocumentList({
           {onToggle ? <input type="checkbox" aria-label={`Select ${document.title}`}
             checked={selected?.includes(document.id) ?? false}
             onChange={() => onToggle(document.id)} /> : null}
-          <button type="button" className="source-document-thumb" aria-label={`Preview ${document.title}`}
+          <button type="button" className="source-document-thumb" aria-label={`View ${document.title}`}
             onClick={() => onPreview(document)}>
             <img src={endpoints.statements.documentThumb(String(document.id))} alt="" loading="lazy" />
           </button>
@@ -32,7 +32,7 @@ export function SourceDocumentList({
               : 'Account unresolved'} · Paperless #{document.id}</small>
           </div>
           <button type="button" className="source-document-open" onClick={() => onPreview(document)}
-            aria-label={`Open ${document.title}`}>Open</button>
+            aria-label={`View document: ${document.title}`}>View</button>
         </div>
       ))}
     </div>
