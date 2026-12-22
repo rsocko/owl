@@ -978,6 +978,14 @@
 }
 
 .payment-evidence-status, .payment-transaction-status { flex: 1; min-width: 9rem; font-size: .72rem; }
+.payment-check-heading > .payment-check-controls { display: grid; justify-items: end; gap: .25rem; }
+.payment-check-controls small { color: var(--text-muted); font-size: .66rem; }
+.payment-linked-evidence { margin: .6rem 0; font-size: .68rem; }
+.payment-linked-evidence > p { margin: .2rem 0; color: var(--text-muted); }
+.payment-linked-evidence ul { margin: .35rem 0 0; padding: 0; list-style: none; }
+.payment-linked-evidence li { padding: .4rem 0; border-top: 1px solid var(--border); overflow-wrap: anywhere; }
+.payment-linked-evidence li > div + div { margin-top: .2rem; color: var(--text-muted); }
+.payment-linked-document { padding: 0; border: 0; background: none; color: var(--accent); cursor: pointer; font: inherit; text-decoration: underline; text-underline-offset: .15em; }
 .payment-evidence-status { display: flex; align-items: center; flex-wrap: wrap; gap: .45rem; }
 .payment-evidence-status small { color: var(--text-muted); }
 .payment-paid-tag { padding: .2rem .45rem; border-radius: .25rem; color: #195b36; background: #e2f1e7; font-size: .65rem; }

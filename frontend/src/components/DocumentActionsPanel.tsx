@@ -49,6 +49,22 @@ interface PaymentCandidate {
   allocated_actions?: { action_id: number; document_id: number; document_title?: string | null; action_title?: string | null }[];
 }
 
+interface LinkedPaymentEvidence {
+  id: string;
+  kind: 'receipt' | 'transaction' | 'other';
+  payee: string | null;
+  amount: number | null;
+  allocated_amount: number | null;
+  currency: string | null;
+  date: string | null;
+  status: string | null;
+  account_display_name: string | null;
+  account_last_four: string | null;
+  link_origin: 'user' | 'automatic' | 'imported';
+  document_id: number | null;
+  document_title: string | null;
+}
+
 interface PaymentSearchContext {
   window_start?: string | null;
   window_end?: string | null;
@@ -77,6 +93,7 @@ interface PaymentCheck {
   message?: string | null;
   revision: string;
   candidates: PaymentCandidate[];
+  linked_evidence?: LinkedPaymentEvidence[];
   coverage?: { recorded_amount: number; expected_amount: number; currency: string; covers_total: boolean } | null;
   checked_at?: string | null;
   search_context?: PaymentSearchContext | null;
@@ -120,6 +137,10 @@ function receiptBadge(summary: PaymentReceiptSummary | null): EvidenceBadge {
   return { text: 'None found', tone: 'neutral' };
 }
 
+function hasRecordedPartialPayment(check: PaymentCheck): boolean {
+  return Boolean(check.coverage && check.coverage.recorded_amount > 0 && !check.coverage.covers_total);
+}
+
 function transactionBadge(check: PaymentCheck | null, loading: boolean, error: string, linked: boolean): EvidenceBadge {
   if (!linked) return { text: 'No obligation', tone: 'neutral' };
   if (loading || check?.state === 'checking') return { text: 'Checking', tone: 'neutral' };
@@ -135,7 +156,7 @@ function transactionBadge(check: PaymentCheck | null, loading: boolean, error: s
   if (check.state === 'stale') return { text: [...counts, 'Stale'].join(' · '), tone: 'review' };
   if (check.state === 'conflict') return { text: [...counts, 'Conflict'].join(' · '), tone: 'review' };
   if (check.state === 'possible_double_payment') return { text: [...counts, 'Possible double payment'].join(' · '), tone: 'review' };
-  if (check.state === 'partial_payment') return { text: [...counts, 'Partial payment'].join(' · '), tone: 'review' };
+  if (check.state === 'partial_payment' && hasRecordedPartialPayment(check)) return { text: [...counts, 'Partial payment recorded'].join(' · '), tone: 'review' };
   if (possible) return { text: counts.join(' · '), tone: 'review' };
   if (check.state === 'no_match') return { text: recorded ? `${recorded} matched · no new matches` : 'No matches', tone: recorded ? 'present' : 'neutral' };
   if (check.state === 'confirmed') return { text: recorded ? `${recorded} matched` : 'Confirmed', tone: 'present' };
@@ -835,6 +856,7 @@ export default function DocumentActionsPanel({
               obligationAmount={selectedAction.amount}
               allowChecks={allowChecks}
               onCheck={() => void checkForPayment()}
+              onPreviewDocument={(documentId, title) => setRelatedPreview({ documentId, title })}
               onReviewCandidate={(action, candidate) => {
                 if (dirty || newActionDirty) {
                   setSelectionWarning('Save or discard action edits before reviewing payment.');
@@ -1091,6 +1113,7 @@ function PaymentCheckPanel({
   obligationAmount,
   allowChecks,
   onCheck,
+  onPreviewDocument,
   onReviewCandidate,
 }: {
   paymentCheck: PaymentCheck | null;
@@ -1101,6 +1124,7 @@ function PaymentCheckPanel({
   obligationAmount?: number | null;
   allowChecks: boolean;
   onCheck: () => void;
+  onPreviewDocument: (documentId: number, title: string) => void;
   onReviewCandidate: (action: PaymentCandidateDecision, candidate?: PaymentCandidate) => void;
 }) {
   const candidates = paymentCheck && !['unchecked', 'checking', 'source_unavailable'].includes(paymentCheck.state)
@@ -1131,7 +1155,7 @@ function PaymentCheckPanel({
     pending_match: 'Pending payment found',
     multiple_matches: 'Multiple possible payments',
     no_match: 'No payment found',
-    partial_payment: 'Obligation partially covered',
+    partial_payment: paymentCheck && hasRecordedPartialPayment(paymentCheck) ? 'Partial payment recorded' : 'Transactions need review',
     source_unavailable: 'Payment source unavailable',
     stale: 'Payment result is stale',
     conflict: 'Conflicting payment evidence',
@@ -1143,18 +1167,55 @@ function PaymentCheckPanel({
       <div className="payment-check-heading">
         <span className="payment-evidence-label"><CircleDollarSign size={16} /> Transactions</span>
         <div className="payment-transaction-status" aria-live="polite">{loading ? 'Loading payment status…' : unavailable ? 'Payment status unavailable' : stateLabel[paymentCheck?.state || 'unchecked']}</div>
-        {allowChecks ? <Button size="sm" disabled={!eligible || loading || checking} onClick={onCheck}>
-          <RefreshCw size={15} className={checking ? 'spin' : ''} /> {checking ? 'Checking…' : unavailable ? 'Retry check' : paymentCheck?.state === 'unchecked' ? 'Check for payment' : 'Check again'}
-        </Button> : null}
+        <div className="payment-check-controls">
+          {allowChecks ? <Button size="sm" disabled={!eligible || loading || checking} onClick={onCheck}>
+            <RefreshCw size={15} className={checking ? 'spin' : ''} /> {checking ? 'Checking…' : unavailable ? 'Retry check' : paymentCheck?.state === 'unchecked' ? 'Check for payment' : 'Check again'}
+          </Button> : null}
+          {paymentCheck?.checked_at ? <small>Last checked {formatApiDateTime(paymentCheck.checked_at)}</small> : null}
+        </div>
       </div>
-      <p role={error ? 'alert' : undefined}>{error || paymentCheck?.message || (allowChecks ? 'Search eligible financial accounts for a matching transaction.' : 'Showing previously discovered payment evidence.')}</p>
+      {error || paymentCheck?.state !== 'partial_payment' ? (
+        <p role={error ? 'alert' : undefined}>{error || paymentCheck?.message || (allowChecks ? 'Search eligible financial accounts for a matching transaction.' : 'Showing previously discovered payment evidence.')}</p>
+      ) : null}
       {paymentCheck?.coverage ? (
         <p role="status">
           Recorded posted payments: {formatCurrency(paymentCheck.coverage.recorded_amount, paymentCheck.coverage.currency)} of {formatCurrency(paymentCheck.coverage.expected_amount, paymentCheck.coverage.currency)}.
           {paymentCheck.state === 'confirmed' ? '' : paymentCheck.coverage.covers_total ? ' The amount is covered; mark the action done when ready.' : ' The action remains open.'}
         </p>
       ) : null}
-      {paymentCheck?.checked_at ? <p>Last checked {formatApiDateTime(paymentCheck.checked_at)}</p> : null}
+      {paymentCheck?.linked_evidence?.length ? (
+        <section className="payment-linked-evidence" aria-label="Linked payment evidence">
+          <strong>Linked evidence</strong>
+          <p>Links are evidence, not proof of payment.</p>
+          <ul>
+            {paymentCheck.linked_evidence.map((item) => {
+              const documentId = item.document_id;
+              const documentTitle = item.document_title || (documentId != null ? `Document #${documentId}` : null);
+              const origin = { user: 'User-linked', automatic: 'Automatically linked', imported: 'Imported link' }[item.link_origin];
+              const formatAmount = (amount: number) => item.currency ? formatCurrency(amount, item.currency) : `${amount.toLocaleString()} (currency unknown)`;
+              return (
+                <li key={item.id}>
+                  <div>
+                    <strong>{item.kind === 'receipt' ? 'Receipt' : item.kind === 'transaction' ? 'Transaction' : 'Other evidence'}</strong>
+                    {documentTitle && documentId != null ? (
+                      <> · <button type="button" className="payment-linked-document" onClick={() => onPreviewDocument(documentId, documentTitle)}>{documentTitle}</button></>
+                    ) : item.payee ? <> · {item.payee}</> : null}
+                  </div>
+                  <div>
+                    {item.amount != null ? formatAmount(item.amount) : 'Amount not provided'}
+                    {item.allocated_amount != null && item.allocated_amount !== item.amount ? ` · Linked amount: ${formatAmount(item.allocated_amount)}` : ''}
+                    {' · '}{origin}
+                    {item.status ? ` · Source status: ${item.status}` : ''}
+                    {item.date ? ` · ${formatTransactionDate(item.date)}` : ''}
+                    {item.account_display_name ? ` · ${item.account_display_name}` : ''}
+                    {item.account_last_four ? ` · •••• ${item.account_last_four}` : ''}
+                  </div>
+                </li>
+              );
+            })}
+          </ul>
+        </section>
+      ) : null}
       <details className="payment-review-disclosure">
         <summary>Review {candidates.length ? `${candidates.length} ${candidates.length === 1 ? 'transaction' : 'transactions'}` : 'results'} <ChevronDown size={15} /></summary>
       {searchContext ? (

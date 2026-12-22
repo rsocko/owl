@@ -618,6 +618,9 @@ def test_active_check_and_confirmation_leave_action_open(client, app) -> None:
         "allocated_actions": [],
     }
     assert checked_payment["search_context"]["eligible_account_count"] == 3
+    live_payment = client.get("/api/payment-reconciliation/v2/actions/701").json()["payment_check"]
+    assert live_payment["linked_evidence"][0]["kind"] == "transaction"
+    assert live_payment["linked_evidence"][0]["link_origin"] == "automatic"
 
     refreshed = client.get("/api/action-queue/actions").json()[0]
     assert refreshed["payment_check"]["candidates"][0]["can_reject"] is True
