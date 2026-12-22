@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
-import { ChevronLeft, ChevronRight, FileText, Grid2X2, List, X } from 'lucide-react';
+import { ChevronLeft, ChevronRight, Columns2, FileText, Grid2X2, List, X } from 'lucide-react';
 import Select from 'react-select';
 import { ApiError, endpoints } from '../lib/api';
 import { BrowseDocument } from '../pages/BrowseDocumentDetail';
@@ -425,12 +425,17 @@ export default function DocumentBrowser() {
           <div className="browser-resultbar"><strong>{loading ? 'Loading documents…' : page ? `${page.count} ${page.count === 1 ? 'document' : 'documents'}` : 'Documents unavailable'}</strong>
             <div className="browser-controls">
               {layout !== 'split' ? <label>Preview size <select value={size} onChange={(event) => setSize(event.target.value)}><option value="small">Small</option><option value="medium">Medium</option><option value="large">Large</option></select></label> : null}
-              <button type="button" className="btn browser-layout-toggle" onClick={() => changeLayout(layout === 'grid' ? 'list' : 'grid')}
-                aria-label={`Switch to ${layout === 'grid' ? 'list' : 'grid'} view`}>
-                {layout === 'grid' ? <List size={16} aria-hidden="true" /> : <Grid2X2 size={16} aria-hidden="true" />}
-                {layout === 'grid' ? 'List' : 'Grid'}
-              </button>
-              <button type="button" className="btn" aria-pressed={layout === 'split'} onClick={() => changeLayout('split')}>Split</button>
+              <div className="browser-layout-selector" role="group" aria-label="Document layout">
+                <button type="button" aria-label="Grid view" title="Grid view" aria-pressed={layout === 'grid'} onClick={() => changeLayout('grid')}>
+                  <Grid2X2 size={16} aria-hidden="true" />
+                </button>
+                <button type="button" aria-label="List view" title="List view" aria-pressed={layout === 'list'} onClick={() => changeLayout('list')}>
+                  <List size={16} aria-hidden="true" />
+                </button>
+                <button type="button" aria-label="Split view" title="Split view" aria-pressed={layout === 'split'} onClick={() => changeLayout('split')}>
+                  <Columns2 size={16} aria-hidden="true" />
+                </button>
+              </div>
             </div>
           </div>
           {layout !== 'split' && pageError ? <div role="alert"><p>{pageError}</p><button className="btn" onClick={() => setPageRevision((current) => current + 1)}>Retry documents</button></div> : null}
