@@ -97,6 +97,13 @@ interface CompletionOffer {
   reason: string;
 }
 
+export interface PaymentReceiptSummary {
+  documentId: number;
+  linked: number;
+  possible: number;
+  status: 'loading' | 'ready' | 'limited' | 'unavailable';
+}
+
 const RELATIONSHIP_LABELS: Record<RelationshipType, string> = {
   follows: 'Related document',
   supersedes: 'Replacement / supersedes',
@@ -131,6 +138,7 @@ export default function DocumentRelationshipsPanel({
   additionalEvidence = [],
   paymentEvidenceOnly = false,
   checkNumbers = [],
+  onPaymentEvidenceSummary,
 }: {
   document: CurrentDocument;
   onToast: (message: string, tone?: 'success' | 'error') => void;
@@ -139,11 +147,13 @@ export default function DocumentRelationshipsPanel({
   additionalEvidence?: LinkedEvidence[];
   paymentEvidenceOnly?: boolean;
   checkNumbers?: string[];
+  onPaymentEvidenceSummary?: (summary: PaymentReceiptSummary) => void;
 }) {
   const [relationships, setRelationships] = useState<DocumentRelationship[]>([]);
   const [suggestions, setSuggestions] = useState<RelationshipCandidate[]>([]);
   const [checkSuggestions, setCheckSuggestions] = useState<RelationshipCandidate[]>([]);
   const [checkLookupError, setCheckLookupError] = useState('');
+  const [checkResultsLimited, setCheckResultsLimited] = useState(false);
   const [checkingChecks, setCheckingChecks] = useState(false);
   const [searchResults, setSearchResults] = useState<RelationshipCandidate[]>([]);
   const [query, setQuery] = useState('');
@@ -274,6 +284,7 @@ export default function DocumentRelationshipsPanel({
   useEffect(() => {
     setCheckSuggestions([]);
     setCheckLookupError('');
+    setCheckResultsLimited(false);
     if (!paymentEvidenceOnly || !checkNumbersKey) {
       setCheckingChecks(false);
       return;
@@ -288,7 +299,7 @@ export default function DocumentRelationshipsPanel({
         .filter((candidate) => candidate.recommendation.reason_codes.includes('check_number_match'));
       setCheckSuggestions([...new Map(matches.map((candidate) => [candidate.document.id, candidate])).values()]);
       if (responses.some((response) => response.scan_truncated || response.results_truncated)) {
-        setCheckLookupError('Check document results are limited. Search Related for more.');
+        setCheckResultsLimited(true);
       }
     }).catch((reason: unknown) => {
       if (!controller.signal.aborted) setCheckLookupError(reason instanceof Error ? `Check document lookup failed: ${reason.message}` : 'Check document lookup failed.');
@@ -796,16 +807,28 @@ export default function DocumentRelationshipsPanel({
     );
   };
 
+  const isPaymentEvidence = (reasons: string[]) => reasons.some(
+    (reason) => reason === 'payment_evidence' || reason === 'possible_payment_receipt' || reason === 'check_number_match',
+  );
+  const linked = relationships.filter((item) => item.relationship_type === 'supports' && isPaymentEvidence(item.reason_codes));
+  const linkedReceipts = additionalEvidence.filter((item) => item.role?.toLowerCase() === 'receipt'
+    && !linked.some((relationship) => relationship.source_document_id === item.document_id || relationship.target_document_id === item.document_id));
+  const possible = visibleSuggestions.filter((item) => item.recommendation.relationship_type === 'supports'
+    && isPaymentEvidence(item.recommendation.reason_codes)
+    && !linkedReceipts.some((receipt) => receipt.document_id === item.document.id));
+  const receiptStatus: PaymentReceiptSummary['status'] = error || dismissalError || suggestionErrors.length || checkLookupError
+    ? 'unavailable'
+    : loading || checking > 0 || checkingChecks || dismissed === null
+      ? 'loading'
+      : suggestionsLimited || checkResultsLimited ? 'limited' : 'ready';
+  const linkedCount = linked.length + linkedReceipts.length;
+  const possibleCount = possible.length;
+
+  useEffect(() => {
+    if (paymentEvidenceOnly) onPaymentEvidenceSummary?.({ documentId: document.id, linked: linkedCount, possible: possibleCount, status: receiptStatus });
+  }, [document.id, linkedCount, possibleCount, receiptStatus, paymentEvidenceOnly, onPaymentEvidenceSummary]);
+
   if (paymentEvidenceOnly) {
-    const isPaymentEvidence = (reasons: string[]) => reasons.some(
-      (reason) => reason === 'payment_evidence' || reason === 'possible_payment_receipt' || reason === 'check_number_match',
-    );
-    const linked = relationships.filter((item) => item.relationship_type === 'supports' && isPaymentEvidence(item.reason_codes));
-    const linkedReceipts = additionalEvidence.filter((item) => item.role?.toLowerCase() === 'receipt'
-      && !linked.some((relationship) => relationship.source_document_id === item.document_id || relationship.target_document_id === item.document_id));
-    const possible = visibleSuggestions.filter((item) => item.recommendation.relationship_type === 'supports'
-      && isPaymentEvidence(item.recommendation.reason_codes)
-      && !linkedReceipts.some((receipt) => receipt.document_id === item.document.id));
     return (
       <div className="payment-receipts">
         <details>
@@ -815,6 +838,7 @@ export default function DocumentRelationshipsPanel({
           {error ? <ErrorState message={`Related documents unavailable: ${error}`} onRetry={() => void load()} /> : null}
           {checking || checkingChecks ? <p role="status">Checking for related documents…</p> : null}
           {checkLookupError ? <p role="alert">{checkLookupError}</p> : null}
+          {checkResultsLimited ? <p>Check document results are limited. Search Related for more.</p> : null}
           {suggestionErrors.map((message) => <p role="alert" key={message}>{message}</p>)}
           {dismissalError ? <ErrorState message={dismissalError} onRetry={() => void load()} /> : null}
           {suggestionsLimited ? <p>Suggestions are limited. Use Related to search for other documents.</p> : null}
@@ -856,7 +880,7 @@ export default function DocumentRelationshipsPanel({
               </div>
             </article>
           ))}
-          {!loading && !checking && !checkingChecks && !checkLookupError && !error && !dismissalError && !suggestionErrors.length && !linked.length && !linkedReceipts.length && !possible.length ? <p>No linked or suggested receipts.</p> : null}
+          {!loading && !checking && !checkingChecks && !checkLookupError && !checkResultsLimited && !error && !dismissalError && !suggestionErrors.length && !linked.length && !linkedReceipts.length && !possible.length ? <p>No linked or suggested receipts.</p> : null}
           {suggestionErrors.length ? <Button size="sm" onClick={() => void load()}>Retry documents</Button> : null}
         </details>
         {completionOffer ? (

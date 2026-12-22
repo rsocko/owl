@@ -554,6 +554,80 @@ describe('DocumentWorkspace actions mode', () => {
     expect(updateActionMock).not.toHaveBeenCalled();
   });
 
+  it('summarizes possible and recorded evidence without completing the action', async () => {
+    actionsMock.mockResolvedValue({
+      actions: actions.map((action) => action.id === 1 ? { ...action, obligation_id: 'obligation-1' } : action),
+      total: actions.length,
+    });
+    refreshPaymentTagMock.mockResolvedValue({ payment_tag: { state: 'fresh', suggested: true, dismissed: false } });
+    relationshipCandidatesMock.mockResolvedValue({ candidates: [{
+      document: { id: 404, title: 'Possible receipt', thumbnail_url: '/thumb/404', preview_url: '/preview/404' },
+      recommendation: { relationship_type: 'supports', reason_codes: ['possible_payment_receipt'], confidence: 0.9 },
+    }] });
+    paymentCheckMock.mockResolvedValue({ payment_check: { state: 'multiple_matches', revision: 'v1', candidates: [
+      { id: 'recorded', recorded: true },
+      { id: 'possible', recorded: false, can_reject: true },
+    ] } });
+    renderWorkspace();
+    const summary = await screen.findByRole('group', { name: 'Evidence summary' });
+    expect((await within(summary).findByText('Paperless: PAID tag')).parentElement).toHaveClass('present');
+    expect((await within(summary).findByText('Receipts: 1 linked · 1 possible')).parentElement).toHaveClass('review');
+    expect((await within(summary).findByText('Transactions: 1 matched · 1 possible')).parentElement).toHaveClass('review');
+    fireEvent.click(await screen.findByText('Review documents (1 linked, 1 possible)'));
+    fireEvent.click(screen.getByRole('button', { name: 'Dismiss' }));
+    expect((await within(summary).findByText('Receipts: 1 linked')).parentElement).toHaveClass('present');
+    expect(updateActionMock).not.toHaveBeenCalled();
+  });
+
+  it('distinguishes unavailable sources from unchecked and absent evidence', async () => {
+    actionsMock.mockResolvedValue({
+      actions: actions.map((action) => action.id === 1 ? { ...action, obligation_id: 'obligation-1' } : action),
+      total: actions.length,
+    });
+    refreshPaymentTagMock.mockRejectedValue(new Error('Paperless unavailable'));
+    relationshipCandidatesMock.mockRejectedValue(new Error('Search unavailable'));
+    renderWorkspace();
+    const summary = await screen.findByRole('group', { name: 'Evidence summary' });
+    expect((await within(summary).findByText('Paperless: Unavailable')).parentElement).toHaveClass('unavailable');
+    expect((await within(summary).findByText('Receipts: Unavailable')).parentElement).toHaveClass('unavailable');
+    expect((await within(summary).findByText('Transactions: Not checked')).parentElement).toHaveClass('neutral');
+  });
+
+  it('does not report missing receipts while suggestions are still loading', async () => {
+    actionsMock.mockResolvedValue({
+      actions: actions.map((action) => action.id === 1 ? { ...action, linked_documents: [] } : action),
+      total: actions.length,
+    });
+    const resolveCandidates: Array<(value: { candidates: never[] }) => void> = [];
+    relationshipCandidatesMock.mockImplementation(() => new Promise((resolve) => { resolveCandidates.push(resolve); }));
+    renderWorkspace();
+    const summary = await screen.findByRole('group', { name: 'Evidence summary' });
+    expect(await within(summary).findByText('Receipts: Checking')).toBeInTheDocument();
+    await waitFor(() => expect(resolveCandidates).toHaveLength(2));
+    await act(async () => {
+      resolveCandidates.forEach((resolve) => resolve({ candidates: [] }));
+    });
+    expect((await within(summary).findByText('Receipts: None found')).parentElement).toHaveClass('neutral');
+    expect((await within(summary).findByText('Paperless: No PAID tag')).parentElement).toHaveClass('neutral');
+  });
+
+  it.each([
+    ['no_match', [{ id: 'closest' }], 'No matches', 'neutral'],
+    ['posted_match', [{ id: 'candidate' }], '1 possible', 'review'],
+    ['posted_match', [{ id: 'recorded', recorded: true }], '1 matched', 'present'],
+    ['stale', [], 'Stale', 'review'],
+    ['source_unavailable', [], 'Unavailable', 'unavailable'],
+  ])('summarizes transaction state %s', async (state, candidates, label, tone) => {
+    actionsMock.mockResolvedValue({
+      actions: actions.map((action) => action.id === 1 ? { ...action, obligation_id: 'obligation-1' } : action),
+      total: actions.length,
+    });
+    paymentCheckMock.mockResolvedValue({ payment_check: { state, revision: 'v1', candidates } });
+    renderWorkspace();
+    const summary = await screen.findByRole('group', { name: 'Evidence summary' });
+    expect((await within(summary).findByText(`Transactions: ${label}`)).parentElement).toHaveClass(tone);
+  });
+
   it('only completes the selected payment when the user confirms the PAID suggestion', async () => {
     refreshPaymentTagMock.mockResolvedValue({
       payment_tag: { state: 'fresh', suggested: true, checked_at: '2026-10-18T12:00:00Z' },
