@@ -898,11 +898,13 @@ class PaperlessClient:
         ordering: str | None,
         page: int,
         page_size: int,
+        include_custom_fields: bool = True,
     ) -> dict[str, Any]:
         params: dict[str, Any] = {
             "page": page,
             "page_size": page_size,
-            "fields": "id,title,created,added,correspondent,document_type,tags",
+            "fields": "id,title,created,added,correspondent,document_type,tags"
+            + (",custom_fields" if include_custom_fields else ""),
         }
         if saved_view is not None:
             view = await self.get_saved_view(saved_view)
@@ -942,7 +944,13 @@ class PaperlessClient:
                 params["tags__id__all"] = str(tag)
             if ordering is not None:
                 params["ordering"] = ordering
-        result = await self._browse_page("/api/documents/", params)
+        try:
+            result = await self._browse_page("/api/documents/", params)
+        except httpx.HTTPStatusError as exc:
+            if not include_custom_fields or exc.response.status_code != 400:
+                raise
+            params["fields"] = "id,title,created,added,correspondent,document_type,tags"
+            result = await self._browse_page("/api/documents/", params)
         allowed_fields = (
             "id",
             "title",
@@ -952,13 +960,62 @@ class PaperlessClient:
             "document_type",
             "tags",
         )
+        display_names = {
+            "document amount": "Amount",
+            "action amount": "Amount",
+            "document due date": "Due date",
+            "invoice number": "Invoice number",
+            "check number": "Check number",
+            "cheque number": "Check number",
+            "paid": "Paid",
+        }
+        documents = [
+            {key: document[key] for key in allowed_fields if key in document}
+            for document in result["results"]
+        ]
+        custom_fields_available = include_custom_fields and all(
+            isinstance(document.get("custom_fields"), list) for document in result["results"]
+        )
+        if result["results"] and custom_fields_available:
+            try:
+                definitions = await self.list_custom_fields()
+                if not isinstance(definitions, list):
+                    raise ValueError("Invalid custom field definitions")
+                names = {
+                    item["id"]: display_names[item["name"].strip().casefold()]
+                    for item in definitions
+                    if isinstance(item, dict)
+                    and isinstance(item.get("id"), int)
+                    and isinstance(item.get("name"), str)
+                    and item["name"].strip().casefold() in display_names
+                }
+                for source, target in zip(result["results"], documents, strict=True):
+                    fields = []
+                    for field in source["custom_fields"]:
+                        if (
+                            not isinstance(field, dict)
+                            or not isinstance(field.get("field"), int)
+                            or field["field"] not in names
+                        ):
+                            continue
+                        value = field.get("value")
+                        if not isinstance(value, (str, int, float, bool)) or value == "":
+                            continue
+                        if names[field["field"]] == "Paid" and not isinstance(value, bool):
+                            continue
+                        if len(str(value)) > 200:
+                            continue
+                        fields.append({"label": names[field["field"]], "value": value})
+                    if fields:
+                        target["display_fields"] = fields
+            except (RuntimeError, ValueError, httpx.HTTPError, PaperlessError, CircuitOpenError):
+                logger.warning("Paperless browse custom fields are unavailable")
+                custom_fields_available = False
         return {
-            "results": [
-                {key: document[key] for key in allowed_fields if key in document}
-                for document in result["results"]
-            ],
+            "results": documents,
             "count": result["count"],
             "next_page": page + 1 if result["next"] is not None else None,
+            "custom_fields_available": custom_fields_available if include_custom_fields else None,
         }
 
     async def preview_browse_view(

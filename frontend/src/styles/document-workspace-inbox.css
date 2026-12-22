@@ -1296,6 +1296,11 @@
   padding-top: 1rem;
   border-top: 1px solid var(--border);
 }
+.intake-field-group > summary { display: flex; align-items: center; justify-content: space-between; gap: .75rem; cursor: pointer; }
+.intake-add-field { display: inline-flex; align-items: center; gap: .4rem; }
+.intake-storage-path { margin: .75rem 0; }
+.intake-storage-path > summary { cursor: pointer; }
+.intake-refresh-suggestions { display: inline-flex; align-items: center; gap: .4rem; }
 
 .intake-review-fields > .intake-field {
   align-content: start;

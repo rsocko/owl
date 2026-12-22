@@ -161,7 +161,12 @@ restarts. Other schedule changes remain session-only. Scheduler status and the e
 payment-check results show failures and evidence respectively.
 
 The **Payment evidence** section brings Paperless tags, linked and suggested
-receipts, and Tyrion transactions together. Open a receipt thumbnail to review
+receipts, and Tyrion transactions together. Its summary badges show the tag,
+receipt, and transaction states: green for present evidence, amber for possible
+or stale evidence that needs review, gray for absent or unchecked evidence, and
+red when a source is unavailable. Badge labels distinguish these states and show
+linked and possible counts separately. A matched transaction does not complete
+the action. Open a receipt thumbnail to review
 the document, or link or dismiss a suggestion. The Related tab remains available
 for broader search and restoring dismissed suggestions. The score on a transaction
 is a matching score, not a calibrated probability; open it for the signals.

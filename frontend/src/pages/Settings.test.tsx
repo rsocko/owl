@@ -43,6 +43,11 @@ vi.mock('../lib/api', () => ({
       test: vi.fn(),
     },
     paperlessHealth: vi.fn().mockResolvedValue({ status: 'ok' }),
+    documentViews: {
+      groups: vi.fn().mockResolvedValue({ groups: [] }),
+      browseCatalog: vi.fn().mockResolvedValue({ views: [] }),
+      saveGroups: vi.fn(),
+    },
     statements: {
       externalCandidateConnection: getTyrionMock,
       updateExternalCandidateConnection: updateTyrionMock,

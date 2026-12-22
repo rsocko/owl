@@ -71,6 +71,7 @@ const {
 }));
 
 vi.mock('../lib/api', () => ({
+  api: { get: vi.fn().mockResolvedValue({ events: [], completion_notes: [] }), post: vi.fn() },
   endpoints: {
     documentSources: { seriesContext: seriesContextMock, recentSeriesDocuments: recentSeriesDocumentsMock, addSeriesMembers: addSeriesMembersMock },
     intake: {
@@ -227,6 +228,15 @@ describe('DocumentWorkspace inbox mode', () => {
     dismissRelationshipMock.mockResolvedValue({ dismissed: true });
     restoreRelationshipMock.mockResolvedValue({ dismissed: false });
     saveDocumentMock.mockResolvedValue({ filed: false });
+  });
+
+  it('keeps unsaved notes when switching tabs in Inbox', async () => {
+    renderPage();
+    await screen.findByRole('button', { name: /Document 1/ });
+    fireEvent.click(await screen.findByRole('tab', { name: 'Notes' }));
+    fireEvent.change(screen.getByLabelText('Add a shared document note'), { target: { value: 'Follow up' } });
+    fireEvent.click(screen.getByRole('tab', { name: 'History' }));
+    expect(screen.getByLabelText('Add a shared document note')).toHaveValue('Follow up');
   });
 
   it('moves list focus without changing the active document until Enter', async () => {

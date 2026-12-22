@@ -1,8 +1,14 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { ApiError, endpoints } from '../lib/api';
 import DocumentBrowser from './DocumentBrowser';
+import ViewGroupSettings from './ViewGroupSettings';
+
+vi.mock('../pages/BrowseDocumentDetail', () => ({
+  BrowseDocument: ({ documentId, onDirtyChange }: { documentId: number; onDirtyChange: (dirty: boolean) => void }) =>
+    <div>Document details {documentId}<button onClick={() => onDirtyChange(true)}>Edit document</button></div>,
+}));
 
 vi.mock('../lib/api', () => ({
   ApiError: class ApiError extends Error {
@@ -15,7 +21,7 @@ vi.mock('../lib/api', () => ({
     }
   },
   endpoints: {
-    documentViews: { browseCatalog: vi.fn(), browseDocuments: vi.fn(), groups: vi.fn(), saveGroups: vi.fn(), previewView: vi.fn(), createView: vi.fn(), updateView: vi.fn() },
+    documentViews: { browseCatalog: vi.fn(), browseDocuments: vi.fn(), browseIndicators: vi.fn(), groups: vi.fn(), saveGroups: vi.fn(), previewView: vi.fn(), createView: vi.fn(), updateView: vi.fn() },
     documents: { thumbnailUrl: (id: number) => `/thumb/${id}` },
   },
 }));
@@ -28,6 +34,7 @@ describe('DocumentBrowser', () => {
       correspondents: [{ id: 3, name: 'Energy' }], document_types: [], tags: [],
     });
     vi.mocked(endpoints.documentViews.groups).mockResolvedValue({ groups: [{ id: 'one', name: 'Household', view_ids: [7] }] });
+    vi.mocked(endpoints.documentViews.browseIndicators).mockResolvedValue({ needs_attention: [42] });
     vi.mocked(endpoints.documentViews.browseDocuments).mockResolvedValue({
       results: [{ id: 42, title: 'Bill', correspondent: 3 }], count: 21, next_page: 2,
     });
@@ -36,6 +43,7 @@ describe('DocumentBrowser', () => {
   it('browses a view, submits refinements, pages, and links to the existing document and correspondent workflows', async () => {
     render(<MemoryRouter><DocumentBrowser /></MemoryRouter>);
     expect(await screen.findByRole('link', { name: 'Bill' })).toHaveAttribute('href', '/document-views/42');
+    expect(await screen.findByText('Needs attention · Open OWL action')).toBeInTheDocument();
     expect(screen.getByRole('link', { name: 'Energy' })).toHaveAttribute('href', '/sources/3');
     fireEvent.click(await screen.findByRole('button', { name: 'Invoices' }));
     await waitFor(() => expect(endpoints.documentViews.browseDocuments).toHaveBeenLastCalledWith('saved_view=7'));
@@ -59,9 +67,8 @@ describe('DocumentBrowser', () => {
 
   it('persists view group membership and retains errors', async () => {
     vi.mocked(endpoints.documentViews.saveGroups).mockRejectedValueOnce(new Error('Could not save groups'));
-    render(<MemoryRouter><DocumentBrowser /></MemoryRouter>);
-    fireEvent.click(await screen.findByRole('button', { name: 'Manage view groups' }));
-    fireEvent.click(screen.getByRole('checkbox', { name: 'Invoices' }));
+    render(<ViewGroupSettings />);
+    fireEvent.click(await screen.findByRole('checkbox', { name: 'Invoices' }));
     await waitFor(() => expect(endpoints.documentViews.saveGroups).toHaveBeenCalledWith({ groups: [{ id: 'one', name: 'Household', view_ids: [] }] }));
     expect(await screen.findByText('Could not save groups')).toBeInTheDocument();
     expect(screen.getByRole('checkbox', { name: 'Invoices' })).toBeChecked();
@@ -69,10 +76,34 @@ describe('DocumentBrowser', () => {
 
   it('does not allow group edits if saved groups could not be loaded', async () => {
     vi.mocked(endpoints.documentViews.groups).mockRejectedValueOnce(new Error('Groups unavailable'));
-    render(<MemoryRouter><DocumentBrowser /></MemoryRouter>);
-    expect(await screen.findByText('View groups: Groups unavailable')).toBeInTheDocument();
-    expect(await screen.findByRole('button', { name: 'Manage view groups' })).toBeDisabled();
+    render(<ViewGroupSettings />);
+    expect(await screen.findByText('Groups unavailable')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Retry loading groups' })).toBeEnabled();
     expect(endpoints.documentViews.saveGroups).not.toHaveBeenCalled();
+  });
+
+  it('switches presentation and clears an individual refinement', async () => {
+    render(<MemoryRouter><DocumentBrowser /></MemoryRouter>);
+    await screen.findByRole('link', { name: 'Bill' });
+    expect(screen.getByRole('link', { name: 'Manage view groups in Settings' })).toHaveAttribute('href', '/settings#view-groups');
+    fireEvent.click(screen.getByRole('button', { name: 'Switch to list view' }));
+    expect(screen.getByRole('button', { name: 'Switch to grid view' })).toBeInTheDocument();
+    fireEvent.change(screen.getByRole('combobox', { name: 'Correspondent' }), { target: { value: '3' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Clear correspondent: Energy' }));
+    await waitFor(() => expect(endpoints.documentViews.browseDocuments).toHaveBeenLastCalledWith(''));
+  });
+
+  it('shows a Paperless paid tag instead of the due date without asserting payment', async () => {
+    vi.mocked(endpoints.documentViews.browseCatalog).mockResolvedValue({
+      views: [], correspondents: [], document_types: [], tags: [{ id: 8, name: 'PAID', colour: '#228855' }],
+    });
+    vi.mocked(endpoints.documentViews.browseDocuments).mockResolvedValue({
+      results: [{ id: 42, title: 'Bill', tags: [8], display_fields: [{ label: 'Due date', value: '2026-03-20' }] }],
+      count: 1, next_page: null,
+    });
+    render(<MemoryRouter><DocumentBrowser /></MemoryRouter>);
+    expect(await screen.findByText('PAID tag in Paperless')).toBeInTheDocument();
+    expect(screen.queryByText('Due date: 2026-03-20')).not.toBeInTheDocument();
   });
 
   it('shows an explicit fallback when a document thumbnail fails', async () => {
@@ -82,6 +113,136 @@ describe('DocumentBrowser', () => {
     expect(image).not.toBeNull();
     fireEvent.error(image!);
     expect(screen.getByText('Preview unavailable')).toBeInTheDocument();
+  });
+
+  it('opens the first result in split view and navigates the filtered page', async () => {
+    vi.mocked(endpoints.documentViews.browseDocuments).mockResolvedValue({
+      results: [{ id: 42, title: 'Bill', correspondent: 3, created: '2026-01-02' }, { id: 43, title: 'Statement' }], count: 2, next_page: null,
+    });
+    render(<MemoryRouter><DocumentBrowser /></MemoryRouter>);
+    await screen.findByRole('link', { name: 'Bill' });
+    fireEvent.click(screen.getByRole('button', { name: 'Split' }));
+    expect(screen.getByRole('button', { name: 'Expand saved views' })).toHaveAttribute('aria-expanded', 'false');
+    const bill = screen.getByRole('button', { name: /Bill/ });
+    expect(bill.querySelector('img')).toHaveAttribute('src', '/thumb/42');
+    expect(bill).toHaveTextContent('Energy · Type not set');
+    expect(bill).toHaveTextContent('2026-01-02');
+    fireEvent.error(bill.querySelector('img')!);
+    expect(bill).toHaveTextContent('Thumbnail unavailable');
+    expect(screen.getByText('Document details 42')).toBeInTheDocument();
+    expect(bill).toHaveAttribute('aria-current', 'true');
+    fireEvent.click(screen.getByRole('button', { name: /Statement/ }));
+    expect(screen.getByText('Document details 43')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /Statement/ })).toHaveAttribute('aria-current', 'true');
+    fireEvent.click(screen.getByRole('button', { name: 'Expand saved views' }));
+    expect(screen.getByRole('button', { name: 'Collapse saved views' })).toHaveAttribute('aria-expanded', 'true');
+  });
+
+  it('opens the first result after changing filters and clears the detail for no results', async () => {
+    vi.mocked(endpoints.documentViews.browseDocuments).mockResolvedValueOnce({
+      results: [{ id: 42, title: 'Bill' }, { id: 43, title: 'Statement' }], count: 2, next_page: null,
+    }).mockResolvedValueOnce({
+      results: [{ id: 42, title: 'Bill' }, { id: 43, title: 'Statement' }], count: 2, next_page: null,
+    }).mockResolvedValueOnce({ results: [], count: 0, next_page: null });
+    render(<MemoryRouter><DocumentBrowser /></MemoryRouter>);
+    await screen.findByRole('link', { name: 'Bill' });
+    fireEvent.click(screen.getByRole('button', { name: 'Split' }));
+    fireEvent.click(screen.getByRole('button', { name: /Statement/ }));
+    expect(screen.getByText('Document details 43')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Saved view' }));
+    fireEvent.click(screen.getByRole('radio', { name: 'Invoices' }));
+    expect(await screen.findByText('Document details 42')).toBeInTheDocument();
+    fireEvent.change(screen.getByRole('textbox', { name: 'Search documents' }), { target: { value: 'nothing' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Search' }));
+    expect(await screen.findByText('No documents match these criteria.')).toBeInTheDocument();
+    expect(screen.queryByText(/Document details/)).not.toBeInTheDocument();
+  });
+
+  it('protects unsaved split-view edits when changing documents, filters, pages, or layout', async () => {
+    vi.mocked(endpoints.documentViews.browseDocuments).mockResolvedValue({
+      results: [{ id: 42, title: 'Bill' }, { id: 43, title: 'Statement' }], count: 21, next_page: 2,
+    });
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false);
+    render(<MemoryRouter><DocumentBrowser /></MemoryRouter>);
+    await screen.findByRole('link', { name: 'Bill' });
+    fireEvent.click(screen.getByRole('button', { name: 'Split' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Edit document' }));
+    fireEvent.click(screen.getByRole('button', { name: /Statement/ }));
+    fireEvent.click(screen.getByRole('button', { name: 'Saved view' }));
+    fireEvent.click(screen.getByRole('radio', { name: 'Invoices' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Next' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Switch to grid view' }));
+    expect(confirm).toHaveBeenCalledTimes(4);
+    expect(screen.getByText('Document details 42')).toBeInTheDocument();
+    expect(endpoints.documentViews.browseDocuments).toHaveBeenCalledTimes(1);
+    confirm.mockRestore();
+  });
+
+  it('preserves Paperless evidence and OWL attention indicators in the split queue', async () => {
+    vi.mocked(endpoints.documentViews.browseCatalog).mockResolvedValue({
+      views: [], correspondents: [], document_types: [], tags: [{ id: 8, name: 'PAID', colour: '#228855' }],
+    });
+    vi.mocked(endpoints.documentViews.browseDocuments).mockResolvedValue({
+      results: [{ id: 42, title: 'Bill', tags: [8], display_fields: [
+        { label: 'Due date', value: '2026-03-20' }, { label: 'Amount', value: 42.5 },
+      ] }], count: 1, next_page: null,
+    });
+    render(<MemoryRouter><DocumentBrowser /></MemoryRouter>);
+    await screen.findByRole('link', { name: 'Bill' });
+    fireEvent.click(screen.getByRole('button', { name: 'Split' }));
+    const bill = screen.getByRole('button', { name: /Bill/ });
+    expect(await within(bill).findByText('Needs attention · Open OWL action')).toBeInTheDocument();
+    expect(within(bill).getByText('PAID tag in Paperless')).toBeInTheDocument();
+    expect(within(bill).getByText('Amount: $42.50')).toBeInTheDocument();
+    expect(within(bill).queryByText(/Due date:/)).not.toBeInTheDocument();
+  });
+
+  it('retries unavailable indicators without discarding the active document draft', async () => {
+    vi.mocked(endpoints.documentViews.browseIndicators)
+      .mockRejectedValueOnce(new Error('Unavailable'))
+      .mockResolvedValueOnce({ needs_attention: [42] });
+    render(<MemoryRouter><DocumentBrowser /></MemoryRouter>);
+    await screen.findByRole('link', { name: 'Bill' });
+    fireEvent.click(screen.getByRole('button', { name: 'Split' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Edit document' }));
+    await screen.findByText(/OWL action indicators are unavailable/);
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
+    expect(await screen.findByText('Needs attention · Open OWL action')).toBeInTheDocument();
+    expect(screen.getByText('Document details 42')).toBeInTheDocument();
+    expect(endpoints.documentViews.browseDocuments).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps an edit started while a view save is pending', async () => {
+    let finishSave!: (value: { id: number; name: string }) => void;
+    vi.mocked(endpoints.documentViews.previewView).mockResolvedValue({
+      source_id: null, revision: null, can_update: null, writes_enabled: true, filter_rules: [], sort_field: 'created', sort_reverse: true,
+    });
+    vi.mocked(endpoints.documentViews.createView).mockReturnValue(new Promise((resolve) => { finishSave = resolve; }));
+    render(<MemoryRouter><DocumentBrowser /></MemoryRouter>);
+    await screen.findByRole('link', { name: 'Bill' });
+    fireEvent.click(screen.getByRole('button', { name: 'Split' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Save as view' }));
+    fireEvent.change(await screen.findByRole('textbox', { name: 'View name' }), { target: { value: 'Bills' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Create view' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Edit document' }));
+    finishSave({ id: 8, name: 'Bills' });
+    expect(await screen.findByText('Saved "Bills" in Paperless. Your document changes remain open.')).toBeInTheDocument();
+    expect(screen.getByText('Document details 42')).toBeInTheDocument();
+    expect(endpoints.documentViews.browseDocuments).toHaveBeenCalledTimes(1);
+  });
+
+  it('uses the Actions-style controls to refine and sort the split list', async () => {
+    render(<MemoryRouter><DocumentBrowser /></MemoryRouter>);
+    await screen.findByRole('link', { name: 'Bill' });
+    fireEvent.click(screen.getByRole('button', { name: 'Split' }));
+    fireEvent.click(screen.getByRole('button', { name: /Filter documents/ }));
+    fireEvent.click(screen.getByRole('radio', { name: 'Energy' }));
+    await waitFor(() => expect(endpoints.documentViews.browseDocuments).toHaveBeenLastCalledWith('correspondent=3'));
+    expect(screen.getByRole('button', { name: 'Remove Correspondent: Energy filter' })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: /Filter documents/ }));
+    fireEvent.click(screen.getByRole('button', { name: 'Sort: Default' }));
+    fireEvent.click(screen.getByRole('radio', { name: 'Created · newest' }));
+    await waitFor(() => expect(endpoints.documentViews.browseDocuments).toHaveBeenLastCalledWith('correspondent=3&ordering=-created'));
   });
 
   it('previews and creates a view from the active refinements', async () => {

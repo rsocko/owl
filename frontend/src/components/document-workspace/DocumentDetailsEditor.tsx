@@ -53,10 +53,11 @@ export default function DocumentDetailsEditor({
     }
   }, [documentId]);
 
-  useEffect(() => {
-    void load();
+  const loadSuggestions = useCallback(async (refresh = false) => {
     setLoadingSuggestions(true);
-    void endpoints.intake.documentSuggestions(documentId).then((response) => {
+    setSuggestionError('');
+    try {
+      const response = await endpoints.intake.documentSuggestions(documentId, refresh);
       const result = response as {
         suggestions: Suggestion[];
         suggestion_sources: Record<string, { available: boolean; error?: string | null }>;
@@ -65,9 +66,17 @@ export default function DocumentDetailsEditor({
       setSuggestions(result.suggestions);
       setSources(result.suggestion_sources);
       setCached(result.cached);
-    }).catch((suggestionsError: unknown) => setSuggestionError(errorMessage(suggestionsError)))
-      .finally(() => setLoadingSuggestions(false));
-  }, [documentId, load]);
+    } catch (suggestionsError) {
+      setSuggestionError(errorMessage(suggestionsError));
+    } finally {
+      setLoadingSuggestions(false);
+    }
+  }, [documentId]);
+
+  useEffect(() => {
+    void load();
+    void loadSuggestions();
+  }, [load, loadSuggestions]);
 
   const dirty = Boolean(metadata && baseline && JSON.stringify(metadata) !== JSON.stringify(baseline));
   useEffect(() => {
@@ -183,7 +192,7 @@ export default function DocumentDetailsEditor({
         accountIdentifierClass={accountClass} setAccountIdentifierClass={setAccountClass}
         suggestions={suggestions} suggestionSources={sources} suggestionsCached={cached}
         loadingSuggestions={loadingSuggestions} suggestionError={suggestionError} busyKey={busy ? 'suggestion-busy' : ''}
-        createTaxonomy={createTaxonomy} applySuggestion={applySuggestion}
+        createTaxonomy={createTaxonomy} applySuggestion={applySuggestion} onRefreshSuggestions={() => void loadSuggestions(true)}
       />
       {message ? <p role="status">{message}</p> : null}
       {!core.write_enabled ? <p>Paperless writes are disabled.</p> : null}
