@@ -127,14 +127,14 @@ records before/after audit events, including the triggering relationship ID.
 
 ## Paperless projection
 
-The metadata registry defines two operational fields:
+The metadata registry defines an operational field:
 
 - **OWL Related Documents** (`documentlink`) contains all currently related Paperless
   documents. Paperless renders these links bidirectionally, while OWL remains
   authoritative for relationship type and direction. The dedicated OWL-owned field can
   be rebuilt without replacing links maintained by users or other automation.
-- **Relationship Summary** (`string`) contains a compact generated summary such as
-  `follows #123; supports #456`.
+OWL no longer projects **Relationship Summary**, **Obligation ID**, or **Obligation Role**.
+Existing values are left unchanged and the fields are not recreated by metadata setup.
 
 Candidate discovery also extracts explicitly labeled invoice, claim, order, contract,
 case, policy, account, and reference numbers from OCR text. Deterministic extraction is
@@ -145,7 +145,7 @@ references matching more than three documents, and searches exceeding 200 substr
 matches fail closed. A resolved reference creates candidate evidence; it does not by
 itself create a typed relationship.
 
-Each successful create or removal rebuilds both fields for both affected documents from
+Each successful create or removal rebuilds the link field for both affected documents from
 OWL's active graph. Projection failure is explicit in the API response and audit state;
 it does not roll back the authoritative OWL relationship. The next sync can safely retry
 because projection is rebuilt, not incrementally appended.
@@ -213,10 +213,8 @@ missing runtime configuration, incompatible custom-field schema, document update
 obligation projection failures; detailed exceptions remain in server logs. OWL remains
 authoritative when any Paperless retry fails.
 
-Action Queue Operations validates the full projection schema: **OWL Related Documents**
-(`documentlink`), **Relationship Summary** (`string`), **Related Documents**
-(`documentlink`), **Obligation ID** (`string`), and **Obligation Role** (`select`) with
-the required invoice, receipt, reminder, revision, and supporting options. Missing
+Action Queue Operations validates the active projection schema, including **OWL Related
+Documents** (`documentlink`) and **Related Documents** (`documentlink`). Missing
 fields/options can be provisioned when Paperless writes are enabled. Incompatible
 existing fields, disabled writes, permission failures, and custom-field endpoint
 failures are reported without exposing connector details. Legacy `RelatedDoc` is not a

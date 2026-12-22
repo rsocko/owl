@@ -88,7 +88,7 @@ def _updates_by_document(client: AsyncMock) -> dict[int, list[dict]]:
 
 
 @pytest.mark.asyncio
-async def test_projects_navigation_id_role_to_every_obligation_document(db):
+async def test_projects_only_navigation_to_every_obligation_document(db):
     action = _action()
     db.add(action)
     db.flush()
@@ -123,6 +123,7 @@ async def test_projects_navigation_id_role_to_every_obligation_document(db):
     )
     db.commit()
     client = _client()
+    client.list_custom_fields.return_value = client.list_custom_fields.return_value[:1]
 
     result = await project_obligations_to_paperless(db, client)
 
@@ -130,15 +131,12 @@ async def test_projects_navigation_id_role_to_every_obligation_document(db):
     updates = _updates_by_document(client)
     assert updates[10] == [
         {"field": 101, "value": [20]},
-        {"field": 102, "value": obligation.id},
-        {"field": 103, "value": 1},
     ]
     assert updates[20] == [
         {"field": 101, "value": [10]},
-        {"field": 102, "value": obligation.id},
-        {"field": 103, "value": 3},
     ]
-    assert {update["field"] for values in updates.values() for update in values} == {101, 102, 103}
+    assert {update["field"] for values in updates.values() for update in values} == {101}
+    client.create_custom_field.assert_not_awaited()
 
 
 @pytest.mark.asyncio
@@ -179,8 +177,6 @@ async def test_unlink_clears_projection_and_rejected_automatic_relink_stays_clea
     assert result["synced"] is True
     assert _updates_by_document(client)[20] == [
         {"field": 101, "value": []},
-        {"field": 102, "value": None},
-        {"field": 103, "value": None},
     ]
 
 

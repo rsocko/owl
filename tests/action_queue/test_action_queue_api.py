@@ -146,8 +146,10 @@ class TestListActions:
             "Patient Name",
             "Action Status",
             "OWL Related Documents",
-            "Relationship Summary",
             "Related Documents",
+        }
+        assert not {"Obligation ID", "Obligation Role", "Relationship Summary"} & {
+            field["name"] for field in response.json()["fields"]
         }
         paperless.aclose.assert_awaited_once()
 

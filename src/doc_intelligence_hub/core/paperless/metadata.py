@@ -295,8 +295,7 @@ _REGISTRY_ENTRIES = (
         PaperlessFieldType.TEXT,
         MetadataNormalization.TEXT,
         projection_policy=_OPERATIONAL,
-        create_policy=_CREATE,
-        create_type=PaperlessFieldType.TEXT,
+        write_policy=MetadataWritePolicy.DISABLED,
     ),
     _spec(
         MetadataFieldKey.OBLIGATION_RELATED_DOCUMENTS,
@@ -313,8 +312,7 @@ _REGISTRY_ENTRIES = (
         PaperlessFieldType.TEXT,
         MetadataNormalization.TEXT,
         projection_policy=_OPERATIONAL,
-        create_policy=_CREATE,
-        create_type=PaperlessFieldType.TEXT,
+        write_policy=MetadataWritePolicy.DISABLED,
     ),
     _spec(
         MetadataFieldKey.OBLIGATION_ROLE,
@@ -323,8 +321,7 @@ _REGISTRY_ENTRIES = (
         MetadataNormalization.SELECT,
         select_options=("invoice", "receipt", "reminder", "revision", "supporting"),
         projection_policy=_OPERATIONAL,
-        create_policy=_CREATE,
-        create_type=PaperlessFieldType.SELECT,
+        write_policy=MetadataWritePolicy.DISABLED,
     ),
     _spec(
         MetadataFieldKey.DOCUMENT_AMOUNT,
