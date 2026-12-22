@@ -1,6 +1,7 @@
 """Tests for the shared Paperless-ngx client."""
 
 import json
+from unittest.mock import AsyncMock
 
 import httpx
 import pytest
@@ -11,6 +12,7 @@ from doc_intelligence_hub.core.paperless import (
     load_fixture,
 )
 from doc_intelligence_hub.core.resilience import (
+    CircuitOpenError,
     PaperlessError,
     reset_circuit_breakers,
 )
@@ -122,6 +124,35 @@ def _mock_transport():
         return httpx.Response(404)
 
     return httpx.MockTransport(handler)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("failure", ["timeout", "server"])
+async def test_ai_failures_do_not_open_document_circuit(monkeypatch, failure):
+    monkeypatch.setattr("asyncio.sleep", AsyncMock())
+
+    def handler(request):
+        if request.url.path.endswith("/ai_suggestions/"):
+            if failure == "timeout":
+                raise httpx.ReadTimeout("AI timed out", request=request)
+            return httpx.Response(500, request=request)
+        return httpx.Response(200, json={"id": 1}, request=request)
+
+    client = PaperlessClient(base_url="https://paperless.test", token="test-token")
+    client._client = httpx.AsyncClient(
+        base_url=client.base_url, transport=httpx.MockTransport(handler)
+    )
+    try:
+        for _ in range(5):
+            with pytest.raises((PaperlessError, httpx.HTTPStatusError, CircuitOpenError)):
+                await client.get_document_ai_suggestions(1)
+        with pytest.raises(CircuitOpenError):
+            await client.get_document_ai_suggestions(1)
+        assert await client.get_document(1) == {"id": 1}
+        with pytest.raises(CircuitOpenError):
+            await client.get_document_ai_suggestions(1)
+    finally:
+        await client.aclose()
 
 
 @pytest.fixture

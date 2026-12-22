@@ -1448,15 +1448,25 @@ async def get_intake_document_relationships(
         return {"relationships": [], "count": 0}
 
     client = make_paperless_client(request, timeout=20.0)
+
+    async def load_related_document(related_id: int) -> dict[str, Any] | None:
+        try:
+            return await client.get_document(related_id)
+        except httpx.HTTPStatusError as exc:
+            if exc.response.status_code != 404:
+                raise
+            logger.warning("Related Paperless document %d was not found", related_id)
+            return None
+
     try:
         try:
             documents, taxonomies = await asyncio.gather(
-                asyncio.gather(*(client.get_document(related_id) for related_id in related_ids)),
+                asyncio.gather(*(load_related_document(related_id) for related_id in related_ids)),
                 _load_taxonomies(client),
             )
         except Exception as exc:
             _raise_paperless_error(exc, "loading related documents")
-        documents_by_id = {int(document["id"]): document for document in documents}
+        documents_by_id = {int(document["id"]): document for document in documents if document}
         enriched = []
         for relationship in relationships:
             related_id = (

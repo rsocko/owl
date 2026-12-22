@@ -626,6 +626,30 @@ describe('DocumentWorkspace inbox mode', () => {
     expect(screen.getByText('Linked record')).toBeInTheDocument();
   });
 
+  it('shows missing links alongside available links and allows their removal', async () => {
+    documentRelationshipsMock.mockResolvedValue({
+      relationships: [
+        {
+          id: 'missing', source_document_id: 7, target_document_id: 1,
+          relationship_type: 'follows', direction: 'incoming', reason_codes: [], related_document: null,
+        },
+        {
+          id: 'available', source_document_id: 1, target_document_id: 8,
+          relationship_type: 'related', direction: 'outgoing', reason_codes: [],
+          related_document: { id: 8, title: 'Available record', thumbnail_url: '/thumb/8', preview_url: '/preview/8' },
+        },
+      ],
+    });
+    removeRelationshipMock.mockResolvedValue({ projection: null });
+    renderPage('/inbox?document=1&tab=related');
+    expect(await screen.findByText(/Linked document #7 was not found/)).toBeInTheDocument();
+    expect(screen.getByText('Available record')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Remove relationship to document #7' }));
+    await waitFor(() => expect(removeRelationshipMock).toHaveBeenCalledWith('missing'));
+    await waitFor(() => expect(screen.queryByText(/Linked document #7 was not found/)).not.toBeInTheDocument());
+    expect(screen.getByText('Available record')).toBeInTheDocument();
+  });
+
   it('uses the same editable related-document lookup in Inbox', async () => {
     relationshipCandidatesMock.mockResolvedValue({
       candidates: [],

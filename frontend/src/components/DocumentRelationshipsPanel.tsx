@@ -376,14 +376,14 @@ export default function DocumentRelationshipsPanel({
   }, [document.id, seriesReload, paymentEvidenceOnly]);
 
   const lifecycle = useMemo(
-    () => relationships.filter((relationship) => (
+    () => relationships.filter((relationship) => relationship.related_document && (
       relationship.relationship_type === 'follows'
       || relationship.relationship_type === 'supersedes'
     )),
     [relationships],
   );
   const related = useMemo(
-    () => relationships.filter((relationship) => (
+    () => relationships.filter((relationship) => relationship.related_document && (
       relationship.relationship_type === 'supports'
       || relationship.relationship_type === 'same_sequence'
       || relationship.relationship_type === 'related'
@@ -391,6 +391,7 @@ export default function DocumentRelationshipsPanel({
     )),
     [relationships],
   );
+  const unavailableRelationships = relationships.filter((relationship) => !relationship.related_document);
   const otherEvidence = additionalEvidence.filter((item) => !relationships.some((relationship) => (
     relationship.source_document_id === item.document_id || relationship.target_document_id === item.document_id
   )));
@@ -928,7 +929,7 @@ export default function DocumentRelationshipsPanel({
     && isPaymentEvidence(item.recommendation.reason_codes)
     && !paymentDismissed.includes(item.document.id)
     && !linkedReceipts.some((receipt) => receipt.document_id === item.document.id));
-  const receiptStatus: PaymentReceiptSummary['status'] = error || dismissalError || suggestionErrors.length || checkLookupError || autoReceiptError
+  const receiptStatus: PaymentReceiptSummary['status'] = error || dismissalError || suggestionErrors.length || checkLookupError || autoReceiptError || linked.some((item) => !item.related_document)
     ? 'unavailable'
     : loading || checking > 0 || checkingChecks || autoReceiptLoading || dismissed === null
       ? 'loading'
@@ -984,7 +985,11 @@ export default function DocumentRelationshipsPanel({
                 <p>{item.reason_codes.map(reasonLabel).join(' · ')}</p>
               </div>
             </article>
-          ) : null)}
+          ) : (
+            <p key={item.id} role="status">
+              Linked document #{item.source_document_id === document.id ? item.target_document_id : item.source_document_id} was not found in Paperless. Review the link in Related.
+            </p>
+          ))}
           {linkedReceipts.map((item) => {
             const title = item.title || `Document #${item.document_id}`;
             return (
@@ -1241,6 +1246,24 @@ export default function DocumentRelationshipsPanel({
           <FileStack size={17} />
           <div><h4>Related & similar</h4><p>Related documents and possible duplicates.</p></div>
         </div>
+        {!loading && !error ? unavailableRelationships.map((relationship) => {
+          const relatedId = relationship.source_document_id === document.id
+            ? relationship.target_document_id : relationship.source_document_id;
+          return (
+            <div key={relationship.id} role="status">
+              <span>Linked document #{relatedId} was not found in Paperless. The link remains in OWL.</span>{' '}
+              <Button
+                size="sm"
+                variant="ghost"
+                aria-label={`Remove relationship to document #${relatedId}`}
+                disabled={Boolean(busyKey)}
+                onClick={() => void removeRelationship(relationship)}
+              >
+                <Trash2 size={14} /> Remove link
+              </Button>
+            </div>
+          );
+        }) : null}
         {loading ? (
           <p role="status">Loading linked documents…</p>
         ) : error ? (
@@ -1306,7 +1329,7 @@ export default function DocumentRelationshipsPanel({
               );
             })}
           </div>
-        ) : (
+        ) : unavailableRelationships.length ? null : (
           <p className="intake-series-note">No related records yet.</p>
         )}
       </section>

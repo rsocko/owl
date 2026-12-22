@@ -97,6 +97,9 @@ the pair. Dismissing a possible receipt or check hides only payment-evidence
 suggestions; it can still appear in Related. Restore those suggestions from the
 respective dismissed list. Existing dismissals remain broad because their original
 scope was not recorded. Dismissal does not delete a link or prevent manual search.
+If a linked document is not found in Paperless, OWL retains the link, identifies
+the unavailable document by ID, and still shows other links and suggestions. Review
+the missing document and remove the link from Related if it is no longer needed.
 
 In a related document's preview, **Open in OWL** opens its document details in
 the current tab; its adjacent menu offers **Open in OWL in new tab** to keep
