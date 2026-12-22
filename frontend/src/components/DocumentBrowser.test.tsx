@@ -104,6 +104,27 @@ describe('DocumentBrowser', () => {
     await waitFor(() => expect(endpoints.documentViews.browseDocuments).toHaveBeenLastCalledWith(''));
   });
 
+  it('searches and selects tags without coloring the entire option', async () => {
+    vi.mocked(endpoints.documentViews.browseCatalog).mockResolvedValue({
+      views: [], correspondents: [], document_types: [],
+      tags: [{ id: 8, name: 'Car: Atlas', colour: '#123456' }, { id: 9, name: 'Apartment', colour: '#abcdef' }],
+    });
+    render(<MemoryRouter><DocumentBrowser /></MemoryRouter>);
+    await screen.findByRole('link', { name: 'Bill' });
+    const tag = screen.getByRole('combobox', { name: 'Tag' });
+    fireEvent.focus(tag);
+    fireEvent.change(tag, { target: { value: 'atlas' } });
+    const option = await screen.findByRole('option', { name: 'Car: Atlas' });
+    expect(screen.queryByRole('option', { name: 'Apartment' })).not.toBeInTheDocument();
+    expect(option).not.toHaveStyle({ backgroundColor: '#123456' });
+    expect(option.querySelector('.browser-tag-select-swatch')).toHaveStyle({ backgroundColor: '#123456' });
+    fireEvent.keyDown(tag, { key: 'Enter', code: 'Enter' });
+    await waitFor(() => expect(endpoints.documentViews.browseDocuments).toHaveBeenLastCalledWith('tag=8'));
+    fireEvent.click(screen.getByRole('button', { name: 'Clear tag: Car: Atlas' }));
+    await waitFor(() => expect(endpoints.documentViews.browseDocuments).toHaveBeenLastCalledWith(''));
+    expect(screen.getByText('All tags')).toBeInTheDocument();
+  });
+
   it('shows total pages using the requested page size, including empty results', async () => {
     vi.mocked(endpoints.documentViews.browseDocuments).mockResolvedValueOnce({
       results: [{ id: 42, title: 'Bill' }], count: 21, next_page: 2,

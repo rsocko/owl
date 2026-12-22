@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { ChevronLeft, ChevronRight, Columns2, FileText, Grid2X2, List, X } from 'lucide-react';
+import Select from 'react-select';
 import { ApiError, endpoints } from '../lib/api';
 import { BrowseDocument } from '../pages/BrowseDocumentDetail';
 import WorkspaceQueueControls from './document-workspace/WorkspaceQueueControls';
@@ -26,13 +27,6 @@ const tagColour = (tag?: Tag) => {
   const hex = match[1].length === 3 ? match[1].split('').map((digit) => digit + digit).join('') : match[1];
   return `#${hex}`;
 };
-const tagTextColour = (colour?: string) => {
-  if (!colour) return undefined;
-  const [r, g, b] = [1, 3, 5].map((index) => Number.parseInt(colour.slice(index, index + 2), 16) / 255)
-    .map((channel) => channel <= 0.04045 ? channel / 12.92 : ((channel + 0.055) / 1.055) ** 2.4);
-  return .2126 * r + .7152 * g + .0722 * b > .179 ? '#000000' : '#ffffff';
-};
-
 function documentEvidence(document: Document, tagNames: Map<number, string>, documentType: string) {
   const paidTag = document.tags?.some((id) => tagNames.get(id)?.trim().toLocaleLowerCase() === 'paid');
   const paidField = document.display_fields?.some((field) => field.label === 'Paid' && field.value === true);
@@ -296,6 +290,11 @@ export default function DocumentBrowser() {
     { key: 'document_type', label: 'Type', items: catalog?.document_types ?? [] },
     { key: 'tag', label: 'Tag', items: catalog?.tags ?? [] },
   ];
+  const tagOptions = [
+    { value: '', label: 'All tags', colour: undefined },
+    ...(catalog?.tags ?? []).map((tag) => ({ value: String(tag.id), label: tag.name, colour: tagColour(tag) })),
+  ];
+  const selectedTag = params.get('tag') || '';
 
   return (
     <section className={`document-browser${viewsCollapsed ? ' browser-views-collapsed' : ''}${layout === 'split' ? ' browser-split-mode' : ''}`} aria-label="Browse documents">
@@ -358,12 +357,26 @@ export default function DocumentBrowser() {
             <label>Type <select value={params.get('document_type') || ''} onChange={(event) => update({ document_type: event.target.value })}>
               <option value="">All types</option>{catalog?.document_types.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
             </select></label>
-            <label>Tag <select value={params.get('tag') || ''} onChange={(event) => update({ tag: event.target.value })}>
-              <option value="">All tags</option>{catalog?.tags.map((item) => {
-                const colour = tagColour(item);
-                return <option key={item.id} value={item.id} style={{ backgroundColor: colour, color: tagTextColour(colour) }}>{item.name}</option>;
-              })}
-            </select></label>
+            <div className="browser-tag-filter">
+              <label htmlFor="browser-tag-filter">Tag</label>
+              <Select
+                inputId="browser-tag-filter"
+                className="browser-tag-select"
+                classNamePrefix="browser-tag-select"
+                unstyled
+                options={tagOptions}
+                value={tagOptions.find((option) => option.value === selectedTag)
+                  ?? { value: selectedTag, label: `Tag #${selectedTag}`, colour: undefined }}
+                onChange={(option) => { if (option) update({ tag: option.value }); }}
+                formatOptionLabel={(option) => <span className="browser-tag-select-label">
+                  {option.colour ? <span className="browser-tag-select-swatch" aria-hidden="true" style={{ backgroundColor: option.colour }} /> : null}
+                  {option.label}
+                </span>}
+                menuPortalTarget={document.body}
+                styles={{ menuPortal: (base) => ({ ...base, zIndex: 100 }) }}
+                noOptionsMessage={() => 'No matching tags'}
+              />
+            </div>
             <label>Sort <select value={params.get('ordering') || ''} onChange={(event) => update({ ordering: event.target.value })}>
               <option value="">Default</option><option value="-created">Created · newest</option><option value="created">Created · oldest</option>
               <option value="-added">Added · newest</option><option value="added">Added · oldest</option><option value="title">Title · A–Z</option><option value="-title">Title · Z–A</option>

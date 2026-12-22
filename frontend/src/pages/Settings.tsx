@@ -86,6 +86,8 @@ type TyrionConnection = {
   last_source_generation?: string | null;
   last_source_as_of?: string | null;
   last_synced_at?: string | null;
+  last_tested_at?: string | null;
+  last_test_status?: 'connected' | 'unverified' | 'failed' | null;
 };
 
 type TyrionDraft = {
@@ -220,6 +222,7 @@ export default function Settings() {
   const [llmSaving, setLlmSaving] = useState(false);
   const [llmTesting, setLlmTesting] = useState(false);
   const [tyrionSaving, setTyrionSaving] = useState(false);
+  const [tyrionSyncing, setTyrionSyncing] = useState(false);
   const [tyrionVerification, setTyrionVerification] = useState<TyrionVerification>({
     status: 'unconfigured',
   });
@@ -478,6 +481,7 @@ export default function Settings() {
   };
 
   const handleTestTyrion = async (afterSave = false) => {
+    const startedAt = new Date().toISOString();
     setTyrionVerification({ status: 'testing' });
     try {
       const result = await endpoints.statements.testExternalCandidateConnection() as TyrionTestResponse;
@@ -499,13 +503,32 @@ export default function Settings() {
       });
     } catch (err) {
       const message = getErrorMessage(err);
-      setTyrionVerification({ status: 'failed', message, checkedAt: new Date().toISOString() });
+      setTyrionVerification({ status: 'failed', message, checkedAt: startedAt });
       setToast({
         message: afterSave
           ? `Tyrion configuration was saved, but the connection test failed: ${message}`
           : message,
         tone: 'error',
       });
+    }
+  };
+
+  const handleSyncTyrion = async () => {
+    setTyrionSyncing(true);
+    try {
+      const result = await endpoints.statements.syncExternalCandidates() as { idempotent: boolean };
+      const connection = await endpoints.statements.externalCandidateConnection() as TyrionConnection;
+      setTyrionConnection(connection);
+      setToast({
+        message: result.idempotent
+          ? 'Tyrion returned no newer document signals.'
+          : 'Tyrion document signals synchronized.',
+        tone: 'success',
+      });
+    } catch (err) {
+      setToast({ message: getErrorMessage(err), tone: 'error' });
+    } finally {
+      setTyrionSyncing(false);
     }
   };
 
@@ -621,8 +644,8 @@ export default function Settings() {
     unconfigured: { label: 'Setup required', tone: 'warning' as const },
     unverified: {
       label: tyrionConnection.source === 'configuration'
-        ? 'Configured · not tested'
-        : 'Saved · not tested',
+        ? 'Configured · not tested this session'
+        : 'Saved · not tested this session',
       tone: 'warning' as const,
     },
     testing: { label: 'Testing…', tone: 'warning' as const },
@@ -637,7 +660,7 @@ export default function Settings() {
         title="Settings"
         desc="Manage Paperless, Tyrion, the LLM gateway, and scheduled admin jobs."
         actions={
-          <Button onClick={() => void loadSettings()} disabled={loading || connectionSaving || tyrionSaving || llmSaving || scheduleSaving || llmTesting}>
+          <Button onClick={() => void loadSettings()} disabled={loading || connectionSaving || tyrionSaving || tyrionSyncing || llmSaving || scheduleSaving || llmTesting}>
             Refresh
           </Button>
         }
@@ -779,9 +802,14 @@ export default function Settings() {
               </label>
               {tyrionConnection.last_source_as_of ? (
                 <div className="text-muted" style={{ fontSize: '0.82rem', marginBottom: 16 }}>
-                  Latest Tyrion data from {parseApiDate(tyrionConnection.last_source_as_of).toLocaleString()}
+                  Document signals snapshot from {parseApiDate(tyrionConnection.last_source_as_of).toLocaleString()}.
+                  Testing the connection does not refresh these signals.
                 </div>
-              ) : null}
+              ) : (
+                <div className="text-muted" style={{ fontSize: '0.82rem', marginBottom: 16 }}>
+                  No document signals snapshot synchronized yet. Testing the connection does not refresh these signals.
+                </div>
+              )}
               {tyrionConnection.source === 'configuration' && tyrionConnection.token_configured && !tyrion.apiToken ? (
                 <div className="text-muted" style={{ fontSize: '0.82rem', marginBottom: 16 }}>
                   Enter the deployment-managed token to create a UI-managed connection.
@@ -810,8 +838,17 @@ export default function Settings() {
                   {tyrionVerification.monarchMode === 'demo' ? ' (demo mode)' : ''}
                 </div>
                 {tyrionVerification.monarchMessage ? <div>{tyrionVerification.monarchMessage}</div> : null}
-                {tyrionVerification.checkedAt ? (
-                  <div className="text-muted">Last tested {parseApiDate(tyrionVerification.checkedAt).toLocaleString()} (this session)</div>
+                {tyrionVerification.checkedAt || tyrionConnection.last_tested_at ? (
+                  <div className="text-muted">
+                    Last test started {parseApiDate(tyrionVerification.checkedAt ?? tyrionConnection.last_tested_at!).toLocaleString()}
+                    {!tyrionVerification.checkedAt && tyrionConnection.last_test_status
+                      ? ` · ${({
+                        connected: 'OWL reached Tyrion',
+                        unverified: 'response unrecognized',
+                        failed: 'connection failed',
+                      } as const)[tyrionConnection.last_test_status]} (previous result)`
+                      : ''}
+                  </div>
                 ) : <div className="text-muted">Test the saved connection to check the bridge session.</div>}
                 <div className="text-muted">Tests use the saved configuration, not unsaved changes.</div>
               </div>
@@ -826,6 +863,7 @@ export default function Settings() {
                   onClick={() => void handleSaveTyrion()}
                   disabled={
                     tyrionSaving
+                    || tyrionSyncing
                     || tyrionVerification.status === 'testing'
                     || !tyrion.baseUrl.trim()
                     || (
@@ -846,13 +884,20 @@ export default function Settings() {
                   disabled={
                     !tyrionConnection.configured
                     || tyrionSaving
+                    || tyrionSyncing
                     || tyrionVerification.status === 'testing'
                   }
                 >
                   {tyrionVerification.status === 'testing' ? 'Testing…' : 'Test connection'}
                 </Button>
+                <Button
+                  onClick={() => void handleSyncTyrion()}
+                  disabled={!tyrionConnection.configured || tyrionSaving || tyrionSyncing}
+                >
+                  {tyrionSyncing ? 'Syncing document signals…' : 'Sync document signals'}
+                </Button>
                 {tyrionConnection.source === 'saved' ? (
-                  <Button variant="danger" onClick={() => void handleDisconnectTyrion()} disabled={tyrionSaving || tyrionVerification.status === 'testing'}>
+                  <Button variant="danger" onClick={() => void handleDisconnectTyrion()} disabled={tyrionSaving || tyrionSyncing || tyrionVerification.status === 'testing'}>
                     Disconnect
                   </Button>
                 ) : null}
