@@ -69,15 +69,15 @@ amount tolerances, source/search timestamps, and account/candidate counts.
 Eligible actions expose these OWL-owned source actions:
 
 - `check_payment` — `POST /api/action-queue/actions/{id}/check-payment`
-- `confirm_payment_and_complete` —
-  `POST /api/action-queue/actions/{id}/confirm-payment-and-complete`
+- `confirm_payment` — `POST /api/action-queue/actions/{id}/confirm-payment`
 
 Each action carries an opaque `revision` and stable `idempotency_key`; callers echo both
 in the JSON body. Missing or stale revisions fail explicitly with `409`. Confirmation
-is offered only for a posted match. It atomically confirms the selected OWL evidence,
-completes the Action Queue action, settles the obligation, appends audit history, and
-returns the refreshed completed action with `payment_check.state = "confirmed"`.
-Pending or ambiguous candidates can never use this operation.
+is offered only for a posted match. It confirms the selected OWL evidence and returns
+the refreshed action without completing it. The operator marks the action done
+separately. Pending or ambiguous candidates can be reviewed using the candidate review
+operation. The former `confirm-payment-and-complete` endpoints return HTTP 410; callers
+must refresh the source actions and use the new operation.
 
 All payment-review routes require `Authorization: Bearer
 <OWL_MISSION_CONTROL_API_TOKEN>`. List active exceptions with:

@@ -180,7 +180,7 @@
         <div class="moments">
           <div class="moment"><div><h3>Ready to file?</h3><p>Review suggested metadata, expand and correct custom fields, and compare the proposed action to the source.</p></div><button data-jump="inbox">Try inbox</button></div>
           <div class="moment"><div><h3>Are these connected?</h3><p>Compare the documents and evidence. OWL can suggest a relationship type, but you choose whether to link.</p></div><button data-jump="related">Try related</button></div>
-          <div class="moment"><div><h3>Could this already be paid?</h3><p>See the source and matching signals. A posted transaction becomes payment only after an explicit confirm-and-complete choice.</p></div><button data-jump="payment">Try payment</button></div>
+          <div class="moment"><div><h3>Could this already be paid?</h3><p>See the source and matching signals. Confirming a posted transaction records payment evidence; completing the action is a separate choice.</p></div><button data-jump="payment">Try payment</button></div>
           <div class="moment"><div><h3>Is the work done?</h3><p>Correct action details or review payment evidence where relevant. Mark done only when the real-world work is complete.</p></div><button data-jump="action">Try action</button></div>
         </div>
         <div class="principles">
@@ -260,8 +260,8 @@
         <span class="status">Posted transaction</span>
         <div class="amount"><div><strong>$125.50</strong><br><span>Cedar Dental · Oct 16</span></div><span>Checking · •• 2841</span></div>
         <div class="evidence"><strong>Why this might match</strong>Same payee and amount, one day after the reminder. Transaction from Tyrion; illustrative data.</div>
-        <p class="hint">A match is a suggestion, not proof of payment. Confirming this posted transaction will also mark the action done.</p>`,
-        actions:`<button class="secondary" data-action="not-payment">Not a match</button><button class="primary" data-action="confirm-payment">Confirm payment &amp; mark done</button><button class="ghost wide" data-action="skip">Skip for now</button>` },
+        <p class="hint">A match is a suggestion, not proof of payment. Confirming this posted transaction does not mark the action done.</p>`,
+        actions:`<button class="secondary" data-action="not-payment">Not a match</button><button class="primary" data-action="confirm-payment">Confirm payment</button><button class="ghost wide" data-action="skip">Skip for now</button>` },
       { id:'action', name:'Action', correspondent:'Harbor Insurance', subtitle:'Policy renewal · sign the renewal form', markup:`
         <p class="prompt">Have you finished this action?</p>
         <button type="button" class="document" data-document="renewal" aria-label="View Harbor Insurance renewal form"><span class="doc-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3h8l4 4v14H6zM14 3v5h5M9 12h6M9 16h6"/></svg></span><span><strong>Policy renewal form</strong><span>Oct 12, 2026</span></span></button>
@@ -445,7 +445,7 @@
         fieldInputs.forEach(input => { savedDetails[input.dataset.detail] = input.value; delete draftDetails[input.dataset.detail]; });
       }
       if (action === 'skip') fieldInputs.forEach(input => delete draftDetails[input.dataset.detail]);
-      const messages = {link:'Documents linked.', 'not-related':'Suggestion dismissed.', 'confirm-payment':'Payment confirmed and action marked done.', 'not-payment':'Transaction rejected for this bill.', done:'Action marked done.', skip:'Card skipped for now.', file: document.getElementById('inbox-action')?.value === 'confirm' ? 'Action confirmed and document filed.' : 'Document filed; action remains for review.'};
+      const messages = {link:'Documents linked.', 'not-related':'Suggestion dismissed.', 'confirm-payment':'Payment recorded; action remains open.', 'not-payment':'Transaction rejected for this bill.', done:'Action marked done.', skip:'Card skipped for now.', file: document.getElementById('inbox-action')?.value === 'confirm' ? 'Action confirmed and document filed.' : 'Document filed; action remains for review.'};
       history.push({id:item.id, filter, scope, label:messages[action]});
       if (action === 'skip') skipped.add(item.id); else completed.add(item.id);
       notice.textContent = `${messages[action]} Undo is available.`;
