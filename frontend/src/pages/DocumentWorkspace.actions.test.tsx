@@ -1005,14 +1005,20 @@ describe('DocumentWorkspace actions mode', () => {
     expect(screen.queryByRole('button', { name: 'Clear search' })).not.toBeInTheDocument();
   });
 
-  it('excludes the current document from related evidence and counts only other documents', async () => {
+  it('explains other obligation documents and previews them in OWL', async () => {
+    const fetchMock = vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response(null, { status: 404 }));
     renderWorkspace();
 
     await screen.findByRole('heading', { name: 'Utility bill' });
     fireEvent.click(screen.getByRole('tab', { name: /^Related(?:,|$)/ }));
 
-    expect(await screen.findByRole('link', { name: /Payment receipt/ })).toBeInTheDocument();
-    expect(screen.queryByRole('link', { name: /Utility bill/ })).not.toBeInTheDocument();
+    expect(await screen.findByRole('heading', { name: 'Other documents for this action' })).toBeInTheDocument();
+    expect(screen.getByText('These documents are linked to the same obligation as this action.')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Utility bill.*invoice/ })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: /Payment receipt/ }));
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledWith('/preview/303', expect.anything()));
+    expect(screen.getByRole('link', { name: 'Open in OWL' })).toHaveAttribute('href', '/document-views/303');
+    fetchMock.mockRestore();
   });
 
   it('adds an Action Review document to a reviewed series', async () => {
