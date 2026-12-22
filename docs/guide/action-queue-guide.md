@@ -215,14 +215,19 @@ review and link, not proof of settlement. Related search uses Paperless full tex
 and text, URL, monetary, integer, float, and date custom fields; numeric searches also look up
 the document ID. Filters start empty and can be used to narrow the results.
 
-The workspace keeps posted, pending, multiple-match, no-match, partial-payment,
-source-unavailable, stale, conflict, and possible-double-payment results distinct. A
+The workspace keeps posted, pending, multiple-match, no-match,
+source-unavailable, stale, conflict, and possible-double-payment results distinct. It
+labels partial payments as recorded only when recorded posted coverage supports it.
+Linked evidence appears separately from transaction search results, with its link
+origin and source status; if the linked amount differs, both amounts are shown. A
 posted candidate does not complete the action automatically. The operator must choose
 the matching transaction; its match button records the choice without another dialog.
 Posted and pending payments can be recorded without completing the action or rejecting
 other candidates. OWL shows when
 recorded posted payments cover the expected amount; the operator separately decides
-whether to mark the action done. Conflicting
+whether to mark the action done. Linked payment evidence includes both automatic and
+user-linked records, including receipts and transactions from earlier checks; a
+linked receipt is evidence, not proof that a transaction was confirmed. Conflicting
 evidence, possible double payments, and receipt links are not confirmation of settlement.
 For conflicting evidence, **Not a match** rejects an individually reviewable
 transaction for this obligation without changing other obligations.
