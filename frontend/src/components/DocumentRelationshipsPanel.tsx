@@ -137,6 +137,7 @@ export default function DocumentRelationshipsPanel({
   onChanged,
   additionalEvidence = [],
   paymentEvidenceOnly = false,
+  allowAutomaticReceiptLinking = true,
   checkNumbers = [],
   onPaymentEvidenceSummary,
 }: {
@@ -146,6 +147,7 @@ export default function DocumentRelationshipsPanel({
   onChanged?: () => Promise<void>;
   additionalEvidence?: LinkedEvidence[];
   paymentEvidenceOnly?: boolean;
+  allowAutomaticReceiptLinking?: boolean;
   checkNumbers?: string[];
   onPaymentEvidenceSummary?: (summary: PaymentReceiptSummary) => void;
 }) {
@@ -170,6 +172,7 @@ export default function DocumentRelationshipsPanel({
   const [checkStopped, setCheckStopped] = useState(false);
   const [suggestionErrors, setSuggestionErrors] = useState<string[]>([]);
   const [dismissed, setDismissed] = useState<number[] | null>(null);
+  const [paymentDismissed, setPaymentDismissed] = useState<number[]>([]);
   const [dismissalError, setDismissalError] = useState('');
   const [showDismissed, setShowDismissed] = useState(false);
   const [searching, setSearching] = useState(false);
@@ -178,6 +181,10 @@ export default function DocumentRelationshipsPanel({
   const [types, setTypes] = useState<Record<number, RelationshipChoice>>({});
   const [preview, setPreview] = useState<RelatedDocument | null>(null);
   const [completionOffer, setCompletionOffer] = useState<CompletionOffer | null>(null);
+  const [autoReceiptError, setAutoReceiptError] = useState('');
+  const [autoProjectionError, setAutoProjectionError] = useState('');
+  const [autoReceiptLoading, setAutoReceiptLoading] = useState(false);
+  const [autoReceiptRetry, setAutoReceiptRetry] = useState(0);
   const [duplicateMatches, setDuplicateMatches] = useState<Awaited<ReturnType<typeof endpoints.duplicates.checkSingle>>['matches'] | null>(null);
   const [checkingDuplicates, setCheckingDuplicates] = useState(false);
   const [duplicateError, setDuplicateError] = useState('');
@@ -195,6 +202,11 @@ export default function DocumentRelationshipsPanel({
   const loadControllers = useRef<AbortController[]>([]);
   const suggestionControllers = useRef<AbortController[]>([]);
   const searchController = useRef<AbortController | null>(null);
+  const dismissalEventSource = useRef({});
+  const autoReceiptAttempts = useRef(new Set<number>());
+  const autoReceiptInFlight = useRef(false);
+  const currentDocumentId = useRef(document.id);
+  currentDocumentId.current = document.id;
 
   const load = useCallback(async () => {
     loadControllers.current.forEach((controller) => controller.abort());
@@ -227,8 +239,11 @@ export default function DocumentRelationshipsPanel({
     })();
     const dismissals = (async () => {
       try {
-        const response = await endpoints.intake.relationshipDismissals(document.id, dismissalController.signal) as { document_ids: number[] };
-        if (isCurrent() && !dismissalController.signal.aborted) setDismissed(response.document_ids);
+        const response = await endpoints.intake.relationshipDismissals(document.id, dismissalController.signal) as { document_ids: number[]; payment_document_ids?: number[] };
+        if (isCurrent() && !dismissalController.signal.aborted) {
+          setDismissed(response.document_ids);
+          setPaymentDismissed(response.payment_document_ids ?? []);
+        }
       } catch {
         if (isCurrent() && !dismissalController.signal.aborted) setDismissalError('Dismissed suggestions could not be loaded. Retry to see suggestions.');
       }
@@ -266,6 +281,9 @@ export default function DocumentRelationshipsPanel({
     setSearchResults([]);
     setAddOpen(false);
     setCompletionOffer(null);
+    autoReceiptAttempts.current.clear();
+    setAutoReceiptError('');
+    setAutoProjectionError('');
     setDocumentType('');
     setSearched(false);
     setSearchWarning('');
@@ -279,6 +297,15 @@ export default function DocumentRelationshipsPanel({
       searchController.current?.abort();
     };
   }, [load, refreshKey]);
+
+  useEffect(() => {
+    const refresh = (event: Event) => {
+      const { pair, source } = (event as CustomEvent<{ pair: number[]; source: object }>).detail;
+      if (source !== dismissalEventSource.current && pair.includes(document.id)) void load();
+    };
+    window.addEventListener('owl-relationship-changed', refresh);
+    return () => window.removeEventListener('owl-relationship-changed', refresh);
+  }, [document.id, load]);
 
   const checkNumbersKey = [...new Set(checkNumbers)].sort().join(',');
   useEffect(() => {
@@ -355,6 +382,59 @@ export default function DocumentRelationshipsPanel({
     (candidate) => !dismissed.includes(candidate.document.id)
       && !relationships.some((relationship) => relationship.source_document_id === candidate.document.id || relationship.target_document_id === candidate.document.id),
   );
+  useEffect(() => {
+    if (!paymentEvidenceOnly || !allowAutomaticReceiptLinking || dismissed === null || loading || autoReceiptInFlight.current) return;
+    const candidate = relationships.find((relationship) => {
+      const related = relationship.related_document;
+      return related && relationship.provenance === 'user'
+        && relationship.relationship_type !== 'possible_duplicate'
+        && /\breceipts?\b/i.test(related.document_type_name || '')
+        && !dismissed.includes(related.id) && !paymentDismissed.includes(related.id)
+        && !autoReceiptAttempts.current.has(related.id)
+        && !additionalEvidence.some((item) => item.document_id === related.id && item.role?.toLowerCase() === 'receipt');
+    });
+    const related = candidate?.related_document;
+    if (!related) return;
+    autoReceiptAttempts.current.add(related.id);
+    autoReceiptInFlight.current = true;
+    setAutoReceiptLoading(true);
+    const sourceId = document.id;
+    void (async () => {
+      try {
+        const result = await endpoints.relationships.createPaymentEvidence({
+          left_document_id: document.id,
+          right_document_id: related.id,
+          existing_relationship_only: true,
+        }) as { skipped?: boolean; completion_offer?: CompletionOffer | null; projection?: { synced?: boolean; error?: string | null } | null };
+        if (currentDocumentId.current !== sourceId) return;
+        if (result.skipped) {
+          setAutoReceiptRetry((value) => value + 1);
+          return;
+        }
+        setCompletionOffer(result.completion_offer || null);
+        if (result.projection?.synced === false) {
+          setAutoProjectionError(`Receipt linked in OWL, but Paperless sync failed: ${result.projection.error || 'Retry relationship sync.'}`);
+        }
+        window.dispatchEvent(new CustomEvent('owl-relationship-changed', {
+          detail: { pair: [sourceId, related.id], source: dismissalEventSource.current },
+        }));
+        try {
+          await onChanged?.();
+        } catch {
+          setAutoProjectionError('Receipt linked, but payment details could not be refreshed. Reload the page.');
+        }
+        if (currentDocumentId.current === sourceId) void load();
+      } catch (reason) {
+        if (currentDocumentId.current === sourceId) setAutoReceiptError(`Could not add linked receipt as payment evidence: ${reason instanceof Error ? reason.message : 'Try again.'}`);
+      } finally {
+        autoReceiptInFlight.current = false;
+        if (currentDocumentId.current === sourceId) {
+          setAutoReceiptLoading(false);
+          setAutoReceiptRetry((value) => value + 1);
+        }
+      }
+    })();
+  }, [additionalEvidence, allowAutomaticReceiptLinking, autoReceiptRetry, dismissed, document.id, load, loading, onChanged, paymentDismissed, paymentEvidenceOnly, relationships]);
   const currentSeries = seriesContext?.series.find((series) => series.document_ids.includes(document.id));
   const matchingSeries = (seriesContext?.series || []).filter((series) => visibleSuggestions.some((candidate) => (
     series.document_ids.includes(candidate.document.id)
@@ -613,6 +693,9 @@ export default function DocumentRelationshipsPanel({
         (item) => item.document.id !== candidate.document.id,
       ));
       void load();
+      window.dispatchEvent(new CustomEvent('owl-relationship-changed', {
+        detail: { pair: [document.id, candidate.document.id], source: dismissalEventSource.current },
+      }));
       await onChanged?.();
     } catch (reason) {
       onToast(reason instanceof Error ? reason.message : 'Document could not be linked.', 'error');
@@ -649,6 +732,9 @@ export default function DocumentRelationshipsPanel({
         projection?: { synced?: boolean; error?: string | null } | null;
       };
       setRelationships((current) => current.filter((item) => item.id !== relationship.id));
+      window.dispatchEvent(new CustomEvent('owl-relationship-changed', {
+        detail: { pair: [relationship.source_document_id, relationship.target_document_id], source: dismissalEventSource.current },
+      }));
       onToast(
         response.projection?.synced === false
           ? `Removed in OWL, but Paperless sync failed: ${response.projection.error || 'Retry relationship sync.'}`
@@ -663,19 +749,27 @@ export default function DocumentRelationshipsPanel({
     }
   };
 
-  const changeDismissal = async (otherId: number, restore = false) => {
+  const changeDismissal = async (otherId: number, restore = false, scope: 'related' | 'payment' = 'related') => {
     setBusyKey(`${restore ? 'restore' : 'dismiss'}-${otherId}`);
     try {
       if (restore) {
-        await endpoints.intake.restoreRelationship(document.id, otherId);
-        setDismissed((current) => current?.filter((id) => id !== otherId) ?? []);
+        await endpoints.intake.restoreRelationship(document.id, otherId, scope);
         onToast(`Suggestion for document #${otherId} restored.`, 'success');
-        void load();
       } else {
-        await endpoints.intake.dismissRelationship(document.id, otherId);
-        setDismissed((current) => [...(current ?? []), otherId]);
-        onToast('Suggestion dismissed. You can still find it with search.', 'success');
+        await endpoints.intake.dismissRelationship(document.id, otherId, scope);
+        onToast(scope === 'payment'
+          ? 'Payment evidence suggestion dismissed. The document may still be related.'
+          : 'Related and payment evidence suggestions dismissed. You can still find the document with search.', 'success');
       }
+      if (scope === 'payment') {
+        setPaymentDismissed((current) => restore ? current.filter((id) => id !== otherId) : [...current, otherId]);
+      } else {
+        setDismissed((current) => restore ? current?.filter((id) => id !== otherId) ?? [] : [...(current ?? []), otherId]);
+      }
+      if (restore) void load();
+      window.dispatchEvent(new CustomEvent('owl-relationship-changed', {
+        detail: { pair: [document.id, otherId], source: dismissalEventSource.current },
+      }));
     } catch (reason) {
       onToast(reason instanceof Error ? reason.message : 'Suggestion could not be updated.', 'error');
     } finally {
@@ -749,8 +843,8 @@ export default function DocumentRelationshipsPanel({
           ) : null}
           <div className="intake-related-candidate-actions">
             {suggested ? (
-              <Button size="sm" variant="ghost" aria-label={`Dismiss suggestion for ${cardDocument.title}`} disabled={Boolean(busyKey)} onClick={() => void changeDismissal(cardDocument.id)}>
-                Dismiss
+              <Button size="sm" variant="ghost" aria-label={`Not related: ${cardDocument.title}`} disabled={Boolean(busyKey)} onClick={() => void changeDismissal(cardDocument.id)}>
+                Not related
               </Button>
             ) : null}
             <select
@@ -815,10 +909,11 @@ export default function DocumentRelationshipsPanel({
     && !linked.some((relationship) => relationship.source_document_id === item.document_id || relationship.target_document_id === item.document_id));
   const possible = visibleSuggestions.filter((item) => item.recommendation.relationship_type === 'supports'
     && isPaymentEvidence(item.recommendation.reason_codes)
+    && !paymentDismissed.includes(item.document.id)
     && !linkedReceipts.some((receipt) => receipt.document_id === item.document.id));
-  const receiptStatus: PaymentReceiptSummary['status'] = error || dismissalError || suggestionErrors.length || checkLookupError
+  const receiptStatus: PaymentReceiptSummary['status'] = error || dismissalError || suggestionErrors.length || checkLookupError || autoReceiptError
     ? 'unavailable'
-    : loading || checking > 0 || checkingChecks || dismissed === null
+    : loading || checking > 0 || checkingChecks || autoReceiptLoading || dismissed === null
       ? 'loading'
       : suggestionsLimited || checkResultsLimited ? 'limited' : 'ready';
   const linkedCount = linked.length + linkedReceipts.length;
@@ -837,10 +932,19 @@ export default function DocumentRelationshipsPanel({
           {loading ? <p role="status">Loading linked documents…</p> : null}
           {error ? <ErrorState message={`Related documents unavailable: ${error}`} onRetry={() => void load()} /> : null}
           {checking || checkingChecks ? <p role="status">Checking for related documents…</p> : null}
+          {autoReceiptLoading ? <p role="status">Adding linked receipt as payment evidence…</p> : null}
           {checkLookupError ? <p role="alert">{checkLookupError}</p> : null}
           {checkResultsLimited ? <p>Check document results are limited. Search Related for more.</p> : null}
           {suggestionErrors.map((message) => <p role="alert" key={message}>{message}</p>)}
           {dismissalError ? <ErrorState message={dismissalError} onRetry={() => void load()} /> : null}
+          {autoReceiptError ? (
+            <ErrorState message={autoReceiptError} onRetry={() => {
+              autoReceiptAttempts.current.clear();
+              setAutoReceiptError('');
+              setAutoReceiptRetry((value) => value + 1);
+            }} />
+          ) : null}
+          {autoProjectionError ? <p role="alert">{autoProjectionError}</p> : null}
           {suggestionsLimited ? <p>Suggestions are limited. Use Related to search for other documents.</p> : null}
           {linked.map((item) => item.related_document ? (
             <article className="payment-receipt" key={item.id}>
@@ -874,13 +978,21 @@ export default function DocumentRelationshipsPanel({
               <div><strong>{candidate.document.title}</strong> <span>{candidate.recommendation.reason_codes.includes('check_number_match') ? 'Possible check' : 'Possible receipt'}</span>
                 <p>{candidate.recommendation.reason_codes.map(reasonLabel).join(' · ')}</p>
                 <div className="payment-receipt-actions">
-                  <Button size="sm" disabled={Boolean(busyKey)} onClick={() => void changeDismissal(candidate.document.id)}>Dismiss</Button>
+                  <Button size="sm" disabled={Boolean(busyKey)} onClick={() => void changeDismissal(candidate.document.id, false, 'payment')}>Not payment evidence</Button>
                   <Button size="sm" variant="primary" disabled={Boolean(busyKey)} onClick={() => void addRelationship(candidate)}>{candidate.recommendation.reason_codes.includes('check_number_match') ? 'Link check' : 'Link receipt'}</Button>
                 </div>
               </div>
             </article>
           ))}
           {!loading && !checking && !checkingChecks && !checkLookupError && !checkResultsLimited && !error && !dismissalError && !suggestionErrors.length && !linked.length && !linkedReceipts.length && !possible.length ? <p>No linked or suggested receipts.</p> : null}
+          {paymentDismissed.length ? (
+            <details>
+              <summary>Show dismissed payment evidence ({paymentDismissed.length})</summary>
+              {paymentDismissed.map((id) => (
+                <div key={id}>Document #{id} <Button size="sm" disabled={Boolean(busyKey)} onClick={() => void changeDismissal(id, true, 'payment')}>Restore</Button></div>
+              ))}
+            </details>
+          ) : null}
           {suggestionErrors.length ? <Button size="sm" onClick={() => void load()}>Retry documents</Button> : null}
         </details>
         {completionOffer ? (

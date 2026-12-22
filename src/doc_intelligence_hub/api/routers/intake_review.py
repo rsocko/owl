@@ -91,6 +91,7 @@ from doc_intelligence_hub.modules.analysis_invalidation.targeted_reanalysis impo
     spawn_debounced_reanalysis,
 )
 from doc_intelligence_hub.modules.triage.database import (
+    DismissedPaymentEvidenceSuggestion,
     DismissedRelationshipSuggestion,
     DocumentRelationship,
     RelationshipPrefetchState,
@@ -1483,16 +1484,18 @@ async def _await_relationship_check(request: Request, work: Awaitable[_T]) -> _T
                 await task
 
 
-def _dismissed_relationship_ids(document_id: int) -> set[int]:
+def _dismissed_relationship_ids(
+    document_id: int, model=DismissedRelationshipSuggestion
+) -> set[int]:
     with get_triage_session() as session:
         rows = session.execute(
             select(
-                DismissedRelationshipSuggestion.document_low_id,
-                DismissedRelationshipSuggestion.document_high_id,
+                model.document_low_id,
+                model.document_high_id,
             ).where(
                 or_(
-                    DismissedRelationshipSuggestion.document_low_id == document_id,
-                    DismissedRelationshipSuggestion.document_high_id == document_id,
+                    model.document_low_id == document_id,
+                    model.document_high_id == document_id,
                 )
             )
         ).all()
@@ -1503,17 +1506,29 @@ def _dismissed_relationship_ids(document_id: int) -> set[int]:
 async def get_relationship_dismissals(document_id: int) -> dict[str, Any]:
     if document_id <= 0:
         raise HTTPException(status_code=400, detail="Document ID must be positive.")
-    return {"document_ids": sorted(_dismissed_relationship_ids(document_id))}
+    return {
+        "document_ids": sorted(_dismissed_relationship_ids(document_id)),
+        "payment_document_ids": sorted(
+            _dismissed_relationship_ids(document_id, DismissedPaymentEvidenceSuggestion)
+        ),
+    }
 
 
 @router.put("/documents/{document_id}/relationship-dismissals/{other_id}")
-async def dismiss_relationship_suggestion(document_id: int, other_id: int) -> dict[str, Any]:
+async def dismiss_relationship_suggestion(
+    document_id: int, other_id: int, scope: Literal["related", "payment"] = "related"
+) -> dict[str, Any]:
     if min(document_id, other_id) <= 0 or document_id == other_id:
         raise HTTPException(status_code=400, detail="Choose two different positive document IDs.")
     low, high = sorted((document_id, other_id))
+    model = (
+        DismissedPaymentEvidenceSuggestion
+        if scope == "payment"
+        else DismissedRelationshipSuggestion
+    )
     with get_triage_session() as session:
         session.execute(
-            sqlite_insert(DismissedRelationshipSuggestion)
+            sqlite_insert(model)
             .values(document_low_id=low, document_high_id=high)
             .on_conflict_do_nothing()
         )
@@ -1522,15 +1537,22 @@ async def dismiss_relationship_suggestion(document_id: int, other_id: int) -> di
 
 
 @router.delete("/documents/{document_id}/relationship-dismissals/{other_id}")
-async def restore_relationship_suggestion(document_id: int, other_id: int) -> dict[str, Any]:
+async def restore_relationship_suggestion(
+    document_id: int, other_id: int, scope: Literal["related", "payment"] = "related"
+) -> dict[str, Any]:
     if min(document_id, other_id) <= 0 or document_id == other_id:
         raise HTTPException(status_code=400, detail="Choose two different positive document IDs.")
     low, high = sorted((document_id, other_id))
+    model = (
+        DismissedPaymentEvidenceSuggestion
+        if scope == "payment"
+        else DismissedRelationshipSuggestion
+    )
     with get_triage_session() as session:
         session.execute(
-            delete(DismissedRelationshipSuggestion).where(
-                DismissedRelationshipSuggestion.document_low_id == low,
-                DismissedRelationshipSuggestion.document_high_id == high,
+            delete(model).where(
+                model.document_low_id == low,
+                model.document_high_id == high,
             )
         )
         session.commit()
