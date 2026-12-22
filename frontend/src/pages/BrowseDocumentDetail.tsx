@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useState } from 'react';
-import { Link, useLocation, useParams } from 'react-router-dom';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { Link, useLocation, useNavigate, useParams } from 'react-router-dom';
 import DocumentWorkspaceDocumentView from '../components/document-workspace/DocumentWorkspaceDocumentView';
 import DocumentDetailsEditor from '../components/document-workspace/DocumentDetailsEditor';
 import type { IntakeCore } from '../components/document-workspace/documentDetailsModel';
@@ -18,6 +18,8 @@ import '../styles/document-workspace.css';
 import '../styles/document-workspace-inbox.css';
 
 type Tab = 'details' | 'actions' | 'related' | 'notes' | 'history' | 'ocr';
+type Navigation = { previous: boolean; next: boolean; onPrevious: () => void; onNext: () => void };
+type BrowsePage = { results: Array<{ id: number }>; next_page: number | null };
 const errorMessage = (error: unknown) => error instanceof Error ? error.message : 'The request failed.';
 
 export default function BrowseDocumentDetail() {
@@ -27,12 +29,14 @@ export default function BrowseDocumentDetail() {
   return <BrowseDocument key={id} documentId={id} />;
 }
 
-export function BrowseDocument({ documentId, embedded = false, onDirtyChange }: {
+export function BrowseDocument({ documentId, embedded = false, onDirtyChange, navigation }: {
   documentId: number;
   embedded?: boolean;
   onDirtyChange?: (dirty: boolean) => void;
+  navigation?: Navigation;
 }) {
   const location = useLocation();
+  const navigate = useNavigate();
   const [core, setCore] = useState<IntakeCore | null>(null);
   const [actions, setActions] = useState<DocumentAction[]>([]);
   const [selectedAction, setSelectedAction] = useState<number | null>(null);
@@ -46,8 +50,41 @@ export function BrowseDocument({ documentId, embedded = false, onDirtyChange }: 
   const [actionError, setActionError] = useState('');
   const [message, setMessage] = useState('');
   const [busy, setBusy] = useState(false);
+  const [browsePage, setBrowsePage] = useState<BrowsePage | null>(null);
+  const [navigationError, setNavigationError] = useState('');
+  const [navigationBusy, setNavigationBusy] = useState(false);
+  const [navigationRevision, setNavigationRevision] = useState(0);
+  const active = useRef(true);
+  const dirtyRef = useRef(false);
+  const dirty = detailsDirty || actionDirty || noteDirty || busy;
+  dirtyRef.current = dirty;
+  const search = location.search;
+  const browseParams = new URLSearchParams(search);
+  const pageNumber = Number(browseParams.get('page') || 1);
+  const index = browsePage?.results.findIndex((item) => item.id === documentId) ?? -1;
   const ocr = useOcrSummary(documentId);
-  useUnsavedWorkspaceWarning(detailsDirty || actionDirty || noteDirty || busy);
+  useUnsavedWorkspaceWarning(dirty);
+  useEffect(() => {
+    active.current = true;
+    return () => { active.current = false; };
+  }, []);
+  useEffect(() => {
+    if (embedded) return;
+    let current = true;
+    setBrowsePage(null);
+    setNavigationError('');
+    endpoints.documentViews.browseDocuments(search.replace(/^\?/, ''))
+      .then((response) => {
+        if (!current) return;
+        const result = response as BrowsePage;
+        setBrowsePage(result);
+        if (!result.results.some((item) => item.id === documentId)) {
+          setNavigationError('This document is no longer on this results page. Return to documents to refresh the list.');
+        }
+      })
+      .catch((reason: unknown) => { if (current) setNavigationError(`Document navigation unavailable: ${errorMessage(reason)}`); });
+    return () => { current = false; };
+  }, [documentId, embedded, search, navigationRevision]);
   useEffect(() => {
     onDirtyChange?.(detailsDirty || actionDirty || noteDirty || busy);
   }, [detailsDirty, actionDirty, noteDirty, busy, onDirtyChange]);
@@ -102,13 +139,53 @@ export function BrowseDocument({ documentId, embedded = false, onDirtyChange }: 
       setActionError(errorMessage(reason));
     }
   };
+  const moveDocument = async (direction: -1 | 1) => {
+    if (dirtyRef.current || navigationBusy || !browsePage || index < 0) return;
+    const adjacent = browsePage.results[index + direction];
+    if (adjacent) {
+      void navigate(`/document-views/${adjacent.id}${search}`);
+      return;
+    }
+    const targetPage = direction === -1 ? pageNumber - 1 : browsePage.next_page;
+    if (!targetPage || targetPage < 1) return;
+    const params = new URLSearchParams(search);
+    params.set('page', String(targetPage));
+    setNavigationBusy(true);
+    setNavigationError('');
+    try {
+      const result = await endpoints.documentViews.browseDocuments(params.toString()) as BrowsePage;
+      const target = direction === -1 ? result.results.at(-1) : result.results[0];
+      if (!target) throw new Error('The adjacent page has no documents. Return to documents to refresh the list.');
+      if (active.current && !dirtyRef.current) void navigate(`/document-views/${target.id}?${params.toString()}`);
+    } catch (reason) {
+      if (active.current) setNavigationError(`Document navigation unavailable: ${errorMessage(reason)}`);
+    } finally {
+      if (active.current) setNavigationBusy(false);
+    }
+  };
+  const controls = embedded ? navigation : {
+    previous: index >= 0 && (index > 0 || pageNumber > 1),
+    next: index >= 0 && (index < (browsePage?.results.length ?? 0) - 1 || Boolean(browsePage?.next_page)),
+    onPrevious: () => void moveDocument(-1),
+    onNext: () => void moveDocument(1),
+  };
 
   if (loading && !core) return <SkeletonLoader variant="detail-panel" />;
   if (!core || error) return <ErrorState message={`Document unavailable: ${error}`} onRetry={() => void loadCore()} />;
   const correspondent = core.taxonomies.correspondents.find((item) => item.id === core.document.correspondent);
   const documentType = core.taxonomies.document_types.find((item) => item.id === core.document.document_type);
   return <div className={`browse-document-detail${embedded ? ' browse-document-detail--embedded' : ''}`}>
-    {!embedded ? <Link className="browser-back" to={`/document-views${location.search}`}>Back to documents</Link> : null}
+    <div className="browser-detail-navigation">
+      {!embedded ? <Link className="browser-back" to={`/document-views${location.search}`}>Back to documents</Link> : null}
+      {controls ? <nav aria-label="Document navigation" className="browser-detail-navigation-controls">
+        <button type="button" className="btn" disabled={dirty || navigationBusy || !controls.previous} onClick={controls.onPrevious}>Previous document</button>
+        <button type="button" className="btn" disabled={dirty || navigationBusy || !controls.next} onClick={controls.onNext}>Next document</button>
+      </nav> : null}
+    </div>
+    {dirty && controls ? <p role="status">Save or discard your changes before moving to another document.</p> : null}
+    {navigationError ? <div role="alert">{navigationError}{' '}
+      {!embedded ? <button type="button" className="btn" onClick={() => setNavigationRevision((value) => value + 1)}>Retry navigation</button> : null}
+    </div> : null}
     {message ? <p role="status">{message}</p> : null}
     <DocumentWorkspaceDocumentView
       document={{

@@ -7,6 +7,10 @@ thumbnails, document information, and search, filter, and sort controls; search
 is submitted explicitly. Split opens the first matching document automatically
 and prompts before discarding unsaved edits when changing documents, filters,
 pages, or layouts.
+The results show the total document count and page count. Previous and next
+document controls follow the current filtered order across pages in both
+standalone and Split detail views. They are disabled while changes are unsaved
+or a document operation is in progress.
 
 These endpoints are separate from the existing `GET /api/document-views`
 configured launcher, which remains unchanged. They use the configured Paperless
