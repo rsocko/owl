@@ -1,8 +1,9 @@
+import { parseApiDate } from '../lib/dateTime';
 import type { DocumentSummaryModel } from '../lib/api';
 
 export function formatDocumentSummaryDate(value?: string | null): string | null {
   if (!value) return null;
-  const parsed = new Date(value.length === 10 ? `${value}T00:00:00` : value);
+  const parsed = parseApiDate(value);
   if (Number.isNaN(parsed.getTime())) return value;
   return parsed.toLocaleDateString();
 }

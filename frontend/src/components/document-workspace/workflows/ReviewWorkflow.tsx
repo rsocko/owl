@@ -1,3 +1,4 @@
+import { parseApiDate } from '../../../lib/dateTime';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import * as Popover from '@radix-ui/react-popover';
 import { useSearchParams } from 'react-router-dom';
@@ -156,7 +157,7 @@ function emptyActionCorrection(): ActionCorrectionDraft {
 
 function timeAgo(value?: string | null) {
   if (!value) return 'Unknown';
-  const date = new Date(value);
+  const date = parseApiDate(value);
   if (Number.isNaN(date.getTime())) return value;
   const diff = Math.max(0, Date.now() - date.getTime());
   const mins = Math.floor(diff / 60000);
@@ -260,7 +261,7 @@ function itemConfidence(item: TriageItem) {
 }
 
 function itemCreatedAt(item: TriageItem) {
-  return Date.parse(item.created_at ?? '') || 0;
+  return parseApiDate(item.created_at ?? '').getTime() || 0;
 }
 
 function sortReviewItems(items: TriageItem[], sort: ReviewSort) {
@@ -1395,7 +1396,7 @@ export default function ReviewWorkflow() {
                           </strong>
                           <span>
                             {selectedItem.resolved_at
-                              ? `Completed ${new Date(selectedItem.resolved_at).toLocaleString()}`
+                              ? `Completed ${parseApiDate(selectedItem.resolved_at).toLocaleString()}`
                               : 'Review completed'}
                           </span>
                         </div>
@@ -1652,18 +1653,18 @@ export default function ReviewWorkflow() {
                     </div>
                     <div className="triage-detail-row">
                       <span>Created</span>
-                      <strong>{selectedItem.created_at ? new Date(selectedItem.created_at).toLocaleString() : '—'}</strong>
+                      <strong>{selectedItem.created_at ? parseApiDate(selectedItem.created_at).toLocaleString() : '—'}</strong>
                     </div>
                     {selectedItem.deferred_until && (
                       <div className="triage-detail-row">
                         <span>Review after</span>
-                        <strong>{new Date(selectedItem.deferred_until).toLocaleString()}</strong>
+                        <strong>{parseApiDate(selectedItem.deferred_until).toLocaleString()}</strong>
                       </div>
                     )}
                     {selectedItem.resolved_at && (
                       <div className="triage-detail-row">
                         <span>Resolved</span>
-                        <strong>{selectedItem.resolved_action} at {new Date(selectedItem.resolved_at).toLocaleString()}</strong>
+                        <strong>{selectedItem.resolved_action} at {parseApiDate(selectedItem.resolved_at).toLocaleString()}</strong>
                       </div>
                     )}
                   </div>

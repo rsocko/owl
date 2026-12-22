@@ -1,3 +1,4 @@
+import { parseApiDate } from '../lib/dateTime';
 import { useCallback, useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { Badge, Button, EmptyState, ErrorState, PageHeader, SkeletonLoader } from '../components/ui';
@@ -41,7 +42,7 @@ function getErrorMessage(error: unknown): string {
 }
 
 function checkedLabel(value: string): string {
-  const checked = new Date(value);
+  const checked = parseApiDate(value);
   if (Number.isNaN(checked.getTime())) return 'Freshness unavailable';
   return `Checked ${checked.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}`;
 }

@@ -1,3 +1,4 @@
+import { parseApiDate } from '../lib/dateTime';
 import { useEffect, useMemo, useState } from 'react';
 import { endpoints } from '../lib/api';
 import { Badge, Button } from './ui';
@@ -40,7 +41,7 @@ function displayKind(kind: RelationshipNode['kind']): string {
 
 function formatDate(value?: string | null): string {
   if (!value) return 'Date unavailable';
-  const parsed = new Date(value);
+  const parsed = parseApiDate(value);
   return Number.isNaN(parsed.getTime()) ? value : parsed.toLocaleDateString();
 }
 

@@ -1,3 +1,4 @@
+import { parseApiDate } from '../lib/dateTime';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import {
@@ -56,7 +57,7 @@ type SortKey = 'newest' | 'oldest' | 'amount-desc' | 'amount-asc';
 
 function formatDate(value?: string | null) {
   if (!value) return '—';
-  const date = new Date(value);
+  const date = parseApiDate(value);
   if (Number.isNaN(date.getTime())) return value;
   return date.toLocaleDateString([], {
     month: 'short',
@@ -67,7 +68,7 @@ function formatDate(value?: string | null) {
 
 function formatDateTime(value?: string | null) {
   if (!value) return '—';
-  const date = new Date(value);
+  const date = parseApiDate(value);
   if (Number.isNaN(date.getTime())) return value;
   return date.toLocaleString([], {
     month: 'short',
@@ -86,9 +87,14 @@ function formatCurrency(value?: number | null) {
 function ageInDays(item: UnmatchedEobItem) {
   const source = item.created_at || item.date_of_service;
   if (!source) return null;
-  const date = new Date(source);
+  const date = parseApiDate(source);
   if (Number.isNaN(date.getTime())) return null;
   return Math.max(0, Math.floor((Date.now() - date.getTime()) / (1000 * 60 * 60 * 24)));
+}
+
+function sortDate(item: UnmatchedEobItem) {
+  const value = item.created_at || item.date_of_service;
+  return value ? parseApiDate(value).getTime() : 0;
 }
 
 function ageTone(age: number | null): 'success' | 'warning' | 'danger' | 'muted' {
@@ -185,14 +191,10 @@ export default function EobUnmatched({
     result = [...result].sort((a, b) => {
       switch (sortKey) {
         case 'newest': {
-          const da = new Date(a.created_at || a.date_of_service || 0).getTime();
-          const db = new Date(b.created_at || b.date_of_service || 0).getTime();
-          return db - da;
+          return sortDate(b) - sortDate(a);
         }
         case 'oldest': {
-          const da = new Date(a.created_at || a.date_of_service || 0).getTime();
-          const db = new Date(b.created_at || b.date_of_service || 0).getTime();
-          return da - db;
+          return sortDate(a) - sortDate(b);
         }
         case 'amount-desc':
           return (b.amount ?? 0) - (a.amount ?? 0);

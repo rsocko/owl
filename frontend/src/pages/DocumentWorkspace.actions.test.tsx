@@ -1625,6 +1625,7 @@ describe('DocumentWorkspace actions mode', () => {
     renderWorkspace();
 
     expect(await screen.findByText('Payment source unavailable')).toBeInTheDocument();
+    expect(screen.getByText(`Last checked ${new Date('2026-10-18T16:14:53.398188Z').toLocaleString()}`)).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Check again' })).toBeEnabled();
     expect(screen.queryByText('Matched transaction')).not.toBeInTheDocument();
     expect(screen.queryByText('Example Vendor')).not.toBeInTheDocument();

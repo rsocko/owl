@@ -2,8 +2,11 @@
 import { Link } from 'react-router-dom';
 import { Badge, Button, Card, DataTable, ErrorState, FilterPills, PageHeader, SkeletonLoader, StatCard, StatGrid } from '../components/ui';
 import { endpoints } from '../lib/api';
+import { parseApiDate } from '../lib/dateTime';
 import type { RelationshipSyncRun } from '../lib/relationshipSync';
 import '../styles/history.css';
+
+export { parseApiDate } from '../lib/dateTime';
 
 type EobRun = {
   id: number | string;
@@ -69,11 +72,6 @@ type HistoryRow = {
 
 function getErrorMessage(error: unknown) {
   return error instanceof Error ? error.message : 'Something went wrong.';
-}
-
-export function parseApiDate(value: string) {
-  const hasTimezone = /(?:Z|[+-]\d{2}:\d{2})$/i.test(value);
-  return new Date(hasTimezone ? value : `${value}Z`);
 }
 
 function formatDateTime(value?: string | null) {

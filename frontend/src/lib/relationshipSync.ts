@@ -1,3 +1,5 @@
+import { formatApiDateTime } from './dateTime';
+
 export type RelationshipSyncRun = {
   id: string;
   started_at: string;
@@ -19,6 +21,5 @@ export type RelationshipSyncRun = {
 };
 
 export function formatSyncDate(value: string) {
-  const date = new Date(/(?:Z|[+-]\d{2}:\d{2})$/i.test(value) ? value : `${value}Z`);
-  return Number.isNaN(date.getTime()) ? value : date.toLocaleString();
+  return formatApiDateTime(value);
 }

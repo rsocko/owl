@@ -1,3 +1,4 @@
+import { formatApiDateTime, parseApiDate } from '../lib/dateTime';
 import * as Popover from '@radix-ui/react-popover';
 import { Check, ChevronDown, CircleDollarSign, ExternalLink, History, MoreHorizontal, Plus, ReceiptText, RefreshCw } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
@@ -81,7 +82,7 @@ const OPEN_STATUSES = new Set(['pending', 'acknowledged', 'snoozed']);
 
 function formatDate(value?: string | null) {
   if (!value) return 'No due date';
-  const parsed = new Date(value.includes('T') ? value : `${value}T00:00:00`);
+  const parsed = parseApiDate(value);
   if (Number.isNaN(parsed.getTime())) return value;
   return parsed.toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' });
 }
@@ -479,7 +480,7 @@ export default function DocumentActionsPanel({
                         Document #{item.document_id} <ExternalLink size={14} />
                       </a>
                       {normalizeDocumentActionType(selectedAction.action_type) === 'PAY'
-                        ? ` · ${item.paid ? 'PAID tag found' : state === 'fresh' || state === 'stale' ? 'No PAID tag found' : 'PAID tag not confirmed'}${state === 'unavailable' ? ' (unavailable)' : ''}${item.checked_at ? ` · Checked ${new Date(item.checked_at).toLocaleString()}` : ''}`
+                        ? ` · ${item.paid ? 'PAID tag found' : state === 'fresh' || state === 'stale' ? 'No PAID tag found' : 'PAID tag not confirmed'}${state === 'unavailable' ? ' (unavailable)' : ''}${item.checked_at ? ` · Checked ${formatApiDateTime(item.checked_at)}` : ''}`
                         : ''}
                     </p>
                     {item.completed_actions.map((action) => (
@@ -504,7 +505,7 @@ export default function DocumentActionsPanel({
                   <span className="payment-evidence-label"><img src={paperlessLogo} alt="" /> Paperless</span>
                   <div className="payment-evidence-status">
                     {paymentTag?.suggested || paymentTag?.dismissed ? <><strong className="payment-paid-tag">PAID</strong><span>{paymentTag.dismissed ? 'Suggestion dismissed' : 'Tagged in Paperless'}</span></> : <span>{paymentTag?.state === 'fresh' || paymentTag?.state === 'stale' ? 'No payment tag' : 'Payment tag not checked'}</span>}
-                    {paymentTag?.checked_at ? <small>Checked {new Date(paymentTag.checked_at).toLocaleString()}</small> : null}
+                    {paymentTag?.checked_at ? <small>Checked {formatApiDateTime(paymentTag.checked_at)}</small> : null}
                   </div>
                   <Button size="sm" disabled={tagLoading} onClick={() => void refreshTag(selectedAction.id)}>
                     <RefreshCw size={15} className={tagLoading ? 'spin' : ''} /> {tagLoading ? 'Refreshing…' : 'Refresh tags'}
@@ -777,7 +778,7 @@ function PaymentCheckPanel({
         </Button>
       </div>
       <p>{error || paymentCheck?.message || 'Search eligible financial accounts for a matching transaction.'}</p>
-      {paymentCheck?.checked_at ? <p>Last checked {new Date(paymentCheck.checked_at).toLocaleString()}</p> : null}
+      {paymentCheck?.checked_at ? <p>Last checked {formatApiDateTime(paymentCheck.checked_at)}</p> : null}
       <details className="payment-review-disclosure">
         <summary>Review {candidates.length ? `${candidates.length} ${candidates.length === 1 ? 'transaction' : 'transactions'}` : 'results'} <ChevronDown size={15} /></summary>
       {searchContext ? (

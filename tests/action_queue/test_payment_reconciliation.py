@@ -593,6 +593,26 @@ def test_posted_evidence_suggests_but_does_not_settle_obligation(db) -> None:
     assert obligation.status != "settled"
 
 
+def test_payment_projection_serializes_database_timestamps_as_utc(db) -> None:
+    obligation = _obligation(db)
+    action = _pay_action(db, obligation)
+    service = PaymentReconciliationService(db)
+    service.ingest_snapshot(_snapshot(source_as_of=datetime(2026, 10, 10, tzinfo=UTC)))
+
+    projection = service.payment_projection(action.id)
+    assert projection["checked_at"] == "2026-10-10T00:00:00Z"
+    assert projection["stale_after"] == "2026-10-17T00:00:00Z"
+
+    run, _, _ = service.start_check(
+        action.id,
+        PaymentCheckRequest(revision=projection["revision"], idempotency_key="timestamp-test"),
+    )
+    run.status = "source_unavailable"
+    run.updated_at = datetime(2026, 10, 18, 16, 14, 53)
+    db.commit()
+    assert service.payment_projection(action.id)["checked_at"] == "2026-10-18T16:14:53Z"
+
+
 def test_orphaned_check_expires_with_audit_and_allows_retry(db) -> None:
     obligation = _obligation(db)
     action = _pay_action(db, obligation)
