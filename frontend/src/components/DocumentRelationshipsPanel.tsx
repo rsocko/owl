@@ -976,6 +976,7 @@ export default function DocumentRelationshipsPanel({
                 <img src={candidate.document.thumbnail_url} alt="" loading="lazy" />
               </button>
               <div><strong>{candidate.document.title}</strong> <span>{candidate.recommendation.reason_codes.includes('check_number_match') ? 'Possible check' : 'Possible receipt'}</span>
+                {candidate.document.amount != null && candidate.document.amount !== '' ? <p>Amount: {candidate.document.amount}</p> : null}
                 <p>{candidate.recommendation.reason_codes.map(reasonLabel).join(' · ')}</p>
                 <div className="payment-receipt-actions">
                   <Button size="sm" disabled={Boolean(busyKey)} onClick={() => void changeDismissal(candidate.document.id, false, 'payment')}>Not payment evidence</Button>
