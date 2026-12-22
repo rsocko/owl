@@ -1241,7 +1241,9 @@ async def get_intake_document(request: Request, document_id: int) -> dict[str, A
 
 
 @router.get("/documents/{document_id}/core")
-async def get_intake_document_core(request: Request, document_id: int) -> dict[str, Any]:
+async def get_intake_document_core(
+    request: Request, document_id: int, refresh_action_metadata: bool = False
+) -> dict[str, Any]:
     client = make_paperless_client(request, timeout=15.0)
     try:
         try:
@@ -1251,6 +1253,31 @@ async def get_intake_document_core(request: Request, document_id: int) -> dict[s
             )
         except Exception as exc:
             _raise_paperless_error(exc, "loading the intake document")
+        action_versions = {}
+        if refresh_action_metadata:
+            _sync_action_queue_settings(request)
+            init_db()
+            db = get_session()
+            try:
+                schema = resolve_metadata_schema(
+                    taxonomies["custom_fields"],
+                    (MetadataFieldKey.DOCUMENT_AMOUNT, MetadataFieldKey.DOCUMENT_DUE_DATE),
+                )
+                _refresh_document_action_metadata(
+                    db,
+                    document,
+                    {item["id"]: item["name"] for item in taxonomies["correspondents"]},
+                    {item["id"]: item["name"] for item in taxonomies["tags"]},
+                    {item["id"]: item["name"] for item in taxonomies["document_types"]},
+                    schema,
+                )
+                db.commit()
+                action_versions = {
+                    action.id: action.version
+                    for action in db.query(Action).filter_by(document_id=document_id).all()
+                }
+            finally:
+                db.close()
         content = document.get("content")
         if _needs_account_identifier_recovery(document, taxonomies["custom_fields"]):
             try:
@@ -1261,13 +1288,14 @@ async def get_intake_document_core(request: Request, document_id: int) -> dict[s
                     document_id,
                     type(exc).__name__,
                 )
-        return _intake_core_payload(
+        payload = _intake_core_payload(
             request,
             document_id,
             document,
             taxonomies,
             content=content if isinstance(content, str) else None,
         )
+        return {**payload, "action_versions": action_versions}
     finally:
         await client.aclose()
 

@@ -27,8 +27,9 @@ refresh requires an AI evaluation. To repair older snapshots, use **Action Queue
 Operations → Refresh all metadata**.
 
 Opening an Action Queue document also checks Paperless in the background and
-displays its current metadata without changing action drafts. Use **Refresh
-metadata** to check again. If the check fails, the last available values remain
+displays and saves its current metadata to all existing Action Queue snapshots
+for that document, so the values survive a page reload without changing action
+drafts or decisions. Use **Refresh metadata** to check again. If the check fails, the last available values remain
 visible. When analysis is stale, **Re-evaluate in Inbox** opens the document
 where you can choose to run a new evaluation.
 
