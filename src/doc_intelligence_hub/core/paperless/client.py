@@ -582,6 +582,7 @@ class PaperlessClient:
         *,
         tags: list[str] | None = None,
         query: str | None = None,
+        custom_field_query: list | None = None,
         correspondent: str | None = None,
         correspondent_id: int | None = None,
         document_type: str | None = None,
@@ -621,6 +622,7 @@ class PaperlessClient:
                 (
                     tags,
                     query,
+                    custom_field_query,
                     correspondent,
                     correspondent_id,
                     document_type,
@@ -639,6 +641,8 @@ class PaperlessClient:
 
         if query:
             params["query"] = query
+        if custom_field_query:
+            params["custom_field_query"] = json.dumps(custom_field_query)
         if created_after:
             params["created__date__gte"] = created_after
         if created_before:

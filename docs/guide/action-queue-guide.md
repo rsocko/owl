@@ -141,6 +141,11 @@ receipts, and Tyrion transactions together. Open a receipt thumbnail to review
 the document, or link or dismiss a suggestion. The Related tab remains available
 for broader search and restoring dismissed suggestions. The score on a transaction
 is a matching score, not a calibrated probability; open it for the signals.
+When a transaction payee identifies a check number, OWL also looks for matching
+Paperless check titles and check-number custom fields. These are suggestions to
+review and link, not proof of settlement. Related search uses Paperless full text
+and text, URL, monetary, integer, float, and date custom fields; numeric searches also look up
+the document ID. Filters start empty and can be used to narrow the results.
 
 The workspace keeps posted, pending, multiple-match, no-match, partial-payment,
 source-unavailable, stale, conflict, and possible-double-payment results distinct. A

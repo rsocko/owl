@@ -1184,6 +1184,7 @@ def test_conflicting_candidate_cannot_be_confirmed_but_unallocated_alternative_c
         )
     conflicting, alternative = projection["candidates"]
     assert not conflicting["can_confirm_conflict"]
+    assert "already allocated to another obligation" in conflicting["confirm_block_reason"]
     assert alternative["can_confirm_conflict"]
     with pytest.raises(ValueError, match="payment_candidate_not_confirmable"):
         service.review_candidate(

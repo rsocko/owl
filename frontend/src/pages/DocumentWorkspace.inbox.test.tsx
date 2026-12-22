@@ -578,7 +578,7 @@ describe('DocumentWorkspace inbox mode', () => {
     });
     renderPage('/inbox?document=1&tab=related');
     fireEvent.click(await screen.findByRole('button', { name: 'Find related' }));
-    expect(screen.getByLabelText('Correspondent')).toHaveValue('Example Co');
+    expect(screen.getByLabelText('Correspondent')).toHaveValue('');
     fireEvent.change(screen.getByLabelText('Document type'), { target: { value: 'Receipt' } });
     fireEvent.change(screen.getByLabelText('Amount'), { target: { value: '' } });
     fireEvent.change(screen.getByLabelText('Search Paperless documents'), {
@@ -587,7 +587,7 @@ describe('DocumentWorkspace inbox mode', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Search' }));
     await waitFor(() => expect(relationshipCandidatesMock).toHaveBeenLastCalledWith(
       1, 'https://paperless.example/documents/7/details',
-      expect.objectContaining({ correspondent: 'Example Co', documentType: 'Receipt', amount: '' }),
+      expect.objectContaining({ correspondent: '', documentType: 'Receipt', amount: '' }),
       { signal: expect.any(AbortSignal) },
     ));
     expect(await screen.findByText(/No unlinked documents found/)).toBeInTheDocument();

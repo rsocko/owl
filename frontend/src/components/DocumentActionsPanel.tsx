@@ -36,6 +36,7 @@ interface PaymentCandidate {
   match_reasons?: string[];
   can_reject?: boolean;
   can_confirm_conflict?: boolean;
+  confirm_block_reason?: string | null;
 }
 
 interface PaymentSearchContext {
@@ -528,6 +529,11 @@ export default function DocumentActionsPanel({
                     <DocumentRelationshipsPanel
                       key={documentId ?? selectedAction.document_id}
                       paymentEvidenceOnly
+                      checkNumbers={(paymentCheck?.candidates || []).flatMap((candidate) => {
+                        if (candidate.status !== 'posted' && candidate.status !== 'pending') return [];
+                        const match = candidate.payee?.match(/\b(?:check|cheque)\s*(?:number|no\.?|#)?\s*(\d+)\b/i);
+                        return match ? [match[1]] : [];
+                      })}
                       document={{ id: (documentId ?? selectedAction.document_id)!, title: selectedAction.document_title || 'Document' }}
                       additionalEvidence={relatedDocuments}
                       onToast={(message, tone) => setReceiptMessage({ text: message, error: tone === 'error' })}
@@ -856,6 +862,9 @@ function PaymentCheckPanel({
                     </Button>
                     ) : null}
                   </div>
+                ) : null}
+                {paymentCheck?.state === 'conflict' && item.confirm_block_reason ? (
+                  <p>{item.confirm_block_reason}</p>
                 ) : null}
               </li>
             ))}
