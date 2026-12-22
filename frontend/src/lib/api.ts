@@ -99,6 +99,10 @@ export const endpoints = {
   stats: () => api.get('/api/stats'),
   documentViews: {
     list: () => api.get('/api/document-views'),
+    browseCatalog: () => api.get('/api/document-views/browse/catalog'),
+    browseDocuments: (query: string) => api.get(`/api/document-views/browse/documents?${query}`),
+    groups: () => api.get('/api/document-views/browse/groups'),
+    saveGroups: (body: unknown) => api.put('/api/document-views/browse/groups', body),
   },
   paperlessHealth: () => api.get('/api/paperless/health'),
   settings: {

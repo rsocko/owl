@@ -3,6 +3,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { Badge, Button, EmptyState, ErrorState, PageHeader, SkeletonLoader } from '../components/ui';
 import { endpoints } from '../lib/api';
+import DocumentBrowser from '../components/DocumentBrowser';
 import '../styles/document-views.css';
 
 type ViewProvider = 'paperless' | 'owl';
@@ -124,8 +125,8 @@ export default function DocumentViews() {
   return (
     <>
       <PageHeader
-        title="Document Views"
-        desc="Launch curated Paperless searches and OWL review workflows from one grouped workspace."
+        title="Documents & Views"
+        desc="Find documents and explore saved Paperless views."
         actions={
           <Button onClick={() => void loadCatalog(true)} disabled={loading || refreshing}>
             {refreshing ? 'Refreshing…' : 'Refresh counts'}
@@ -133,6 +134,8 @@ export default function DocumentViews() {
         }
       />
 
+      <DocumentBrowser />
+      <h2>Configured workflow shortcuts</h2>
       {loading ? <SkeletonLoader variant="cards" /> : null}
       {!loading && error ? <ErrorState message={error} onRetry={() => void loadCatalog()} /> : null}
 

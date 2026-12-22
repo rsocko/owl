@@ -346,6 +346,49 @@ def _saved_view_positive_ids(value: Any, rule_index: int, *, allow_multiple: boo
     return rendered
 
 
+def _refine_saved_view(
+    params: dict[str, Any],
+    *,
+    search: str | None,
+    correspondent: int | None,
+    document_type: int | None,
+    tag: int | None,
+) -> None:
+    """Conjoin representable refinements without replacing saved constraints."""
+    for field, selected in (("correspondent", correspondent), ("document_type", document_type)):
+        if selected is None:
+            continue
+        exact_key = f"{field}__id"
+        null_key = f"{field}__isnull"
+        in_key = f"{field}__id__in"
+        if (
+            (exact_key in params and params[exact_key] != str(selected))
+            or params.get(null_key) == 1
+            or (in_key in params and str(selected) not in params[in_key].split(","))
+        ):
+            raise UnsupportedSavedViewError(f"{field} conflicts with the saved view")
+        params[exact_key] = str(selected)
+
+    if tag is not None:
+        selected_tag = str(tag)
+        if (
+            params.get("is_tagged") == 0
+            or selected_tag in params.get("tags__id__none", "").split(",")
+        ):
+            raise UnsupportedSavedViewError("tag conflicts with the saved view")
+        tags = params.get("tags__id__all", "").split(",") if "tags__id__all" in params else []
+        if selected_tag not in tags:
+            tags.append(selected_tag)
+        params["tags__id__all"] = ",".join(tags)
+
+    if search is not None:
+        if "query" in params and params["query"] != search:
+            raise UnsupportedSavedViewError(
+                "search cannot be combined with the saved view's existing query"
+            )
+        params["query"] = search
+
+
 class PaperlessClient:
     """Async HTTP client for Paperless-NGX REST API.
 
@@ -735,6 +778,145 @@ class PaperlessClient:
         if isinstance(count, bool) or not isinstance(count, int) or count < 0:
             raise PaperlessError(f"Saved view {view_id} document query returned an invalid count")
         return count
+
+    async def browse_catalog(self) -> dict[str, list[dict]]:
+        """Fetch complete navigation lists without silently accepting partial pages."""
+        async def collect(path: str) -> list[dict]:
+            items: list[dict] = []
+            page = 1
+            while True:
+                payload = await self._browse_page(path, {"page": page, "page_size": 100})
+                items.extend(payload["results"])
+                if payload["next"] is None:
+                    if len(items) < payload["count"]:
+                        raise PaperlessError("Paperless returned an incomplete catalog")
+                    return items
+                if not payload["results"]:
+                    raise PaperlessError("Paperless returned an empty non-final page")
+                page += 1
+
+        views = await collect("/api/saved_views/")
+        correspondents = await collect("/api/correspondents/")
+        document_types = await collect("/api/document_types/")
+        tags = await collect("/api/tags/")
+        if any("show_on_dashboard" not in v or "show_in_sidebar" not in v for v in views):
+            dashboard: list[Any] | None = None
+            sidebar: list[Any] | None = None
+            try:
+                response = await self._request("GET", "/api/ui_settings/")
+                response.raise_for_status()
+                settings = response.json()["settings"]
+                if not isinstance(settings, dict):
+                    raise ValueError
+                dashboard_value = settings.get(
+                    "general-settings:saved-views:dashboard-views-visible-ids", []
+                )
+                sidebar_value = settings.get(
+                    "general-settings:saved-views:sidebar-views-visible-ids", []
+                )
+                if isinstance(dashboard_value, list) and all(
+                    isinstance(item, int) and not isinstance(item, bool) and item > 0
+                    for item in dashboard_value
+                ):
+                    dashboard = dashboard_value
+                if isinstance(sidebar_value, list) and all(
+                    isinstance(item, int) and not isinstance(item, bool) and item > 0
+                    for item in sidebar_value
+                ):
+                    sidebar = sidebar_value
+            except (KeyError, TypeError, ValueError, httpx.HTTPError, PaperlessError, CircuitOpenError):
+                logger.warning("Paperless saved-view pin visibility is unavailable")
+            for view in views:
+                view.setdefault(
+                    "show_on_dashboard", view.get("id") in dashboard if dashboard is not None else None
+                )
+                view.setdefault(
+                    "show_in_sidebar", view.get("id") in sidebar if sidebar is not None else None
+                )
+        return {
+            "views": views,
+            "correspondents": correspondents,
+            "document_types": document_types,
+            "tags": tags,
+        }
+
+    async def _browse_page(self, path: str, params: dict[str, Any]) -> dict[str, Any]:
+        response = await self._request("GET", path, params=params)
+        response.raise_for_status()
+        try:
+            data = response.json()
+        except ValueError as exc:
+            raise PaperlessError("Paperless returned malformed JSON") from exc
+        if (
+            not isinstance(data, dict)
+            or not isinstance(data.get("results"), list)
+            or any(not isinstance(item, dict) for item in data["results"])
+            or isinstance(data.get("count"), bool)
+            or not isinstance(data.get("count"), int)
+            or data["count"] < 0
+            or "next" not in data
+            or (data["next"] is not None and not isinstance(data["next"], str))
+            or data["next"] == ""
+        ):
+            raise PaperlessError("Paperless returned an invalid page")
+        return data
+
+    async def browse_documents(
+        self,
+        *,
+        saved_view: int | None,
+        search: str | None,
+        correspondent: int | None,
+        document_type: int | None,
+        tag: int | None,
+        ordering: str | None,
+        page: int,
+        page_size: int,
+    ) -> dict[str, Any]:
+        params: dict[str, Any] = {
+            "page": page,
+            "page_size": page_size,
+            "fields": "id,title,created,added,correspondent,document_type,tags",
+        }
+        if saved_view is not None:
+            view = await self.get_saved_view(saved_view)
+            try:
+                rules = view.get("filter_rules")
+                params.update({} if rules == [] else _saved_view_filter_params(rules))
+                _refine_saved_view(
+                    params, search=search, correspondent=correspondent,
+                    document_type=document_type, tag=tag,
+                )
+                if ordering is not None:
+                    params["ordering"] = ordering
+                else:
+                    sort_field, reverse = view.get("sort_field"), view.get("sort_reverse")
+                    if sort_field not in {"created", "added", "title"} or not isinstance(reverse, bool):
+                        raise PaperlessError("Saved view ordering is not supported; choose a supported ordering")
+                    params["ordering"] = ("-" if reverse else "") + sort_field
+            except PaperlessError as exc:
+                raise UnsupportedSavedViewError(str(exc)) from exc
+        else:
+            if search is not None:
+                params["query"] = search
+            if correspondent is not None:
+                params["correspondent__id"] = correspondent
+            if document_type is not None:
+                params["document_type__id"] = document_type
+            if tag is not None:
+                params["tags__id__all"] = str(tag)
+            if ordering is not None:
+                params["ordering"] = ordering
+        result = await self._browse_page("/api/documents/", params)
+        allowed_fields = ("id", "title", "created", "added", "correspondent", "document_type", "tags")
+        return {
+            "results": [
+                {key: document[key] for key in allowed_fields if key in document}
+                for document in result["results"]
+            ],
+            "count": result["count"],
+            "next_page": page + 1 if result["next"] is not None else None,
+        }
 
     async def list_documents_by_tag_ids(
         self, tag_ids: list[int], *, page_size: int = 100, limit: int | None = None

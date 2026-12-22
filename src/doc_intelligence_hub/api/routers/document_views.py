@@ -3,12 +3,22 @@
 from __future__ import annotations
 
 import asyncio
+import json
 from datetime import UTC, datetime
 from enum import Enum
+from typing import Annotated, Any
 
 import httpx
-from fastapi import APIRouter, HTTPException, Request
-from pydantic import BaseModel
+from fastapi import APIRouter, HTTPException, Query, Request
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    StrictBool,
+    StrictInt,
+    ValidationError,
+    model_validator,
+)
 from sqlalchemy.exc import SQLAlchemyError
 
 from doc_intelligence_hub.api.routers import make_paperless_client
@@ -25,10 +35,138 @@ from doc_intelligence_hub.core.resilience import (
     PaperlessError,
     UnsupportedSavedViewError,
 )
-from doc_intelligence_hub.modules.triage.database import count_queue_items
+from doc_intelligence_hub.modules.triage.database import (
+    count_queue_items,
+    get_triage_setting,
+    set_triage_setting,
+)
 
 router = APIRouter(prefix="/api/document-views", tags=["document-views"])
 _MAX_CONCURRENT_PAPERLESS_COUNTS = 5
+_BROWSE_GROUPS_KEY = "document_views.browse_groups"
+
+
+class BrowseGroup(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    id: str = Field(min_length=1, max_length=80)
+    name: str = Field(min_length=1, max_length=120, pattern=r".*\S.*")
+    view_ids: list[Annotated[StrictInt, Field(gt=0)]] = Field(max_length=1000)
+
+    @model_validator(mode="after")
+    def unique_views(self) -> BrowseGroup:
+        if len(set(self.view_ids)) != len(self.view_ids):
+            raise ValueError("Duplicate view ID in group")
+        return self
+
+
+class BrowseGroups(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    groups: list[BrowseGroup] = Field(max_length=200)
+
+    @model_validator(mode="after")
+    def unique_groups(self) -> BrowseGroups:
+        if len({group.id for group in self.groups}) != len(self.groups):
+            raise ValueError("Duplicate group ID")
+        return self
+
+
+class BrowseNamedItem(BaseModel):
+    id: StrictInt
+    name: str
+
+
+class BrowseView(BrowseNamedItem):
+    show_on_dashboard: StrictBool | None
+    show_in_sidebar: StrictBool | None
+
+
+class BrowseCatalog(BaseModel):
+    views: list[BrowseView]
+    correspondents: list[BrowseNamedItem]
+    document_types: list[BrowseNamedItem]
+    tags: list[BrowseNamedItem]
+
+
+class BrowseDocuments(BaseModel):
+    results: list[dict[str, Any]]
+    count: int
+    next_page: int | None
+
+
+def _browse_error(exc: Exception) -> HTTPException:
+    if isinstance(exc, UnsupportedSavedViewError):
+        return HTTPException(422, detail={"code": "saved_view_unsupported", "message": str(exc)})
+    if isinstance(exc, httpx.HTTPStatusError):
+        status = exc.response.status_code
+        if status in (403, 404):
+            return HTTPException(status, detail={"code": "paperless_request_failed", "message": "Paperless denied or could not find the requested resource or page."})
+    return HTTPException(502, detail={"code": "paperless_unavailable", "message": "Paperless returned an error or invalid response."})
+
+
+@router.get("/browse/catalog", response_model=BrowseCatalog)
+async def browse_catalog(request: Request) -> BrowseCatalog:
+    paperless = make_paperless_client(request, timeout=15.0)
+    try:
+        return BrowseCatalog.model_validate(await paperless.browse_catalog())
+    except (PaperlessError, CircuitOpenError, httpx.HTTPError, ValidationError) as exc:
+        raise _browse_error(exc) from exc
+    finally:
+        await paperless.aclose()
+
+
+@router.get("/browse/documents", response_model=BrowseDocuments)
+async def browse_documents(
+    request: Request,
+    saved_view: Annotated[int | None, Query(gt=0)] = None,
+    search: Annotated[str | None, Query(min_length=1, max_length=4096, pattern=r".*\S.*")] = None,
+    correspondent: Annotated[int | None, Query(gt=0)] = None,
+    document_type: Annotated[int | None, Query(gt=0)] = None,
+    tag: Annotated[int | None, Query(gt=0)] = None,
+    ordering: str | None = None,
+    page: Annotated[int, Query(ge=1)] = 1,
+    page_size: Annotated[int, Query(ge=1, le=100)] = 25,
+) -> BrowseDocuments:
+    if ordering is not None and ordering not in {
+        "created", "+created", "-created", "added", "+added", "-added",
+        "title", "+title", "-title",
+    }:
+        raise HTTPException(422, detail={
+            "code": "ordering_unsupported",
+            "message": "Ordering must be created, added, or title, optionally prefixed by + or -; due-date sorting is not supported.",
+        })
+    if ordering and ordering.startswith("+"):
+        ordering = ordering[1:]
+    paperless = make_paperless_client(request, timeout=15.0)
+    try:
+        return BrowseDocuments.model_validate(await paperless.browse_documents(
+            saved_view=saved_view, search=search, correspondent=correspondent,
+            document_type=document_type, tag=tag, ordering=ordering, page=page,
+            page_size=page_size,
+        ))
+    except (PaperlessError, CircuitOpenError, httpx.HTTPError, ValidationError) as exc:
+        raise _browse_error(exc) from exc
+    finally:
+        await paperless.aclose()
+
+
+@router.get("/browse/groups", response_model=BrowseGroups)
+def get_browse_groups() -> BrowseGroups:
+    try:
+        stored = get_triage_setting(_BROWSE_GROUPS_KEY)
+        return BrowseGroups.model_validate_json(stored) if stored is not None else BrowseGroups(groups=[])
+    except (SQLAlchemyError, ValidationError) as exc:
+        raise HTTPException(503, detail={"code": "groups_unavailable", "message": "Stored groups are unavailable or invalid."}) from exc
+
+
+@router.put("/browse/groups", response_model=BrowseGroups)
+def put_browse_groups(body: BrowseGroups) -> BrowseGroups:
+    try:
+        set_triage_setting(_BROWSE_GROUPS_KEY, json.dumps(body.model_dump()))
+    except SQLAlchemyError as exc:
+        raise HTTPException(503, detail={"code": "groups_unavailable", "message": "Could not save groups."}) from exc
+    return body
 
 
 class ViewAvailability(str, Enum):
