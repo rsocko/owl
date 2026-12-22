@@ -1015,6 +1015,45 @@ def _relationship_amount(value: Any) -> Decimal | None:
         return None
 
 
+def _relationship_date(value: Any) -> date | None:
+    if not value:
+        return None
+    try:
+        return date.fromisoformat(str(value)[:10])
+    except ValueError:
+        return None
+
+
+def _payment_suggestion_rank(
+    reasons: list[str], invoice_date: date | None, receipt_date: date | None
+) -> tuple[int, bool]:
+    """Rank payment evidence separately from general document relationships."""
+    identity_match = any(
+        reason in reasons
+        for reason in (
+            "explicit_reference_match",
+            "invoice_number_match",
+            "claim_number_match",
+            "title_reference_match",
+            "check_number_match",
+        )
+    )
+    rank = 100 * int(identity_match) + 30 * int("amount_match" in reasons)
+    if invoice_date is None or receipt_date is None:
+        return rank, True
+    days = (receipt_date - invoice_date).days
+    if days < 0:
+        reasons.append("document_before_invoice")
+    if abs(days) <= 30:
+        reasons.append("document_date_near_invoice")
+        rank += 25
+    elif 0 <= days <= 90:
+        rank += 18
+    elif 0 <= days <= 365:
+        rank += 8
+    return rank, days >= -90 or identity_match
+
+
 def _sanitize_tag_suggestions(
     suggestions: list[dict[str, Any]],
     taxonomies: dict[str, list[dict[str, Any]]],
@@ -1609,6 +1648,7 @@ async def get_intake_relationship_candidates(
     amount: Annotated[Decimal | None, Query(ge=0)] = None,
     created_after: date | None = None,
     stage: Literal["all", "quick", "references"] = "all",
+    purpose: Literal["related", "payment"] = "related",
 ) -> dict[str, Any]:
     client = make_paperless_client(request, timeout=20.0)
     bounded_limit = max(1, min(limit, 25))
@@ -1807,6 +1847,7 @@ async def get_intake_relationship_candidates(
         )
         base_current_metadata = current_relationship_metadata
         candidates = []
+        eligible_payment_ids: set[int] = set()
         for document in documents:
             candidate_id = document.get("id")
             if (
@@ -1943,32 +1984,84 @@ async def get_intake_relationship_candidates(
             )
             if possible_receipt:
                 recommendation["reason_codes"].append("possible_payment_receipt")
+                if proposal is None:
+                    recommendation["relationship_type"] = "supports"
+            payment_candidate = recommendation["relationship_type"] == "supports" and any(
+                reason in recommendation["reason_codes"]
+                for reason in ("payment_evidence", "possible_payment_receipt", "check_number_match")
+            )
+            payment_rank = None
+            if payment_candidate:
+                payment_rank, payment_eligible = _payment_suggestion_rank(
+                    recommendation["reason_codes"],
+                    _relationship_date(current_relationship_metadata.get("document_date")),
+                    _relationship_date(candidate_metadata.get("document_date")),
+                )
+            else:
+                payment_eligible = False
+            if payment_eligible:
+                eligible_payment_ids.add(candidate_id)
+            current_date = _relationship_date(current_relationship_metadata.get("document_date"))
+            related_date = _relationship_date(candidate_metadata.get("document_date"))
             candidates.append(
                 {
                     "document": {
                         **_relationship_document_payload(document, taxonomies),
                         "amount": candidate_metadata.get("amount"),
+                        "document_date": candidate_metadata.get("document_date"),
                     },
                     "suggested": not bool(query),
                     "recommendation": recommendation,
-                    "_evidence_rank": (
+                    "payment_evidence_rank": payment_rank,
+                    "related_evidence_rank": (
                         int("amount_match" in recommendation["reason_codes"])
-                        + int("on_or_after_document_date" in recommendation["reason_codes"])
                         + int(possible_receipt)
                         + 3 * int("check_number_match" in recommendation["reason_codes"])
+                        + 3
+                        * int(
+                            any(
+                                reason in recommendation["reason_codes"]
+                                for reason in (
+                                    "explicit_reference_match",
+                                    "invoice_number_match",
+                                    "claim_number_match",
+                                    "title_reference_match",
+                                )
+                            )
+                        )
+                    ),
+                    "related_date_distance": (
+                        abs((related_date - current_date).days)
+                        if current_date and related_date
+                        else None
                     ),
                 }
             )
-        candidates.sort(
-            key=lambda candidate: (
-                -candidate["_evidence_rank"],
+
+        def candidate_order(candidate: dict[str, Any], *, payment: bool) -> tuple:
+            return (
+                -(candidate["payment_evidence_rank"] or 0)
+                if payment
+                else -candidate["related_evidence_rank"],
                 -float(candidate["recommendation"]["confidence"]),
+                candidate["related_date_distance"]
+                if candidate["related_date_distance"] is not None
+                else date.max.toordinal(),
                 str(candidate["document"].get("created") or ""),
                 candidate["document"]["id"],
             )
+
+        related_candidates = sorted(
+            candidates, key=lambda item: candidate_order(item, payment=False)
         )
-        for candidate in candidates:
-            del candidate["_evidence_rank"]
+        payment_suggestions = purpose == "payment" and not query and not search
+        if payment_suggestions:
+            candidates = sorted(
+                (item for item in candidates if item["document"]["id"] in eligible_payment_ids),
+                key=lambda item: candidate_order(item, payment=True),
+            )
+        else:
+            candidates = related_candidates
         default_amount = _relationship_amount(current_relationship_metadata.get("amount"))
         logger.info(
             "Relationship lookup complete stage=%s duration_ms=%d candidates=%d",
@@ -1988,6 +2081,11 @@ async def get_intake_relationship_candidates(
             "results_truncated": len(candidates) > bounded_limit,
         }
         if not query and not search and stage in {"quick", "references"}:
+            snapshot_response = {
+                **response,
+                "candidates": related_candidates[:bounded_limit],
+                "results_truncated": len(related_candidates) > bounded_limit,
+            }
             init_triage_db()
             with get_triage_session() as session:
                 insert = sqlite_insert(RelationshipSuggestionSnapshot).values(
@@ -2002,7 +2100,7 @@ async def get_intake_relationship_candidates(
                             }
                         )
                     ),
-                    response_json=json.dumps(jsonable_encoder(response)),
+                    response_json=json.dumps(jsonable_encoder(snapshot_response)),
                     fetched_at=_utcnow_naive(),
                 )
                 session.execute(
