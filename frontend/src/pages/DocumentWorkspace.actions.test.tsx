@@ -1071,7 +1071,7 @@ describe('DocumentWorkspace actions mode', () => {
       paymentCheckMock.mockResolvedValue({ payment_check: {
         state, revision: 'v1', candidates: [],
         linked_evidence: [
-          { id: 'receipt', kind: 'receipt', payee: 'Utility', amount: 95, allocated_amount: 50, currency: null, date: '2026-12-17', status: 'paid', account_display_name: null, account_last_four: null, link_origin: 'user', document_id: 11990, document_title: 'Utility receipt' },
+          { id: 'receipt', kind: 'receipt', payee: 'Utility', amount: 95, allocated_amount: 50, currency: null, date: '2026-12-17', status: 'paid', account_display_name: null, account_last_four: null, link_origin: 'user', document_id: 987, document_title: 'Utility receipt' },
           { id: 'transaction', kind: 'transaction', payee: 'Other merchant', amount: 20, allocated_amount: 20, currency: 'USD', date: null, status: 'pending', account_display_name: 'Checking', account_last_four: '1234', link_origin: 'automatic', document_id: null, document_title: null },
         ],
       } });
@@ -1084,7 +1084,7 @@ describe('DocumentWorkspace actions mode', () => {
       expect(within(evidence).getByText(/\$20\.00.*Automatically linked.*Source status: pending.*Checking.*1234/)).toBeVisible();
       if (state === 'partial_payment') {
         fireEvent.click(within(evidence).getByRole('button', { name: 'Utility receipt' }));
-        expect(screen.getByRole('link', { name: 'Open in OWL' })).toHaveAttribute('href', '/document-views/11990');
+        expect(screen.getByRole('link', { name: 'Open in OWL' })).toHaveAttribute('href', '/document-views/987');
       }
     },
   );
