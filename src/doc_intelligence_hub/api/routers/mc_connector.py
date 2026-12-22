@@ -13,7 +13,8 @@ from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from pydantic import BaseModel, Field
-from sqlalchemy import func, or_
+from sqlalchemy import and_, func, or_
+from sqlalchemy.orm import Session
 
 from doc_intelligence_hub.api.routers import (
     get_loaded_statement_config,
@@ -259,19 +260,23 @@ async def mc_mark_no_documents_expected(
 
 
 def _serialize_mc_action(request: Request, db, action: Action) -> dict[str, Any]:
-    try:
-        normalized_status = normalize_action_status(action.status)
-    except ValueError:
-        logger.warning(
-            "Action %d has unsupported stored status %r; exposing it as pending",
-            action.id,
-            action.status,
-        )
-        normalized_status = "pending"
+    superseded = action.superseded_by_action_id is not None
+    if superseded:
+        normalized_status = "dismissed"
+    else:
+        try:
+            normalized_status = normalize_action_status(action.status)
+        except ValueError:
+            logger.warning(
+                "Action %d has unsupported stored status %r; exposing it as pending",
+                action.id,
+                action.status,
+            )
+            normalized_status = "pending"
     serialized = _serialize_action_with_siblings(db, action)
     source_actions = []
     payment_check = None
-    if (action.action_type or "").upper() == "PAY" and action.obligation_id:
+    if not superseded and (action.action_type or "").upper() == "PAY" and action.obligation_id:
         try:
             raw_payment_check = PaymentReconciliationService(
                 db,
@@ -284,7 +289,7 @@ def _serialize_mc_action(request: Request, db, action: Action) -> dict[str, Any]
             }
         except (KeyError, ValueError):
             payment_check = None
-    if action.action_ready:
+    if action.action_ready and not superseded:
         source_actions.append(
             {
                 "id": "send_to_review",
@@ -371,7 +376,7 @@ def _serialize_mc_action(request: Request, db, action: Action) -> dict[str, Any]
         "summary": action.summary or "",
         "document_created_at": serialized["document_created_at"],
         "recommended_cta": _deserialize_recommended_cta(action.recommended_cta),
-        "action_ready": serialized["action_ready"],
+        "action_ready": serialized["action_ready"] and not superseded,
         "review_state": serialized["review_state"],
         "needs_review_url": serialized["needs_review_url"],
         "action_url": serialized["action_url"],
@@ -382,7 +387,7 @@ def _serialize_mc_action(request: Request, db, action: Action) -> dict[str, Any]
         "created_at": serialize_utc_datetime(action.created_at),
         "updated_at": serialize_utc_datetime(action.updated_at),
         "completed_at": serialize_utc_datetime(action.completed_at),
-        "snoozed_until": serialize_utc_datetime(action.snoozed_until),
+        "snoozed_until": (None if superseded else serialize_utc_datetime(action.snoozed_until)),
         "document_url": (
             f"{base_url}/documents/{action.document_id}/details"
             if base_url and action.document_id
@@ -423,7 +428,19 @@ async def mc_list_actions(
                 normalized_filter = normalize_action_status(status)
             except ValueError as exc:
                 raise HTTPException(status_code=422, detail=str(exc)) from exc
-            query = query.filter(Action.status.in_(stored_status_values(normalized_filter)))
+            matching_status = Action.status.in_(stored_status_values(normalized_filter))
+            if normalized_filter == "dismissed":
+                query = query.filter(
+                    or_(
+                        Action.superseded_by_action_id.isnot(None),
+                        and_(Action.superseded_by_action_id.is_(None), matching_status),
+                    )
+                )
+            else:
+                query = query.filter(
+                    Action.superseded_by_action_id.is_(None),
+                    matching_status,
+                )
         if updated_since:
             query = query.filter(Action.updated_at >= normalize_utc_datetime(updated_since))
         total = query.count()
@@ -462,6 +479,30 @@ async def mc_file_action(request: Request, action_id: int) -> dict[str, Any]:
     return await file_action(request, action_id)
 
 
+def _reserve_active_mc_action(db: Session, action_id: int) -> Action:
+    # Reserve the row before reading it so supersession cannot race the mutation.
+    reserved = (
+        db.query(Action)
+        .filter(Action.id == action_id, Action.superseded_by_action_id.is_(None))
+        .update(
+            {Action.version: Action.version, Action.updated_at: Action.updated_at},
+            synchronize_session=False,
+        )
+    )
+    action = db.query(Action).filter_by(id=action_id).first()
+    if action is None:
+        raise HTTPException(status_code=404, detail=f"Action {action_id} not found")
+    if not reserved:
+        raise HTTPException(
+            status_code=409,
+            detail={
+                "code": "action_superseded",
+                "superseded_by_action_id": str(action.superseded_by_action_id),
+            },
+        )
+    return action
+
+
 @router.patch("/api/action-queue/actions/{action_id}")
 async def mc_update_action(
     request: Request,
@@ -474,9 +515,7 @@ async def mc_update_action(
     aq_init_db()
     db = get_aq_session()
     try:
-        action = db.query(Action).filter_by(id=action_id).first()
-        if not action:
-            raise HTTPException(status_code=404, detail=f"Action {action_id} not found")
+        action = _reserve_active_mc_action(db, action_id)
         if internal_status == "completed" and (action.action_type or "").upper() in {
             "FILE",
             "ARCHIVE",
@@ -524,9 +563,7 @@ async def mc_snooze_action(
     aq_init_db()
     db = get_aq_session()
     try:
-        action = db.query(Action).filter_by(id=action_id).first()
-        if not action:
-            raise HTTPException(status_code=404, detail=f"Action {action_id} not found")
+        action = _reserve_active_mc_action(db, action_id)
 
         changed = transition_action_status(action, "snoozed", snoozed_until=body.until)
         if changed:
