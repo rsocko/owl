@@ -1014,6 +1014,7 @@ describe('DocumentWorkspace actions mode', () => {
         correspondent_value: { name: 'Updated supplier' }, document_type_value: { name: 'Statement' },
       },
       analysis: { status: 'stale' },
+      action_versions: { '1': 3, '2': 3 },
     }));
 
     expect(await screen.findByRole('heading', { name: 'Corrected bill' })).toBeInTheDocument();
@@ -1022,7 +1023,13 @@ describe('DocumentWorkspace actions mode', () => {
     expect(screen.getByRole('button', { name: /Corrected bill/ })).toHaveTextContent('Updated supplier');
     expect(screen.getByLabelText('Created date: Jan 8, 2025')).toBeInTheDocument();
     expect(screen.getByDisplayValue('My unsaved action')).toBeInTheDocument();
+    expect(documentCoreMock).toHaveBeenCalledWith(101, true);
     expect(updateActionMock).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: 'Save action' }));
+    await waitFor(() => expect(updateActionMock).toHaveBeenCalledWith('1', expect.objectContaining({
+      version: 3,
+      title: 'My unsaved action',
+    })));
   });
 
   it('retains cached metadata on failure and lets the user retry', async () => {
