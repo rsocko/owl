@@ -29,7 +29,11 @@ Operations → Refresh all metadata**.
 Opening an Action Queue document also checks Paperless in the background and
 displays and saves its current metadata to all existing Action Queue snapshots
 for that document, so the values survive a page reload without changing action
-drafts or decisions. Use **Refresh metadata** to check again. If the check fails, the last available values remain
+drafts or decisions. The header, preview, metadata tab, linked evidence, and
+document list share the refreshed metadata cache, including TODO documents
+without actions. Titles and dates stay current when switching items or when a
+later refresh fails; search and created-date sorting use the refreshed values.
+Use **Refresh metadata** to check again. If the check fails, the last available values remain
 visible. When analysis is stale, **Re-evaluate in Inbox** opens the document
 where you can choose to run a new evaluation.
 
