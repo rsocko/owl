@@ -52,6 +52,14 @@ DEFAULT_SCHEDULES: dict[str, dict[str, Any]] = {
         "method": "POST",
         "enabled": True,
     },
+    "relationship_suggestion_prefetch": {
+        "cron": "*/15 * * * *",
+        "endpoint": "/api/intake/relationship-suggestions/prefetch",
+        "method": "POST",
+        "body": {"limit": 4},
+        "limit": 4,
+        "enabled": True,
+    },
     "eob_matching": {
         "cron": "0 10 * * *",
         "endpoint": "/api/eob/run",

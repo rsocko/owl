@@ -11,6 +11,7 @@ import DocumentSources from './pages/DocumentSources';
 import ExpectationSetup from './pages/ExpectationSetup';
 import EobWorkspace from './pages/EobWorkspace';
 import DocumentWorkspace from './pages/DocumentWorkspace';
+import MobileTriage from './pages/MobileTriage';
 import ActionQueueOperations from './pages/ActionQueueOperations';
 import MetadataCorrection from './pages/MetadataCorrection';
 import ManualMatchSearch from './pages/ManualMatchSearch';
@@ -120,6 +121,7 @@ function App() {
             <Route path="/actions/operations" element={<ActionQueueOperations />} />
             <Route path="/actions/:actionId" element={<CanonicalActionRedirect />} />
             <Route path="/needs-review" element={<DocumentWorkspace mode="review" />} />
+            <Route path="/mobile-triage" element={<MobileTriage />} />
             <Route path="/inbox-review" element={<LegacyRouteRedirect to="/inbox" />} />
             <Route path="/inbox-review/:documentId" element={<LegacyInboxRedirect />} />
             <Route path="/intake-review" element={<LegacyInboxRedirect />} />

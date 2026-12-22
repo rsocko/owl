@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import json
 import logging
 import re
 import time
@@ -14,6 +15,7 @@ from urllib.parse import urlsplit
 
 import httpx
 from fastapi import APIRouter, HTTPException, Query, Request
+from fastapi.encoders import jsonable_encoder
 from pydantic import BaseModel, Field, field_validator, model_validator
 from sqlalchemy import delete, func, or_, select
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
@@ -50,10 +52,13 @@ from doc_intelligence_hub.core.paperless.writeback import (
 )
 from doc_intelligence_hub.modules.action_queue.analyzer import OllamaAnalyzer
 from doc_intelligence_hub.modules.action_queue.database import (
+    LEGACY_FILING_ACTION_TYPES,
     VALID_ACTION_TYPES,
     Action,
     ActionLifecycleEvent,
     IntakeSuggestionSnapshot,
+    ObligationPaymentEdge,
+    PaymentEvidence,
     ProcessingHistory,
     get_session,
     init_db,
@@ -87,10 +92,15 @@ from doc_intelligence_hub.modules.analysis_invalidation.targeted_reanalysis impo
 )
 from doc_intelligence_hub.modules.triage.database import (
     DismissedRelationshipSuggestion,
+    DocumentRelationship,
+    RelationshipPrefetchState,
+    RelationshipSuggestionSnapshot,
+    TriageSetting,
 )
 from doc_intelligence_hub.modules.triage.database import (
     get_session as get_triage_session,
 )
+from doc_intelligence_hub.modules.triage.database import init_db as init_triage_db
 from doc_intelligence_hub.modules.triage.reference_discovery import (
     extract_explicit_references,
     resolve_references,
@@ -119,6 +129,7 @@ _SUGGESTION_CACHE_TTL = timedelta(hours=6)
 _INBOX_TAG_NAME = "Inbox"
 _taxonomy_cache: tuple[datetime, dict[str, list[dict[str, Any]]]] | None = None
 _taxonomy_cache_lock = asyncio.Lock()
+_relationship_prefetch_lock = asyncio.Lock()
 _EDITABLE_CUSTOM_FIELD_KEYS = {
     MetadataFieldKey.ACCOUNT_IDENTIFIER,
     MetadataFieldKey.DOCUMENT_AMOUNT,
@@ -1710,7 +1721,7 @@ async def get_intake_relationship_candidates(
             (time.monotonic() - started) * 1000,
             len(candidates),
         )
-        return {
+        response = {
             "candidates": candidates[:bounded_limit],
             "query": query,
             "search_defaults": {
@@ -1721,8 +1732,302 @@ async def get_intake_relationship_candidates(
             "scan_truncated": scan_truncated,
             "results_truncated": len(candidates) > bounded_limit,
         }
+        if not query and not search and stage in {"quick", "references"}:
+            init_triage_db()
+            with get_triage_session() as session:
+                insert = sqlite_insert(RelationshipSuggestionSnapshot).values(
+                    document_id=document_id,
+                    stage=stage,
+                    document_json=json.dumps(
+                        jsonable_encoder(
+                            {
+                                **_relationship_document_payload(current, taxonomies),
+                                "amount": current_relationship_metadata.get("amount"),
+                                "modified": current.get("modified"),
+                            }
+                        )
+                    ),
+                    response_json=json.dumps(jsonable_encoder(response)),
+                    fetched_at=_utcnow_naive(),
+                )
+                session.execute(
+                    insert.on_conflict_do_update(
+                        index_elements=["document_id", "stage"],
+                        set_={
+                            "document_json": insert.excluded.document_json,
+                            "response_json": insert.excluded.response_json,
+                            "fetched_at": insert.excluded.fetched_at,
+                        },
+                    )
+                )
+                session.commit()
+        return response
     finally:
         await client.aclose()
+
+
+class RelationshipPrefetchRequest(BaseModel):
+    limit: int = Field(default=4, ge=1, le=4)
+
+
+@router.get("/mobile-triage")
+async def mobile_triage_queue() -> dict[str, Any]:
+    """Return stored suggestions and payment indicators without running discovery."""
+    init_db()
+    init_triage_db()
+    db = get_session()
+    try:
+        actions = (
+            db.query(Action)
+            .filter(
+                Action.status.in_(("pending", "acknowledged")),
+                Action.action_ready.is_(True),
+                Action.superseded_by_action_id.is_(None),
+                func.upper(Action.action_type).not_in(LEGACY_FILING_ACTION_TYPES),
+            )
+            .order_by(Action.due_date.is_(None), Action.due_date, Action.id)
+            .all()
+        )
+        action_data = [_serialize_action_with_siblings(db, action) for action in actions]
+        evidence_obligations = {
+            row[0]
+            for row in (
+                db.query(ObligationPaymentEdge.obligation_id)
+                .join(PaymentEvidence, PaymentEvidence.id == ObligationPaymentEdge.evidence_id)
+                .filter(
+                    ObligationPaymentEdge.state.in_(("active", "proposed")),
+                    PaymentEvidence.active.is_(True),
+                    PaymentEvidence.match_state != "no_match",
+                )
+                .distinct()
+                .all()
+            )
+        }
+    finally:
+        db.close()
+    due_by_document: dict[int, str] = {}
+    for action in action_data:
+        if action["due_date"]:
+            due_by_document.setdefault(action["document_id"], action["due_date"])
+    payments = [
+        action
+        for action in action_data
+        if (action["action_type"] or "").upper() == "PAY"
+        and (
+            action["obligation_id"] in evidence_obligations
+            or bool((action.get("payment_tag") or {}).get("suggested"))
+            or any(
+                item.get("paid") or item.get("completed_actions")
+                for item in action.get("related_duplicate_evidence") or []
+            )
+        )
+    ]
+    with get_triage_session() as session:
+        snapshots = session.query(RelationshipSuggestionSnapshot).all()
+        linked = {
+            tuple(sorted((row.source_document_id, row.target_document_id)))
+            for row in session.query(DocumentRelationship)
+            .filter(DocumentRelationship.removed_at.is_(None))
+            .all()
+        }
+        dismissed = {
+            (row.document_low_id, row.document_high_id)
+            for row in session.query(DismissedRelationshipSuggestion).all()
+        }
+        failed_prefetch = (
+            session.query(RelationshipPrefetchState)
+            .filter(
+                RelationshipPrefetchState.last_error.isnot(None),
+                or_(
+                    RelationshipPrefetchState.document_id.in_(
+                        [action["document_id"] for action in action_data]
+                    ),
+                    RelationshipPrefetchState.attempted_at >= _utcnow_naive() - timedelta(days=7),
+                ),
+            )
+            .count()
+        )
+        prefetch_attempts = session.query(RelationshipPrefetchState).count()
+        inbox_error = session.get(TriageSetting, "relationship_prefetch_inbox_error")
+        related: dict[tuple[int, int], dict[str, Any]] = {}
+        for snapshot in snapshots:
+            source = json.loads(snapshot.document_json)
+            result = json.loads(snapshot.response_json)
+            for candidate in result.get("candidates", []):
+                other_id = candidate["document"]["id"]
+                pair = tuple(sorted((snapshot.document_id, other_id)))
+                if pair in linked or pair in dismissed:
+                    continue
+                recommendation = candidate["recommendation"]
+                if recommendation["confidence"] < 0.58:
+                    continue
+                suggestion = {
+                    "document": source,
+                    "candidate": candidate,
+                    "fetched_at": snapshot.fetched_at.isoformat() + "Z",
+                    "stale": snapshot.fetched_at < _utcnow_naive() - timedelta(hours=24),
+                    "limited": bool(result.get("scan_truncated") or result.get("results_truncated")),
+                    "due_date": min(
+                        (
+                            due_by_document[document_id]
+                            for document_id in pair
+                            if document_id in due_by_document
+                        ),
+                        default=None,
+                    ),
+                }
+                previous = related.get(pair)
+                if previous is None or (
+                    suggestion["candidate"]["recommendation"]["confidence"],
+                    suggestion["fetched_at"],
+                ) > (
+                    previous["candidate"]["recommendation"]["confidence"],
+                    previous["fetched_at"],
+                ):
+                    related[pair] = suggestion
+    return {
+        "related": list(related.values()),
+        "payments": payments,
+        "actions": action_data,
+        "prefetch_failures": failed_prefetch,
+        "prefetch_attempts": prefetch_attempts,
+        "inbox_prefetch_failed": bool(inbox_error and inbox_error.value),
+    }
+
+
+@router.post("/relationship-suggestions/prefetch")
+async def prefetch_relationship_suggestions(
+    request: Request, body: RelationshipPrefetchRequest
+) -> dict[str, Any]:
+    """Refresh Inbox and active-action suggestions without creating relationships."""
+    if _relationship_prefetch_lock.locked():
+        raise HTTPException(status_code=409, detail="Relationship prefetch is already running.")
+    async with _relationship_prefetch_lock:
+        init_db()
+        db = get_session()
+        try:
+            rows = (
+                db.query(Action.document_id, func.min(Action.due_date))
+                .filter(
+                    Action.status.in_(("pending", "acknowledged")),
+                    Action.action_ready.is_(True),
+                    Action.superseded_by_action_id.is_(None),
+                    func.upper(Action.action_type).not_in(LEGACY_FILING_ACTION_TYPES),
+                )
+                .group_by(Action.document_id)
+                .all()
+            )
+        finally:
+            db.close()
+        init_triage_db()
+        with get_triage_session() as session:
+            attempts = {
+                row.document_id: row.attempted_at
+                for row in session.query(RelationshipPrefetchState).all()
+            }
+        rows.sort(
+            key=lambda row: (
+                attempts.get(row[0]) or datetime.min,
+                row[1] or date.max,
+                row[0],
+            )
+        )
+        inbox_limit = body.limit if not rows else body.limit // 2
+        inbox_documents: list[int] = []
+        next_cursor: str | None = None
+        inbox_error = ""
+        if inbox_limit:
+            with get_triage_session() as session:
+                cursor_setting = session.get(TriageSetting, "relationship_prefetch_inbox_cursor")
+                cursor = cursor_setting.value or None if cursor_setting else None
+            client = make_paperless_client(request, timeout=30.0)
+            try:
+                inbox_tag_id = await _resolve_inbox_tag_id(client)
+                page = await client.list_document_page(
+                    page_size=inbox_limit,
+                    cursor=cursor,
+                    scope_params={"tags__id__in": str(inbox_tag_id), "ordering": "-id"},
+                )
+                inbox_documents = [
+                    item["id"]
+                    for item in page.results
+                    if isinstance(item.get("id"), int) and not isinstance(item["id"], bool)
+                ]
+                next_cursor = page.next_cursor
+            except Exception as exc:
+                logger.exception("Could not load Inbox for relationship prefetch")
+                inbox_error = str(exc) or type(exc).__name__
+            finally:
+                await client.aclose()
+            with get_triage_session() as session:
+                for key, value in (
+                    ("relationship_prefetch_inbox_error", inbox_error),
+                    *(
+                        (("relationship_prefetch_inbox_cursor", next_cursor or ""),)
+                        if not inbox_error
+                        else ()
+                    ),
+                ):
+                    setting = session.get(TriageSetting, key)
+                    if setting:
+                        setting.value = value
+                        setting.updated_at = _utcnow_naive()
+                    else:
+                        session.add(TriageSetting(key=key, value=value))
+                session.commit()
+        action_limit = body.limit - len(inbox_documents)
+        document_ids = list(
+            dict.fromkeys([*[row[0] for row in rows[:action_limit]], *inbox_documents])
+        )
+        failures = []
+        for document_id in document_ids:
+            errors = []
+            for stage in ("quick", "references"):
+                try:
+                    await asyncio.wait_for(
+                        get_intake_relationship_candidates(
+                            request,
+                            document_id,
+                            q=None,
+                            limit=12,
+                            search=False,
+                            correspondent=None,
+                            document_type=None,
+                            amount=None,
+                            created_after=None,
+                            stage=stage,
+                        ),
+                        timeout=25,
+                    )
+                except Exception as exc:
+                    logger.exception(
+                        "Relationship prefetch failed for document %s (%s)", document_id, stage
+                    )
+                    errors.append(f"{stage}: {exc}")
+            with get_triage_session() as session:
+                insert = sqlite_insert(RelationshipPrefetchState).values(
+                    document_id=document_id,
+                    attempted_at=_utcnow_naive(),
+                    last_error="; ".join(errors) if errors else None,
+                )
+                session.execute(
+                    insert.on_conflict_do_update(
+                        index_elements=["document_id"],
+                        set_={
+                            "attempted_at": insert.excluded.attempted_at,
+                            "last_error": insert.excluded.last_error,
+                        },
+                    )
+                )
+                session.commit()
+            if errors:
+                failures.append({"document_id": document_id, "stages": errors})
+        return {
+            "attempted": len(document_ids),
+            "remaining": max(0, len(rows) - action_limit),
+            "failures": failures,
+            "inbox_error": inbox_error or None,
+        }
 
 
 @router.get("/documents/{document_id}/suggestions")

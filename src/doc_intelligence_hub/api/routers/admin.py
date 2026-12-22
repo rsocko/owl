@@ -92,11 +92,16 @@ class ScheduleConfig(BaseModel):
     enabled: bool = True
 
 
+class RelationshipPrefetchScheduleConfig(ScheduleConfig):
+    limit: int | None = Field(default=None, ge=1, le=4)
+
+
 class SchedulesUpdate(BaseModel):
     statement_discovery: ScheduleConfig | None = None
     statement_gap_check: ScheduleConfig | None = None
     action_queue: ScheduleConfig | None = None
     eob_matching: ScheduleConfig | None = None
+    relationship_suggestion_prefetch: RelationshipPrefetchScheduleConfig | None = None
 
 
 @router.put("/schedules")
@@ -112,7 +117,13 @@ async def update_schedules(request: Request, body: SchedulesUpdate) -> dict[str,
             k: dict(v) for k, v in _DEFAULT_SCHEDULES.items()
         }
 
-    for key in ("statement_discovery", "statement_gap_check", "action_queue", "eob_matching"):
+    for key in (
+        "statement_discovery",
+        "statement_gap_check",
+        "action_queue",
+        "eob_matching",
+        "relationship_suggestion_prefetch",
+    ):
         update = getattr(body, key, None)
         if update:
             merged = {**current.get(key, {}), **update.model_dump(exclude_none=True)}

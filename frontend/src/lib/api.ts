@@ -316,6 +316,8 @@ export const endpoints = {
     metadataDocumentTypes: () => api.get('/api/queue/metadata/document-types'),
   },
   intake: {
+    mobileTriage: (signal?: AbortSignal) =>
+      api.get<import('./mobileTriage').MobileTriageResponse>('/api/intake/mobile-triage', signal),
     documents: (params?: {
       pageSize?: number;
       cursor?: string | null;

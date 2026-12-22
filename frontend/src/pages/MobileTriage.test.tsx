@@ -1,0 +1,182 @@
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { MemoryRouter } from 'react-router-dom';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import MobileTriage from './MobileTriage';
+import { triageItems, type MobileTriageResponse } from '../lib/mobileTriage';
+
+const mocks = vi.hoisted(() => ({
+  queue: vi.fn(),
+  inbox: vi.fn(),
+  dismiss: vi.fn(),
+  restore: vi.fn(),
+  link: vi.fn(),
+  paymentLink: vi.fn(),
+  update: vi.fn(),
+  payment: vi.fn(),
+  check: vi.fn(),
+  refreshTag: vi.fn(),
+  dismissTag: vi.fn(),
+  reviewPayment: vi.fn(),
+}));
+
+vi.mock('../lib/api', () => ({
+  endpoints: {
+    intake: { mobileTriage: mocks.queue, documents: mocks.inbox, dismissRelationship: mocks.dismiss, restoreRelationship: mocks.restore },
+    relationships: { create: mocks.link, createPaymentEvidence: mocks.paymentLink },
+    actionQueue: {
+      updateAction: mocks.update,
+      paymentCheck: mocks.payment,
+      checkPayment: mocks.check,
+      refreshPaymentTag: mocks.refreshTag,
+      dismissPaymentTag: mocks.dismissTag,
+      reviewPaymentCandidate: mocks.reviewPayment,
+    },
+  },
+}));
+
+vi.mock('../components/DocumentViewerModal', () => ({
+  default: ({ documentId, onClose }: { documentId: number; onClose: () => void }) => (
+    <div role="dialog">Document {documentId}<button onClick={onClose}>Close</button></div>
+  ),
+}));
+
+const related: MobileTriageResponse['related'][number] = {
+  document: { id: 1, title: 'Bill', correspondent_name: 'Acme' },
+  candidate: {
+    document: { id: 2, title: 'Earlier bill' },
+    recommendation: {
+      source_document_id: 1, target_document_id: 2, relationship_type: 'same_sequence',
+      confidence: 0.7, reason_codes: ['correspondent_match'], priority_adjustment: 0,
+      priority_explanation: 'No adjustment',
+    },
+  },
+  fetched_at: '2026-01-01T12:00:00Z', stale: false, limited: false, due_date: '2026-01-01',
+};
+
+const action = {
+  id: 10, document_id: 1, document_title: 'Bill', action_type: 'PAY', title: 'Pay bill',
+  correspondent: 'Acme', amount: 25, due_date: '2026-01-02', document_date: '2025-12-01',
+  status: 'pending', version: 3, obligation_id: 'obligation',
+  payment_tag: { state: 'fresh' as const, suggested: true, dismissed: false, checked_at: null },
+};
+
+describe('mobile triage', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mocks.queue.mockResolvedValue({ related: [], payments: [], actions: [], prefetch_failures: 0 });
+    mocks.inbox.mockResolvedValue({ documents: [], next_cursor: null });
+    mocks.link.mockResolvedValue({ projection: { synced: true } });
+    mocks.dismiss.mockResolvedValue({});
+    mocks.restore.mockResolvedValue({});
+    mocks.payment.mockResolvedValue({ payment_check: { state: 'posted_match', revision: 'r1', candidates: [] } });
+    mocks.update.mockResolvedValue({});
+  });
+
+  it('uses stored suggestions, opens both documents, and requires an unknown relationship type', async () => {
+    mocks.queue.mockResolvedValue({ related: [related], payments: [], actions: [], prefetch_failures: 0 });
+    render(<MemoryRouter><MobileTriage /></MemoryRouter>);
+    expect(await screen.findByText('Acme')).toBeInTheDocument();
+    expect(mocks.inbox).not.toHaveBeenCalled();
+    expect(mocks.check).not.toHaveBeenCalled();
+    expect(screen.getByRole('button', { name: 'Link documents' })).toBeDisabled();
+    fireEvent.click(screen.getByRole('button', { name: /Earlier bill/ }));
+    expect(screen.getByRole('dialog')).toHaveTextContent('Document 2');
+    fireEvent.click(screen.getByRole('button', { name: 'Close' }));
+    fireEvent.change(screen.getByLabelText('Relationship type'), { target: { value: 'related' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Link documents' }));
+    await waitFor(() => expect(mocks.link).toHaveBeenCalledWith(expect.objectContaining({
+      source_document_id: 1, target_document_id: 2, relationship_type: 'related',
+    })));
+    expect(await screen.findByText('Documents linked.')).toBeInTheDocument();
+  });
+
+  it('shows existing payment evidence without initiating checks and uses action versions', async () => {
+    mocks.queue.mockResolvedValue({ related: [], payments: [action], actions: [action], prefetch_failures: 0 });
+    render(<MemoryRouter><MobileTriage /></MemoryRouter>);
+    expect(await screen.findByText('Acme')).toBeInTheDocument();
+    await waitFor(() => expect(mocks.payment).toHaveBeenCalledWith('10'));
+    expect(mocks.check).not.toHaveBeenCalled();
+    expect(mocks.refreshTag).not.toHaveBeenCalled();
+    expect(screen.queryByRole('button', { name: /check for payment/i })).not.toBeInTheDocument();
+    expect(screen.getByText('Dec 1, 2025')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Mark action done' }));
+    await waitFor(() => expect(mocks.update).toHaveBeenCalledWith('10', { version: 3, status: 'completed' }));
+  });
+
+  it('protects unsaved action edits before moving to another card', async () => {
+    mocks.queue.mockResolvedValue({ related: [], payments: [action], actions: [action], prefetch_failures: 0 });
+    render(<MemoryRouter><MobileTriage /></MemoryRouter>);
+    fireEvent.change(await screen.findByLabelText('Title'), { target: { value: 'Corrected bill' } });
+    expect(screen.getByRole('button', { name: 'Skip for now' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'View all items' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Mark action done' })).toBeDisabled();
+    fireEvent.click(screen.getByRole('button', { name: 'Save action' }));
+    await waitFor(() => expect(mocks.update).toHaveBeenCalledWith('10', expect.objectContaining({
+      version: 3, title: 'Corrected bill',
+    })));
+  });
+
+  it('refreshes the queue after rejecting an existing transaction', async () => {
+    mocks.queue.mockResolvedValueOnce({ related: [], payments: [action], actions: [action], prefetch_failures: 0 })
+      .mockResolvedValue({ related: [], payments: [], actions: [action], prefetch_failures: 0 });
+    mocks.payment.mockResolvedValue({
+      payment_check: {
+        state: 'posted_match', revision: 'r1',
+        candidates: [{ id: 'evidence-1', payee: 'Acme', amount: 25, currency: 'USD', status: 'posted' }],
+      },
+    });
+    mocks.reviewPayment.mockResolvedValue({ payment_check: { state: 'no_match', revision: 'r2', candidates: [] } });
+    render(<MemoryRouter><MobileTriage /></MemoryRouter>);
+    fireEvent.click(await screen.findByText('Review 1 transaction'));
+    fireEvent.click(screen.getByRole('button', { name: 'Not a match' }));
+    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Not the match' }));
+    await waitFor(() => expect(mocks.reviewPayment).toHaveBeenCalledWith('10', expect.objectContaining({
+      action: 'reject', revision: 'r1', evidence_id: 'evidence-1',
+    })));
+    expect(await screen.findByText('1 decision this session')).toBeInTheDocument();
+    expect(await screen.findByText('Nothing ready')).toBeInTheDocument();
+    expect(mocks.check).not.toHaveBeenCalled();
+  });
+
+  it('prefills a supported suggested relationship type', async () => {
+    mocks.queue.mockResolvedValue({
+      related: [{ ...related, candidate: { ...related.candidate, recommendation: { ...related.candidate.recommendation, relationship_type: 'follows' } } }],
+      payments: [], actions: [], prefetch_failures: 0,
+    });
+    render(<MemoryRouter><MobileTriage /></MemoryRouter>);
+    expect(await screen.findByLabelText('Relationship type')).toHaveValue('follows');
+    expect(screen.getByRole('button', { name: 'Link documents' })).toBeEnabled();
+  });
+
+  it('can undo a dismissed suggestion without reversing unrelated actions', async () => {
+    mocks.queue.mockResolvedValue({ related: [related], payments: [], actions: [], prefetch_failures: 0 });
+    render(<MemoryRouter><MobileTriage /></MemoryRouter>);
+    fireEvent.click(await screen.findByRole('button', { name: 'Not related' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Undo dismissal' }));
+    await waitFor(() => expect(mocks.restore).toHaveBeenCalledWith(1, 2));
+    expect(await screen.findByRole('button', { name: 'Not related' })).toBeInTheDocument();
+    expect(mocks.update).not.toHaveBeenCalled();
+  });
+
+  it('loads Inbox only after choosing View all items', async () => {
+    mocks.inbox.mockResolvedValue({ documents: [{ id: 9, title: 'Letter', correspondent_name: 'Northlight' }], next_cursor: null });
+    render(<MemoryRouter><MobileTriage /></MemoryRouter>);
+    await screen.findByText('Nothing ready');
+    expect(mocks.inbox).not.toHaveBeenCalled();
+    fireEvent.click(screen.getAllByRole('button', { name: 'View all items' })[0]);
+    expect(await screen.findByText('Northlight')).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Review and file' })).toHaveAttribute('href', '/inbox?document=9');
+  });
+
+  it('orders dated cards first and prioritizes evidence on ties', () => {
+    const data: MobileTriageResponse = {
+      related: [{ ...related, due_date: '2026-01-02' }],
+      payments: [action],
+      actions: [action, { ...action, id: 11, due_date: '2026-01-01' }],
+      prefetch_failures: 0,
+    };
+    expect(triageItems(data, [], true).map((item) => item.key)).toEqual([
+      'action:11', 'payment:10', 'related:1:2',
+    ]);
+  });
+});

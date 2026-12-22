@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { endpoints } from '../lib/api';
 import Settings from './Settings';
@@ -99,6 +99,20 @@ beforeEach(() => {
 });
 
 describe('Action Queue settings', () => {
+  it('can disable scheduled relationship prefetch', async () => {
+    render(<Settings />);
+    const heading = await screen.findByText('Related-document suggestions');
+    const card = heading.parentElement?.parentElement;
+    expect(card).not.toBeNull();
+    fireEvent.click(within(card!).getByRole('checkbox', { name: 'Enabled' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Save schedules' }));
+    await waitFor(() => expect(endpoints.admin.schedules.update).toHaveBeenCalledWith(
+      expect.objectContaining({
+        relationship_suggestion_prefetch: expect.objectContaining({ enabled: false, limit: 4 }),
+      }),
+    ));
+  });
+
   it('saves the source-tag removal preference', async () => {
     render(<Settings />);
 
