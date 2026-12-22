@@ -2083,30 +2083,38 @@ class Database:
         return dict(row) if row is not None else None
 
     def get_latest_external_signal_source(self, deployment_id: str) -> dict[str, Any]:
-        row = self.connect().execute(
-            """SELECT source_generation AS last_source_generation,
+        row = (
+            self.connect()
+            .execute(
+                """SELECT source_generation AS last_source_generation,
                       source_as_of AS last_source_as_of, updated_at AS last_synced_at
                FROM external_signal_sources WHERE deployment_id = ?
                ORDER BY updated_at DESC LIMIT 1""",
-            (deployment_id,),
-        ).fetchone()
+                (deployment_id,),
+            )
+            .fetchone()
+        )
         return dict(row) if row else {}
 
     def get_external_signal_last_tested(
         self, deployment_id: str, source: str, connection: dict[str, Any]
     ) -> dict[str, Any] | None:
-        row = self.connect().execute(
-            """SELECT tested_at, status FROM external_signal_connection_tests
+        row = (
+            self.connect()
+            .execute(
+                """SELECT tested_at, status FROM external_signal_connection_tests
                WHERE deployment_id = ? AND source = ? AND base_url = ?
                  AND verify_ssl = ? AND timeout_seconds = ?""",
-            (
-                deployment_id,
-                source,
-                connection["base_url"],
-                int(connection["verify_ssl"]),
-                connection["timeout_seconds"],
-            ),
-        ).fetchone()
+                (
+                    deployment_id,
+                    source,
+                    connection["base_url"],
+                    int(connection["verify_ssl"]),
+                    connection["timeout_seconds"],
+                ),
+            )
+            .fetchone()
+        )
         return dict(row) if row else None
 
     def record_external_signal_test(

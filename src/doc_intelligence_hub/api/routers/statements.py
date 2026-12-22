@@ -907,7 +907,9 @@ async def get_external_candidate_connection(request: Request) -> ExternalSignalC
                 token_configured=resolve_external_signal_token(config) is not None,
                 verify_ssl=config.external_signals.verify_ssl,
                 timeout_seconds=config.external_signals.timeout_seconds,
-                last_tested_at=datetime.fromisoformat(last_test["tested_at"]) if last_test else None,
+                last_tested_at=datetime.fromisoformat(last_test["tested_at"])
+                if last_test
+                else None,
                 last_test_status=last_test["status"] if last_test else None,
                 **service.get_latest_external_signal_source(),
             )
@@ -959,7 +961,9 @@ async def test_external_candidate_connection(
 ) -> ExternalSignalConnectionTest:
     service = _get_policy_service(request)
     try:
-        source = "saved" if service.get_external_signal_credentials() is not None else "configuration"
+        source = (
+            "saved" if service.get_external_signal_credentials() is not None else "configuration"
+        )
         connection = _get_effective_external_signal_credentials(request, service)
         checked_at = datetime.now(UTC)
         service.record_external_signal_test(source, connection, checked_at)

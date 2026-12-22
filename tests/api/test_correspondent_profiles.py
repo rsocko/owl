@@ -708,10 +708,13 @@ def test_external_connection_test_sanitizes_upstream_errors(
     last_test = client.get("/api/statements/external-candidates/connection").json()
     assert last_test["last_tested_at"]
     assert last_test["last_test_status"] == "failed"
-    assert client.put(
-        "/api/statements/external-candidates/connection",
-        json={"base_url": "https://tyrion.test"},
-    ).json()["last_tested_at"] is None
+    assert (
+        client.put(
+            "/api/statements/external-candidates/connection",
+            json={"base_url": "https://tyrion.test"},
+        ).json()["last_tested_at"]
+        is None
+    )
     assert secret not in caplog.text
     source_client.check_health.assert_awaited_once_with()
 
