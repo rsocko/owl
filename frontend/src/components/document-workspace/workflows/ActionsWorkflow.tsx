@@ -121,6 +121,7 @@ interface TodoDocument {
 }
 
 interface LiveDocumentCore {
+  action_versions?: Record<string, number>;
   document: {
     id: number;
     title: string | null;
@@ -322,6 +323,11 @@ export default function ActionsWorkflow() {
     document?: LiveDocumentCore['document'];
   } | null>(null);
   const metadataRequest = useRef(0);
+  const refreshedActionVersions = useRef<Record<string, number>>({});
+  const actionVersion = (actionId: number, version?: number | null) => {
+    const refreshed = refreshedActionVersions.current[String(actionId)];
+    return refreshed === undefined ? version : Math.max(version ?? 1, refreshed);
+  };
 
   const loadData = useCallback(async (silent = false) => {
     if (!silent) setLoading(true);
@@ -438,9 +444,10 @@ export default function ActionsWorkflow() {
       document: current?.documentId === documentId ? current.document : undefined,
     }));
     try {
-      const core = await endpoints.intake.documentCore(documentId) as LiveDocumentCore;
+      const core = await endpoints.intake.documentCore(documentId, true) as LiveDocumentCore;
       if (requestId !== metadataRequest.current) return;
       if (core.document.id !== documentId) throw new Error('Unexpected document returned');
+      Object.assign(refreshedActionVersions.current, core.action_versions);
       setMetadataRefresh({
         documentId, state: 'ready', analysis: core.analysis.status, document: core.document,
       });
@@ -560,7 +567,12 @@ export default function ActionsWorkflow() {
   ) => {
     setBusy(`action-${actionId}`);
     try {
-      await endpoints.actionQueue.updateAction(String(actionId), payload);
+      await endpoints.actionQueue.updateAction(String(actionId), {
+        ...payload,
+        version: actionVersion(
+          actionId, typeof payload.version === 'number' ? payload.version : undefined,
+        ),
+      });
       setToast({ message: successMessage, tone: 'success' });
       await loadData();
       return true;
@@ -950,7 +962,7 @@ export default function ActionsWorkflow() {
                     busy={busy !== null}
                     onRefresh={loadData}
                     onSave={async (action, draft) => {
-                      await endpoints.actionQueue.updateAction(String(action.id), { version: action.version, ...documentActionMutation(draft, action) });
+                      await endpoints.actionQueue.updateAction(String(action.id), { version: actionVersion(action.id, action.version), ...documentActionMutation(draft, action) });
                       await loadData();
                     }}
                     onCreate={async (draft) => {
@@ -1015,7 +1027,7 @@ export default function ActionsWorkflow() {
                       onReplace={async (documentId) => {
                         setBusy('replace-source');
                         try {
-                          await endpoints.actionQueue.replaceSource(String(selectedAction.id), documentId, selectedAction.version ?? 1);
+                          await endpoints.actionQueue.replaceSource(String(selectedAction.id), documentId, actionVersion(selectedAction.id, selectedAction.version) ?? 1);
                           setToast({ message: 'Replacement source linked. Action history was preserved.', tone: 'success' });
                           await loadData();
                         } finally {
@@ -1086,7 +1098,7 @@ export default function ActionsWorkflow() {
                         setBusy(`action-${action.id}`);
                         try {
                           await endpoints.actionQueue.updateAction(String(action.id), {
-                            version: action.version,
+                            version: actionVersion(action.id, action.version),
                             ...documentActionMutation(nextDraft, action),
                           });
                           await loadData();

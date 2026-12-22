@@ -222,6 +222,106 @@ def test_core_document_load_does_not_wait_for_suggestions_or_ocr(client, mock_pa
     mock_paperless.get_document_content.assert_not_awaited()
 
 
+def test_core_persists_metadata_for_all_actions_without_changing_decisions(client, mock_paperless):
+    from datetime import date
+
+    from doc_intelligence_hub.modules.action_queue.database import Action, get_session
+
+    intake_review._taxonomy_cache = None
+    mock_paperless.get_document.return_value = _document(title="Metrowest MRI Statement")
+    db = get_session()
+    try:
+        db.add_all(
+            [
+                Action(
+                    document_id=42,
+                    document_title="Old MRI title",
+                    correspondent="Old correspondent",
+                    document_type="Old type",
+                    tags=["Old tag"],
+                    title=title,
+                    action_type="PAY",
+                    status=status,
+                    amount=501.02,
+                    due_date=date(2026, 12, 30),
+                    human_reviewed=True,
+                    version=3,
+                )
+                for title, status in (("Pay MRI balance", "pending"), ("Second action", "completed"))
+            ]
+        )
+        db.commit()
+    finally:
+        db.close()
+
+    read_only = client.get("/api/intake/documents/42/core")
+    assert read_only.status_code == 200
+    db = get_session()
+    try:
+        assert all(
+            action.document_title == "Old MRI title" and action.version == 3
+            for action in db.query(Action).filter_by(document_id=42).all()
+        )
+    finally:
+        db.close()
+    response = client.get("/api/intake/documents/42/core?refresh_action_metadata=true")
+    assert response.status_code == 200
+    versions = response.json()["action_versions"]
+    assert len(versions) == 2
+    assert set(versions.values()) == {4}
+    db = get_session()
+    try:
+        actions = db.query(Action).filter_by(document_id=42).order_by(Action.id).all()
+        assert [action.title for action in actions] == ["Pay MRI balance", "Second action"]
+        assert [action.status for action in actions] == ["pending", "completed"]
+        for action in actions:
+            assert action.document_title == "Metrowest MRI Statement"
+            assert action.correspondent == "UnitedHealth"
+            assert action.document_type == "Bill"
+            assert action.tags == ["Inbox", "Medical"]
+            assert action.document_date == date(2026, 10, 14)
+            assert action.amount == 501.02
+            assert action.due_date == date(2026, 12, 30)
+            assert action.human_reviewed is True
+    finally:
+        db.close()
+
+    repeated = client.get("/api/intake/documents/42/core?refresh_action_metadata=true")
+    assert repeated.status_code == 200
+    assert repeated.json()["action_versions"] == versions
+    queue = client.get("/api/queue/actions").json()["actions"]
+    refreshed = [action for action in queue if action["document_id"] == 42]
+    assert refreshed
+    assert all(action["document_title"] == "Metrowest MRI Statement" for action in refreshed)
+    mock_paperless.update_document.assert_not_awaited()
+
+
+def test_core_does_not_replace_saved_metadata_when_paperless_fails(client, mock_paperless):
+    from doc_intelligence_hub.modules.action_queue.database import Action, get_session
+
+    db = get_session()
+    try:
+        db.add(Action(
+            document_id=42, document_title="Saved title", title="Pay balance",
+            action_type="PAY", version=3,
+        ))
+        db.commit()
+    finally:
+        db.close()
+    mock_paperless.get_document.side_effect = RuntimeError("Paperless unavailable")
+
+    response = client.get("/api/intake/documents/42/core?refresh_action_metadata=true")
+
+    assert response.status_code == 502
+    db = get_session()
+    try:
+        action = db.query(Action).filter_by(document_id=42).one()
+        assert action.document_title == "Saved title"
+        assert action.version == 3
+    finally:
+        db.close()
+
+
 def test_relationship_candidates_suggest_same_recurring_series(client, mock_paperless):
     intake_review._taxonomy_cache = None
     mock_paperless.get_document.return_value = _document()

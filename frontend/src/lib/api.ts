@@ -333,7 +333,9 @@ export const endpoints = {
       return api.get(`/api/intake/documents${suffix ? `?${suffix}` : ''}`);
     },
     document: (id: string | number) => api.get(`/api/intake/documents/${id}`),
-    documentCore: (id: string | number) => api.get(`/api/intake/documents/${id}/core`),
+    documentCore: (id: string | number, refreshActionMetadata = false) => api.get(
+      `/api/intake/documents/${id}/core${refreshActionMetadata ? '?refresh_action_metadata=true' : ''}`,
+    ),
     documentRelationships: (id: string | number, signal?: AbortSignal) =>
       api.get(`/api/intake/documents/${id}/relationships`, signal),
     relationshipDismissals: (id: string | number, signal?: AbortSignal) =>
