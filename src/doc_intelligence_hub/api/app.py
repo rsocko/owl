@@ -52,7 +52,11 @@ from doc_intelligence_hub.core.document_views import (
 )
 from doc_intelligence_hub.core.llm import get_llm_settings, validate_model_availability
 from doc_intelligence_hub.core.logging_config import configure_logging
-from doc_intelligence_hub.core.scheduler import HubScheduler
+from doc_intelligence_hub.core.scheduler import (
+    DEFAULT_SCHEDULES,
+    HubScheduler,
+    load_payment_evidence_schedule,
+)
 from doc_intelligence_hub.modules.statements.api import _STATIC_DIR as _STATEMENTS_STATIC_DIR
 from doc_intelligence_hub.modules.statements.config import load_config
 
@@ -325,7 +329,9 @@ def create_app(settings: HubSettings | None = None) -> FastAPI:
         # Start the built-in job scheduler
         scheduler: HubScheduler = app.state.scheduler
         try:
-            scheduler.configure()
+            schedules = {key: dict(value) for key, value in DEFAULT_SCHEDULES.items()}
+            schedules["payment_evidence_refresh"].update(load_payment_evidence_schedule())
+            scheduler.configure(schedules)
             scheduler.start()
             logger.info("Built-in scheduler started with %d jobs.", len(scheduler.get_schedules()))
         except Exception as exc:

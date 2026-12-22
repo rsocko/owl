@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import asyncio
-from datetime import date
+from datetime import UTC, date, datetime, timedelta
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
@@ -17,6 +17,8 @@ from doc_intelligence_hub.api.routers.payment_reconciliation import (
 from doc_intelligence_hub.modules.action_queue.database import (
     Action,
     Obligation,
+    ObligationPaymentEdge,
+    PaymentReconciliationCase,
     get_session,
     init_db,
 )
@@ -159,6 +161,171 @@ def _request_for(app, action_id: int) -> Request:
             "headers": [],
         }
     )
+
+
+def test_background_checks_prioritize_due_and_preserve_confirmation(client, app) -> None:
+    for action_id in (801, 802, 803, 804, 807):
+        _seed_check_action(action_id, f"background-{action_id}")
+    db = get_session()
+    try:
+        db.query(Action).filter_by(id=801).one().due_date = date.today() + timedelta(days=5)
+        db.query(Action).filter_by(id=801).one().is_primary = False
+        db.query(Obligation).filter_by(id="background-801").one().primary_action_id = 801
+        db.query(Action).filter_by(id=802).one().due_date = date.today() - timedelta(days=1)
+        db.query(Action).filter_by(id=803).one().status = "snoozed"
+        db.query(Action).filter_by(id=803).one().due_date = date.today()
+        db.query(Action).filter_by(id=804).one().due_date = date.today()
+        db.query(Action).filter_by(id=807).one().due_date = date.today()
+        db.add(
+            ObligationPaymentEdge(
+                obligation_id="background-804",
+                evidence_id="manual-evidence",
+                manual_precedence=True,
+            )
+        )
+        db.add(
+            PaymentReconciliationCase(
+                obligation_id="background-807",
+                case_kind="ambiguous",
+                state="deferred",
+                deferred_until=datetime.now(UTC).replace(tzinfo=None) + timedelta(days=1),
+            )
+        )
+        db.commit()
+    finally:
+        db.close()
+    app.state.hub_settings.tyrion_bill_matching_url = "http://tyrion.test"
+
+    async def posted(check):
+        now = datetime.now(UTC).isoformat()
+        return TyrionBillMatchResponseV2.model_validate(
+            {
+                "contractVersion": "2.0",
+                "requestRef": check.request_ref,
+                "billRef": check.bill_ref,
+                "matchStatus": "matched",
+                "paymentStatus": "paid",
+                "selectedTransactionRef": f"txn-{check.bill_ref}",
+                "candidates": [
+                    {
+                        "rank": 1,
+                        "transactionRef": f"txn-{check.bill_ref}",
+                        "transactionDate": date.today().isoformat(),
+                        "transactionState": "posted",
+                        "payee": "City Utilities",
+                        "amountMinor": 8245,
+                        "currency": "USD",
+                        "accountDisplayName": "Checking",
+                        "scoreBasisPoints": 9600,
+                        "confidence": "high",
+                        "signals": [
+                            {"kind": kind, "strength": "exact", "contributionBasisPoints": 100}
+                            for kind in ("amount", "date", "payee", "account")
+                        ],
+                    }
+                ],
+                "searchContext": {
+                    "anchorDate": date.today().isoformat(),
+                    "windowStart": date.today().isoformat(),
+                    "windowEnd": date.today().isoformat(),
+                    "dateWindowDays": 0,
+                    "amountToleranceMinor": 0,
+                    "sourceAsOf": now,
+                    "searchedAt": now,
+                    "eligibleAccountCount": 1,
+                    "candidatePoolSize": 1,
+                },
+            }
+        )
+
+    with patch(
+        "doc_intelligence_hub.modules.action_queue.payment_reconciliation."
+        "TyrionBillMatchingClient.check",
+        new=AsyncMock(side_effect=posted),
+    ) as check:
+        first = client.post("/api/payment-reconciliation/v2/background-checks", json={"limit": 1})
+        second = client.post("/api/payment-reconciliation/v2/background-checks", json={"limit": 5})
+        third = client.post("/api/payment-reconciliation/v2/background-checks", json={})
+
+    assert first.json() == {"checked": 1, "skipped": 0}
+    assert second.json() == {"checked": 1, "skipped": 0}
+    assert third.json() == {"checked": 0, "skipped": 0}
+    assert [call.args[0].bill_ref for call in check.await_args_list] == [
+        "paperless:1802",
+        "paperless:1801",
+    ]
+    db = get_session()
+    try:
+        assert db.query(Action).filter_by(id=802).one().status == "pending"
+        assert db.query(Obligation).filter_by(id="background-802").one().status != "settled"
+        event = (
+            db.query(PaymentRelationshipEvent)
+            .filter_by(obligation_id="background-802", action="check_started")
+            .one()
+        )
+        assert event.actor == "system"
+    finally:
+        db.close()
+
+
+def test_background_checks_stop_and_back_off_when_source_fails(client, app) -> None:
+    _seed_check_action(805, "background-failure")
+    _seed_check_action(806, "background-next")
+    db = get_session()
+    try:
+        db.query(Action).filter(Action.id.in_((805, 806))).update(
+            {Action.due_date: date.today()}, synchronize_session=False
+        )
+        db.commit()
+    finally:
+        db.close()
+    app.state.hub_settings.tyrion_bill_matching_url = "http://tyrion.test"
+    with patch(
+        "doc_intelligence_hub.modules.action_queue.payment_reconciliation."
+        "TyrionBillMatchingClient.check",
+        new=AsyncMock(side_effect=httpx.ConnectError("unavailable")),
+    ) as check:
+        response = client.post("/api/payment-reconciliation/v2/background-checks", json={})
+    assert response.status_code == 503
+    assert check.await_count == 1
+    db = get_session()
+    try:
+        run = db.query(PaymentCheckRun).one()
+        assert run.status == "source_unavailable"
+        from doc_intelligence_hub.modules.action_queue.payment_reconciliation import (
+            PaymentReconciliationService,
+        )
+
+        service = PaymentReconciliationService(db)
+        now = datetime.now(UTC).replace(tzinfo=None)
+        assert not service.background_check_candidates(now=now, limit=1, action_id=805)
+        assert service.background_check_candidates(
+            now=now + timedelta(hours=7), limit=1, action_id=805
+        )
+    finally:
+        db.close()
+
+
+def test_background_check_requires_configured_source_without_creating_a_run(client) -> None:
+    _seed_check_action(808, "background-unconfigured")
+    db = get_session()
+    try:
+        db.query(Action).filter_by(id=808).one().due_date = date.today()
+        db.commit()
+    finally:
+        db.close()
+    with patch(
+        "doc_intelligence_hub.api.routers.payment_reconciliation."
+        "_effective_bill_matching_credentials",
+        return_value={"url": None},
+    ):
+        response = client.post("/api/payment-reconciliation/v2/background-checks", json={})
+    assert response.status_code == 503
+    db = get_session()
+    try:
+        assert db.query(PaymentCheckRun).count() == 0
+    finally:
+        db.close()
 
 
 def test_strict_aggregate_auth_actions_attention_and_privacy(client, app) -> None:

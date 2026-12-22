@@ -106,8 +106,9 @@ The compact series summary shows recent members for preview and links to the ful
 series; no membership is added without confirmation. Existing memberships in another series
 must be resolved in the Sources membership editor. The Related tab also shows the
 current document's reviewed series and links to its full history. Create and manage
-series in Sources. **Other related document** records a general relationship without
-claiming one document supports or replaces the other.
+series in Sources. **Related document** is the general-purpose link; OWL can retain a
+more specific inferred relationship, such as a later notice or supporting evidence.
+Use **Replacement / supersedes** when the new document explicitly replaces the old one.
 
 Select **Payment receipt / evidence** to link each receipt to the invoice. OWL
 stores the relationship and attempts to project it to Paperless. Linking evidence
@@ -135,6 +136,20 @@ all financial accounts except any optional configured exclusions, and persists t
 authoritative result, source freshness, candidate reasons, and audit history. Checks
 that remain active beyond the connector timeout and finalization grace period are
 recorded as source unavailable so the operator can safely retry.
+
+An optional `payment_evidence_refresh` schedule checks up to five eligible open,
+ready payment actions at a time, prioritizing those least recently checked and then
+earliest due. It covers overdue actions and those due within 30 days with an amount
+and payee; snoozed actions, deferred reviews, and obligations with manual payment
+decisions are excluded.
+Successful checks are refreshed after 24 hours; failed checks retry after six hours.
+The job stops on a source failure, records it, and does not complete an action. It is
+disabled by default. After configuring Tyrion, enable it in **Settings → Schedules**
+or with `PUT /api/admin/schedules` and
+`{"payment_evidence_refresh":{"cron":"*/30 * * * *","enabled":true}}`.
+The payment-check schedule is saved in OWL's Action Queue database and survives service
+restarts. Other schedule changes remain session-only. Scheduler status and the existing
+payment-check results show failures and evidence respectively.
 
 The **Payment evidence** section brings Paperless tags, linked and suggested
 receipts, and Tyrion transactions together. Open a receipt thumbnail to review

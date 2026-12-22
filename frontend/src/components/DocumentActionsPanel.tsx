@@ -2,7 +2,7 @@ import { formatApiDateTime, parseApiDate } from '../lib/dateTime';
 import * as Popover from '@radix-ui/react-popover';
 import { Check, ChevronDown, CircleDollarSign, ExternalLink, History, MoreHorizontal, Plus, ReceiptText, RefreshCw, X } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { endpoints } from '../lib/api';
+import { ApiError, endpoints } from '../lib/api';
 import {
   DOCUMENT_ACTION_TYPES,
   documentActionFieldSchema,
@@ -86,6 +86,13 @@ interface PendingPaymentDecision {
 
 const RESOLVED_STATUSES = new Set(['completed', 'dismissed', 'not_an_action']);
 const OPEN_STATUSES = new Set(['pending', 'acknowledged', 'snoozed']);
+
+function isPaymentRevisionConflict(error: unknown): boolean {
+  if (!(error instanceof ApiError) || error.status !== 409 || !error.details || typeof error.details !== 'object') return false;
+  const details = error.details as { error?: { code?: string }; detail?: { code?: string } };
+  const code = details.error?.code ?? details.detail?.code;
+  return code === 'payment_check_revision_conflict' || code === 'payment_reconciliation_revision_conflict';
+}
 
 function formatDate(value?: string | null) {
   if (!value) return 'No due date';
@@ -187,6 +194,8 @@ export default function DocumentActionsPanel({
   const [tagError, setTagError] = useState('');
   const [receiptMessage, setReceiptMessage] = useState<{ text: string; error: boolean } | null>(null);
   const tagRequest = useRef(0);
+  const selectedActionIdRef = useRef(selectedAction?.id);
+  selectedActionIdRef.current = selectedAction?.id;
 
   useEffect(() => {
     setDraft(documentActionDraft(selectedAction));
@@ -273,6 +282,20 @@ export default function DocumentActionsPanel({
     };
   }, [paymentCheck?.state, selectedAction]);
 
+  const refreshAfterPaymentConflict = async (actionId: number) => {
+    setPendingPaymentDecision(null);
+    setPaymentCheck(null);
+    try {
+      const response = await endpoints.actionQueue.paymentCheck(String(actionId)) as { payment_check: PaymentCheck };
+      if (selectedActionIdRef.current !== actionId) return;
+      setPaymentCheck(response.payment_check);
+      setPaymentError('Payment details changed. Review the refreshed results and try again.');
+    } catch {
+      if (selectedActionIdRef.current !== actionId) return;
+      setPaymentError('Payment details changed, but could not be refreshed. Retry the payment check.');
+    }
+  };
+
   const checkForPayment = async () => {
     if (!selectedAction) return;
     void refreshTag(selectedAction.id);
@@ -286,7 +309,11 @@ export default function DocumentActionsPanel({
       }) as { payment: PaymentCheck };
       setPaymentCheck(response.payment);
     } catch (requestError) {
-      setPaymentError(requestError instanceof Error ? requestError.message : 'Could not check for payment.');
+      if (isPaymentRevisionConflict(requestError)) {
+        await refreshAfterPaymentConflict(selectedAction.id);
+      } else {
+        setPaymentError(requestError instanceof Error ? requestError.message : 'Could not check for payment.');
+      }
     } finally {
       setPaymentBusy(false);
     }
@@ -353,7 +380,11 @@ export default function DocumentActionsPanel({
         await onRefresh();
       }
     } catch (requestError) {
-      setPaymentError(requestError instanceof Error ? requestError.message : 'Could not review this payment candidate.');
+      if (isPaymentRevisionConflict(requestError)) {
+        await refreshAfterPaymentConflict(selectedAction.id);
+      } else {
+        setPaymentError(requestError instanceof Error ? requestError.message : 'Could not review this payment candidate.');
+      }
     } finally {
       setPaymentBusy(false);
     }
