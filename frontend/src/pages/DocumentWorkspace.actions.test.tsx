@@ -2,6 +2,7 @@ import { act, fireEvent, render, screen, waitFor, within } from '@testing-librar
 import { MemoryRouter } from 'react-router-dom';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import DocumentWorkspace from './DocumentWorkspace';
+import { ApiError } from '../lib/api';
 
 vi.mock('../components/OcrFocusInspector', () => ({
   default: ({ documentId, onReturn }: { documentId: number; onReturn?: () => void }) => (
@@ -72,7 +73,8 @@ const {
   checkDuplicatesMock: vi.fn(),
 }));
 
-vi.mock('../lib/api', () => ({
+vi.mock('../lib/api', async (importOriginal) => ({
+  ...await importOriginal<typeof import('../lib/api')>(),
   endpoints: {
     documentSources: { seriesContext: seriesContextMock, recentSeriesDocuments: recentSeriesDocumentsMock, addSeriesMembers: addSeriesMembersMock },
     actionQueue: {
@@ -223,6 +225,7 @@ describe('DocumentWorkspace actions mode', () => {
     expect(screen.getByText('TODO · Needs action details')).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Add action' }));
     fireEvent.change(screen.getByLabelText('Title'), { target: { value: 'Call the office' } });
+    expect(screen.getByRole('button', { name: 'Remove TODO tag' })).toBeDisabled();
     fireEvent.click(screen.getByRole('button', { name: 'Add action' }));
     await waitFor(() => expect(createActionMock).toHaveBeenCalledWith(
       404, expect.objectContaining({ title: 'Call the office', action_type: 'TASK' }),
@@ -285,6 +288,7 @@ describe('DocumentWorkspace actions mode', () => {
     renderWorkspace();
 
     fireEvent.click(await screen.findByRole('button', { name: /Insurance renewal/ }));
+    fireEvent.click(screen.getByRole('button', { name: 'Edit Title' }));
     fireEvent.change(screen.getByDisplayValue('Review renewal options'), { target: { value: 'Reviewed renewal' } });
     fireEvent.click(screen.getByRole('button', { name: 'Save action' }));
     await waitFor(() => expect(updateActionMock).toHaveBeenCalled());
@@ -520,8 +524,39 @@ describe('DocumentWorkspace actions mode', () => {
     renderWorkspace();
     fireEvent.click(await screen.findByText('Review documents (1 linked, 1 possible)'));
     expect(screen.getByText('Payment receipt')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Edit Details' }));
+    fireEvent.change(screen.getByLabelText('Details'), { target: { value: 'Unsaved details' } });
+    expect(screen.getByRole('button', { name: 'Link receipt' })).toBeDisabled();
+    fireEvent.click(screen.getByRole('button', { name: 'Discard action edits' }));
+    expect(screen.getByRole('button', { name: 'Link receipt' })).toBeEnabled();
     fireEvent.click(screen.getByRole('button', { name: 'Link receipt' }));
     await waitFor(() => expect(createPaymentEvidenceMock).toHaveBeenCalledWith({ left_document_id: 101, right_document_id: 404 }));
+    expect(updateActionMock).not.toHaveBeenCalled();
+  });
+
+  it('suggests a Paperless check for a numbered transaction without linking it automatically', async () => {
+    actionsMock.mockResolvedValue({
+      actions: actions.map((action) => action.id === 1 ? { ...action, obligation_id: 'obligation-1' } : action),
+      total: actions.length,
+    });
+    paymentCheckMock.mockResolvedValue({ payment_check: {
+      state: 'conflict', revision: 'v1', candidates: [
+        { id: 'check', payee: 'Check #1978', amount: 82.45, currency: 'USD', status: 'posted' },
+      ],
+    } });
+    relationshipCandidatesMock.mockImplementation((_id, query) => Promise.resolve({ candidates: query === '1978' ? [{
+      document: { id: 404, title: 'Check 1978', thumbnail_url: '/thumb/404', preview_url: '/preview/404' },
+      suggested: false, recommendation: { source_document_id: 404, target_document_id: 101, relationship_type: 'supports',
+        confidence: 0.35, reason_codes: ['check_number_match'], priority_adjustment: 0, priority_explanation: '' },
+    }] : [] }));
+    renderWorkspace();
+    fireEvent.click(await screen.findByText('Review documents (1 linked, 1 possible)'));
+    expect(screen.getByText('Possible check')).toBeInTheDocument();
+    expect(createPaymentEvidenceMock).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: 'Link check' }));
+    await waitFor(() => expect(createRelationshipMock).toHaveBeenCalledWith(expect.objectContaining({
+      source_document_id: 101, target_document_id: 404, relationship_type: 'supports', reason_codes: ['check_number_match'],
+    })));
     expect(updateActionMock).not.toHaveBeenCalled();
   });
 
@@ -559,13 +594,14 @@ describe('DocumentWorkspace actions mode', () => {
   it('allows rejection and only safe alternative confirmation in conflicts', async () => {
     actionsMock.mockResolvedValue({ actions: actions.map((action) => action.id === 1 ? { ...action, amount: 200, obligation_id: 'obligation-1' } : action), total: actions.length });
     paymentCheckMock.mockResolvedValue({ payment_check: { state: 'conflict', revision: 'v1', message: 'Payment evidence conflicts with another obligation.', candidates: [
-      { id: 'conflicting', payee: 'First transaction', amount: 82.45, currency: 'USD', status: 'posted', can_reject: true, can_confirm_conflict: false },
+      { id: 'conflicting', payee: 'First transaction', amount: 82.45, currency: 'USD', status: 'posted', can_reject: true, can_confirm_conflict: false, confirm_block_reason: 'This transaction is already allocated to another obligation.' },
       { id: 'other', payee: 'Second transaction', amount: 82.45, currency: 'USD', status: 'posted', can_reject: true, can_confirm_conflict: true },
       { id: 'unreviewable', payee: 'Third transaction', amount: 82.45, currency: 'USD', status: 'posted', can_reject: false },
     ] } });
     renderWorkspace();
     fireEvent.click(await screen.findByText('Review 3 transactions'));
     const results = screen.getByRole('region', { name: 'Payment candidates' });
+    expect(within(results).getByText('This transaction is already allocated to another obligation.')).toBeInTheDocument();
     expect(within(results).getAllByRole('button', { name: 'Not a match' })).toHaveLength(2);
     expect(within(results).getAllByRole('button', { name: 'Confirm match' })).toHaveLength(1);
     fireEvent.click(within(results).getByRole('button', { name: 'Confirm match' }));
@@ -624,7 +660,7 @@ describe('DocumentWorkspace actions mode', () => {
     expect(screen.getByRole('tab', { name: 'Actions 2' })).toHaveAttribute('aria-selected', 'true');
     expect(screen.getByRole('button', { name: /PAY · Pay electric bill/ })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: /SIGN · Sign autopay authorization/ })).toBeInTheDocument();
-    expect(screen.getByText('2 actions · PAY + SIGN')).toBeInTheDocument();
+    expect(utilityRows[0]).toHaveTextContent('2 actions · PAY + SIGN');
   });
 
   it('clears the action queue search and returns focus to the search field', async () => {
@@ -749,6 +785,41 @@ describe('DocumentWorkspace actions mode', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Add link' }));
     await waitFor(() => expect(createRelationshipMock).toHaveBeenCalledWith(expect.objectContaining({
       relationship_type: 'related',
+    })));
+  });
+
+  it('offers the simplified relationship choices and preserves inferred notice direction', async () => {
+    relationshipCandidatesMock.mockResolvedValue({
+      candidates: [{
+        document: { id: 202, title: 'Later notice', created: '2026-10-20', thumbnail_url: '/thumb/202', preview_url: '/preview/202' },
+        suggested: true,
+        recommendation: {
+          source_document_id: 202, target_document_id: 101, relationship_type: 'follows',
+          confidence: 0.9, reason_codes: ['notice_stage_progression'], priority_adjustment: 12,
+          priority_explanation: 'Later notice.',
+        },
+      }],
+    });
+    renderWorkspace();
+    await screen.findByRole('heading', { name: 'Utility bill' });
+    fireEvent.click(screen.getByRole('tab', { name: 'Related' }));
+
+    const relationshipType = await screen.findByLabelText('Relationship type for Later notice');
+    expect(relationshipType).toHaveValue('related');
+    expect(Array.from(relationshipType.querySelectorAll('option')).map((option) => option.textContent)).toEqual([
+      'Choose relationship',
+      'Payment receipt / evidence',
+      'Add to recurring series',
+      'Possible duplicate',
+      'Related document',
+      'Replacement / supersedes',
+    ]);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Add link' }));
+    await waitFor(() => expect(createRelationshipMock).toHaveBeenCalledWith(expect.objectContaining({
+      source_document_id: 202,
+      target_document_id: 101,
+      relationship_type: 'follows',
     })));
   });
 
@@ -888,14 +959,14 @@ describe('DocumentWorkspace actions mode', () => {
     await screen.findByRole('heading', { name: 'Utility bill' });
     fireEvent.click(screen.getByRole('tab', { name: 'Related' }));
     fireEvent.click(await screen.findByRole('button', { name: 'Find related' }));
-    expect(screen.getByLabelText('Correspondent')).toHaveValue('City Utilities');
-    expect(screen.getByLabelText('Amount')).toHaveValue(82.45);
-    expect(screen.getByLabelText('On or after')).toHaveValue('2026-10-10');
+    expect(screen.getByLabelText('Correspondent')).toHaveValue('');
+    expect(screen.getByLabelText('Amount')).toHaveValue(null);
+    expect(screen.getByLabelText('On or after')).toHaveValue('');
     fireEvent.change(screen.getByLabelText('Search Paperless documents'), { target: { value: '404' } });
     fireEvent.click(screen.getByRole('button', { name: 'Search' }));
     expect(await screen.findByText('Receipt 404')).toBeInTheDocument();
     expect(relationshipCandidatesMock).toHaveBeenCalledWith(101, '404', {
-      correspondent: 'City Utilities', documentType: '', amount: '82.45', createdAfter: '2026-10-10',
+      correspondent: '', documentType: '', amount: '', createdAfter: '',
     }, { signal: expect.any(AbortSignal) });
     expect(screen.getByRole('combobox', { name: 'Relationship type for Receipt 404' })).toHaveValue('payment_evidence');
     fireEvent.click(screen.getAllByRole('button', { name: 'Add link' })[0]);
@@ -957,10 +1028,11 @@ describe('DocumentWorkspace actions mode', () => {
       actionsMock.mockResolvedValue({ actions: [special], total: 1 });
       renderWorkspace();
 
-      fireEvent.change(await screen.findByDisplayValue('Original special action'), {
+      fireEvent.click(await screen.findByRole('button', { name: 'Edit Title' }));
+      fireEvent.change(screen.getByDisplayValue('Original special action'), {
         target: { value: 'Updated special action' },
       });
-      expect(screen.getByLabelText('Type')).toHaveValue(type);
+      expect(screen.getByRole('button', { name: 'Edit Type' })).toHaveTextContent(type);
       fireEvent.click(screen.getByRole('button', { name: 'Save action' }));
 
       await waitFor(() => expect(updateActionMock).toHaveBeenCalled());
@@ -977,7 +1049,7 @@ describe('DocumentWorkspace actions mode', () => {
     actionsMock.mockResolvedValue({ actions: [renewal], total: 1 });
     renderWorkspace();
 
-    await screen.findByDisplayValue('Renew policy');
+    fireEvent.click(await screen.findByRole('button', { name: 'Edit Amount' }));
     fireEvent.change(screen.getByLabelText('Amount'), { target: { value: '.' } });
     expect(screen.getByRole('button', { name: 'Save action' })).toBeDisabled();
   });
@@ -985,8 +1057,9 @@ describe('DocumentWorkspace actions mode', () => {
   it('requires an explicit save for action edits', async () => {
     renderWorkspace();
 
-    const title = await screen.findByDisplayValue('Pay electric bill');
-    expect(screen.getByLabelText('Amount')).toHaveValue('$82.45');
+    fireEvent.click(await screen.findByRole('button', { name: 'Edit Title' }));
+    const title = screen.getByDisplayValue('Pay electric bill');
+    expect(screen.getByRole('button', { name: 'Edit Amount' })).toHaveTextContent('82.45');
     fireEvent.change(title, { target: { value: 'Pay utility balance' } });
 
     expect(screen.getByText('Unsaved changes')).toBeInTheDocument();
@@ -1002,11 +1075,91 @@ describe('DocumentWorkspace actions mode', () => {
     })));
   });
 
+  it('discards inline edits and keeps document work links available', async () => {
+    actionsMock.mockResolvedValue({
+      actions: [{
+        ...actions[0],
+        ai_reasoning: 'A payment is due.',
+        extracted_data: {
+          payment_url: 'https://example.com/pay',
+          phone: '5551234567',
+          email: 'billing@example.com',
+          links: [{ url: 'https://example.com/info', label: 'More information' }],
+        },
+        history: [{ id: 5, event_type: 'created', created_at: '2026-10-10' }],
+      }],
+      total: 1,
+    });
+
+    renderWorkspace();
+
+    expect(await screen.findByText('Do the work')).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: /Pay online/ })).toHaveAttribute('href', 'https://example.com/pay');
+    expect(screen.getByRole('link', { name: /Call 5551234567/ })).toHaveAttribute('href', 'tel:5551234567');
+    expect(screen.getByRole('link', { name: /Email billing@example.com/ })).toHaveAttribute('href', 'mailto:billing@example.com');
+    expect(screen.getByRole('link', { name: /More information/ })).toHaveAttribute('href', 'https://example.com/info');
+    expect(screen.getByText('A payment is due.')).toBeInTheDocument();
+    expect(screen.getByText('created')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Edit Details' }));
+    fireEvent.change(screen.getByLabelText('Details'), { target: { value: 'Changed details' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Discard action edits' }));
+    expect(screen.getByLabelText('Details')).toHaveValue('Pay the current balance.');
+    expect(screen.getByRole('button', { name: 'Save action' })).toBeDisabled();
+  });
+
+  it('keeps unsaved action edits when another tab is selected', async () => {
+    renderWorkspace();
+    fireEvent.click(await screen.findByRole('button', { name: 'Edit Details' }));
+    fireEvent.change(screen.getByLabelText('Details'), { target: { value: 'Unsaved details' } });
+    fireEvent.click(screen.getByRole('tab', { name: 'Related' }));
+    expect(screen.getByText('Save or discard action edits before switching tabs.')).toBeInTheDocument();
+    expect(screen.getByLabelText('Details')).toHaveValue('Unsaved details');
+    fireEvent.click(screen.getByRole('button', { name: 'Discard action edits' }));
+    fireEvent.click(screen.getByRole('tab', { name: 'Related' }));
+    expect(screen.getByRole('tab', { name: 'Related' })).toHaveAttribute('aria-selected', 'true');
+  });
+
+  it('protects a new action draft until it is saved or cancelled', async () => {
+    renderWorkspace();
+    fireEvent.click(await screen.findByRole('button', { name: 'Add action' }));
+    fireEvent.change(screen.getByLabelText('Title'), { target: { value: 'New task' } });
+    fireEvent.click(screen.getByRole('tab', { name: 'Related' }));
+    expect(screen.getByText('Save or discard action edits before switching tabs.')).toBeInTheDocument();
+    expect(screen.getByLabelText('Title')).toHaveValue('New task');
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Add action' }));
+    expect(screen.getByLabelText('Title')).toHaveValue('');
+  });
+
+  it('retains the selected draft when filtering the queue', async () => {
+    renderWorkspace();
+    fireEvent.click(await screen.findByRole('button', { name: 'Edit Details' }));
+    fireEvent.change(screen.getByLabelText('Details'), { target: { value: 'Unsaved details' } });
+    fireEvent.change(screen.getByRole('textbox', { name: 'Search action documents' }), {
+      target: { value: 'Insurance' },
+    });
+    expect(await screen.findByRole('button', { name: /Insurance renewal/ })).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: 'Utility bill' })).toBeInTheDocument();
+    expect(screen.getByLabelText('Details')).toHaveValue('Unsaved details');
+  });
+
+  it('protects the selected draft from a sibling action outcome', async () => {
+    renderWorkspace();
+    fireEvent.click(await screen.findByRole('button', { name: 'Edit Details' }));
+    fireEvent.change(screen.getByLabelText('Details'), { target: { value: 'Unsaved details' } });
+    fireEvent.click(screen.getByRole('button', { name: 'More outcomes for Sign autopay authorization' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Mark done' }));
+    expect(screen.getByText('Save or discard action edits before choosing an outcome.')).toBeInTheDocument();
+    expect(screen.getByLabelText('Details')).toHaveValue('Unsaved details');
+    expect(updateActionMock).not.toHaveBeenCalled();
+  });
+
   it('refreshes current Paperless metadata without discarding an action draft', async () => {
     let finish!: (value: unknown) => void;
     documentCoreMock.mockImplementationOnce(() => new Promise((resolve) => { finish = resolve; }));
     renderWorkspace();
-    const title = await screen.findByDisplayValue('Pay electric bill');
+    fireEvent.click(await screen.findByRole('button', { name: 'Edit Title' }));
+    const title = screen.getByDisplayValue('Pay electric bill');
     fireEvent.change(title, { target: { value: 'My unsaved action' } });
     await act(async () => finish({
       document: {
@@ -1014,6 +1167,7 @@ describe('DocumentWorkspace actions mode', () => {
         correspondent_value: { name: 'Updated supplier' }, document_type_value: { name: 'Statement' },
       },
       analysis: { status: 'stale' },
+      action_versions: { '1': 3, '2': 3 },
     }));
 
     expect(await screen.findByRole('heading', { name: 'Corrected bill' })).toBeInTheDocument();
@@ -1022,7 +1176,13 @@ describe('DocumentWorkspace actions mode', () => {
     expect(screen.getByRole('button', { name: /Corrected bill/ })).toHaveTextContent('Updated supplier');
     expect(screen.getByLabelText('Created date: Jan 8, 2025')).toBeInTheDocument();
     expect(screen.getByDisplayValue('My unsaved action')).toBeInTheDocument();
+    expect(documentCoreMock).toHaveBeenCalledWith(101, true);
     expect(updateActionMock).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: 'Save action' }));
+    await waitFor(() => expect(updateActionMock).toHaveBeenCalledWith('1', expect.objectContaining({
+      version: 3,
+      title: 'My unsaved action',
+    })));
   });
 
   it('retains cached metadata on failure and lets the user retry', async () => {
@@ -1357,6 +1517,98 @@ describe('DocumentWorkspace actions mode', () => {
     expect(within(dialog).getByRole('button', { name: 'Confirm and complete' })).toBeEnabled();
   });
 
+  it('refreshes a stale payment check and uses the new revision on retry', async () => {
+    actionsMock.mockResolvedValue({
+      actions: actions.map((action) => (
+        action.id === 1 ? { ...action, obligation_id: 'obligation-1' } : { ...action }
+      )),
+      total: actions.length,
+    });
+    paymentCheckMock
+      .mockResolvedValueOnce({ payment_check: { state: 'unchecked', revision: 'v1:2:1', candidates: [] } })
+      .mockResolvedValueOnce({ payment_check: { state: 'unchecked', revision: 'v1:2:2', candidates: [] } });
+    checkPaymentMock.mockRejectedValueOnce(new ApiError('stale', 409, {
+      error: { code: 'payment_check_revision_conflict' },
+    }));
+    renderWorkspace();
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Check for payment' }));
+    expect(await screen.findByText('Payment details changed. Review the refreshed results and try again.')).toBeInTheDocument();
+    expect(checkPaymentMock).toHaveBeenCalledTimes(1);
+    fireEvent.click(screen.getByRole('button', { name: 'Check for payment' }));
+    await waitFor(() => expect(checkPaymentMock).toHaveBeenLastCalledWith('1', {
+      revision: 'v1:2:2',
+      idempotency_key: 'owl-check-payment:1:v1:2:2',
+    }));
+  });
+
+  it('closes a stale confirmation and requires review of refreshed candidates', async () => {
+    actionsMock.mockResolvedValue({
+      actions: actions.map((action) => (
+        action.id === 1 ? { ...action, obligation_id: 'obligation-1' } : { ...action }
+      )),
+      total: actions.length,
+    });
+    paymentCheckMock.mockResolvedValueOnce({
+      payment_check: {
+        state: 'posted_match', revision: 'v1:2:3', candidates: [
+          { id: 'old', payee: 'Old candidate', amount: 82.45, status: 'posted' },
+        ],
+      },
+    }).mockResolvedValueOnce({
+      payment_check: {
+        state: 'posted_match', revision: 'v1:2:4', candidates: [
+          { id: 'new', payee: 'New candidate', amount: 82.45, status: 'posted' },
+        ],
+      },
+    });
+    reviewPaymentCandidateMock.mockRejectedValueOnce(new ApiError('stale', 409, {
+      error: { code: 'payment_reconciliation_revision_conflict' },
+    }));
+    renderWorkspace();
+
+    fireEvent.click(await screen.findByText('Review 1 transaction'));
+    fireEvent.click(screen.getByRole('button', { name: 'Confirm match' }));
+    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Confirm and complete' }));
+
+    expect(await screen.findByText('Payment details changed. Review the refreshed results and try again.')).toBeInTheDocument();
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    expect(reviewPaymentCandidateMock).toHaveBeenCalledTimes(1);
+    expect(screen.queryByText('Old candidate')).not.toBeInTheDocument();
+    expect(await screen.findByText('New candidate')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Confirm match' }));
+    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Confirm and complete' }));
+    await waitFor(() => expect(reviewPaymentCandidateMock).toHaveBeenLastCalledWith('1', expect.objectContaining({
+      revision: 'v1:2:4',
+      evidence_id: 'new',
+    })));
+  });
+
+  it('disables stale candidates when refreshing after a conflict fails', async () => {
+    actionsMock.mockResolvedValue({
+      actions: actions.map((action) => (
+        action.id === 1 ? { ...action, obligation_id: 'obligation-1' } : { ...action }
+      )),
+      total: actions.length,
+    });
+    paymentCheckMock.mockResolvedValueOnce({
+      payment_check: { state: 'posted_match', revision: 'v1:2:3', candidates: [
+        { id: 'old', payee: 'Old candidate', amount: 82.45, status: 'posted' },
+      ] },
+    }).mockRejectedValueOnce(new Error('Network unavailable'));
+    reviewPaymentCandidateMock.mockRejectedValueOnce(new ApiError('stale', 409, {
+      error: { code: 'payment_check_revision_conflict' },
+    }));
+    renderWorkspace();
+
+    fireEvent.click(await screen.findByText('Review 1 transaction'));
+    fireEvent.click(screen.getByRole('button', { name: 'Confirm match' }));
+    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Confirm and complete' }));
+    expect(await screen.findByText('Payment details changed, but could not be refreshed. Retry the payment check.')).toBeInTheDocument();
+    expect(screen.queryByText('Old candidate')).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Retry check' })).toBeEnabled();
+  });
+
   it('explains the full ranked result set when no candidate meets the threshold', async () => {
     actionsMock.mockResolvedValue({
       actions: actions.map((action) => (
@@ -1618,6 +1870,7 @@ describe('DocumentWorkspace actions mode', () => {
     renderWorkspace();
 
     expect(await screen.findByText('Payment source unavailable')).toBeInTheDocument();
+    expect(screen.getByText(`Last checked ${new Date('2026-10-18T16:14:53.398188Z').toLocaleString()}`)).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Check again' })).toBeEnabled();
     expect(screen.queryByText('Matched transaction')).not.toBeInTheDocument();
     expect(screen.queryByText('Example Vendor')).not.toBeInTheDocument();

@@ -104,13 +104,28 @@ describe('Action Queue settings', () => {
     const heading = await screen.findByText('Related-document suggestions');
     const card = heading.parentElement?.parentElement;
     expect(card).not.toBeNull();
-    fireEvent.click(within(card!).getByRole('checkbox', { name: 'Enabled' }));
+    fireEvent.click(within(card!).getByRole('checkbox', { name: 'Enable Related-document suggestions' }));
     fireEvent.click(screen.getByRole('button', { name: 'Save schedules' }));
     await waitFor(() => expect(endpoints.admin.schedules.update).toHaveBeenCalledWith(
       expect.objectContaining({
         relationship_suggestion_prefetch: expect.objectContaining({ enabled: false, limit: 4 }),
       }),
     ));
+  });
+
+  it('lets the user enable and save background payment checks', async () => {
+    render(<Settings />);
+    const checkbox = await screen.findByRole('checkbox', { name: /enable background payment checks/i });
+    expect(checkbox).not.toBeChecked();
+    fireEvent.click(checkbox);
+    fireEvent.click(screen.getByRole('button', { name: /save schedules/i }));
+    await waitFor(() => {
+      expect(endpoints.admin.schedules.update).toHaveBeenCalledWith(
+        expect.objectContaining({
+          payment_evidence_refresh: { enabled: true, cron: '*/30 * * * *', limit: 5 },
+        }),
+      );
+    });
   });
 
   it('saves the source-tag removal preference', async () => {

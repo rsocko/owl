@@ -6,6 +6,7 @@ import asyncio
 from datetime import UTC, datetime
 from unittest.mock import AsyncMock, patch
 
+import httpx
 import pytest
 
 from doc_intelligence_hub.api.routers import intake_review
@@ -225,6 +226,114 @@ def test_core_document_load_does_not_wait_for_suggestions_or_ocr(client, mock_pa
     mock_paperless.get_document_suggestions.assert_not_awaited()
     mock_paperless.get_document_ai_suggestions.assert_not_awaited()
     mock_paperless.get_document_content.assert_not_awaited()
+
+
+def test_core_persists_metadata_for_all_actions_without_changing_decisions(client, mock_paperless):
+    from datetime import date
+
+    from doc_intelligence_hub.modules.action_queue.database import Action, get_session
+
+    intake_review._taxonomy_cache = None
+    mock_paperless.get_document.return_value = _document(title="Metrowest MRI Statement")
+    db = get_session()
+    try:
+        db.add_all(
+            [
+                Action(
+                    document_id=42,
+                    document_title="Old MRI title",
+                    correspondent="Old correspondent",
+                    document_type="Old type",
+                    tags=["Old tag"],
+                    title=title,
+                    action_type="PAY",
+                    status=status,
+                    amount=501.02,
+                    due_date=date(2026, 12, 30),
+                    human_reviewed=True,
+                    version=3,
+                )
+                for title, status in (
+                    ("Pay MRI balance", "pending"),
+                    ("Second action", "completed"),
+                )
+            ]
+        )
+        db.commit()
+    finally:
+        db.close()
+
+    read_only = client.get("/api/intake/documents/42/core")
+    assert read_only.status_code == 200
+    db = get_session()
+    try:
+        assert all(
+            action.document_title == "Old MRI title" and action.version == 3
+            for action in db.query(Action).filter_by(document_id=42).all()
+        )
+    finally:
+        db.close()
+    response = client.get("/api/intake/documents/42/core?refresh_action_metadata=true")
+    assert response.status_code == 200
+    versions = response.json()["action_versions"]
+    assert len(versions) == 2
+    assert set(versions.values()) == {4}
+    db = get_session()
+    try:
+        actions = db.query(Action).filter_by(document_id=42).order_by(Action.id).all()
+        assert [action.title for action in actions] == ["Pay MRI balance", "Second action"]
+        assert [action.status for action in actions] == ["pending", "completed"]
+        for action in actions:
+            assert action.document_title == "Metrowest MRI Statement"
+            assert action.correspondent == "UnitedHealth"
+            assert action.document_type == "Bill"
+            assert action.tags == ["Inbox", "Medical"]
+            assert action.document_date == date(2026, 10, 14)
+            assert action.amount == 501.02
+            assert action.due_date == date(2026, 12, 30)
+            assert action.human_reviewed is True
+    finally:
+        db.close()
+
+    repeated = client.get("/api/intake/documents/42/core?refresh_action_metadata=true")
+    assert repeated.status_code == 200
+    assert repeated.json()["action_versions"] == versions
+    queue = client.get("/api/queue/actions").json()["actions"]
+    refreshed = [action for action in queue if action["document_id"] == 42]
+    assert refreshed
+    assert all(action["document_title"] == "Metrowest MRI Statement" for action in refreshed)
+    mock_paperless.update_document.assert_not_awaited()
+
+
+def test_core_does_not_replace_saved_metadata_when_paperless_fails(client, mock_paperless):
+    from doc_intelligence_hub.modules.action_queue.database import Action, get_session
+
+    db = get_session()
+    try:
+        db.add(
+            Action(
+                document_id=42,
+                document_title="Saved title",
+                title="Pay balance",
+                action_type="PAY",
+                version=3,
+            )
+        )
+        db.commit()
+    finally:
+        db.close()
+    mock_paperless.get_document.side_effect = RuntimeError("Paperless unavailable")
+
+    response = client.get("/api/intake/documents/42/core?refresh_action_metadata=true")
+
+    assert response.status_code == 502
+    db = get_session()
+    try:
+        action = db.query(Action).filter_by(document_id=42).one()
+        assert action.document_title == "Saved title"
+        assert action.version == 3
+    finally:
+        db.close()
 
 
 def test_relationship_candidates_suggest_same_recurring_series(client, mock_paperless):
@@ -565,6 +674,7 @@ def test_relationship_search_looks_up_id_and_trusted_url_without_applying_filter
     mock_paperless.get_document.side_effect = lambda doc_id: _document(
         id=doc_id, title=f"Document {doc_id}"
     )
+    mock_paperless.list_documents.return_value = []
     for query in ("77", "https://paperless.browser.test/documents/77/details"):
         response = client.get(
             "/api/intake/documents/42/relationship-candidates",
@@ -572,13 +682,77 @@ def test_relationship_search_looks_up_id_and_trusted_url_without_applying_filter
         )
         assert response.status_code == 200
         assert response.json()["candidates"][0]["document"]["id"] == 77
-    mock_paperless.list_documents.assert_not_awaited()
+    mock_paperless.list_documents.assert_any_await(query="77", limit=201)
+    mock_paperless.get_document.assert_any_await(77)
 
     response = client.get(
         "/api/intake/documents/42/relationship-candidates",
         params={"q": "https://untrusted.example/documents/77/details", "search": "true"},
     )
     assert response.status_code == 400
+
+
+def test_numeric_related_search_includes_full_text_and_custom_field_matches(client, mock_paperless):
+    intake_review._taxonomy_cache = None
+    mock_paperless.list_custom_fields.return_value = [
+        {"id": 13, "name": "Check Number", "data_type": "integer"},
+        {"id": 14, "name": "Notes", "data_type": "string"},
+    ]
+    mock_paperless.get_document.return_value = _document()
+    check = _document(id=11943, title="Brochu Bros", custom_fields=[{"field": 13, "value": 1978}])
+
+    async def lookup(**kwargs):
+        if "custom_field_query" in kwargs:
+            assert kwargs["custom_field_query"] == [
+                "OR",
+                [[13, "exact", 1978], [14, "icontains", "1978"]],
+            ]
+            return [check]
+        if kwargs.get("query") == "1978":
+            return [_document(id=55, title="Check 1978")]
+        return []
+
+    mock_paperless.list_documents.side_effect = lookup
+    response = client.get(
+        "/api/intake/documents/42/relationship-candidates",
+        params={"q": "1978", "search": "true"},
+    )
+    assert response.status_code == 200
+    candidates = response.json()["candidates"]
+    assert {candidate["document"]["id"] for candidate in candidates} == {55, 11943}
+    assert all("check_number_match" in c["recommendation"]["reason_codes"] for c in candidates)
+
+
+def test_numeric_search_handles_missing_id_and_batches_custom_fields(client, mock_paperless):
+    intake_review._taxonomy_cache = None
+    mock_paperless.list_custom_fields.return_value = [
+        {"id": field_id, "name": f"Field {field_id}", "data_type": "string"}
+        for field_id in range(1, 23)
+    ]
+    request = httpx.Request("GET", "http://paperless.test/api/documents/1978/")
+    missing = httpx.HTTPStatusError(
+        "Not found", request=request, response=httpx.Response(404, request=request)
+    )
+
+    def get_document(doc_id):
+        if doc_id == 42:
+            return _document()
+        raise missing
+
+    mock_paperless.get_document.side_effect = get_document
+    mock_paperless.list_documents.return_value = []
+
+    response = client.get(
+        "/api/intake/documents/42/relationship-candidates",
+        params={"q": "1978", "search": "true"},
+    )
+    assert response.status_code == 200
+    custom_queries = [
+        call.kwargs["custom_field_query"]
+        for call in mock_paperless.list_documents.await_args_list
+        if "custom_field_query" in call.kwargs
+    ]
+    assert [len(query[1]) for query in custom_queries] == [20, 2]
 
 
 def test_relationship_search_reports_bounded_scan(client, mock_paperless):

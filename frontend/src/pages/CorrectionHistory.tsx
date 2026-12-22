@@ -1,3 +1,4 @@
+import { parseApiDate } from '../lib/dateTime';
 import { useCallback, useEffect, useState } from 'react';
 import {
   Button,
@@ -45,7 +46,7 @@ interface CorrectionsResponse {
 
 function formatDateTime(isoStr: string | null): string {
   if (!isoStr) return '';
-  const d = new Date(isoStr);
+  const d = parseApiDate(isoStr);
   if (Number.isNaN(d.getTime())) return isoStr;
   const now = new Date();
   const diffMs = now.getTime() - d.getTime();

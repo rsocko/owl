@@ -17,12 +17,15 @@ const mocks = vi.hoisted(() => ({
   refreshTag: vi.fn(),
   dismissTag: vi.fn(),
   reviewPayment: vi.fn(),
+  seriesContext: vi.fn(),
+  addSeriesMembers: vi.fn(),
 }));
 
 vi.mock('../lib/api', () => ({
   endpoints: {
     intake: { mobileTriage: mocks.queue, documents: mocks.inbox, dismissRelationship: mocks.dismiss, restoreRelationship: mocks.restore },
     relationships: { create: mocks.link, createPaymentEvidence: mocks.paymentLink },
+    documentSources: { seriesContext: mocks.seriesContext, addSeriesMembers: mocks.addSeriesMembers },
     actionQueue: {
       updateAction: mocks.update,
       paymentCheck: mocks.payment,
@@ -70,12 +73,13 @@ describe('mobile triage', () => {
     mocks.restore.mockResolvedValue({});
     mocks.payment.mockResolvedValue({ payment_check: { state: 'posted_match', revision: 'r1', candidates: [] } });
     mocks.update.mockResolvedValue({});
+    mocks.seriesContext.mockResolvedValue({ correspondent_id: 1, series: [] });
   });
 
   it('uses stored suggestions, opens both documents, and requires an unknown relationship type', async () => {
     mocks.queue.mockResolvedValue({ related: [related], payments: [], actions: [], prefetch_failures: 0 });
     render(<MemoryRouter><MobileTriage /></MemoryRouter>);
-    expect(await screen.findByText('Acme')).toBeInTheDocument();
+    expect(await screen.findByRole('heading', { name: 'Acme' })).toBeInTheDocument();
     expect(mocks.inbox).not.toHaveBeenCalled();
     expect(mocks.check).not.toHaveBeenCalled();
     expect(screen.getByRole('button', { name: 'Link documents' })).toBeDisabled();
@@ -93,7 +97,7 @@ describe('mobile triage', () => {
   it('shows existing payment evidence without initiating checks and uses action versions', async () => {
     mocks.queue.mockResolvedValue({ related: [], payments: [action], actions: [action], prefetch_failures: 0 });
     render(<MemoryRouter><MobileTriage /></MemoryRouter>);
-    expect(await screen.findByText('Acme')).toBeInTheDocument();
+    expect(await screen.findByRole('heading', { name: 'Acme' })).toBeInTheDocument();
     await waitFor(() => expect(mocks.payment).toHaveBeenCalledWith('10'));
     expect(mocks.check).not.toHaveBeenCalled();
     expect(mocks.refreshTag).not.toHaveBeenCalled();
@@ -106,7 +110,8 @@ describe('mobile triage', () => {
   it('protects unsaved action edits before moving to another card', async () => {
     mocks.queue.mockResolvedValue({ related: [], payments: [action], actions: [action], prefetch_failures: 0 });
     render(<MemoryRouter><MobileTriage /></MemoryRouter>);
-    fireEvent.change(await screen.findByLabelText('Title'), { target: { value: 'Corrected bill' } });
+    fireEvent.click(await screen.findByRole('button', { name: 'Edit Title' }));
+    fireEvent.change(screen.getByDisplayValue('Pay bill'), { target: { value: 'Corrected bill' } });
     expect(screen.getByRole('button', { name: 'Skip for now' })).toBeDisabled();
     expect(screen.getByRole('button', { name: 'View all items' })).toBeDisabled();
     expect(screen.getByRole('button', { name: 'Mark action done' })).toBeDisabled();
@@ -144,8 +149,42 @@ describe('mobile triage', () => {
       payments: [], actions: [], prefetch_failures: 0,
     });
     render(<MemoryRouter><MobileTriage /></MemoryRouter>);
-    expect(await screen.findByLabelText('Relationship type')).toHaveValue('follows');
+    expect(await screen.findByLabelText('Relationship type')).toHaveValue('related');
     expect(screen.getByRole('button', { name: 'Link documents' })).toBeEnabled();
+    fireEvent.click(screen.getByRole('button', { name: 'Link documents' }));
+    await waitFor(() => expect(mocks.link).toHaveBeenCalledWith(expect.objectContaining({ relationship_type: 'follows' })));
+  });
+
+  it('uses the simplified relationship choices and adds both documents to a reviewed series', async () => {
+    mocks.queue.mockResolvedValue({ related: [related], payments: [], actions: [], prefetch_failures: 0 });
+    mocks.seriesContext.mockResolvedValue({ correspondent_id: 1, series: [{ id: 's1', name: 'Monthly bills', document_ids: [1] }] });
+    mocks.addSeriesMembers.mockResolvedValue({ id: 's1', name: 'Monthly bills', document_ids: [1, 2] });
+    render(<MemoryRouter><MobileTriage /></MemoryRouter>);
+    const type = await screen.findByLabelText('Relationship type');
+    expect(within(type).getAllByRole('option').map((option) => option.textContent)).toEqual([
+      'Choose a relationship', 'Payment receipt / evidence', 'Add to recurring series',
+      'Possible duplicate', 'Related document', 'Replacement / supersedes',
+    ]);
+    fireEvent.change(type, { target: { value: 'series_membership' } });
+    await waitFor(() => expect(screen.getByLabelText('Recurring series')).toHaveValue('s1'));
+    fireEvent.click(screen.getByRole('button', { name: 'Add to series' }));
+    await waitFor(() => expect(mocks.addSeriesMembers).toHaveBeenCalledWith('s1', [1, 2]));
+    expect(mocks.link).not.toHaveBeenCalled();
+  });
+
+  it('uses the receipt workflow for a suggested payment and preserves an explicitly changed type', async () => {
+    const suggestion = {
+      ...related,
+      candidate: { ...related.candidate, recommendation: { ...related.candidate.recommendation, relationship_type: 'supports', reason_codes: ['payment_evidence'] } },
+    };
+    mocks.queue.mockResolvedValue({ related: [suggestion], payments: [], actions: [], prefetch_failures: 0 });
+    render(<MemoryRouter><MobileTriage /></MemoryRouter>);
+    const type = await screen.findByLabelText('Relationship type');
+    expect(type).toHaveValue('payment_evidence');
+    fireEvent.change(type, { target: { value: 'related' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Link documents' }));
+    await waitFor(() => expect(mocks.link).toHaveBeenCalledWith(expect.objectContaining({ relationship_type: 'related' })));
+    expect(mocks.paymentLink).not.toHaveBeenCalled();
   });
 
   it('can undo a dismissed suggestion without reversing unrelated actions', async () => {

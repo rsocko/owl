@@ -1,3 +1,4 @@
+import { parseApiDate } from '../lib/dateTime';
 import { useCallback, useEffect, useState } from 'react';
 import { endpoints } from '../lib/api';
 
@@ -80,7 +81,7 @@ async function loadOrCreateAssessment(documentId: number): Promise<unknown> {
 
 function dateValue(value?: string | null): number | null {
   if (!value) return null;
-  const parsed = new Date(value).getTime();
+  const parsed = parseApiDate(value).getTime();
   return Number.isNaN(parsed) ? null : parsed;
 }
 

@@ -5,7 +5,9 @@ import DocumentActionsPanel from '../components/DocumentActionsPanel';
 import DocumentViewerModal from '../components/DocumentViewerModal';
 import { endpoints } from '../lib/api';
 import { documentActionMutation, type DocumentAction, type DocumentActionDraft, type DocumentActionStatus } from '../lib/documentActions';
+import type { DocumentSeries } from '../lib/documentSources';
 import { triageItems, type InboxTriageDocument, type MobileTriageResponse, type RelationshipSuggestion, type TriageItem } from '../lib/mobileTriage';
+import { RELATIONSHIP_OPTIONS, type RelationshipChoice } from '../lib/relationshipChoices';
 import '../styles/document-workspace.css';
 import '../styles/document-workspace-inbox.css';
 import '../styles/mobile-triage.css';
@@ -212,11 +214,34 @@ function RelatedCard({ suggestion, busy, setBusy, onPreview, onHandled }: {
 }) {
   const { document, candidate } = suggestion;
   const recommendation = candidate.recommendation;
-  const initialType = recommendation.relationship_type === 'supports'
-    && recommendation.reason_codes.some((reason) => reason === 'possible_payment_receipt' || reason === 'payment_evidence')
+  const initialType: RelationshipChoice = recommendation.relationship_type === 'supports'
+    && recommendation.reason_codes.some((reason) => ['possible_payment_receipt', 'payment_evidence', 'check_number_match'].includes(reason))
     ? 'payment_evidence'
-    : recommendation.relationship_type === 'same_sequence' ? '' : recommendation.relationship_type;
-  const [relationshipType, setRelationshipType] = useState(initialType);
+    : recommendation.relationship_type === 'same_sequence' ? ''
+      : recommendation.relationship_type === 'follows' || recommendation.relationship_type === 'supports' ? 'related'
+        : recommendation.relationship_type === 'supersedes' || recommendation.relationship_type === 'possible_duplicate' || recommendation.relationship_type === 'related'
+          ? recommendation.relationship_type : '';
+  const [selectedType, setSelectedType] = useState<RelationshipChoice | null>(null);
+  const [series, setSeries] = useState<DocumentSeries[] | null>(null);
+  const [seriesError, setSeriesError] = useState('');
+  const [seriesReload, setSeriesReload] = useState(0);
+  const [selectedSeries, setSelectedSeries] = useState<string | null>(null);
+  useEffect(() => {
+    const controller = new AbortController();
+    setSeriesError('');
+    void endpoints.documentSources.seriesContext(document.id, controller.signal).then((result) => {
+      if (!controller.signal.aborted) setSeries((result as { series: DocumentSeries[] }).series);
+    }).catch((reason: unknown) => {
+      if (!controller.signal.aborted) setSeriesError(message(reason));
+    });
+    return () => controller.abort();
+  }, [document.id, seriesReload]);
+  const matchingSeries = (series || []).filter((entry) => entry.document_ids.includes(document.id) || entry.document_ids.includes(candidate.document.id));
+  const suggestedSeries = matchingSeries.length === 1 ? matchingSeries[0] : undefined;
+  const differentPeriod = document.created && candidate.document.created && document.created.slice(0, 7) !== candidate.document.created.slice(0, 7);
+  const relationshipType = selectedType ?? (recommendation.relationship_type === 'same_sequence' && suggestedSeries && differentPeriod && !recommendation.reason_codes.includes('invoice_number_match') ? 'series_membership' : initialType);
+  const seriesId = selectedSeries ?? suggestedSeries?.id ?? '';
+  const alreadyInSeries = series?.some((entry) => entry.id === seriesId && entry.document_ids.includes(document.id) && entry.document_ids.includes(candidate.document.id));
   const [reverse, setReverse] = useState(false);
   const [error, setError] = useState('');
   const [offer, setOffer] = useState<CompletionOffer | null>(null);
@@ -235,15 +260,25 @@ function RelatedCard({ suggestion, busy, setBusy, onPreview, onHandled }: {
     if (!relationshipType) return;
     setBusy(true); setError('');
     try {
-      const directional = relationshipType === 'follows' || relationshipType === 'supersedes' || relationshipType === 'supports';
+      if (relationshipType === 'series_membership') {
+        if (!seriesId || alreadyInSeries) return;
+        const updated = await endpoints.documentSources.addSeriesMembers(seriesId, [document.id, candidate.document.id]) as DocumentSeries;
+        onHandled(`Added both documents to ${updated.name}.`);
+        return;
+      }
+      const inferredType = selectedType === null && relationshipType === 'related'
+        ? recommendation.relationship_type : relationshipType;
+      const checkEvidence = relationshipType === 'payment_evidence' && recommendation.reason_codes.includes('check_number_match');
+      const storedType = checkEvidence ? 'supports' : inferredType;
+      const directional = storedType === 'follows' || storedType === 'supersedes';
       const source = directional ? recommendation.source_document_id : document.id;
       const target = directional ? recommendation.target_document_id : candidate.document.id;
-      const response = (relationshipType === 'payment_evidence'
+      const response = (relationshipType === 'payment_evidence' && !checkEvidence
         ? await endpoints.relationships.createPaymentEvidence({ left_document_id: document.id, right_document_id: candidate.document.id })
         : await endpoints.relationships.create({
           source_document_id: reverse && directional ? target : source,
           target_document_id: reverse && directional ? source : target,
-          relationship_type: relationshipType,
+          relationship_type: storedType,
           provenance: 'user',
           confidence: recommendation.confidence,
           reason_codes: recommendation.reason_codes,
@@ -280,19 +315,24 @@ function RelatedCard({ suggestion, busy, setBusy, onPreview, onHandled }: {
         {suggestion.due_date ? <p><strong>Due:</strong> {formatDate(suggestion.due_date)}</p> : null}
         {!linked ? <>
           <label className="mobile-triage-field">Relationship type
-            <select value={relationshipType} onChange={(event) => setRelationshipType(event.target.value)}>
+            <select value={relationshipType} onChange={(event) => setSelectedType(event.target.value as RelationshipChoice)}>
               <option value="">Choose a relationship</option>
-              <option value="follows">Later notice / follows</option>
-              <option value="supersedes">Replacement / supersedes</option>
-              <option value="supports">Supporting document</option>
-              <option value="related">Other related document</option>
-              <option value="possible_duplicate">Possible duplicate</option>
-              <option value="payment_evidence">Payment receipt / evidence</option>
+              {RELATIONSHIP_OPTIONS.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}
             </select>
           </label>
-          {['follows', 'supersedes', 'supports'].includes(relationshipType) ? <p>{nameFor(first)} → {nameFor(second)} <button type="button" onClick={() => setReverse(!reverse)}>Reverse direction</button></p> : null}
+          {relationshipType === 'series_membership' ? <>
+            <label className="mobile-triage-field">Recurring series
+              <select value={seriesId} onChange={(event) => setSelectedSeries(event.target.value)}>
+                <option value="">Choose a series</option>
+                {(series || []).map((entry) => <option key={entry.id} value={entry.id}>{entry.name}{entry.id === suggestedSeries?.id ? ' (suggested)' : ''}</option>)}
+              </select>
+            </label>
+            {seriesError ? <p role="alert">Series unavailable: {seriesError} <button type="button" onClick={() => setSeriesReload((value) => value + 1)}>Retry</button></p>
+              : !series ? <p role="status">Loading series…</p> : !series.length ? <p>Create a series in Sources first.</p> : alreadyInSeries ? <p>Both documents are already in this series.</p> : <p>Adds both documents to the selected reviewed series.</p>}
+          </> : null}
+          {(relationshipType === 'supersedes' || (selectedType === null && recommendation.relationship_type === 'follows' && relationshipType === 'related')) ? <p>{nameFor(first)} → {nameFor(second)} <button type="button" onClick={() => setReverse(!reverse)}>Reverse direction</button></p> : null}
           <p>Linking preserves both documents and does not complete an action.</p>
-          <div className="mobile-triage-actions"><button type="button" disabled={busy} onClick={() => void dismiss()}>Not related</button><button type="button" className="mobile-triage-primary" disabled={busy || !relationshipType} onClick={() => void link()}>Link documents</button></div>
+          <div className="mobile-triage-actions"><button type="button" disabled={busy} onClick={() => void dismiss()}>Not related</button><button type="button" className="mobile-triage-primary" disabled={busy || !relationshipType || (relationshipType === 'series_membership' && (!seriesId || alreadyInSeries))} onClick={() => void link()}>{relationshipType === 'series_membership' ? 'Add to series' : 'Link documents'}</button></div>
         </> : null}
         {projectionWarning ? <p className="mobile-triage-alert" role="alert">{projectionWarning}</p> : null}
         {offer ? <div><p>{offer.reason} <strong>{offer.action_title}</strong></p><div className="mobile-triage-actions"><button type="button" disabled={busy} onClick={() => void finishOffer(false)}>Leave open</button><button type="button" className="mobile-triage-primary" disabled={busy} onClick={() => void finishOffer(true)}>Mark action done</button></div></div> : null}

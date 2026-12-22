@@ -31,6 +31,10 @@ opening it does not start a relationship scan or a Tyrion payment check. Dated
 items come first, with evidence cards ahead of manual work when dates match.
 Suggestions can be stale or limited, and neither a receipt nor a PAID tag
 alone proves settlement. View the original documents before deciding.
+Relationship choices match the Related workspace, including adding both
+documents to an existing reviewed recurring series. When OWL can infer a
+specific notice relationship, accepting its Related suggestion preserves that
+underlying relationship type.
 
 Choose **View all items** for manual action and Inbox review. Inbox cards open
 the existing Inbox workspace for metadata correction and filing, preserving its
@@ -49,6 +53,8 @@ their results for Mobile Triage. Background failures and old results are
 indicated in the queue. A new installation may initially have no cached
 suggestions; the first scheduled pass can take up to 15 minutes. Change or
 disable **Related-document suggestions** under **Settings → Schedules**.
+The separate **Background payment checks** schedule is opt-in and uses the
+existing payment-review safeguards; opening Mobile Triage never starts it.
 
 ## Review workflow
 

@@ -21,7 +21,7 @@ import { Button, ErrorState } from './ui';
 import '../styles/document-workspace-inbox.css';
 
 type RelationshipType = 'follows' | 'supersedes' | 'supports' | 'same_sequence' | 'possible_duplicate' | 'related';
-type RelationshipChoice = Exclude<RelationshipType, 'same_sequence'> | 'payment_evidence' | 'series_membership' | '';
+import { RELATIONSHIP_OPTIONS, type RelationshipChoice } from '../lib/relationshipChoices';
 
 interface SeriesContext {
   correspondent_id: number | null;
@@ -97,23 +97,13 @@ interface CompletionOffer {
 }
 
 const RELATIONSHIP_LABELS: Record<RelationshipType, string> = {
-  follows: 'Follows',
-  supersedes: 'Supersedes',
-  supports: 'Supporting document',
-  same_sequence: 'Earlier same-sequence link',
+  follows: 'Related document',
+  supersedes: 'Replacement / supersedes',
+  supports: 'Related document',
+  same_sequence: 'Related document',
   possible_duplicate: 'Possible duplicate',
-  related: 'Other related document',
+  related: 'Related document',
 };
-
-const RELATIONSHIP_OPTIONS: Array<{ value: RelationshipChoice; label: string }> = [
-  { value: 'payment_evidence', label: 'Payment receipt / evidence' },
-  { value: 'series_membership', label: 'Add to recurring series' },
-  { value: 'possible_duplicate', label: 'Possible duplicate' },
-  { value: 'supports', label: 'Supporting document' },
-  { value: 'related', label: 'Other related document' },
-  { value: 'follows', label: 'Later notice / follows' },
-  { value: 'supersedes', label: 'Replacement / supersedes' },
-];
 
 function formatDate(value?: string | null): string {
   if (!value) return 'Date unavailable';
@@ -125,6 +115,13 @@ function reasonLabel(reason: string): string {
   return reason.replaceAll('_', ' ');
 }
 
+function relationshipLabel(relationship: Pick<DocumentRelationship, 'relationship_type' | 'reason_codes'>): string {
+  if (relationship.relationship_type === 'supports' && relationship.reason_codes.some((reason) => (
+    reason === 'payment_evidence' || reason === 'possible_payment_receipt' || reason === 'check_number_match'
+  ))) return 'Payment receipt / evidence';
+  return RELATIONSHIP_LABELS[relationship.relationship_type];
+}
+
 export default function DocumentRelationshipsPanel({
   document,
   onToast,
@@ -132,6 +129,7 @@ export default function DocumentRelationshipsPanel({
   onChanged,
   additionalEvidence = [],
   paymentEvidenceOnly = false,
+  checkNumbers = [],
 }: {
   document: CurrentDocument;
   onToast: (message: string, tone?: 'success' | 'error') => void;
@@ -139,9 +137,13 @@ export default function DocumentRelationshipsPanel({
   onChanged?: () => Promise<void>;
   additionalEvidence?: LinkedEvidence[];
   paymentEvidenceOnly?: boolean;
+  checkNumbers?: string[];
 }) {
   const [relationships, setRelationships] = useState<DocumentRelationship[]>([]);
   const [suggestions, setSuggestions] = useState<RelationshipCandidate[]>([]);
+  const [checkSuggestions, setCheckSuggestions] = useState<RelationshipCandidate[]>([]);
+  const [checkLookupError, setCheckLookupError] = useState('');
+  const [checkingChecks, setCheckingChecks] = useState(false);
   const [searchResults, setSearchResults] = useState<RelationshipCandidate[]>([]);
   const [query, setQuery] = useState('');
   const [correspondent, setCorrespondent] = useState('');
@@ -178,13 +180,10 @@ export default function DocumentRelationshipsPanel({
   const [recentSeriesError, setRecentSeriesError] = useState('');
   const [recentSeriesReload, setRecentSeriesReload] = useState(0);
   const duplicateCheckGeneration = useRef(0);
-  const initializedDocument = useRef<number | null>(null);
-  const documentContext = useRef(document);
   const loadGeneration = useRef(0);
   const loadControllers = useRef<AbortController[]>([]);
   const suggestionControllers = useRef<AbortController[]>([]);
   const searchController = useRef<AbortController | null>(null);
-  documentContext.current = document;
 
   const load = useCallback(async () => {
     loadControllers.current.forEach((controller) => controller.abort());
@@ -236,13 +235,6 @@ export default function DocumentRelationshipsPanel({
           return [...merged.values()];
         });
         setSuggestionsLimited((current) => current || Boolean(response.scan_truncated || response.results_truncated));
-        if (initializedDocument.current !== document.id) {
-          const current = documentContext.current;
-          setCorrespondent(current.correspondent || response.search_defaults?.correspondent || '');
-          setAmount(String(current.amount ?? response.search_defaults?.amount ?? ''));
-          setCreatedAfter((current.created || response.search_defaults?.created_after || '').slice(0, 10));
-          initializedDocument.current = document.id;
-        }
       } catch (reason) {
         if (isCurrent() && !controller.signal.aborted) setSuggestionErrors((current) => [...current, `${stage === 'quick' ? 'Quick' : 'Reference'} check failed: ${reason instanceof Error ? reason.message : 'Try again.'}`]);
       } finally {
@@ -256,8 +248,10 @@ export default function DocumentRelationshipsPanel({
     duplicateCheckGeneration.current += 1;
     setCheckingDuplicates(false);
     setRelationships([]);
-    initializedDocument.current = null;
     setQuery('');
+    setCorrespondent('');
+    setAmount('');
+    setCreatedAfter('');
     setSearchResults([]);
     setAddOpen(false);
     setCompletionOffer(null);
@@ -274,6 +268,34 @@ export default function DocumentRelationshipsPanel({
       searchController.current?.abort();
     };
   }, [load, refreshKey]);
+
+  const checkNumbersKey = [...new Set(checkNumbers)].sort().join(',');
+  useEffect(() => {
+    setCheckSuggestions([]);
+    setCheckLookupError('');
+    if (!paymentEvidenceOnly || !checkNumbersKey) {
+      setCheckingChecks(false);
+      return;
+    }
+    const controller = new AbortController();
+    setCheckingChecks(true);
+    void Promise.all(checkNumbersKey.split(',').map((number) => (
+      endpoints.intake.relationshipCandidates(document.id, number, {}, { signal: controller.signal }) as Promise<CandidateResponse>
+    ))).then((responses) => {
+      if (controller.signal.aborted) return;
+      const matches = responses.flatMap((response) => response.candidates)
+        .filter((candidate) => candidate.recommendation.reason_codes.includes('check_number_match'));
+      setCheckSuggestions([...new Map(matches.map((candidate) => [candidate.document.id, candidate])).values()]);
+      if (responses.some((response) => response.scan_truncated || response.results_truncated)) {
+        setCheckLookupError('Check document results are limited. Search Related for more.');
+      }
+    }).catch((reason: unknown) => {
+      if (!controller.signal.aborted) setCheckLookupError(reason instanceof Error ? `Check document lookup failed: ${reason.message}` : 'Check document lookup failed.');
+    }).finally(() => {
+      if (!controller.signal.aborted) setCheckingChecks(false);
+    });
+    return () => controller.abort();
+  }, [document.id, paymentEvidenceOnly, checkNumbersKey, refreshKey]);
 
   useEffect(() => {
     if (paymentEvidenceOnly) return;
@@ -316,7 +338,8 @@ export default function DocumentRelationshipsPanel({
   const otherEvidence = additionalEvidence.filter((item) => !relationships.some((relationship) => (
     relationship.source_document_id === item.document_id || relationship.target_document_id === item.document_id
   )));
-  const visibleSuggestions = dismissed === null ? [] : suggestions.filter(
+  const combinedSuggestions = [...new Map([...suggestions, ...checkSuggestions].map((candidate) => [candidate.document.id, candidate])).values()];
+  const visibleSuggestions = dismissed === null ? [] : combinedSuggestions.filter(
     (candidate) => !dismissed.includes(candidate.document.id)
       && !relationships.some((relationship) => relationship.source_document_id === candidate.document.id || relationship.target_document_id === candidate.document.id),
   );
@@ -481,18 +504,22 @@ export default function DocumentRelationshipsPanel({
     const suggestedPaymentEvidence = (
       candidate.recommendation.relationship_type === 'supports'
       && candidate.recommendation.reason_codes.some((reason) => (
-        reason === 'payment_evidence' || reason === 'possible_payment_receipt'
+        reason === 'payment_evidence' || reason === 'possible_payment_receipt' || reason === 'check_number_match'
       ))
     );
     const differentPeriod = document.created && candidate.document.created
       && document.created.slice(0, 7) !== candidate.document.created.slice(0, 7);
-    return types[candidate.document.id] ?? (suggestedPaymentEvidence
-      ? 'payment_evidence'
-      : candidate.recommendation.relationship_type === 'same_sequence'
-        ? suggestedSeries(candidate.document.id) && differentPeriod
-          && !candidate.recommendation.reason_codes.includes('invoice_number_match')
-          ? 'series_membership' : ''
-        : candidate.recommendation.relationship_type);
+    const selected = types[candidate.document.id];
+    if (selected !== undefined) return selected;
+    if (suggestedPaymentEvidence) return 'payment_evidence';
+    if (candidate.recommendation.relationship_type === 'same_sequence') {
+      return suggestedSeries(candidate.document.id) && differentPeriod
+        && !candidate.recommendation.reason_codes.includes('invoice_number_match')
+        ? 'series_membership' : '';
+    }
+    if (candidate.recommendation.relationship_type === 'follows'
+      || candidate.recommendation.relationship_type === 'supports') return 'related';
+    return candidate.recommendation.relationship_type;
   };
 
   const suggestedSeries = (otherId: number) => {
@@ -530,7 +557,11 @@ export default function DocumentRelationshipsPanel({
       await addToSeries(seriesId, [document.id, candidate.document.id], candidate.document.id);
       return;
     }
-    const directional = selectedType === 'follows' || selectedType === 'supersedes';
+    const inferredType = types[candidate.document.id] === undefined && selectedType === 'related'
+      ? candidate.recommendation.relationship_type
+      : selectedType;
+    const relationshipType: RelationshipType = inferredType === 'payment_evidence' ? 'supports' : inferredType;
+    const directional = relationshipType === 'follows' || relationshipType === 'supersedes';
     const sourceDocumentId = directional
       ? candidate.recommendation.source_document_id
       : document.id;
@@ -540,7 +571,7 @@ export default function DocumentRelationshipsPanel({
     setBusyKey(`add-${candidate.document.id}`);
     try {
       let projection: { synced?: boolean; error?: string | null } | null | undefined;
-      if (selectedType === 'payment_evidence') {
+      if (selectedType === 'payment_evidence' && !candidate.recommendation.reason_codes.includes('check_number_match')) {
         const response = await endpoints.relationships.createPaymentEvidence({
           left_document_id: document.id,
           right_document_id: candidate.document.id,
@@ -551,7 +582,7 @@ export default function DocumentRelationshipsPanel({
         const response = await endpoints.relationships.create({
           source_document_id: sourceDocumentId,
           target_document_id: targetDocumentId,
-          relationship_type: selectedType,
+          relationship_type: relationshipType,
           provenance: 'user',
           confidence: candidate.recommendation.confidence,
           reason_codes: candidate.recommendation.reason_codes,
@@ -766,7 +797,7 @@ export default function DocumentRelationshipsPanel({
 
   if (paymentEvidenceOnly) {
     const isPaymentEvidence = (reasons: string[]) => reasons.some(
-      (reason) => reason === 'payment_evidence' || reason === 'possible_payment_receipt',
+      (reason) => reason === 'payment_evidence' || reason === 'possible_payment_receipt' || reason === 'check_number_match',
     );
     const linked = relationships.filter((item) => item.relationship_type === 'supports' && isPaymentEvidence(item.reason_codes));
     const linkedReceipts = additionalEvidence.filter((item) => item.role?.toLowerCase() === 'receipt'
@@ -781,7 +812,8 @@ export default function DocumentRelationshipsPanel({
           <p>Receipts are supporting evidence, not proof that a payment settled.</p>
           {loading ? <p role="status">Loading linked documents…</p> : null}
           {error ? <ErrorState message={`Related documents unavailable: ${error}`} onRetry={() => void load()} /> : null}
-          {checking ? <p role="status">Checking for related documents…</p> : null}
+          {checking || checkingChecks ? <p role="status">Checking for related documents…</p> : null}
+          {checkLookupError ? <p role="alert">{checkLookupError}</p> : null}
           {suggestionErrors.map((message) => <p role="alert" key={message}>{message}</p>)}
           {dismissalError ? <ErrorState message={dismissalError} onRetry={() => void load()} /> : null}
           {suggestionsLimited ? <p>Suggestions are limited. Use Related to search for other documents.</p> : null}
@@ -814,16 +846,16 @@ export default function DocumentRelationshipsPanel({
               <button type="button" className="payment-receipt-thumb" onClick={() => setPreview(candidate.document)} aria-label={`Preview ${candidate.document.title}`}>
                 <img src={candidate.document.thumbnail_url} alt="" loading="lazy" />
               </button>
-              <div><strong>{candidate.document.title}</strong> <span>Possible receipt</span>
+              <div><strong>{candidate.document.title}</strong> <span>{candidate.recommendation.reason_codes.includes('check_number_match') ? 'Possible check' : 'Possible receipt'}</span>
                 <p>{candidate.recommendation.reason_codes.map(reasonLabel).join(' · ')}</p>
                 <div className="payment-receipt-actions">
                   <Button size="sm" disabled={Boolean(busyKey)} onClick={() => void changeDismissal(candidate.document.id)}>Dismiss</Button>
-                  <Button size="sm" variant="primary" disabled={Boolean(busyKey)} onClick={() => void addRelationship(candidate)}>Link receipt</Button>
+                  <Button size="sm" variant="primary" disabled={Boolean(busyKey)} onClick={() => void addRelationship(candidate)}>{candidate.recommendation.reason_codes.includes('check_number_match') ? 'Link check' : 'Link receipt'}</Button>
                 </div>
               </div>
             </article>
           ))}
-          {!loading && !checking && !error && !dismissalError && !suggestionErrors.length && !linked.length && !linkedReceipts.length && !possible.length ? <p>No linked or suggested receipts.</p> : null}
+          {!loading && !checking && !checkingChecks && !checkLookupError && !error && !dismissalError && !suggestionErrors.length && !linked.length && !linkedReceipts.length && !possible.length ? <p>No linked or suggested receipts.</p> : null}
           {suggestionErrors.length ? <Button size="sm" onClick={() => void load()}>Retry documents</Button> : null}
         </details>
         {completionOffer ? (
@@ -911,7 +943,7 @@ export default function DocumentRelationshipsPanel({
             <label>Amount<input type="number" min="0" step="0.01" value={amount} onChange={(event) => setAmount(event.target.value)} /></label>
             <label>On or after<input type="date" value={createdAfter} onChange={(event) => setCreatedAfter(event.target.value)} /></label>
           </div>
-          <p className="intake-related-search-hint">Clear filters to broaden the search. Documents with missing metadata remain visible. A URL or ID looks up that document directly.</p>
+          <p className="intake-related-search-hint">Search full text and supported custom fields. Filters narrow results; documents with missing metadata remain visible. A number also checks the document ID.</p>
           {searchWarning ? <p role="status" className="intake-related-search-hint">{searchWarning}</p> : null}
           {searchResults.length ? (
             <div className="intake-related-candidates">
@@ -1012,7 +1044,7 @@ export default function DocumentRelationshipsPanel({
                 ) : (
                   <>
                     <span className="intake-relationship-kind">
-                      {RELATIONSHIP_LABELS[node.relationship!.relationship_type]}
+                      {relationshipLabel(node.relationship!)}
                     </span>
                     <Button size="sm" variant="ghost" onClick={() => setPreview(node as RelatedDocument)}>
                       <Eye size={14} /> View
@@ -1038,7 +1070,7 @@ export default function DocumentRelationshipsPanel({
       <section className="intake-relationship-section">
         <div className="intake-relationship-section-title">
           <FileStack size={17} />
-          <div><h4>Related & similar</h4><p>Supporting documents, possible duplicates, and other related records.</p></div>
+          <div><h4>Related & similar</h4><p>Related documents and possible duplicates.</p></div>
         </div>
         {loading ? (
           <p role="status">Loading linked documents…</p>
@@ -1061,7 +1093,7 @@ export default function DocumentRelationshipsPanel({
                   </button>
                   <div>
                     <span className="intake-relationship-kind">
-                      {RELATIONSHIP_LABELS[relationship.relationship_type]}
+                      {relationshipLabel(relationship)}
                     </span>
                     <strong>{relatedDocument.title}</strong>
                     <span>{relatedDocument.correspondent_name || 'Correspondent not set'}</span>

@@ -213,7 +213,7 @@
         <button type="button" class="document" data-document="original" aria-label="View Cedar Dental original bill"><span class="doc-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3h8l4 4v14H6zM14 3v5h5M9 12h6M9 16h6"/></svg></span><span><strong>Patient balance · original</strong><span>Sep 18 · $125.50</span></span></button>
         <div class="evidence"><strong>Why OWL suggested this</strong>Same provider, invoice reference, and amount. The newer document says “reminder.”</div>
         <label class="select-label" for="relation-type">Relationship type · OWL suggestion</label>
-        <select id="relation-type"><option value="">Choose a type</option><option value="follows" selected>Reminder follows original</option><option value="supersedes">Replaces original</option><option value="supports">Supports original</option><option value="same_sequence">Same sequence</option><option value="possible_duplicate">Possible duplicate</option><option value="related">Other related document</option></select>
+        <select id="relation-type"><option value="">Choose a type</option><option value="payment_evidence">Payment receipt / evidence</option><option value="series_membership">Add to recurring series</option><option value="possible_duplicate">Possible duplicate</option><option value="related" selected>Related document</option><option value="supersedes">Replacement / supersedes</option></select>
         <p class="hint">Suggested, not linked. Change the type if needed.</p>
         <p class="hint">Both documents remain in Paperless. Linking does not complete an action.</p>
         `,
@@ -224,7 +224,7 @@
         <button type="button" class="document" data-document="coverage" aria-label="View Harbor Insurance coverage letter"><span class="doc-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3h8l4 4v14H6zM14 3v5h5M9 12h6M9 16h6"/></svg></span><span><strong>Coverage letter</strong><span>Oct 10, 2026</span></span></button>
         <div class="evidence"><strong>Why OWL suggested this</strong>Same correspondent and policy reference. OWL has not suggested a relationship type.</div>
         <label class="select-label" for="relation-type">Relationship type</label>
-        <select id="relation-type"><option value="">Choose a type</option><option value="follows">Renewal follows letter</option><option value="supersedes">Renewal replaces letter</option><option value="supports">Renewal supports letter</option><option value="same_sequence">Same sequence</option><option value="possible_duplicate">Possible duplicate</option><option value="related">Other related document</option></select>
+        <select id="relation-type"><option value="">Choose a type</option><option value="payment_evidence">Payment receipt / evidence</option><option value="series_membership">Add to recurring series</option><option value="possible_duplicate">Possible duplicate</option><option value="related">Related document</option><option value="supersedes">Replacement / supersedes</option></select>
         <p class="hint">Choose a type to enable linking. Neither document is changed by viewing.</p>`,
         actions:`<button class="secondary" data-action="not-related">Not related</button><button class="primary" data-action="link" disabled>Link documents</button><button class="ghost wide" data-action="skip">Skip for now</button>` },
       { id:'inbox', name:'Inbox', correspondent:'Northlight Energy', subtitle:'New document · review before filing', markup:`

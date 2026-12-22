@@ -1252,7 +1252,9 @@ async def get_intake_document(request: Request, document_id: int) -> dict[str, A
 
 
 @router.get("/documents/{document_id}/core")
-async def get_intake_document_core(request: Request, document_id: int) -> dict[str, Any]:
+async def get_intake_document_core(
+    request: Request, document_id: int, refresh_action_metadata: bool = False
+) -> dict[str, Any]:
     client = make_paperless_client(request, timeout=15.0)
     try:
         try:
@@ -1262,6 +1264,31 @@ async def get_intake_document_core(request: Request, document_id: int) -> dict[s
             )
         except Exception as exc:
             _raise_paperless_error(exc, "loading the intake document")
+        action_versions = {}
+        if refresh_action_metadata:
+            _sync_action_queue_settings(request)
+            init_db()
+            db = get_session()
+            try:
+                schema = resolve_metadata_schema(
+                    taxonomies["custom_fields"],
+                    (MetadataFieldKey.DOCUMENT_AMOUNT, MetadataFieldKey.DOCUMENT_DUE_DATE),
+                )
+                _refresh_document_action_metadata(
+                    db,
+                    document,
+                    {item["id"]: item["name"] for item in taxonomies["correspondents"]},
+                    {item["id"]: item["name"] for item in taxonomies["tags"]},
+                    {item["id"]: item["name"] for item in taxonomies["document_types"]},
+                    schema,
+                )
+                db.commit()
+                action_versions = {
+                    action.id: action.version
+                    for action in db.query(Action).filter_by(document_id=document_id).all()
+                }
+            finally:
+                db.close()
         content = document.get("content")
         if _needs_account_identifier_recovery(document, taxonomies["custom_fields"]):
             try:
@@ -1272,13 +1299,14 @@ async def get_intake_document_core(request: Request, document_id: int) -> dict[s
                     document_id,
                     type(exc).__name__,
                 )
-        return _intake_core_payload(
+        payload = _intake_core_payload(
             request,
             document_id,
             document,
             taxonomies,
             content=content if isinstance(content, str) else None,
         )
+        return {**payload, "action_versions": action_versions}
     finally:
         await client.aclose()
 
@@ -1440,7 +1468,7 @@ async def get_intake_relationship_candidates(
                 (time.monotonic() - started) * 1000,
             )
             direct_id = None
-            if query.isdecimal():
+            if query.isdecimal() and not search:
                 direct_id = int(query)
             elif query.startswith(("http://", "https://")):
                 parsed = urlsplit(query)
@@ -1465,11 +1493,52 @@ async def get_intake_relationship_candidates(
                 ]
                 reference_matches: dict[int, list[str]] = {}
             elif search:
-                documents = await _await_relationship_check(
-                    request, client.list_documents(query=query or None, limit=201)
+
+                async def find_document_by_id(value: int) -> list[dict]:
+                    try:
+                        return [await client.get_document(value)]
+                    except httpx.HTTPStatusError as exc:
+                        if exc.response.status_code == 404:
+                            return []
+                        raise
+
+                searches = [client.list_documents(query=query or None, limit=201)]
+                conditions = []
+                if query:
+                    for field in taxonomies["custom_fields"]:
+                        field_id, field_type = field.get("id"), field.get("data_type")
+                        if not isinstance(field_id, int):
+                            continue
+                        if field_type in {"string", "longtext", "url", "monetary"}:
+                            conditions.append([field_id, "icontains", query])
+                        elif field_type == "integer" and query.isdecimal():
+                            conditions.append([field_id, "exact", int(query)])
+                        elif field_type == "float" and re.fullmatch(r"-?\d+(?:\.\d+)?", query):
+                            conditions.append([field_id, "exact", query])
+                        elif field_type == "date":
+                            try:
+                                parsed_date = date.fromisoformat(query)
+                            except ValueError:
+                                continue
+                            conditions.append([field_id, "exact", parsed_date.isoformat()])
+                    for start in range(0, len(conditions), 20):
+                        searches.append(
+                            client.list_documents(
+                                custom_field_query=["OR", conditions[start : start + 20]], limit=201
+                            )
+                        )
+                    if query.isdecimal() and int(query) > 0:
+                        searches.append(find_document_by_id(int(query)))
+                batches = await _await_relationship_check(request, asyncio.gather(*searches))
+                scan_truncated = any(len(batch) > 200 for batch in batches)
+                documents = list(
+                    {
+                        document["id"]: document
+                        for batch in batches
+                        for document in batch[:200]
+                        if isinstance(document.get("id"), int)
+                    }.values()
                 )
-                scan_truncated = len(documents) > 200
-                documents = documents[:200]
                 reference_matches = {}
             elif query:
                 documents = await _await_relationship_check(
@@ -1590,7 +1659,8 @@ async def get_intake_relationship_candidates(
                 continue
             current_metadata = dict(base_current_metadata)
             candidate_metadata = _relationship_metadata(document, taxonomies)
-            if search and direct_id is None:
+            is_numeric_id_match = query.isdecimal() and candidate_id == int(query)
+            if search and direct_id is None and not is_numeric_id_match:
                 candidate_correspondent = str(candidate_metadata.get("correspondent") or "")
                 candidate_type = str(candidate_metadata.get("document_type_name") or "")
                 if (
@@ -1673,6 +1743,30 @@ async def get_intake_relationship_candidates(
             candidate_amount = _relationship_amount(candidate_metadata.get("amount"))
             if reference_amount is not None and candidate_amount == reference_amount:
                 recommendation["reason_codes"].append("amount_match")
+            if query.isdecimal():
+                check_field_ids = {
+                    field["id"]
+                    for field in taxonomies["custom_fields"]
+                    if re.sub(r"[^a-z]", "", str(field.get("name") or "").lower())
+                    in {"checknumber", "chequenumber"}
+                    and isinstance(field.get("id"), int)
+                }
+                check_field_match = any(
+                    item.get("field") in check_field_ids
+                    and str(item.get("value") or "").strip() == query
+                    for item in document.get("custom_fields") or []
+                    if isinstance(item, dict)
+                )
+                title_match = re.search(
+                    rf"\b(?:check|cheque)\s*(?:number|no\.?|#)?\s*{re.escape(query)}\b",
+                    str(document.get("title") or ""),
+                    re.IGNORECASE,
+                )
+                if check_field_match or title_match:
+                    recommendation["relationship_type"] = "supports"
+                    recommendation["source_document_id"] = candidate_id
+                    recommendation["target_document_id"] = document_id
+                    recommendation["reason_codes"].append("check_number_match")
             reference_date = created_after or current_relationship_metadata.get("document_date")
             candidate_date = candidate_metadata.get("document_date")
             if reference_date and candidate_date:
@@ -1701,6 +1795,7 @@ async def get_intake_relationship_candidates(
                         int("amount_match" in recommendation["reason_codes"])
                         + int("on_or_after_document_date" in recommendation["reason_codes"])
                         + int(possible_receipt)
+                        + 3 * int("check_number_match" in recommendation["reason_codes"])
                     ),
                 }
             )

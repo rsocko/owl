@@ -1,3 +1,4 @@
+import { parseApiDate } from '../lib/dateTime';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Badge, ErrorState, PageHeader, SkeletonLoader, StatCard, StatGrid, Toast } from '../components/ui';
 import { endpoints } from '../lib/api';
@@ -83,7 +84,7 @@ export function getErrorMessage(error: unknown) {
 
 export function formatDate(value?: string | null) {
   if (!value) return '—';
-  const d = new Date(value);
+  const d = parseApiDate(value);
   return Number.isNaN(d.getTime()) ? value : d.toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' });
 }
 

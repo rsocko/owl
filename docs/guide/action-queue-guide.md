@@ -27,8 +27,9 @@ refresh requires an AI evaluation. To repair older snapshots, use **Action Queue
 Operations → Refresh all metadata**.
 
 Opening an Action Queue document also checks Paperless in the background and
-displays its current metadata without changing action drafts. Use **Refresh
-metadata** to check again. If the check fails, the last available values remain
+displays and saves its current metadata to all existing Action Queue snapshots
+for that document, so the values survive a page reload without changing action
+drafts or decisions. Use **Refresh metadata** to check again. If the check fails, the last available values remain
 visible. When analysis is stale, **Re-evaluate in Inbox** opens the document
 where you can choose to run a new evaluation.
 
@@ -105,8 +106,9 @@ The compact series summary shows recent members for preview and links to the ful
 series; no membership is added without confirmation. Existing memberships in another series
 must be resolved in the Sources membership editor. The Related tab also shows the
 current document's reviewed series and links to its full history. Create and manage
-series in Sources. **Other related document** records a general relationship without
-claiming one document supports or replaces the other.
+series in Sources. **Related document** is the general-purpose link; OWL can retain a
+more specific inferred relationship, such as a later notice or supporting evidence.
+Use **Replacement / supersedes** when the new document explicitly replaces the old one.
 
 Select **Payment receipt / evidence** to link each receipt to the invoice. OWL
 stores the relationship and attempts to project it to Paperless. Linking evidence
@@ -135,11 +137,30 @@ authoritative result, source freshness, candidate reasons, and audit history. Ch
 that remain active beyond the connector timeout and finalization grace period are
 recorded as source unavailable so the operator can safely retry.
 
+An optional `payment_evidence_refresh` schedule checks up to five eligible open,
+ready payment actions at a time, prioritizing those least recently checked and then
+earliest due. It covers overdue actions and those due within 30 days with an amount
+and payee; snoozed actions, deferred reviews, and obligations with manual payment
+decisions are excluded.
+Successful checks are refreshed after 24 hours; failed checks retry after six hours.
+The job stops on a source failure, records it, and does not complete an action. It is
+disabled by default. After configuring Tyrion, enable it in **Settings → Schedules**
+or with `PUT /api/admin/schedules` and
+`{"payment_evidence_refresh":{"cron":"*/30 * * * *","enabled":true}}`.
+The payment-check schedule is saved in OWL's Action Queue database and survives service
+restarts. Other schedule changes remain session-only. Scheduler status and the existing
+payment-check results show failures and evidence respectively.
+
 The **Payment evidence** section brings Paperless tags, linked and suggested
 receipts, and Tyrion transactions together. Open a receipt thumbnail to review
 the document, or link or dismiss a suggestion. The Related tab remains available
 for broader search and restoring dismissed suggestions. The score on a transaction
 is a matching score, not a calibrated probability; open it for the signals.
+When a transaction payee identifies a check number, OWL also looks for matching
+Paperless check titles and check-number custom fields. These are suggestions to
+review and link, not proof of settlement. Related search uses Paperless full text
+and text, URL, monetary, integer, float, and date custom fields; numeric searches also look up
+the document ID. Filters start empty and can be used to narrow the results.
 
 The workspace keeps posted, pending, multiple-match, no-match, partial-payment,
 source-unavailable, stale, conflict, and possible-double-payment results distinct. A

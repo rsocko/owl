@@ -1,4 +1,5 @@
-﻿import { useEffect, useMemo, useState } from 'react';
+import { parseApiDate } from '../lib/dateTime';
+import { useEffect, useMemo, useState } from 'react';
 import { api, endpoints } from '../lib/api';
 import { MetadataMultiTypeahead } from '../components/MetadataTypeahead';
 import { Badge, Button, Card, ErrorState, PageHeader, SkeletonLoader, StatCard, StatGrid, Toast } from '../components/ui';
@@ -60,6 +61,7 @@ type SchedulesResponse = {
   action_queue?: ScheduleConfig;
   eob_matching?: ScheduleConfig;
   relationship_suggestion_prefetch?: ScheduleConfig;
+  payment_evidence_refresh?: ScheduleConfig;
 };
 
 type ConnectionDraft = {
@@ -116,6 +118,7 @@ type ScheduleDrafts = {
   action_queue: Required<ScheduleConfig>;
   eob_matching: Required<ScheduleConfig>;
   relationship_suggestion_prefetch: Required<ScheduleConfig>;
+  payment_evidence_refresh: Required<ScheduleConfig>;
 };
 
 type RetentionPolicy = {
@@ -182,6 +185,11 @@ function normalizeSchedules(payload?: SchedulesResponse | null): ScheduleDrafts 
       cron: payload?.relationship_suggestion_prefetch?.cron ?? '*/15 * * * *',
       limit: payload?.relationship_suggestion_prefetch?.limit ?? 4,
       enabled: payload?.relationship_suggestion_prefetch?.enabled ?? true,
+    },
+    payment_evidence_refresh: {
+      cron: payload?.payment_evidence_refresh?.cron ?? '*/30 * * * *',
+      limit: payload?.payment_evidence_refresh?.limit ?? 5,
+      enabled: payload?.payment_evidence_refresh?.enabled ?? false,
     },
   };
 }
@@ -636,7 +644,7 @@ export default function Settings() {
             <StatCard title="Paperless" metric={paperlessHealth?.status ?? 'unknown'} desc={`${paperlessStats?.document_count ?? 0} docs · ${paperlessStats?.tag_count ?? 0} tags · ${paperlessStats?.correspondent_count ?? 0} correspondents`} status={{ label: paperlessHealth?.status === 'ok' ? 'Connected' : 'Degraded', tone: paperlessHealth?.status === 'ok' ? 'success' : 'warning' }} />
             <StatCard title="Writeback mode" metric={connection.writeToPaperless ? 'Enabled' : 'Read-only'} desc="Controls whether downstream automations can write metadata back to Paperless." status={{ label: connection.writeToPaperless ? 'Writable' : 'Safe mode', tone: connection.writeToPaperless ? 'success' : 'warning' }} />
             <StatCard title="Configured model" metric={llm.model || '—'} desc={llm.baseUrl || 'No LLM gateway URL configured.'} status={{ label: modelsInfo?.available === true ? 'Available' : modelsInfo?.available === false ? 'Missing' : 'Unchecked', tone: modelsInfo?.available === true ? 'success' : modelsInfo?.available === false ? 'danger' : 'warning' }} />
-            <StatCard title="Tyrion" metric={tyrionConnection.configured ? (tyrionConnection.source === 'configuration' ? 'Configured' : 'Saved') : 'Not configured'} desc={tyrionVerification.message ?? (tyrionConnection.last_synced_at ? `Last synchronized ${new Date(tyrionConnection.last_synced_at).toLocaleString()}` : 'Connection has not been verified in this session.')} status={tyrionStatus} />
+            <StatCard title="Tyrion" metric={tyrionConnection.configured ? (tyrionConnection.source === 'configuration' ? 'Configured' : 'Saved') : 'Not configured'} desc={tyrionVerification.message ?? (tyrionConnection.last_synced_at ? `Last synchronized ${parseApiDate(tyrionConnection.last_synced_at).toLocaleString()}` : 'Connection has not been verified in this session.')} status={tyrionStatus} />
             <StatCard title="Enabled schedules" metric={enabledSchedules} desc="The built-in scheduler manages discovery, matching, action processing, and related-document suggestions." />
           </StatGrid>
 
@@ -758,7 +766,7 @@ export default function Settings() {
               </label>
               {tyrionConnection.last_source_as_of ? (
                 <div className="text-muted" style={{ fontSize: '0.82rem', marginBottom: 16 }}>
-                  Latest Tyrion data from {new Date(tyrionConnection.last_source_as_of).toLocaleString()}
+                  Latest Tyrion data from {parseApiDate(tyrionConnection.last_source_as_of).toLocaleString()}
                 </div>
               ) : null}
               {tyrionConnection.source === 'configuration' && tyrionConnection.token_configured && !tyrion.apiToken ? (
@@ -790,7 +798,7 @@ export default function Settings() {
                 </div>
                 {tyrionVerification.monarchMessage ? <div>{tyrionVerification.monarchMessage}</div> : null}
                 {tyrionVerification.checkedAt ? (
-                  <div className="text-muted">Last tested {new Date(tyrionVerification.checkedAt).toLocaleString()} (this session)</div>
+                  <div className="text-muted">Last tested {parseApiDate(tyrionVerification.checkedAt).toLocaleString()} (this session)</div>
                 ) : <div className="text-muted">Test the saved connection to check the bridge session.</div>}
                 <div className="text-muted">Tests use the saved configuration, not unsaved changes.</div>
               </div>
@@ -900,7 +908,7 @@ export default function Settings() {
           <div className="section">
             <Card title="Schedules" actions={<Badge tone="info">{`${enabledSchedules} of 5 enabled`}</Badge>}>
               <div className="text-muted" style={{ fontSize: '0.82rem', marginBottom: 16 }}>
-                Managed by the built-in scheduler. Changes take effect immediately once saved.
+                Managed by the built-in scheduler. Changes take effect immediately. Background payment check settings persist across restarts; other schedules last until restart.
               </div>
 
               <div style={{ display: 'grid', gap: 16 }}>
@@ -910,6 +918,7 @@ export default function Settings() {
                   ['eob_matching', 'EOB matching'],
                   ['action_queue', 'Action queue'],
                   ['relationship_suggestion_prefetch', 'Related-document suggestions'],
+                  ['payment_evidence_refresh', 'Background payment checks'],
                 ] as const).map(([key, label]) => (
                   <div key={key} style={{ border: '1px solid var(--border)', borderRadius: 'var(--radius-sm)', padding: 16, background: 'var(--bg)' }}>
                     <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, marginBottom: 12 }}>
@@ -917,6 +926,7 @@ export default function Settings() {
                       <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontWeight: 600 }}>
                         <input
                           type="checkbox"
+                          aria-label={`Enable ${label}`}
                           checked={schedules[key].enabled}
                           onChange={(event) => setSchedules((current) => ({
                             ...current,
@@ -931,6 +941,11 @@ export default function Settings() {
                       </label>
                     </div>
 
+                    {key === 'payment_evidence_refresh' && (
+                      <p className="text-muted" style={{ fontSize: '0.82rem', marginBottom: 12 }}>
+                        Searches Tyrion for payment evidence on due obligations. Payment is never completed without confirmation.
+                      </p>
+                    )}
                     <div className="form-row" style={{ gridTemplateColumns: '1fr' }}>
                       <div className="form-group">
                         <label htmlFor={`${key}-cron`}>Schedule</label>
@@ -948,12 +963,12 @@ export default function Settings() {
                       </div>
                       {key !== 'statement_discovery' && key !== 'statement_gap_check' && (
                         <div className="form-group">
-                          <label htmlFor={`${key}-limit`}>Document limit</label>
+                          <label htmlFor={`${key}-limit`}>{key === 'payment_evidence_refresh' ? 'Checks per run' : 'Document limit'}</label>
                           <input
                             id={`${key}-limit`}
                             type="number"
                             min={1}
-                            max={key === 'relationship_suggestion_prefetch' ? 4 : 500}
+                            max={key === 'relationship_suggestion_prefetch' ? 4 : key === 'payment_evidence_refresh' ? 5 : 500}
                             value={schedules[key].limit}
                             onChange={(event) => setSchedules((current) => ({
                               ...current,
