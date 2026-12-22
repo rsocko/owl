@@ -35,6 +35,11 @@
   .rows { margin-top: .75rem; }
   .row { border-top: 1px solid #e2e7ed; padding: .75rem 0; display: grid; grid-template-columns: 105px minmax(0, 1fr) auto; align-items: start; gap: .6rem; font-size: .78rem; }
   .row:last-child { padding-bottom: .15rem; }
+  .receipt-details { margin-top: .4rem; }
+  .receipt-details summary { cursor: pointer; font-weight: 650; }
+  .receipt-details p { margin: .4rem 0; }
+  .search-limitation { color: #754108; }
+  .receipt-item { margin-top: .65rem; }
   .label { display: inline-flex; align-items: center; gap: .4rem; color: #536278; font-weight: 700; }
   .value { color: #26364a; }
   .value p { margin: .2rem 0 .45rem; }
@@ -92,6 +97,10 @@
     <button type="button" data-state="none" aria-pressed="false">No related document</button>
     <button type="button" data-state="unavailable" aria-pressed="false">Tag unavailable</button>
   </div>
+  <div class="controls" role="group" aria-label="Related document review status">
+    <span>Related document</span>
+    <button type="button" id="toggle-inbox" aria-pressed="true">In Inbox</button>
+  </div>
   <p id="scenario-note" class="subtle" role="status"></p>
   <div class="layout">
     <div>
@@ -101,14 +110,24 @@
           <h2 id="evidence-heading">Payment evidence</h2>
           <div class="summary" aria-label="Evidence summary">
             <span class="badge" aria-label="Paperless: No PAID tag"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 13 13 20 4 11V4h7z"/><circle cx="8.5" cy="8.5" r="1"/></svg> No PAID tag</span>
-            <span class="badge"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 3h14v18l-3-2-2 2-2-2-2 2-2-2-3 2zM8 8h8M8 12h8"/></svg> Receipts: 0 linked · 0 possible</span>
+            <span class="badge ok"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 3h14v18l-3-2-2 2-2-2-2 2-2-2-3 2zM8 8h8M8 12h8"/></svg> Receipts: 1 linked</span>
             <span class="badge review"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M15 8.5c-.6-.7-1.6-1-3-1-2 0-3 .8-3 2s1 1.8 3 2.2 3 1 3 2.3-1 2.2-3 2.2c-1.4 0-2.6-.4-3.3-1.2M12 5.5v13"/></svg> TRX: 1 possible</span>
             <span id="related-badge" class="badge review"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10 13a5 5 0 0 0 7.1 0l2-2a5 5 0 0 0-7.1-7.1l-1.1 1.1M14 11a5 5 0 0 0-7.1 0l-2 2a5 5 0 0 0 7.1 7.1l1.1-1.1"/></svg> Related</span>
           </div>
         </div>
         <div class="rows">
           <div class="row"><span class="label"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 13 13 20 4 11V4h7z"/><circle cx="8.5" cy="8.5" r="1"/></svg> Paperless</span><span class="value">No payment tag <span class="subtle">· Checked just now</span></span><button class="button quiet-button" type="button" data-demo="Tag refresh is not connected in this mockup.">Refresh tags</button></div>
-          <div class="row"><span class="label"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 3h14v18l-3-2-2 2-2-2-2 2-2-2-3 2zM8 8h8M8 12h8"/></svg> Receipts</span><span class="value">No linked receipts</span><button class="button quiet-button" type="button" data-demo="Receipt search is not connected in this mockup.">Find receipts</button></div>
+          <div class="row"><span class="label"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 3h14v18l-3-2-2 2-2-2-2 2-2-2-3 2zM8 8h8M8 12h8"/></svg> Receipts</span><div class="value">
+            <details class="receipt-details" open>
+              <summary>Review documents (1 linked, 0 possible)</summary>
+              <p>Receipts are supporting evidence, not proof that a payment settled.</p>
+              <p class="search-limitation">Suggestion search was limited; other documents may exist. Search Related for more.</p>
+              <div class="related-item receipt-item">
+                <span class="thumbnail" aria-hidden="true"><span class="thumbnail-paper"><strong>RECEIPT</strong>PAYMENT<span class="thumbnail-line"></span><span class="thumbnail-line"></span><span class="thumbnail-line short"></span></span></span>
+                <div><strong>Payment receipt</strong> · Linked<p class="source-meta">Payment evidence · manual receipt match</p></div>
+              </div>
+            </details>
+          </div><button class="button quiet-button" type="button" data-demo="Receipt search is not connected in this mockup.">Find receipts</button></div>
           <div class="row"><span class="label"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M15 8.5c-.6-.7-1.6-1-3-1-2 0-3 .8-3 2s1 1.8 3 2.2 3 1 3 2.3-1 2.2-3 2.2c-1.4 0-2.6-.4-3.3-1.2M12 5.5v13"/></svg> Transactions</span><span class="value">No payment found · Review 1 transaction</span><button class="button quiet-button" type="button" data-demo="Transaction checks are not connected in this mockup.">Check again</button></div>
           <div class="row related" id="related-row">
             <div class="related-head">
@@ -119,9 +138,10 @@
                   <div class="related-content">
                     <div class="related-document"><strong>Lakeside Energy · November statement</strong><button class="link-button" type="button" data-preview>Preview</button></div>
                     <div class="source-meta"><span id="relationship-type">Possible duplicate</span> · Document #202 <strong id="related-amount">· $84.20</strong></div>
+                    <div class="evidence-list" id="inbox-notice"><span class="evidence-pill">In Inbox · review metadata</span></div>
                     <div id="evidence-list" class="evidence-list" aria-label="Related document payment signals"></div>
                     <div class="recommendation" id="recommendation">
-                      <span>May already be paid · Verify first</span>
+                      <span id="recommendation-text">May already be paid · Verify first</span>
                       <button class="button" type="button" id="mark-done">Mark done</button>
                       <p id="result" class="result" role="status" hidden>Example only: action marked done. Nothing was saved.</p>
                     </div>
@@ -136,10 +156,12 @@
     </div>
     <aside class="aside">
       <h2>Why this placement?</h2>
-      <p>Consider any linked relationship type. Show the row only when a PAID tag, completed PAY action, completed obligation, or recorded payment is known.</p>
+      <p>Consider any linked relationship type. Show the row when payment evidence is known or the related document is in Inbox.</p>
       <p>A completed PAY action takes precedence. Show other evidence only when the related action is not done.</p>
       <p>A related document or completed action is not proof this bill was paid. Review the document before marking done.</p>
-      <p>A link alone stays in <strong>Related</strong>. An unavailable check is unknown, not a clean result.</p>
+      <p>A link alone stays in <strong>Related</strong>, unless its Inbox tag needs attention. An unavailable check is unknown, not a clean result.</p>
+      <p>A linked receipt is green even when the separate suggestion search is limited. The warning remains visible in Receipts.</p>
+      <p>Inbox is a Paperless tag, not proof of incorrect metadata. Show it on the affected related document as a prompt to review.</p>
     </aside>
   </div>
   <p class="note">Illustrative data only · No live data or changes.</p>
@@ -178,8 +200,9 @@ const examples = {
     show: true
   },
   link: {
-    note: 'Example: a possible duplicate is linked, but has no known payment evidence. It remains visible in Related.',
+    note: 'Example: a possible duplicate is linked, but has no known payment evidence. Its Inbox tag can still prompt review.',
     evidence: [],
+    linked: true,
     show: false
   },
   none: {
@@ -190,18 +213,30 @@ const examples = {
   unavailable: {
     note: 'Example: a duplicate is linked, but its PAID tag could not be checked. No known evidence is not proof of no payment; surface the unavailable check in Related.',
     evidence: [],
+    linked: true,
     show: false
   }
 };
 const badge = document.getElementById('related-badge');
 const list = document.getElementById('evidence-list');
+let currentExample = 'completed';
+document.getElementById('toggle-inbox').addEventListener('click', event => {
+  const button = event.currentTarget;
+  const inInbox = button.getAttribute('aria-pressed') !== 'true';
+  button.setAttribute('aria-pressed', String(inInbox));
+  showExample(currentExample);
+});
 function showExample(name) {
+  currentExample = name;
   const example = examples[name];
+  const inInbox = document.getElementById('toggle-inbox').getAttribute('aria-pressed') === 'true';
+  const showInboxOnly = Boolean(example.linked && inInbox);
   document.querySelectorAll('[data-state]').forEach(button => button.setAttribute('aria-pressed', String(button.dataset.state === name)));
   document.getElementById('scenario-note').textContent = example.note;
   document.getElementById('relationship-type').textContent = example.relationship || 'Possible duplicate';
-  document.getElementById('related-row').hidden = !example.show;
-  badge.hidden = !example.show;
+  document.getElementById('related-row').hidden = !(example.show || showInboxOnly);
+  document.getElementById('inbox-notice').hidden = !inInbox;
+  badge.hidden = !(example.show || showInboxOnly);
   badge.classList.toggle('ok', Boolean(example.actionDone));
   badge.classList.toggle('review', !example.actionDone);
   const amount = document.getElementById('related-amount');
@@ -217,7 +252,8 @@ function showExample(name) {
     item.textContent = text;
     return item;
   }));
-  document.getElementById('mark-done').hidden = false;
+  document.getElementById('recommendation-text').textContent = showInboxOnly ? 'No known payment evidence · Review in Related' : 'May already be paid · Verify first';
+  document.getElementById('mark-done').hidden = showInboxOnly;
   document.getElementById('result').hidden = true;
   document.getElementById('demo-message').hidden = true;
 }

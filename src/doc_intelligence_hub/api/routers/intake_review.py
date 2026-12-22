@@ -943,8 +943,25 @@ def _relationship_document_payload(
     document: dict[str, Any],
     taxonomies: dict[str, list[dict[str, Any]]],
 ) -> dict[str, Any]:
-    catalogs = {key: _catalog_map(taxonomies[key]) for key in ("correspondents", "document_types")}
+    catalogs = {
+        key: _catalog_map(taxonomies[key]) for key in ("correspondents", "document_types", "tags")
+    }
     document_id = int(document["id"])
+    raw_tags = document.get("tags")
+    resolved_tags = (
+        [_catalog_value(catalogs["tags"], tag_id) for tag_id in raw_tags]
+        if isinstance(raw_tags, list)
+        else None
+    )
+    in_inbox = None
+    if resolved_tags is not None:
+        if any(
+            tag and str(tag.get("name") or "").strip().casefold() == "inbox"
+            for tag in resolved_tags
+        ):
+            in_inbox = True
+        elif all(tag and not tag.get("unresolved") and tag.get("name") for tag in resolved_tags):
+            in_inbox = False
     return {
         "id": document_id,
         "title": document.get("title") or f"Document #{document_id}",
@@ -955,6 +972,7 @@ def _relationship_document_payload(
         "document_type_name": (
             _catalog_value(catalogs["document_types"], document.get("document_type")) or {}
         ).get("name"),
+        "in_inbox": in_inbox,
         "thumbnail_url": f"/api/statements/documents/{document_id}/thumb",
         "preview_url": f"/api/statements/documents/{document_id}/preview",
     }

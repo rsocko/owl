@@ -42,6 +42,7 @@ interface RelatedDocument {
   created?: string | null;
   correspondent_name?: string | null;
   document_type_name?: string | null;
+  in_inbox?: boolean | null;
   thumbnail_url: string;
   preview_url: string;
   amount?: string | number | null;
@@ -82,6 +83,14 @@ interface CurrentDocument {
   amount?: number | null;
 }
 
+const EMPTY_LINKED_EVIDENCE: LinkedEvidence[] = [];
+
+function isPaymentEvidence(reasons: string[]): boolean {
+  return reasons.some(
+    (reason) => reason === 'payment_evidence' || reason === 'possible_payment_receipt' || reason === 'check_number_match',
+  );
+}
+
 interface CandidateResponse {
   candidates: RelationshipCandidate[];
   search_defaults?: { correspondent?: string | null; amount?: string | number | null; created_after?: string | null };
@@ -103,6 +112,13 @@ export interface PaymentReceiptSummary {
   linked: number;
   possible: number;
   status: 'loading' | 'ready' | 'limited' | 'unavailable';
+  inboxDocuments: PaymentInboxDocument[];
+}
+
+export interface PaymentInboxDocument {
+  id: number;
+  title: string;
+  isReceipt: boolean;
 }
 
 const RELATIONSHIP_LABELS: Record<RelationshipType, string> = {
@@ -136,7 +152,7 @@ export default function DocumentRelationshipsPanel({
   onToast,
   refreshKey = 0,
   onChanged,
-  additionalEvidence = [],
+  additionalEvidence = EMPTY_LINKED_EVIDENCE,
   paymentEvidenceOnly = false,
   allowAutomaticReceiptLinking = true,
   checkNumbers = [],
@@ -905,9 +921,6 @@ export default function DocumentRelationshipsPanel({
     );
   };
 
-  const isPaymentEvidence = (reasons: string[]) => reasons.some(
-    (reason) => reason === 'payment_evidence' || reason === 'possible_payment_receipt' || reason === 'check_number_match',
-  );
   const linked = relationships.filter((item) => item.relationship_type === 'supports' && isPaymentEvidence(item.reason_codes));
   const linkedReceipts = additionalEvidence.filter((item) => item.role?.toLowerCase() === 'receipt'
     && !linked.some((relationship) => relationship.source_document_id === item.document_id || relationship.target_document_id === item.document_id));
@@ -922,10 +935,21 @@ export default function DocumentRelationshipsPanel({
       : suggestionsLimited || checkResultsLimited ? 'limited' : 'ready';
   const linkedCount = linked.length + linkedReceipts.length;
   const possibleCount = possible.length;
+  const inboxDocuments = useMemo(() => {
+    if (loading || error) return [];
+    return [...new Map(relationships.flatMap((relationship) => {
+      const relatedDocument = relationship.related_document;
+      if (!relatedDocument?.in_inbox) return [];
+      const isReceipt = relationships.some((item) => item.related_document?.id === relatedDocument.id
+        && item.relationship_type === 'supports' && isPaymentEvidence(item.reason_codes))
+        || additionalEvidence.some((item) => item.document_id === relatedDocument.id && item.role?.toLowerCase() === 'receipt');
+      return [[relatedDocument.id, { id: relatedDocument.id, title: relatedDocument.title, isReceipt }] as const];
+    })).values()];
+  }, [additionalEvidence, error, loading, relationships]);
 
   useEffect(() => {
-    if (paymentEvidenceOnly) onPaymentEvidenceSummary?.({ documentId: document.id, linked: linkedCount, possible: possibleCount, status: receiptStatus });
-  }, [document.id, linkedCount, possibleCount, receiptStatus, paymentEvidenceOnly, onPaymentEvidenceSummary]);
+    if (paymentEvidenceOnly) onPaymentEvidenceSummary?.({ documentId: document.id, linked: linkedCount, possible: possibleCount, status: receiptStatus, inboxDocuments });
+  }, [document.id, linkedCount, possibleCount, receiptStatus, inboxDocuments, paymentEvidenceOnly, onPaymentEvidenceSummary]);
 
   if (paymentEvidenceOnly) {
     return (
@@ -956,6 +980,7 @@ export default function DocumentRelationshipsPanel({
                 <img src={item.related_document.thumbnail_url} alt="" loading="lazy" />
               </button>
               <div><strong>{item.related_document.title}</strong> <span>Linked</span>
+                {item.related_document.in_inbox ? <div className="payment-related-signals"><span className="payment-evidence-badge review">In Inbox · review metadata</span></div> : null}
                 <p>{item.reason_codes.map(reasonLabel).join(' · ')}</p>
               </div>
             </article>
@@ -970,7 +995,9 @@ export default function DocumentRelationshipsPanel({
                 })} aria-label={`Preview ${title}`}>
                   <img src={item.thumbnail_url || endpoints.documents.thumbnailUrl(item.document_id)} alt="" loading="lazy" />
                 </button>
-                <div><strong>{title}</strong> <span>Linked receipt</span></div>
+                <div><strong>{title}</strong> <span>Linked receipt</span>
+                  {inboxDocuments.some((document) => document.id === item.document_id) ? <div className="payment-related-signals"><span className="payment-evidence-badge review">In Inbox · review metadata</span></div> : null}
+                </div>
               </article>
             );
           })}
