@@ -249,6 +249,21 @@ Completed actions remain visible in the shared document workspace as auditable
 history. Undoing completion restores the active state and appends a corrective
 event rather than deleting the original completion record.
 
+### Document notes and history
+
+Notes added in Actions belong to the Paperless document and are shared across
+its actions. They are not Mission Control action updates. Document history
+combines available Paperless notes with recorded OWL action events; other
+Paperless audit history and events from before OWL recorded them are not shown.
+
+Completing an action queues a Paperless note in the same transaction. The
+`completion_note_projection` scheduler job retries safe failures while Paperless
+writes are enabled. If a write's outcome is uncertain, OWL checks for its
+completion reference but does not automatically send it again. Check Paperless
+before using **Retry missing note**; Paperless does not provide an idempotency
+key, so exactly-once delivery cannot be guaranteed. A reopened and subsequently
+completed action creates a new completion note.
+
 ### Unavailable source documents
 
 When a preview fails, OWL checks whether the document can still be read in

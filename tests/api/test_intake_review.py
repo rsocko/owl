@@ -925,6 +925,7 @@ def test_core_exposes_unset_editable_document_fields(client, mock_paperless):
         ("Account Identifier", None, True),
         ("Document Amount", None, True),
         ("Document Due Date", None, True),
+        ("Household Note", None, True),
         ("Invoice Number", None, True),
     ]
 
@@ -1290,6 +1291,118 @@ def test_save_merges_editable_custom_fields(client, mock_paperless):
         },
         expected_modified="2026-10-16T12:00:00Z",
     )
+
+
+def test_save_ordinary_custom_fields_preserves_unrelated_values(client, mock_paperless):
+    mock_paperless.get_document.return_value = _document(
+        custom_fields=[{"field": 9, "value": "keep"}]
+    )
+    mock_paperless.list_custom_fields.return_value = [
+        {"id": 9, "name": "Household Note", "data_type": "string"},
+        {"id": 20, "name": "Verified", "data_type": "boolean"},
+        {"id": 21, "name": "Tax year", "data_type": "integer"},
+    ]
+    response = client.put(
+        "/api/intake/documents/42",
+        json={
+            "expected_modified": "2026-10-16T12:00:00Z",
+            "metadata": {
+                "custom_fields": [{"field": 20, "value": False}, {"field": 21, "value": 2026}]
+            },
+            "disposition": "save",
+        },
+    )
+    assert response.status_code == 200
+    assert mock_paperless.update_document.await_args.args[1]["custom_fields"] == [
+        {"field": 9, "value": "keep"},
+        {"field": 20, "value": False},
+        {"field": 21, "value": 2026},
+    ]
+
+
+def test_ordinary_select_only_accepts_configured_option_ids(client, mock_paperless):
+    mock_paperless.get_document.return_value = _document(custom_fields=[])
+    mock_paperless.list_custom_fields.return_value = [
+        {
+            "id": 20,
+            "name": "Priority",
+            "data_type": "select",
+            "extra_data": {
+                "select_options": [{"id": 7, "label": "High"}, {"id": "low", "label": "Low"}]
+            },
+        }
+    ]
+    payload = {
+        "expected_modified": "2026-10-16T12:00:00Z",
+        "metadata": {"custom_fields": [{"field": 20, "value": 7}]},
+        "disposition": "save",
+    }
+    response = client.put("/api/intake/documents/42", json=payload)
+    assert response.status_code == 200
+    assert mock_paperless.update_document.await_args.args[1]["custom_fields"] == [
+        {"field": 20, "value": 7}
+    ]
+    mock_paperless.update_document.reset_mock()
+    payload["metadata"]["custom_fields"][0]["value"] = "7"
+    response = client.put("/api/intake/documents/42", json=payload)
+    assert response.status_code == 422
+    assert response.json()["error"]["code"] == "invalid_custom_field_value"
+    mock_paperless.update_document.assert_not_awaited()
+
+
+def test_ordinary_document_links_are_validated_and_preserved(client, mock_paperless):
+    mock_paperless.get_document.return_value = _document(
+        custom_fields=[{"field": 20, "value": [7]}]
+    )
+    mock_paperless.list_custom_fields.return_value = [
+        {"id": 20, "name": "Supporting links", "data_type": "documentlink"}
+    ]
+    payload = {
+        "expected_modified": "2026-10-16T12:00:00Z",
+        "metadata": {"custom_fields": [{"field": 20, "value": [7, 12]}]},
+        "disposition": "save",
+    }
+    response = client.put("/api/intake/documents/42", json=payload)
+    assert response.status_code == 200
+    assert mock_paperless.update_document.await_args.args[1]["custom_fields"] == [
+        {"field": 20, "value": [7, 12]}
+    ]
+    mock_paperless.update_document.reset_mock()
+    payload["metadata"]["custom_fields"][0]["value"] = [7, 7]
+    response = client.put("/api/intake/documents/42", json=payload)
+    assert response.status_code == 422
+    assert response.json()["error"]["code"] == "invalid_custom_field_value"
+    mock_paperless.update_document.assert_not_awaited()
+
+
+@pytest.mark.parametrize(
+    ("name", "field_type", "value", "code"),
+    [
+        ("Action Status", "string", "done", "custom_field_not_editable"),
+        ("Household Choice", "select", "anything", "custom_field_not_editable"),
+        ("Tax year", "integer", "not a number", "invalid_custom_field_value"),
+        ("Verified", "boolean", "false", "invalid_custom_field_value"),
+        ("Document Due Date", "date", "not a date", "invalid_custom_field_value"),
+    ],
+)
+def test_save_rejects_protected_or_invalid_custom_fields(
+    client, mock_paperless, name, field_type, value, code
+):
+    mock_paperless.get_document.return_value = _document()
+    mock_paperless.list_custom_fields.return_value = [
+        {"id": 99, "name": name, "data_type": field_type}
+    ]
+    response = client.put(
+        "/api/intake/documents/42",
+        json={
+            "expected_modified": "2026-10-16T12:00:00Z",
+            "metadata": {"custom_fields": [{"field": 99, "value": value}]},
+            "disposition": "save",
+        },
+    )
+    assert response.status_code == 422
+    assert response.json()["error"]["code"] == code
+    mock_paperless.update_document.assert_not_awaited()
 
 
 def test_save_updates_invoice_number(client, mock_paperless):

@@ -1,0 +1,745 @@
+from __future__ import annotations
+
+import httpx
+import pytest
+
+from doc_intelligence_hub.api.routers import document_views
+from doc_intelligence_hub.core.paperless import PaperlessClient
+
+
+@pytest.fixture
+def paperless_transport(monkeypatch):
+    requests = []
+    responses = {}
+
+    def handle(request):
+        requests.append(request)
+        page = int(request.url.params.get("page", 1))
+        value = responses.get(
+            (request.method, request.url.path, page),
+            responses.get((request.url.path, page)),
+        )
+        if value is None:
+            return httpx.Response(404, json={"detail": "not found"})
+        status, body = value
+        return httpx.Response(status, json=body)
+
+    def make_client(*args, **kwargs):
+        paperless = PaperlessClient("https://paperless.test", "token")
+        paperless._client = httpx.AsyncClient(
+            base_url=paperless.base_url, transport=httpx.MockTransport(handle)
+        )
+        return paperless
+
+    monkeypatch.setattr(document_views, "make_paperless_client", make_client)
+    return responses, requests
+
+
+def _page(results, *, count=None, next=None):
+    return {"results": results, "count": len(results) if count is None else count, "next": next}
+
+
+def test_catalog_fetches_all_pages_independent_of_launcher(client, paperless_transport):
+    responses, requests = paperless_transport
+    responses["/api/saved_views/", 1] = (
+        200,
+        _page(
+            [{"id": 1, "name": "First", "show_on_dashboard": True, "show_in_sidebar": False}],
+            count=2,
+            next="https://paperless.test/api/saved_views/?page=2",
+        ),
+    )
+    responses["/api/saved_views/", 2] = (
+        200,
+        _page(
+            [{"id": 2, "name": "Second", "show_on_dashboard": False, "show_in_sidebar": True}],
+            count=2,
+        ),
+    )
+    for path in ("correspondents", "document_types", "tags"):
+        responses[f"/api/{path}/", 1] = (200, _page([{"id": 9, "name": path, "extra": 1}]))
+    result = client.get("/api/document-views/browse/catalog")
+    assert result.status_code == 200
+    assert [v["id"] for v in result.json()["views"]] == [1, 2]
+    assert result.json()["tags"] == [{"id": 9, "name": "tags"}]
+    assert [r.url.params["page"] for r in requests if r.url.path == "/api/saved_views/"] == [
+        "1",
+        "2",
+    ]
+
+
+def test_catalog_uses_new_paperless_user_visibility(client, paperless_transport):
+    responses, _ = paperless_transport
+    responses["/api/saved_views/", 1] = (200, _page([{"id": 7, "name": "All"}]))
+    for path in ("correspondents", "document_types", "tags"):
+        responses[f"/api/{path}/", 1] = (200, _page([]))
+    responses["/api/ui_settings/", 1] = (
+        200,
+        {
+            "settings": {
+                "general-settings:saved-views:dashboard-views-visible-ids": [7],
+                "general-settings:saved-views:sidebar-views-visible-ids": [],
+            }
+        },
+    )
+    result = client.get("/api/document-views/browse/catalog")
+    assert result.status_code == 200
+    assert result.json()["views"][0]["show_on_dashboard"] is True
+    assert result.json()["views"][0]["show_in_sidebar"] is False
+
+
+@pytest.mark.parametrize("status,body", [(403, {}), (404, {}), (200, {"settings": None})])
+def test_catalog_survives_unavailable_ui_settings(client, paperless_transport, status, body):
+    responses, _ = paperless_transport
+    responses["/api/saved_views/", 1] = (
+        200,
+        _page(
+            [
+                {"id": 7, "name": "All"},
+                {"id": 8, "name": "Pinned", "show_on_dashboard": True, "show_in_sidebar": False},
+            ]
+        ),
+    )
+    for path in ("correspondents", "document_types", "tags"):
+        responses[f"/api/{path}/", 1] = (200, _page([]))
+    responses["/api/ui_settings/", 1] = (status, body)
+    result = client.get("/api/document-views/browse/catalog")
+    assert result.status_code == 200
+    assert result.json()["views"] == [
+        {"id": 7, "name": "All", "show_on_dashboard": None, "show_in_sidebar": None},
+        {"id": 8, "name": "Pinned", "show_on_dashboard": True, "show_in_sidebar": False},
+    ]
+
+
+def test_catalog_marks_invalid_visibility_setting_unknown(client, paperless_transport):
+    responses, _ = paperless_transport
+    responses["/api/saved_views/", 1] = (200, _page([{"id": 7, "name": "All"}]))
+    for path in ("correspondents", "document_types", "tags"):
+        responses[f"/api/{path}/", 1] = (200, _page([]))
+    responses["/api/ui_settings/", 1] = (
+        200,
+        {
+            "settings": {
+                "general-settings:saved-views:dashboard-views-visible-ids": ["7"],
+                "general-settings:saved-views:sidebar-views-visible-ids": [7],
+            }
+        },
+    )
+    result = client.get("/api/document-views/browse/catalog")
+    assert result.status_code == 200
+    assert result.json()["views"][0]["show_on_dashboard"] is None
+    assert result.json()["views"][0]["show_in_sidebar"] is True
+
+
+def test_browse_server_side_filters_and_pagination(client, paperless_transport):
+    responses, requests = paperless_transport
+    responses["/api/documents/", 2] = (
+        200,
+        _page(
+            [{"id": 3, "title": "Invoice", "content": "private OCR", "custom": "private"}],
+            count=4,
+            next="https://paperless.test/next",
+        ),
+    )
+    result = client.get(
+        "/api/document-views/browse/documents",
+        params={
+            "search": "invoice",
+            "correspondent": 2,
+            "document_type": 3,
+            "tag": 4,
+            "ordering": "-added",
+            "page": 2,
+            "page_size": 1,
+        },
+    )
+    assert result.status_code == 200
+    assert result.json() == {"results": [{"id": 3, "title": "Invoice"}], "count": 4, "next_page": 3}
+    assert dict(requests[0].url.params) == {
+        "page": "2",
+        "page_size": "1",
+        "fields": "id,title,created,added,correspondent,document_type,tags",
+        "query": "invoice",
+        "correspondent__id": "2",
+        "document_type__id": "3",
+        "tags__id__all": "4",
+        "ordering": "-added",
+    }
+
+
+def test_positive_order_prefix_is_translated(client, paperless_transport):
+    responses, requests = paperless_transport
+    responses["/api/documents/", 1] = (200, _page([]))
+    result = client.get("/api/document-views/browse/documents", params={"ordering": "+title"})
+    assert result.status_code == 200
+    assert requests[0].url.params["ordering"] == "title"
+
+
+def test_saved_view_rules_and_sort_are_preserved(client, paperless_transport):
+    responses, requests = paperless_transport
+    responses["/api/saved_views/7/", 1] = (
+        200,
+        {
+            "id": 7,
+            "filter_rules": [{"rule_type": 3, "value": "4"}, {"rule_type": 6, "value": "2,3"}],
+            "sort_field": "title",
+            "sort_reverse": True,
+        },
+    )
+    responses["/api/documents/", 1] = (200, _page([]))
+    result = client.get("/api/document-views/browse/documents?saved_view=7")
+    assert result.status_code == 200
+    assert result.json()["next_page"] is None
+    assert dict(requests[-1].url.params) == {
+        "page": "1",
+        "page_size": "25",
+        "fields": "id,title,created,added,correspondent,document_type,tags",
+        "correspondent__id": "4",
+        "tags__id__all": "2,3",
+        "ordering": "-title",
+    }
+
+
+def test_empty_saved_view_is_unfiltered_with_its_sort(client, paperless_transport):
+    responses, requests = paperless_transport
+    responses["/api/saved_views/7/", 1] = (
+        200,
+        {
+            "id": 7,
+            "filter_rules": [],
+            "sort_field": "created",
+            "sort_reverse": False,
+        },
+    )
+    responses["/api/documents/", 1] = (200, _page([{"id": 1}]))
+    result = client.get("/api/document-views/browse/documents?saved_view=7")
+    assert result.status_code == 200
+    assert dict(requests[-1].url.params) == {
+        "page": "1",
+        "page_size": "25",
+        "ordering": "created",
+        "fields": "id,title,created,added,correspondent,document_type,tags",
+    }
+
+
+@pytest.mark.parametrize(
+    "view",
+    [
+        {
+            "filter_rules": [{"rule_type": 999, "value": "1"}],
+            "sort_field": "created",
+            "sort_reverse": True,
+        },
+        {"filter_rules": [], "sort_field": "score", "sort_reverse": True},
+        {"filter_rules": [], "sort_field": "title", "sort_reverse": None},
+    ],
+)
+def test_unsupported_saved_view_rejected(client, paperless_transport, view):
+    responses, requests = paperless_transport
+    responses["/api/saved_views/7/", 1] = (200, {"id": 7, **view})
+    result = client.get("/api/document-views/browse/documents?saved_view=7")
+    assert result.status_code == 422
+    assert result.json()["error"]["code"] == "saved_view_unsupported"
+    assert result.json()["error"]["message"]
+    assert all(r.url.path != "/api/documents/" for r in requests)
+
+
+def test_saved_view_refinements_preserve_rules_and_override_sort(client, paperless_transport):
+    responses, requests = paperless_transport
+    responses["/api/saved_views/7/", 1] = (
+        200,
+        {
+            "id": 7,
+            "filter_rules": [
+                {"rule_type": 26, "value": "4,5"},
+                {"rule_type": 6, "value": "2,3"},
+                {"rule_type": 17, "value": "8"},
+            ],
+            "sort_field": "created",
+            "sort_reverse": True,
+        },
+    )
+    responses["/api/documents/", 2] = (200, _page([]))
+    result = client.get(
+        "/api/document-views/browse/documents",
+        params={
+            "saved_view": 7,
+            "search": "invoice",
+            "correspondent": 4,
+            "document_type": 9,
+            "tag": 5,
+            "ordering": "-title",
+            "page": 2,
+        },
+    )
+    assert result.status_code == 200
+    assert dict(requests[-1].url.params) == {
+        "page": "2",
+        "page_size": "25",
+        "fields": "id,title,created,added,correspondent,document_type,tags",
+        "correspondent__id__in": "4,5",
+        "correspondent__id": "4",
+        "document_type__id": "9",
+        "tags__id__all": "2,3,5",
+        "tags__id__none": "8",
+        "query": "invoice",
+        "ordering": "-title",
+    }
+
+
+@pytest.mark.parametrize(
+    "rule,params",
+    [
+        ({"rule_type": 3, "value": "4"}, {"correspondent": 5}),
+        ({"rule_type": 3, "value": None}, {"correspondent": 4}),
+        ({"rule_type": 26, "value": "2,3"}, {"correspondent": 4}),
+        ({"rule_type": 4, "value": "4"}, {"document_type": 5}),
+        ({"rule_type": 4, "value": None}, {"document_type": 5}),
+        ({"rule_type": 17, "value": "4,5"}, {"tag": 4}),
+        ({"rule_type": 7, "value": "false"}, {"tag": 4}),
+        ({"rule_type": 20, "value": "invoice"}, {"search": "other"}),
+    ],
+)
+def test_saved_view_conflicting_refinements_fail(client, paperless_transport, rule, params):
+    responses, requests = paperless_transport
+    responses["/api/saved_views/7/", 1] = (
+        200,
+        {
+            "id": 7,
+            "filter_rules": [rule],
+            "sort_field": "title",
+            "sort_reverse": False,
+        },
+    )
+    result = client.get("/api/document-views/browse/documents", params={"saved_view": 7, **params})
+    assert result.status_code == 422
+    assert result.json()["error"]["code"] == "saved_view_unsupported"
+    assert result.json()["error"]["message"]
+    assert all(r.url.path != "/api/documents/" for r in requests)
+
+
+def test_saved_view_identical_refinements_are_not_duplicated(client, paperless_transport):
+    responses, requests = paperless_transport
+    responses["/api/saved_views/7/", 1] = (
+        200,
+        {
+            "id": 7,
+            "filter_rules": [
+                {"rule_type": 3, "value": "4"},
+                {"rule_type": 6, "value": "2,3"},
+                {"rule_type": 20, "value": "invoice"},
+            ],
+            "sort_field": "title",
+            "sort_reverse": True,
+        },
+    )
+    responses["/api/documents/", 1] = (200, _page([]))
+    result = client.get(
+        "/api/document-views/browse/documents",
+        params={
+            "saved_view": 7,
+            "correspondent": 4,
+            "tag": 3,
+            "search": "invoice",
+        },
+    )
+    assert result.status_code == 200
+    assert requests[-1].url.params["tags__id__all"] == "2,3"
+    assert requests[-1].url.params["query"] == "invoice"
+    assert requests[-1].url.params["ordering"] == "-title"
+
+
+def test_override_allows_unsupported_saved_sort_but_not_unsupported_rules(
+    client, paperless_transport
+):
+    responses, requests = paperless_transport
+    view = {"id": 7, "filter_rules": [], "sort_field": "score", "sort_reverse": True}
+    responses["/api/saved_views/7/", 1] = (200, view)
+    responses["/api/documents/", 1] = (200, _page([]))
+    params = {"saved_view": 7, "ordering": "+added"}
+    assert client.get("/api/document-views/browse/documents", params=params).status_code == 200
+    assert requests[-1].url.params["ordering"] == "added"
+    view["filter_rules"] = [{"rule_type": 999, "value": "1"}]
+    assert client.get("/api/document-views/browse/documents", params=params).status_code == 422
+
+
+def test_saved_view_missing_rules_is_not_treated_as_empty(client, paperless_transport):
+    responses, requests = paperless_transport
+    responses["/api/saved_views/7/", 1] = (
+        200,
+        {
+            "id": 7,
+            "sort_field": "title",
+            "sort_reverse": False,
+        },
+    )
+    assert client.get("/api/document-views/browse/documents?saved_view=7").status_code == 422
+    assert all(r.url.path != "/api/documents/" for r in requests)
+
+
+def test_groups_persist_and_validate(client):
+    path = "/api/document-views/browse/groups"
+    body = {"groups": [{"id": "review", "name": "Review", "view_ids": [7, 42]}]}
+    assert client.get(path).json() == {"groups": []}
+    assert client.put(path, json=body).json() == body
+    assert client.get(path).json() == body
+    assert (
+        client.put(path, json={"groups": [body["groups"][0], body["groups"][0]]}).status_code == 422
+    )
+    assert client.get(path).json() == body
+    assert client.put(path, json={"groups": []}).json() == {"groups": []}
+
+
+def test_paperless_failure_and_malformed_response_are_not_empty_success(
+    client, paperless_transport
+):
+    responses, _ = paperless_transport
+    responses["/api/documents/", 1] = (200, {"results": [], "next": None})
+    assert client.get("/api/document-views/browse/documents").status_code == 502
+    responses["/api/documents/", 1] = (403, {})
+    denied = client.get("/api/document-views/browse/documents")
+    assert denied.status_code == 403
+    assert denied.json()["error"]["message"]
+    invalid = client.get("/api/document-views/browse/documents?ordering=due")
+    assert invalid.status_code == 422
+    assert invalid.json()["error"]["message"]
+
+
+def test_catalog_failure_and_incomplete_page_are_errors(client, paperless_transport):
+    responses, _ = paperless_transport
+    responses["/api/saved_views/", 1] = (200, _page([], count=2))
+    assert client.get("/api/document-views/browse/catalog").status_code == 502
+    responses["/api/saved_views/", 1] = (403, {})
+    assert client.get("/api/document-views/browse/catalog").status_code == 403
+
+
+def _saved_view_for_write():
+    return {
+        "id": 7,
+        "name": "Original",
+        "user_can_change": True,
+        "filter_rules": [
+            {"rule_type": 6, "value": "2,3"},
+            {"rule_type": 42, "value": '["Amount","gte",5]'},
+        ],
+        "sort_field": "created",
+        "sort_reverse": True,
+        "owner": 11,
+        "display_fields": ["title"],
+    }
+
+
+def test_preview_and_update_saved_view_preserve_rules(client, paperless_transport):
+    responses, requests = paperless_transport
+    view = _saved_view_for_write()
+    responses["/api/saved_views/7/", 1] = (200, view)
+    refinement = {"saved_view": 7, "tag": 4, "search": "invoice", "ordering": "+title"}
+    preview = client.post("/api/document-views/browse/views/preview", json=refinement)
+    assert preview.status_code == 200
+    data = preview.json()
+    assert data["source_id"] == 7
+    assert data["can_update"] is True
+    assert data["filter_rules"] == view["filter_rules"] + [
+        {"rule_type": 6, "value": "4"},
+        {"rule_type": 20, "value": "invoice"},
+    ]
+    assert (data["sort_field"], data["sort_reverse"]) == ("title", False)
+    result_view = {
+        **view,
+        "filter_rules": data["filter_rules"],
+        "sort_field": "title",
+        "sort_reverse": False,
+    }
+    responses["PATCH", "/api/saved_views/7/", 1] = (200, result_view)
+    result = client.put(
+        "/api/document-views/browse/views/7",
+        json={
+            "expected_revision": data["revision"],
+            "tag": 4,
+            "search": "invoice",
+            "ordering": "title",
+        },
+    )
+    assert result.status_code == 200
+    import json
+
+    payload = json.loads(requests[-1].content)
+    assert requests[-1].method == "PATCH"
+    assert payload == {
+        "filter_rules": data["filter_rules"],
+        "sort_field": "title",
+        "sort_reverse": False,
+    }
+    assert result.json()["id"] == 7
+
+
+def test_create_from_view_requires_revision_and_does_not_copy_permissions(
+    client, paperless_transport
+):
+    responses, requests = paperless_transport
+    view = _saved_view_for_write()
+    view["user_can_change"] = False
+    responses["/api/saved_views/7/", 1] = (200, view)
+    preview = client.post("/api/document-views/browse/views/preview", json={"saved_view": 7})
+    assert preview.status_code == 200
+    assert preview.json()["can_update"] is False
+    assert (
+        client.post(
+            "/api/document-views/browse/views",
+            json={
+                "name": "Copy",
+                "saved_view": 7,
+            },
+        ).status_code
+        == 422
+    )
+    responses["POST", "/api/saved_views/", 1] = (
+        201,
+        {
+            **view,
+            "id": 8,
+            "name": "Copy",
+            "user_can_change": True,
+        },
+    )
+    result = client.post(
+        "/api/document-views/browse/views",
+        json={
+            "name": "Copy",
+            "saved_view": 7,
+            "expected_revision": preview.json()["revision"],
+        },
+    )
+    assert result.status_code == 201
+    assert result.json()["id"] == 8
+    import json
+
+    payload = json.loads(requests[-1].content)
+    assert payload == {
+        "name": "Copy",
+        "filter_rules": view["filter_rules"],
+        "sort_field": "created",
+        "sort_reverse": True,
+    }
+
+
+@pytest.mark.parametrize("permission", [False, None])
+def test_update_requires_explicit_paperless_permission(client, paperless_transport, permission):
+    responses, requests = paperless_transport
+    view = _saved_view_for_write()
+    if permission is None:
+        del view["user_can_change"]
+    else:
+        view["user_can_change"] = permission
+    responses["/api/saved_views/7/", 1] = (200, view)
+    preview = client.post("/api/document-views/browse/views/preview", json={"saved_view": 7})
+    result = client.put(
+        "/api/document-views/browse/views/7",
+        json={
+            "expected_revision": preview.json()["revision"],
+        },
+    )
+    assert result.status_code == 403
+    assert result.json()["error"]["code"] == "saved_view_forbidden"
+    assert all(r.method != "PATCH" for r in requests)
+
+
+def test_write_rejects_stale_preview_and_disabled_write(client, app, paperless_transport):
+    responses, requests = paperless_transport
+    view = _saved_view_for_write()
+    responses["/api/saved_views/7/", 1] = (200, view)
+    preview = client.post("/api/document-views/browse/views/preview", json={"saved_view": 7})
+    body = {"expected_revision": preview.json()["revision"]}
+    view["name"] = "Changed externally"
+    assert client.put("/api/document-views/browse/views/7", json=body).status_code == 409
+    copied = client.post(
+        "/api/document-views/browse/views",
+        json={"name": "Copy", "saved_view": 7, **body},
+    )
+    assert copied.status_code == 409
+    assert all(r.method != "PATCH" for r in requests)
+    app.state.hub_settings.write_to_paperless = False
+    requests.clear()
+    assert client.put("/api/document-views/browse/views/7", json=body).status_code == 403
+    assert (
+        client.post(
+            "/api/document-views/browse/views",
+            json={
+                "name": "New",
+                "ordering": "title",
+            },
+        ).status_code
+        == 403
+    )
+    assert requests == []
+    preview = client.post("/api/document-views/browse/views/preview", json={"saved_view": 7})
+    assert preview.status_code == 200
+    assert preview.json()["writes_enabled"] is False
+
+
+def test_preview_rejects_conflicts_unknown_rules_and_long_search(client, paperless_transport):
+    responses, requests = paperless_transport
+    view = _saved_view_for_write()
+    view["filter_rules"] = [{"rule_type": 3, "value": "1"}]
+    responses["/api/saved_views/7/", 1] = (200, view)
+    assert (
+        client.post(
+            "/api/document-views/browse/views/preview",
+            json={
+                "saved_view": 7,
+                "correspondent": 2,
+            },
+        ).status_code
+        == 422
+    )
+    view["filter_rules"] = [{"rule_type": 999, "value": "x"}]
+    assert (
+        client.post(
+            "/api/document-views/browse/views/preview",
+            json={
+                "saved_view": 7,
+                "ordering": "title",
+            },
+        ).status_code
+        == 422
+    )
+    view["filter_rules"] = [{"rule_type": 3, "value": "1", "unknown": "x"}]
+    assert (
+        client.post(
+            "/api/document-views/browse/views/preview",
+            json={
+                "saved_view": 7,
+            },
+        ).status_code
+        == 422
+    )
+    assert (
+        client.post(
+            "/api/document-views/browse/views/preview",
+            json={
+                "ordering": "title",
+                "search": "x" * 256,
+            },
+        ).status_code
+        == 422
+    )
+    assert all(r.method == "GET" for r in requests)
+
+
+def test_paperless_denial_on_save_is_forwarded(client, paperless_transport):
+    responses, _ = paperless_transport
+    responses["POST", "/api/saved_views/", 1] = (403, {})
+    result = client.post(
+        "/api/document-views/browse/views",
+        json={
+            "name": "New",
+            "ordering": "title",
+        },
+    )
+    assert result.status_code == 403
+    assert result.json()["error"]["message"]
+
+
+def test_create_new_from_refinements_without_source(client, paperless_transport):
+    responses, requests = paperless_transport
+    expected_rules = [
+        {"rule_type": 3, "value": "4"},
+        {"rule_type": 4, "value": "5"},
+        {"rule_type": 6, "value": "6"},
+        {"rule_type": 20, "value": "invoice"},
+    ]
+    responses["POST", "/api/saved_views/", 1] = (
+        201,
+        {
+            "id": 8,
+            "name": "Invoices",
+            "user_can_change": True,
+            "filter_rules": expected_rules,
+            "sort_field": "added",
+            "sort_reverse": True,
+        },
+    )
+    refinements = {
+        "search": "invoice",
+        "correspondent": 4,
+        "document_type": 5,
+        "tag": 6,
+        "ordering": "-added",
+    }
+    preview = client.post("/api/document-views/browse/views/preview", json=refinements)
+    assert preview.status_code == 200
+    assert preview.json()["revision"] is None
+    assert preview.json()["writes_enabled"] is True
+    assert preview.json()["filter_rules"] == expected_rules
+    result = client.post(
+        "/api/document-views/browse/views",
+        json={
+            "name": "Invoices",
+            **refinements,
+        },
+    )
+    assert result.status_code == 201
+    assert [r.method for r in requests] == ["POST"]
+    assert client.post("/api/document-views/browse/views/preview", json={}).status_code == 422
+
+
+def test_write_unknown_outcome_is_not_retried(client, paperless_transport):
+    responses, requests = paperless_transport
+    responses["POST", "/api/saved_views/", 1] = (503, {})
+    result = client.post(
+        "/api/document-views/browse/views",
+        json={
+            "name": "New",
+            "ordering": "title",
+        },
+    )
+    assert result.status_code == 502
+    assert result.json()["error"]["code"] == "paperless_write_unconfirmed"
+    assert "before retrying" in result.json()["error"]["message"]
+    assert len(requests) == 1
+
+
+def test_write_unexpected_response_is_unconfirmed(client, paperless_transport):
+    responses, _ = paperless_transport
+    responses["POST", "/api/saved_views/", 1] = (
+        201,
+        {
+            "id": 8,
+            "name": "New",
+            "filter_rules": [],
+            "sort_field": "created",
+            "sort_reverse": False,
+        },
+    )
+    result = client.post(
+        "/api/document-views/browse/views",
+        json={
+            "name": "New",
+            "ordering": "title",
+        },
+    )
+    assert result.status_code == 502
+    assert result.json()["error"]["code"] == "paperless_write_unconfirmed"
+
+
+def test_saved_view_malformed_sort_is_rejected(client, paperless_transport):
+    responses, _ = paperless_transport
+    view = _saved_view_for_write()
+    view["sort_field"] = ["created"]
+    responses["/api/saved_views/7/", 1] = (200, view)
+    assert (
+        client.post(
+            "/api/document-views/browse/views/preview",
+            json={
+                "saved_view": 7,
+            },
+        ).status_code
+        == 422
+    )
+    assert client.get("/api/document-views/browse/documents?saved_view=7").status_code == 422
+
+
+def test_due_sort_returns_explicit_capability_error(client):
+    response = client.get("/api/document-views/browse/documents", params={"ordering": "-due"})
+    assert response.status_code == 422
+    assert response.json()["error"]["code"] == "due_ordering_unavailable"
