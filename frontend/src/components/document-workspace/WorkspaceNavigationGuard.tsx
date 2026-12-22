@@ -1,0 +1,52 @@
+import { createContext, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useBlocker, useNavigate } from 'react-router-dom';
+
+export const WorkspaceNavigationContext = createContext<{
+  setDirty: (dirty: boolean) => void;
+  approveLink: (url: string) => void;
+} | null>(null);
+
+export function WorkspaceNavigationProvider({ children }: { children: ReactNode }) {
+  const [dirty, setDirty] = useState(false);
+  const approvedLink = useRef('');
+  const navigate = useNavigate();
+  const approveLink = useCallback((url: string) => {
+    const target = new URL(url, window.location.href);
+    if (target.origin !== window.location.origin || !target.hash.startsWith('#/')) return;
+    approvedLink.current = target.hash.slice(1);
+    window.setTimeout(() => { approvedLink.current = ''; }, 0);
+  }, []);
+  const blocker = useBlocker(({ currentLocation, nextLocation, historyAction }) => {
+    if (!dirty) return false;
+    const target = `${nextLocation.pathname}${nextLocation.search}${nextLocation.hash}`;
+    if (approvedLink.current === target) {
+      approvedLink.current = '';
+      return false;
+    }
+    return currentLocation.pathname !== nextLocation.pathname
+      || (historyAction === 'POP' && (
+        currentLocation.search !== nextLocation.search || currentLocation.hash !== nextLocation.hash
+      ));
+  });
+  useEffect(() => {
+    if (blocker.state !== 'blocked') return;
+    if (window.confirm('Leave this workspace and discard unsaved changes?')) blocker.proceed();
+    else blocker.reset();
+  }, [blocker]);
+  useEffect(() => {
+    const navigateHashLink = (event: MouseEvent) => {
+      if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+      const anchor = (event.target as Element | null)?.closest('a[href]') as HTMLAnchorElement | null;
+      if (!anchor || (anchor.target && anchor.target !== '_self') || anchor.hasAttribute('download')) return;
+      const target = new URL(anchor.href, window.location.href);
+      if (target.origin !== window.location.origin || target.pathname !== window.location.pathname
+        || target.search !== window.location.search || !target.hash.startsWith('#/')) return;
+      event.preventDefault();
+      void navigate(target.hash.slice(1));
+    };
+    document.addEventListener('click', navigateHashLink);
+    return () => document.removeEventListener('click', navigateHashLink);
+  }, [navigate]);
+  const value = useMemo(() => ({ setDirty, approveLink }), [approveLink]);
+  return <WorkspaceNavigationContext.Provider value={value}>{children}</WorkspaceNavigationContext.Provider>;
+}
