@@ -46,6 +46,12 @@ DEFAULT_SCHEDULES: dict[str, dict[str, Any]] = {
         "method": "POST",
         "enabled": True,
     },
+    "completion_note_projection": {
+        "cron": "* * * * *",
+        "endpoint": "/api/queue/completion-notes/drain",
+        "method": "POST",
+        "enabled": True,
+    },
     "payment_tag_refresh": {
         "cron": "*/15 * * * *",
         "endpoint": "/api/queue/actions/refresh-payment-tags",

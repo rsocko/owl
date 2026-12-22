@@ -6,7 +6,7 @@ import json
 import logging
 from datetime import datetime
 
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, object_session
 
 from doc_intelligence_hub.core.datetime_utils import (
     normalize_utc_datetime,
@@ -14,7 +14,14 @@ from doc_intelligence_hub.core.datetime_utils import (
 )
 
 from .config import settings
-from .database import ACTIONABLE_ACTION_TYPES, VALID_STATUSES, Action, ActionFeedback
+from .database import (
+    ACTIONABLE_ACTION_TYPES,
+    VALID_STATUSES,
+    Action,
+    ActionFeedback,
+    ActionLifecycleEvent,
+    CompletionNoteProjection,
+)
 from .risk_scoring import compute_risk_score
 
 __all__ = ["normalize_utc_datetime", "serialize_utc_datetime"]
@@ -230,8 +237,15 @@ async def file_action_in_paperless(db: Session, action: Action) -> None:
 
     await PaperlessEnricher().sync_status(action.document_id, "completed")
     action.last_synced_status = "completed"
-    transition_action_status(action, "completed")
+    previous_status = action.status
+    changed = transition_action_status(action, "completed")
     action.version = (action.version or 1) + 1
+    if changed:
+        db.add(ActionLifecycleEvent(
+            action_id=action.id, event_type="status_changed",
+            previous_status=previous_status, new_status="completed",
+            action_version=action.version, actor="user", details={},
+        ))
     db.commit()
 
 
@@ -262,6 +276,16 @@ def transition_action_status(
     if status == "completed":
         if previous[0] != "completed" or action.completed_at is None:
             action.completed_at = transition_time
+        if previous[0] != "completed" and action.document_id:
+            session = object_session(action)
+            if session is not None:
+                session.add(CompletionNoteProjection(
+                    action_id=action.id,
+                    transition_version=action.version or 1,
+                    document_id=action.document_id,
+                    action_title=action.title,
+                    completed_at=transition_time,
+                ))
         action.snoozed_until = None
     elif status == "pending":
         action.completed_at = None

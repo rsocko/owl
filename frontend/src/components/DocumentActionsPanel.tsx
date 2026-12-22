@@ -17,6 +17,7 @@ import {
 import CurrencyInput from './CurrencyInput';
 import ActionTypeBadge from './ActionTypeBadge';
 import DocumentRelationshipsPanel from './DocumentRelationshipsPanel';
+import DocumentNotesHistory from './DocumentNotesHistory';
 import type { RelatedDocument } from './document-workspace/tabs/DocumentRelatedTab';
 import paperlessLogo from '../assets/paperless-logo-leaf.svg';
 import { Button, EmptyState, ErrorState } from './ui';
@@ -400,6 +401,7 @@ export default function DocumentActionsPanel({
         />
       ) : null}
       {newActionOpen && dirty ? <p>Save or discard the selected action before adding another.</p> : null}
+      {documentId ? <DocumentNotesHistory documentId={documentId} /> : null}
 
       {!loading && !error && !actions.length ? (
         <EmptyState title="No action analysis yet" desc="Refresh analysis or add an action manually." />

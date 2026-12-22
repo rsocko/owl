@@ -1215,14 +1215,22 @@ class PaperlessClient:
 
     async def get_document_notes(self, document_id: int) -> list[dict]:
         """Get native Paperless notes attached to a document."""
-        resp = await self._request("GET", f"/api/documents/{document_id}/notes/")
-        resp.raise_for_status()
-        payload = resp.json()
-        if isinstance(payload, list):
-            return payload
-        if isinstance(payload, dict) and isinstance(payload.get("results"), list):
-            return payload["results"]
-        raise PaperlessError(f"Paperless notes for document {document_id} returned invalid data")
+        notes = []
+        page = 1
+        while True:
+            resp = await self._request(
+                "GET", f"/api/documents/{document_id}/notes/", params={"page": page}
+            )
+            resp.raise_for_status()
+            payload = resp.json()
+            if isinstance(payload, list):
+                return notes + payload
+            if not isinstance(payload, dict) or not isinstance(payload.get("results"), list):
+                raise PaperlessError(f"Paperless notes for document {document_id} returned invalid data")
+            notes.extend(payload["results"])
+            if not payload.get("next"):
+                return notes
+            page += 1
 
     # ------------------------------------------------------------------
     # Documents — write
@@ -1253,6 +1261,7 @@ class PaperlessClient:
             "POST",
             f"/api/documents/{document_id}/notes/",
             json={"note": note},
+            max_attempts=1,
         )
         resp.raise_for_status()
         payload = resp.json()

@@ -450,6 +450,9 @@ def test_active_check_and_confirmation_complete_action_atomically(client, app) -
         stored_action = db.query(Action).filter_by(id=701).one()
         stored_obligation = db.query(Obligation).filter_by(id="active-check-obligation").one()
         assert stored_action.status == "completed"
+        from doc_intelligence_hub.modules.action_queue.database import CompletionNoteProjection
+
+        assert db.query(CompletionNoteProjection).filter_by(action_id=stored_action.id).one().state == "pending"
         assert stored_obligation.status == "settled"
     finally:
         db.close()

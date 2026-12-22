@@ -1,0 +1,78 @@
+.document-notes-history {
+  margin: 1rem 0;
+  padding-top: .8rem;
+  border-top: 1px solid var(--border);
+}
+
+.document-notes-history label {
+  display: block;
+  font-size: .78rem;
+  font-weight: 700;
+}
+
+.document-notes-history > p {
+  margin: .25rem 0 .5rem;
+  color: var(--text-muted);
+  font-size: .7rem;
+}
+
+.document-notes-history textarea {
+  display: block;
+  box-sizing: border-box;
+  width: 100%;
+  margin-bottom: .5rem;
+  padding: .5rem;
+  color: var(--text);
+  background: var(--card);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  font: inherit;
+  resize: vertical;
+}
+
+.document-notes-history details {
+  margin-top: 1rem;
+  border-top: 1px solid var(--border);
+}
+
+.document-notes-history summary {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: .75rem 0;
+  color: var(--text);
+  font-size: .75rem;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.document-notes-history details[open] summary svg {
+  transform: rotate(180deg);
+}
+
+.document-notes-history details > p {
+  color: var(--text-muted);
+  font-size: .7rem;
+}
+
+.document-notes-history ol {
+  padding: 0;
+  list-style: none;
+}
+
+.document-notes-history .action-disclosure li {
+  display: block;
+  padding-bottom: .5rem;
+  border-bottom: 1px solid var(--border);
+}
+
+.document-notes-history .action-disclosure li time {
+  margin-left: .5rem;
+  color: var(--text-muted);
+  font-weight: 400;
+}
+
+.document-notes-history .action-disclosure li p {
+  margin: .3rem 0 0;
+  color: var(--text);
+}
