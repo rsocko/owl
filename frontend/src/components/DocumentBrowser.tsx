@@ -1,7 +1,7 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { FileText } from 'lucide-react';
-import { endpoints } from '../lib/api';
+import { ApiError, endpoints } from '../lib/api';
 import '../styles/document-browser.css';
 
 type Named = { id: number; name: string };
@@ -10,6 +10,9 @@ type Catalog = { views: SavedView[]; correspondents: Named[]; document_types: Na
 type Group = { id: string; name: string; view_ids: number[] };
 type Document = { id: number; title: string; created?: string; correspondent?: number | null; document_type?: number | null; tags?: number[] };
 type Page = { results: Document[]; count: number; next_page: number | null };
+type ViewRefinements = { saved_view?: number; search?: string; correspondent?: number; document_type?: number; tag?: number; ordering?: string };
+type ViewPreview = { source_id: number | null; revision: string | null; can_update: boolean | null; writes_enabled: boolean; filter_rules: Array<{ rule_type: number; value: string | null }>; sort_field: string; sort_reverse: boolean };
+type ViewSaveState = { query: string; refinements: ViewRefinements; preview: ViewPreview };
 
 const message = (error: unknown) => error instanceof Error ? error.message : 'The request failed.';
 
@@ -40,11 +43,21 @@ export default function DocumentBrowser() {
   const [managing, setManaging] = useState(false);
   const [catalogRevision, setCatalogRevision] = useState(0);
   const [pageRevision, setPageRevision] = useState(0);
+  const [saveMode, setSaveMode] = useState<'create' | 'update' | null>(null);
+  const [saveState, setSaveState] = useState<ViewSaveState | null>(null);
+  const [saveName, setSaveName] = useState('');
+  const [saveBusy, setSaveBusy] = useState(false);
+  const [saveError, setSaveError] = useState('');
+  const [saveUncertain, setSaveUncertain] = useState(false);
+  const [saveStale, setSaveStale] = useState(false);
+  const [saveNotice, setSaveNotice] = useState('');
   const selectedView = params.get('saved_view') || '';
   const selectedPage = Number(params.get('page') || '1');
   const filter = viewSearch.trim().toLocaleLowerCase();
   const view = catalog?.views.find((item) => String(item.id) === selectedView);
   const requestQuery = params.toString();
+  const currentQuery = useRef(requestQuery);
+  currentQuery.current = requestQuery;
 
   useEffect(() => {
     let active = true;
@@ -70,6 +83,69 @@ export default function DocumentBrowser() {
   }, [requestQuery, pageRevision]);
 
   useEffect(() => { setQuery(params.get('search') || ''); }, [params]);
+  useEffect(() => { setSaveMode(null); setSaveState(null); setSaveError(''); }, [requestQuery]);
+
+  const previewSave = async (mode: 'create' | 'update') => {
+    const refinements: ViewRefinements = {};
+    for (const key of ['saved_view', 'correspondent', 'document_type', 'tag'] as const) {
+      const value = params.get(key);
+      if (value) refinements[key] = Number(value);
+    }
+    for (const key of ['search', 'ordering'] as const) {
+      const value = params.get(key);
+      if (value) refinements[key] = value;
+    }
+    setSaveMode(mode);
+    setSaveState(null);
+    setSaveName(mode === 'create' && view ? `${view.name} copy` : '');
+    setSaveError('');
+    setSaveNotice('');
+    setSaveUncertain(false);
+    setSaveStale(false);
+    setSaveBusy(true);
+    try {
+      const preview = await endpoints.documentViews.previewView(refinements) as ViewPreview;
+      setSaveState({ query: requestQuery, refinements, preview });
+    } catch (error) {
+      setSaveError(message(error));
+    } finally {
+      setSaveBusy(false);
+    }
+  };
+  const saveView = async () => {
+    if (!saveMode || !saveState || saveState.query !== requestQuery || saveBusy || saveUncertain || saveStale) return;
+    const { refinements, preview } = saveState;
+    if (!preview.writes_enabled || (saveMode === 'update' && (preview.can_update !== true || !preview.source_id || !preview.revision))) return;
+    setSaveBusy(true);
+    setSaveError('');
+    try {
+      let result: { id: number; name: string };
+      if (saveMode === 'create') {
+        result = await endpoints.documentViews.createView({
+          ...refinements, name: saveName.trim(), ...(preview.revision ? { expected_revision: preview.revision } : {}),
+        }) as { id: number; name: string };
+      } else {
+        const { saved_view: _savedView, ...changes } = refinements;
+        result = await endpoints.documentViews.updateView(preview.source_id!, {
+          ...changes, expected_revision: preview.revision,
+        }) as { id: number; name: string };
+      }
+      setSaveMode(null);
+      setSaveState(null);
+      setSaveNotice(`Saved "${result.name}" in Paperless.`);
+      setCatalogRevision((current) => current + 1);
+      if (currentQuery.current === saveState.query) setParams({ saved_view: String(result.id) });
+    } catch (error) {
+      setSaveError(message(error));
+      const code = error instanceof ApiError
+        ? (error.details as { error?: { code?: string }; detail?: { code?: string } } | undefined)
+        : undefined;
+      if (!(error instanceof ApiError) || error.status >= 500 || code?.error?.code === 'paperless_write_unconfirmed' || code?.detail?.code === 'paperless_write_unconfirmed') setSaveUncertain(true);
+      if (code?.error?.code === 'saved_view_changed' || code?.detail?.code === 'saved_view_changed') setSaveStale(true);
+    } finally {
+      setSaveBusy(false);
+    }
+  };
 
   const update = (changes: Record<string, string>, resetPage = true) => {
     const next = new URLSearchParams(params);
@@ -167,9 +243,31 @@ export default function DocumentBrowser() {
               <option value="due-unavailable" disabled>Due date · unavailable</option>
             </select></label>
             <button type="button" className="btn" onClick={() => selectView(selectedView)}>Reset refinements</button>
+            <button type="button" className="btn" disabled={saveBusy} onClick={() => void previewSave('create')}>Save as view</button>
+            {selectedView ? <button type="button" className="btn" disabled={saveBusy} onClick={() => void previewSave('update')}>Update view</button> : null}
           </div>
-          <p>Due-date sorting is unavailable because due dates are deployment-specific Paperless custom fields.</p>
+          <p>Due-date sorting is unavailable because supported Paperless versions and due-date fields cannot be verified reliably.</p>
+          {saveNotice ? <p role="status">{saveNotice}</p> : null}
         </div>
+        {saveMode ? <section className="browser-save-view" aria-label={saveMode === 'create' ? 'Save as view' : 'Update view'}>
+          <h3>{saveMode === 'create' ? 'Save as a new Paperless view' : `Update ${view?.name || 'saved view'}`}</h3>
+          {saveBusy && !saveState ? <p role="status">Checking Paperless view…</p> : null}
+          {saveState?.query === requestQuery ? <>
+            <p>{saveState.preview.filter_rules.length} saved rules · Sort: {saveState.preview.sort_field} ({saveState.preview.sort_reverse ? 'descending' : 'ascending'}). Existing rules are preserved.</p>
+            {saveMode === 'create' ? <>
+              <p>New views use your Paperless account’s default sharing and display settings.</p>
+              <label className="browser-label">View name <input value={saveName} maxLength={128} onChange={(event) => setSaveName(event.target.value)} /></label>
+            </> : <p>Paperless does not provide an atomic update; a concurrent edit could still be overwritten.</p>}
+            {!saveState.preview.writes_enabled ? <p role="alert">Paperless writes are disabled in OWL.</p> : null}
+            {saveMode === 'update' && saveState.preview.can_update !== true ? <p role="alert">Paperless did not confirm permission to update this view.</p> : null}
+            <button type="button" className="btn" disabled={saveBusy || saveUncertain || saveStale || !saveState.preview.writes_enabled || (saveMode === 'create' ? !saveName.trim() : saveState.preview.can_update !== true)} onClick={() => void saveView()}>
+              {saveBusy ? 'Saving…' : saveMode === 'create' ? 'Create view' : 'Save updates'}
+            </button>{' '}
+          </> : null}
+          <button type="button" className="btn" disabled={saveBusy} onClick={() => { setSaveMode(null); setSaveState(null); }}>Cancel</button>
+          {saveError && !saveUncertain ? <> <button type="button" className="btn" disabled={saveBusy} onClick={() => void previewSave(saveMode)}>Preview again</button></> : null}
+          {saveError ? <p role="alert">{saveError}{saveUncertain ? ' Check Paperless before trying again.' : ' Adjust the selection or preview again.'}</p> : null}
+        </section> : null}
         {managing && catalog && groupsLoaded ? <section className="browser-group-editor" aria-label="Manage view groups">
           <h3>Manage view groups</h3>
           <p>Groups are stored by OWL; the saved views remain in Paperless.</p>

@@ -35,3 +35,14 @@ it('warns against retrying a note whose save outcome is unknown', async () => {
   expect(await screen.findByRole('alert')).toHaveTextContent('Check Paperless before trying again');
   expect(screen.getByLabelText('Add a shared document note')).toHaveValue('Follow up');
 });
+
+it('reports unsaved note drafts to its host until saved', async () => {
+  const onDirtyChange = vi.fn();
+  post.mockResolvedValue({});
+  get.mockResolvedValue({ events: [], completion_notes: [] });
+  render(<DocumentNotesHistory documentId={42} onDirtyChange={onDirtyChange} />);
+  fireEvent.change(screen.getByLabelText('Add a shared document note'), { target: { value: 'Follow up' } });
+  expect(onDirtyChange).toHaveBeenLastCalledWith(true);
+  fireEvent.click(screen.getByRole('button', { name: 'Save to Paperless' }));
+  await waitFor(() => expect(onDirtyChange).toHaveBeenLastCalledWith(false));
+});

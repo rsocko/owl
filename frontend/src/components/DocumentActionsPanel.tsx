@@ -168,6 +168,7 @@ export default function DocumentActionsPanel({
   const [draft, setDraft] = useState<DocumentActionDraft>(() => documentActionDraft(selectedAction));
   const [newActionOpen, setNewActionOpen] = useState(false);
   const [newAction, setNewAction] = useState<DocumentActionDraft>(() => documentActionDraft());
+  const [noteDirty, setNoteDirty] = useState(false);
   const [createError, setCreateError] = useState('');
   const [saveError, setSaveError] = useState('');
   const [confirmNotAction, setConfirmNotAction] = useState<DocumentAction | null>(null);
@@ -245,8 +246,8 @@ export default function DocumentActionsPanel({
   const valid = validActionDraft(draft);
 
   useEffect(() => {
-    onDirtyChange?.(dirty || newActionDirty);
-  }, [dirty, newActionDirty, onDirtyChange]);
+    onDirtyChange?.(dirty || newActionDirty || noteDirty);
+  }, [dirty, newActionDirty, noteDirty, onDirtyChange]);
 
   useEffect(() => {
     if (!selectedAction || paymentCheck?.state !== 'checking') return;
@@ -401,7 +402,7 @@ export default function DocumentActionsPanel({
         />
       ) : null}
       {newActionOpen && dirty ? <p>Save or discard the selected action before adding another.</p> : null}
-      {documentId ? <DocumentNotesHistory documentId={documentId} /> : null}
+      {documentId ? <DocumentNotesHistory documentId={documentId} onDirtyChange={setNoteDirty} /> : null}
 
       {!loading && !error && !actions.length ? (
         <EmptyState title="No action analysis yet" desc="Refresh analysis or add an action manually." />

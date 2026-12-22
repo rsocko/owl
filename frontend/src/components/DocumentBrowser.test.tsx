@@ -1,12 +1,21 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { endpoints } from '../lib/api';
+import { ApiError, endpoints } from '../lib/api';
 import DocumentBrowser from './DocumentBrowser';
 
 vi.mock('../lib/api', () => ({
+  ApiError: class ApiError extends Error {
+    status: number;
+    details: unknown;
+    constructor(message: string, status: number, details?: unknown) {
+      super(message);
+      this.status = status;
+      this.details = details;
+    }
+  },
   endpoints: {
-    documentViews: { browseCatalog: vi.fn(), browseDocuments: vi.fn(), groups: vi.fn(), saveGroups: vi.fn() },
+    documentViews: { browseCatalog: vi.fn(), browseDocuments: vi.fn(), groups: vi.fn(), saveGroups: vi.fn(), previewView: vi.fn(), createView: vi.fn(), updateView: vi.fn() },
     documents: { thumbnailUrl: (id: number) => `/thumb/${id}` },
   },
 }));
@@ -73,5 +82,60 @@ describe('DocumentBrowser', () => {
     expect(image).not.toBeNull();
     fireEvent.error(image!);
     expect(screen.getByText('Preview unavailable')).toBeInTheDocument();
+  });
+
+  it('previews and creates a view from the active refinements', async () => {
+    vi.mocked(endpoints.documentViews.previewView).mockResolvedValue({
+      source_id: null, revision: null, can_update: null, writes_enabled: true,
+      filter_rules: [{ rule_type: 20, value: 'electric' }], sort_field: 'created', sort_reverse: true,
+    });
+    vi.mocked(endpoints.documentViews.createView).mockResolvedValue({ id: 8, name: 'Electric' });
+    render(<MemoryRouter><DocumentBrowser /></MemoryRouter>);
+    await screen.findByRole('link', { name: 'Bill' });
+    fireEvent.change(screen.getByRole('searchbox', { name: 'Search all documents' }), { target: { value: 'electric' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Search' }));
+    fireEvent.change(screen.getByRole('combobox', { name: 'Sort' }), { target: { value: '-created' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save as view' }));
+    fireEvent.change(await screen.findByRole('textbox', { name: 'View name' }), { target: { value: 'Electric' } });
+    expect(endpoints.documentViews.previewView).toHaveBeenCalledWith({ search: 'electric', ordering: '-created' });
+    fireEvent.click(screen.getByRole('button', { name: 'Create view' }));
+    await waitFor(() => expect(endpoints.documentViews.createView).toHaveBeenCalledWith({ search: 'electric', ordering: '-created', name: 'Electric' }));
+    expect(await screen.findByText('Saved "Electric" in Paperless.')).toBeInTheDocument();
+    await waitFor(() => expect(endpoints.documentViews.browseDocuments).toHaveBeenLastCalledWith('saved_view=8'));
+  });
+
+  it('requires confirmed permission and a revision before updating a view', async () => {
+    vi.mocked(endpoints.documentViews.previewView).mockResolvedValueOnce({
+      source_id: 7, revision: 'revision', can_update: false, writes_enabled: true, filter_rules: [], sort_field: 'created', sort_reverse: true,
+    }).mockResolvedValueOnce({
+      source_id: 7, revision: 'revision', can_update: true, writes_enabled: true, filter_rules: [], sort_field: 'created', sort_reverse: true,
+    });
+    vi.mocked(endpoints.documentViews.updateView).mockRejectedValue(new ApiError('The Paperless view changed; preview it again before saving', 409, { error: { code: 'saved_view_changed' } }));
+    render(<MemoryRouter><DocumentBrowser /></MemoryRouter>);
+    fireEvent.click(await screen.findByRole('button', { name: 'Invoices' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Update view' }));
+    expect(await screen.findByText('Paperless did not confirm permission to update this view.')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Save updates' })).toBeDisabled();
+    fireEvent.click(screen.getByRole('button', { name: 'Update view' }));
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Save updates' })).toBeEnabled());
+    fireEvent.click(screen.getByRole('button', { name: 'Save updates' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('The Paperless view changed');
+    expect(endpoints.documentViews.updateView).toHaveBeenCalledWith(7, { expected_revision: 'revision' });
+    expect(screen.getByRole('button', { name: 'Save updates' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Preview again' })).toBeEnabled();
+  });
+
+  it('prevents an immediate retry after an unconfirmed write', async () => {
+    vi.mocked(endpoints.documentViews.previewView).mockResolvedValue({
+      source_id: null, revision: null, can_update: null, writes_enabled: true, filter_rules: [], sort_field: 'created', sort_reverse: true,
+    });
+    vi.mocked(endpoints.documentViews.createView).mockRejectedValue(new ApiError('Write unconfirmed.', 502, { error: { code: 'paperless_write_unconfirmed' } }));
+    render(<MemoryRouter><DocumentBrowser /></MemoryRouter>);
+    await screen.findByRole('link', { name: 'Bill' });
+    fireEvent.click(screen.getByRole('button', { name: 'Save as view' }));
+    fireEvent.change(await screen.findByRole('textbox', { name: 'View name' }), { target: { value: 'Bills' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Create view' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('Check Paperless before trying again.');
+    expect(screen.getByRole('button', { name: 'Create view' })).toBeDisabled();
   });
 });

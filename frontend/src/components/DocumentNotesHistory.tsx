@@ -23,7 +23,7 @@ type Projection = { id: string; action_title: string; state: string; last_error:
 type History = { events: HistoryEvent[]; completion_notes: Projection[] };
 
 /** Shared document notes and recorded history, independent of any selected action. */
-export default function DocumentNotesHistory({ documentId }: { documentId: number }) {
+export default function DocumentNotesHistory({ documentId, onDirtyChange }: { documentId: number; onDirtyChange?: (dirty: boolean) => void }) {
   const [open, setOpen] = useState(false);
   const [history, setHistory] = useState<History | null>(null);
   const [note, setNote] = useState('');
@@ -31,6 +31,11 @@ export default function DocumentNotesHistory({ documentId }: { documentId: numbe
   const [busy, setBusy] = useState(false);
   const activeDocument = useRef(documentId);
   activeDocument.current = documentId;
+
+  useEffect(() => {
+    onDirtyChange?.(Boolean(note) || busy);
+  }, [note, busy, onDirtyChange]);
+  useEffect(() => () => onDirtyChange?.(false), [onDirtyChange]);
 
   const load = useCallback(async () => {
     try {
