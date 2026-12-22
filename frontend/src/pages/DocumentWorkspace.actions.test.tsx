@@ -1490,6 +1490,8 @@ describe('DocumentWorkspace actions mode', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'Confirm match' }));
     const dialog = screen.getByRole('dialog', { name: 'Confirm this transaction?' });
+    expect(within(dialog).getByText(/action stays open and other candidates remain available/)).toBeInTheDocument();
+    expect(within(dialog).queryByRole('button', { name: /complete/i })).not.toBeInTheDocument();
     fireEvent.click(within(dialog).getByRole('button', { name: 'Record match' }));
 
     await waitFor(() => expect(reviewPaymentCandidateMock).toHaveBeenCalledWith('1', {
