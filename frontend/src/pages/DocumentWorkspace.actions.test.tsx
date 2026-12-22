@@ -727,6 +727,22 @@ describe('DocumentWorkspace actions mode', () => {
     expect(updateActionMock).not.toHaveBeenCalled();
   });
 
+  it('shows available amounts for possible receipts, including zero', async () => {
+    const receipt = (id: number, amount?: string | number | null) => ({
+      document: { id, title: `Receipt ${id}`, amount, thumbnail_url: `/thumb/${id}`, preview_url: `/preview/${id}` },
+      suggested: true,
+      recommendation: { source_document_id: id, target_document_id: 101, relationship_type: 'supports',
+        confidence: 0.9, reason_codes: ['possible_payment_receipt'], priority_adjustment: 0, priority_explanation: '' },
+    });
+    relationshipCandidatesMock.mockResolvedValue({ candidates: [receipt(404, '24.50'), receipt(405, 0), receipt(406, null)] });
+    renderWorkspace();
+    fireEvent.click(await screen.findByText('Review documents (1 linked, 3 possible)'));
+    const card = (title: string) => screen.getByText(title).closest('article')!;
+    expect(within(card('Receipt 404')).getByText('Amount: 24.50')).toBeInTheDocument();
+    expect(within(card('Receipt 405')).getByText('Amount: 0')).toBeInTheDocument();
+    expect(within(card('Receipt 406')).queryByText(/Amount:/)).not.toBeInTheDocument();
+  });
+
   it('links a suggested receipt without completing the payment', async () => {
     relationshipCandidatesMock.mockResolvedValue({ candidates: [{
       document: { id: 404, title: 'Receipt 404', thumbnail_url: '/thumb/404', preview_url: '/preview/404' },
