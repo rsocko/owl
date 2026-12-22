@@ -41,6 +41,46 @@ def _document(**overrides):
     }
 
 
+@pytest.mark.parametrize(
+    ("tags", "expected"),
+    [([1], True), ([2], False), ([], False), ([99], None), ([1, 99], True), (None, None)],
+)
+def test_related_document_inbox_status_uses_paperless_tags(tags, expected):
+    payload = intake_review._relationship_document_payload(
+        _document(tags=tags),
+        {
+            "correspondents": [],
+            "document_types": [],
+            "tags": [{"id": 1, "name": " INBOX "}, {"id": 2, "name": "Filed"}],
+        },
+    )
+    assert payload["in_inbox"] is expected
+
+
+def test_related_documents_endpoint_returns_current_inbox_status(client, mock_paperless, monkeypatch):
+    monkeypatch.setattr(intake_review, "_taxonomy_cache", None)
+    monkeypatch.setattr(
+        intake_review,
+        "list_document_relationships",
+        lambda _document_id: [
+            {"source_document_id": 42, "target_document_id": 43},
+            {"source_document_id": 42, "target_document_id": 44},
+        ],
+    )
+    mock_paperless.get_document.side_effect = lambda document_id: _document(
+        id=document_id, tags=[1] if document_id == 43 else [2]
+    )
+
+    response = client.get("/api/intake/documents/42/relationships")
+
+    assert response.status_code == 200
+    documents = [item["related_document"] for item in response.json()["relationships"]]
+    assert [(document["id"], document["in_inbox"]) for document in documents] == [
+        (43, True),
+        (44, False),
+    ]
+
+
 def test_list_intake_documents_uses_inbox_tag_independent_of_action_queue_settings(
     client, mock_paperless
 ):
