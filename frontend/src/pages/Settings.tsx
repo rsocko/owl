@@ -160,6 +160,15 @@ function getErrorMessage(error: unknown) {
   return error instanceof Error ? error.message : 'Something went wrong.';
 }
 
+function getExternalUrl(value: string): string | null {
+  try {
+    const url = new URL(value.trim());
+    return url.protocol === 'http:' || url.protocol === 'https:' ? url.href : null;
+  } catch {
+    return null;
+  }
+}
+
 function normalizeSchedules(payload?: SchedulesResponse | null): ScheduleDrafts {
   return {
     statement_discovery: {
@@ -261,6 +270,7 @@ export default function Settings() {
     verifySsl: true,
     timeoutSeconds: 30,
   });
+  const tyrionUrl = getExternalUrl(tyrion.baseUrl);
   const [schedules, setSchedules] = useState<ScheduleDrafts>(normalizeSchedules());
   const [modelsInfo, setModelsInfo] = useState<ModelsResponse | null>(null);
   const [llmTestResult, setLlmTestResult] = useState<LlmTestResponse | null>(null);
@@ -806,6 +816,11 @@ export default function Settings() {
                 <div className="text-muted">Tests use the saved configuration, not unsaved changes.</div>
               </div>
               <div className="btn-group">
+                {tyrionUrl ? (
+                  <a className="btn" href={tyrionUrl} target="_blank" rel="noopener noreferrer">
+                    Open Tyrion (new tab)
+                  </a>
+                ) : null}
                 <Button
                   variant="primary"
                   onClick={() => void handleSaveTyrion()}

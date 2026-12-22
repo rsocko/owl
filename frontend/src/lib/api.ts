@@ -351,10 +351,10 @@ export const endpoints = {
       api.get(`/api/intake/documents/${id}/relationships`, signal),
     relationshipDismissals: (id: string | number, signal?: AbortSignal) =>
       api.get(`/api/intake/documents/${id}/relationship-dismissals`, signal),
-    dismissRelationship: (id: string | number, otherId: number) =>
-      api.put(`/api/intake/documents/${id}/relationship-dismissals/${otherId}`),
-    restoreRelationship: (id: string | number, otherId: number) =>
-      api.delete(`/api/intake/documents/${id}/relationship-dismissals/${otherId}`),
+    dismissRelationship: (id: string | number, otherId: number, scope: 'related' | 'payment' = 'related') =>
+      api.put(`/api/intake/documents/${id}/relationship-dismissals/${otherId}?scope=${scope}`),
+    restoreRelationship: (id: string | number, otherId: number, scope: 'related' | 'payment' = 'related') =>
+      api.delete(`/api/intake/documents/${id}/relationship-dismissals/${otherId}?scope=${scope}`),
     relationshipCandidates: (id: string | number, query?: string, filters?: {
       correspondent?: string;
       documentType?: string;
@@ -519,7 +519,7 @@ export const endpoints = {
     graph: (actionId: number) => api.get(`/api/relationships/graph?action_id=${actionId}`),
     propose: (body: unknown) => api.post('/api/relationships/propose', body),
     create: (body: unknown) => api.post('/api/relationships', body),
-    createPaymentEvidence: (body: { left_document_id: number; right_document_id: number }) =>
+    createPaymentEvidence: (body: { left_document_id: number; right_document_id: number; existing_relationship_only?: boolean }) =>
       api.post('/api/relationships/payment-evidence', body),
     remove: (id: string) => api.delete(`/api/relationships/${id}`),
     projectionHealth: () => api.get('/api/relationships/projection-health'),

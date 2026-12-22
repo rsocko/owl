@@ -1,0 +1,62 @@
+import { fireEvent, render, screen } from '@testing-library/react';
+import { MemoryRouter, Route, Routes } from 'react-router-dom';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import DocumentViewerModal from './DocumentViewerModal';
+
+const metadata = vi.hoisted(() => vi.fn());
+
+vi.mock('../lib/api', () => ({
+  endpoints: {
+    documents: {
+      metadata,
+      previewUrl: (id: number) => `/preview/${id}`,
+      downloadUrl: (id: number) => `/download/${id}`,
+    },
+  },
+}));
+vi.mock('./MonarchDeliveryAction', () => ({ default: () => null }));
+vi.mock('./document-workspace/DocumentPreviewPane', () => ({ default: () => null }));
+
+function renderViewer(paperlessUrl?: string) {
+  return render(
+    <MemoryRouter initialEntries={['/source']}>
+      <Routes>
+        <Route path="/source" element={<DocumentViewerModal documentId={42} paperlessUrl={paperlessUrl} onClose={() => {}} />} />
+        <Route path="/document-views/:documentId" element={<div>OWL document details</div>} />
+      </Routes>
+    </MemoryRouter>,
+  );
+}
+
+describe('DocumentViewerModal navigation', () => {
+  beforeEach(() => { metadata.mockReset(); });
+
+  it('opens the document in OWL or in a new tab, separately from the PDF and Paperless', async () => {
+    metadata.mockResolvedValue({ paperless_url: 'https://paperless.test/documents/42/details' });
+    renderViewer();
+
+    expect(await screen.findByRole('link', { name: 'Open in Paperless' })).toHaveAttribute(
+      'href', 'https://paperless.test/documents/42/details',
+    );
+    expect(screen.getByRole('link', { name: 'OWL in new tab' })).toHaveAttribute('href', '/document-views/42');
+    expect(screen.getByRole('link', { name: 'OWL in new tab' })).toHaveAttribute('target', '_blank');
+    expect(screen.getByRole('link', { name: 'PDF in new tab' })).toHaveAttribute('href', '/preview/42');
+    fireEvent.click(screen.getByRole('link', { name: 'Open in OWL' }));
+    expect(screen.getByText('OWL document details')).toBeInTheDocument();
+  });
+
+  it('uses the supplied Paperless link without a metadata request', () => {
+    renderViewer('https://paperless.test/documents/42/details');
+    expect(screen.getByRole('link', { name: 'Open in Paperless' })).toHaveAttribute(
+      'href', 'https://paperless.test/documents/42/details',
+    );
+    expect(metadata).not.toHaveBeenCalled();
+  });
+
+  it('reports an unavailable Paperless link without hiding OWL navigation', async () => {
+    metadata.mockImplementation(() => Promise.reject(new Error('Unavailable')));
+    renderViewer();
+    expect(await screen.findByText('Could not load Paperless link')).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Open in OWL' })).toBeInTheDocument();
+  });
+});

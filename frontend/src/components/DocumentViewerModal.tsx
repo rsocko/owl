@@ -1,4 +1,5 @@
-import { useCallback, useEffect } from 'react';
+import { useCallback, useEffect, useState } from 'react';
+import { Link } from 'react-router-dom';
 import { endpoints, type DocumentSummaryModel } from '../lib/api';
 import DocumentSummary from './DocumentSummary';
 import MonarchDeliveryAction from './MonarchDeliveryAction';
@@ -27,6 +28,27 @@ export default function DocumentViewerModal({
 }: DocumentViewerModalProps) {
   const previewSrc = endpoints.documents.previewUrl(documentId);
   const downloadUrl = endpoints.documents.downloadUrl(documentId);
+  const [paperlessLookup, setPaperlessLookup] = useState<{
+    documentId: number;
+    url: string | null;
+    failed: boolean;
+  } | null>(null);
+  const resolvedPaperlessUrl = paperlessUrl || (paperlessLookup?.documentId === documentId ? paperlessLookup.url : null);
+
+  useEffect(() => {
+    if (paperlessUrl) return;
+    let cancelled = false;
+    endpoints.documents.metadata(documentId)
+      .then(
+        (metadata) => {
+          if (!cancelled) setPaperlessLookup({ documentId, url: metadata.paperless_url ?? null, failed: false });
+        },
+        () => {
+          if (!cancelled) setPaperlessLookup({ documentId, url: null, failed: true });
+        },
+      );
+    return () => { cancelled = true; };
+  }, [documentId, paperlessUrl]);
 
   const handleKeyDown = useCallback(
     (e: KeyboardEvent) => {
@@ -65,16 +87,24 @@ export default function DocumentViewerModal({
           </div>
           <div className="doc-viewer-header-actions">
             <MonarchDeliveryAction documentId={documentId} />
-            {paperlessUrl && (
-              <a href={paperlessUrl} target="_blank" rel="noreferrer">
-                📄 View in Paperless
+            <Link to={`/document-views/${documentId}`}>Open in OWL</Link>
+            <Link to={`/document-views/${documentId}`} target="_blank" rel="noopener noreferrer">
+              OWL in new tab
+            </Link>
+            {resolvedPaperlessUrl ? (
+              <a href={resolvedPaperlessUrl} target="_blank" rel="noopener noreferrer">
+                Open in Paperless
               </a>
-            )}
+            ) : paperlessLookup?.documentId === documentId ? (
+              <span className="doc-viewer-link-status" role="status">
+                {paperlessLookup.failed ? 'Could not load Paperless link' : 'Paperless link unavailable'}
+              </span>
+            ) : null}
             <a href={downloadUrl} download>
               ⬇ Download
             </a>
             <a href={previewSrc} target="_blank" rel="noreferrer">
-              ↗ New Tab
+              PDF in new tab
             </a>
           </div>
           <button className="doc-viewer-close-btn" onClick={onClose} title="Close (Esc)">
@@ -86,7 +116,7 @@ export default function DocumentViewerModal({
             previewUrl={previewSrc}
             title={summary ? documentSummaryLabel(summary) : title ?? 'Document preview'}
             iframeTitle={summary ? documentSummaryLabel(summary) : title ?? 'Document preview'}
-            paperlessUrl={paperlessUrl}
+            paperlessUrl={resolvedPaperlessUrl}
           />
         </div>
       </div>

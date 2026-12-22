@@ -42,7 +42,6 @@ describe('DocumentActionsPanel urgency', () => {
 
     expect(firstAction()).toContain('Action 2');
   });
-
   it('lets the operator edit or discard urgency before saving', () => {
     const selected = action(1, 'LOW');
     const onSave = vi.fn(async () => undefined);
