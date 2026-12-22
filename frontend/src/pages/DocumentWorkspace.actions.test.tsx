@@ -1210,7 +1210,7 @@ describe('DocumentWorkspace actions mode', () => {
 
     expect(await screen.findByText('Do the work')).toBeInTheDocument();
     expect(screen.getByRole('link', { name: /Pay online/ })).toHaveAttribute('href', 'https://example.com/pay');
-    expect(screen.getByRole('link', { name: /Call 5551234567/ })).toHaveAttribute('href', 'tel:5551234567');
+    expect(screen.getByRole('link', { name: /Call 555-123-4567/ })).toHaveAttribute('href', 'tel:5551234567');
     expect(screen.getByRole('link', { name: /Email billing@example.com/ })).toHaveAttribute('href', 'mailto:billing@example.com');
     expect(screen.getByRole('link', { name: /More information/ })).toHaveAttribute('href', 'https://example.com/info');
     expect(screen.getByText('A payment is due.')).toBeInTheDocument();

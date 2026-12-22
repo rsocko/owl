@@ -7,6 +7,7 @@ import {
   DOCUMENT_ACTION_TYPES,
   documentActionFieldSchema,
   documentActionDraft,
+  formatActionPhone,
   normalizeDocumentActionType,
   type DocumentAction,
   type DocumentActionDraft,
@@ -1094,7 +1095,7 @@ function QuickWorkLinks({ action }: { action: DocumentAction }) {
   };
   if (action.recommended_cta?.url) addLink(action.recommended_cta.label || 'Open action link', action.recommended_cta.url);
   if (action.extracted_data?.payment_url) addLink('Pay online', action.extracted_data.payment_url);
-  if (action.extracted_data?.phone) addLink(`Call ${action.extracted_data.phone}`, `tel:${action.extracted_data.phone}`);
+  if (action.extracted_data?.phone) addLink(`Call ${formatActionPhone(action.extracted_data.phone)}`, `tel:${action.extracted_data.phone}`);
   if (action.extracted_data?.email) addLink(`Email ${action.extracted_data.email}`, `mailto:${action.extracted_data.email}`);
   for (const link of action.extracted_data?.links ?? []) {
     if (!/^https?:\/\//i.test(link.url.trim())) continue;

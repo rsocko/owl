@@ -106,6 +106,18 @@ export function formatDocumentActionType(type: string): string {
   return label.charAt(0).toUpperCase() + label.slice(1);
 }
 
+export function formatActionPhone(value: string): string {
+  const phone = value.trim();
+  const match = phone.match(/^(\+?[\d\s().-]+?)(\s*(?:ext\.?|x|#)\s*\d+)?$/i);
+  if (!match) return value;
+  const digits = match[1].replace(/\D/g, '');
+  const hasCountryCode = digits.length === 11 && digits.startsWith('1');
+  if ((!hasCountryCode && digits.length !== 10) || (phone.startsWith('+') && !hasCountryCode)) return value;
+  const national = hasCountryCode ? digits.slice(1) : digits;
+  const prefix = hasCountryCode ? (phone.startsWith('+') ? '+1-' : '1-') : '';
+  return `${prefix}${national.slice(0, 3)}-${national.slice(3, 6)}-${national.slice(6)}${match[2] || ''}`;
+}
+
 export function documentActionFieldSchema(type: string) {
   if (Object.hasOwn(DOCUMENT_ACTION_FIELD_SCHEMA, type)) {
     return DOCUMENT_ACTION_FIELD_SCHEMA[type as DocumentActionType];
