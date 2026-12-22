@@ -256,7 +256,14 @@ grouping fields let MC present related work without collapsing task identity:
 
 A split creates a new OWL ID and therefore a new MC task. A merge preserves the
 survivor ID and returns the absorbed ID as a non-ready, dismissed reconciliation
-record so MC can cancel the old task instead of leaving it orphaned.
+record so MC can cancel the old task instead of leaving it orphaned. The same
+projection applies to actions superseded by a linked document, even when their
+stored OWL status remains pending or snoozed. Superseded records have
+`action_ready=false`, `status=dismissed`, no source actions, and a
+`superseded_by_action_id`; they are included in `status=dismissed` results, not
+open-status results. MC must retire existing tasks for these records and must not
+create new open tasks from them. This connector projection does not change OWL's
+stored lifecycle status.
 
 ### Readiness and review fields
 
