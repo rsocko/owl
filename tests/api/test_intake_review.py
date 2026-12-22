@@ -327,6 +327,7 @@ def test_core_does_not_replace_saved_metadata_when_paperless_fails(client, mock_
     response = client.get("/api/intake/documents/42/core?refresh_action_metadata=true")
 
     assert response.status_code == 502
+    assert "Paperless unavailable" not in response.text
     db = get_session()
     try:
         action = db.query(Action).filter_by(document_id=42).one()

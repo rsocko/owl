@@ -373,7 +373,7 @@ def _raise_paperless_error(exc: Exception, operation: str) -> None:
         status_code=502,
         detail={
             "code": "paperless_request_failed",
-            "message": f"Paperless failed while {operation}: {exc}",
+            "message": f"Paperless failed while {operation}.",
         },
     ) from exc
 
