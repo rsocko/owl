@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import sqlite3
 from concurrent.futures import ThreadPoolExecutor
-from datetime import date
+from datetime import UTC, date, datetime, timedelta
 from threading import Barrier
 
 import pytest
@@ -29,6 +29,33 @@ from doc_intelligence_hub.modules.statements.models import (
 )
 
 DEPLOYMENT_ID = "paperless:test-deployment"
+
+
+def test_connection_test_records_do_not_overwrite_newer_tests_or_changed_settings(tmp_path) -> None:
+    db = Database(str(tmp_path / "statements.db"))
+    try:
+        update = ExternalSignalConnectionUpdate(base_url="https://tyrion.test")
+        db.update_external_signal_connection(DEPLOYMENT_ID, update)
+        connection = db.get_external_signal_credentials(DEPLOYMENT_ID)
+        assert connection is not None
+        first = datetime.now(UTC)
+        second = first + timedelta(seconds=1)
+        db.record_external_signal_test(DEPLOYMENT_ID, "saved", connection, first)
+        db.record_external_signal_test(DEPLOYMENT_ID, "saved", connection, second)
+        db.finish_external_signal_test(DEPLOYMENT_ID, first, "failed")
+        assert db.get_external_signal_last_tested(DEPLOYMENT_ID, "saved", connection) == {
+            "tested_at": second.isoformat(),
+            "status": None,
+        }
+        db.finish_external_signal_test(DEPLOYMENT_ID, second, "connected")
+        assert db.get_external_signal_last_tested(DEPLOYMENT_ID, "saved", connection)["status"] == (
+            "connected"
+        )
+        db.update_external_signal_connection(DEPLOYMENT_ID, update)
+        db.finish_external_signal_test(DEPLOYMENT_ID, second, "connected")
+        assert db.get_external_signal_last_tested(DEPLOYMENT_ID, "saved", connection) is None
+    finally:
+        db.close()
 
 
 def _provider(key: str, correspondent_id: int = 42) -> ProviderCandidate:

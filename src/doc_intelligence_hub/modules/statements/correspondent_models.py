@@ -242,6 +242,8 @@ class ExternalSignalConnection(PolicyModel):
     last_source_generation: str | None = None
     last_source_as_of: datetime | None = None
     last_synced_at: datetime | None = None
+    last_tested_at: datetime | None = None
+    last_test_status: Literal["connected", "unverified", "failed"] | None = None
 
 
 class ExternalSignalConnectionTest(PolicyModel):

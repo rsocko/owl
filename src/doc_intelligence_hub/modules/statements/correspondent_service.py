@@ -171,6 +171,22 @@ class CorrespondentPolicyService:
     def get_external_signal_credentials(self) -> dict[str, Any] | None:
         return self.database.get_external_signal_credentials(self.deployment_id)
 
+    def get_latest_external_signal_source(self) -> dict[str, Any]:
+        return self.database.get_latest_external_signal_source(self.deployment_id)
+
+    def get_external_signal_last_tested(
+        self, source: str, connection: dict[str, Any]
+    ) -> dict[str, Any] | None:
+        return self.database.get_external_signal_last_tested(self.deployment_id, source, connection)
+
+    def record_external_signal_test(
+        self, source: str, connection: dict[str, Any], tested_at: datetime
+    ) -> None:
+        self.database.record_external_signal_test(self.deployment_id, source, connection, tested_at)
+
+    def finish_external_signal_test(self, tested_at: datetime, status: str) -> None:
+        self.database.finish_external_signal_test(self.deployment_id, tested_at, status)
+
     def update_external_signal_connection(
         self, update: ExternalSignalConnectionUpdate
     ) -> ExternalSignalConnection:

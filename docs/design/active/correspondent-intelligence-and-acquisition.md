@@ -443,8 +443,8 @@ token remains server-side in OWL's local application database and is never retur
 browser. Tyrion authenticates the request with the same bearer-token pattern as its other
 server-to-server connector routes and resolves the connector from that authentication. YAML and
 environment configuration under `external_signals` remains an advanced
-deployment alternative. In **Document Sources → External signals**, the user
-selects **Sync Tyrion signals**. OWL requests the latest projection and stores its opaque source generation
+deployment alternative. In **Settings → Tyrion insights connection**, the user
+selects **Sync document signals**. OWL requests the latest projection and stores its opaque source generation
 internally. The generation-addressed endpoint remains available for replay and diagnostics, but
 the implementation detail is not exposed in the UI. OWL accepts at most 6,000 signals per
 response. A repeated generation is a no-op.

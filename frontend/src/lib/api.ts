@@ -131,6 +131,7 @@ export const endpoints = {
       api.delete('/api/statements/external-candidates/connection'),
     testExternalCandidateConnection: () =>
       api.post('/api/statements/external-candidates/connection/test'),
+    syncExternalCandidates: () => api.post('/api/statements/external-candidates/sync'),
     documentPreview: (docId: string) => `/api/statements/documents/${docId}/preview`,
     documentThumb: (docId: string) => `/api/statements/documents/${docId}/thumb`,
     // Series grouping

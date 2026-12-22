@@ -889,9 +889,17 @@ async def get_external_candidate_connection(request: Request) -> ExternalSignalC
     try:
         saved = service.get_external_signal_connection()
         if saved is not None:
+            credentials = service.get_external_signal_credentials()
+            assert credentials is not None
+            last_test = service.get_external_signal_last_tested("saved", credentials)
+            if last_test:
+                saved.last_tested_at = datetime.fromisoformat(last_test["tested_at"])
+                saved.last_test_status = last_test["status"]
             return saved
         config = load_statement_config_from_request(request)
         if config.external_signals.base_url:
+            credentials = _get_effective_external_signal_credentials(request, service)
+            last_test = service.get_external_signal_last_tested("configuration", credentials)
             return ExternalSignalConnection(
                 configured=True,
                 source="configuration",
@@ -899,6 +907,9 @@ async def get_external_candidate_connection(request: Request) -> ExternalSignalC
                 token_configured=resolve_external_signal_token(config) is not None,
                 verify_ssl=config.external_signals.verify_ssl,
                 timeout_seconds=config.external_signals.timeout_seconds,
+                last_tested_at=datetime.fromisoformat(last_test["tested_at"]) if last_test else None,
+                last_test_status=last_test["status"] if last_test else None,
+                **service.get_latest_external_signal_source(),
             )
         return ExternalSignalConnection(configured=False)
     finally:
@@ -948,9 +959,19 @@ async def test_external_candidate_connection(
 ) -> ExternalSignalConnectionTest:
     service = _get_policy_service(request)
     try:
+        source = "saved" if service.get_external_signal_credentials() is not None else "configuration"
         connection = _get_effective_external_signal_credentials(request, service)
+        checked_at = datetime.now(UTC)
+        service.record_external_signal_test(source, connection, checked_at)
     finally:
         service.close()
+
+    def finish_test(status: str) -> None:
+        result_service = _get_policy_service(request)
+        try:
+            result_service.finish_external_signal_test(checked_at, status)
+        finally:
+            result_service.close()
 
     client = DocumentExpectationSignalsClient(
         connection["base_url"],
@@ -977,15 +998,18 @@ async def test_external_candidate_connection(
                 "invalid_bridge_response",
             }
         ):
+            finish_test("connected")
             return ExternalSignalConnectionTest(
                 status="connected",
                 message="OWL reached Tyrion, but Tyrion could not verify its bridge.",
-                checked_at=datetime.now(UTC),
+                checked_at=checked_at,
                 monarch_status="unknown",
                 monarch_message="Check the Tyrion bridge service and its logs, then test again.",
             )
+        finish_test("failed")
         _raise_external_signal_error(exc)
     except (httpx.HTTPError, ValueError) as exc:
+        finish_test("failed")
         _raise_external_signal_error(exc)
     finally:
         await client.close()
@@ -1016,6 +1040,7 @@ async def test_external_candidate_connection(
         else:
             monarch_status = "degraded"
             monarch_message = "The Tyrion bridge reports a degraded state. Check its logs."
+    finish_test("connected" if health is not None else "unverified")
     return ExternalSignalConnectionTest(
         status="connected" if health is not None else "unverified",
         message=(
@@ -1023,7 +1048,7 @@ async def test_external_candidate_connection(
             if health is not None
             else "The server returned an unrecognized Tyrion health response."
         ),
-        checked_at=datetime.now(UTC),
+        checked_at=checked_at,
         monarch_status=monarch_status,
         monarch_message=monarch_message,
         monarch_mode=mode,

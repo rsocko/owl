@@ -37,7 +37,11 @@ instead of the deployment URL and token. Payment requests use a maximum timeout 
 30 seconds. Settings tests the saved connection and displays OWL-to-Tyrion
 connectivity separately from the bridge's Monarch authentication state. The latter
 is a session check, not a live transaction query; demo mode is identified explicitly.
-The displayed test time lasts for the current Settings session only.
+Settings retains the start time and OWL-to-Tyrion result of the last connection test.
+The Monarch session result is shown only in the current Settings session. The
+document-signals snapshot date is separate from the connection test. Use **Sync
+document signals** in Settings to request the latest snapshot; its source date may
+remain unchanged if Tyrion has no newer snapshot.
 
 OWL sends Tyrion `contractVersion: "2.0"` with the bill reference, payee, expected
 amount/currency, due or bill date, optional reference, and
