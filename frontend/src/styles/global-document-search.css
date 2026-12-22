@@ -1,0 +1,8 @@
+.global-document-search { position: relative; margin-left: auto; }
+.global-document-search form { display: flex; align-items: end; gap: 5px; }
+.global-document-search-label { display: grid; gap: 2px; font-size: .7rem; }
+.global-document-search input { width: 180px; padding: 6px 8px; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--card); }
+.global-document-suggestions { position: absolute; z-index: 20; right: 0; top: 100%; width: min(320px, 85vw); padding: 10px; background: var(--card); border: 1px solid var(--border); border-radius: var(--radius-sm); }
+.global-document-suggestions strong, .global-document-suggestions a { display: block; padding: 5px; }
+.global-document-suggestions a { overflow-wrap: anywhere; }
+@media (max-width: 720px) { .global-document-search input { width: 120px; } }

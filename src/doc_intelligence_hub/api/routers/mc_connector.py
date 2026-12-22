@@ -525,9 +525,23 @@ async def mc_update_action(
                 detail="Use the file_document source action for FILE or ARCHIVE work",
             )
 
+        previous_status = action.status
         changed = transition_action_status(action, internal_status)
         if changed:
             action.version = (action.version or 1) + 1
+            from doc_intelligence_hub.modules.action_queue.database import ActionLifecycleEvent
+
+            db.add(
+                ActionLifecycleEvent(
+                    action_id=action.id,
+                    event_type="status_changed",
+                    previous_status=previous_status,
+                    new_status=internal_status,
+                    action_version=action.version,
+                    actor="mission_control",
+                    details={},
+                )
+            )
         db.commit()
 
         if changed or action.last_synced_status != internal_status:

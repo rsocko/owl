@@ -1015,6 +1015,40 @@
   grid-column: 1 / -1;
 }
 
+.intake-inline-value {
+  position: relative;
+  display: flex;
+  width: 100%;
+  min-width: 0;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: .3rem;
+  padding: .4rem 1.8rem .4rem .5rem;
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text);
+  text-align: left;
+  cursor: pointer;
+}
+
+.intake-inline-value:hover:not(:disabled),
+.intake-inline-value:focus-visible {
+  border-color: var(--border);
+  background: var(--surface-hover);
+}
+
+.intake-inline-value:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.intake-inline-value:disabled { cursor: default; }
+.intake-inline-value > span { color: var(--text-muted); font-size: .73rem; font-weight: 600; }
+.intake-inline-value > strong { min-width: 0; font-size: .85rem; overflow-wrap: anywhere; }
+.intake-inline-value > svg { position: absolute; top: .55rem; right: .5rem; color: var(--text-muted); }
+.intake-inline-value .intake-tag-pill { display: inline-flex; margin: 0 .25rem .25rem 0; }
+
 .intake-field input,
 .intake-field select {
   width: 100%;
@@ -1123,7 +1157,8 @@
   box-shadow: 0 12px 34px rgb(24 37 59 / 18%);
 }
 
-.intake-combobox-menu > button {
+.intake-combobox-menu > button,
+.intake-combobox-menu details > button {
   width: 100%;
   border: 0;
   border-radius: 4px;
@@ -1140,9 +1175,18 @@
 }
 
 .intake-combobox-menu > button:hover,
-.intake-combobox-menu > button:focus-visible {
+.intake-combobox-menu > button:focus-visible,
+.intake-combobox-menu details > button:hover,
+.intake-combobox-menu details > button:focus-visible {
   background: var(--surface-hover);
   outline: 0;
+}
+
+.intake-combobox-menu details > summary {
+  padding: .48rem .55rem;
+  color: var(--text-muted);
+  font-size: .74rem;
+  cursor: pointer;
 }
 
 .intake-combobox-menu > p {
@@ -1223,7 +1267,7 @@
   cursor: pointer;
 }
 
-.intake-combobox-menu > button > i {
+.intake-combobox-menu button > i {
   width: 0.65rem;
   height: 0.65rem;
   flex: 0 0 auto;

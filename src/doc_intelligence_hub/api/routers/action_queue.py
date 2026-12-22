@@ -11,7 +11,7 @@ from fastapi import APIRouter, HTTPException, Query, Request
 from pydantic import BaseModel, Field, field_validator, model_validator
 from pydantic_core import PydanticCustomError
 from sqlalchemy import String as SAString
-from sqlalchemy import func, or_
+from sqlalchemy import func, or_, update
 from sqlalchemy.orm import Session
 from starlette.responses import StreamingResponse
 
@@ -40,6 +40,7 @@ from doc_intelligence_hub.modules.action_queue.database import (
     Action,
     ActionFeedback,
     ActionLifecycleEvent,
+    CompletionNoteProjection,
     Obligation,
     PaymentTagDismissal,
     PaymentTagEvidence,
@@ -368,6 +369,10 @@ class ActionNoteCreateRequest(BaseModel):
         if not normalized:
             raise PydanticCustomError("blank_note", "note cannot be blank")
         return normalized
+
+
+class CompletionNoteRetryRequest(BaseModel):
+    confirmed_missing: bool
 
 
 class ActionCreateRequest(BaseModel):
@@ -1846,6 +1851,186 @@ async def update_action(
         db.close()
 
 
+@router.post("/completion-notes/drain")
+async def drain_document_completion_notes(request: Request) -> dict[str, Any]:
+    """Run durable completion-note projection; uncertain writes are read back only."""
+    from doc_intelligence_hub.modules.action_queue.completion_notes import drain_completion_notes
+
+    _sync_action_queue_settings(request)
+    if not action_queue_settings.write_to_paperless:
+        return {"examined": 0, "delivered": 0, "disabled": True}
+    init_db()
+    db = get_session()
+    client = make_paperless_client(request, timeout=15.0)
+    try:
+        return await drain_completion_notes(db, client)
+    finally:
+        await client.aclose()
+        db.close()
+
+
+@router.post("/completion-notes/{projection_id}/retry")
+async def retry_document_completion_note(
+    projection_id: str,
+    body: CompletionNoteRetryRequest,
+) -> dict[str, str]:
+    """Permit a retry only after the operator has checked the ambiguous write."""
+    if not body.confirmed_missing:
+        raise HTTPException(status_code=422, detail="Confirm the note is absent in Paperless.")
+    init_db()
+    db = get_session()
+    try:
+        changed = db.execute(
+            update(CompletionNoteProjection)
+            .where(
+                CompletionNoteProjection.id == projection_id,
+                CompletionNoteProjection.state == "uncertain",
+            )
+            .values(state="pending", updated_at=datetime.utcnow(), last_error=None)
+        ).rowcount
+        if not changed:
+            if not db.get(CompletionNoteProjection, projection_id):
+                raise HTTPException(status_code=404, detail="Completion note not found")
+            raise HTTPException(status_code=409, detail="This completion note is not uncertain.")
+        db.commit()
+        return {"state": "pending"}
+    finally:
+        db.close()
+
+
+@router.get("/documents/{document_id}/history")
+async def document_history(request: Request, document_id: int) -> dict[str, Any]:
+    """Return recorded Paperless notes and OWL action events for this document."""
+    init_db()
+    db = get_session()
+    client = make_paperless_client(request, timeout=15.0)
+    try:
+        try:
+            notes = await client.get_document_notes(document_id)
+        except Exception as exc:
+            raise HTTPException(
+                status_code=502, detail=f"Could not load Paperless notes: {exc}"
+            ) from exc
+        events = [
+            {
+                "id": f"paperless-{note.get('id')}",
+                "source": "paperless",
+                "kind": "note",
+                "created_at": note.get("created"),
+                "text": note.get("note", ""),
+            }
+            for note in notes
+        ]
+        previously_linked = db.query(ActionLifecycleEvent.action_id).filter(
+            ActionLifecycleEvent.event_type == "source_replaced",
+            ActionLifecycleEvent.details["previous_document_id"].as_integer() == document_id,
+        )
+        rows = (
+            db.query(ActionLifecycleEvent, Action)
+            .join(Action, Action.id == ActionLifecycleEvent.action_id)
+            .filter(or_(Action.document_id == document_id, Action.id.in_(previously_linked)))
+            .order_by(Action.id, ActionLifecycleEvent.id.desc())
+            .all()
+        )
+        document_at_event: dict[int, int] = {}
+        for event, action in rows:
+            current_document = document_at_event.setdefault(action.id, action.document_id)
+            previous_document = (event.details or {}).get("previous_document_id")
+            belongs = current_document == document_id or (
+                event.event_type == "source_replaced" and previous_document == document_id
+            )
+            if belongs:
+                events.append(
+                    {
+                        "id": f"owl-{event.id}",
+                        "source": "owl",
+                        "kind": "action",
+                        "created_at": serialize_utc_datetime(event.created_at),
+                        "action_id": action.id,
+                        "action_title": action.title,
+                        "event_type": event.event_type,
+                        "previous_status": event.previous_status,
+                        "new_status": event.new_status,
+                        "actor": event.actor,
+                        "details": event.details or {},
+                    }
+                )
+            if event.event_type == "source_replaced" and previous_document is not None:
+                document_at_event[action.id] = previous_document
+
+        def event_time(event: dict[str, Any]) -> datetime:
+            try:
+                parsed = datetime.fromisoformat(
+                    (event.get("created_at") or "").replace("Z", "+00:00")
+                )
+                return (
+                    parsed.replace(tzinfo=UTC) if parsed.tzinfo is None else parsed.astimezone(UTC)
+                )
+            except ValueError:
+                return datetime.min.replace(tzinfo=UTC)
+
+        events.sort(key=event_time, reverse=True)
+        projections = (
+            db.query(CompletionNoteProjection)
+            .filter_by(document_id=document_id)
+            .filter(CompletionNoteProjection.state != "delivered")
+            .order_by(CompletionNoteProjection.completed_at.desc())
+            .all()
+        )
+        return {
+            "events": events,
+            "completion_notes": [
+                {
+                    "id": item.id,
+                    "action_title": item.action_title,
+                    "state": item.state,
+                    "last_error": item.last_error,
+                }
+                for item in projections
+            ],
+        }
+    finally:
+        await client.aclose()
+        db.close()
+
+
+@router.post("/documents/{document_id}/notes")
+async def create_document_note(
+    request: Request,
+    document_id: int,
+    body: ActionNoteCreateRequest,
+) -> dict[str, Any]:
+    """Append a shared document note directly to Paperless."""
+    _sync_action_queue_settings(request)
+    if not action_queue_settings.write_to_paperless:
+        raise HTTPException(status_code=409, detail="Paperless writes are disabled")
+    client = make_paperless_client(request, timeout=15.0)
+    try:
+        try:
+            return {"note": await client.create_document_note(document_id, body.note)}
+        except Exception as exc:
+            raise HTTPException(
+                status_code=502,
+                detail=f"Could not confirm the Paperless note was saved; check Paperless before retrying: {exc}",
+            ) from exc
+    finally:
+        await client.aclose()
+
+
+@router.get("/documents/{document_id}/notes")
+async def document_notes(request: Request, document_id: int) -> dict[str, Any]:
+    client = make_paperless_client(request, timeout=15.0)
+    try:
+        try:
+            return {"notes": await client.get_document_notes(document_id)}
+        except Exception as exc:
+            raise HTTPException(
+                status_code=502, detail=f"Could not load Paperless notes: {exc}"
+            ) from exc
+    finally:
+        await client.aclose()
+
+
 @router.get("/actions/{action_id}/notes")
 async def get_action_notes(request: Request, action_id: int) -> dict[str, Any]:
     """Return native Paperless notes for an action's source document."""
@@ -2613,20 +2798,21 @@ async def bulk_action(request: Request, body: BulkActionRequest) -> dict[str, An
                     mark_action_ready(action)
                 action.version = (action.version or 1) + 1
                 sync_obligation_status(db, action)
-                if body.source_removed_document_id is not None:
-                    db.add(
-                        ActionLifecycleEvent(
-                            action_id=action.id,
-                            event_type="status_changed",
-                            previous_status=previous_status,
-                            new_status=target_status,
-                            action_version=action.version,
-                            details={
-                                "reason": "Source document removed; work no longer needed.",
-                                "document_id": body.source_removed_document_id,
-                            },
-                        )
+                db.add(
+                    ActionLifecycleEvent(
+                        action_id=action.id,
+                        event_type="status_changed",
+                        previous_status=previous_status,
+                        new_status=target_status,
+                        action_version=action.version,
+                        details={
+                            "reason": "Source document removed; work no longer needed.",
+                            "document_id": body.source_removed_document_id,
+                        }
+                        if body.source_removed_document_id is not None
+                        else {},
                     )
+                )
             affected += 1
             sync_actions.append(action)
 
