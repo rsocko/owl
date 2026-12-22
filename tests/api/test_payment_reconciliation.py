@@ -16,6 +16,7 @@ from doc_intelligence_hub.api.routers.payment_reconciliation import (
 )
 from doc_intelligence_hub.modules.action_queue.database import (
     Action,
+    CompletionNoteProjection,
     Obligation,
     ObligationPaymentEdge,
     PaymentReconciliationCase,
@@ -626,6 +627,7 @@ def test_active_check_and_confirmation_leave_action_open(client, app) -> None:
         assert stored_action.status == "pending"
         assert stored_obligation.status != "settled"
         assert stored_obligation.completion_suggested
+        assert db.query(CompletionNoteProjection).filter_by(action_id=stored_action.id).count() == 0
     finally:
         db.close()
 
@@ -638,6 +640,11 @@ def test_active_check_and_confirmation_leave_action_open(client, app) -> None:
     )
     assert completed.status_code == 200
     assert completed.json()["status"] == "completed"
+    db = get_session()
+    try:
+        assert db.query(CompletionNoteProjection).filter_by(action_id=701).one().state == "pending"
+    finally:
+        db.close()
 
 
 @pytest.mark.asyncio
