@@ -316,7 +316,9 @@ Actions are bucketed into 3 display severity tiers (mapped from urgency):
 | `safe` | LOW | Normal display, no special treatment |
 
 The Actions panel shows each action's urgency and can sort the list by urgency
-from highest to lowest. The default document order is unchanged.
+from highest to lowest. The default document order is unchanged. To correct
+an action's urgency, choose **Edit Urgency**, select a level, and save the
+action. OWL retains the correction during reanalysis.
 
 ### Recommended CTAs (Call-to-Action)
 

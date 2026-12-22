@@ -70,6 +70,7 @@ export interface RelatedDuplicateEvidence {
 
 export interface DocumentActionDraft {
   action_type: string;
+  urgency: string;
   title: string;
   summary: string;
   payee_or_owner: string;
@@ -146,8 +147,10 @@ export function documentActionFieldSchema(type: string) {
 }
 
 export function documentActionDraft(action?: DocumentAction | null): DocumentActionDraft {
+  const urgency = action?.urgency?.toUpperCase() ?? '';
   return {
     action_type: normalizeDocumentActionType(action?.action_type),
+    urgency: ['CRITICAL', 'HIGH', 'MEDIUM', 'LOW'].includes(urgency) ? urgency : '',
     title: action?.title || '',
     summary: action?.summary || '',
     payee_or_owner: action?.payee_or_owner || action?.correspondent || '',
@@ -158,6 +161,13 @@ export function documentActionDraft(action?: DocumentAction | null): DocumentAct
 }
 
 export function documentActionMutation(draft: DocumentActionDraft, original?: DocumentAction) {
+  if (original && draft.urgency && draft.urgency !== (original.urgency ?? '').toUpperCase()) {
+    const { urgency: _urgency, ...otherChanges } = draft;
+    const { urgency: _originalUrgency, ...originalFields } = documentActionDraft(original);
+    if (JSON.stringify(otherChanges) === JSON.stringify(originalFields)) {
+      return { urgency: draft.urgency };
+    }
+  }
   const schema = documentActionFieldSchema(draft.action_type);
   const unchangedUnknownType = original
     && normalizeDocumentActionType(original.action_type) === draft.action_type
@@ -166,10 +176,13 @@ export function documentActionMutation(draft: DocumentActionDraft, original?: Do
   const genericType = !['PAY', 'RESPOND', 'REVIEW', 'SCHEDULE', 'SHARE', 'SIGN', 'TASK'].includes(draft.action_type);
   return {
     ...(unchangedUnknownType ? {} : { action_type: draft.action_type }),
+    ...(original && draft.urgency && draft.urgency !== (original.urgency ?? '').toUpperCase()
+      ? { urgency: draft.urgency } : {}),
     title: draft.title.trim(),
     summary: draft.summary.trim() || null,
     payee_or_owner: schema.owner ? draft.payee_or_owner.trim() || null : null,
-    ...(original && genericType && amount === (original.amount ?? null) ? {} : { amount }),
+    ...(original && (genericType || draft.urgency !== (original.urgency ?? '').toUpperCase())
+      && amount === (original.amount ?? null) ? {} : { amount }),
     due_date: draft.due_date || null,
     reference: schema.reference ? draft.reference.trim() || null : null,
   };
