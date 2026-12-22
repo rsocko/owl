@@ -76,8 +76,12 @@ directional `supports` relationship from the receipt to the invoice. Strong matc
 are created during Action Queue analysis, attach the receipt to the existing obligation
 as payment evidence, set payment-detected state, and suggest completion without settling
 the obligation. Ambiguous matches remain review proposals. Manual relationship controls
-offer **Payment receipt / evidence** as an explicit type; after a successful match, OWL
-offers to mark the payable obligation done as a separate user-confirmed action.
+offer **Payment receipt / evidence**, **Add to recurring series**, **Possible duplicate**,
+**Related document**, and **Replacement / supersedes**. OWL can retain inferred `follows`
+or `supports` semantics when a suggested link is accepted, so the simpler choice list
+does not discard notice chronology or payment-evidence behavior. After a successful
+payment-evidence match, OWL offers to mark the payable obligation done as a separate
+user-confirmed action.
 
 ## Priority rules
 
