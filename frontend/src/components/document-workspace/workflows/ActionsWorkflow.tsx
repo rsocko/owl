@@ -1,3 +1,4 @@
+import { parseApiDate } from '../../../lib/dateTime';
 import * as Popover from '@radix-ui/react-popover';
 import {
   Check,
@@ -5,6 +6,7 @@ import {
   ChevronLeft,
   ChevronRight,
   ExternalLink,
+  RefreshCw,
 } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
@@ -38,7 +40,7 @@ import '../../../styles/document-workspace.css';
 
 type LifecycleFilter = 'pending' | 'snoozed' | 'resolved';
 type DueFilter = 'all' | 'overdue' | 'upcoming';
-type ActionSort = 'due_asc' | 'due_desc' | 'amount_desc' | 'recent';
+type ActionSort = 'due_asc' | 'due_desc' | 'created_asc' | 'created_desc' | 'amount_desc' | 'recent';
 type WorkspaceTab = 'metadata' | 'actions' | 'related' | 'ocr';
 type ActionStatus = 'completed' | 'dismissed' | 'pending' | 'acknowledged' | 'snoozed' | 'not_an_action';
 
@@ -120,6 +122,18 @@ interface TodoDocument {
   created: string | null;
 }
 
+interface LiveDocumentCore {
+  action_versions?: Record<string, number>;
+  document: {
+    id: number;
+    title: string | null;
+    created?: string | null;
+    correspondent_value?: { name: string } | null;
+    document_type_value?: { name: string } | null;
+  };
+  analysis: { status: 'fresh' | 'stale' | 'reanalyzing' | 'failed' | 'not_analyzed' };
+}
+
 interface QueueStatus {
   database?: {
     pending?: number;
@@ -149,7 +163,7 @@ function normalizedStatus(value?: string | null) {
 
 function formatDate(value?: string | null) {
   if (!value) return 'No due date';
-  const parsed = new Date(value.includes('T') ? value : `${value}T00:00:00`);
+  const parsed = parseApiDate(value);
   if (Number.isNaN(parsed.getTime())) return value;
   return parsed.toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' });
 }
@@ -218,12 +232,26 @@ function groupDue(group: DocumentGroup, direction: 'asc' | 'desc') {
   return direction === 'asc' ? dates[0] : dates.at(-1);
 }
 
+function groupDocumentDate(group: DocumentGroup) {
+  return group.primary.document_date?.slice(0, 10)
+    ?? group.matchingActions.find((action) => action.document_date)?.document_date?.slice(0, 10);
+}
+
+function compareDocumentDates(left?: string | null, right?: string | null, direction: 'asc' | 'desc' = 'asc') {
+  const leftDate = left?.slice(0, 10);
+  const rightDate = right?.slice(0, 10);
+  if (!leftDate) return rightDate ? 1 : 0;
+  if (!rightDate) return -1;
+  const comparison = leftDate.localeCompare(rightDate);
+  return direction === 'asc' ? comparison : -comparison;
+}
+
 function groupAmount(group: DocumentGroup) {
   return group.matchingActions.reduce((sum, action) => sum + (action.amount ?? 0), 0);
 }
 
 function groupCreatedAt(group: DocumentGroup) {
-  return Math.max(...group.matchingActions.map((action) => Date.parse(action.created_at ?? '') || 0));
+  return Math.max(...group.matchingActions.map((action) => parseApiDate(action.created_at ?? '').getTime() || 0));
 }
 
 function sortDocumentGroups(groups: DocumentGroup[], sort: ActionSort) {
@@ -233,6 +261,13 @@ function sortDocumentGroups(groups: DocumentGroup[], sort: ActionSort) {
     }
     if (sort === 'recent') {
       return groupCreatedAt(right) - groupCreatedAt(left) || left.documentId - right.documentId;
+    }
+    if (sort === 'created_asc' || sort === 'created_desc') {
+      return compareDocumentDates(
+        groupDocumentDate(left),
+        groupDocumentDate(right),
+        sort === 'created_asc' ? 'asc' : 'desc',
+      ) || left.documentId - right.documentId;
     }
     if (sort === 'due_desc') {
       const leftDue = groupDue(left, 'desc');
@@ -283,6 +318,18 @@ export default function ActionsWorkflow() {
   const [confirmAllDone, setConfirmAllDone] = useState(false);
   const [availability, setAvailability] = useState<Record<number, PreviewAvailability>>({});
   const [thumbnailErrors, setThumbnailErrors] = useState<Record<number, boolean>>({});
+  const [metadataRefresh, setMetadataRefresh] = useState<{
+    documentId: number;
+    state: 'loading' | 'ready' | 'error';
+    analysis?: LiveDocumentCore['analysis']['status'];
+    document?: LiveDocumentCore['document'];
+  } | null>(null);
+  const metadataRequest = useRef(0);
+  const refreshedActionVersions = useRef<Record<string, number>>({});
+  const actionVersion = (actionId: number, version?: number | null) => {
+    const refreshed = refreshedActionVersions.current[String(actionId)];
+    return refreshed === undefined ? version : Math.max(version ?? 1, refreshed);
+  };
 
   const loadData = useCallback(async (silent = false) => {
     if (!silent) setLoading(true);
@@ -359,9 +406,18 @@ export default function ActionsWorkflow() {
   const todoWithoutActiveActions = useMemo(() => todoDocuments.filter((document) => (
     !actions.some((action) => action.document_id === document.id && !RESOLVED_STATUSES.has(normalizedStatus(action.status)))
    )), [actions, todoDocuments]);
-  const matchingTodoDocuments = useMemo(() => todoWithoutActiveActions.filter((document) => (
-    !query.trim() || (document.title || '').toLowerCase().includes(query.trim().toLowerCase())
-   )), [query, todoWithoutActiveActions]);
+  const matchingTodoDocuments = useMemo(() => {
+    const matching = todoWithoutActiveActions.filter((document) => (
+      !query.trim() || (document.title || '').toLowerCase().includes(query.trim().toLowerCase())
+    ));
+    if (actionSort === 'created_asc' || actionSort === 'created_desc') {
+      const direction = actionSort === 'created_asc' ? 'asc' : 'desc';
+      return matching.sort((left, right) => (
+        compareDocumentDates(left.created, right.created, direction) || left.id - right.id
+      ));
+    }
+    return matching;
+  }, [actionSort, query, todoWithoutActiveActions]);
   const selectedTodo = todoDocuments.find((document) => document.id === selectedTodoId) ?? null;
   const previousQueue = useRef({ actions, groups });
   const selectedAction = useMemo(
@@ -381,6 +437,62 @@ export default function ActionsWorkflow() {
     ? groups.findIndex((group) => group.documentId === selectedGroup.documentId)
     : -1;
   const selectedDocumentId = selectedGroup?.documentId;
+  const activeDocumentId = selectedTodo?.id ?? selectedDocumentId ?? null;
+  const refreshDocumentMetadata = useCallback(async (documentId: number) => {
+    const requestId = ++metadataRequest.current;
+    setMetadataRefresh((current) => ({
+      documentId,
+      state: 'loading',
+      document: current?.documentId === documentId ? current.document : undefined,
+    }));
+    try {
+      const core = await endpoints.intake.documentCore(documentId, true) as LiveDocumentCore;
+      if (requestId !== metadataRequest.current) return;
+      if (core.document.id !== documentId) throw new Error('Unexpected document returned');
+      Object.assign(refreshedActionVersions.current, core.action_versions);
+      setMetadataRefresh({
+        documentId, state: 'ready', analysis: core.analysis.status, document: core.document,
+      });
+    } catch {
+      if (requestId === metadataRequest.current) {
+        setMetadataRefresh((current) => ({
+          documentId, state: 'error', document: current?.documentId === documentId ? current.document : undefined,
+        }));
+      }
+    }
+  }, []);
+
+  useEffect(() => {
+    if (activeDocumentId !== null) void refreshDocumentMetadata(activeDocumentId);
+    return () => { metadataRequest.current += 1; };
+  }, [activeDocumentId, refreshDocumentMetadata]);
+
+  const metadataStatus = metadataRefresh?.documentId === activeDocumentId ? metadataRefresh : null;
+  const liveDocument = metadataStatus?.document;
+  const metadataControls = activeDocumentId === null ? null : (
+    <>
+      <span role="status">
+        {metadataStatus?.state === 'loading' ? 'Refreshing metadata...' : null}
+        {metadataStatus?.state === 'error' ? 'Paperless refresh failed. Showing last available metadata.' : null}
+        {metadataStatus?.state === 'ready' && metadataStatus.analysis === 'stale'
+          ? 'Analysis is stale: source inputs changed.' : null}
+        {metadataStatus?.state === 'ready' && metadataStatus.analysis === 'failed'
+          ? 'The last analysis failed.' : null}
+        {metadataStatus?.state === 'ready' && metadataStatus.analysis === 'reanalyzing'
+          ? 'Analysis is updating.' : null}
+      </span>
+      {metadataStatus?.state === 'ready' && ['stale', 'failed'].includes(metadataStatus.analysis ?? '') ? (
+        <a className="btn" href={`#/inbox?document=${activeDocumentId}&tab=metadata`}>Re-evaluate in Inbox</a>
+      ) : null}
+      <Button
+        variant="ghost"
+        disabled={metadataStatus?.state === 'loading'}
+        onClick={() => void refreshDocumentMetadata(activeDocumentId)}
+      >
+        <RefreshCw size={16} /> Refresh metadata
+      </Button>
+    </>
+  );
   const onPreviewAvailability = useCallback((value: PreviewAvailability) => {
     if (selectedDocumentId == null) return;
     setAvailability((current) => current[selectedDocumentId] === value
@@ -457,7 +569,12 @@ export default function ActionsWorkflow() {
   ) => {
     setBusy(`action-${actionId}`);
     try {
-      await endpoints.actionQueue.updateAction(String(actionId), payload);
+      await endpoints.actionQueue.updateAction(String(actionId), {
+        ...payload,
+        version: actionVersion(
+          actionId, typeof payload.version === 'number' ? payload.version : undefined,
+        ),
+      });
       setToast({ message: successMessage, tone: 'success' });
       await loadData();
       return true;
@@ -698,6 +815,8 @@ export default function ActionsWorkflow() {
                   options: [
                     { value: 'due_asc', label: 'Oldest due first' },
                     { value: 'due_desc', label: 'Newest due first' },
+                    { value: 'created_asc', label: 'Oldest created first' },
+                    { value: 'created_desc', label: 'Newest created first' },
                     { value: 'amount_desc', label: 'Highest amount' },
                     { value: 'recent', label: 'Recently added' },
                   ],
@@ -707,7 +826,10 @@ export default function ActionsWorkflow() {
             </div>
             <div className="document-workspace-queue">
               {todoError ? <ErrorState message={`TODO documents unavailable: ${todoError}`} onRetry={() => void loadData()} /> : null}
-              {lifecycleFilter === 'pending' && !dueFilters.length && !typeFilters.length ? matchingTodoDocuments.map((document) => (
+              {lifecycleFilter === 'pending' && !dueFilters.length && !typeFilters.length ? matchingTodoDocuments.map((document) => {
+                const currentDocument = document.id === activeDocumentId ? liveDocument : undefined;
+                const createdDate = currentDocument ? currentDocument.created : document.created;
+                return (
                 <button
                   type="button"
                   key={`todo-${document.id}`}
@@ -728,10 +850,22 @@ export default function ActionsWorkflow() {
                     <img src={endpoints.statements.documentThumb(String(document.id))} alt="" loading="lazy"
                       onError={() => setThumbnailErrors((current) => ({ ...current, [document.id]: true }))} />
                   )}
-                  <span><strong>{document.title || `Document #${document.id}`}</strong><small>TODO · {actions.some((action) => action.document_id === document.id) ? 'Review remaining work' : 'Needs action details'}</small></span>
+                  <span>
+                    <strong>{(currentDocument ? currentDocument.title : document.title) || `Document #${document.id}`}</strong>
+                    <small>TODO · {actions.some((action) => action.document_id === document.id) ? 'Review remaining work' : 'Needs action details'}</small>
+                    <time
+                      className="document-workspace-queue-created"
+                      dateTime={createdDate || undefined}
+                      title="Created date"
+                      aria-label={`Created date: ${createdDate ? formatDate(createdDate) : 'Not set'}`}
+                    >
+                      {createdDate ? formatDate(createdDate) : 'No created date'}
+                    </time>
+                  </span>
                   <ChevronRight size={17} aria-hidden="true" />
                 </button>
-              )) : null}
+                );
+              }) : null}
               {groups.length ? groups.map((group) => {
                 const selected = selectedTodoId === null && selectedAction?.document_id === group.documentId;
                 const types = [...new Set(group.actions.map((action) => normalizeDocumentActionType(action.action_type)))];
@@ -739,6 +873,8 @@ export default function ActionsWorkflow() {
                 const snoozed = group.actions.filter((action) => statusMatches(action, 'snoozed')).length;
                 const resolved = group.actions.filter((action) => statusMatches(action, 'resolved')).length;
                 const amount = group.matchingActions.reduce((sum, action) => sum + (action.amount || 0), 0);
+                const currentDocument = group.documentId === activeDocumentId ? liveDocument : undefined;
+                const createdDate = currentDocument ? currentDocument.created : groupDocumentDate(group);
                 const lifecycle = [
                   pending ? `${pending} pending` : '',
                   snoozed ? `${snoozed} reminder${snoozed === 1 ? '' : 's'}` : '',
@@ -759,8 +895,8 @@ export default function ActionsWorkflow() {
                         onError={() => setThumbnailErrors((current) => ({ ...current, [group.documentId]: true }))} />
                     )}
                     <span>
-                      <strong>{group.primary.document_title || `Document #${group.documentId}`}</strong>
-                      <small>{group.primary.correspondent || 'Correspondent not set'} · {group.primary.document_type || 'Type not set'}</small>
+                      <strong>{(currentDocument ? currentDocument.title : group.primary.document_title) || `Document #${group.documentId}`}</strong>
+                      <small>{(currentDocument ? currentDocument.correspondent_value?.name : group.primary.correspondent) || 'Correspondent not set'} · {(currentDocument ? currentDocument.document_type_value?.name : group.primary.document_type) || 'Type not set'}</small>
                       <em>
                         {types.length > 1 ? `${group.actions.length} actions · ` : null}
                         {types.map((type, index) => (
@@ -773,9 +909,21 @@ export default function ActionsWorkflow() {
                         ? <small>Source unavailable</small>
                         : thumbnailErrors[group.documentId] ? <small>Thumbnail unavailable</small> : null}
                       <span className="document-workspace-queue-meta">
-                        <b className={group.matchingActions.some(isOverdue) ? 'overdue' : ''}>
+                        <b
+                          className={group.matchingActions.some(isOverdue) ? 'overdue' : ''}
+                          title="Due date"
+                          aria-label={`Due date: ${formatDate(group.matchingActions[0]?.due_date)}`}
+                        >
                           {formatDate(group.matchingActions[0]?.due_date)}
                         </b>
+                        <time
+                          className="document-workspace-queue-created"
+                          dateTime={createdDate ?? undefined}
+                          title="Created date"
+                          aria-label={`Created date: ${createdDate ? formatDate(createdDate) : 'Not set'}`}
+                        >
+                          {createdDate ? formatDate(createdDate) : 'No created date'}
+                        </time>
                         <strong>{amount ? formatCurrency(amount) : '—'}</strong>
                       </span>
                     </span>
@@ -796,15 +944,16 @@ export default function ActionsWorkflow() {
             document={{
               id: selectedTodo.id,
               context: `TODO · Paperless #${selectedTodo.id}`,
-              title: selectedTodo.title || `Document #${selectedTodo.id}`,
-              date: selectedTodo.created ? formatDate(selectedTodo.created) : 'Date not set',
-              correspondent: 'Not set',
-              documentType: 'Not set',
+              title: (liveDocument ? liveDocument.title : selectedTodo.title) || `Document #${selectedTodo.id}`,
+              date: (liveDocument ? liveDocument.created : selectedTodo.created) ? formatDate(liveDocument ? liveDocument.created : selectedTodo.created) : 'Date not set',
+              correspondent: liveDocument?.correspondent_value?.name || 'Not set',
+              documentType: liveDocument?.document_type_value?.name || 'Not set',
             }}
             activeTab="actions"
             onTabChange={() => undefined}
+            headerActions={metadataControls}
             previewUrl={`${endpoints.documents.previewUrl(selectedTodo.id)}#page=1&zoom=page-fit`}
-            preview={<DocumentPreviewPane title={selectedTodo.title || `Document #${selectedTodo.id}`} previewUrl={`${endpoints.documents.previewUrl(selectedTodo.id)}#page=1&zoom=page-fit`} />}
+            preview={<DocumentPreviewPane title={(liveDocument ? liveDocument.title : selectedTodo.title) || `Document #${selectedTodo.id}`} previewUrl={`${endpoints.documents.previewUrl(selectedTodo.id)}#page=1&zoom=page-fit`} />}
             tabs={[{
               key: 'actions',
               label: 'Actions',
@@ -812,6 +961,7 @@ export default function ActionsWorkflow() {
                 <>
                   <p>This document is tagged TODO in Paperless. Add an action or remove the tag when no further work is needed.</p>
                   <DocumentActionsTab
+                    documentId={selectedTodo.id}
                     actions={actions.filter((action) => action.document_id === selectedTodo.id)}
                     selectedActionId={null}
                     onSelectAction={selectAction}
@@ -819,7 +969,7 @@ export default function ActionsWorkflow() {
                     busy={busy !== null}
                     onRefresh={loadData}
                     onSave={async (action, draft) => {
-                      await endpoints.actionQueue.updateAction(String(action.id), { version: action.version, ...documentActionMutation(draft, action) });
+                      await endpoints.actionQueue.updateAction(String(action.id), { version: actionVersion(action.id, action.version), ...documentActionMutation(draft, action) });
                       await loadData();
                     }}
                     onCreate={async (draft) => {
@@ -859,10 +1009,10 @@ export default function ActionsWorkflow() {
               document={{
                 id: selectedGroup.documentId,
                 context: `Document ${selectedGroupIndex >= 0 ? selectedGroupIndex + 1 : '—'} of ${groups.length} · Paperless #${selectedGroup.documentId}`,
-                title: selectedAction.document_title || `Document #${selectedGroup.documentId}`,
-                date: formatDate(selectedAction.document_date),
-                correspondent: selectedAction.correspondent || 'Not set',
-                documentType: selectedAction.document_type || 'Not set',
+                title: (liveDocument ? liveDocument.title : selectedAction.document_title) || `Document #${selectedGroup.documentId}`,
+                date: formatDate(liveDocument ? liveDocument.created : selectedAction.document_date),
+                correspondent: (liveDocument ? liveDocument.correspondent_value?.name : selectedAction.correspondent) || 'Not set',
+                documentType: (liveDocument ? liveDocument.document_type_value?.name : selectedAction.document_type) || 'Not set',
               }}
               activeTab={tab}
               onTabChange={(value) => {
@@ -875,7 +1025,7 @@ export default function ActionsWorkflow() {
               previewUrl={previewUrl}
               preview={(
                 <DocumentPreviewPane
-                  title={selectedAction.document_title || `Document #${selectedGroup.documentId}`}
+                  title={(liveDocument ? liveDocument.title : selectedAction.document_title) || `Document #${selectedGroup.documentId}`}
                   previewUrl={previewUrl}
                   paperlessUrl={selectedAction.preview_url}
                   onAvailabilityChange={onPreviewAvailability}
@@ -890,7 +1040,7 @@ export default function ActionsWorkflow() {
                       onReplace={async (documentId) => {
                         setBusy('replace-source');
                         try {
-                          await endpoints.actionQueue.replaceSource(String(selectedAction.id), documentId, selectedAction.version ?? 1);
+                          await endpoints.actionQueue.replaceSource(String(selectedAction.id), documentId, actionVersion(selectedAction.id, selectedAction.version) ?? 1);
                           setToast({ message: 'Replacement source linked. Action history was preserved.', tone: 'success' });
                           await loadData();
                         } finally {
@@ -918,9 +1068,12 @@ export default function ActionsWorkflow() {
               previewClassName="document-workspace-preview"
               panelClassName="document-workspace-panel"
               headerActions={(
-                <a className="btn ghost" href={selectedAction.preview_url || previewUrl} target="_blank" rel="noopener noreferrer">
-                  <ExternalLink size={16} /> Paperless
-                </a>
+                <>
+                  {metadataControls}
+                  <a className="btn ghost" href={selectedAction.preview_url || previewUrl} target="_blank" rel="noopener noreferrer">
+                    <ExternalLink size={16} /> Paperless
+                  </a>
+                </>
               )}
               tabs={[
                 {
@@ -930,11 +1083,11 @@ export default function ActionsWorkflow() {
                     <DocumentMetadataTab
                       document={{
                         document_id: selectedGroup.documentId,
-                        title: selectedAction.document_title,
-                        correspondent: selectedAction.correspondent,
-                        document_type: selectedAction.document_type,
-                        document_date: selectedAction.document_date,
-                        date_label: formatDate(selectedAction.document_date),
+                        title: liveDocument ? liveDocument.title : selectedAction.document_title,
+                        correspondent: liveDocument ? liveDocument.correspondent_value?.name : selectedAction.correspondent,
+                        document_type: liveDocument ? liveDocument.document_type_value?.name : selectedAction.document_type,
+                        document_date: liveDocument ? liveDocument.created : selectedAction.document_date,
+                        date_label: formatDate(liveDocument ? liveDocument.created : selectedAction.document_date),
                       }}
                       editHref={`#/inbox?document=${selectedGroup.documentId}&tab=metadata`}
                       note="Resolving an action never files the document or changes Paperless metadata."
@@ -946,6 +1099,8 @@ export default function ActionsWorkflow() {
                   label: `Actions ${selectedGroup.actions.length}`,
                   content: (
                     <DocumentActionsTab
+                      documentId={selectedGroup.documentId}
+                      relatedDocuments={relatedDocuments}
                       actions={selectedGroup.actions}
                       selectedActionId={selectedAction.id}
                       onSelectAction={selectAction}
@@ -956,7 +1111,7 @@ export default function ActionsWorkflow() {
                         setBusy(`action-${action.id}`);
                         try {
                           await endpoints.actionQueue.updateAction(String(action.id), {
-                            version: action.version,
+                            version: actionVersion(action.id, action.version),
                             ...documentActionMutation(nextDraft, action),
                           });
                           await loadData();
@@ -986,10 +1141,10 @@ export default function ActionsWorkflow() {
                           key={selectedGroup.documentId}
                           document={{
                             id: selectedGroup.documentId,
-                            title: selectedAction.document_title || `Document #${selectedGroup.documentId}`,
-                            created: selectedAction.document_date,
-                            document_type_name: selectedAction.document_type,
-                            correspondent: selectedAction.correspondent,
+                            title: (liveDocument ? liveDocument.title : selectedAction.document_title) || `Document #${selectedGroup.documentId}`,
+                            created: liveDocument ? liveDocument.created : selectedAction.document_date,
+                            document_type_name: liveDocument ? liveDocument.document_type_value?.name : selectedAction.document_type,
+                            correspondent: liveDocument ? liveDocument.correspondent_value?.name : selectedAction.correspondent,
                             amount: selectedAction.amount,
                           }}
                           onToast={(message, tone) => setToast({ message, tone })}

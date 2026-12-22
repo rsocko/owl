@@ -1,3 +1,4 @@
+import { parseApiDate } from '../lib/dateTime';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
@@ -144,7 +145,7 @@ function getErrorMessage(error: unknown): string {
 
 function formatDateTime(value?: string | null): string {
   if (!value) return 'Not available';
-  const parsed = new Date(value);
+  const parsed = parseApiDate(value);
   if (Number.isNaN(parsed.getTime())) return value;
   return parsed.toLocaleString();
 }

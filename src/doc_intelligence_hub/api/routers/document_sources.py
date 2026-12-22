@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 from datetime import date
 from typing import Annotated, Literal
 
@@ -272,6 +273,69 @@ async def list_document_series(
         return database.list_series(correspondent_id)
     finally:
         database.close()
+
+
+@router.get("/documents/{document_id}/series-context")
+async def document_series_context(request: Request, document_id: int) -> dict:
+    client = make_paperless_client(request, timeout=20.0)
+    try:
+        document = await client.get_document(document_id)
+        correspondent_id = document.get("correspondent")
+        if not isinstance(correspondent_id, int) or isinstance(correspondent_id, bool):
+            return {"correspondent_id": None, "series": []}
+        database = _database(request)
+        try:
+            return {
+                "correspondent_id": correspondent_id,
+                "series": database.list_series(correspondent_id),
+            }
+        finally:
+            database.close()
+    finally:
+        await client.aclose()
+
+
+@router.get("/series/{series_id}/recent-documents")
+async def recent_series_documents(request: Request, series_id: str) -> list[dict]:
+    database = _database(request)
+    try:
+        series = database.get_series(series_id)
+        if series is None:
+            raise_api_error(404, "document_series_not_found", "Document series not found.")
+        document_ids = series.document_ids
+    finally:
+        database.close()
+    if not document_ids:
+        return []
+
+    client = make_paperless_client(request, timeout=20.0)
+    try:
+        documents = []
+        chunks = [document_ids[start : start + 200] for start in range(0, len(document_ids), 200)]
+        for start in range(0, len(chunks), 4):
+            pages = await asyncio.gather(
+                *(
+                    client.list_document_page(
+                        page_size=4,
+                        ordering="-created,-id",
+                        scope_params={"id__in": ",".join(str(item) for item in ids)},
+                    )
+                    for ids in chunks[start : start + 4]
+                )
+            )
+            for page in pages:
+                documents.extend(page.results)
+        documents.sort(key=lambda item: (item.get("created") or "", item["id"]), reverse=True)
+        return [
+            {
+                "id": item["id"],
+                "title": item.get("title") or f"Document #{item['id']}",
+                "created": item.get("created"),
+            }
+            for item in documents[:4]
+        ]
+    finally:
+        await client.aclose()
 
 
 @router.post(

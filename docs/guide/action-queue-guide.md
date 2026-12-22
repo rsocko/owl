@@ -18,6 +18,21 @@ Action Queue's **Review document** control opens that shared workspace on the
 Actions tab, keeping action lifecycle management and Paperless filing
 independent.
 
+Paperless remains the source of document metadata. Inbox saves refresh existing
+Action Queue snapshots immediately; external Paperless edits are picked up by
+the scheduled incremental reconciliation (every 15 minutes by default). This
+refresh does not change action decisions. Analysis freshness is separate:
+**Stale** means the last evaluation used older source inputs, not that metadata
+refresh requires an AI evaluation. To repair older snapshots, use **Action Queue
+Operations → Refresh all metadata**.
+
+Opening an Action Queue document also checks Paperless in the background and
+displays and saves its current metadata to all existing Action Queue snapshots
+for that document, so the values survive a page reload without changing action
+drafts or decisions. Use **Refresh metadata** to check again. If the check fails, the last available values remain
+visible. When analysis is stale, **Re-evaluate in Inbox** opens the document
+where you can choose to run a new evaluation.
+
 :::info Interactive Mockup
 Preview the Needs Review UI: [Unified Review Dashboard](../../mockups/triage-correction/triage-unified.html) — The human-review workflow with keyboard shortcuts and bulk operations.
 :::
@@ -70,16 +85,47 @@ instead of suppressing it or creating a new `PAY` action.
 ### Find related documents
 
 The **Related** tab in Action Review and Inbox Review shows suggested and linked
-documents. Choose **Find related** to search Paperless by text, document ID, or a
+documents as they become available. A quick check and a deeper reference check run
+independently; use **Stop checking** to cancel suggestions without hiding links or
+stopping manual search. You can dismiss a suggestion and restore it from **Show
+dismissed**. Dismissal only hides that suggestion for the document pair; it does not
+delete a link, block automatic linking, or prevent manual search.
+
+Choose **Find related** to search Paperless by text, document ID, or a
 URL from the configured Paperless instance. Editable correspondent, document type,
 amount, and on-or-after date filters help find payment receipts; clear filters to
 broaden the search. Documents with missing filter metadata remain eligible, so
 review the evidence before linking. Search is bounded and reports when results
 may be incomplete.
 
+Use **Add to recurring series** to add the current document and a candidate to a
+reviewed series in Sources. A series already containing either document is suggested
+when unambiguous; review it before adding. A different-period related suggestion
+already in one reviewed series can also suggest that series for the current document.
+The compact series summary shows recent members for preview and links to the full
+series; no membership is added without confirmation. Existing memberships in another series
+must be resolved in the Sources membership editor. The Related tab also shows the
+current document's reviewed series and links to its full history. Create and manage
+series in Sources. **Other related document** records a general relationship without
+claiming one document supports or replaces the other.
+
 Select **Payment receipt / evidence** to link each receipt to the invoice. OWL
 stores the relationship and attempts to project it to Paperless. Linking evidence
 does not itself complete the action; any offered completion is a separate choice.
+
+Choose **Check for duplicates** in the Related tab's **Suggested** section to compare the current document
+with Paperless documents, including their Action Queue items. Matches use identical
+content, a shared correspondent and reference, or matching correspondent, date and
+document title or action. Results are suggestions, not proof; review the linked
+documents and actions. Matches appear as **Possible duplicate** suggestions, alongside
+other suggested relationships. The check works independently of automatic detection and does
+not merge documents, change actions, or mark payments complete. Choose **Possible duplicate**
+and **Add link** to confirm a candidate as a visible relationship. The linked
+document's PAID tag and completed actions of the same type are advisory evidence on
+the open action; refresh payment tags to update the tag evidence. OWL never completes
+an action solely because of this link. Missing metadata can
+prevent matches from appearing. Exact duplicate invoice actions are consolidated only
+when the existing conservative invoice identity requirements are met.
 
 ### Check for payment
 
@@ -90,20 +136,36 @@ authoritative result, source freshness, candidate reasons, and audit history. Ch
 that remain active beyond the connector timeout and finalization grace period are
 recorded as source unavailable so the operator can safely retry.
 
+The **Payment evidence** section brings Paperless tags, linked and suggested
+receipts, and Tyrion transactions together. Open a receipt thumbnail to review
+the document, or link or dismiss a suggestion. The Related tab remains available
+for broader search and restoring dismissed suggestions. The score on a transaction
+is a matching score, not a calibrated probability; open it for the signals.
+When a transaction payee identifies a check number, OWL also looks for matching
+Paperless check titles and check-number custom fields. These are suggestions to
+review and link, not proof of settlement. Related search uses Paperless full text
+and text, URL, monetary, integer, float, and date custom fields; numeric searches also look up
+the document ID. Filters start empty and can be used to narrow the results.
+
 The workspace keeps posted, pending, multiple-match, no-match, partial-payment,
 source-unavailable, stale, conflict, and possible-double-payment results distinct. A
 posted candidate does not complete the action automatically. The operator must choose
-the matching transaction when Tyrion returns ranked alternatives, or choose **Confirm
-payment and complete** for a single result. OWL records the chosen evidence and
-completes the action and obligation atomically. Pending transactions and receipt links
-remain supporting evidence and cannot be confirmed as settlement.
+the matching transaction and confirm the consequences. Confirming a posted transaction
+completes the action and obligation atomically and rejects other candidates. A pending
+match can be recorded without completing the obligation. Partial payments, conflicting
+evidence, possible double payments, and receipt links are not confirmation of settlement.
+For conflicting evidence, **Not a match** rejects an individually reviewable
+transaction for this obligation without changing other obligations.
+An unallocated alternative can also be confirmed when resolving the conflict is safe;
+transactions already allocated to another obligation cannot be confirmed.
+Use **Check again** to repeat the transaction search and independently refresh tags.
 
 For an open `PAY` action, a Paperless `PAID` tag is separate, advisory evidence:
-OWL suggests **Possibly paid** and lets the operator mark the action done or dismiss
+OWL displays the tag and lets the operator mark the action done or dismiss
 the suggestion. It never completes an action automatically or verifies a transaction.
 The tag is refreshed when the action is opened, when payment is checked, and by the
 background scheduler in batches of up to 10 open payment documents every 15 minutes.
-The last check time and stale or unavailable state are shown; a failed refresh retains
+The last check time and any unavailable state are shown; a failed refresh retains
 the last known evidence. Observing the tag removed and then reapplied allows a dismissed
 suggestion to return. Removing the tag does not reopen a completed action.
 

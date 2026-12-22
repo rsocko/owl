@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from unittest.mock import patch
 
 import pytest
 
@@ -238,6 +239,28 @@ def test_symmetric_reverse_creation_is_idempotent(db):
         relationship_type="same_sequence",
         provenance="user",
     )
+    assert created is False
+    assert reverse["id"] == first["id"]
+    assert first["source_document_id"] == 1
+
+
+def test_other_related_is_symmetric_and_does_not_consolidate_obligations(db):
+    with patch(
+        "doc_intelligence_hub.modules.action_queue.obligations.reconcile_relationship_change"
+    ) as reconcile:
+        first, _ = create_document_relationship(
+            source_document_id=2,
+            target_document_id=1,
+            relationship_type="related",
+            provenance="user",
+        )
+        reverse, created = create_document_relationship(
+            source_document_id=1,
+            target_document_id=2,
+            relationship_type="related",
+            provenance="user",
+        )
+        reconcile.assert_not_called()
     assert created is False
     assert reverse["id"] == first["id"]
     assert first["source_document_id"] == 1

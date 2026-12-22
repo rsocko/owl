@@ -78,8 +78,10 @@ from doc_intelligence_hub.modules.action_queue.obligations import (
 )
 from doc_intelligence_hub.modules.action_queue.payment_tags import (
     ACTIVE_STATUSES,
+    duplicate_document_ids,
     payment_tag_status,
     refresh_payment_tag,
+    related_duplicate_evidence,
 )
 from doc_intelligence_hub.modules.action_queue.pipeline import get_pipeline_progress, run_pipeline
 from doc_intelligence_hub.modules.action_queue.risk_scoring import recalculate_risk_scores
@@ -680,6 +682,7 @@ def _serialize_action_with_siblings(db: Session, action: Action) -> dict[str, An
     serialized["linked_document_count"] = len(documents)
     serialized["completion_suggestion"] = completion_suggestion(db, action)
     serialized["payment_tag"] = payment_tag_status(db, action)
+    serialized["related_duplicate_evidence"] = related_duplicate_evidence(db, action)
     return serialized
 
 
@@ -1462,6 +1465,15 @@ async def refresh_action_payment_tag(request: Request, action_id: int) -> dict[s
         client = make_paperless_client(request, timeout=15.0)
         try:
             await refresh_payment_tag(db, client, action.document_id)
+            for document_id in duplicate_document_ids(action.document_id):
+                try:
+                    await refresh_payment_tag(db, client, document_id)
+                except (*DOCUMENT_ACCESS_ERRORS, KeyError, TypeError, ValueError):
+                    logger.warning(
+                        "Could not refresh payment tag for related document %s",
+                        document_id,
+                        exc_info=True,
+                    )
         except DOCUMENT_ACCESS_ERRORS as exc:
             logger.warning(
                 "Could not refresh payment tag for document %s: %s", action.document_id, exc
@@ -1472,7 +1484,10 @@ async def refresh_action_payment_tag(request: Request, action_id: int) -> dict[s
             raise HTTPException(status_code=502, detail="Paperless tags could not be read") from exc
         finally:
             await client.aclose()
-        return {"payment_tag": payment_tag_status(db, action)}
+        return {
+            "payment_tag": payment_tag_status(db, action),
+            "related_duplicate_evidence": related_duplicate_evidence(db, action),
+        }
     finally:
         db.close()
 
@@ -2691,15 +2706,16 @@ def _replace_action_metadata(
     tags: dict[int, str],
     document_types: dict[int, str],
     metadata_schema: ResolvedMetadataSchema | None = None,
-) -> None:
+) -> bool:
     """Replace an action's Paperless snapshot with current document metadata."""
+    values: dict[str, Any] = {}
     document_title = document.get("title")
     if document_title is not None:
-        action.document_title = str(document_title)
-    action.correspondent = _resolve_metadata_name(document.get("correspondent"), correspondents)
-    action.document_date = _parse_date_safe(document.get("created"))
-    action.document_type = _resolve_metadata_name(document.get("document_type"), document_types)
-    action.tags = _resolve_document_tags(document, tags)
+        values["document_title"] = str(document_title)
+    values["correspondent"] = _resolve_metadata_name(document.get("correspondent"), correspondents)
+    values["document_date"] = _parse_date_safe(document.get("created"))
+    values["document_type"] = _resolve_metadata_name(document.get("document_type"), document_types)
+    values["tags"] = _resolve_document_tags(document, tags)
     if metadata_schema is not None:
         document_custom_fields = document.get("custom_fields") or []
         if metadata_schema.field(MetadataFieldKey.DOCUMENT_AMOUNT).canonical_id is not None:
@@ -2708,21 +2724,42 @@ def _replace_action_metadata(
                 document_custom_fields,
                 metadata_schema,
             ).value
-            action.document_amount = float(amount) if amount is not None else None
-            action.amount = action.document_amount
-            action.document_amount_overridden = True
+            values["document_amount"] = float(amount) if amount is not None else None
+            values["document_amount_overridden"] = True
         if metadata_schema.field(MetadataFieldKey.DOCUMENT_DUE_DATE).canonical_id is not None:
             due_date = resolve_metadata_value(
                 MetadataFieldKey.DOCUMENT_DUE_DATE,
                 document_custom_fields,
                 metadata_schema,
             ).value
-            action.document_due_date = (
+            values["document_due_date"] = (
                 _parse_date_safe(due_date) if isinstance(due_date, str) else due_date
             )
-            action.document_due_date_overridden = True
+            values["document_due_date_overridden"] = True
+    if all(getattr(action, field) == value for field, value in values.items()):
+        return False
+    for field, value in values.items():
+        setattr(action, field, value)
     action.updated_at = datetime.utcnow()
     action.version = (action.version or 1) + 1
+    return True
+
+
+def _refresh_document_action_metadata(
+    db: Session,
+    document: dict[str, Any],
+    correspondents: dict[int, str],
+    tags: dict[int, str],
+    document_types: dict[int, str],
+    metadata_schema: ResolvedMetadataSchema | None = None,
+) -> int:
+    actions = db.query(Action).filter_by(document_id=int(document["id"])).all()
+    return sum(
+        _replace_action_metadata(
+            action, document, correspondents, tags, document_types, metadata_schema
+        )
+        for action in actions
+    )
 
 
 @router.get("/actions/{action_id}/refresh")
@@ -2761,16 +2798,9 @@ async def refresh_action_from_paperless(request: Request, action_id: int) -> dic
             custom_fields,
             (MetadataFieldKey.DOCUMENT_AMOUNT, MetadataFieldKey.DOCUMENT_DUE_DATE),
         )
-        siblings = db.query(Action).filter_by(document_id=action.document_id).all()
-        for sibling in siblings:
-            _replace_action_metadata(
-                sibling,
-                document,
-                correspondents,
-                tags,
-                document_types,
-                metadata_schema,
-            )
+        _refresh_document_action_metadata(
+            db, document, correspondents, tags, document_types, metadata_schema
+        )
         db.commit()
         db.refresh(action)
         return _serialize_action_with_siblings(db, action)
@@ -2782,7 +2812,7 @@ async def refresh_action_from_paperless(request: Request, action_id: int) -> dic
 async def refresh_metadata_from_paperless(
     request: Request, body: RefreshMetadataRequest
 ) -> dict[str, Any]:
-    """Refresh document_date, document_type, tags, and correspondent from Paperless.
+    """Refresh cached document metadata from Paperless.
 
     Fetches current metadata from the Paperless API and updates the local action
     database. No AI/LLM call is made — this only reads Paperless document metadata.
@@ -2833,6 +2863,14 @@ async def refresh_metadata_from_paperless(
             token=action_queue_settings.paperless_api_token,
         )
         correspondents, tags_map, doc_types = await client.fetch_all_metadata()
+        metadata_schema = (
+            resolve_metadata_schema(
+                await client.list_custom_fields(),
+                (MetadataFieldKey.DOCUMENT_AMOUNT, MetadataFieldKey.DOCUMENT_DUE_DATE),
+            )
+            if body.force
+            else None
+        )
 
         # Fetch each document's metadata from Paperless (batched with rate limiting)
         doc_metadata: dict[int, dict] = {}
@@ -2855,14 +2893,20 @@ async def refresh_metadata_from_paperless(
                 skipped += 1
                 continue
 
+            if body.force:
+                if _replace_action_metadata(
+                    action, doc, correspondents, tags_map, doc_types, metadata_schema
+                ):
+                    updated += 1
+                else:
+                    skipped += 1
+                continue
+
             changed = False
 
             # Document date (Paperless "created" field)
             new_date = _parse_date_safe(doc.get("created"))
-            if body.force and action.document_date != new_date:
-                action.document_date = new_date
-                changed = True
-            elif not body.force and new_date and action.document_date is None:
+            if new_date and action.document_date is None:
                 action.document_date = new_date
                 changed = True
 
@@ -2874,10 +2918,7 @@ async def refresh_metadata_from_paperless(
                     doc_type_name = doc_types.get(doc_type_raw, str(doc_type_raw))
                 else:
                     doc_type_name = str(doc_type_raw) if doc_type_raw else None
-            if body.force and action.document_type != doc_type_name:
-                action.document_type = doc_type_name
-                changed = True
-            elif not body.force and doc_type_name and action.document_type is None:
+            if doc_type_name and action.document_type is None:
                 action.document_type = doc_type_name
                 changed = True
 
@@ -2890,10 +2931,7 @@ async def refresh_metadata_from_paperless(
                     tag_names = [str(t) for t in doc.get("tag_names", tag_ids)]
             else:
                 tag_names = [str(t) for t in doc.get("tag_names", [])]
-            if body.force and action.tags != tag_names:
-                action.tags = tag_names
-                changed = True
-            elif not body.force and tag_names and action.tags is None:
+            if tag_names and action.tags is None:
                 action.tags = tag_names
                 changed = True
 
@@ -2905,15 +2943,13 @@ async def refresh_metadata_from_paperless(
                     corr_name = correspondents.get(corr_raw, str(corr_raw))
                 else:
                     corr_name = str(corr_raw) if corr_raw else None
-            if body.force and action.correspondent != corr_name:
-                action.correspondent = corr_name
-                changed = True
-            elif not body.force and corr_name and action.correspondent is None:
+            if corr_name and action.correspondent is None:
                 action.correspondent = corr_name
                 changed = True
 
             if changed:
                 action.updated_at = datetime.utcnow()
+                action.version = (action.version or 1) + 1
                 updated += 1
             else:
                 skipped += 1

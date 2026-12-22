@@ -1139,7 +1139,9 @@ class Pipeline:
                 console.print(
                     f"  [green]✓[/green] {action_summary} (confidence: {overall_confidence}%)"
                 )
-                logger.info("doc_id=%s: processed successfully — %s", doc_id, action_summary)
+                logger.info(
+                    "doc_id=%s: processed successfully — action_count=%d", doc_id, len(actions)
+                )
 
                 self._record_history(
                     db,
@@ -1401,6 +1403,8 @@ class Pipeline:
         )
 
         if existing:
+            if document.get("title") is not None:
+                existing.document_title = str(document["title"])
             corrected_fields = {
                 str(field)
                 for field in (existing.human_corrected_fields or [])

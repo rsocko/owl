@@ -3,21 +3,25 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import logging
 import re
+import time
 from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal, InvalidOperation
-from typing import Annotated, Any, Literal
+from typing import Annotated, Any, Awaitable, Literal, TypeVar
 from urllib.parse import urlsplit
 
 import httpx
 from fastapi import APIRouter, HTTPException, Query, Request
 from pydantic import BaseModel, Field, field_validator, model_validator
-from sqlalchemy import func
+from sqlalchemy import delete, func, or_, select
+from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 
 from doc_intelligence_hub.api.document_summary import build_document_summary
 from doc_intelligence_hub.api.routers import make_paperless_client
 from doc_intelligence_hub.api.routers.action_queue import (
+    _refresh_document_action_metadata,
     _serialize_action_with_siblings,
     _sync_action_queue_settings,
 )
@@ -81,6 +85,12 @@ from doc_intelligence_hub.modules.analysis_invalidation.targeted_reanalysis impo
     TargetedReanalysisService,
     spawn_debounced_reanalysis,
 )
+from doc_intelligence_hub.modules.triage.database import (
+    DismissedRelationshipSuggestion,
+)
+from doc_intelligence_hub.modules.triage.database import (
+    get_session as get_triage_session,
+)
 from doc_intelligence_hub.modules.triage.reference_discovery import (
     extract_explicit_references,
     resolve_references,
@@ -96,6 +106,7 @@ from doc_intelligence_hub.modules.triage.relationships import (
 
 router = APIRouter(prefix="/api/intake", tags=["intake-review"])
 logger = logging.getLogger(__name__)
+_T = TypeVar("_T")
 
 _TAXONOMY_METHODS = {
     "tag": ("list_tags", "create_tag"),
@@ -1230,7 +1241,9 @@ async def get_intake_document(request: Request, document_id: int) -> dict[str, A
 
 
 @router.get("/documents/{document_id}/core")
-async def get_intake_document_core(request: Request, document_id: int) -> dict[str, Any]:
+async def get_intake_document_core(
+    request: Request, document_id: int, refresh_action_metadata: bool = False
+) -> dict[str, Any]:
     client = make_paperless_client(request, timeout=15.0)
     try:
         try:
@@ -1240,6 +1253,31 @@ async def get_intake_document_core(request: Request, document_id: int) -> dict[s
             )
         except Exception as exc:
             _raise_paperless_error(exc, "loading the intake document")
+        action_versions = {}
+        if refresh_action_metadata:
+            _sync_action_queue_settings(request)
+            init_db()
+            db = get_session()
+            try:
+                schema = resolve_metadata_schema(
+                    taxonomies["custom_fields"],
+                    (MetadataFieldKey.DOCUMENT_AMOUNT, MetadataFieldKey.DOCUMENT_DUE_DATE),
+                )
+                _refresh_document_action_metadata(
+                    db,
+                    document,
+                    {item["id"]: item["name"] for item in taxonomies["correspondents"]},
+                    {item["id"]: item["name"] for item in taxonomies["tags"]},
+                    {item["id"]: item["name"] for item in taxonomies["document_types"]},
+                    schema,
+                )
+                db.commit()
+                action_versions = {
+                    action.id: action.version
+                    for action in db.query(Action).filter_by(document_id=document_id).all()
+                }
+            finally:
+                db.close()
         content = document.get("content")
         if _needs_account_identifier_recovery(document, taxonomies["custom_fields"]):
             try:
@@ -1250,13 +1288,14 @@ async def get_intake_document_core(request: Request, document_id: int) -> dict[s
                     document_id,
                     type(exc).__name__,
                 )
-        return _intake_core_payload(
+        payload = _intake_core_payload(
             request,
             document_id,
             document,
             taxonomies,
             content=content if isinstance(content, str) else None,
         )
+        return {**payload, "action_versions": action_versions}
     finally:
         await client.aclose()
 
@@ -1316,6 +1355,77 @@ async def get_intake_document_relationships(
         await client.aclose()
 
 
+async def _await_relationship_check(request: Request, work: Awaitable[_T]) -> _T:
+    task = asyncio.ensure_future(work)
+    try:
+        while not task.done():
+            done, _ = await asyncio.wait({task}, timeout=0.25)
+            if done:
+                break
+            if await request.is_disconnected():
+                raise asyncio.CancelledError
+        return await task
+    finally:
+        if not task.done():
+            task.cancel()
+            with contextlib.suppress(asyncio.CancelledError):
+                await task
+
+
+def _dismissed_relationship_ids(document_id: int) -> set[int]:
+    with get_triage_session() as session:
+        rows = session.execute(
+            select(
+                DismissedRelationshipSuggestion.document_low_id,
+                DismissedRelationshipSuggestion.document_high_id,
+            ).where(
+                or_(
+                    DismissedRelationshipSuggestion.document_low_id == document_id,
+                    DismissedRelationshipSuggestion.document_high_id == document_id,
+                )
+            )
+        ).all()
+    return {high if low == document_id else low for low, high in rows}
+
+
+@router.get("/documents/{document_id}/relationship-dismissals")
+async def get_relationship_dismissals(document_id: int) -> dict[str, Any]:
+    if document_id <= 0:
+        raise HTTPException(status_code=400, detail="Document ID must be positive.")
+    return {"document_ids": sorted(_dismissed_relationship_ids(document_id))}
+
+
+@router.put("/documents/{document_id}/relationship-dismissals/{other_id}")
+async def dismiss_relationship_suggestion(document_id: int, other_id: int) -> dict[str, Any]:
+    if min(document_id, other_id) <= 0 or document_id == other_id:
+        raise HTTPException(status_code=400, detail="Choose two different positive document IDs.")
+    low, high = sorted((document_id, other_id))
+    with get_triage_session() as session:
+        session.execute(
+            sqlite_insert(DismissedRelationshipSuggestion)
+            .values(document_low_id=low, document_high_id=high)
+            .on_conflict_do_nothing()
+        )
+        session.commit()
+    return {"dismissed": True}
+
+
+@router.delete("/documents/{document_id}/relationship-dismissals/{other_id}")
+async def restore_relationship_suggestion(document_id: int, other_id: int) -> dict[str, Any]:
+    if min(document_id, other_id) <= 0 or document_id == other_id:
+        raise HTTPException(status_code=400, detail="Choose two different positive document IDs.")
+    low, high = sorted((document_id, other_id))
+    with get_triage_session() as session:
+        session.execute(
+            delete(DismissedRelationshipSuggestion).where(
+                DismissedRelationshipSuggestion.document_low_id == low,
+                DismissedRelationshipSuggestion.document_high_id == high,
+            )
+        )
+        session.commit()
+    return {"dismissed": False}
+
+
 @router.get("/documents/{document_id}/relationship-candidates")
 async def get_intake_relationship_candidates(
     request: Request,
@@ -1327,21 +1437,27 @@ async def get_intake_relationship_candidates(
     document_type: str | None = None,
     amount: Annotated[Decimal | None, Query(ge=0)] = None,
     created_after: date | None = None,
+    stage: Literal["all", "quick", "references"] = "all",
 ) -> dict[str, Any]:
     client = make_paperless_client(request, timeout=20.0)
     bounded_limit = max(1, min(limit, 25))
     scan_truncated = False
+    started = time.monotonic()
     try:
         try:
-            current, taxonomies, current_content = await asyncio.gather(
-                client.get_document(document_id),
-                _load_taxonomies(client),
-                client.get_document_content(document_id),
+            current, taxonomies = await _await_relationship_check(
+                request,
+                asyncio.gather(client.get_document(document_id), _load_taxonomies(client)),
             )
             current_relationship_metadata = _relationship_metadata(current, taxonomies)
             query = (q or "").strip()
+            logger.info(
+                "Relationship lookup metadata stage=%s duration_ms=%d",
+                stage,
+                (time.monotonic() - started) * 1000,
+            )
             direct_id = None
-            if query.isdecimal():
+            if query.isdecimal() and not search:
                 direct_id = int(query)
             elif query.startswith(("http://", "https://")):
                 parsed = urlsplit(query)
@@ -1361,28 +1477,107 @@ async def get_intake_relationship_candidates(
             if direct_id is not None:
                 if direct_id <= 0:
                     raise HTTPException(status_code=400, detail="Document ID must be positive.")
-                documents = [await client.get_document(direct_id)]
+                documents = [
+                    await _await_relationship_check(request, client.get_document(direct_id))
+                ]
                 reference_matches: dict[int, list[str]] = {}
             elif search:
-                documents = await client.list_documents(query=query or None, limit=201)
-                scan_truncated = len(documents) > 200
-                documents = documents[:200]
+
+                async def find_document_by_id(value: int) -> list[dict]:
+                    try:
+                        return [await client.get_document(value)]
+                    except httpx.HTTPStatusError as exc:
+                        if exc.response.status_code == 404:
+                            return []
+                        raise
+
+                searches = [client.list_documents(query=query or None, limit=201)]
+                conditions = []
+                if query:
+                    for field in taxonomies["custom_fields"]:
+                        field_id, field_type = field.get("id"), field.get("data_type")
+                        if not isinstance(field_id, int):
+                            continue
+                        if field_type in {"string", "longtext", "url", "monetary"}:
+                            conditions.append([field_id, "icontains", query])
+                        elif field_type == "integer" and query.isdecimal():
+                            conditions.append([field_id, "exact", int(query)])
+                        elif field_type == "float" and re.fullmatch(r"-?\d+(?:\.\d+)?", query):
+                            conditions.append([field_id, "exact", query])
+                        elif field_type == "date":
+                            try:
+                                parsed_date = date.fromisoformat(query)
+                            except ValueError:
+                                continue
+                            conditions.append([field_id, "exact", parsed_date.isoformat()])
+                    for start in range(0, len(conditions), 20):
+                        searches.append(
+                            client.list_documents(
+                                custom_field_query=["OR", conditions[start : start + 20]], limit=201
+                            )
+                        )
+                    if query.isdecimal() and int(query) > 0:
+                        searches.append(find_document_by_id(int(query)))
+                batches = await _await_relationship_check(request, asyncio.gather(*searches))
+                scan_truncated = any(len(batch) > 200 for batch in batches)
+                documents = list(
+                    {
+                        document["id"]: document
+                        for batch in batches
+                        for document in batch[:200]
+                        if isinstance(document.get("id"), int)
+                    }.values()
+                )
                 reference_matches = {}
             elif query:
-                documents = await client.list_documents(query=query, limit=bounded_limit)
+                documents = await _await_relationship_check(
+                    request, client.list_documents(query=query, limit=bounded_limit)
+                )
                 reference_matches: dict[int, list[str]] = {}
+            elif stage == "quick":
+                reference_matches = {}
+                if isinstance(current.get("correspondent"), int):
+                    documents = await _await_relationship_check(
+                        request,
+                        client.list_documents(correspondent_id=current["correspondent"], limit=201),
+                    )
+                else:
+                    documents = await _await_relationship_check(
+                        request,
+                        client.list_documents(
+                            query=str(current.get("title") or "").strip(), limit=201
+                        ),
+                    )
+                scan_truncated = len(documents) > 200
+                documents = documents[:200]
             else:
-                references = await extract_explicit_references(
-                    current_content if isinstance(current_content, str) else "",
-                    title=str(current.get("title") or ""),
-                    document_type=str(
-                        current_relationship_metadata.get("document_type_name") or ""
+                reference_started = time.monotonic()
+                current_content = await _await_relationship_check(
+                    request, client.get_document_content(document_id)
+                )
+                references = await _await_relationship_check(
+                    request,
+                    extract_explicit_references(
+                        current_content if isinstance(current_content, str) else "",
+                        title=str(current.get("title") or ""),
+                        document_type=str(
+                            current_relationship_metadata.get("document_type_name") or ""
+                        ),
                     ),
                 )
-                resolutions = await resolve_references(
-                    client,
-                    references,
-                    exclude_document_id=document_id,
+                logger.info(
+                    "Relationship reference extraction duration_ms=%d count=%d",
+                    (time.monotonic() - reference_started) * 1000,
+                    len(references),
+                )
+                resolution_started = time.monotonic()
+                resolutions = await _await_relationship_check(
+                    request, resolve_references(client, references, exclude_document_id=document_id)
+                )
+                logger.info(
+                    "Relationship reference resolution duration_ms=%d count=%d",
+                    (time.monotonic() - resolution_started) * 1000,
+                    len(resolutions),
                 )
                 reference_matches = {}
                 reference_document_ids: set[int] = set()
@@ -1395,7 +1590,9 @@ async def get_intake_relationship_candidates(
                             resolution.reference.value
                         )
 
-                if isinstance(current.get("correspondent"), int):
+                if stage == "references":
+                    standard_documents = []
+                elif isinstance(current.get("correspondent"), int):
                     standard_documents = await client.list_documents(
                         correspondent_id=current["correspondent"],
                         limit=201,
@@ -1407,11 +1604,14 @@ async def get_intake_relationship_candidates(
                     )
                 scan_truncated = len(standard_documents) > 200
                 standard_documents = standard_documents[:200]
-                reference_documents = await asyncio.gather(
-                    *(
-                        client.get_document(related_id)
-                        for related_id in sorted(reference_document_ids)
-                    )
+                reference_documents = await _await_relationship_check(
+                    request,
+                    asyncio.gather(
+                        *(
+                            client.get_document(related_id)
+                            for related_id in sorted(reference_document_ids)
+                        )
+                    ),
                 )
                 documents_by_id = {
                     int(document["id"]): document
@@ -1431,6 +1631,9 @@ async def get_intake_relationship_candidates(
             else relationship["source_document_id"]
             for relationship in list_document_relationships(document_id)
         }
+        dismissed_ids = (
+            _dismissed_relationship_ids(document_id) if not query and not search else set()
+        )
         base_current_metadata = current_relationship_metadata
         candidates = []
         for document in documents:
@@ -1440,11 +1643,13 @@ async def get_intake_relationship_candidates(
                 or not isinstance(candidate_id, int)
                 or candidate_id == document_id
                 or candidate_id in linked_ids
+                or candidate_id in dismissed_ids
             ):
                 continue
             current_metadata = dict(base_current_metadata)
             candidate_metadata = _relationship_metadata(document, taxonomies)
-            if search and direct_id is None:
+            is_numeric_id_match = query.isdecimal() and candidate_id == int(query)
+            if search and direct_id is None and not is_numeric_id_match:
                 candidate_correspondent = str(candidate_metadata.get("correspondent") or "")
                 candidate_type = str(candidate_metadata.get("document_type_name") or "")
                 if (
@@ -1527,6 +1732,30 @@ async def get_intake_relationship_candidates(
             candidate_amount = _relationship_amount(candidate_metadata.get("amount"))
             if reference_amount is not None and candidate_amount == reference_amount:
                 recommendation["reason_codes"].append("amount_match")
+            if query.isdecimal():
+                check_field_ids = {
+                    field["id"]
+                    for field in taxonomies["custom_fields"]
+                    if re.sub(r"[^a-z]", "", str(field.get("name") or "").lower())
+                    in {"checknumber", "chequenumber"}
+                    and isinstance(field.get("id"), int)
+                }
+                check_field_match = any(
+                    item.get("field") in check_field_ids
+                    and str(item.get("value") or "").strip() == query
+                    for item in document.get("custom_fields") or []
+                    if isinstance(item, dict)
+                )
+                title_match = re.search(
+                    rf"\b(?:check|cheque)\s*(?:number|no\.?|#)?\s*{re.escape(query)}\b",
+                    str(document.get("title") or ""),
+                    re.IGNORECASE,
+                )
+                if check_field_match or title_match:
+                    recommendation["relationship_type"] = "supports"
+                    recommendation["source_document_id"] = candidate_id
+                    recommendation["target_document_id"] = document_id
+                    recommendation["reason_codes"].append("check_number_match")
             reference_date = created_after or current_relationship_metadata.get("document_date")
             candidate_date = candidate_metadata.get("document_date")
             if reference_date and candidate_date:
@@ -1555,6 +1784,7 @@ async def get_intake_relationship_candidates(
                         int("amount_match" in recommendation["reason_codes"])
                         + int("on_or_after_document_date" in recommendation["reason_codes"])
                         + int(possible_receipt)
+                        + 3 * int("check_number_match" in recommendation["reason_codes"])
                     ),
                 }
             )
@@ -1569,6 +1799,12 @@ async def get_intake_relationship_candidates(
         for candidate in candidates:
             del candidate["_evidence_rank"]
         default_amount = _relationship_amount(current_relationship_metadata.get("amount"))
+        logger.info(
+            "Relationship lookup complete stage=%s duration_ms=%d candidates=%d",
+            stage,
+            (time.monotonic() - started) * 1000,
+            len(candidates),
+        )
         return {
             "candidates": candidates[:bounded_limit],
             "query": query,
@@ -1986,6 +2222,36 @@ async def save_intake_document(
                         "current_modified": updated.get("modified"),
                     },
                 ) from exc
+
+        if patch or replayed:
+            try:
+                taxonomies = await _load_taxonomies(client)
+                schema = resolve_metadata_schema(
+                    taxonomies["custom_fields"],
+                    (MetadataFieldKey.DOCUMENT_AMOUNT, MetadataFieldKey.DOCUMENT_DUE_DATE),
+                )
+                if action_db is None:
+                    init_db()
+                    action_db = get_session()
+                _refresh_document_action_metadata(
+                    action_db,
+                    updated,
+                    {item["id"]: item["name"] for item in taxonomies["correspondents"]},
+                    {item["id"]: item["name"] for item in taxonomies["tags"]},
+                    {item["id"]: item["name"] for item in taxonomies["document_types"]},
+                    schema,
+                )
+                action_db.commit()
+            except Exception:
+                if action_db is not None:
+                    action_db.rollback()
+                logger.exception("Paperless write succeeded but action metadata refresh failed")
+                warnings.append(
+                    {
+                        "code": "action_metadata_refresh_failed",
+                        "message": "Action Queue metadata could not be refreshed from Paperless.",
+                    }
+                )
 
         audit_paperless_write(
             logger,

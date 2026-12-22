@@ -1,3 +1,4 @@
+import { parseApiDate } from '../lib/dateTime';
 /**
  * ManualMatchModal — modal overlay for manually linking an EOB to a Bill.
  *
@@ -91,7 +92,7 @@ function valueToPercent(value?: number | null) {
 
 function formatDateTime(value?: string | null) {
   if (!value) return '—';
-  const date = new Date(value);
+  const date = parseApiDate(value);
   return Number.isNaN(date.getTime()) ? value : date.toLocaleString();
 }
 
@@ -247,7 +248,7 @@ export default function ManualMatchModal({
   const applyFilters = useCallback(
     (nextFilters: SearchFilters) => {
       const minAmountSignal = nextFilters.amountSignal ? Number(nextFilters.amountSignal) : null;
-      const createdAfterTime = nextFilters.createdAfter ? new Date(nextFilters.createdAfter).getTime() : null;
+      const createdAfterTime = nextFilters.createdAfter ? parseApiDate(nextFilters.createdAfter).getTime() : null;
 
       const filtered = allMatches.filter((match) => {
         const searchText = buildSearchText(match);
@@ -271,7 +272,7 @@ export default function ManualMatchModal({
           return false;
         }
         if (typeof createdAfterTime === 'number' && !Number.isNaN(createdAfterTime)) {
-          const createdTime = match.created_at ? new Date(match.created_at).getTime() : Number.NaN;
+          const createdTime = match.created_at ? parseApiDate(match.created_at).getTime() : Number.NaN;
           if (Number.isNaN(createdTime) || createdTime < createdAfterTime) return false;
         }
         return true;

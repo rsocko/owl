@@ -13,6 +13,8 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator, model_valida
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from doc_intelligence_hub.core.datetime_utils import serialize_utc_datetime
+
 from .database import (
     Action,
     ActionLifecycleEvent,
@@ -853,17 +855,22 @@ class TyrionBillMatchingClient:
         url: str,
         api_token: str | None = None,
         transport: httpx.AsyncBaseTransport | None = None,
+        verify_ssl: bool = True,
+        timeout_seconds: float = TYRION_BILL_MATCH_TIMEOUT_SECONDS,
     ):
         self.url = url
         self.api_token = api_token
         self.transport = transport
+        self.verify_ssl = verify_ssl
+        self.timeout_seconds = timeout_seconds
 
     async def check(self, request: TyrionBillCheckRequestV2) -> TyrionBillMatchResponseV2:
         headers = {"Accept": "application/json"}
         if self.api_token:
             headers["Authorization"] = f"Bearer {self.api_token}"
         async with httpx.AsyncClient(
-            timeout=TYRION_BILL_MATCH_TIMEOUT_SECONDS,
+            timeout=self.timeout_seconds,
+            verify=self.verify_ssl,
             transport=self.transport,
         ) as client:
             response = await client.post(
@@ -1023,11 +1030,11 @@ class PaymentReconciliationService:
         if raw_search_context and raw_search_context.get("searchedAt"):
             checked_at = raw_search_context["searchedAt"]
         elif latest_run and latest_run.updated_at:
-            checked_at = latest_run.updated_at.isoformat()
+            checked_at = serialize_utc_datetime(latest_run.updated_at)
         elif latest_evidence:
-            checked_at = latest_evidence.source_as_of.isoformat()
+            checked_at = serialize_utc_datetime(latest_evidence.source_as_of)
         stale_after = (
-            (latest_evidence.source_as_of + timedelta(days=7)).isoformat()
+            serialize_utc_datetime(latest_evidence.source_as_of + timedelta(days=7))
             if latest_evidence
             else None
         )
@@ -1144,7 +1151,105 @@ class PaymentReconciliationService:
                 if evidence.transaction_ref
             ]
         )
+        reviewable_evidence_ids = {
+            case.evidence_id
+            for case in cases
+            if case.case_kind in {"confirmation_required", "ambiguous", "unmatched", "conflict"}
+        }
+        candidate_ids = {candidate["id"] for candidate in candidates}
+        allocated_elsewhere = set()
+        other_active_edges = False
+        if state == "conflict" and candidate_ids:
+            allocated_elsewhere = {
+                evidence_id
+                for (evidence_id,) in self.db.query(ObligationPaymentEdge.evidence_id)
+                .filter(
+                    ObligationPaymentEdge.evidence_id.in_(candidate_ids),
+                    ObligationPaymentEdge.obligation_id != obligation.id,
+                    ObligationPaymentEdge.state == "active",
+                )
+                .all()
+            }
+            other_active_edges = (
+                self.db.query(ObligationPaymentEdge.id)
+                .filter(
+                    ObligationPaymentEdge.obligation_id == obligation.id,
+                    ObligationPaymentEdge.state == "active",
+                    ObligationPaymentEdge.evidence_id.not_in(candidate_ids),
+                )
+                .first()
+                is not None
+            )
+        can_resolve_conflict = (
+            state == "conflict"
+            and action.status in {"pending", "acknowledged", "snoozed"}
+            and bool(candidate_ids)
+            and candidate_ids <= reviewable_evidence_ids
+            and not other_active_edges
+            and all(
+                case.case_kind
+                not in {
+                    "partial_payment",
+                    "double_payment",
+                    "stale",
+                    "source_unavailable",
+                    "projection_failed",
+                }
+                and (case.case_kind != "conflict" or case.evidence_id in candidate_ids)
+                for case in cases
+            )
+        )
+        for candidate in candidates:
+            candidate["can_reject"] = (
+                action.status in {"pending", "acknowledged", "snoozed"}
+                and candidate["id"] in reviewable_evidence_ids
+            )
+            candidate["can_confirm_conflict"] = (
+                can_resolve_conflict
+                and candidate["id"] not in allocated_elsewhere
+                and candidate["status"] in {"posted", "pending"}
+                and obligation.expected_amount_minor is not None
+                and obligation.currency is not None
+                and candidate["currency"] == obligation.currency
+                and candidate["amount"] is not None
+                and round(candidate["amount"] * 100) >= obligation.expected_amount_minor
+            )
+            if state == "conflict" and not candidate["can_confirm_conflict"]:
+                if candidate["id"] in allocated_elsewhere:
+                    candidate["confirm_block_reason"] = (
+                        "This transaction is already allocated to another obligation. "
+                        "Resolve that allocation before confirming it here."
+                    )
+                elif not can_resolve_conflict:
+                    candidate["confirm_block_reason"] = (
+                        "Other payment evidence must be resolved before confirming this transaction."
+                    )
+                else:
+                    candidate["confirm_block_reason"] = (
+                        "This transaction is not eligible to settle the full obligation."
+                    )
         message = messages[state]
+        if (
+            state == "source_unavailable"
+            and latest_run
+            and latest_run.status == "source_unavailable"
+        ):
+            message = {
+                "tyrion_not_configured": "Configure a Tyrion connection before checking for payment.",
+                "tyrion_timeout": "The payment check timed out. Check Tyrion and try again.",
+                "tyrion_transport_unavailable": "OWL could not reach the payment endpoint. Check the Tyrion connection and try again.",
+                "tyrion_http_401": "Tyrion rejected the payment check credentials. Check the Tyrion API token.",
+                "tyrion_http_403": "Tyrion denied the payment check. Check the Tyrion API token and permissions.",
+                "tyrion_http_404": "Tyrion's payment endpoint was not found. Check the Tyrion version and URL.",
+                "tyrion_http_500": "Tyrion could not complete the payment check. Check Tyrion logs and try again.",
+                "tyrion_http_502": "Tyrion could not complete the payment check. Check its bridge and logs.",
+                "tyrion_http_503": "Tyrion's payment service is unavailable. Check Tyrion and try again.",
+                "tyrion_http_504": "Tyrion's payment check timed out. Check its bridge and try again.",
+                "tyrion_response_invalid": "Tyrion returned an invalid payment response. Check its version and logs.",
+                "tyrion_request_ref_mismatch": "Tyrion returned a mismatched payment response. Check its version and logs.",
+                "tyrion_bill_ref_mismatch": "Tyrion returned a mismatched bill response. Check its version and logs.",
+                "tyrion_check_expired": "The payment check did not finish. Check Tyrion and try again.",
+            }.get(latest_run.error_code, message)
         if (
             latest_run
             and latest_run.status == "completed"
@@ -2049,6 +2154,8 @@ class PaymentReconciliationService:
 
         if request.action == "confirm":
             candidate = candidates[primary_id]
+            if projection["state"] == "conflict" and not candidate["can_confirm_conflict"]:
+                raise ValueError("payment_candidate_not_confirmable")
             if candidate["status"] not in {"posted", "pending"}:
                 raise ValueError("payment_candidate_not_confirmable")
             evidence = self.db.query(PaymentEvidence).filter_by(id=primary_id).one()

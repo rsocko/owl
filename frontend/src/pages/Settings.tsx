@@ -1,4 +1,5 @@
-﻿import { useEffect, useMemo, useState } from 'react';
+import { parseApiDate } from '../lib/dateTime';
+import { useEffect, useMemo, useState } from 'react';
 import { api, endpoints } from '../lib/api';
 import { MetadataMultiTypeahead } from '../components/MetadataTypeahead';
 import { Badge, Button, Card, ErrorState, PageHeader, SkeletonLoader, StatCard, StatGrid, Toast } from '../components/ui';
@@ -92,8 +93,21 @@ type TyrionDraft = {
 };
 
 type TyrionVerification = {
-  status: 'unconfigured' | 'unverified' | 'testing' | 'connected' | 'failed';
+  status: 'unconfigured' | 'unverified' | 'testing' | 'connected' | 'invalid' | 'failed';
   message?: string;
+  checkedAt?: string;
+  monarchStatus?: 'authenticated' | 'authentication_required' | 'expired' | 'degraded' | 'unknown';
+  monarchMessage?: string;
+  monarchMode?: 'live' | 'demo' | null;
+};
+
+type TyrionTestResponse = {
+  status: 'connected' | 'unverified';
+  message: string;
+  checked_at: string;
+  monarch_status: NonNullable<TyrionVerification['monarchStatus']>;
+  monarch_message: string;
+  monarch_mode: 'live' | 'demo' | null;
 };
 
 type ScheduleDrafts = {
@@ -441,20 +455,26 @@ export default function Settings() {
   const handleTestTyrion = async (afterSave = false) => {
     setTyrionVerification({ status: 'testing' });
     try {
-      await endpoints.statements.testExternalCandidateConnection();
+      const result = await endpoints.statements.testExternalCandidateConnection() as TyrionTestResponse;
       setTyrionVerification({
-        status: 'connected',
-        message: 'The effective configuration reached Tyrion successfully.',
+        status: result.status === 'connected' ? 'connected' : 'invalid',
+        message: result.message,
+        checkedAt: result.checked_at,
+        monarchStatus: result.monarch_status,
+        monarchMessage: result.monarch_message,
+        monarchMode: result.monarch_mode,
       });
       setToast({
-        message: afterSave
-          ? 'Tyrion configuration saved and connection verified.'
-          : 'Tyrion connection verified.',
-        tone: 'success',
+        message: result.status !== 'connected'
+          ? 'The Tyrion health response could not be verified. See status below.'
+          : result.monarch_status === 'authenticated'
+          ? (afterSave ? 'Tyrion configuration saved and connection verified.' : 'Tyrion connection verified.')
+          : 'Tyrion responded, but its Monarch session needs attention. See status below.',
+        tone: result.status === 'connected' && result.monarch_status === 'authenticated' ? 'success' : 'error',
       });
     } catch (err) {
       const message = getErrorMessage(err);
-      setTyrionVerification({ status: 'failed', message });
+      setTyrionVerification({ status: 'failed', message, checkedAt: new Date().toISOString() });
       setToast({
         message: afterSave
           ? `Tyrion configuration was saved, but the connection test failed: ${message}`
@@ -582,6 +602,7 @@ export default function Settings() {
     },
     testing: { label: 'Testing…', tone: 'warning' as const },
     connected: { label: 'Connected', tone: 'success' as const },
+    invalid: { label: 'Response unrecognized', tone: 'warning' as const },
     failed: { label: 'Connection failed', tone: 'danger' as const },
   }[tyrionVerification.status];
 
@@ -609,7 +630,7 @@ export default function Settings() {
             <StatCard title="Paperless" metric={paperlessHealth?.status ?? 'unknown'} desc={`${paperlessStats?.document_count ?? 0} docs · ${paperlessStats?.tag_count ?? 0} tags · ${paperlessStats?.correspondent_count ?? 0} correspondents`} status={{ label: paperlessHealth?.status === 'ok' ? 'Connected' : 'Degraded', tone: paperlessHealth?.status === 'ok' ? 'success' : 'warning' }} />
             <StatCard title="Writeback mode" metric={connection.writeToPaperless ? 'Enabled' : 'Read-only'} desc="Controls whether downstream automations can write metadata back to Paperless." status={{ label: connection.writeToPaperless ? 'Writable' : 'Safe mode', tone: connection.writeToPaperless ? 'success' : 'warning' }} />
             <StatCard title="Configured model" metric={llm.model || '—'} desc={llm.baseUrl || 'No LLM gateway URL configured.'} status={{ label: modelsInfo?.available === true ? 'Available' : modelsInfo?.available === false ? 'Missing' : 'Unchecked', tone: modelsInfo?.available === true ? 'success' : modelsInfo?.available === false ? 'danger' : 'warning' }} />
-            <StatCard title="Tyrion" metric={tyrionConnection.configured ? (tyrionConnection.source === 'configuration' ? 'Configured' : 'Saved') : 'Not configured'} desc={tyrionVerification.message ?? (tyrionConnection.last_synced_at ? `Last synchronized ${new Date(tyrionConnection.last_synced_at).toLocaleString()}` : 'Connection has not been verified in this session.')} status={tyrionStatus} />
+            <StatCard title="Tyrion" metric={tyrionConnection.configured ? (tyrionConnection.source === 'configuration' ? 'Configured' : 'Saved') : 'Not configured'} desc={tyrionVerification.message ?? (tyrionConnection.last_synced_at ? `Last synchronized ${parseApiDate(tyrionConnection.last_synced_at).toLocaleString()}` : 'Connection has not been verified in this session.')} status={tyrionStatus} />
             <StatCard title="Enabled schedules" metric={enabledSchedules} desc="Statement discovery, gap checks, EOB matching, and the action queue are all scheduled by the built-in scheduler." />
           </StatGrid>
 
@@ -731,7 +752,7 @@ export default function Settings() {
               </label>
               {tyrionConnection.last_source_as_of ? (
                 <div className="text-muted" style={{ fontSize: '0.82rem', marginBottom: 16 }}>
-                  Latest Tyrion data from {new Date(tyrionConnection.last_source_as_of).toLocaleString()}
+                  Latest Tyrion data from {parseApiDate(tyrionConnection.last_source_as_of).toLocaleString()}
                 </div>
               ) : null}
               {tyrionConnection.source === 'configuration' && tyrionConnection.token_configured && !tyrion.apiToken ? (
@@ -748,6 +769,25 @@ export default function Settings() {
                   {tyrionVerification.message}
                 </div>
               ) : null}
+              <div aria-live="polite" style={{ fontSize: '0.875rem', marginBottom: 16 }}>
+                <div><strong>OWL → Tyrion:</strong> {tyrionStatus.label}</div>
+                <div>
+                  <strong>Tyrion → Monarch session:</strong>{' '}
+                  {({
+                    authenticated: 'Authenticated',
+                    authentication_required: 'Sign-in required',
+                    expired: 'Session expired',
+                    degraded: 'Degraded',
+                    unknown: 'Unknown',
+                  } as const)[tyrionVerification.monarchStatus ?? 'unknown']}
+                  {tyrionVerification.monarchMode === 'demo' ? ' (demo mode)' : ''}
+                </div>
+                {tyrionVerification.monarchMessage ? <div>{tyrionVerification.monarchMessage}</div> : null}
+                {tyrionVerification.checkedAt ? (
+                  <div className="text-muted">Last tested {parseApiDate(tyrionVerification.checkedAt).toLocaleString()} (this session)</div>
+                ) : <div className="text-muted">Test the saved connection to check the bridge session.</div>}
+                <div className="text-muted">Tests use the saved configuration, not unsaved changes.</div>
+              </div>
               <div className="btn-group">
                 <Button
                   variant="primary"

@@ -3,6 +3,7 @@ isolation, and the overall pipeline duration timeout.
 """
 
 import asyncio
+import logging
 import time
 from unittest.mock import AsyncMock
 
@@ -200,6 +201,39 @@ class TestPipelineErrorIsolation:
         assert stats["errors"][0]["document_id"] == 2
         assert "simulated fetch failure" in stats["errors"][0]["error"]
         assert stats["timed_out"] is False
+
+    @pytest.mark.asyncio
+    async def test_success_log_excludes_action_title(self, db, monkeypatch, caplog):
+        pipeline = Pipeline()
+        monkeypatch.setattr(aq_settings, "write_to_paperless", False)
+        monkeypatch.setattr(pipeline.paperless, "list_correspondents", AsyncMock(return_value=[]))
+        monkeypatch.setattr(
+            pipeline.paperless, "list_documents", AsyncMock(return_value=_make_docs(1))
+        )
+        monkeypatch.setattr(
+            pipeline.paperless,
+            "get_document_content",
+            AsyncMock(return_value="Invoice: payment of $50.00 is due this month."),
+        )
+        monkeypatch.setattr(pipeline.analyzer, "health_check", AsyncMock(return_value=False))
+        extraction = {
+            **VALID_EXTRACTION,
+            "actions": [{**VALID_EXTRACTION["actions"][0], "title": "Private action title"}],
+        }
+        monkeypatch.setattr(pipeline.fallback_analyzer, "analyze_document", lambda doc: extraction)
+
+        with caplog.at_level(
+            logging.INFO, logger="doc_intelligence_hub.modules.action_queue.pipeline"
+        ):
+            stats = await pipeline.run(force=True, dry_run=False)
+
+        assert stats["processed"] == 1
+        success_logs = [
+            record.getMessage()
+            for record in caplog.records
+            if "processed successfully" in record.getMessage()
+        ]
+        assert success_logs == ["doc_id=1: processed successfully — action_count=1"]
 
     @pytest.mark.asyncio
     async def test_reanalysis_releases_database_during_paperless_enrichment(self, db, monkeypatch):
@@ -493,6 +527,32 @@ class TestPipelineErrorIsolation:
 
             action = session.query(Action).filter_by(document_id=42).one()
             assert action.tags == ["Inbox", "Utilities"]
+        finally:
+            session.close()
+
+    def test_reanalysis_refreshes_existing_document_title(self, db):
+        pipeline = Pipeline()
+        pipeline._correspondent_cache = {}
+        pipeline._doc_type_cache = {}
+        pipeline._tag_cache = {}
+        session = get_session()
+        try:
+            doc = {"id": 42, "title": "Original title", "tags": []}
+            action = pipeline._store_action(
+                session,
+                doc,
+                VALID_EXTRACTION["actions"][0],
+                VALID_EXTRACTION["document_assessment"],
+            )
+            session.commit()
+            updated = pipeline._store_action(
+                session,
+                {**doc, "title": "Corrected title"},
+                VALID_EXTRACTION["actions"][0],
+                VALID_EXTRACTION["document_assessment"],
+            )
+            assert updated.id == action.id
+            assert updated.document_title == "Corrected title"
         finally:
             session.close()
 

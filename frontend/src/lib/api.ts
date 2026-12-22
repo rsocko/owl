@@ -82,7 +82,7 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
 }
 
 export const api = {
-  get: <T,>(path: string) => request<T>(path),
+  get: <T,>(path: string, signal?: AbortSignal) => request<T>(path, { signal }),
   post: <T,>(path: string, body?: unknown) =>
     request<T>(path, { method: 'POST', body: body !== undefined ? JSON.stringify(body) : undefined }),
   patch: <T,>(path: string, body?: unknown) =>
@@ -147,6 +147,10 @@ export const endpoints = {
       api.post(`/api/statements/series/${id}/candidate-merge/${sourceId}`),
   },
   documentSources: {
+    seriesContext: (documentId: number, signal?: AbortSignal) =>
+      api.get(`/api/documents/${documentId}/series-context`, signal),
+    recentSeriesDocuments: (seriesId: string, signal?: AbortSignal) =>
+      api.get(`/api/series/${encodeURIComponent(seriesId)}/recent-documents`, signal),
     sync: () => api.post('/api/sources/sync'),
     list: (params?: string) => api.get(`/api/sources${params ? `?${params}` : ''}`),
     get: (correspondentId: number) => api.get(`/api/sources/${correspondentId}`),
@@ -275,7 +279,10 @@ export const endpoints = {
     paymentCheck: (id: string) =>
       api.get(`/api/payment-reconciliation/v2/actions/${id}`),
     refreshPaymentTag: (id: string) =>
-      api.post<{ payment_tag: import('./documentActions').PaymentTagEvidence }>(`/api/queue/actions/${id}/payment-tag/refresh`),
+      api.post<{
+        payment_tag: import('./documentActions').PaymentTagEvidence;
+        related_duplicate_evidence: import('./documentActions').RelatedDuplicateEvidence[];
+      }>(`/api/queue/actions/${id}/payment-tag/refresh`),
     dismissPaymentTag: (id: string) =>
       api.post<{ payment_tag: import('./documentActions').PaymentTagEvidence }>(`/api/queue/actions/${id}/payment-tag/dismiss`),
     checkPayment: (id: string, body: { revision: string; idempotency_key: string }) =>
@@ -326,15 +333,23 @@ export const endpoints = {
       return api.get(`/api/intake/documents${suffix ? `?${suffix}` : ''}`);
     },
     document: (id: string | number) => api.get(`/api/intake/documents/${id}`),
-    documentCore: (id: string | number) => api.get(`/api/intake/documents/${id}/core`),
-    documentRelationships: (id: string | number) =>
-      api.get(`/api/intake/documents/${id}/relationships`),
+    documentCore: (id: string | number, refreshActionMetadata = false) => api.get(
+      `/api/intake/documents/${id}/core${refreshActionMetadata ? '?refresh_action_metadata=true' : ''}`,
+    ),
+    documentRelationships: (id: string | number, signal?: AbortSignal) =>
+      api.get(`/api/intake/documents/${id}/relationships`, signal),
+    relationshipDismissals: (id: string | number, signal?: AbortSignal) =>
+      api.get(`/api/intake/documents/${id}/relationship-dismissals`, signal),
+    dismissRelationship: (id: string | number, otherId: number) =>
+      api.put(`/api/intake/documents/${id}/relationship-dismissals/${otherId}`),
+    restoreRelationship: (id: string | number, otherId: number) =>
+      api.delete(`/api/intake/documents/${id}/relationship-dismissals/${otherId}`),
     relationshipCandidates: (id: string | number, query?: string, filters?: {
       correspondent?: string;
       documentType?: string;
       amount?: string;
       createdAfter?: string;
-    }) => {
+    }, options?: { stage?: 'quick' | 'references'; signal?: AbortSignal }) => {
       const params = new URLSearchParams();
       if (query?.trim()) params.set('q', query.trim());
       if (filters) {
@@ -344,8 +359,9 @@ export const endpoints = {
         if (filters.amount?.trim()) params.set('amount', filters.amount.trim());
         if (filters.createdAfter) params.set('created_after', filters.createdAfter);
       }
+      if (options?.stage) params.set('stage', options.stage);
       const suffix = params.toString();
-      return api.get(`/api/intake/documents/${id}/relationship-candidates${suffix ? `?${suffix}` : ''}`);
+      return api.get(`/api/intake/documents/${id}/relationship-candidates${suffix ? `?${suffix}` : ''}`, options?.signal);
     },
     documentSuggestions: (id: string | number, refresh = false) =>
       api.get(`/api/intake/documents/${id}/suggestions${refresh ? '?refresh=true' : ''}`),
@@ -475,7 +491,16 @@ export const endpoints = {
     updateSettings: (body: { auto_detect_enabled: boolean }) =>
       api.put<{ auto_detect_enabled: boolean }>('/api/duplicates/settings', body),
     checkSingle: (body: { document_id: number }) =>
-      api.post('/api/duplicates/check-single', body),
+      api.post<{
+        document_id: number;
+        matches: Array<{
+          document_id: number;
+          title: string | null;
+          document_date: string | null;
+          reasons: string[];
+          actions: Array<{ action_id: number; action_type: string; title: string; status: string }>;
+        }>;
+      }>('/api/duplicates/check-single', body),
   },
   relationships: {
     list: (documentId: number, direction = 'all') =>

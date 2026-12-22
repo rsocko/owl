@@ -1,4 +1,5 @@
-﻿import { useEffect, useMemo, useRef, useState } from 'react';
+import { parseApiDate } from '../lib/dateTime';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Badge,
   Button,
@@ -154,7 +155,7 @@ function formatCurrency(value?: number | null) {
 
 function formatDateTime(value?: string | null) {
   if (!value) return '—';
-  const date = new Date(value);
+  const date = parseApiDate(value);
   return Number.isNaN(date.getTime()) ? value : date.toLocaleString();
 }
 

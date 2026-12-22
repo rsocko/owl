@@ -173,6 +173,41 @@ def test_exact_duplicate_invoice_documents_share_one_obligation(db):
     assert {document["document_id"] for document in linked_documents(db, original)} == {1, 2}
 
 
+def test_duplicate_invoices_use_user_corrected_action_references(db):
+    original = _pay_action(1, "Town tax bill")
+    duplicate = _pay_action(2, "Town tax bill copy")
+    original.document_date = duplicate.document_date = date(2026, 9, 30)
+    original.due_date = duplicate.due_date = date(2026, 11, 2)
+    original.reference = duplicate.reference = "INV-CORRECTED"
+    original.extracted_data = {"reference_number": "wrong-1"}
+    duplicate.extracted_data = {"reference_number": "wrong-2"}
+    db.add_all([original, duplicate])
+    db.flush()
+
+    associate_pay_action(db, original, {"id": 1})
+    associate_pay_action(db, duplicate, {"id": 2})
+
+    assert duplicate.obligation_id == original.obligation_id
+    assert duplicate.superseded_by_action_id == original.id
+
+
+def test_distinct_corrected_references_do_not_consolidate(db):
+    first = _pay_action(1, "First bill")
+    second = _pay_action(2, "Second bill")
+    first.document_date = second.document_date = date(2026, 9, 30)
+    first.due_date = second.due_date = date(2026, 11, 2)
+    first.reference = "INV-ONE"
+    second.reference = "INV-TWO"
+    db.add_all([first, second])
+    db.flush()
+
+    associate_pay_action(db, first, {"id": 1})
+    associate_pay_action(db, second, {"id": 2})
+
+    assert first.obligation_id != second.obligation_id
+    assert second.superseded_by_action_id is None
+
+
 def test_reused_reference_with_different_due_date_stays_separate(db):
     first = _pay_action(1, "First tax installment")
     second = _pay_action(2, "Second tax installment")

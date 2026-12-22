@@ -12,6 +12,57 @@ def analyzer():
 
 
 class TestPayDetection:
+    @pytest.mark.parametrize(
+        ("content", "expected"),
+        [
+            (
+                "Minimum Payment Due: $25.00\nNew Balance: $1,234.56\nCredit Limit: $10,000.00",
+                1234.56,
+            ),
+            (
+                "Credit Limit: $10,000.00\nStatement Balance\n$ 480.00\nMinimum Payment: $25.00",
+                480.00,
+            ),
+            ("Minimum Payment Due: $25.00\nCredit Limit: $10,000.00", None),
+            ("New Balance: $480.00\nStatement Balance: $500.00\nMinimum Payment: $25.00", None),
+            ("New Balance: $480.00 CR\nMinimum Payment: $0.00", None),
+            ("New Balance: -$480.00\nMinimum Payment: $0.00", None),
+            ("Previous Statement Balance: $400.00\nMinimum Payment: $25.00", None),
+            (
+                "Previous Statement Balance: $400.00\nStatement Amount: $200.00\nMinimum Payment: $25.00",
+                200.00,
+            ),
+        ],
+    )
+    def test_credit_card_uses_statement_balance(self, analyzer, content, expected):
+        result = analyzer.analyze_document(
+            {"title": "Credit Card Statement", "content": content, "tag_names": ["bill"]}
+        )
+
+        assert result["actions"][0]["amount"] == expected
+
+    def test_credit_card_detection_from_statement_labels(self, analyzer):
+        result = analyzer.analyze_document(
+            {
+                "title": "Monthly statement",
+                "content": "New Balance: $200.00\nMinimum Payment Due: $25.00\nCredit Limit: $5000.00",
+                "tag_names": ["bill"],
+            }
+        )
+
+        assert result["actions"][0]["amount"] == 200.00
+
+    def test_credit_limit_alone_does_not_change_other_bills(self, analyzer):
+        result = analyzer.analyze_document(
+            {
+                "title": "Business invoice",
+                "content": "Amount due: $42.00\nCredit limit: $500.00",
+                "tag_names": ["bill"],
+            }
+        )
+
+        assert result["actions"][0]["amount"] == 500.00
+
     def test_invoice_detected_as_pay(self, analyzer):
         result = analyzer.analyze_document(
             {

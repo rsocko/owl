@@ -23,6 +23,7 @@ const {
   bulkMock,
   feedbackMock,
   documentOcrMock,
+  documentCoreMock,
   ocrDocumentDetailMock,
   ocrCandidatesMock,
   paymentCheckMock,
@@ -30,9 +31,16 @@ const {
   reviewPaymentCandidateMock,
   documentRelationshipsMock,
   relationshipCandidatesMock,
+  relationshipDismissalsMock,
+  seriesContextMock,
+  recentSeriesDocumentsMock,
+  addSeriesMembersMock,
+  dismissRelationshipMock,
   createPaymentEvidenceMock,
+  createRelationshipMock,
   refreshPaymentTagMock,
   dismissPaymentTagMock,
+  checkDuplicatesMock,
 } = vi.hoisted(() => ({
   statusMock: vi.fn(),
   actionsMock: vi.fn(),
@@ -44,6 +52,7 @@ const {
   bulkMock: vi.fn(),
   feedbackMock: vi.fn(),
   documentOcrMock: vi.fn(),
+  documentCoreMock: vi.fn(),
   ocrDocumentDetailMock: vi.fn(),
   ocrCandidatesMock: vi.fn(),
   paymentCheckMock: vi.fn(),
@@ -51,13 +60,21 @@ const {
   reviewPaymentCandidateMock: vi.fn(),
   documentRelationshipsMock: vi.fn(),
   relationshipCandidatesMock: vi.fn(),
+  relationshipDismissalsMock: vi.fn(),
+  seriesContextMock: vi.fn(),
+  recentSeriesDocumentsMock: vi.fn(),
+  addSeriesMembersMock: vi.fn(),
+  dismissRelationshipMock: vi.fn(),
   createPaymentEvidenceMock: vi.fn(),
+  createRelationshipMock: vi.fn(),
   refreshPaymentTagMock: vi.fn(),
   dismissPaymentTagMock: vi.fn(),
+  checkDuplicatesMock: vi.fn(),
 }));
 
 vi.mock('../lib/api', () => ({
   endpoints: {
+    documentSources: { seriesContext: seriesContextMock, recentSeriesDocuments: recentSeriesDocumentsMock, addSeriesMembers: addSeriesMembersMock },
     actionQueue: {
       status: statusMock,
       actions: actionsMock,
@@ -75,11 +92,15 @@ vi.mock('../lib/api', () => ({
     },
     intake: {
       documentOcr: documentOcrMock,
+      documentCore: documentCoreMock,
       createAction: createActionMock,
       documentRelationships: documentRelationshipsMock,
       relationshipCandidates: relationshipCandidatesMock,
+      relationshipDismissals: relationshipDismissalsMock,
+      dismissRelationship: dismissRelationshipMock,
     },
-    relationships: { createPaymentEvidence: createPaymentEvidenceMock },
+    relationships: { createPaymentEvidence: createPaymentEvidenceMock, create: createRelationshipMock },
+    duplicates: { checkSingle: checkDuplicatesMock },
     ocrQuality: {
       documentDetail: ocrDocumentDetailMock,
       candidates: {
@@ -91,6 +112,9 @@ vi.mock('../lib/api', () => ({
     },
     documents: {
       previewUrl: (id: number) => `/preview/${id}`,
+      downloadUrl: (id: number) => `/download/${id}`,
+      monarchDelivery: { status: vi.fn().mockResolvedValue({ state: 'not_submitted', can_send: false }) },
+      thumbnailUrl: (id: number) => `/thumb/${id}`,
     },
   },
 }));
@@ -272,6 +296,59 @@ describe('DocumentWorkspace actions mode', () => {
     expect(payload).not.toHaveProperty('amount');
   });
 
+  it('shows document dates and sorts the action queue by created date', async () => {
+    const queue = [
+      {
+        ...actions[0],
+        id: 21,
+        document_id: 301,
+        document_title: 'Newest document',
+        document_date: '2026-10-30',
+        due_date: '2026-10-20',
+      },
+      {
+        ...actions[2],
+        id: 22,
+        document_id: 302,
+        document_title: 'Oldest document',
+        document_date: '2026-10-10',
+        due_date: '2026-10-30',
+      },
+      {
+        ...actions[2],
+        id: 23,
+        document_id: 303,
+        document_title: 'Undated document',
+        document_date: null,
+        due_date: '2026-10-01',
+      },
+    ];
+    actionsMock.mockResolvedValue({ actions: queue, total: queue.length });
+    const { container } = renderWorkspace();
+
+    const oldestCard = await screen.findByRole('button', { name: /Oldest document/ });
+    expect(oldestCard.querySelector('time[title="Created date"]')).toHaveAttribute('datetime', '2026-10-10');
+    expect(oldestCard.querySelector('[title="Due date"]')).toHaveTextContent('Oct 30, 2026');
+
+    fireEvent.click(screen.getByRole('button', { name: 'Sort: Oldest due first' }));
+    fireEvent.click(screen.getByRole('radio', { name: 'Oldest created first' }));
+
+    await waitFor(() => {
+      const titles = Array.from(container.querySelectorAll('.document-workspace-queue-item > span > strong'))
+        .map((title) => title.textContent);
+      expect(titles).toEqual(['Oldest document', 'Newest document', 'Undated document']);
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: 'Sort: Oldest created first' }));
+    fireEvent.click(screen.getByRole('radio', { name: 'Newest created first' }));
+
+    await waitFor(() => {
+      const titles = Array.from(container.querySelectorAll('.document-workspace-queue-item > span > strong'))
+        .map((title) => title.textContent);
+      expect(titles).toEqual(['Newest document', 'Oldest document', 'Undated document']);
+    });
+  });
+
   beforeEach(() => {
     vi.clearAllMocks();
     statusMock.mockResolvedValue({
@@ -280,9 +357,15 @@ describe('DocumentWorkspace actions mode', () => {
     });
     actionsMock.mockResolvedValue({ actions: actions.map((action) => ({ ...action })), total: actions.length });
     todoDocumentsMock.mockResolvedValue({ documents: [] });
+    documentCoreMock.mockImplementation(() => new Promise(() => {}));
     documentRelationshipsMock.mockResolvedValue({ relationships: [] });
     relationshipCandidatesMock.mockResolvedValue({ candidates: [] });
+    relationshipDismissalsMock.mockResolvedValue({ document_ids: [] });
+    seriesContextMock.mockResolvedValue({ correspondent_id: null, series: [] });
+    recentSeriesDocumentsMock.mockResolvedValue([]);
+    dismissRelationshipMock.mockResolvedValue({});
     createPaymentEvidenceMock.mockResolvedValue({ completion_offer: null });
+    createRelationshipMock.mockResolvedValue({ projection: null });
     documentOcrMock.mockResolvedValue({ text: 'Extracted document text', quality_score: 86 });
     ocrDocumentDetailMock.mockImplementation((documentId: number) => Promise.resolve({
       document_id: documentId,
@@ -363,13 +446,13 @@ describe('DocumentWorkspace actions mode', () => {
       payment_tag: { state: 'fresh', suggested: true, checked_at: '2026-10-18T12:00:00Z' },
     });
     renderWorkspace();
-    expect(await screen.findByText('Possibly paid')).toBeInTheDocument();
-    const evidence = screen.getByRole('region', { name: 'Paperless payment evidence' });
-    expect(within(evidence).getByText(/PAID tag was found in Paperless/)).toBeInTheDocument();
+    expect(await screen.findByText('Tagged in Paperless')).toBeInTheDocument();
+    const evidence = screen.getByRole('region', { name: 'Payment evidence' });
+    expect(within(evidence).getByText('PAID')).toBeInTheDocument();
     fireEvent.click(within(evidence).getByRole('button', { name: 'Dismiss suggestion' }));
     await waitFor(() => expect(dismissPaymentTagMock).toHaveBeenCalledWith('1'));
-    await waitFor(() => expect(screen.queryByText('Possibly paid')).not.toBeInTheDocument());
-    expect(screen.getByText(/PAID tag suggestion was dismissed/)).toBeInTheDocument();
+    await waitFor(() => expect(screen.queryByText('Tagged in Paperless')).not.toBeInTheDocument());
+    expect(screen.getByText('Suggestion dismissed')).toBeInTheDocument();
     expect(updateActionMock).not.toHaveBeenCalled();
   });
 
@@ -378,8 +461,8 @@ describe('DocumentWorkspace actions mode', () => {
       payment_tag: { state: 'fresh', suggested: true, checked_at: '2026-10-18T12:00:00Z' },
     });
     renderWorkspace();
-    const evidence = await screen.findByRole('region', { name: 'Paperless payment evidence' });
-    await screen.findByText('Possibly paid');
+    const evidence = await screen.findByRole('region', { name: 'Payment evidence' });
+    await screen.findByText('Tagged in Paperless');
     fireEvent.click(within(evidence).getByRole('button', { name: 'Mark done' }));
     await waitFor(() => expect(updateActionMock).toHaveBeenCalledWith('1', {
       status: 'completed', dry_run: false, version: 2,
@@ -400,6 +483,169 @@ describe('DocumentWorkspace actions mode', () => {
     expect(await screen.findByText('Posted payment found')).toBeInTheDocument();
     expect(screen.getByText('Paperless tags are unavailable. Try refreshing.')).toBeInTheDocument();
     expect(refreshPaymentTagMock).toHaveBeenCalledTimes(2);
+  });
+
+  it('shows linked and suggested receipts, respects dismissals, and opens the actual document', async () => {
+    const receipt = (id: number) => ({
+      document: { id, title: `Receipt ${id}`, thumbnail_url: `/thumb/${id}`, preview_url: `/preview/${id}` },
+      suggested: true,
+      recommendation: { source_document_id: id, target_document_id: 101, relationship_type: 'supports',
+        confidence: 0.9, reason_codes: ['possible_payment_receipt'], priority_adjustment: 0, priority_explanation: '' },
+    });
+    documentRelationshipsMock.mockResolvedValue({ relationships: [{
+      id: 'linked', source_document_id: 303, target_document_id: 101, relationship_type: 'supports',
+      provenance: 'user', reason_codes: ['payment_evidence'], direction: 'incoming',
+      related_document: { id: 303, title: 'Linked receipt', thumbnail_url: '/thumb/303', preview_url: '/preview/303' },
+    }] });
+    relationshipCandidatesMock.mockResolvedValue({ candidates: [receipt(404), receipt(405)] });
+    relationshipDismissalsMock.mockResolvedValue({ document_ids: [405] });
+    renderWorkspace();
+    fireEvent.click(await screen.findByText('Review documents (1 linked, 1 possible)'));
+    expect(seriesContextMock).not.toHaveBeenCalled();
+    expect(screen.getByText('Linked receipt')).toBeInTheDocument();
+    expect(screen.getByText('Receipt 404')).toBeInTheDocument();
+    expect(screen.queryByText('Receipt 405')).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Preview Linked receipt' }));
+    expect(screen.getByRole('link', { name: /New Tab/ })).toHaveAttribute('href', '/preview/303');
+    fireEvent.click(screen.getByTitle('Close (Esc)'));
+    fireEvent.click(screen.getByRole('button', { name: 'Dismiss' }));
+    await waitFor(() => expect(dismissRelationshipMock).toHaveBeenCalledWith(101, 404));
+    expect(updateActionMock).not.toHaveBeenCalled();
+  });
+
+  it('links a suggested receipt without completing the payment', async () => {
+    relationshipCandidatesMock.mockResolvedValue({ candidates: [{
+      document: { id: 404, title: 'Receipt 404', thumbnail_url: '/thumb/404', preview_url: '/preview/404' },
+      suggested: true, recommendation: { source_document_id: 404, target_document_id: 101, relationship_type: 'supports',
+        confidence: 0.9, reason_codes: ['possible_payment_receipt'], priority_adjustment: 0, priority_explanation: '' },
+    }] });
+    renderWorkspace();
+    fireEvent.click(await screen.findByText('Review documents (1 linked, 1 possible)'));
+    expect(screen.getByText('Payment receipt')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Edit Details' }));
+    fireEvent.change(screen.getByLabelText('Details'), { target: { value: 'Unsaved details' } });
+    expect(screen.getByRole('button', { name: 'Link receipt' })).toBeDisabled();
+    fireEvent.click(screen.getByRole('button', { name: 'Discard action edits' }));
+    expect(screen.getByRole('button', { name: 'Link receipt' })).toBeEnabled();
+    fireEvent.click(screen.getByRole('button', { name: 'Link receipt' }));
+    await waitFor(() => expect(createPaymentEvidenceMock).toHaveBeenCalledWith({ left_document_id: 101, right_document_id: 404 }));
+    expect(updateActionMock).not.toHaveBeenCalled();
+  });
+
+  it('suggests a Paperless check for a numbered transaction without linking it automatically', async () => {
+    actionsMock.mockResolvedValue({
+      actions: actions.map((action) => action.id === 1 ? { ...action, obligation_id: 'obligation-1' } : action),
+      total: actions.length,
+    });
+    paymentCheckMock.mockResolvedValue({ payment_check: {
+      state: 'conflict', revision: 'v1', candidates: [
+        { id: 'check', payee: 'Check #1978', amount: 82.45, currency: 'USD', status: 'posted' },
+      ],
+    } });
+    relationshipCandidatesMock.mockImplementation((_id, query) => Promise.resolve({ candidates: query === '1978' ? [{
+      document: { id: 404, title: 'Check 1978', thumbnail_url: '/thumb/404', preview_url: '/preview/404' },
+      suggested: false, recommendation: { source_document_id: 404, target_document_id: 101, relationship_type: 'supports',
+        confidence: 0.35, reason_codes: ['check_number_match'], priority_adjustment: 0, priority_explanation: '' },
+    }] : [] }));
+    renderWorkspace();
+    fireEvent.click(await screen.findByText('Review documents (1 linked, 1 possible)'));
+    expect(screen.getByText('Possible check')).toBeInTheDocument();
+    expect(createPaymentEvidenceMock).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: 'Link check' }));
+    await waitFor(() => expect(createRelationshipMock).toHaveBeenCalledWith(expect.objectContaining({
+      source_document_id: 101, target_document_id: 404, relationship_type: 'supports', reason_codes: ['check_number_match'],
+    })));
+    expect(updateActionMock).not.toHaveBeenCalled();
+  });
+
+  it('shows an old tag check time without implying an absent tag is present', async () => {
+    refreshPaymentTagMock.mockResolvedValue({ payment_tag: { state: 'stale', suggested: false, dismissed: false, checked_at: '2020-01-01T00:00:00Z' } });
+    renderWorkspace();
+    expect(await screen.findByText('No payment tag')).toBeInTheDocument();
+    const evidence = screen.getByRole('region', { name: 'Payment evidence' });
+    expect(within(evidence).queryByText('PAID')).not.toBeInTheDocument();
+    expect(within(evidence).queryByText(/evidence is stale/i)).not.toBeInTheDocument();
+    expect(within(evidence).getByText(/Checked/)).toBeInTheDocument();
+  });
+
+  it.each(['partial_payment', 'possible_double_payment'])(
+    'shows %s transactions without offering a disposition',
+    async (state) => {
+      actionsMock.mockResolvedValue({ actions: actions.map((action) => action.id === 1 ? { ...action, obligation_id: 'obligation-1' } : action), total: actions.length });
+      paymentCheckMock.mockResolvedValue({ payment_check: { state, revision: 'v1', message: 'Review the evidence.', candidates: [{
+        id: 'evidence-1', payee: 'City Utilities', amount: 40, currency: 'USD', status: 'posted', confidence: 'low', score: 42, match_reasons: ['amount_partial', 'payee_exact'],
+      }] } });
+      renderWorkspace();
+      fireEvent.click(await screen.findByText('Review 1 transaction'));
+      expect(within(screen.getByRole('region', { name: 'Payment candidates' })).getByText('City Utilities')).toBeInTheDocument();
+      expect(screen.getByLabelText('Exact payee')).toBeInTheDocument();
+      expect(screen.queryByLabelText('Exact amount')).not.toBeInTheDocument();
+      fireEvent.click(screen.getByLabelText(/Match reasons for City Utilities/));
+      expect(screen.getByText('Amount: partial')).toBeVisible();
+      expect(screen.getByRole('button', { name: 'Check again' })).toBeVisible();
+      expect(screen.queryByRole('button', { name: 'Confirm match' })).not.toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: 'Not a match' })).not.toBeInTheDocument();
+      expect(reviewPaymentCandidateMock).not.toHaveBeenCalled();
+    },
+  );
+
+  it('allows rejection and only safe alternative confirmation in conflicts', async () => {
+    actionsMock.mockResolvedValue({ actions: actions.map((action) => action.id === 1 ? { ...action, amount: 200, obligation_id: 'obligation-1' } : action), total: actions.length });
+    paymentCheckMock.mockResolvedValue({ payment_check: { state: 'conflict', revision: 'v1', message: 'Payment evidence conflicts with another obligation.', candidates: [
+      { id: 'conflicting', payee: 'First transaction', amount: 82.45, currency: 'USD', status: 'posted', can_reject: true, can_confirm_conflict: false, confirm_block_reason: 'This transaction is already allocated to another obligation.' },
+      { id: 'other', payee: 'Second transaction', amount: 82.45, currency: 'USD', status: 'posted', can_reject: true, can_confirm_conflict: true },
+      { id: 'unreviewable', payee: 'Third transaction', amount: 82.45, currency: 'USD', status: 'posted', can_reject: false },
+    ] } });
+    renderWorkspace();
+    fireEvent.click(await screen.findByText('Review 3 transactions'));
+    const results = screen.getByRole('region', { name: 'Payment candidates' });
+    expect(within(results).getByText('This transaction is already allocated to another obligation.')).toBeInTheDocument();
+    expect(within(results).getAllByRole('button', { name: 'Not a match' })).toHaveLength(2);
+    expect(within(results).getAllByRole('button', { name: 'Confirm match' })).toHaveLength(1);
+    fireEvent.click(within(results).getByRole('button', { name: 'Confirm match' }));
+    const confirmDialog = screen.getByRole('dialog', { name: 'Confirm this transaction?' });
+    expect(within(confirmDialog).getByText(/complete the action and obligation/)).toBeInTheDocument();
+    fireEvent.click(within(confirmDialog).getByRole('button', { name: 'Cancel' }));
+    fireEvent.click(within(results).getAllByRole('button', { name: 'Not a match' })[0]);
+    const dialog = screen.getByRole('dialog', { name: 'Mark this as not the match?' });
+    expect(within(dialog).getByText(/Other obligations will not be changed/)).toBeInTheDocument();
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Not the match' }));
+    await waitFor(() => expect(reviewPaymentCandidateMock).toHaveBeenCalledWith('1', expect.objectContaining({ action: 'reject', evidence_id: 'conflicting', revision: 'v1' })));
+    expect(updateActionMock).not.toHaveBeenCalled();
+  });
+
+  it('offers both decisions for a reviewable pending match and hides them after review', async () => {
+    actionsMock.mockResolvedValue({ actions: actions.map((action) => action.id === 1 ? { ...action, obligation_id: 'obligation-1' } : action), total: actions.length });
+    paymentCheckMock.mockResolvedValue({ payment_check: { state: 'pending_match', revision: 'v1', candidates: [
+      { id: 'pending-1', payee: 'City Utilities', amount: 82.45, currency: 'USD', status: 'pending', can_reject: true },
+      { id: 'reviewed', payee: 'Already reviewed', amount: 82.45, currency: 'USD', status: 'pending', can_reject: false },
+    ] } });
+    renderWorkspace();
+    fireEvent.click(await screen.findByText('Review 2 transactions'));
+    const results = screen.getByRole('region', { name: 'Payment candidates' });
+    expect(within(results).getAllByRole('button', { name: 'Not a match' })).toHaveLength(1);
+    fireEvent.click(within(results).getByRole('button', { name: 'Confirm pending match' }));
+    const dialog = screen.getByRole('dialog', { name: 'Confirm this transaction?' });
+    expect(within(dialog).getByText(/without completing the obligation/)).toBeInTheDocument();
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Confirm pending match' }));
+    await waitFor(() => expect(reviewPaymentCandidateMock).toHaveBeenCalledWith('1', expect.objectContaining({ action: 'confirm', evidence_id: 'pending-1' })));
+    expect(updateActionMock).not.toHaveBeenCalled();
+  });
+
+  it('records a pending candidate without claiming it completes the obligation', async () => {
+    actionsMock.mockResolvedValue({ actions: actions.map((action) => action.id === 1 ? { ...action, obligation_id: 'obligation-1' } : action), total: actions.length });
+    paymentCheckMock.mockResolvedValue({ payment_check: { state: 'multiple_matches', revision: 'v1', candidates: [{
+      id: 'pending-1', payee: 'City Utilities', amount: 82.45, currency: 'USD', status: 'pending',
+      confidence: 'medium', score: 72, match_reasons: ['amount_exact'],
+    }] } });
+    renderWorkspace();
+    fireEvent.click(await screen.findByText('Review 1 transaction'));
+    fireEvent.click(screen.getByRole('button', { name: 'Confirm pending match' }));
+    const dialog = screen.getByRole('dialog', { name: 'Confirm this transaction?' });
+    expect(within(dialog).getByText(/without completing the obligation/)).toBeInTheDocument();
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Confirm pending match' }));
+    await waitFor(() => expect(reviewPaymentCandidateMock).toHaveBeenCalledWith('1', expect.objectContaining({ action: 'confirm', evidence_id: 'pending-1' })));
+    expect(updateActionMock).not.toHaveBeenCalled();
   });
 
   it('shows each document once while exposing every action on the selected document', async () => {
@@ -439,6 +685,221 @@ describe('DocumentWorkspace actions mode', () => {
     expect(screen.queryByRole('link', { name: /Utility bill/ })).not.toBeInTheDocument();
   });
 
+  it('adds an Action Review document to a reviewed series', async () => {
+    const series = { id: 's1', name: 'Utility statements', document_ids: [202] };
+    seriesContextMock.mockResolvedValue({ correspondent_id: 1, series: [series] });
+    addSeriesMembersMock.mockResolvedValue({ ...series, document_ids: [101, 202] });
+    renderWorkspace();
+    await screen.findByRole('heading', { name: 'Utility bill' });
+    fireEvent.click(screen.getByRole('tab', { name: 'Related' }));
+    fireEvent.click(await screen.findByText('Choose or manage a series'));
+    fireEvent.change(await screen.findByLabelText('Recurring series for current document'), { target: { value: 's1' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Add document' }));
+    await waitFor(() => expect(addSeriesMembersMock).toHaveBeenCalledWith('s1', [101]));
+    expect(await screen.findByRole('link', { name: 'Utility statements' })).toHaveAttribute('href', '#/coverage/series/s1');
+  });
+
+  it('checks for possible duplicate documents and actions without changing them', async () => {
+    checkDuplicatesMock.mockResolvedValue({
+      document_id: 101,
+      matches: [{
+        document_id: 202,
+        title: 'Bill copy',
+        document_date: '2026-10-10',
+        reasons: ['Same correspondent and reference'],
+        actions: [{ action_id: 8, action_type: 'PAY', title: 'Pay electric bill', status: 'pending' }],
+      }],
+    });
+    renderWorkspace();
+    await screen.findByRole('heading', { name: 'Utility bill' });
+    fireEvent.click(screen.getByRole('tab', { name: 'Related' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Check for duplicates' }));
+    expect(await screen.findByRole('button', { name: 'Preview Bill copy' })).toBeInTheDocument();
+    expect(screen.getByText('Possible duplicate', { selector: 'span' })).toBeInTheDocument();
+    expect(screen.getByText('Same correspondent and reference')).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'PAY: Pay electric bill' })).toHaveAttribute('href', '/actions/8');
+    expect(screen.getByLabelText('Relationship type for Bill copy')).toHaveValue('possible_duplicate');
+    expect(checkDuplicatesMock).toHaveBeenCalledWith({ document_id: 101 });
+    expect(updateActionMock).not.toHaveBeenCalled();
+  });
+
+  it('reports a duplicate check failure and allows a retry', async () => {
+    checkDuplicatesMock.mockRejectedValueOnce(new Error('Paperless is unavailable'));
+    checkDuplicatesMock.mockResolvedValueOnce({ document_id: 101, matches: [] });
+    renderWorkspace();
+    await screen.findByRole('heading', { name: 'Utility bill' });
+    fireEvent.click(screen.getByRole('tab', { name: 'Related' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Check for duplicates' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('Paperless is unavailable');
+    fireEvent.click(screen.getByRole('button', { name: 'Check for duplicates' }));
+    expect(await screen.findByText('No possible matches found with the available document evidence.')).toBeInTheDocument();
+  });
+
+  it('links a duplicate only when the user confirms the candidate', async () => {
+    checkDuplicatesMock.mockResolvedValue({
+      document_id: 101,
+      matches: [{ document_id: 202, title: 'Bill copy', document_date: null,
+        reasons: ['Same correspondent and reference'], actions: [] }],
+    });
+    renderWorkspace();
+    await screen.findByRole('heading', { name: 'Utility bill' });
+    fireEvent.click(screen.getByRole('tab', { name: 'Related' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Check for duplicates' }));
+    await screen.findByRole('button', { name: 'Preview Bill copy' });
+    fireEvent.click(screen.getByRole('button', { name: 'Add link' }));
+    await waitFor(() => expect(createRelationshipMock).toHaveBeenCalledWith(expect.objectContaining({
+      source_document_id: 101, target_document_id: 202, relationship_type: 'possible_duplicate', provenance: 'user',
+    })));
+    expect(updateActionMock).not.toHaveBeenCalled();
+  });
+
+  it('annotates an existing suggestion once and preserves its other relationship choices', async () => {
+    const candidate = {
+      document: { id: 202, title: 'Bill copy', thumbnail_url: '/thumb/202', preview_url: '/preview/202' },
+      suggested: true,
+      recommendation: {
+        source_document_id: 101, target_document_id: 202, relationship_type: 'same_sequence',
+        confidence: 0.8, reason_codes: ['correspondent_match'], priority_adjustment: 0, priority_explanation: '',
+      },
+    };
+    relationshipCandidatesMock.mockResolvedValue({ candidates: [candidate] });
+    checkDuplicatesMock.mockResolvedValue({
+      document_id: 101,
+      matches: [{ document_id: 202, title: 'Bill copy', document_date: null,
+        reasons: ['Same correspondent and reference'], actions: [] }],
+    });
+    renderWorkspace();
+    await screen.findByRole('heading', { name: 'Utility bill' });
+    fireEvent.click(screen.getByRole('tab', { name: 'Related' }));
+    await screen.findByRole('button', { name: 'Preview Bill copy' });
+    fireEvent.click(screen.getByRole('button', { name: 'Check for duplicates' }));
+    expect(await screen.findByText('Possible duplicate', { selector: 'span' })).toBeInTheDocument();
+    expect(screen.getAllByRole('button', { name: 'Preview Bill copy' })).toHaveLength(1);
+    expect(screen.getByText('correspondent match')).toBeInTheDocument();
+    expect(screen.getByText('Same correspondent and reference')).toBeInTheDocument();
+    const relationshipType = screen.getByLabelText('Relationship type for Bill copy');
+    expect(relationshipType).toHaveValue('possible_duplicate');
+    fireEvent.change(relationshipType, { target: { value: 'related' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Add link' }));
+    await waitFor(() => expect(createRelationshipMock).toHaveBeenCalledWith(expect.objectContaining({
+      relationship_type: 'related',
+    })));
+  });
+
+  it('lets a duplicate candidate be explicitly added to a reviewed series instead', async () => {
+    const series = { id: 's1', name: 'Utility statements', document_ids: [202] };
+    seriesContextMock.mockResolvedValue({ correspondent_id: 1, series: [series] });
+    addSeriesMembersMock.mockResolvedValue({ ...series, document_ids: [101, 202] });
+    relationshipCandidatesMock.mockResolvedValue({
+      candidates: [{
+        document: { id: 202, title: 'Prior bill', created: '2026-09-10', thumbnail_url: '/thumb/202', preview_url: '/preview/202' },
+        suggested: true,
+        recommendation: {
+          source_document_id: 101, target_document_id: 202, relationship_type: 'same_sequence',
+          confidence: 0.8, reason_codes: ['correspondent_match'], priority_adjustment: 0, priority_explanation: '',
+        },
+      }],
+    });
+    checkDuplicatesMock.mockResolvedValue({
+      document_id: 101,
+      matches: [{ document_id: 202, title: 'Prior bill', document_date: '2026-09-10', reasons: ['Same content'], actions: [] }],
+    });
+    renderWorkspace();
+    await screen.findByRole('heading', { name: 'Utility bill' });
+    fireEvent.click(screen.getByRole('tab', { name: 'Related' }));
+    expect(await screen.findByText(/Possible series:/)).toHaveTextContent('Utility statements');
+    fireEvent.click(screen.getByRole('button', { name: 'Check for duplicates' }));
+    const type = await screen.findByLabelText('Relationship type for Prior bill');
+    await waitFor(() => expect(type).toHaveValue('possible_duplicate'));
+    expect(screen.queryByText(/Possible series:/)).not.toBeInTheDocument();
+    fireEvent.change(type, { target: { value: 'series_membership' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Add to series' }));
+    await waitFor(() => expect(addSeriesMembersMock).toHaveBeenCalledWith('s1', [101, 202]));
+    expect(createRelationshipMock).not.toHaveBeenCalled();
+  });
+
+  it('allows a duplicate link for a document already related in another way', async () => {
+    documentRelationshipsMock.mockResolvedValue({
+      relationships: [{
+        id: 'r1', source_document_id: 101, target_document_id: 202,
+        relationship_type: 'supports', provenance: 'user', reason_codes: [], direction: 'outgoing',
+        related_document: { id: 202, title: 'Bill copy', thumbnail_url: '/thumb/202', preview_url: '/preview/202' },
+      }],
+    });
+    checkDuplicatesMock.mockResolvedValue({
+      document_id: 101,
+      matches: [{ document_id: 202, title: 'Bill copy', document_date: null, reasons: ['Same content'], actions: [] }],
+    });
+    renderWorkspace();
+    await screen.findByRole('heading', { name: 'Utility bill' });
+    fireEvent.click(screen.getByRole('tab', { name: 'Related' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Check for duplicates' }));
+    expect(await screen.findByText('Already related')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Add link' }));
+    await waitFor(() => expect(createRelationshipMock).toHaveBeenCalledWith(expect.objectContaining({
+      relationship_type: 'possible_duplicate', source_document_id: 101, target_document_id: 202,
+    })));
+  });
+
+  it('does not resurface dismissed or already confirmed duplicate suggestions', async () => {
+    relationshipDismissalsMock.mockResolvedValue({ document_ids: [202] });
+    documentRelationshipsMock.mockResolvedValue({
+      relationships: [{
+        id: 'r1', source_document_id: 101, target_document_id: 303,
+        relationship_type: 'possible_duplicate', provenance: 'user', reason_codes: [], direction: 'outgoing',
+        related_document: { id: 303, title: 'Confirmed copy', thumbnail_url: '/thumb/303', preview_url: '/preview/303' },
+      }],
+    });
+    checkDuplicatesMock.mockResolvedValue({
+      document_id: 101,
+      matches: [
+        { document_id: 202, title: 'Dismissed copy', document_date: null, reasons: ['Same content'], actions: [] },
+        { document_id: 303, title: 'Confirmed copy', document_date: null, reasons: ['Same content'], actions: [] },
+      ],
+    });
+    renderWorkspace();
+    await screen.findByRole('heading', { name: 'Utility bill' });
+    fireEvent.click(screen.getByRole('tab', { name: 'Related' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Check for duplicates' }));
+    expect(await screen.findByText('Duplicate check complete. New matches appear below.')).toBeInTheDocument();
+    const suggested = screen.getByRole('heading', { name: 'Suggested' }).closest('section')!;
+    expect(within(suggested).queryByRole('button', { name: 'Preview Dismissed copy' })).not.toBeInTheDocument();
+    expect(within(suggested).queryByRole('button', { name: 'Preview Confirmed copy' })).not.toBeInTheDocument();
+  });
+
+  it('shows a confirmed duplicate in related documents', async () => {
+    documentRelationshipsMock.mockResolvedValue({
+      relationships: [{
+        id: 'r1', source_document_id: 101, target_document_id: 202,
+        relationship_type: 'possible_duplicate', provenance: 'user', reason_codes: [],
+        direction: 'outgoing',
+        related_document: { id: 202, title: 'Bill copy', thumbnail_url: '/thumb/202', preview_url: '/preview/202' },
+      }],
+    });
+    renderWorkspace();
+    await screen.findByRole('heading', { name: 'Utility bill' });
+    fireEvent.click(screen.getByRole('tab', { name: 'Related' }));
+    expect(await screen.findByText('Possible duplicate')).toBeInTheDocument();
+    expect(screen.getByText('Bill copy')).toBeInTheDocument();
+  });
+
+  it('shows related paid and completed evidence without completing until asked', async () => {
+    refreshPaymentTagMock.mockResolvedValue({
+      payment_tag: { state: 'fresh', suggested: false, dismissed: false, checked_at: null },
+      related_duplicate_evidence: [{
+        document_id: 202, paid: true, tag_state: 'fresh', checked_at: '2026-10-18T12:00:00Z',
+        completed_actions: [{ id: 8, title: 'Pay prior bill', action_type: 'PAY' }],
+      }],
+    });
+    renderWorkspace();
+    expect(await screen.findByText(/PAID tag found/)).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Pay prior bill' })).toHaveAttribute('href', '/actions/8');
+    expect(screen.getByText('This action might already be complete. Verify the related evidence first.')).toBeInTheDocument();
+    expect(updateActionMock).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: 'Mark done' }));
+    await waitFor(() => expect(updateActionMock).toHaveBeenCalledWith('1', expect.objectContaining({ status: 'completed' })));
+  });
+
   it('finds and links payment evidence from the action without completing it', async () => {
     const receipt = {
       document: { id: 404, title: 'Receipt 404', created: '2026-10-12', thumbnail_url: '/thumb/404', preview_url: '/preview/404' },
@@ -454,20 +915,22 @@ describe('DocumentWorkspace actions mode', () => {
       document: { ...receipt.document, id: 405, title: 'Receipt 405' },
       recommendation: { ...receipt.recommendation, source_document_id: 405 },
     };
-    relationshipCandidatesMock.mockResolvedValueOnce({ candidates: [] }).mockResolvedValueOnce({ candidates: [receipt, secondReceipt] });
+    relationshipCandidatesMock.mockImplementation((_id, query) => Promise.resolve({
+      candidates: query ? [receipt, secondReceipt] : [],
+    }));
     renderWorkspace();
     await screen.findByRole('heading', { name: 'Utility bill' });
     fireEvent.click(screen.getByRole('tab', { name: 'Related' }));
     fireEvent.click(await screen.findByRole('button', { name: 'Find related' }));
-    expect(screen.getByLabelText('Correspondent')).toHaveValue('City Utilities');
-    expect(screen.getByLabelText('Amount')).toHaveValue(82.45);
-    expect(screen.getByLabelText('On or after')).toHaveValue('2026-10-10');
+    expect(screen.getByLabelText('Correspondent')).toHaveValue('');
+    expect(screen.getByLabelText('Amount')).toHaveValue(null);
+    expect(screen.getByLabelText('On or after')).toHaveValue('');
     fireEvent.change(screen.getByLabelText('Search Paperless documents'), { target: { value: '404' } });
     fireEvent.click(screen.getByRole('button', { name: 'Search' }));
     expect(await screen.findByText('Receipt 404')).toBeInTheDocument();
     expect(relationshipCandidatesMock).toHaveBeenCalledWith(101, '404', {
-      correspondent: 'City Utilities', documentType: '', amount: '82.45', createdAfter: '2026-10-10',
-    });
+      correspondent: '', documentType: '', amount: '', createdAfter: '',
+    }, { signal: expect.any(AbortSignal) });
     expect(screen.getByRole('combobox', { name: 'Relationship type for Receipt 404' })).toHaveValue('payment_evidence');
     fireEvent.click(screen.getAllByRole('button', { name: 'Add link' })[0]);
     await waitFor(() => expect(createPaymentEvidenceMock).toHaveBeenCalledWith({
@@ -654,6 +1117,68 @@ describe('DocumentWorkspace actions mode', () => {
     expect(updateActionMock).not.toHaveBeenCalled();
   });
 
+  it('refreshes current Paperless metadata without discarding an action draft', async () => {
+    let finish!: (value: unknown) => void;
+    documentCoreMock.mockImplementationOnce(() => new Promise((resolve) => { finish = resolve; }));
+    renderWorkspace();
+    fireEvent.click(await screen.findByRole('button', { name: 'Edit Title' }));
+    const title = screen.getByDisplayValue('Pay electric bill');
+    fireEvent.change(title, { target: { value: 'My unsaved action' } });
+    await act(async () => finish({
+      document: {
+        id: 101, title: 'Corrected bill', created: '2025-01-08',
+        correspondent_value: { name: 'Updated supplier' }, document_type_value: { name: 'Statement' },
+      },
+      analysis: { status: 'stale' },
+      action_versions: { '1': 3, '2': 3 },
+    }));
+
+    expect(await screen.findByRole('heading', { name: 'Corrected bill' })).toBeInTheDocument();
+    expect(screen.getByText('Analysis is stale: source inputs changed.')).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Re-evaluate in Inbox' })).toHaveAttribute('href', '#/inbox?document=101&tab=metadata');
+    expect(screen.getByRole('button', { name: /Corrected bill/ })).toHaveTextContent('Updated supplier');
+    expect(screen.getByLabelText('Created date: Jan 8, 2025')).toBeInTheDocument();
+    expect(screen.getByDisplayValue('My unsaved action')).toBeInTheDocument();
+    expect(documentCoreMock).toHaveBeenCalledWith(101, true);
+    expect(updateActionMock).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: 'Save action' }));
+    await waitFor(() => expect(updateActionMock).toHaveBeenCalledWith('1', expect.objectContaining({
+      version: 3,
+      title: 'My unsaved action',
+    })));
+  });
+
+  it('retains cached metadata on failure and lets the user retry', async () => {
+    documentCoreMock.mockRejectedValueOnce(new Error('Paperless unavailable'))
+      .mockResolvedValueOnce({
+        document: { id: 101, title: 'Updated after retry', created: null },
+        analysis: { status: 'fresh' },
+      });
+    renderWorkspace();
+    expect(await screen.findByText('Paperless refresh failed. Showing last available metadata.')).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: 'Utility bill' })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Refresh metadata' }));
+    expect(await screen.findByRole('heading', { name: 'Updated after retry' })).toBeInTheDocument();
+  });
+
+  it('ignores a late refresh after selecting another document', async () => {
+    let finish!: (value: unknown) => void;
+    documentCoreMock.mockImplementationOnce(() => new Promise((resolve) => { finish = resolve; }))
+      .mockResolvedValueOnce({
+        document: { id: 202, title: 'Current renewal', created: null },
+        analysis: { status: 'fresh' },
+      });
+    renderWorkspace();
+    fireEvent.click(await screen.findByRole('button', { name: /Insurance renewal/ }));
+    expect(await screen.findByRole('heading', { name: 'Current renewal' })).toBeInTheDocument();
+    await act(async () => finish({
+      document: { id: 101, title: 'Outdated response', created: null },
+      analysis: { status: 'stale' },
+    }));
+    expect(screen.getByRole('heading', { name: 'Current renewal' })).toBeInTheDocument();
+    expect(screen.queryByText('Outdated response')).not.toBeInTheDocument();
+  });
+
   it('moves to the next document without changing action lifecycle', async () => {
     renderWorkspace();
 
@@ -794,12 +1319,13 @@ describe('DocumentWorkspace actions mode', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Check for payment' }));
 
     expect(await screen.findByText('Posted payment found')).toBeInTheDocument();
+    fireEvent.click(screen.getByText('Review 1 transaction'));
     expect(screen.getByText('Household checking •••• 1234')).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Not the match' })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'This is the match' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Not a match' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Confirm match' })).toBeInTheDocument();
     expect(updateActionMock).not.toHaveBeenCalled();
 
-    fireEvent.click(screen.getByRole('button', { name: 'This is the match' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Confirm match' }));
     const dialog = screen.getByRole('dialog', { name: 'Confirm this transaction?' });
     fireEvent.click(within(dialog).getByRole('button', { name: 'Confirm and complete' }));
 
@@ -821,7 +1347,8 @@ describe('DocumentWorkspace actions mode', () => {
     renderWorkspace();
 
     fireEvent.click(await screen.findByRole('button', { name: 'Check for payment' }));
-    fireEvent.click(await screen.findByRole('button', { name: 'Not the match' }));
+    fireEvent.click(await screen.findByText('Review 1 transaction'));
+    fireEvent.click(await screen.findByRole('button', { name: 'Not a match' }));
 
     const dialog = screen.getByRole('dialog', { name: 'Mark this as not the match?' });
     fireEvent.click(within(dialog).getByRole('button', { name: 'Not the match' }));
@@ -883,10 +1410,11 @@ describe('DocumentWorkspace actions mode', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'Check for payment' }));
 
     expect(await screen.findByText('2 ranked results')).toBeInTheDocument();
-    expect(screen.getAllByRole('button', { name: 'This is the match' })).toHaveLength(2);
+    fireEvent.click(screen.getByText('Review 2 transactions'));
+    expect(screen.getAllByRole('button', { name: 'Confirm match' })).toHaveLength(2);
     expect(screen.queryByRole('button', { name: 'Confirm payment and complete' })).not.toBeInTheDocument();
 
-    fireEvent.click(screen.getAllByRole('button', { name: 'This is the match' })[1]);
+    fireEvent.click(screen.getAllByRole('button', { name: 'Confirm match' })[1]);
     const dialog = screen.getByRole('dialog', { name: 'Confirm this transaction?' });
     fireEvent.click(within(dialog).getByRole('button', { name: 'Confirm and complete' }));
 
@@ -941,7 +1469,8 @@ describe('DocumentWorkspace actions mode', () => {
     );
     renderWorkspace();
 
-    fireEvent.click((await screen.findAllByRole('button', { name: 'This is the match' }))[0]);
+    fireEvent.click(await screen.findByText('Review 2 transactions'));
+    fireEvent.click((await screen.findAllByRole('button', { name: 'Confirm match' }))[0]);
     const dialog = screen.getByRole('dialog', { name: 'Confirm this transaction?' });
     fireEvent.click(within(dialog).getByRole('button', { name: 'Confirm and complete' }));
 
@@ -1009,6 +1538,7 @@ describe('DocumentWorkspace actions mode', () => {
     renderWorkspace();
 
     expect(await screen.findByText('No payment found')).toBeInTheDocument();
+    fireEvent.click(screen.getByText('Review 2 transactions'));
     expect(screen.getByText('3', { selector: '.payment-search-context dd' })).toBeInTheDocument();
     expect(screen.getByText('18', { selector: '.payment-search-context dd' })).toBeInTheDocument();
     expect(screen.getByText('Closest transactions')).toBeInTheDocument();
@@ -1021,12 +1551,12 @@ describe('DocumentWorkspace actions mode', () => {
     expect(screen.getAllByText('Account: not used')).toHaveLength(2);
     expect(screen.getByText("These are the closest results, but none met Tyrion's match threshold.")).toBeInTheDocument();
     expect(screen.getByText('Search details').closest('details')).not.toHaveAttribute('open');
-    expect(screen.getAllByText('Why this result?')[0].closest('details')).not.toHaveAttribute('open');
-    expect(screen.getAllByRole('button', { name: 'Not the match' })).toHaveLength(2);
-    expect(screen.getAllByRole('button', { name: 'This is the match' })).toHaveLength(2);
+    expect(screen.getByLabelText(/Match reasons for Utility Payment Processor/).closest('details')).not.toHaveAttribute('open');
+    expect(screen.getAllByRole('button', { name: 'Not a match' })).toHaveLength(2);
+    expect(screen.getAllByRole('button', { name: 'Confirm match' })).toHaveLength(1);
     expect(screen.getByRole('button', { name: 'None of these' })).toBeInTheDocument();
 
-    fireEvent.click(screen.getAllByRole('button', { name: 'Not the match' })[0]);
+    fireEvent.click(screen.getAllByRole('button', { name: 'Not a match' })[0]);
     const rejectDialog = screen.getByRole('dialog', { name: 'Mark this as not the match?' });
     fireEvent.click(within(rejectDialog).getByRole('button', { name: 'Not the match' }));
 
@@ -1091,8 +1621,8 @@ describe('DocumentWorkspace actions mode', () => {
 
     renderWorkspace();
 
-    fireEvent.click(await screen.findByRole('radio', { name: 'Select City Utilities' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Confirm selected' }));
+    fireEvent.click(await screen.findByText('Review 2 transactions'));
+    fireEvent.click(screen.getByRole('button', { name: 'Confirm match' }));
     const confirmDialog = screen.getByRole('dialog', { name: 'Confirm this transaction?' });
     fireEvent.click(within(confirmDialog).getByRole('button', { name: 'Confirm and complete' }));
 
@@ -1133,7 +1663,8 @@ describe('DocumentWorkspace actions mode', () => {
 
     renderWorkspace();
 
-    fireEvent.click((await screen.findAllByRole('button', { name: 'Discard' }))[0]);
+    fireEvent.click(await screen.findByText('Review 1 transaction'));
+    fireEvent.click((await screen.findAllByRole('button', { name: 'Not a match' }))[0]);
     const discardDialog = screen.getByRole('dialog', { name: 'Discard this candidate?' });
     fireEvent.click(within(discardDialog).getByRole('button', { name: 'Cancel' }));
 
@@ -1210,6 +1741,7 @@ describe('DocumentWorkspace actions mode', () => {
     renderWorkspace();
 
     expect(await screen.findByText('Payment source unavailable')).toBeInTheDocument();
+    expect(screen.getByText(`Last checked ${new Date('2026-10-18T16:14:53.398188Z').toLocaleString()}`)).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Check again' })).toBeEnabled();
     expect(screen.queryByText('Matched transaction')).not.toBeInTheDocument();
     expect(screen.queryByText('Example Vendor')).not.toBeInTheDocument();

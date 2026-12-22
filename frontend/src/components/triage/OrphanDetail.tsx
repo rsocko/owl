@@ -1,3 +1,4 @@
+import { parseApiDate } from '../../lib/dateTime';
 /**
  * OrphanDetail — detail panel for orphan documents (unmatched EOBs/Bills).
  *
@@ -59,7 +60,7 @@ function formatCurrency(value?: number | null) {
 
 function formatDate(value?: string | null) {
   if (!value) return '—';
-  const date = new Date(value);
+  const date = parseApiDate(value);
   if (Number.isNaN(date.getTime())) return value;
   return date.toLocaleDateString([], { month: 'short', day: 'numeric', year: 'numeric' });
 }

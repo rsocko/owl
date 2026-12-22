@@ -1,12 +1,29 @@
 from __future__ import annotations
 
+from typing import Literal
 from urllib.parse import quote
 
 import httpx
+from pydantic import BaseModel, StrictBool, ValidationError, model_validator
 
 from doc_intelligence_hub.modules.statements.correspondent_models import (
     DocumentExpectationSignalsV1,
 )
+
+
+class ConnectorHealth(BaseModel):
+    contractVersion: Literal["1.0", "1.1"]
+    status: Literal["ok", "degraded"]
+    mode: Literal["demo", "live"]
+    reachable: StrictBool
+    authenticated: StrictBool
+    authState: Literal["unauthenticated", "connected", "expired", "degraded"]
+
+    @model_validator(mode="after")
+    def consistent_authentication(self) -> ConnectorHealth:
+        if self.authenticated != (self.authState == "connected"):
+            raise ValueError("Inconsistent connector authentication state")
+        return self
 
 
 class DocumentExpectationSignalsClient:
@@ -49,9 +66,13 @@ class DocumentExpectationSignalsClient:
         response.raise_for_status()
         return DocumentExpectationSignalsV1.model_validate(response.json())
 
-    async def check_health(self) -> None:
+    async def check_health(self) -> ConnectorHealth | None:
         response = await self._client.get("/api/connector/v1/health")
         response.raise_for_status()
+        try:
+            return ConnectorHealth.model_validate(response.json())
+        except (ValueError, ValidationError):
+            return None
 
     async def close(self) -> None:
         await self._client.aclose()

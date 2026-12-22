@@ -1,3 +1,4 @@
+import { parseApiDate } from '../lib/dateTime';
 import {
   AlertTriangle,
   CheckCircle2,
@@ -21,7 +22,7 @@ const ACCEPTED_CANDIDATE_STATES = new Set(['accepted', 'accepted_pending_invalid
 
 function dateValue(value?: string | null): number | null {
   if (!value) return null;
-  const parsed = new Date(value).getTime();
+  const parsed = parseApiDate(value).getTime();
   return Number.isNaN(parsed) ? null : parsed;
 }
 
