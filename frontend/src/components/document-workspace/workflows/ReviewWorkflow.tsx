@@ -23,7 +23,8 @@ import DuplicateDetail from '../../../pages/DuplicateDetail';
 import OcrFocusInspector from '../../OcrFocusInspector';
 import { DocumentWorkspaceFrame } from '../../DocumentWorkspace';
 import DocumentWorkspaceDocumentView from '../DocumentWorkspaceDocumentView';
-import DocumentMetadataTab from '../tabs/DocumentMetadataTab';
+import DocumentDetailsEditor from '../DocumentDetailsEditor';
+import useUnsavedWorkspaceWarning from '../useUnsavedWorkspaceWarning';
 import DocumentOcrTab from '../tabs/DocumentOcrTab';
 import WorkspaceQueueControls from '../WorkspaceQueueControls';
 import CurrencyInput from '../../CurrencyInput';
@@ -443,6 +444,8 @@ export default function ReviewWorkflow() {
   const [actionCorrection, setActionCorrection] = useState<ActionCorrectionDraft | null>(null);
   const [additionalActionCorrections, setAdditionalActionCorrections] = useState<ActionCorrectionDraft[]>([]);
   const [documentTab, setDocumentTab] = useState<ReviewDocumentTab>('actions');
+  const [detailsDirty, setDetailsDirty] = useState(false);
+  useUnsavedWorkspaceWarning(detailsDirty);
 
   // UI state
   const [collapsed, setCollapsed] = useState(false);
@@ -459,6 +462,10 @@ export default function ReviewWorkflow() {
   const [pendingThreshold, setPendingThreshold] = useState(false);
 
   const handleTypeFilterChange = (value: string) => {
+    if (detailsDirty) {
+      setToast({ message: 'Save or discard details edits before changing the queue.', tone: 'error' });
+      return;
+    }
     const nextType = itemTypeFilterFromQuery(value);
     const nextParams = new URLSearchParams(searchParams);
     if (nextType === 'all') {
@@ -472,6 +479,10 @@ export default function ReviewWorkflow() {
   };
 
   const handleStatusFilterChange = (value: StatusFilter) => {
+    if (detailsDirty) {
+      setToast({ message: 'Save or discard details edits before changing the queue.', tone: 'error' });
+      return;
+    }
     setStatusFilter(value);
     const nextParams = new URLSearchParams(searchParams);
     nextParams.set('status', value);
@@ -480,6 +491,10 @@ export default function ReviewWorkflow() {
   };
 
   const handleSearchChange = (value: string) => {
+    if (detailsDirty) {
+      setToast({ message: 'Save or discard details edits before changing the queue.', tone: 'error' });
+      return;
+    }
     const nextParams = new URLSearchParams(searchParams);
     if (value.trim()) nextParams.set('q', value);
     else nextParams.delete('q');
@@ -488,6 +503,10 @@ export default function ReviewWorkflow() {
   };
 
   const handleOcrReviewStatusChange = (value: OcrReviewStatusFilter) => {
+    if (detailsDirty) {
+      setToast({ message: 'Save or discard details edits before changing the queue.', tone: 'error' });
+      return;
+    }
     const nextParams = new URLSearchParams(searchParams);
     if (value) nextParams.set('ocr_review_status', value);
     else nextParams.delete('ocr_review_status');
@@ -496,12 +515,24 @@ export default function ReviewWorkflow() {
   };
 
   const selectItem = useCallback((itemId: string | null) => {
+    if (detailsDirty && itemId !== selectedId) {
+      setToast({ message: 'Save or discard details edits before opening another item.', tone: 'error' });
+      return;
+    }
     setSelectedId(itemId);
     const nextParams = new URLSearchParams(searchParams);
     if (itemId) nextParams.set('item', itemId);
     else nextParams.delete('item');
     setSearchParams(nextParams, { replace: true });
-  }, [searchParams, setSearchParams]);
+  }, [detailsDirty, selectedId, searchParams, setSearchParams]);
+
+  const changeDocumentTab = (key: string) => {
+    if (detailsDirty && key !== documentTab) {
+      setToast({ message: 'Save or discard details edits before switching tabs.', tone: 'error' });
+      return;
+    }
+    setDocumentTab(key as ReviewDocumentTab);
+  };
 
   // ------------------------------------------------------------------
   // Data loading
@@ -1244,7 +1275,7 @@ export default function ReviewWorkflow() {
                     documentType: String(selectedItem.metadata?.document_type ?? 'Not set'),
                   }}
                   activeTab={documentTab}
-                  onTabChange={(key) => setDocumentTab(key as ReviewDocumentTab)}
+                  onTabChange={changeDocumentTab}
                   previewUrl={itemDocumentId(selectedItem)
                     ? `${endpoints.documents.previewUrl(itemDocumentId(selectedItem) as number)}#page=1&zoom=page-fit`
                     : undefined}
@@ -1418,25 +1449,12 @@ export default function ReviewWorkflow() {
                   </>
                   ) : null}
                   {documentTab === 'metadata' ? (
-                    <DocumentMetadataTab
-                      document={{
-                        document_id: itemDocumentId(selectedItem) ?? selectedItem.target_id,
-                        title: String(selectedItem.metadata?.document_title ?? itemTitle(selectedItem)),
-                        correspondent: selectedItem.metadata?.correspondent
-                          ? String(selectedItem.metadata.correspondent)
-                          : null,
-                        document_type: selectedItem.metadata?.document_type
-                          ? String(selectedItem.metadata.document_type)
-                          : null,
-                        document_date: selectedItem.metadata?.document_date
-                          ? String(selectedItem.metadata.document_date)
-                          : null,
-                      }}
-                      editHref={itemDocumentId(selectedItem)
-                        ? `#/inbox?document=${itemDocumentId(selectedItem)}&tab=metadata`
-                        : undefined}
-                      note="Review decisions do not file the document or change Paperless metadata."
-                    />
+                    itemDocumentId(selectedItem) ? <DocumentDetailsEditor
+                      key={itemDocumentId(selectedItem)}
+                      documentId={itemDocumentId(selectedItem) as number}
+                      onDirtyChange={setDetailsDirty}
+                      onSaved={() => {}}
+                    /> : <p>Document details are unavailable for this review item.</p>
                   ) : null}
                   {documentTab === 'ocr' && itemDocumentId(selectedItem) ? (
                     <DocumentOcrTab documentId={itemDocumentId(selectedItem) as number} />
@@ -1474,7 +1492,7 @@ export default function ReviewWorkflow() {
                     documentType: String(selectedItem.metadata?.document_type ?? 'Not set'),
                   }}
                   activeTab={documentTab}
-                  onTabChange={(key) => setDocumentTab(key as ReviewDocumentTab)}
+                  onTabChange={changeDocumentTab}
                   tabs={[
                     { key: 'ocr', label: 'OCR' },
                     { key: 'metadata', label: 'Details' },
@@ -1485,13 +1503,13 @@ export default function ReviewWorkflow() {
                         <>
                           <Button
                             variant="success"
-                            disabled={busyAction !== null}
+                            disabled={busyAction !== null || detailsDirty}
                             onClick={() => void handleResolve(selectedItem.id, 'mark_reviewed')}
                           >
                             Mark OCR review complete
                           </Button>
                           <Button
-                            disabled={busyAction !== null}
+                            disabled={busyAction !== null || detailsDirty}
                             onClick={() => void handleDefer(selectedItem.id)}
                           >
                             Review later
@@ -1500,7 +1518,7 @@ export default function ReviewWorkflow() {
                       ) : (
                         <Button
                           variant="ghost"
-                          disabled={busyAction !== null}
+                          disabled={busyAction !== null || detailsDirty}
                           onClick={() => setConfirmReviseId(selectedItem.id)}
                         >
                           Revise decision
@@ -1531,25 +1549,12 @@ export default function ReviewWorkflow() {
                     </>
                   ) : null}
                   {documentTab === 'metadata' ? (
-                    <DocumentMetadataTab
-                      document={{
-                        document_id: itemDocumentId(selectedItem) ?? selectedItem.target_id,
-                        title: String(selectedItem.metadata?.document_title ?? itemTitle(selectedItem)),
-                        correspondent: selectedItem.metadata?.correspondent
-                          ? String(selectedItem.metadata.correspondent)
-                          : null,
-                        document_type: selectedItem.metadata?.document_type
-                          ? String(selectedItem.metadata.document_type)
-                          : null,
-                        document_date: selectedItem.metadata?.document_date
-                          ? String(selectedItem.metadata.document_date)
-                          : null,
-                      }}
-                      editHref={itemDocumentId(selectedItem)
-                        ? `#/inbox?document=${itemDocumentId(selectedItem)}&tab=metadata`
-                        : undefined}
-                      note="Resolving OCR review changes OCR trust only; it does not file this document."
-                    />
+                    itemDocumentId(selectedItem) ? <DocumentDetailsEditor
+                      key={itemDocumentId(selectedItem)}
+                      documentId={itemDocumentId(selectedItem) as number}
+                      onDirtyChange={setDetailsDirty}
+                      onSaved={() => {}}
+                    /> : <p>Document details are unavailable for this review item.</p>
                   ) : null}
                 </DocumentWorkspaceDocumentView>
               ) : selectedItem.item_type === 'orphan_document' ? (

@@ -141,13 +141,17 @@ export default function DocumentDetailsEditor({
 
   const save = () => {
     if (!core || !metadata || !baseline) return;
-    void performSave({
-      expected_modified: core.document.modified,
-      ...sparseMetadataPatch(metadata, baseline, core, accountClass),
-      disposition: 'save',
-      action_versions: {},
-      initiated_by: 'owl-document-details',
-    });
+    try {
+      void performSave({
+        expected_modified: core.document.modified,
+        ...sparseMetadataPatch(metadata, baseline, core, accountClass),
+        disposition: 'save',
+        action_versions: {},
+        initiated_by: 'owl-document-details',
+      });
+    } catch (validationError) {
+      setMessage(errorMessage(validationError));
+    }
   };
 
   const resolveConflict = () => {

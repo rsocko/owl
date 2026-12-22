@@ -19,6 +19,7 @@ import DocumentPreviewPane, { type PreviewAvailability } from '../DocumentPrevie
 import DocumentSourceRecovery from '../DocumentSourceRecovery';
 import DocumentActionsTab from '../tabs/DocumentActionsTab';
 import DocumentDetailsEditor from '../DocumentDetailsEditor';
+import useUnsavedWorkspaceWarning from '../useUnsavedWorkspaceWarning';
 import DocumentOcrTab from '../tabs/DocumentOcrTab';
 import DocumentRelatedTab from '../tabs/DocumentRelatedTab';
 import DocumentRelationshipsPanel from '../../DocumentRelationshipsPanel';
@@ -315,6 +316,7 @@ export default function ActionsWorkflow() {
   const [railCollapsed, setRailCollapsed] = useState(false);
   const [actionPanelDirty, setActionPanelDirty] = useState(false);
   const [detailsDirty, setDetailsDirty] = useState(false);
+  useUnsavedWorkspaceWarning(actionPanelDirty || detailsDirty);
   const [confirmNotAction, setConfirmNotAction] = useState<number | null>(null);
   const [confirmAllDone, setConfirmAllDone] = useState(false);
   const [availability, setAvailability] = useState<Record<number, PreviewAvailability>>({});

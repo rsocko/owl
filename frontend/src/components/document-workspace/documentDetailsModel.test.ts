@@ -1,0 +1,32 @@
+import { describe, expect, it } from 'vitest';
+import { initialMetadata, sparseMetadataPatch, type IntakeCore } from './documentDetailsModel';
+
+describe('ordinary custom field drafts', () => {
+  it('sends typed booleans and select IDs and preserves decimal precision', () => {
+    const core: IntakeCore = {
+      document: {
+        id: 1, title: 'Document', modified: 'rev', tags: [],
+        review_fields: [
+          { field: 1, name: 'Verified', value: null, data_type: 'boolean', editable: true, audit: false },
+          { field: 2, name: 'Amount', value: null, data_type: 'decimal', editable: true, audit: false },
+          { field: 3, name: 'Priority', value: null, data_type: 'select', editable: true, audit: false,
+            options: [{ id: 7, label: 'High' }] },
+        ],
+      },
+      taxonomies: { tags: [], correspondents: [], document_types: [], storage_paths: [], custom_fields: [] },
+      preview_url: '/preview/1',
+      write_enabled: true,
+      analysis: {
+        status: 'fresh', available: true, reasons: [], analyzer_version: '',
+        current_source_fingerprint: '',
+      },
+    };
+    const baseline = initialMetadata(core);
+    const draft = { ...baseline, customFields: { '1': 'false', '2': '123456789.123456', '3': '7' } };
+    expect(sparseMetadataPatch(draft, baseline, core, 'service_account').metadata.custom_fields).toEqual([
+      { field: 1, value: false },
+      { field: 2, value: '123456789.123456' },
+      { field: 3, value: 7 },
+    ]);
+  });
+});

@@ -216,6 +216,27 @@ function renderWorkspace() {
 }
 
 describe('DocumentWorkspace actions mode', () => {
+  it('adds an ordinary boolean field from Other fields without touching unrelated data', async () => {
+    documentCoreMock.mockResolvedValue({
+      document: {
+        id: 101, title: 'Utility bill', modified: 'rev-1', tags: [],
+        review_fields: [{ field: 20, name: 'Verified', value: null, data_type: 'boolean', editable: true, audit: false }],
+      },
+      taxonomies: { tags: [], correspondents: [], document_types: [], storage_paths: [], custom_fields: [] },
+      preview_url: '/preview/101', write_enabled: true, analysis: { status: 'fresh' },
+    });
+    renderWorkspace();
+    fireEvent.click(await screen.findByRole('tab', { name: 'Details' }));
+    fireEvent.click(await screen.findByText('Other fields'));
+    fireEvent.change(screen.getByLabelText('Add field'), { target: { value: '20' } });
+    fireEvent.change(screen.getByLabelText('Verified'), { target: { value: 'false' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
+    await waitFor(() => expect(saveDocumentMock).toHaveBeenCalledWith(101, expect.objectContaining({
+      metadata: { custom_fields: [{ field: 20, value: false }] },
+      base_metadata: { custom_fields: [{ field: 20, value: null }] },
+    })));
+  });
+
   it('edits document details without filing and protects unsaved changes', async () => {
     const core = {
       document: { id: 101, title: 'Utility bill', created: '2026-10-10', modified: 'rev-1', tags: [1], review_fields: [] },
