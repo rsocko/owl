@@ -121,6 +121,9 @@ export default function DocumentBrowser() {
   currentQuery.current = requestQuery;
   const detailDirtyRef = useRef(detailDirty);
   detailDirtyRef.current = detailDirty;
+  const pendingPageSelection = useRef<'first' | 'last'>('first');
+  const pageSize = Number(params.get('page_size') || 25);
+  const totalPages = page ? Math.ceil(page.count / pageSize) : 0;
 
   useEffect(() => {
     let active = true;
@@ -142,8 +145,11 @@ export default function DocumentBrowser() {
       .then((response) => {
         if (active) {
           const nextPage = response as Page;
+          const selection = pendingPageSelection.current;
           setPage(nextPage);
-          setSelectedDocument((current) => nextPage.results.some((item) => item.id === current) ? current : nextPage.results[0]?.id ?? null);
+          setSelectedDocument((current) => nextPage.results.some((item) => item.id === current) ? current
+            : (selection === 'last' ? nextPage.results.at(-1)?.id : nextPage.results[0]?.id) ?? null);
+          pendingPageSelection.current = 'first';
         }
       })
       .catch((error: unknown) => { if (active) { setPage(null); setPageError(message(error)); } })
@@ -257,6 +263,19 @@ export default function DocumentBrowser() {
     if (next !== layout && !canLeaveDetail()) return;
     if (next === 'split' && layout !== 'split') setViewsCollapsed(true);
     setLayout(next);
+  };
+  const selectedIndex = page?.results.findIndex((item) => item.id === selectedDocument) ?? -1;
+  const moveDocument = (direction: -1 | 1) => {
+    if (detailDirty || loading || !page || selectedIndex < 0) return;
+    const adjacent = page.results[selectedIndex + direction];
+    if (adjacent) {
+      setSelectedDocument(adjacent.id);
+    } else {
+      const targetPage = direction === -1 ? selectedPage - 1 : page.next_page;
+      if (targetPage && targetPage > 0 && update({ page: String(targetPage) }, false)) {
+        pendingPageSelection.current = direction === -1 ? 'last' : 'first';
+      }
+    }
   };
   const names = useMemo(() => ({
     correspondents: new Map(catalog?.correspondents.map((item) => [item.id, item.name])),
@@ -468,21 +487,27 @@ export default function DocumentBrowser() {
                 onSelect={() => { if (document.id !== selectedDocument && canLeaveDetail()) setSelectedDocument(document.id); }}
               />) : null}
               </div>
-              {!loading && page && (selectedPage > 1 || page.next_page) ? <div className="browser-pagination">
+              {!loading && page ? <div className="browser-pagination">
                 <button className="btn" disabled={selectedPage <= 1} onClick={() => update({ page: String(selectedPage - 1) }, false)}>Previous</button>
-                <span>Page {selectedPage}</span>
+                <span>{totalPages ? `Page ${selectedPage} of ${totalPages}` : 'No pages'}</span>
                 <button className="btn" disabled={!page.next_page} onClick={() => update({ page: String(page.next_page) }, false)}>Next</button>
               </div> : null}
             </nav>
             <div className="browser-split-detail">
               {!loading && !pageError && selectedDocument !== null && page?.results.some((item) => item.id === selectedDocument)
-                ? <BrowseDocument key={selectedDocument} documentId={selectedDocument} embedded onDirtyChange={setDetailDirty} />
+                ? <BrowseDocument key={selectedDocument} documentId={selectedDocument} embedded onDirtyChange={setDetailDirty}
+                  navigation={{
+                    previous: selectedIndex > 0 || selectedPage > 1,
+                    next: selectedIndex < page.results.length - 1 || Boolean(page.next_page),
+                    onPrevious: () => moveDocument(-1),
+                    onNext: () => moveDocument(1),
+                  }} />
                 : <p className="browser-split-placeholder">Select a document to see its details.</p>}
             </div>
           </div> : null}
-          {layout !== 'split' && page && (selectedPage > 1 || page.next_page) ? <nav className="browser-pagination" aria-label="Document pages">
+          {layout !== 'split' && !loading && page ? <nav className="browser-pagination" aria-label="Document pages">
             <button className="btn" disabled={selectedPage <= 1} onClick={() => update({ page: String(selectedPage - 1) }, false)}>Previous</button>
-            <span>Page {selectedPage}</span>
+            <span>{totalPages ? `Page ${selectedPage} of ${totalPages}` : 'No pages'}</span>
             <button className="btn" disabled={!page.next_page} onClick={() => update({ page: String(page.next_page) }, false)}>Next</button>
           </nav> : null}
         </div>

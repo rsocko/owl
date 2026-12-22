@@ -115,6 +115,9 @@
 .browser-save-view .browser-label { max-width: 24rem; margin-bottom: 12px; }
 .document-browser :focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
 .browser-back { display: inline-block; margin-bottom: 16px; color: var(--accent-hover); font-weight: 650; }
+.browser-detail-navigation { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .5rem; margin-bottom: 1rem; }
+.browser-detail-navigation .browser-back { margin-bottom: 0; }
+.browser-detail-navigation-controls { display: flex; flex-wrap: wrap; gap: .5rem; margin-left: auto; }
 .app-main:has(> .browse-document-detail) { max-width: none; }
 .browse-document-detail { display: flex; flex-direction: column; min-width: 0; height: max(42rem, calc(100dvh - var(--topnav-height) - 40px)); }
 .browse-document-detail .browser-back { align-self: flex-start; }

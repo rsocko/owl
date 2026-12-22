@@ -6,8 +6,12 @@ import DocumentBrowser from './DocumentBrowser';
 import ViewGroupSettings from './ViewGroupSettings';
 
 vi.mock('../pages/BrowseDocumentDetail', () => ({
-  BrowseDocument: ({ documentId, onDirtyChange }: { documentId: number; onDirtyChange: (dirty: boolean) => void }) =>
-    <div>Document details {documentId}<button onClick={() => onDirtyChange(true)}>Edit document</button></div>,
+  BrowseDocument: ({ documentId, onDirtyChange, navigation }: {
+    documentId: number; onDirtyChange: (dirty: boolean) => void;
+    navigation?: { previous: boolean; next: boolean; onPrevious: () => void; onNext: () => void };
+  }) => <div>Document details {documentId}<button onClick={() => onDirtyChange(true)}>Edit document</button>
+    <button disabled={!navigation?.previous} onClick={navigation?.onPrevious}>Previous document</button>
+    <button disabled={!navigation?.next} onClick={navigation?.onNext}>Next document</button></div>,
 }));
 
 vi.mock('../lib/api', () => ({
@@ -91,6 +95,36 @@ describe('DocumentBrowser', () => {
     fireEvent.change(screen.getByRole('combobox', { name: 'Correspondent' }), { target: { value: '3' } });
     fireEvent.click(screen.getByRole('button', { name: 'Clear correspondent: Energy' }));
     await waitFor(() => expect(endpoints.documentViews.browseDocuments).toHaveBeenLastCalledWith(''));
+  });
+
+  it('shows total pages using the requested page size, including empty results', async () => {
+    vi.mocked(endpoints.documentViews.browseDocuments).mockResolvedValueOnce({
+      results: [{ id: 42, title: 'Bill' }], count: 21, next_page: 2,
+    }).mockResolvedValueOnce({ results: [], count: 0, next_page: null });
+    render(<MemoryRouter initialEntries={['/?page_size=10']}><DocumentBrowser /></MemoryRouter>);
+    expect(await screen.findByText('21 documents')).toBeInTheDocument();
+    expect(screen.getByText('Page 1 of 3')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Invoices' }));
+    expect(await screen.findByText('0 documents')).toBeInTheDocument();
+    expect(screen.getByText('No pages')).toBeInTheDocument();
+  });
+
+  it('moves between split documents across page boundaries', async () => {
+    vi.mocked(endpoints.documentViews.browseDocuments).mockImplementation(async (query) => query.includes('page=2')
+      ? { results: [{ id: 44, title: 'Receipt' }, { id: 45, title: 'Letter' }], count: 4, next_page: null }
+      : { results: [{ id: 42, title: 'Bill' }, { id: 43, title: 'Statement' }], count: 4, next_page: 2 });
+    render(<MemoryRouter><DocumentBrowser /></MemoryRouter>);
+    await screen.findByRole('link', { name: 'Bill' });
+    fireEvent.click(screen.getByRole('button', { name: 'Split' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Next document' }));
+    expect(screen.getByText('Document details 43')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Next document' }));
+    expect(await screen.findByText('Document details 44')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Previous document' }));
+    expect(await screen.findByText('Document details 43')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Edit document' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Previous document' }));
+    expect(screen.getByText('Document details 43')).toBeInTheDocument();
   });
 
   it('shows a Paperless paid tag instead of the due date without asserting payment', async () => {
