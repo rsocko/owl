@@ -1076,19 +1076,45 @@ function PaymentCheckPanel({
 
 function QuickWorkLinks({ action }: { action: DocumentAction }) {
   const links: Array<{ label: string; href: string }> = [];
-  if (action.recommended_cta?.url) links.push({ label: action.recommended_cta.label || 'Open action link', href: action.recommended_cta.url });
-  if (action.extracted_data?.payment_url) links.push({ label: 'Pay online', href: action.extracted_data.payment_url });
-  if (action.extracted_data?.phone) links.push({ label: `Call ${action.extracted_data.phone}`, href: `tel:${action.extracted_data.phone}` });
-  if (action.extracted_data?.email) links.push({ label: `Email ${action.extracted_data.email}`, href: `mailto:${action.extracted_data.email}` });
+  const seen = new Set<string>();
+  const addLink = (label: string, value: string) => {
+    const href = value.trim();
+    if (!href) return;
+    let key = href;
+    if (/^https?:\/\//i.test(href)) {
+      try {
+        key = new URL(href).href;
+      } catch {
+        // Keep malformed existing links distinct rather than guessing their destination.
+      }
+    }
+    if (seen.has(key)) return;
+    seen.add(key);
+    links.push({ label, href });
+  };
+  if (action.recommended_cta?.url) addLink(action.recommended_cta.label || 'Open action link', action.recommended_cta.url);
+  if (action.extracted_data?.payment_url) addLink('Pay online', action.extracted_data.payment_url);
+  if (action.extracted_data?.phone) addLink(`Call ${action.extracted_data.phone}`, `tel:${action.extracted_data.phone}`);
+  if (action.extracted_data?.email) addLink(`Email ${action.extracted_data.email}`, `mailto:${action.extracted_data.email}`);
   for (const link of action.extracted_data?.links ?? []) {
-    if (!/^https?:\/\//i.test(link.url)) continue;
-    if (!links.some((candidate) => candidate.href === link.url)) links.push({ label: link.label || 'Open link', href: link.url });
+    if (!/^https?:\/\//i.test(link.url.trim())) continue;
+    addLink(link.label || 'Open link', link.url);
   }
   if (!links.length) return null;
+  const labelCounts = new Map<string, number>();
+  for (const link of links) {
+    const label = link.label.trim().toLowerCase();
+    labelCounts.set(label, (labelCounts.get(label) ?? 0) + 1);
+  }
   return (
     <div className="action-work-links">
       <strong>Do the work</strong>
-      <div>{links.map((link) => <a key={link.href} href={link.href} target={link.href.startsWith('http') ? '_blank' : undefined} rel="noopener noreferrer">{link.label}<ExternalLink size={14} /></a>)}</div>
+      <div>{links.map((link) => (
+        <a key={link.href} href={link.href} target={/^https?:\/\//i.test(link.href) ? '_blank' : undefined} rel="noopener noreferrer">
+          <span>{link.label}{(labelCounts.get(link.label.trim().toLowerCase()) ?? 0) > 1 ? <span className="action-work-link-destination"> {link.href}</span> : null}</span>
+          <ExternalLink size={14} />
+        </a>
+      ))}</div>
       <p>Links and contact details are extracted from this document.</p>
     </div>
   );
