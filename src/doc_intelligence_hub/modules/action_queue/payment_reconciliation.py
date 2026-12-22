@@ -1149,6 +1149,69 @@ class PaymentReconciliationService:
                 if evidence.transaction_ref
             ]
         )
+        reviewable_evidence_ids = {
+            case.evidence_id
+            for case in cases
+            if case.case_kind in {"confirmation_required", "ambiguous", "unmatched", "conflict"}
+        }
+        candidate_ids = {candidate["id"] for candidate in candidates}
+        allocated_elsewhere = set()
+        other_active_edges = False
+        if state == "conflict" and candidate_ids:
+            allocated_elsewhere = {
+                evidence_id
+                for (evidence_id,) in self.db.query(ObligationPaymentEdge.evidence_id)
+                .filter(
+                    ObligationPaymentEdge.evidence_id.in_(candidate_ids),
+                    ObligationPaymentEdge.obligation_id != obligation.id,
+                    ObligationPaymentEdge.state == "active",
+                )
+                .all()
+            }
+            other_active_edges = (
+                self.db.query(ObligationPaymentEdge.id)
+                .filter(
+                    ObligationPaymentEdge.obligation_id == obligation.id,
+                    ObligationPaymentEdge.state == "active",
+                    ObligationPaymentEdge.evidence_id.not_in(candidate_ids),
+                )
+                .first()
+                is not None
+            )
+        can_resolve_conflict = (
+            state == "conflict"
+            and action.status in {"pending", "acknowledged", "snoozed"}
+            and bool(candidate_ids)
+            and candidate_ids <= reviewable_evidence_ids
+            and not other_active_edges
+            and all(
+                case.case_kind
+                not in {
+                    "partial_payment",
+                    "double_payment",
+                    "stale",
+                    "source_unavailable",
+                    "projection_failed",
+                }
+                and (case.case_kind != "conflict" or case.evidence_id in candidate_ids)
+                for case in cases
+            )
+        )
+        for candidate in candidates:
+            candidate["can_reject"] = (
+                action.status in {"pending", "acknowledged", "snoozed"}
+                and candidate["id"] in reviewable_evidence_ids
+            )
+            candidate["can_confirm_conflict"] = (
+                can_resolve_conflict
+                and candidate["id"] not in allocated_elsewhere
+                and candidate["status"] in {"posted", "pending"}
+                and obligation.expected_amount_minor is not None
+                and obligation.currency is not None
+                and candidate["currency"] == obligation.currency
+                and candidate["amount"] is not None
+                and round(candidate["amount"] * 100) >= obligation.expected_amount_minor
+            )
         message = messages[state]
         if (
             state == "source_unavailable"
@@ -2075,6 +2138,8 @@ class PaymentReconciliationService:
 
         if request.action == "confirm":
             candidate = candidates[primary_id]
+            if projection["state"] == "conflict" and not candidate["can_confirm_conflict"]:
+                raise ValueError("payment_candidate_not_confirmable")
             if candidate["status"] not in {"posted", "pending"}:
                 raise ValueError("payment_candidate_not_confirmable")
             evidence = self.db.query(PaymentEvidence).filter_by(id=primary_id).one()

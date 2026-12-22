@@ -535,7 +535,7 @@ describe('DocumentWorkspace actions mode', () => {
     expect(within(evidence).getByText(/Checked/)).toBeInTheDocument();
   });
 
-  it.each(['partial_payment', 'conflict', 'possible_double_payment'])(
+  it.each(['partial_payment', 'possible_double_payment'])(
     'shows %s transactions without offering a disposition',
     async (state) => {
       actionsMock.mockResolvedValue({ actions: actions.map((action) => action.id === 1 ? { ...action, obligation_id: 'obligation-1' } : action), total: actions.length });
@@ -555,6 +555,48 @@ describe('DocumentWorkspace actions mode', () => {
       expect(reviewPaymentCandidateMock).not.toHaveBeenCalled();
     },
   );
+
+  it('allows rejection and only safe alternative confirmation in conflicts', async () => {
+    actionsMock.mockResolvedValue({ actions: actions.map((action) => action.id === 1 ? { ...action, amount: 200, obligation_id: 'obligation-1' } : action), total: actions.length });
+    paymentCheckMock.mockResolvedValue({ payment_check: { state: 'conflict', revision: 'v1', message: 'Payment evidence conflicts with another obligation.', candidates: [
+      { id: 'conflicting', payee: 'First transaction', amount: 82.45, currency: 'USD', status: 'posted', can_reject: true, can_confirm_conflict: false },
+      { id: 'other', payee: 'Second transaction', amount: 82.45, currency: 'USD', status: 'posted', can_reject: true, can_confirm_conflict: true },
+      { id: 'unreviewable', payee: 'Third transaction', amount: 82.45, currency: 'USD', status: 'posted', can_reject: false },
+    ] } });
+    renderWorkspace();
+    fireEvent.click(await screen.findByText('Review 3 transactions'));
+    const results = screen.getByRole('region', { name: 'Payment candidates' });
+    expect(within(results).getAllByRole('button', { name: 'Not a match' })).toHaveLength(2);
+    expect(within(results).getAllByRole('button', { name: 'Confirm match' })).toHaveLength(1);
+    fireEvent.click(within(results).getByRole('button', { name: 'Confirm match' }));
+    const confirmDialog = screen.getByRole('dialog', { name: 'Confirm this transaction?' });
+    expect(within(confirmDialog).getByText(/complete the action and obligation/)).toBeInTheDocument();
+    fireEvent.click(within(confirmDialog).getByRole('button', { name: 'Cancel' }));
+    fireEvent.click(within(results).getAllByRole('button', { name: 'Not a match' })[0]);
+    const dialog = screen.getByRole('dialog', { name: 'Mark this as not the match?' });
+    expect(within(dialog).getByText(/Other obligations will not be changed/)).toBeInTheDocument();
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Not the match' }));
+    await waitFor(() => expect(reviewPaymentCandidateMock).toHaveBeenCalledWith('1', expect.objectContaining({ action: 'reject', evidence_id: 'conflicting', revision: 'v1' })));
+    expect(updateActionMock).not.toHaveBeenCalled();
+  });
+
+  it('offers both decisions for a reviewable pending match and hides them after review', async () => {
+    actionsMock.mockResolvedValue({ actions: actions.map((action) => action.id === 1 ? { ...action, obligation_id: 'obligation-1' } : action), total: actions.length });
+    paymentCheckMock.mockResolvedValue({ payment_check: { state: 'pending_match', revision: 'v1', candidates: [
+      { id: 'pending-1', payee: 'City Utilities', amount: 82.45, currency: 'USD', status: 'pending', can_reject: true },
+      { id: 'reviewed', payee: 'Already reviewed', amount: 82.45, currency: 'USD', status: 'pending', can_reject: false },
+    ] } });
+    renderWorkspace();
+    fireEvent.click(await screen.findByText('Review 2 transactions'));
+    const results = screen.getByRole('region', { name: 'Payment candidates' });
+    expect(within(results).getAllByRole('button', { name: 'Not a match' })).toHaveLength(1);
+    fireEvent.click(within(results).getByRole('button', { name: 'Confirm pending match' }));
+    const dialog = screen.getByRole('dialog', { name: 'Confirm this transaction?' });
+    expect(within(dialog).getByText(/without completing the obligation/)).toBeInTheDocument();
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Confirm pending match' }));
+    await waitFor(() => expect(reviewPaymentCandidateMock).toHaveBeenCalledWith('1', expect.objectContaining({ action: 'confirm', evidence_id: 'pending-1' })));
+    expect(updateActionMock).not.toHaveBeenCalled();
+  });
 
   it('records a pending candidate without claiming it completes the obligation', async () => {
     actionsMock.mockResolvedValue({ actions: actions.map((action) => action.id === 1 ? { ...action, obligation_id: 'obligation-1' } : action), total: actions.length });

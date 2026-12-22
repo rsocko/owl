@@ -422,10 +422,13 @@ def test_active_check_and_confirmation_complete_action_atomically(client, app) -
             "account_partial",
         ],
         "receipt_association": None,
+        "can_reject": True,
+        "can_confirm_conflict": False,
     }
     assert checked_payment["search_context"]["eligible_account_count"] == 3
 
     refreshed = client.get("/api/action-queue/actions").json()[0]
+    assert refreshed["payment_check"]["candidates"][0]["can_reject"] is True
     confirm_action = next(
         action
         for action in refreshed["source_actions"]
