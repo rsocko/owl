@@ -254,13 +254,20 @@
   text-overflow: ellipsis;
   white-space: nowrap;
   flex: 1;
+  min-width: 120px;
 }
 
 .doc-viewer-header-actions {
   display: flex;
   gap: 8px;
   align-items: center;
-  flex-shrink: 0;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+}
+
+.doc-viewer-link-status {
+  color: var(--text-muted);
+  font-size: 0.78rem;
 }
 
 .doc-viewer-header-actions a,
@@ -360,6 +367,12 @@
     order: 3;
     width: 100%;
     overflow-x: auto;
+    flex-wrap: nowrap;
+    justify-content: flex-start;
+  }
+
+  .doc-viewer-header-actions > * {
+    flex-shrink: 0;
   }
 }
 

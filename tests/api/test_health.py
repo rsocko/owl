@@ -171,5 +171,17 @@ class TestDocumentPreview:
         data = resp.json()
         assert data["id"] == 42
         assert data["title"] == "My Document"
+        assert data["paperless_url"] == "https://paperless.browser.test/documents/42/details"
         assert len(data["content"]) == 3000  # truncated
         assert data["content_length"] == 5000
+
+    def test_document_preview_paperless_url_falls_back_to_server_url(
+        self, client, mock_paperless, app
+    ):
+        app.state.hub_settings.paperless_browser_url = None
+        mock_paperless.get_document.return_value = {"id": 42}
+        mock_paperless.get_document_content.return_value = ""
+
+        resp = client.get("/api/documents/42/metadata")
+        assert resp.status_code == 200
+        assert resp.json()["paperless_url"] == "http://paperless.test/documents/42/details"

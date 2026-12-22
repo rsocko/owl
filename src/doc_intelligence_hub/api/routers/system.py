@@ -234,7 +234,8 @@ async def document_metadata(request: Request, document_id: int) -> dict[str, Any
         raise_document_access_error(exc, document_id)
 
     # Build Paperless deep link
-    paperless_url = getattr(request.app.state.hub_settings, "paperless_url", "") or ""
+    settings = request.app.state.hub_settings
+    paperless_url = (settings.paperless_browser_url or settings.paperless_url or "").rstrip("/")
     paperless_doc_url = (
         f"{paperless_url}/documents/{document_id}/details" if paperless_url else None
     )
