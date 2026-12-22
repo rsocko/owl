@@ -928,6 +928,13 @@ function ActionForm({
   return (
     <div className={`action-workspace-form${compact ? ' action-workspace-form--compact' : ''}`}>
       {field('action_type', 'Type', <select autoFocus={compact && editing === 'action_type'} value={draft.action_type} onChange={(event) => onChange({ ...draft, action_type: event.target.value })}>{types.map((type) => <option key={type}>{type}</option>)}</select>)}
+      {compact ? field('urgency', 'Urgency', <select autoFocus={editing === 'urgency'} value={draft.urgency} onChange={(event) => onChange({ ...draft, urgency: event.target.value })}>
+        {!draft.urgency ? <option value="" disabled>Not set</option> : null}
+        <option value="CRITICAL">Critical</option>
+        <option value="HIGH">High</option>
+        <option value="MEDIUM">Medium</option>
+        <option value="LOW">Low</option>
+      </select>) : null}
       {field('title', 'Title', <input autoFocus={compact && editing === 'title'} value={draft.title} onChange={(event) => onChange({ ...draft, title: event.target.value })} />, true)}
       {schema.owner ? field('payee_or_owner', schema.owner, <input autoFocus={compact && editing === 'payee_or_owner'} value={draft.payee_or_owner} onChange={(event) => onChange({ ...draft, payee_or_owner: event.target.value })} />) : null}
       {schema.amount ? (

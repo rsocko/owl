@@ -42,4 +42,33 @@ describe('DocumentActionsPanel urgency', () => {
 
     expect(firstAction()).toContain('Action 2');
   });
+
+  it('lets the operator edit or discard urgency before saving', () => {
+    const selected = action(1, 'LOW');
+    const onSave = vi.fn(async () => undefined);
+    const { getByRole } = render(
+      <MemoryRouter>
+        <DocumentActionsPanel
+          actions={[selected]}
+          selectedActionId={1}
+          onSelectAction={vi.fn()}
+          onSave={onSave}
+          onCreate={vi.fn(async () => undefined)}
+          onStatus={vi.fn(async () => undefined)}
+          onRefresh={vi.fn(async () => undefined)}
+          triageMode
+        />
+      </MemoryRouter>,
+    );
+
+    fireEvent.click(getByRole('button', { name: 'Edit Urgency' }));
+    fireEvent.change(getByRole('combobox', { name: 'Urgency' }), { target: { value: 'HIGH' } });
+    expect(getByRole('button', { name: 'Save action' })).toBeEnabled();
+    fireEvent.click(getByRole('button', { name: 'Discard action edits' }));
+    expect(getByRole('combobox', { name: 'Urgency' })).toHaveValue('LOW');
+    expect(getByRole('button', { name: 'Save action' })).toBeDisabled();
+    fireEvent.change(getByRole('combobox', { name: 'Urgency' }), { target: { value: 'CRITICAL' } });
+    fireEvent.click(getByRole('button', { name: 'Save action' }));
+    expect(onSave).toHaveBeenCalledWith(selected, expect.objectContaining({ urgency: 'CRITICAL' }));
+  });
 });
