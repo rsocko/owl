@@ -918,9 +918,12 @@ def test_ranked_alternatives_are_reviewable_without_overriding_the_selected_matc
         actor="owl",
     )
 
-    assert confirmed["payment_check"]["state"] == "confirmed"
+    assert confirmed["payment_check"]["coverage"]["covers_total"]
     db.refresh(action)
-    assert action.status == "completed"
+    assert action.status == "pending"
+    assert db.query(ObligationPaymentEdge).filter_by(
+        obligation_id=obligation.id, evidence_id=projection["candidates"][0]["id"]
+    ).one().state == "proposed"
 
 
 def test_legacy_ranked_alternatives_are_backfilled_when_reviewed(db) -> None:
@@ -959,10 +962,10 @@ def test_legacy_ranked_alternatives_are_backfilled_when_reviewed(db) -> None:
         actor="owl",
     )
 
-    assert confirmed["payment_check"]["state"] == "confirmed"
+    assert confirmed["payment_check"]["coverage"]["covers_total"]
     assert db.query(PaymentEvidence).filter_by(source_generation=run.id).count() == 2
     db.refresh(action)
-    assert action.status == "completed"
+    assert action.status == "pending"
 
 
 def test_ambiguous_candidates_can_be_discarded_and_selected(db) -> None:
@@ -1012,9 +1015,9 @@ def test_ambiguous_candidates_can_be_discarded_and_selected(db) -> None:
         actor="owl",
     )
 
-    assert confirmed["payment_check"]["state"] == "confirmed"
+    assert confirmed["payment_check"]["coverage"]["covers_total"]
     db.refresh(action)
-    assert action.status == "completed"
+    assert action.status == "pending"
     assert (
         db.query(ObligationPaymentEdge).filter_by(evidence_id=rejected_id).one().state == "rejected"
     )
@@ -1185,6 +1188,12 @@ def test_conflicting_candidate_cannot_be_confirmed_but_unallocated_alternative_c
     conflicting, alternative = projection["candidates"]
     assert not conflicting["can_confirm_conflict"]
     assert "already allocated to another obligation" in conflicting["confirm_block_reason"]
+    assert conflicting["allocated_actions"] == [{
+        "action_id": first_action.id,
+        "document_id": first_action.document_id,
+        "document_title": first_action.document_title,
+        "action_title": first_action.title,
+    }]
     assert alternative["can_confirm_conflict"]
     with pytest.raises(ValueError, match="payment_candidate_not_confirmable"):
         service.review_candidate(
@@ -1208,11 +1217,12 @@ def test_conflicting_candidate_cannot_be_confirmed_but_unallocated_alternative_c
         ),
         actor="owl",
     )
-    assert result["payment_check"]["state"] == "confirmed"
+    assert result["payment_check"]["state"] == "conflict"
+    assert result["payment_check"]["coverage"]["covers_total"]
     db.refresh(first_action)
     db.refresh(second_action)
     assert first_action.status == "pending"
-    assert second_action.status == "completed"
+    assert second_action.status == "pending"
     assert (
         db.query(ObligationPaymentEdge)
         .filter_by(obligation_id=first.id, evidence_id=conflicting["id"])
@@ -1225,8 +1235,115 @@ def test_conflicting_candidate_cannot_be_confirmed_but_unallocated_alternative_c
         .filter_by(obligation_id=second.id, evidence_id=conflicting["id"])
         .one()
         .state
-        == "rejected"
+        == "proposed"
     )
+
+
+def test_reviewing_multiple_partial_transactions_suggests_coverage_without_completion(db) -> None:
+    obligation = _obligation(db)
+    action = _pay_action(db, obligation)
+    service = PaymentReconciliationService(db)
+    run, _, _ = service.start_check(
+        action.id,
+        PaymentCheckRequest(revision="v1:1:1", idempotency_key="check-partials"),
+    )
+    payload = _ambiguous_response_with_candidates(run.id, action.document_id).model_dump(
+        by_alias=True, mode="json"
+    )
+    payload["candidates"][0]["amountMinor"] = 4_000
+    payload["candidates"][1]["amountMinor"] = 6_000
+    projection = service.finish_check(
+        run.id, TyrionBillMatchResponseV2.model_validate(payload),
+        connector_ref="tyrion-bill-matching-v2",
+    )
+    first, second = projection["candidates"]
+    assert first["can_confirm"] and not first["covers_total"]
+    result = service.review_candidate(
+        action.id,
+        PaymentCandidateDecisionRequest(
+            action="confirm", revision=projection["revision"],
+            idempotency_key="confirm-first-partial", evidence_id=first["id"],
+        ),
+        actor="owl",
+    )["payment_check"]
+    db.refresh(action)
+    assert action.status == "pending"
+    assert result["state"] == "partial_payment"
+    assert result["candidates"][0]["recorded"]
+    assert not result["candidates"][0]["can_confirm"]
+    assert result["candidates"][1]["can_confirm"]
+    assert result["candidates"][1]["covers_total"]
+    assert result["coverage"]["recorded_amount"] == 40
+    assert not result["coverage"]["covers_total"]
+    assert db.query(ObligationPaymentEdge).filter_by(evidence_id=second["id"]).one().state == "proposed"
+
+    run, _, _ = service.start_check(
+        action.id,
+        PaymentCheckRequest(revision=result["revision"], idempotency_key="check-partials-again"),
+    )
+    payload["requestRef"] = run.id
+    result = service.finish_check(
+        run.id, TyrionBillMatchResponseV2.model_validate(payload),
+        connector_ref="tyrion-bill-matching-v2",
+    )
+    assert result["candidates"][0]["recorded"]
+    assert result["candidates"][1]["covers_total"]
+
+    final = service.review_candidate(
+        action.id,
+        PaymentCandidateDecisionRequest(
+            action="confirm", revision=result["revision"],
+            idempotency_key="confirm-second-partial", evidence_id=second["id"],
+        ),
+        actor="owl",
+    )["payment_check"]
+    db.refresh(action)
+    db.refresh(obligation)
+    assert action.status == "pending"
+    assert obligation.status != "settled"
+    assert obligation.completion_suggested
+    assert final["coverage"]["recorded_amount"] == 100
+    assert final["coverage"]["covers_total"]
+    assert db.query(ObligationPaymentEdge).filter_by(obligation_id=obligation.id, state="active").count() == 2
+
+
+def test_unallocated_partial_candidate_can_be_matched_in_conflict(db) -> None:
+    first = _obligation(db)
+    second = Obligation(id="obligation-2", status="open", expected_amount_minor=10_000, currency="USD")
+    db.add(second)
+    db.commit()
+    service = PaymentReconciliationService(db)
+    for action in (_pay_action(db, first), _pay_action(db, second, action_id=2)):
+        run, _, _ = service.start_check(
+            action.id,
+            PaymentCheckRequest(
+                revision=service.payment_projection(action.id)["revision"],
+                idempotency_key=f"check-partial-conflict-{action.id}",
+            ),
+        )
+        payload = _matched_response_with_alternatives(run.id, action.document_id).model_dump(
+            by_alias=True, mode="json"
+        )
+        payload["candidates"][1]["amountMinor"] = 4_000
+        projection = service.finish_check(
+            run.id, TyrionBillMatchResponseV2.model_validate(payload),
+            connector_ref="tyrion-bill-matching-v2",
+        )
+    conflicting, partial = projection["candidates"]
+    assert not conflicting["can_confirm"]
+    assert partial["can_confirm"] and not partial["covers_total"]
+    result = service.review_candidate(
+        action.id,
+        PaymentCandidateDecisionRequest(
+            action="confirm", revision=projection["revision"],
+            idempotency_key="confirm-conflict-partial", evidence_id=partial["id"],
+        ),
+        actor="owl",
+    )["payment_check"]
+    db.refresh(action)
+    assert action.status == "pending"
+    assert result["candidates"][1]["recorded"]
+    assert db.query(ObligationPaymentEdge).filter_by(obligation_id=first.id, evidence_id=conflicting["id"]).one().state == "active"
 
 
 def test_manual_rejection_survives_newer_generation(db) -> None:

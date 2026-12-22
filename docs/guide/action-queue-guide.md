@@ -150,14 +150,16 @@ the document ID. Filters start empty and can be used to narrow the results.
 The workspace keeps posted, pending, multiple-match, no-match, partial-payment,
 source-unavailable, stale, conflict, and possible-double-payment results distinct. A
 posted candidate does not complete the action automatically. The operator must choose
-the matching transaction and confirm the consequences. Confirming a posted transaction
-completes the action and obligation atomically and rejects other candidates. A pending
-match can be recorded without completing the obligation. Partial payments, conflicting
+the matching transaction and confirm the consequences. Posted and pending payments can be
+recorded without completing the action or rejecting other candidates. OWL shows when
+recorded posted payments cover the expected amount; the operator separately decides
+whether to mark the action done. Conflicting
 evidence, possible double payments, and receipt links are not confirmation of settlement.
 For conflicting evidence, **Not a match** rejects an individually reviewable
 transaction for this obligation without changing other obligations.
 An unallocated alternative can also be confirmed when resolving the conflict is safe;
-transactions already allocated to another obligation cannot be confirmed.
+transactions already allocated to another obligation cannot be confirmed. The review
+shows the other action and document so the operator can investigate the relationship.
 Use **Check again** to repeat the transaction search and independently refresh tags.
 
 For an open `PAY` action, a Paperless `PAID` tag is separate, advisory evidence:

@@ -1,6 +1,6 @@
 import { formatApiDateTime, parseApiDate } from '../lib/dateTime';
 import * as Popover from '@radix-ui/react-popover';
-import { Check, ChevronDown, CircleDollarSign, ExternalLink, History, MoreHorizontal, Plus, ReceiptText, RefreshCw } from 'lucide-react';
+import { Check, ChevronDown, CircleDollarSign, ExternalLink, History, MoreHorizontal, Plus, ReceiptText, RefreshCw, X } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { endpoints } from '../lib/api';
 import {
@@ -37,7 +37,11 @@ interface PaymentCandidate {
   match_reasons?: string[];
   can_reject?: boolean;
   can_confirm_conflict?: boolean;
+  can_confirm?: boolean;
+  covers_total?: boolean;
+  recorded?: boolean;
   confirm_block_reason?: string | null;
+  allocated_actions?: { action_id: number; document_id: number; document_title?: string | null; action_title?: string | null }[];
 }
 
 interface PaymentSearchContext {
@@ -68,6 +72,7 @@ interface PaymentCheck {
   message?: string | null;
   revision: string;
   candidates: PaymentCandidate[];
+  coverage?: { recorded_amount: number; expected_amount: number; currency: string; covers_total: boolean } | null;
   checked_at?: string | null;
   search_context?: PaymentSearchContext | null;
 }
@@ -656,8 +661,8 @@ export default function DocumentActionsPanel({
             <p>
               {pendingPaymentDecision.action === 'confirm'
                 ? pendingPaymentDecision.candidate?.status === 'posted'
-                  ? 'OWL will use this posted transaction as payment evidence and complete the action and obligation. Other candidates will be rejected.'
-                  : 'OWL will record this pending transaction as the selected match without completing the obligation. Other candidates will be rejected.'
+                  ? 'OWL will record this payment match. The action stays open and other candidates remain available for review.'
+                  : 'OWL will record this pending transaction without completing the obligation. Other candidates remain available for review.'
                 : pendingPaymentDecision.action === 'reject_all'
                   ? 'OWL will reject every suggested transaction. The payment action will remain open.'
                   : paymentCheck.state === 'conflict'
@@ -678,7 +683,7 @@ export default function DocumentActionsPanel({
                   ? 'Saving…'
                   : pendingPaymentDecision.action === 'confirm'
                     ? pendingPaymentDecision.candidate?.status === 'posted'
-                      ? 'Confirm and complete'
+                      ? 'Record match'
                       : 'Confirm pending match'
                     : pendingPaymentDecision.action === 'reject_all'
                       ? 'Reject all candidates'
@@ -839,6 +844,12 @@ function PaymentCheckPanel({
         </Button>
       </div>
       <p>{error || paymentCheck?.message || 'Search eligible financial accounts for a matching transaction.'}</p>
+      {paymentCheck?.coverage ? (
+        <p role="status">
+          Recorded posted payments: {formatCurrency(paymentCheck.coverage.recorded_amount, paymentCheck.coverage.currency)} of {formatCurrency(paymentCheck.coverage.expected_amount, paymentCheck.coverage.currency)}.
+          {paymentCheck.state === 'confirmed' ? '' : paymentCheck.coverage.covers_total ? ' The amount is covered; mark the action done when ready.' : ' The action remains open.'}
+        </p>
+      ) : null}
       {paymentCheck?.checked_at ? <p>Last checked {formatApiDateTime(paymentCheck.checked_at)}</p> : null}
       <details className="payment-review-disclosure">
         <summary>Review {candidates.length ? `${candidates.length} ${candidates.length === 1 ? 'transaction' : 'transactions'}` : 'results'} <ChevronDown size={15} /></summary>
@@ -875,7 +886,7 @@ function PaymentCheckPanel({
               <li key={item.id}>
                 <div className="payment-candidate-heading">
                 <dl className="payment-candidate">
-                  <div><dt>Payee</dt><dd>{item.payee || 'Payee not provided'}{item.match_reasons?.includes('payee_exact') ? <Check className="payment-exact" size={14} aria-label="Exact payee" /> : null}</dd></div>
+                  <div><dt>Payee</dt><dd>{item.payee || 'Payee not provided'}{item.match_reasons?.includes('payee_exact') ? <Check className="payment-exact" size={14} aria-label="Exact payee" /> : null}{item.recorded ? <span className="payment-recorded">Recorded</span> : null}</dd></div>
                   <div><dt>Amount</dt><dd>{item.amount == null ? 'Not provided' : formatCurrency(item.amount, item.currency || 'USD')}{item.match_reasons?.includes('amount_exact') ? <Check className="payment-exact" size={14} aria-label="Exact amount" /> : null}</dd></div>
                   <div><dt>Date</dt><dd>{formatDate(item.transaction_date)}{item.match_reasons?.includes('date_exact') ? <Check className="payment-exact" size={14} aria-label="Exact date" /> : null}<br />{item.status || 'unknown'}</dd></div>
                   <div><dt>Account</dt><dd>{item.account_display_name || 'Eligible account'}{item.account_last_four ? ` •••• ${item.account_last_four}` : ''}{item.match_reasons?.includes('account_exact') ? <Check className="payment-exact" size={14} aria-label="Exact account" /> : null}</dd></div>
@@ -889,37 +900,45 @@ function PaymentCheckPanel({
                     </ul>
                   </details>
                 </div>
-                {closestResults || postedResults || (pendingResults && item.can_reject) || paymentCheck?.state === 'multiple_matches' || (paymentCheck?.state === 'conflict' && (item.can_reject || item.can_confirm_conflict)) ? (
+                {closestResults || postedResults || (pendingResults && item.can_reject) || paymentCheck?.state === 'multiple_matches' || ((paymentCheck?.state === 'conflict' || paymentCheck?.state === 'partial_payment') && (item.can_reject || item.can_confirm)) ? (
                   <div className="payment-candidate-actions">
-                    {(closestResults || postedResults || (pendingResults && item.can_reject) || paymentCheck?.state === 'multiple_matches' || (paymentCheck?.state === 'conflict' && item.can_reject)) ? (
+                    {(item.can_reject ?? (closestResults || postedResults || paymentCheck?.state === 'multiple_matches')) ? (
                     <Button
                       variant="ghost"
                       size="sm"
+                      aria-label="Not a match"
+                      title="Not a match"
                       disabled={busy}
                       onClick={() => onReviewCandidate('reject', item)}
                     >
-                      Not a match
+                      <X size={16} aria-hidden="true" />
                     </Button>
                     ) : null}
-                    {((paymentCheck?.state === 'conflict' && item.can_confirm_conflict) || (
+                    {(item.can_confirm ?? ((paymentCheck?.state === 'conflict' && item.can_confirm_conflict) || (
                       (closestResults || postedResults || (pendingResults && item.can_reject) || paymentCheck?.state === 'multiple_matches')
                       && (item.status === 'posted' || item.status === 'pending')
                       && (!item.currency || item.currency.toUpperCase() === 'USD')
                       && obligationAmount != null && item.amount != null && item.amount >= obligationAmount
-                    )) ? (
+                    ))) ? (
                     <Button
                       variant="primary"
                       size="sm"
+                      aria-label={item.status === 'pending' ? 'Confirm pending match' : 'Confirm match'}
+                      title={item.status === 'pending' ? 'Confirm pending match' : 'Confirm match'}
                       disabled={busy}
                       onClick={() => onReviewCandidate('confirm', item)}
                     >
-                      {item.status === 'pending' ? 'Confirm pending match' : 'Confirm match'}
+                      <Check size={16} aria-hidden="true" />
                     </Button>
                     ) : null}
                   </div>
                 ) : null}
-                {paymentCheck?.state === 'conflict' && item.confirm_block_reason ? (
-                  <p>{item.confirm_block_reason}</p>
+                {item.confirm_block_reason ? (
+                  <p className="payment-candidate-note">{item.confirm_block_reason}
+                    {item.allocated_actions?.map((allocated) => (
+                      <span key={allocated.action_id}> <a href={`/actions/${allocated.action_id}`}>{allocated.action_title || 'Action'}</a> — {allocated.document_title || `Document #${allocated.document_id}`} (document #{allocated.document_id}).</span>
+                    ))}
+                  </p>
                 ) : null}
               </li>
             ))}

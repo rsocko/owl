@@ -314,14 +314,18 @@ def _serialize_mc_action(request: Request, db, action: Action) -> dict[str, Any]
                     "idempotency_key": f"check-payment:{action.id}:{revision}",
                 }
             )
-            if payment_check["state"] == "posted_match":
+            first_posted = next(
+                (item for item in payment_check["candidates"] if item["status"] == "posted"),
+                None,
+            )
+            if payment_check["state"] == "posted_match" and first_posted and first_posted["can_confirm"]:
                 source_actions.append(
                     {
-                        "id": "confirm_payment_and_complete",
-                        "label": "Confirm payment and complete",
+                        "id": "confirm_payment",
+                        "label": "Confirm payment match",
                         "method": "POST",
                         "url": (
-                            f"/api/action-queue/actions/{action.id}/confirm-payment-and-complete"
+                            f"/api/action-queue/actions/{action.id}/confirm-payment"
                         ),
                         "revision": revision,
                         "idempotency_key": f"confirm-payment:{action.id}:{revision}",
