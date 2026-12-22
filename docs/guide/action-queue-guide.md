@@ -99,9 +99,9 @@ respective dismissed list. Existing dismissals remain broad because their origin
 scope was not recorded. Dismissal does not delete a link or prevent manual search.
 
 In a related document's preview, **Open in OWL** opens its document details in
-the current tab; **OWL in new tab** keeps the current workspace open. **Open in
-Paperless** opens the source document when its link is available, while **PDF in
-new tab** opens only the PDF preview.
+the current tab; its adjacent menu offers **Open in OWL in new tab** to keep
+the current workspace open. **Open in Paperless** opens the source document
+when its link is available, while **PDF in new tab** opens only the PDF preview.
 
 Choose **Find related** to search Paperless by text, document ID, or a
 URL from the configured Paperless instance. Editable correspondent, document type,
