@@ -57,7 +57,9 @@ def test_related_document_inbox_status_uses_paperless_tags(tags, expected):
     assert payload["in_inbox"] is expected
 
 
-def test_related_documents_endpoint_returns_current_inbox_status(client, mock_paperless, monkeypatch):
+def test_related_documents_endpoint_returns_current_inbox_status(
+    client, mock_paperless, monkeypatch
+):
     monkeypatch.setattr(intake_review, "_taxonomy_cache", None)
     monkeypatch.setattr(
         intake_review,
