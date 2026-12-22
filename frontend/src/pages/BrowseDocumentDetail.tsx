@@ -8,6 +8,7 @@ import DocumentActionsTab from '../components/document-workspace/tabs/DocumentAc
 import DocumentOcrTab from '../components/document-workspace/tabs/DocumentOcrTab';
 import DocumentRelatedTab from '../components/document-workspace/tabs/DocumentRelatedTab';
 import DocumentRelationshipsPanel from '../components/DocumentRelationshipsPanel';
+import DocumentNotesHistory from '../components/DocumentNotesHistory';
 import { ErrorState, SkeletonLoader } from '../components/ui';
 import { useOcrSummary } from '../hooks/useOcrSummary';
 import { endpoints } from '../lib/api';
@@ -16,7 +17,7 @@ import '../styles/document-browser.css';
 import '../styles/document-workspace.css';
 import '../styles/document-workspace-inbox.css';
 
-type Tab = 'details' | 'actions' | 'related' | 'ocr';
+type Tab = 'details' | 'actions' | 'related' | 'notes' | 'history' | 'ocr';
 const errorMessage = (error: unknown) => error instanceof Error ? error.message : 'The request failed.';
 
 export default function BrowseDocumentDetail() {
@@ -34,6 +35,7 @@ function BrowseDocument({ documentId }: { documentId: number }) {
   const [tab, setTab] = useState<Tab>('details');
   const [detailsDirty, setDetailsDirty] = useState(false);
   const [actionDirty, setActionDirty] = useState(false);
+  const [noteDirty, setNoteDirty] = useState(false);
   const [loading, setLoading] = useState(true);
   const [actionsLoading, setActionsLoading] = useState(true);
   const [error, setError] = useState('');
@@ -41,7 +43,7 @@ function BrowseDocument({ documentId }: { documentId: number }) {
   const [message, setMessage] = useState('');
   const [busy, setBusy] = useState(false);
   const ocr = useOcrSummary(documentId);
-  useUnsavedWorkspaceWarning(detailsDirty || actionDirty || busy);
+  useUnsavedWorkspaceWarning(detailsDirty || actionDirty || noteDirty || busy);
 
   const loadCore = useCallback(async () => {
     setLoading(true);
@@ -110,7 +112,7 @@ function BrowseDocument({ documentId }: { documentId: number }) {
       }}
       activeTab={tab}
       onTabChange={(value) => {
-        if ((detailsDirty || actionDirty || busy) && value !== tab) {
+        if ((detailsDirty || actionDirty || noteDirty || busy) && value !== tab) {
           setMessage('Save or discard your changes before switching tabs.');
           return;
         }
@@ -119,12 +121,17 @@ function BrowseDocument({ documentId }: { documentId: number }) {
       }}
       previewUrl={`${core.preview_url || endpoints.documents.previewUrl(documentId)}#page=1&zoom=page-fit`}
       headerActions={core.paperless_url ? <a className="btn" href={core.paperless_url} target="_blank" rel="noreferrer">Open in Paperless</a> : undefined}
-      tabs={[{ key: 'details', label: 'Details' }, { key: 'actions', label: 'Actions' }, { key: 'related', label: 'Related' }, { key: 'ocr', label: 'OCR' }]}
+      tabs={[{ key: 'details', label: 'Details' }, { key: 'actions', label: 'Actions' }, { key: 'related', label: 'Related' }, { key: 'notes', label: 'Notes' }, { key: 'history', label: 'History' }, { key: 'ocr', label: 'OCR' }]}
     >
       {tab === 'details' ? <DocumentDetailsEditor documentId={documentId} onDirtyChange={setDetailsDirty} onSaved={() => void loadCore()} /> : null}
       {tab === 'actions' ? <DocumentActionsTab
         documentId={documentId} actions={actions} selectedActionId={selectedAction} onSelectAction={setSelectedAction}
         onDirtyChange={setActionDirty} loading={actionsLoading} error={actionError} busy={busy}
+        onOpenNotes={() => {
+          if (actionDirty || busy) { setMessage('Save or discard your changes before switching tabs.'); return; }
+          setMessage('');
+          setTab('notes');
+        }}
         onRefresh={loadActions}
         onSave={(action: DocumentAction, draft: DocumentActionDraft) => runAction(() => endpoints.actionQueue.updateAction(String(action.id), {
           version: action.version, ...documentActionMutation(draft, action),
@@ -136,6 +143,8 @@ function BrowseDocument({ documentId }: { documentId: number }) {
         id: documentId, title: core.document.title, created: core.document.created,
         correspondent: correspondent?.name, document_type_name: documentType?.name,
       }} onToast={(text) => setMessage(text)} /></DocumentRelatedTab> : null}
+      {tab === 'notes' ? <DocumentNotesHistory documentId={documentId} mode="notes" onDirtyChange={setNoteDirty} /> : null}
+      {tab === 'history' ? <DocumentNotesHistory documentId={documentId} mode="history" /> : null}
       {tab === 'ocr' ? <DocumentOcrTab documentId={documentId} state={ocr} inspectHref={`/ocr-quality/documents/${documentId}`} /> : null}
     </DocumentWorkspaceDocumentView>
   </div>;

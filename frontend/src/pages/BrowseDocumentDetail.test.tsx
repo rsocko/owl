@@ -23,6 +23,10 @@ vi.mock('../components/document-workspace/tabs/DocumentActionsTab', () => ({
 }));
 vi.mock('../components/document-workspace/tabs/DocumentOcrTab', () => ({ default: () => <p>OCR content</p> }));
 vi.mock('../components/DocumentRelationshipsPanel', () => ({ default: () => <p>Related content</p> }));
+vi.mock('../components/DocumentNotesHistory', () => ({
+  default: ({ mode, onDirtyChange }: { mode: string; onDirtyChange?: (dirty: boolean) => void }) =>
+    <button onClick={() => onDirtyChange?.(true)}>{mode === 'notes' ? 'Edit note' : 'History content'}</button>,
+}));
 
 function openDocument() {
   const router = createMemoryRouter([{
@@ -85,5 +89,17 @@ describe('BrowseDocumentDetail', () => {
     expect(confirm).toHaveBeenCalled();
     expect(screen.getByRole('button', { name: 'Edit action' })).toBeInTheDocument();
     confirm.mockRestore();
+  });
+
+  it('provides separate notes and history tabs and protects note drafts', async () => {
+    openDocument();
+    await screen.findByText('Bill');
+    fireEvent.click(screen.getByRole('tab', { name: 'History' }));
+    expect(screen.getByRole('button', { name: 'History content' })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('tab', { name: 'Notes' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Edit note' }));
+    fireEvent.click(screen.getByRole('tab', { name: 'Details' }));
+    expect(screen.getByText('Save or discard your changes before switching tabs.')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Edit note' })).toBeInTheDocument();
   });
 });

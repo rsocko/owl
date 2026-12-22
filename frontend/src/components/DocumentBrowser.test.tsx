@@ -3,6 +3,7 @@ import { MemoryRouter } from 'react-router-dom';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { ApiError, endpoints } from '../lib/api';
 import DocumentBrowser from './DocumentBrowser';
+import ViewGroupSettings from './ViewGroupSettings';
 
 vi.mock('../lib/api', () => ({
   ApiError: class ApiError extends Error {
@@ -15,7 +16,7 @@ vi.mock('../lib/api', () => ({
     }
   },
   endpoints: {
-    documentViews: { browseCatalog: vi.fn(), browseDocuments: vi.fn(), groups: vi.fn(), saveGroups: vi.fn(), previewView: vi.fn(), createView: vi.fn(), updateView: vi.fn() },
+    documentViews: { browseCatalog: vi.fn(), browseDocuments: vi.fn(), browseIndicators: vi.fn(), groups: vi.fn(), saveGroups: vi.fn(), previewView: vi.fn(), createView: vi.fn(), updateView: vi.fn() },
     documents: { thumbnailUrl: (id: number) => `/thumb/${id}` },
   },
 }));
@@ -28,6 +29,7 @@ describe('DocumentBrowser', () => {
       correspondents: [{ id: 3, name: 'Energy' }], document_types: [], tags: [],
     });
     vi.mocked(endpoints.documentViews.groups).mockResolvedValue({ groups: [{ id: 'one', name: 'Household', view_ids: [7] }] });
+    vi.mocked(endpoints.documentViews.browseIndicators).mockResolvedValue({ needs_attention: [42] });
     vi.mocked(endpoints.documentViews.browseDocuments).mockResolvedValue({
       results: [{ id: 42, title: 'Bill', correspondent: 3 }], count: 21, next_page: 2,
     });
@@ -36,6 +38,7 @@ describe('DocumentBrowser', () => {
   it('browses a view, submits refinements, pages, and links to the existing document and correspondent workflows', async () => {
     render(<MemoryRouter><DocumentBrowser /></MemoryRouter>);
     expect(await screen.findByRole('link', { name: 'Bill' })).toHaveAttribute('href', '/document-views/42');
+    expect(await screen.findByText('Needs attention · Open OWL action')).toBeInTheDocument();
     expect(screen.getByRole('link', { name: 'Energy' })).toHaveAttribute('href', '/sources/3');
     fireEvent.click(await screen.findByRole('button', { name: 'Invoices' }));
     await waitFor(() => expect(endpoints.documentViews.browseDocuments).toHaveBeenLastCalledWith('saved_view=7'));
@@ -59,9 +62,8 @@ describe('DocumentBrowser', () => {
 
   it('persists view group membership and retains errors', async () => {
     vi.mocked(endpoints.documentViews.saveGroups).mockRejectedValueOnce(new Error('Could not save groups'));
-    render(<MemoryRouter><DocumentBrowser /></MemoryRouter>);
-    fireEvent.click(await screen.findByRole('button', { name: 'Manage view groups' }));
-    fireEvent.click(screen.getByRole('checkbox', { name: 'Invoices' }));
+    render(<ViewGroupSettings />);
+    fireEvent.click(await screen.findByRole('checkbox', { name: 'Invoices' }));
     await waitFor(() => expect(endpoints.documentViews.saveGroups).toHaveBeenCalledWith({ groups: [{ id: 'one', name: 'Household', view_ids: [] }] }));
     expect(await screen.findByText('Could not save groups')).toBeInTheDocument();
     expect(screen.getByRole('checkbox', { name: 'Invoices' })).toBeChecked();
@@ -69,10 +71,21 @@ describe('DocumentBrowser', () => {
 
   it('does not allow group edits if saved groups could not be loaded', async () => {
     vi.mocked(endpoints.documentViews.groups).mockRejectedValueOnce(new Error('Groups unavailable'));
-    render(<MemoryRouter><DocumentBrowser /></MemoryRouter>);
-    expect(await screen.findByText('View groups: Groups unavailable')).toBeInTheDocument();
-    expect(await screen.findByRole('button', { name: 'Manage view groups' })).toBeDisabled();
+    render(<ViewGroupSettings />);
+    expect(await screen.findByText('Groups unavailable')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Retry loading groups' })).toBeEnabled();
     expect(endpoints.documentViews.saveGroups).not.toHaveBeenCalled();
+  });
+
+  it('switches presentation and clears an individual refinement', async () => {
+    render(<MemoryRouter><DocumentBrowser /></MemoryRouter>);
+    await screen.findByRole('link', { name: 'Bill' });
+    expect(screen.getByRole('link', { name: 'Manage view groups in Settings' })).toHaveAttribute('href', '/settings#view-groups');
+    fireEvent.click(screen.getByRole('button', { name: 'Switch to list view' }));
+    expect(screen.getByRole('button', { name: 'Switch to grid view' })).toBeInTheDocument();
+    fireEvent.change(screen.getByRole('combobox', { name: 'Correspondent' }), { target: { value: '3' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Clear correspondent: Energy' }));
+    await waitFor(() => expect(endpoints.documentViews.browseDocuments).toHaveBeenLastCalledWith(''));
   });
 
   it('shows an explicit fallback when a document thumbnail fails', async () => {

@@ -15,6 +15,7 @@ import { Button, EmptyState, ErrorState, Modal, SkeletonLoader, Toast } from '..
 import { DocumentWorkspaceFrame } from '../../DocumentWorkspace';
 import DocumentWorkspaceDocumentView from '../DocumentWorkspaceDocumentView';
 import DocumentActionsTab from '../tabs/DocumentActionsTab';
+import DocumentNotesHistory from '../../DocumentNotesHistory';
 import DocumentMetadataTab from '../tabs/DocumentMetadataTab';
 import DocumentDetailsFields from '../DocumentDetailsFields';
 import useUnsavedWorkspaceWarning from '../useUnsavedWorkspaceWarning';
@@ -44,7 +45,7 @@ import { getToastDuration } from '../../../lib/toast';
 import '../../../styles/document-workspace-inbox.css';
 import '../../../styles/document-workspace.css';
 
-type ReviewTab = 'metadata' | 'actions' | 'related' | 'ocr';
+type ReviewTab = 'metadata' | 'actions' | 'related' | 'notes' | 'history' | 'ocr';
 type QueueFilter = 'all' | 'actions' | 'missing_type';
 type QueueSort = 'newest' | 'oldest' | 'document_date' | 'title';
 
@@ -126,7 +127,9 @@ export default function InboxWorkflow() {
   const [suggestionsCached, setSuggestionsCached] = useState(false);
   const [actions, setActions] = useState<IntakeAction[]>([]);
   const [selectedActionId, setSelectedActionId] = useState<number | null>(null);
-  const [actionPanelDirty, setActionPanelDirty] = useState(false);
+  const [actionEditorDirty, setActionPanelDirty] = useState(false);
+  const [noteDirty, setNoteDirty] = useState(false);
+  const actionPanelDirty = actionEditorDirty || noteDirty;
   const [loadingQueue, setLoadingQueue] = useState(true);
   const [loadingMoreQueue, setLoadingMoreQueue] = useState(false);
   const [loadingCore, setLoadingCore] = useState(false);
@@ -891,6 +894,8 @@ export default function InboxWorkflow() {
                   label: <>Actions <span className="document-workspace-tab-count">{loadingActions ? '…' : pendingActions.length}</span></>,
                 },
                 { key: 'related', label: 'Related' },
+                { key: 'notes', label: 'Notes' },
+                { key: 'history', label: 'History' },
                 {
                   key: 'ocr',
                   ariaLabel: ocrNeedsAttention(ocrSummary.assessment) ? 'OCR, needs review' : 'OCR',
@@ -924,6 +929,7 @@ export default function InboxWorkflow() {
                       error={actionError}
                       loading={loadingActions}
                       onDirtyChange={setActionPanelDirty}
+                      onOpenNotes={() => chooseTab('notes')}
                       onRefresh={reloadCurrentDocument}
                       onSave={updateAction}
                       onCreate={addAction}
@@ -948,6 +954,9 @@ export default function InboxWorkflow() {
                     />
                     </DocumentRelatedTab>
                   ) : null}
+
+                  {tab === 'notes' ? <DocumentNotesHistory documentId={selectedId} mode="notes" onDirtyChange={setNoteDirty} /> : null}
+                  {tab === 'history' ? <DocumentNotesHistory documentId={selectedId} mode="history" /> : null}
 
                   {tab === 'ocr' ? (
                     <DocumentOcrTab documentId={selectedId} state={ocrSummary} onInspect={openOcrFocus} />
