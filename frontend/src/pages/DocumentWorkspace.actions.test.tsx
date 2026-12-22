@@ -1599,7 +1599,7 @@ describe('DocumentWorkspace actions mode', () => {
 
     fireEvent.click(await screen.findByText('Review 1 transaction'));
     fireEvent.click(screen.getByRole('button', { name: 'Confirm match' }));
-    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Confirm and complete' }));
+    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Record match' }));
 
     expect(await screen.findByText('Payment details changed. Review the refreshed results and try again.')).toBeInTheDocument();
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
@@ -1607,7 +1607,7 @@ describe('DocumentWorkspace actions mode', () => {
     expect(screen.queryByText('Old candidate')).not.toBeInTheDocument();
     expect(await screen.findByText('New candidate')).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Confirm match' }));
-    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Confirm and complete' }));
+    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Record match' }));
     await waitFor(() => expect(reviewPaymentCandidateMock).toHaveBeenLastCalledWith('1', expect.objectContaining({
       revision: 'v1:2:4',
       evidence_id: 'new',
@@ -1633,7 +1633,7 @@ describe('DocumentWorkspace actions mode', () => {
 
     fireEvent.click(await screen.findByText('Review 1 transaction'));
     fireEvent.click(screen.getByRole('button', { name: 'Confirm match' }));
-    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Confirm and complete' }));
+    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Record match' }));
     expect(await screen.findByText('Payment details changed, but could not be refreshed. Retry the payment check.')).toBeInTheDocument();
     expect(screen.queryByText('Old candidate')).not.toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Retry check' })).toBeEnabled();

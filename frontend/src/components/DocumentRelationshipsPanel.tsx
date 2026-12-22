@@ -21,7 +21,7 @@ import { Button, ErrorState } from './ui';
 import '../styles/document-workspace-inbox.css';
 
 type RelationshipType = 'follows' | 'supersedes' | 'supports' | 'same_sequence' | 'possible_duplicate' | 'related';
-type RelationshipChoice = 'payment_evidence' | 'series_membership' | 'possible_duplicate' | 'related' | 'supersedes' | '';
+import { RELATIONSHIP_OPTIONS, type RelationshipChoice } from '../lib/relationshipChoices';
 
 interface SeriesContext {
   correspondent_id: number | null;
@@ -104,14 +104,6 @@ const RELATIONSHIP_LABELS: Record<RelationshipType, string> = {
   possible_duplicate: 'Possible duplicate',
   related: 'Related document',
 };
-
-const RELATIONSHIP_OPTIONS: Array<{ value: RelationshipChoice; label: string }> = [
-  { value: 'payment_evidence', label: 'Payment receipt / evidence' },
-  { value: 'series_membership', label: 'Add to recurring series' },
-  { value: 'possible_duplicate', label: 'Possible duplicate' },
-  { value: 'related', label: 'Related document' },
-  { value: 'supersedes', label: 'Replacement / supersedes' },
-];
 
 function formatDate(value?: string | null): string {
   if (!value) return 'Date unavailable';
