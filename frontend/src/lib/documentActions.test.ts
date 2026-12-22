@@ -1,5 +1,20 @@
 import { describe, expect, it } from 'vitest';
-import { formatActionPhone } from './documentActions';
+import { formatActionPhone, sortDocumentActionsByUrgency } from './documentActions';
+
+describe('sortDocumentActionsByUrgency', () => {
+  it('sorts highest urgency first, keeps ties stable, and leaves the input unchanged', () => {
+    const actions = [
+      { id: 1, urgency: 'LOW' },
+      { id: 2, urgency: 'HIGH' },
+      { id: 3, urgency: 'CRITICAL' },
+      { id: 4, urgency: 'HIGH' },
+      { id: 5, urgency: null },
+    ];
+
+    expect(sortDocumentActionsByUrgency(actions).map(({ id }) => id)).toEqual([3, 2, 4, 1, 5]);
+    expect(actions.map(({ id }) => id)).toEqual([1, 2, 3, 4, 5]);
+  });
+});
 
 describe('formatActionPhone', () => {
   it.each([
