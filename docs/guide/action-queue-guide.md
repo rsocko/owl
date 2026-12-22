@@ -106,8 +106,9 @@ The compact series summary shows recent members for preview and links to the ful
 series; no membership is added without confirmation. Existing memberships in another series
 must be resolved in the Sources membership editor. The Related tab also shows the
 current document's reviewed series and links to its full history. Create and manage
-series in Sources. **Other related document** records a general relationship without
-claiming one document supports or replaces the other.
+series in Sources. **Related document** is the general-purpose link; OWL can retain a
+more specific inferred relationship, such as a later notice or supporting evidence.
+Use **Replacement / supersedes** when the new document explicitly replaces the old one.
 
 Select **Payment receipt / evidence** to link each receipt to the invoice. OWL
 stores the relationship and attempts to project it to Paperless. Linking evidence
