@@ -1196,7 +1196,9 @@ def test_save_ordinary_custom_fields_preserves_unrelated_values(client, mock_pap
         "/api/intake/documents/42",
         json={
             "expected_modified": "2026-10-16T12:00:00Z",
-            "metadata": {"custom_fields": [{"field": 20, "value": False}, {"field": 21, "value": 2026}]},
+            "metadata": {
+                "custom_fields": [{"field": 20, "value": False}, {"field": 21, "value": 2026}]
+            },
             "disposition": "save",
         },
     )
@@ -1210,10 +1212,16 @@ def test_save_ordinary_custom_fields_preserves_unrelated_values(client, mock_pap
 
 def test_ordinary_select_only_accepts_configured_option_ids(client, mock_paperless):
     mock_paperless.get_document.return_value = _document(custom_fields=[])
-    mock_paperless.list_custom_fields.return_value = [{
-        "id": 20, "name": "Priority", "data_type": "select",
-        "extra_data": {"select_options": [{"id": 7, "label": "High"}, {"id": "low", "label": "Low"}]},
-    }]
+    mock_paperless.list_custom_fields.return_value = [
+        {
+            "id": 20,
+            "name": "Priority",
+            "data_type": "select",
+            "extra_data": {
+                "select_options": [{"id": 7, "label": "High"}, {"id": "low", "label": "Low"}]
+            },
+        }
+    ]
     payload = {
         "expected_modified": "2026-10-16T12:00:00Z",
         "metadata": {"custom_fields": [{"field": 20, "value": 7}]},
@@ -1221,7 +1229,9 @@ def test_ordinary_select_only_accepts_configured_option_ids(client, mock_paperle
     }
     response = client.put("/api/intake/documents/42", json=payload)
     assert response.status_code == 200
-    assert mock_paperless.update_document.await_args.args[1]["custom_fields"] == [{"field": 20, "value": 7}]
+    assert mock_paperless.update_document.await_args.args[1]["custom_fields"] == [
+        {"field": 20, "value": 7}
+    ]
     mock_paperless.update_document.reset_mock()
     payload["metadata"]["custom_fields"][0]["value"] = "7"
     response = client.put("/api/intake/documents/42", json=payload)
@@ -1231,8 +1241,12 @@ def test_ordinary_select_only_accepts_configured_option_ids(client, mock_paperle
 
 
 def test_ordinary_document_links_are_validated_and_preserved(client, mock_paperless):
-    mock_paperless.get_document.return_value = _document(custom_fields=[{"field": 20, "value": [7]}])
-    mock_paperless.list_custom_fields.return_value = [{"id": 20, "name": "Supporting links", "data_type": "documentlink"}]
+    mock_paperless.get_document.return_value = _document(
+        custom_fields=[{"field": 20, "value": [7]}]
+    )
+    mock_paperless.list_custom_fields.return_value = [
+        {"id": 20, "name": "Supporting links", "data_type": "documentlink"}
+    ]
     payload = {
         "expected_modified": "2026-10-16T12:00:00Z",
         "metadata": {"custom_fields": [{"field": 20, "value": [7, 12]}]},
@@ -1240,7 +1254,9 @@ def test_ordinary_document_links_are_validated_and_preserved(client, mock_paperl
     }
     response = client.put("/api/intake/documents/42", json=payload)
     assert response.status_code == 200
-    assert mock_paperless.update_document.await_args.args[1]["custom_fields"] == [{"field": 20, "value": [7, 12]}]
+    assert mock_paperless.update_document.await_args.args[1]["custom_fields"] == [
+        {"field": 20, "value": [7, 12]}
+    ]
     mock_paperless.update_document.reset_mock()
     payload["metadata"]["custom_fields"][0]["value"] = [7, 7]
     response = client.put("/api/intake/documents/42", json=payload)
@@ -1259,9 +1275,13 @@ def test_ordinary_document_links_are_validated_and_preserved(client, mock_paperl
         ("Document Due Date", "date", "not a date", "invalid_custom_field_value"),
     ],
 )
-def test_save_rejects_protected_or_invalid_custom_fields(client, mock_paperless, name, field_type, value, code):
+def test_save_rejects_protected_or_invalid_custom_fields(
+    client, mock_paperless, name, field_type, value, code
+):
     mock_paperless.get_document.return_value = _document()
-    mock_paperless.list_custom_fields.return_value = [{"id": 99, "name": name, "data_type": field_type}]
+    mock_paperless.list_custom_fields.return_value = [
+        {"id": 99, "name": name, "data_type": field_type}
+    ]
     response = client.put(
         "/api/intake/documents/42",
         json={

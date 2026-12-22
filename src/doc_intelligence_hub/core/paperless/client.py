@@ -389,9 +389,8 @@ def _refine_saved_view(
 
     if tag is not None:
         selected_tag = str(tag)
-        if (
-            params.get("is_tagged") == 0
-            or selected_tag in params.get("tags__id__none", "").split(",")
+        if params.get("is_tagged") == 0 or selected_tag in params.get("tags__id__none", "").split(
+            ","
         ):
             raise UnsupportedSavedViewError("tag conflicts with the saved view")
         tags = params.get("tags__id__all", "").split(",") if "tags__id__all" in params else []
@@ -799,6 +798,7 @@ class PaperlessClient:
 
     async def browse_catalog(self) -> dict[str, list[dict]]:
         """Fetch complete navigation lists without silently accepting partial pages."""
+
         async def collect(path: str) -> list[dict]:
             items: list[dict] = []
             page = 1
@@ -842,11 +842,19 @@ class PaperlessClient:
                     for item in sidebar_value
                 ):
                     sidebar = sidebar_value
-            except (KeyError, TypeError, ValueError, httpx.HTTPError, PaperlessError, CircuitOpenError):
+            except (
+                KeyError,
+                TypeError,
+                ValueError,
+                httpx.HTTPError,
+                PaperlessError,
+                CircuitOpenError,
+            ):
                 logger.warning("Paperless saved-view pin visibility is unavailable")
             for view in views:
                 view.setdefault(
-                    "show_on_dashboard", view.get("id") in dashboard if dashboard is not None else None
+                    "show_on_dashboard",
+                    view.get("id") in dashboard if dashboard is not None else None,
                 )
                 view.setdefault(
                     "show_in_sidebar", view.get("id") in sidebar if sidebar is not None else None
@@ -902,15 +910,24 @@ class PaperlessClient:
                 rules = view.get("filter_rules")
                 params.update({} if rules == [] else _saved_view_filter_params(rules))
                 _refine_saved_view(
-                    params, search=search, correspondent=correspondent,
-                    document_type=document_type, tag=tag,
+                    params,
+                    search=search,
+                    correspondent=correspondent,
+                    document_type=document_type,
+                    tag=tag,
                 )
                 if ordering is not None:
                     params["ordering"] = ordering
                 else:
                     sort_field, reverse = view.get("sort_field"), view.get("sort_reverse")
-                    if not isinstance(sort_field, str) or sort_field not in {"created", "added", "title"} or not isinstance(reverse, bool):
-                        raise PaperlessError("Saved view ordering is not supported; choose a supported ordering")
+                    if (
+                        not isinstance(sort_field, str)
+                        or sort_field not in {"created", "added", "title"}
+                        or not isinstance(reverse, bool)
+                    ):
+                        raise PaperlessError(
+                            "Saved view ordering is not supported; choose a supported ordering"
+                        )
                     params["ordering"] = ("-" if reverse else "") + sort_field
             except PaperlessError as exc:
                 raise UnsupportedSavedViewError(str(exc)) from exc
@@ -926,7 +943,15 @@ class PaperlessClient:
             if ordering is not None:
                 params["ordering"] = ordering
         result = await self._browse_page("/api/documents/", params)
-        allowed_fields = ("id", "title", "created", "added", "correspondent", "document_type", "tags")
+        allowed_fields = (
+            "id",
+            "title",
+            "created",
+            "added",
+            "correspondent",
+            "document_type",
+            "tags",
+        )
         return {
             "results": [
                 {key: document[key] for key in allowed_fields if key in document}
@@ -964,8 +989,11 @@ class PaperlessClient:
             original_params = _saved_view_filter_params(rules) if rules else {}
             refined_params = dict(original_params)
             _refine_saved_view(
-                refined_params, search=search, correspondent=correspondent,
-                document_type=document_type, tag=tag,
+                refined_params,
+                search=search,
+                correspondent=correspondent,
+                document_type=document_type,
+                tag=tag,
             )
         except PaperlessError as exc:
             raise UnsupportedSavedViewError(str(exc)) from exc
@@ -987,7 +1015,9 @@ class PaperlessClient:
                 continue
             rendered = str(value)
             if len(rendered) > 255:
-                raise UnsupportedSavedViewError("Search is too long to save in Paperless (maximum 255 characters)")
+                raise UnsupportedSavedViewError(
+                    "Search is too long to save in Paperless (maximum 255 characters)"
+                )
             updated_rules.append({"rule_type": rule_type, "value": rendered})
 
         if ordering is not None:
@@ -995,14 +1025,20 @@ class PaperlessClient:
             reverse = ordering.startswith("-")
         elif view is not None:
             sort_field, reverse = view.get("sort_field"), view.get("sort_reverse")
-            if not isinstance(sort_field, str) or sort_field not in {"created", "added", "title"} or not isinstance(reverse, bool):
+            if (
+                not isinstance(sort_field, str)
+                or sort_field not in {"created", "added", "title"}
+                or not isinstance(reverse, bool)
+            ):
                 raise UnsupportedSavedViewError("Choose a supported ordering for this saved view")
         else:
             raise UnsupportedSavedViewError("Choose an ordering before saving a new view")
         return {
             "source_id": saved_view,
             "revision": _saved_view_revision(view) if view is not None else None,
-            "can_update": view.get("user_can_change") if view is not None and isinstance(view.get("user_can_change"), bool) else None,
+            "can_update": view.get("user_can_change")
+            if view is not None and isinstance(view.get("user_can_change"), bool)
+            else None,
             "filter_rules": updated_rules,
             "sort_field": sort_field,
             "sort_reverse": reverse,
@@ -1019,9 +1055,13 @@ class PaperlessClient:
     ) -> dict[str, Any]:
         preview = await self.preview_browse_view(saved_view=source_id, **refinements)
         if source_id is not None and preview["revision"] != expected_revision:
-            raise SavedViewWriteConflict("The Paperless view changed; preview it again before saving")
+            raise SavedViewWriteConflict(
+                "The Paperless view changed; preview it again before saving"
+            )
         if update and preview["can_update"] is not True:
-            raise SavedViewWriteForbidden("Paperless has not confirmed permission to change this view")
+            raise SavedViewWriteForbidden(
+                "Paperless has not confirmed permission to change this view"
+            )
         payload = {
             "filter_rules": preview["filter_rules"],
             "sort_field": preview["sort_field"],
@@ -1056,7 +1096,10 @@ class PaperlessClient:
             or (update and result["id"] != source_id)
             or (not update and result.get("name") != name)
             or not isinstance(result.get("name"), str)
-            or any(result.get(key) != payload[key] for key in ("filter_rules", "sort_field", "sort_reverse"))
+            or any(
+                result.get(key) != payload[key]
+                for key in ("filter_rules", "sort_field", "sort_reverse")
+            )
         ):
             raise SavedViewWriteUnconfirmed(
                 "Paperless returned an unexpected definition; check the view before retrying"
@@ -1065,7 +1108,9 @@ class PaperlessClient:
             "id": result["id"],
             "name": result.get("name"),
             "revision": _saved_view_revision(result),
-            "can_update": result.get("user_can_change") if isinstance(result.get("user_can_change"), bool) else None,
+            "can_update": result.get("user_can_change")
+            if isinstance(result.get("user_can_change"), bool)
+            else None,
             "filter_rules": result.get("filter_rules"),
             "sort_field": result.get("sort_field"),
             "sort_reverse": result.get("sort_reverse"),
@@ -1226,7 +1271,9 @@ class PaperlessClient:
             if isinstance(payload, list):
                 return notes + payload
             if not isinstance(payload, dict) or not isinstance(payload.get("results"), list):
-                raise PaperlessError(f"Paperless notes for document {document_id} returned invalid data")
+                raise PaperlessError(
+                    f"Paperless notes for document {document_id} returned invalid data"
+                )
             notes.extend(payload["results"])
             if not payload.get("next"):
                 return notes

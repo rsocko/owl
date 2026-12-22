@@ -1871,7 +1871,8 @@ async def drain_document_completion_notes(request: Request) -> dict[str, Any]:
 
 @router.post("/completion-notes/{projection_id}/retry")
 async def retry_document_completion_note(
-    projection_id: str, body: CompletionNoteRetryRequest,
+    projection_id: str,
+    body: CompletionNoteRetryRequest,
 ) -> dict[str, str]:
     """Permit a retry only after the operator has checked the ambiguous write."""
     if not body.confirmed_missing:
@@ -1879,10 +1880,14 @@ async def retry_document_completion_note(
     init_db()
     db = get_session()
     try:
-        changed = db.execute(update(CompletionNoteProjection).where(
-            CompletionNoteProjection.id == projection_id,
-            CompletionNoteProjection.state == "uncertain",
-        ).values(state="pending", updated_at=datetime.utcnow(), last_error=None)).rowcount
+        changed = db.execute(
+            update(CompletionNoteProjection)
+            .where(
+                CompletionNoteProjection.id == projection_id,
+                CompletionNoteProjection.state == "uncertain",
+            )
+            .values(state="pending", updated_at=datetime.utcnow(), last_error=None)
+        ).rowcount
         if not changed:
             if not db.get(CompletionNoteProjection, projection_id):
                 raise HTTPException(status_code=404, detail="Completion note not found")
@@ -1903,7 +1908,9 @@ async def document_history(request: Request, document_id: int) -> dict[str, Any]
         try:
             notes = await client.get_document_notes(document_id)
         except Exception as exc:
-            raise HTTPException(status_code=502, detail=f"Could not load Paperless notes: {exc}") from exc
+            raise HTTPException(
+                status_code=502, detail=f"Could not load Paperless notes: {exc}"
+            ) from exc
         events = [
             {
                 "id": f"paperless-{note.get('id')}",
@@ -1933,39 +1940,54 @@ async def document_history(request: Request, document_id: int) -> dict[str, Any]
                 event.event_type == "source_replaced" and previous_document == document_id
             )
             if belongs:
-                events.append({
-                    "id": f"owl-{event.id}",
-                    "source": "owl",
-                    "kind": "action",
-                    "created_at": serialize_utc_datetime(event.created_at),
-                    "action_id": action.id,
-                    "action_title": action.title,
-                    "event_type": event.event_type,
-                    "previous_status": event.previous_status,
-                    "new_status": event.new_status,
-                    "actor": event.actor,
-                    "details": event.details or {},
-                })
+                events.append(
+                    {
+                        "id": f"owl-{event.id}",
+                        "source": "owl",
+                        "kind": "action",
+                        "created_at": serialize_utc_datetime(event.created_at),
+                        "action_id": action.id,
+                        "action_title": action.title,
+                        "event_type": event.event_type,
+                        "previous_status": event.previous_status,
+                        "new_status": event.new_status,
+                        "actor": event.actor,
+                        "details": event.details or {},
+                    }
+                )
             if event.event_type == "source_replaced" and previous_document is not None:
                 document_at_event[action.id] = previous_document
 
         def event_time(event: dict[str, Any]) -> datetime:
             try:
-                parsed = datetime.fromisoformat((event.get("created_at") or "").replace("Z", "+00:00"))
-                return parsed.replace(tzinfo=UTC) if parsed.tzinfo is None else parsed.astimezone(UTC)
+                parsed = datetime.fromisoformat(
+                    (event.get("created_at") or "").replace("Z", "+00:00")
+                )
+                return (
+                    parsed.replace(tzinfo=UTC) if parsed.tzinfo is None else parsed.astimezone(UTC)
+                )
             except ValueError:
                 return datetime.min.replace(tzinfo=UTC)
 
         events.sort(key=event_time, reverse=True)
-        projections = db.query(CompletionNoteProjection).filter_by(document_id=document_id).filter(
-            CompletionNoteProjection.state != "delivered"
-        ).order_by(CompletionNoteProjection.completed_at.desc()).all()
+        projections = (
+            db.query(CompletionNoteProjection)
+            .filter_by(document_id=document_id)
+            .filter(CompletionNoteProjection.state != "delivered")
+            .order_by(CompletionNoteProjection.completed_at.desc())
+            .all()
+        )
         return {
             "events": events,
-            "completion_notes": [{
-                "id": item.id, "action_title": item.action_title,
-                "state": item.state, "last_error": item.last_error,
-            } for item in projections],
+            "completion_notes": [
+                {
+                    "id": item.id,
+                    "action_title": item.action_title,
+                    "state": item.state,
+                    "last_error": item.last_error,
+                }
+                for item in projections
+            ],
         }
     finally:
         await client.aclose()
@@ -1974,7 +1996,9 @@ async def document_history(request: Request, document_id: int) -> dict[str, Any]
 
 @router.post("/documents/{document_id}/notes")
 async def create_document_note(
-    request: Request, document_id: int, body: ActionNoteCreateRequest,
+    request: Request,
+    document_id: int,
+    body: ActionNoteCreateRequest,
 ) -> dict[str, Any]:
     """Append a shared document note directly to Paperless."""
     _sync_action_queue_settings(request)
@@ -2000,7 +2024,9 @@ async def document_notes(request: Request, document_id: int) -> dict[str, Any]:
         try:
             return {"notes": await client.get_document_notes(document_id)}
         except Exception as exc:
-            raise HTTPException(status_code=502, detail=f"Could not load Paperless notes: {exc}") from exc
+            raise HTTPException(
+                status_code=502, detail=f"Could not load Paperless notes: {exc}"
+            ) from exc
     finally:
         await client.aclose()
 
@@ -2782,7 +2808,9 @@ async def bulk_action(request: Request, body: BulkActionRequest) -> dict[str, An
                         details={
                             "reason": "Source document removed; work no longer needed.",
                             "document_id": body.source_removed_document_id,
-                        } if body.source_removed_document_id is not None else {},
+                        }
+                        if body.source_removed_document_id is not None
+                        else {},
                     )
                 )
             affected += 1

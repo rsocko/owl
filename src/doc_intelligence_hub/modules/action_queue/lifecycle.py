@@ -241,11 +241,17 @@ async def file_action_in_paperless(db: Session, action: Action) -> None:
     changed = transition_action_status(action, "completed")
     action.version = (action.version or 1) + 1
     if changed:
-        db.add(ActionLifecycleEvent(
-            action_id=action.id, event_type="status_changed",
-            previous_status=previous_status, new_status="completed",
-            action_version=action.version, actor="user", details={},
-        ))
+        db.add(
+            ActionLifecycleEvent(
+                action_id=action.id,
+                event_type="status_changed",
+                previous_status=previous_status,
+                new_status="completed",
+                action_version=action.version,
+                actor="user",
+                details={},
+            )
+        )
     db.commit()
 
 
@@ -279,13 +285,15 @@ def transition_action_status(
         if previous[0] != "completed" and action.document_id:
             session = object_session(action)
             if session is not None:
-                session.add(CompletionNoteProjection(
-                    action_id=action.id,
-                    transition_version=action.version or 1,
-                    document_id=action.document_id,
-                    action_title=action.title,
-                    completed_at=transition_time,
-                ))
+                session.add(
+                    CompletionNoteProjection(
+                        action_id=action.id,
+                        transition_version=action.version or 1,
+                        document_id=action.document_id,
+                        action_title=action.title,
+                        completed_at=transition_time,
+                    )
+                )
         action.snoozed_until = None
     elif status == "pending":
         action.completed_at = None

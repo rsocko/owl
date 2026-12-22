@@ -113,15 +113,26 @@ class BrowseRefinements(BaseModel):
     def validate_ordering(self) -> BrowseRefinements:
         if self.ordering is not None:
             if self.ordering not in {
-                "created", "+created", "-created", "added", "+added", "-added",
-                "title", "+title", "-title",
+                "created",
+                "+created",
+                "-created",
+                "added",
+                "+added",
+                "-added",
+                "title",
+                "+title",
+                "-title",
             }:
-                raise ValueError("Ordering must be created, added, or title, optionally prefixed by + or -")
+                raise ValueError(
+                    "Ordering must be created, added, or title, optionally prefixed by + or -"
+                )
             self.ordering = self.ordering.removeprefix("+")
         return self
 
     def refinement_args(self) -> dict[str, Any]:
-        return self.model_dump(include={"search", "correspondent", "document_type", "tag", "ordering"})
+        return self.model_dump(
+            include={"search", "correspondent", "document_type", "tag", "ordering"}
+        )
 
 
 class BrowseViewPreviewRequest(BrowseRefinements):
@@ -169,38 +180,73 @@ def _browse_error(exc: Exception) -> HTTPException:
     if isinstance(exc, SavedViewWriteForbidden):
         return HTTPException(403, detail={"code": "saved_view_forbidden", "message": str(exc)})
     if isinstance(exc, SavedViewWriteUnconfirmed):
-        return HTTPException(502, detail={"code": "paperless_write_unconfirmed", "message": str(exc)})
+        return HTTPException(
+            502, detail={"code": "paperless_write_unconfirmed", "message": str(exc)}
+        )
     if isinstance(exc, UnsupportedSavedViewError):
         return HTTPException(422, detail={"code": "saved_view_unsupported", "message": str(exc)})
     if isinstance(exc, httpx.HTTPStatusError):
         status = exc.response.status_code
         if status == 400:
-            return HTTPException(422, detail={"code": "paperless_rejected", "message": "Paperless rejected the saved view or document query."})
+            return HTTPException(
+                422,
+                detail={
+                    "code": "paperless_rejected",
+                    "message": "Paperless rejected the saved view or document query.",
+                },
+            )
         if status == 409:
-            return HTTPException(409, detail={"code": "paperless_conflict", "message": "Paperless rejected a conflicting change."})
+            return HTTPException(
+                409,
+                detail={
+                    "code": "paperless_conflict",
+                    "message": "Paperless rejected a conflicting change.",
+                },
+            )
         if status in (403, 404):
-            return HTTPException(status, detail={"code": "paperless_request_failed", "message": "Paperless denied or could not find the requested resource or page."})
-    return HTTPException(502, detail={"code": "paperless_unavailable", "message": "Paperless returned an error or invalid response."})
+            return HTTPException(
+                status,
+                detail={
+                    "code": "paperless_request_failed",
+                    "message": "Paperless denied or could not find the requested resource or page.",
+                },
+            )
+    return HTTPException(
+        502,
+        detail={
+            "code": "paperless_unavailable",
+            "message": "Paperless returned an error or invalid response.",
+        },
+    )
 
 
 def _require_paperless_writes(request: Request) -> None:
     if not request.app.state.hub_settings.write_to_paperless:
-        raise HTTPException(403, detail={
-            "code": "paperless_writes_disabled",
-            "message": "Enable Paperless writes before saving views.",
-        })
+        raise HTTPException(
+            403,
+            detail={
+                "code": "paperless_writes_disabled",
+                "message": "Enable Paperless writes before saving views.",
+            },
+        )
 
 
 @router.post("/browse/views/preview", response_model=BrowseViewPreview)
-async def preview_browse_view(request: Request, body: BrowseViewPreviewRequest) -> BrowseViewPreview:
+async def preview_browse_view(
+    request: Request, body: BrowseViewPreviewRequest
+) -> BrowseViewPreview:
     paperless = make_paperless_client(request, timeout=15.0)
     try:
         preview = await paperless.preview_browse_view(
-            saved_view=body.saved_view, **body.refinement_args(),
+            saved_view=body.saved_view,
+            **body.refinement_args(),
         )
-        return BrowseViewPreview.model_validate({
-            **preview, "writes_enabled": bool(request.app.state.hub_settings.write_to_paperless),
-        })
+        return BrowseViewPreview.model_validate(
+            {
+                **preview,
+                "writes_enabled": bool(request.app.state.hub_settings.write_to_paperless),
+            }
+        )
     except (PaperlessError, CircuitOpenError, httpx.HTTPError, ValidationError) as exc:
         raise _browse_error(exc) from exc
     finally:
@@ -208,14 +254,21 @@ async def preview_browse_view(request: Request, body: BrowseViewPreviewRequest) 
 
 
 @router.post("/browse/views", response_model=BrowseViewWriteResponse, status_code=201)
-async def create_browse_view(request: Request, body: BrowseViewCreateRequest) -> BrowseViewWriteResponse:
+async def create_browse_view(
+    request: Request, body: BrowseViewCreateRequest
+) -> BrowseViewWriteResponse:
     _require_paperless_writes(request)
     paperless = make_paperless_client(request, timeout=15.0)
     try:
-        return BrowseViewWriteResponse.model_validate(await paperless.write_browse_view(
-            source_id=body.saved_view, expected_revision=body.expected_revision,
-            name=body.name, update=False, refinements=body.refinement_args(),
-        ))
+        return BrowseViewWriteResponse.model_validate(
+            await paperless.write_browse_view(
+                source_id=body.saved_view,
+                expected_revision=body.expected_revision,
+                name=body.name,
+                update=False,
+                refinements=body.refinement_args(),
+            )
+        )
     except (PaperlessError, CircuitOpenError, httpx.HTTPError, ValidationError) as exc:
         raise _browse_error(exc) from exc
     finally:
@@ -229,10 +282,15 @@ async def update_browse_view(
     _require_paperless_writes(request)
     paperless = make_paperless_client(request, timeout=15.0)
     try:
-        return BrowseViewWriteResponse.model_validate(await paperless.write_browse_view(
-            source_id=view_id, expected_revision=body.expected_revision,
-            name=None, update=True, refinements=body.refinement_args(),
-        ))
+        return BrowseViewWriteResponse.model_validate(
+            await paperless.write_browse_view(
+                source_id=view_id,
+                expected_revision=body.expected_revision,
+                name=None,
+                update=True,
+                refinements=body.refinement_args(),
+            )
+        )
     except (PaperlessError, CircuitOpenError, httpx.HTTPError, ValidationError) as exc:
         raise _browse_error(exc) from exc
     finally:
@@ -263,27 +321,47 @@ async def browse_documents(
     page_size: Annotated[int, Query(ge=1, le=100)] = 25,
 ) -> BrowseDocuments:
     if ordering in {"due", "+due", "-due"}:
-        raise HTTPException(422, detail={
-            "code": "due_ordering_unavailable",
-            "message": "Due-date ordering cannot be verified for this Paperless deployment.",
-        })
+        raise HTTPException(
+            422,
+            detail={
+                "code": "due_ordering_unavailable",
+                "message": "Due-date ordering cannot be verified for this Paperless deployment.",
+            },
+        )
     if ordering is not None and ordering not in {
-        "created", "+created", "-created", "added", "+added", "-added",
-        "title", "+title", "-title",
+        "created",
+        "+created",
+        "-created",
+        "added",
+        "+added",
+        "-added",
+        "title",
+        "+title",
+        "-title",
     }:
-        raise HTTPException(422, detail={
-            "code": "ordering_unsupported",
-            "message": "Ordering must be created, added, or title, optionally prefixed by + or -; due-date sorting is not supported.",
-        })
+        raise HTTPException(
+            422,
+            detail={
+                "code": "ordering_unsupported",
+                "message": "Ordering must be created, added, or title, optionally prefixed by + or -; due-date sorting is not supported.",
+            },
+        )
     if ordering and ordering.startswith("+"):
         ordering = ordering[1:]
     paperless = make_paperless_client(request, timeout=15.0)
     try:
-        return BrowseDocuments.model_validate(await paperless.browse_documents(
-            saved_view=saved_view, search=search, correspondent=correspondent,
-            document_type=document_type, tag=tag, ordering=ordering, page=page,
-            page_size=page_size,
-        ))
+        return BrowseDocuments.model_validate(
+            await paperless.browse_documents(
+                saved_view=saved_view,
+                search=search,
+                correspondent=correspondent,
+                document_type=document_type,
+                tag=tag,
+                ordering=ordering,
+                page=page,
+                page_size=page_size,
+            )
+        )
     except (PaperlessError, CircuitOpenError, httpx.HTTPError, ValidationError) as exc:
         raise _browse_error(exc) from exc
     finally:
@@ -294,9 +372,19 @@ async def browse_documents(
 def get_browse_groups() -> BrowseGroups:
     try:
         stored = get_triage_setting(_BROWSE_GROUPS_KEY)
-        return BrowseGroups.model_validate_json(stored) if stored is not None else BrowseGroups(groups=[])
+        return (
+            BrowseGroups.model_validate_json(stored)
+            if stored is not None
+            else BrowseGroups(groups=[])
+        )
     except (SQLAlchemyError, ValidationError) as exc:
-        raise HTTPException(503, detail={"code": "groups_unavailable", "message": "Stored groups are unavailable or invalid."}) from exc
+        raise HTTPException(
+            503,
+            detail={
+                "code": "groups_unavailable",
+                "message": "Stored groups are unavailable or invalid.",
+            },
+        ) from exc
 
 
 @router.put("/browse/groups", response_model=BrowseGroups)
@@ -304,7 +392,9 @@ def put_browse_groups(body: BrowseGroups) -> BrowseGroups:
     try:
         set_triage_setting(_BROWSE_GROUPS_KEY, json.dumps(body.model_dump()))
     except SQLAlchemyError as exc:
-        raise HTTPException(503, detail={"code": "groups_unavailable", "message": "Could not save groups."}) from exc
+        raise HTTPException(
+            503, detail={"code": "groups_unavailable", "message": "Could not save groups."}
+        ) from exc
     return body
 
 

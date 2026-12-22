@@ -141,7 +141,15 @@ _HIDDEN_CUSTOM_FIELD_NAMES = {
     "Obligation Role",
 }
 _ORDINARY_CUSTOM_FIELD_TYPES = {
-    "string", "url", "date", "boolean", "integer", "float", "decimal", "monetary", "documentlink",
+    "string",
+    "url",
+    "date",
+    "boolean",
+    "integer",
+    "float",
+    "decimal",
+    "monetary",
+    "documentlink",
 }
 
 
@@ -573,7 +581,11 @@ def _ordinary_select_options(definition: dict[str, Any]) -> list[dict[str, Any]]
         if not isinstance(option, dict):
             return []
         option_id, label = option.get("id"), option.get("label")
-        if isinstance(option_id, bool) or not isinstance(option_id, (int, str)) or not str(option_id).strip():
+        if (
+            isinstance(option_id, bool)
+            or not isinstance(option_id, (int, str))
+            or not str(option_id).strip()
+        ):
             return []
         if not isinstance(label, str) or not label.strip():
             return []
@@ -591,14 +603,17 @@ def _validate_ordinary_custom_value(definition: dict[str, Any], value: Any) -> A
         if field_type == "boolean" and isinstance(value, bool):
             return value
         if field_type == "select" and not isinstance(value, bool):
-            if any(type(value) is type(option["id"]) and value == option["id"]
-                   for option in _ordinary_select_options(definition)):
+            if any(
+                type(value) is type(option["id"]) and value == option["id"]
+                for option in _ordinary_select_options(definition)
+            ):
                 return value
         if field_type == "integer" and isinstance(value, int) and not isinstance(value, bool):
             return value
         if field_type == "documentlink" and isinstance(value, list):
-            if all(isinstance(item, int) and not isinstance(item, bool) and item > 0 for item in value) \
-                    and len(value) == len(set(value)):
+            if all(
+                isinstance(item, int) and not isinstance(item, bool) and item > 0 for item in value
+            ) and len(value) == len(set(value)):
                 return value
         if field_type in {"float", "decimal", "monetary"} and not isinstance(value, bool):
             number = Decimal(str(value))
@@ -645,7 +660,11 @@ def _review_custom_fields(
         ):
             continue
         key = matched[0] if matched else None
-        if field_id not in values_by_id and key is not None and key not in _EDITABLE_CUSTOM_FIELD_KEYS:
+        if (
+            field_id not in values_by_id
+            and key is not None
+            and key not in _EDITABLE_CUSTOM_FIELD_KEYS
+        ):
             continue
         stored_value = values_by_id.get(field_id)
         value = stored_value
@@ -2147,7 +2166,9 @@ async def save_intake_document(
                         ) from exc
                     requested_by_id[int(update["field"])] = update["value"]
                 else:
-                    requested_by_id[item.field] = _validate_ordinary_custom_value(definition, item.value)
+                    requested_by_id[item.field] = _validate_ordinary_custom_value(
+                        definition, item.value
+                    )
             merged_custom_fields = [
                 {
                     "field": item["field"],

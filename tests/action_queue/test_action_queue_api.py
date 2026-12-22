@@ -600,34 +600,48 @@ class TestListActions:
             "Confirm escrow payment",
         )
 
-    def test_document_history_combines_recorded_action_events_and_paperless_notes(self, seeded_client):
+    def test_document_history_combines_recorded_action_events_and_paperless_notes(
+        self, seeded_client
+    ):
         from unittest.mock import AsyncMock, patch
 
         from doc_intelligence_hub.modules.action_queue.database import ActionLifecycleEvent
 
         db = get_session()
-        db.add(ActionLifecycleEvent(
-            action_id=1, event_type="status_changed", previous_status="pending",
-            new_status="completed", action_version=2, actor="mission_control",
-            created_at=datetime(2026, 2, 1),
-        ))
+        db.add(
+            ActionLifecycleEvent(
+                action_id=1,
+                event_type="status_changed",
+                previous_status="pending",
+                new_status="completed",
+                action_version=2,
+                actor="mission_control",
+                created_at=datetime(2026, 2, 1),
+            )
+        )
         db.commit()
         db.close()
         paperless = AsyncMock()
         paperless.get_document_notes.return_value = [
             {"id": 8, "note": "Spoke to billing", "created": "2026-02-02T00:00:00Z"}
         ]
-        with patch("doc_intelligence_hub.api.routers.action_queue.make_paperless_client",
-                   return_value=paperless):
+        with patch(
+            "doc_intelligence_hub.api.routers.action_queue.make_paperless_client",
+            return_value=paperless,
+        ):
             response = seeded_client.get("/api/queue/documents/42/history")
-            created = seeded_client.post("/api/queue/documents/42/notes", json={"note": "  Follow up  "})
+            created = seeded_client.post(
+                "/api/queue/documents/42/notes", json={"note": "  Follow up  "}
+            )
         assert response.status_code == 200
         assert [event["source"] for event in response.json()["events"]] == ["paperless", "owl"]
         assert response.json()["events"][1]["actor"] == "mission_control"
         assert created.status_code == 200
         paperless.create_document_note.assert_awaited_once_with(42, "Follow up")
 
-    def test_document_history_tracks_source_replacement_without_misattributing_events(self, seeded_client):
+    def test_document_history_tracks_source_replacement_without_misattributing_events(
+        self, seeded_client
+    ):
         from unittest.mock import AsyncMock, patch
 
         from doc_intelligence_hub.modules.action_queue.database import ActionLifecycleEvent
@@ -635,20 +649,26 @@ class TestListActions:
         db = get_session()
         action = db.query(Action).filter_by(id=1).one()
         action.document_id = 43
-        db.add_all([
-            ActionLifecycleEvent(action_id=1, event_type="old", action_version=1),
-            ActionLifecycleEvent(
-                action_id=1, event_type="source_replaced", action_version=2,
-                details={"previous_document_id": 42, "document_id": 43},
-            ),
-            ActionLifecycleEvent(action_id=1, event_type="new", action_version=3),
-        ])
+        db.add_all(
+            [
+                ActionLifecycleEvent(action_id=1, event_type="old", action_version=1),
+                ActionLifecycleEvent(
+                    action_id=1,
+                    event_type="source_replaced",
+                    action_version=2,
+                    details={"previous_document_id": 42, "document_id": 43},
+                ),
+                ActionLifecycleEvent(action_id=1, event_type="new", action_version=3),
+            ]
+        )
         db.commit()
         db.close()
         paperless = AsyncMock()
         paperless.get_document_notes.return_value = []
-        with patch("doc_intelligence_hub.api.routers.action_queue.make_paperless_client",
-                   return_value=paperless):
+        with patch(
+            "doc_intelligence_hub.api.routers.action_queue.make_paperless_client",
+            return_value=paperless,
+        ):
             old = seeded_client.get("/api/queue/documents/42/history").json()
             new = seeded_client.get("/api/queue/documents/43/history").json()
         assert {event["event_type"] for event in old["events"]} == {"old", "source_replaced"}
