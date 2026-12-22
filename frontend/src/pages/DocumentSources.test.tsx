@@ -166,7 +166,7 @@ describe('Document Sources', () => {
     resolveSources([sourceOne, sourceTwo]);
     expect(await screen.findByRole('heading', { name: 'Harbor Bank' })).toBeInTheDocument();
     expect(screen.getByText('Series revisions do not rewrite expectation policy.')).toBeInTheDocument();
-    expect(await screen.findAllByRole('button', { name: /open .* checking statement/i })).toHaveLength(3);
+    expect(await screen.findAllByRole('button', { name: /view document: .* checking statement/i })).toHaveLength(3);
   });
 
   it('switches between review, external signal, and complete directory modes', async () => {
@@ -251,7 +251,7 @@ describe('Document Sources', () => {
     fireEvent.click(screen.getByRole('button', { name: /analyze history/i }));
     expect(await screen.findByText(/1 candidate series found/i)).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: /inspect documents/i }));
-    fireEvent.click(screen.getByRole('button', { name: /open january checking statement/i }));
+    fireEvent.click(screen.getByRole('button', { name: /view document: january checking statement/i }));
     expect(screen.getByTitle('Preview of January checking statement')).toHaveAttribute('src', '/preview/101');
     fireEvent.click(screen.getByRole('button', { name: 'Close document preview' }));
     fireEvent.click(screen.getByRole('checkbox', { name: /january checking statement/i }));

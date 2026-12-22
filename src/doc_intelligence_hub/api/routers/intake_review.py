@@ -104,7 +104,6 @@ from doc_intelligence_hub.modules.triage.database import (
 from doc_intelligence_hub.modules.triage.database import init_db as init_triage_db
 from doc_intelligence_hub.modules.triage.reference_discovery import (
     extract_explicit_references,
-    extract_title_references,
     resolve_references,
 )
 from doc_intelligence_hub.modules.triage.relationship_discovery import (
@@ -967,17 +966,28 @@ def _relationship_document_payload(
             in_inbox = False
     metadata = metadata if metadata is not None else _relationship_metadata(document, taxonomies)
     invoice_number = metadata.get("invoice_number")
-    if invoice_number in (None, ""):
-        invoice_references = [
-            ref.value
-            for ref in extract_title_references(str(document.get("title") or ""))
-            if ref.kind == "invoice"
-        ]
-        invoice_number = invoice_references[0] if len(invoice_references) == 1 else None
+    currency_fields = {
+        field["id"]
+        for field in taxonomies.get("custom_fields", [])
+        if str(field.get("name") or "").strip().casefold().replace("_", " ")
+        in {"currency", "currency code"}
+    }
+    currency = next(
+        (
+            field.get("value")
+            for field in document.get("custom_fields") or []
+            if field.get("field") in currency_fields and field.get("value") is not None
+        ),
+        None,
+    )
     return {
         "id": document_id,
         "title": document.get("title") or f"Document #{document_id}",
         "created": document.get("created"),
+        "document_date": metadata.get("document_date"),
+        "amount": metadata.get("amount"),
+        "currency": str(currency) if currency is not None else None,
+        "invoice_number": str(invoice_number) if invoice_number is not None else None,
         "correspondent_name": (
             _catalog_value(catalogs["correspondents"], document.get("correspondent")) or {}
         ).get("name"),
@@ -985,9 +995,6 @@ def _relationship_document_payload(
             _catalog_value(catalogs["document_types"], document.get("document_type")) or {}
         ).get("name"),
         "in_inbox": in_inbox,
-        "invoice_number": invoice_number,
-        "amount": metadata.get("amount"),
-        "document_date": metadata.get("document_date"),
         "thumbnail_url": f"/api/statements/documents/{document_id}/thumb",
         "preview_url": f"/api/statements/documents/{document_id}/preview",
     }
@@ -2084,6 +2091,7 @@ async def get_intake_relationship_candidates(
         )
         response = {
             "candidates": candidates[:bounded_limit],
+            "current_document": _relationship_document_payload(current, taxonomies),
             "query": query,
             "search_defaults": {
                 "correspondent": current_relationship_metadata.get("correspondent"),

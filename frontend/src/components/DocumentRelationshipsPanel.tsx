@@ -1,11 +1,9 @@
 import {
-  ArrowRight,
   CheckCircle2,
   ChevronRight,
   CircleDollarSign,
   Eye,
   FileStack,
-  GitBranch,
   Link2,
   Plus,
   RefreshCw,
@@ -15,9 +13,13 @@ import {
   Trash2,
   X,
 } from 'lucide-react';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import Select from 'react-select';
 import { endpoints } from '../lib/api';
 import type { DocumentSeries } from '../lib/documentSources';
+import { relationshipOperations, trackRelationshipOperation, type RelationshipOperationResponse } from '../lib/relationshipOperations';
+import { DocumentTypeBadge, RelatedDocumentDetails, RelationshipConfidence, RelationshipSwatch, SuggestionHelp } from './RelatedDocumentDetails';
+import { documentAmount, documentDay, relationshipTone } from '../lib/relatedDocuments';
 import DocumentViewerModal from './DocumentViewerModal';
 import DocumentRelatedTab, { type RelatedDocument as LinkedEvidence } from './document-workspace/tabs/DocumentRelatedTab';
 import { Button, ErrorState } from './ui';
@@ -48,7 +50,8 @@ interface RelatedDocument {
   thumbnail_url: string;
   preview_url: string;
   amount?: string | number | null;
-  invoice_number?: string | number | null;
+  currency?: string | null;
+  invoice_number?: string | null;
 }
 
 interface DocumentRelationship {
@@ -61,6 +64,9 @@ interface DocumentRelationship {
   reason_codes: string[];
   direction: 'incoming' | 'outgoing';
   related_document?: RelatedDocument | null;
+  paperless_projection_enabled?: boolean;
+  paperless_synced?: boolean;
+  projection_error?: string | null;
 }
 
 interface RelationshipCandidate {
@@ -86,7 +92,11 @@ interface CurrentDocument {
   created?: string | null;
   document_type_name?: string | null;
   correspondent?: string | null;
-  amount?: number | null;
+  amount?: string | number | null;
+  currency?: string | null;
+  document_date?: string | null;
+  invoice_number?: string | null;
+  correspondent_name?: string | null;
 }
 
 const EMPTY_LINKED_EVIDENCE: LinkedEvidence[] = [];
@@ -99,6 +109,7 @@ function isPaymentEvidence(reasons: string[]): boolean {
 
 interface CandidateResponse {
   candidates: RelationshipCandidate[];
+  current_document?: RelatedDocument;
   search_defaults?: { correspondent?: string | null; amount?: string | number | null; created_after?: string | null };
   scan_truncated?: boolean;
   results_truncated?: boolean;
@@ -128,10 +139,10 @@ export interface PaymentInboxDocument {
 }
 
 const RELATIONSHIP_LABELS: Record<RelationshipType, string> = {
-  follows: 'Related document',
+  follows: 'Follows',
   supersedes: 'Replacement / supersedes',
-  supports: 'Related document',
-  same_sequence: 'Related document',
+  supports: 'Supporting document',
+  same_sequence: 'Same sequence (legacy)',
   possible_duplicate: 'Possible duplicate',
   related: 'Related document',
 };
@@ -165,6 +176,14 @@ function compareRelated(left: RelationshipCandidate, right: RelationshipCandidat
     || (left.related_date_distance ?? Number.MAX_SAFE_INTEGER) - (right.related_date_distance ?? Number.MAX_SAFE_INTEGER);
 }
 
+function sortDocuments(left: RelatedDocument, right: RelatedDocument, sort: string): number {
+  if (sort === 'title') return left.title.localeCompare(right.title) || left.id - right.id;
+  const leftValue = sort === 'amount' ? documentAmount(left.amount) : documentDay(left.document_date || left.created);
+  const rightValue = sort === 'amount' ? documentAmount(right.amount) : documentDay(right.document_date || right.created);
+  if (leftValue === null || rightValue === null) return leftValue === rightValue ? left.id - right.id : leftValue === null ? 1 : -1;
+  return (sort === 'oldest' ? leftValue - rightValue : rightValue - leftValue) || left.id - right.id;
+}
+
 function relationshipLabel(relationship: Pick<DocumentRelationship, 'relationship_type' | 'reason_codes'>): string {
   if (relationship.relationship_type === 'supports' && relationship.reason_codes.some((reason) => (
     reason === 'payment_evidence' || reason === 'possible_payment_receipt' || reason === 'check_number_match'
@@ -194,6 +213,16 @@ export default function DocumentRelationshipsPanel({
   onPaymentEvidenceSummary?: (summary: PaymentReceiptSummary) => void;
 }) {
   const [relationships, setRelationships] = useState<DocumentRelationship[]>([]);
+  const [matchingDocument, setMatchingDocument] = useState<RelatedDocument | null>(null);
+  const [linkedLayout, setLinkedLayout] = useState<'cards' | 'list' | 'timeline'>('cards');
+  const [linkedTypeFilter, setLinkedTypeFilter] = useState('');
+  const [linkedRelationshipFilter, setLinkedRelationshipFilter] = useState('');
+  const [linkedSort, setLinkedSort] = useState('newest');
+  const [linkedGroup, setLinkedGroup] = useState('');
+  const [suggestionTypeFilter, setSuggestionTypeFilter] = useState('');
+  const [suggestionRelationshipFilter, setSuggestionRelationshipFilter] = useState('');
+  const [suggestionSort, setSuggestionSort] = useState('recommended');
+  const mounted = useRef(true);
   const [suggestions, setSuggestions] = useState<RelationshipCandidate[]>([]);
   const [checkSuggestions, setCheckSuggestions] = useState<RelationshipCandidate[]>([]);
   const [checkLookupError, setCheckLookupError] = useState('');
@@ -220,7 +249,10 @@ export default function DocumentRelationshipsPanel({
   const [showDismissed, setShowDismissed] = useState(false);
   const [searching, setSearching] = useState(false);
   const [error, setError] = useState('');
-  const [busyKey, setBusyKey] = useState('');
+  const [localBusyKey, setBusyKey] = useState('');
+  const operations = useSyncExternalStore(relationshipOperations.subscribe, relationshipOperations.snapshot);
+  const busyKey = localBusyKey || (operations.some((item) => item.state === 'saving'
+    && (item.documentId === document.id || item.otherId === document.id)) ? 'pending-save' : '');
   const [types, setTypes] = useState<Record<number, RelationshipChoice>>({});
   const [preview, setPreview] = useState<RelatedDocument | null>(null);
   const [completionOffer, setCompletionOffer] = useState<CompletionOffer | null>(null);
@@ -249,7 +281,12 @@ export default function DocumentRelationshipsPanel({
   const autoReceiptAttempts = useRef(new Set<number>());
   const autoReceiptInFlight = useRef(false);
   const currentDocumentId = useRef(document.id);
+  const filterDocumentId = useRef(document.id);
   currentDocumentId.current = document.id;
+  useEffect(() => {
+    mounted.current = true;
+    return () => { mounted.current = false; };
+  }, []);
 
   const load = useCallback(async () => {
     loadControllers.current.forEach((controller) => controller.abort());
@@ -297,6 +334,7 @@ export default function DocumentRelationshipsPanel({
           stage, ...(paymentEvidenceOnly ? { purpose: 'payment' as const } : {}), signal: controller.signal,
         }) as CandidateResponse;
         if (!isCurrent() || controller.signal.aborted) return;
+        if (response.current_document) setMatchingDocument(response.current_document);
         setSuggestions((current) => {
           const merged = new Map(current.map((candidate) => [candidate.document.id, candidate]));
           for (const candidate of response.candidates) {
@@ -323,6 +361,18 @@ export default function DocumentRelationshipsPanel({
     duplicateCheckGeneration.current += 1;
     setCheckingDuplicates(false);
     setRelationships([]);
+    setMatchingDocument(null);
+    setBusyKey('');
+    setTypes({});
+    setPreview(null);
+    if (filterDocumentId.current !== document.id) {
+      setLinkedTypeFilter('');
+      setLinkedRelationshipFilter('');
+      setSuggestionTypeFilter('');
+      setSuggestionRelationshipFilter('');
+      setLinkedGroup('');
+      filterDocumentId.current = document.id;
+    }
     setQuery('');
     setCorrespondent('');
     setAmount('');
@@ -345,7 +395,7 @@ export default function DocumentRelationshipsPanel({
       loadControllers.current.forEach((controller) => controller.abort());
       searchController.current?.abort();
     };
-  }, [load, refreshKey]);
+  }, [document.id, load, refreshKey]);
 
   useEffect(() => {
     const refresh = (event: Event) => {
@@ -407,20 +457,8 @@ export default function DocumentRelationshipsPanel({
     return () => controller.abort();
   }, [document.id, seriesReload, paymentEvidenceOnly]);
 
-  const lifecycle = useMemo(
-    () => relationships.filter((relationship) => relationship.related_document && (
-      relationship.relationship_type === 'follows'
-      || relationship.relationship_type === 'supersedes'
-    )),
-    [relationships],
-  );
   const related = useMemo(
-    () => relationships.filter((relationship) => relationship.related_document && (
-      relationship.relationship_type === 'supports'
-      || relationship.relationship_type === 'same_sequence'
-      || relationship.relationship_type === 'related'
-      || relationship.relationship_type === 'possible_duplicate'
-    )),
+    () => relationships.filter((relationship) => relationship.related_document),
     [relationships],
   );
   const unavailableRelationships = relationships.filter((relationship) => !relationship.related_document);
@@ -541,15 +579,16 @@ export default function DocumentRelationshipsPanel({
       {
         id: document.id,
         title: document.title,
-        created: document.created,
+        created: matchingDocument?.document_date || document.document_date || document.created,
         document_type_name: document.document_type_name,
         current: true,
         relationship: null as DocumentRelationship | null,
       },
-      ...lifecycle.flatMap((relationship) => (
+      ...related.flatMap((relationship) => (
         relationship.related_document
           ? [{
               ...relationship.related_document,
+              created: relationship.related_document.document_date || relationship.related_document.created,
               current: false,
               relationship,
             }]
@@ -560,7 +599,7 @@ export default function DocumentRelationshipsPanel({
       (left.created || '9999').localeCompare(right.created || '9999')
       || left.id - right.id
     ));
-  }, [document, lifecycle]);
+  }, [document, matchingDocument, related]);
 
   const runSearch = async () => {
     searchController.current?.abort();
@@ -578,6 +617,7 @@ export default function DocumentRelationshipsPanel({
         { signal: controller.signal },
       ) as CandidateResponse;
       if (controller.signal.aborted) return;
+      if (response.current_document) setMatchingDocument(response.current_document);
       setSearchResults(response.candidates);
       setSearched(true);
       if (response.scan_truncated) {
@@ -614,15 +654,21 @@ export default function DocumentRelationshipsPanel({
   };
 
   const linkDuplicate = async (documentId: number) => {
+    const sourceId = document.id;
     setBusyKey(`duplicate-${documentId}`);
     try {
-      const result = await endpoints.relationships.create({
+      const result = await trackRelationshipOperation({
+        documentId: sourceId, documentTitle: document.title, otherId: documentId,
+        otherTitle: duplicateMatches?.find((item) => item.document_id === documentId)?.title || `Document #${documentId}`,
+        verb: 'Link', relationshipType: 'possible_duplicate',
+      }, async () => await endpoints.relationships.create({
         source_document_id: document.id,
         target_document_id: documentId,
         relationship_type: 'possible_duplicate',
         provenance: 'user',
         reason_codes: ['user_confirmed_possible_duplicate'],
-      }) as { projection?: { synced?: boolean; error?: string | null } | null };
+      }) as RelationshipOperationResponse);
+      if (!mounted.current || currentDocumentId.current !== sourceId) return;
       onToast(
         result.projection?.synced === false
           ? `Linked in OWL, but Paperless sync failed: ${result.projection.error || 'Retry relationship sync.'}`
@@ -633,15 +679,11 @@ export default function DocumentRelationshipsPanel({
         const remaining = current?.filter((match) => match.document_id !== documentId);
         return remaining?.length ? remaining : null;
       });
-      void load();
-      window.dispatchEvent(new CustomEvent('owl-relationship-changed', {
-        detail: { pair: [document.id, documentId], source: dismissalEventSource.current },
-      }));
       await onChanged?.();
     } catch (reason) {
-      onToast(reason instanceof Error ? reason.message : 'Possible duplicate could not be linked.', 'error');
+      if (mounted.current && currentDocumentId.current === sourceId) onToast(reason instanceof Error ? reason.message : 'Possible duplicate could not be linked.', 'error');
     } finally {
-      setBusyKey('');
+      if (mounted.current && currentDocumentId.current === sourceId) setBusyKey('');
     }
   };
 
@@ -677,8 +719,10 @@ export default function DocumentRelationshipsPanel({
   const addToSeries = async (seriesId: string, documentIds: number[], busyId: number) => {
     if (!seriesId) return;
     setBusyKey(`series-${busyId}`);
+    const sourceId = document.id;
     try {
       const updated = await endpoints.documentSources.addSeriesMembers(seriesId, documentIds) as DocumentSeries;
+      if (!mounted.current || currentDocumentId.current !== sourceId) return;
       setSeriesContext((current) => current && ({
         ...current,
         series: current.series.map((series) => series.id === updated.id ? updated : series),
@@ -688,13 +732,14 @@ export default function DocumentRelationshipsPanel({
       setRecentSeriesReload((value) => value + 1);
       onToast(`Added to ${updated.name}.`, 'success');
     } catch (reason) {
-      onToast(reason instanceof Error ? reason.message : 'Series membership could not be updated.', 'error');
+      if (mounted.current && currentDocumentId.current === sourceId) onToast(reason instanceof Error ? reason.message : 'Series membership could not be updated.', 'error');
     } finally {
-      setBusyKey('');
+      if (mounted.current && currentDocumentId.current === sourceId) setBusyKey('');
     }
   };
 
   const addRelationship = async (candidate: RelationshipCandidate) => {
+    const sourceId = document.id;
     const selectedType = candidateType(candidate);
     if (!selectedType) return;
     if (selectedType === 'series_membership') {
@@ -715,16 +760,16 @@ export default function DocumentRelationshipsPanel({
       : candidate.document.id;
     setBusyKey(`add-${candidate.document.id}`);
     try {
-      let projection: { synced?: boolean; error?: string | null } | null | undefined;
-      if (selectedType === 'payment_evidence' && !candidate.recommendation.reason_codes.includes('check_number_match')) {
-        const response = await endpoints.relationships.createPaymentEvidence({
-          left_document_id: document.id,
-          right_document_id: candidate.document.id,
-        }) as { completion_offer?: CompletionOffer | null; projection?: typeof projection };
-        setCompletionOffer(response.completion_offer || null);
-        projection = response.projection;
-      } else {
-        const response = await endpoints.relationships.create({
+      const response = await trackRelationshipOperation({
+        documentId: sourceId, documentTitle: document.title,
+        otherId: candidate.document.id, otherTitle: candidate.document.title,
+        verb: 'Link', relationshipType, sourceDocumentId,
+      }, async () => (
+        selectedType === 'payment_evidence' && !candidate.recommendation.reason_codes.includes('check_number_match')
+          ? await endpoints.relationships.createPaymentEvidence({
+              left_document_id: sourceId, right_document_id: candidate.document.id,
+            })
+          : await endpoints.relationships.create({
           source_document_id: sourceDocumentId,
           target_document_id: targetDocumentId,
           relationship_type: relationshipType,
@@ -733,9 +778,11 @@ export default function DocumentRelationshipsPanel({
           reason_codes: candidate.recommendation.reason_codes,
           priority_adjustment: candidate.recommendation.priority_adjustment,
           priority_explanation: candidate.recommendation.priority_explanation,
-        }) as { projection?: typeof projection };
-        projection = response.projection;
-      }
+            })
+      ) as RelationshipOperationResponse & { completion_offer?: CompletionOffer | null });
+      if (!mounted.current || currentDocumentId.current !== sourceId) return;
+      if (response.completion_offer) setCompletionOffer(response.completion_offer);
+      const projection = response.projection;
       onToast(
         projection?.synced === false
           ? `Linked in OWL, but Paperless sync failed: ${projection.error || 'Retry relationship sync.'}`
@@ -745,15 +792,11 @@ export default function DocumentRelationshipsPanel({
       setSearchResults((current) => current.filter(
         (item) => item.document.id !== candidate.document.id,
       ));
-      void load();
-      window.dispatchEvent(new CustomEvent('owl-relationship-changed', {
-        detail: { pair: [document.id, candidate.document.id], source: dismissalEventSource.current },
-      }));
       await onChanged?.();
     } catch (reason) {
-      onToast(reason instanceof Error ? reason.message : 'Document could not be linked.', 'error');
+      if (mounted.current && currentDocumentId.current === sourceId) onToast(reason instanceof Error ? reason.message : 'Save not confirmed. Check the document before retrying.', 'error');
     } finally {
-      setBusyKey('');
+      if (mounted.current && currentDocumentId.current === sourceId) setBusyKey('');
     }
   };
 
@@ -779,15 +822,17 @@ export default function DocumentRelationshipsPanel({
   };
 
   const removeRelationship = async (relationship: DocumentRelationship) => {
+    const sourceId = document.id;
+    const otherId = relationship.source_document_id === sourceId ? relationship.target_document_id : relationship.source_document_id;
     setBusyKey(`remove-${relationship.id}`);
     try {
-      const response = await endpoints.relationships.remove(relationship.id) as {
-        projection?: { synced?: boolean; error?: string | null } | null;
-      };
+      const response = await trackRelationshipOperation({
+        documentId: sourceId, documentTitle: document.title, otherId,
+        otherTitle: relationship.related_document?.title || `Document #${otherId}`,
+        verb: 'Remove', relationshipId: relationship.id,
+      }, async () => await endpoints.relationships.remove(relationship.id) as RelationshipOperationResponse);
+      if (!mounted.current || currentDocumentId.current !== sourceId) return;
       setRelationships((current) => current.filter((item) => item.id !== relationship.id));
-      window.dispatchEvent(new CustomEvent('owl-relationship-changed', {
-        detail: { pair: [relationship.source_document_id, relationship.target_document_id], source: dismissalEventSource.current },
-      }));
       onToast(
         response.projection?.synced === false
           ? `Removed in OWL, but Paperless sync failed: ${response.projection.error || 'Retry relationship sync.'}`
@@ -796,9 +841,26 @@ export default function DocumentRelationshipsPanel({
       );
       await onChanged?.();
     } catch (reason) {
-      onToast(reason instanceof Error ? reason.message : 'Document link could not be removed.', 'error');
+      if (mounted.current && currentDocumentId.current === sourceId) onToast(reason instanceof Error ? reason.message : 'Removal not confirmed. Check the document before retrying.', 'error');
     } finally {
-      setBusyKey('');
+      if (mounted.current && currentDocumentId.current === sourceId) setBusyKey('');
+    }
+  };
+
+  const retryProjection = async (relationship: DocumentRelationship) => {
+    const sourceId = document.id;
+    const otherId = relationship.source_document_id === sourceId ? relationship.target_document_id : relationship.source_document_id;
+    setBusyKey(`sync-${relationship.id}`);
+    try {
+      await trackRelationshipOperation({
+        documentId: sourceId, documentTitle: document.title, otherId,
+        otherTitle: relationship.related_document?.title || `Document #${otherId}`,
+        verb: 'Sync', relationshipId: relationship.id,
+      }, async () => await endpoints.relationships.retryProjection(relationship.id) as RelationshipOperationResponse);
+    } catch (reason) {
+      if (mounted.current && currentDocumentId.current === sourceId) onToast(reason instanceof Error ? reason.message : 'Paperless sync could not be confirmed.', 'error');
+    } finally {
+      if (mounted.current && currentDocumentId.current === sourceId) setBusyKey('');
     }
   };
 
@@ -834,7 +896,7 @@ export default function DocumentRelationshipsPanel({
     const cardDocument: RelatedDocument | null = candidate?.document ?? (duplicate ? {
       id: duplicate.document_id,
       title: duplicate.title || `Document #${duplicate.document_id}`,
-      created: duplicate.document_date,
+      document_date: duplicate.document_date,
       thumbnail_url: endpoints.documents.thumbnailUrl(duplicate.document_id),
       preview_url: endpoints.documents.previewUrl(duplicate.document_id),
     } : null);
@@ -848,40 +910,30 @@ export default function DocumentRelationshipsPanel({
       series.id === selectedSeries && series.document_ids.includes(document.id)
       && series.document_ids.includes(cardDocument.id)
     ));
+    const uncertain = operations.some((item) => item.state === 'unknown'
+      && [item.documentId, item.otherId].includes(document.id)
+      && [item.documentId, item.otherId].includes(cardDocument.id));
     return (
       <article className={`intake-related-candidate${duplicate ? ' is-duplicate' : ''}`} key={cardDocument.id}>
         <button
           type="button"
           className="intake-related-thumb"
-          aria-label={`Preview ${cardDocument.title}`}
+          aria-label={`View ${cardDocument.title}`}
           onClick={() => setPreview(cardDocument)}
         >
           <img src={cardDocument.thumbnail_url} alt="" loading="lazy" />
-          <span><Eye size={14} /> Preview</span>
+          <span><Eye size={14} /> View</span>
         </button>
         <div className="intake-related-copy">
           <div className={`intake-related-title-row${duplicate ? ' intake-related-duplicate-title' : ''}`}>
             <strong>{cardDocument.title}</strong>
-            {suggested ? <span className="intake-suggested-badge"><Sparkles size={12} /> {duplicate ? 'Possible duplicate' : 'Suggested'}</span> : null}
+            {candidate ? <RelationshipConfidence confidence={candidate.recommendation.confidence} reasons={candidate.recommendation.reason_codes} /> : null}
           </div>
-          {candidate ? (
-            <span>
-              {cardDocument.correspondent_name || 'Correspondent not set'}
-              {' · '}
-              {cardDocument.document_type_name || 'Type not set'}
-            </span>
-          ) : null}
-          <span>{formatDate(cardDocument.created)}</span>
-          {cardDocument.amount != null
-            ? <span>Amount: {cardDocument.amount}</span>
-            : candidate && amount ? <span>Amount unavailable</span> : null}
-          {candidate?.recommendation.reason_codes.length ? (
-            <div className="intake-related-reasons">
-              {candidate.recommendation.reason_codes.slice(0, 5).map((reason) => (
-                <span key={reason}>{reasonLabel(reason)}</span>
-              ))}
-            </div>
-          ) : null}
+          <div className="related-document-badges">
+            <DocumentTypeBadge document={cardDocument} />
+            {duplicate ? <span className="related-relationship-badge tone-duplicate">Possible duplicate</span> : null}
+          </div>
+          <RelatedDocumentDetails document={cardDocument} current={matchingDocument || document} reasons={candidate?.recommendation.reason_codes} />
           {duplicate ? (
             <div className="intake-duplicate-evidence">
               {relationships.some((relationship) => relationship.source_document_id === cardDocument.id || relationship.target_document_id === cardDocument.id)
@@ -900,19 +952,23 @@ export default function DocumentRelationshipsPanel({
                 Not related
               </Button>
             ) : null}
-            <select
+            <Select
               aria-label={`Relationship type for ${cardDocument.title}`}
-              value={selectedType}
-              onChange={(event) => setTypes((current) => ({
+              instanceId={`relationship-${document.id}-${cardDocument.id}-${suggested ? 'suggested' : 'search'}`}
+              className="related-relationship-select"
+              classNamePrefix="related-select"
+              value={RELATIONSHIP_OPTIONS.find((option) => option.value === selectedType) || null}
+              options={RELATIONSHIP_OPTIONS.filter((option) => candidate || option.value === 'possible_duplicate')}
+              formatOptionLabel={(option) => <RelationshipSwatch value={option.value} label={option.label} />}
+              placeholder="Choose relationship"
+              isClearable={Boolean(candidate)}
+              isDisabled={Boolean(busyKey) || uncertain}
+              menuPlacement="auto"
+              onChange={(option) => setTypes((current) => ({
                 ...current,
-                [cardDocument.id]: event.target.value as RelationshipChoice,
+                [cardDocument.id]: option?.value || '',
               }))}
-            >
-              {candidate ? <option value="">Choose relationship</option> : null}
-              {RELATIONSHIP_OPTIONS.filter((option) => candidate || option.value === 'possible_duplicate').map((option) => (
-                <option value={option.value} key={option.value}>{option.label}</option>
-              ))}
-            </select>
+            />
             {selectedType === 'series_membership' ? (
               <select
                 aria-label={`Recurring series for ${cardDocument.title}`}
@@ -930,7 +986,7 @@ export default function DocumentRelationshipsPanel({
             <Button
               size="sm"
               variant="primary"
-              disabled={Boolean(busyKey) || !selectedType || (selectedType === 'series_membership' && (!selectedSeries || alreadyInSeries))}
+              disabled={Boolean(busyKey) || uncertain || !selectedType || (selectedType === 'series_membership' && (!selectedSeries || alreadyInSeries))}
               onClick={() => {
                 if (duplicate && selectedType === 'possible_duplicate') void linkDuplicate(cardDocument.id);
                 else if (candidate) void addRelationship(candidate);
@@ -942,6 +998,7 @@ export default function DocumentRelationshipsPanel({
                 : selectedType === 'series_membership' ? (alreadyInSeries ? 'Already in series' : 'Add to series') : 'Add link'}
             </Button>
           </div>
+          {uncertain ? <p role="status" className="intake-related-search-hint">An earlier save is unconfirmed. Use Check status above before retrying.</p> : null}
           {selectedType === 'series_membership' ? (
             <p className="intake-related-search-hint">
               Adds both documents to the selected reviewed series. Review the match before adding.
@@ -953,6 +1010,109 @@ export default function DocumentRelationshipsPanel({
       </article>
     );
   };
+
+  const cardDocument = (card: typeof suggestedCards[number]): RelatedDocument | null => card.candidate?.document ?? (card.duplicate ? {
+    id: card.duplicate.document_id, title: card.duplicate.title || `Document #${card.duplicate.document_id}`,
+    document_date: card.duplicate.document_date,
+    thumbnail_url: endpoints.documents.thumbnailUrl(card.duplicate.document_id),
+    preview_url: endpoints.documents.previewUrl(card.duplicate.document_id),
+  } : null);
+  const filteredRelationships = relationships.filter((item) => (!linkedTypeFilter || (item.related_document?.document_type_name || 'Type not set') === linkedTypeFilter)
+    && (!linkedRelationshipFilter || relationshipLabel(item) === linkedRelationshipFilter));
+  const filteredRelated = filteredRelationships.filter((item) => item.related_document)
+    .sort((left, right) => sortDocuments(left.related_document!, right.related_document!, linkedLayout === 'timeline' ? 'oldest' : linkedSort));
+  const filteredSuggestions = suggestedCards.filter((card) => {
+    const other = cardDocument(card);
+    const kind = card.duplicate ? (other ? types[other.id] ?? 'possible_duplicate' : '')
+      : card.candidate ? candidateType(card.candidate) : '';
+    return other && (!suggestionTypeFilter || (other.document_type_name || 'Type not set') === suggestionTypeFilter)
+      && (!suggestionRelationshipFilter || kind === suggestionRelationshipFilter);
+  }).sort((left, right) => suggestionSort === 'recommended' ? 0
+    : suggestionSort === 'confidence' ? (right.candidate?.recommendation.confidence ?? -1) - (left.candidate?.recommendation.confidence ?? -1)
+      : sortDocuments(cardDocument(left)!, cardDocument(right)!, suggestionSort));
+
+  const linkedCard = (relationship: DocumentRelationship) => {
+    const other = relationship.related_document;
+    if (!other) return null;
+    const kind = relationshipLabel(relationship);
+    const tone = relationshipTone(kind === 'Payment receipt / evidence' ? 'payment_evidence' : relationship.relationship_type);
+    return <article className={`intake-related-document related-linked-card tone-${tone}`} key={relationship.id}>
+      <button type="button" aria-label={`View ${other.title}`} onClick={() => setPreview(other)}>
+        <img src={other.thumbnail_url} alt="" loading="lazy" />
+        <span><Eye size={14} /> View</span>
+      </button>
+      <div>
+        <div className="related-document-badges"><DocumentTypeBadge document={other} />
+          <span className={`related-relationship-badge tone-${tone}`}>{kind}</span>
+        </div>
+        <strong>{other.title}</strong>
+        <RelatedDocumentDetails document={other} current={matchingDocument || document} />
+        {relationship.paperless_projection_enabled && !relationship.paperless_synced ? <div className="related-sync-status">
+          <span role="status" title={relationship.projection_error || undefined}>
+            Saved in OWL · {relationship.projection_error ? 'Paperless sync failed' : 'Paperless sync pending'}
+          </span>
+          <Button size="sm" disabled={Boolean(busyKey)} onClick={() => void retryProjection(relationship)}>Retry sync</Button>
+        </div> : null}
+        {relationship.relationship_type === 'same_sequence' ? <>
+          <span className="intake-series-note">Legacy pairwise link; not reviewed series membership.</span>
+          <select aria-label={`Recurring series for linked ${other.title}`}
+            value={seriesSelection[other.id] ?? suggestedSeries(other.id)?.id ?? ''}
+            onChange={(event) => setSeriesSelection((current) => ({ ...current, [other.id]: event.target.value }))}>
+            <option value="">Choose a series</option>
+            {(seriesContext?.series || []).map((series) => <option key={series.id} value={series.id}>{series.name}</option>)}
+          </select>
+          <Button size="sm" disabled={Boolean(busyKey) || !(seriesSelection[other.id] ?? suggestedSeries(other.id)?.id)}
+            onClick={() => void addToSeries(seriesSelection[other.id] ?? suggestedSeries(other.id)?.id ?? '', [document.id, other.id], other.id)}>Add both to series</Button>
+        </> : null}
+        <Button size="sm" variant="ghost" aria-label={`Remove relationship to ${other.title}`} disabled={Boolean(busyKey)}
+          onClick={() => void removeRelationship(relationship)}><Trash2 size={14} /> Remove</Button>
+      </div>
+    </article>;
+  };
+
+  const collectionControls = (suggested: boolean) => {
+    const typeFilter = suggested ? suggestionTypeFilter : linkedTypeFilter;
+    const kindFilter = suggested ? suggestionRelationshipFilter : linkedRelationshipFilter;
+    const typeOptions = suggested ? suggestedCards.map((card) => cardDocument(card)?.document_type_name || 'Type not set')
+      : relationships.map((item) => item.related_document?.document_type_name || 'Type not set');
+    const scope = suggested ? 'suggestions' : 'linked documents';
+    return <div className="related-collection-controls">
+      <label>Document type<select aria-label={`Filter ${scope} by document type`} value={typeFilter}
+        onChange={(event) => (suggested ? setSuggestionTypeFilter : setLinkedTypeFilter)(event.target.value)}>
+        <option value="">All types</option>
+        {[...new Set(typeOptions)].sort().map((type) => <option key={type}>{type}</option>)}
+      </select></label>
+      <label>Relationship<select aria-label={`Filter ${scope} by relationship`} value={kindFilter}
+        onChange={(event) => (suggested ? setSuggestionRelationshipFilter : setLinkedRelationshipFilter)(event.target.value)}>
+        <option value="">All relationships</option>
+        {suggested ? RELATIONSHIP_OPTIONS.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)
+          : [...new Set(relationships.map(relationshipLabel))].sort().map((kind) => <option key={kind}>{kind}</option>)}
+      </select></label>
+      <label>Sort<select aria-label={`Sort ${scope}`} value={!suggested && linkedLayout === 'timeline' ? 'oldest' : suggested ? suggestionSort : linkedSort}
+        disabled={!suggested && linkedLayout === 'timeline'}
+        onChange={(event) => (suggested ? setSuggestionSort : setLinkedSort)(event.target.value)}>
+        {suggested ? <><option value="recommended">Recommended</option><option value="confidence">Confidence</option></> : null}
+        <option value="newest">Newest first</option><option value="oldest">Oldest first</option>
+        <option value="amount">Amount, highest first</option><option value="title">Title</option>
+      </select></label>
+      {!suggested ? <label>Group<select aria-label="Group linked documents" value={linkedLayout === 'timeline' ? '' : linkedGroup}
+        disabled={linkedLayout === 'timeline'} onChange={(event) => setLinkedGroup(event.target.value)}>
+        <option value="">None</option><option value="document_type">Document type</option><option value="relationship">Relationship</option>
+      </select></label> : null}
+      <span role="status">{suggested ? filteredSuggestions.length : filteredRelationships.length} of {suggested ? suggestedCards.length : relationships.length}</span>
+      {typeFilter || kindFilter ? <Button size="sm" variant="ghost" onClick={() => {
+        (suggested ? setSuggestionTypeFilter : setLinkedTypeFilter)('');
+        (suggested ? setSuggestionRelationshipFilter : setLinkedRelationshipFilter)('');
+      }}>Clear filters</Button> : null}
+    </div>;
+  };
+
+  const linkedGroups = new Map<string, DocumentRelationship[]>();
+  for (const item of filteredRelated) {
+    const key = linkedGroup === 'document_type' ? item.related_document?.document_type_name || 'Type not set'
+      : linkedGroup === 'relationship' ? relationshipLabel(item) : '';
+    linkedGroups.set(key, [...(linkedGroups.get(key) || []), item]);
+  }
 
   const linked = relationships.filter((item) => item.relationship_type === 'supports' && isPaymentEvidence(item.reason_codes));
   const linkedReceipts = additionalEvidence.filter((item) => item.role?.toLowerCase() === 'receipt'
@@ -1023,8 +1183,9 @@ export default function DocumentRelationshipsPanel({
           {linkedCount > 0 ? <h4 className="payment-receipt-group-heading">Linked documents <span>{linkedCount}</span></h4> : null}
           {linked.map((item) => item.related_document ? (
             <article className="payment-receipt payment-receipt-linked" key={item.id}>
-              <button type="button" className="payment-receipt-thumb" onClick={() => setPreview(item.related_document!)} aria-label={`Preview ${item.related_document.title}`}>
+              <button type="button" className="payment-receipt-thumb" onClick={() => setPreview(item.related_document!)} aria-label={`View ${item.related_document.title}`}>
                 <img src={item.related_document.thumbnail_url} alt="" loading="lazy" />
+                <span className="related-thumbnail-label"><Eye size={14} /> View</span>
               </button>
               <div className="payment-receipt-content"><div className="payment-receipt-heading"><strong>{item.related_document.title}</strong><span className="payment-receipt-status linked"><CheckCircle2 size={13} aria-hidden="true" /> Linked</span></div>
                 <ReceiptMetadata document={item.related_document} />
@@ -1044,8 +1205,9 @@ export default function DocumentRelationshipsPanel({
                 <button type="button" className="payment-receipt-thumb" onClick={() => setPreview({
                   id: item.document_id, title, thumbnail_url: item.thumbnail_url || endpoints.documents.thumbnailUrl(item.document_id),
                   preview_url: item.preview_url || endpoints.documents.previewUrl(item.document_id),
-                })} aria-label={`Preview ${title}`}>
+                })} aria-label={`View ${title}`}>
                   <img src={item.thumbnail_url || endpoints.documents.thumbnailUrl(item.document_id)} alt="" loading="lazy" />
+                  <span className="related-thumbnail-label"><Eye size={14} /> View</span>
                 </button>
                 <div className="payment-receipt-content"><div className="payment-receipt-heading"><strong>{title}</strong><span className="payment-receipt-status linked"><CheckCircle2 size={13} aria-hidden="true" /> Linked</span></div>
                   {inboxDocuments.some((document) => document.id === item.document_id) ? <div className="payment-related-signals"><span className="payment-evidence-badge review">In Inbox · review metadata</span></div> : null}
@@ -1056,8 +1218,9 @@ export default function DocumentRelationshipsPanel({
           {possibleCount > 0 ? <h4 className="payment-receipt-group-heading">Possible documents <span>{possibleCount}</span></h4> : null}
           {possible.map((candidate) => (
             <article className="payment-receipt" key={candidate.document.id}>
-              <button type="button" className="payment-receipt-thumb" onClick={() => setPreview(candidate.document)} aria-label={`Preview ${candidate.document.title}`}>
+              <button type="button" className="payment-receipt-thumb" onClick={() => setPreview(candidate.document)} aria-label={`View ${candidate.document.title}`}>
                 <img src={candidate.document.thumbnail_url} alt="" loading="lazy" />
+                <span className="related-thumbnail-label"><Eye size={14} /> View</span>
               </button>
               <div className="payment-receipt-content"><div className="payment-receipt-heading"><strong>{candidate.document.title}</strong><span className="payment-receipt-status">{candidate.recommendation.reason_codes.includes('check_number_match') ? 'Possible check' : 'Possible receipt'}</span></div>
                 <ReceiptMetadata document={candidate.document} />
@@ -1097,7 +1260,6 @@ export default function DocumentRelationshipsPanel({
       <div className="intake-relationships-heading">
         <div>
           <h3>Document relationships</h3>
-          <p>Track lifecycle documents separately from recurring or supporting records.</p>
         </div>
         <Button size="sm" onClick={() => setAddOpen((open) => !open)}>
           {addOpen ? <X size={15} /> : <Plus size={15} />}
@@ -1208,7 +1370,7 @@ export default function DocumentRelationshipsPanel({
                         <li key={item.id}>
                           <button
                             type="button"
-                            aria-label={`Preview ${item.title}, ${formatDate(item.created)}`}
+                            aria-label={`View ${item.title}, ${formatDate(item.created)}`}
                             title={item.title}
                             onClick={() => setPreview({ ...item, thumbnail_url: '', preview_url: '' })}
                           >
@@ -1246,55 +1408,19 @@ export default function DocumentRelationshipsPanel({
         )}
       </section>
 
-      {lifecycle.length ? (
-        <section className="intake-relationship-section">
-          <div className="intake-relationship-section-title">
-            <GitBranch size={17} />
-            <div><h4>Lifecycle</h4><p>Invoice, notice, replacement, and receipt progression.</p></div>
-          </div>
-          <ol className="intake-document-timeline">
-            {timeline.map((node, index) => (
-              <li className={node.current ? 'current' : ''} key={node.id}>
-                <span className="intake-timeline-marker" aria-hidden="true" />
-                <div className="intake-timeline-copy">
-                  <time>{formatDate(node.created)}</time>
-                  <strong>{node.title}</strong>
-                  <span>{node.document_type_name || (node.current ? 'Current document' : 'Linked document')}</span>
-                </div>
-                {node.current ? (
-                  <span className="intake-current-badge">Current</span>
-                ) : (
-                  <>
-                    <span className="intake-relationship-kind">
-                      {relationshipLabel(node.relationship!)}
-                    </span>
-                    <Button size="sm" variant="ghost" onClick={() => setPreview(node as RelatedDocument)}>
-                      <Eye size={14} /> View
-                    </Button>
-                    <Button
-                      size="sm"
-                      variant="ghost"
-                      aria-label={`Remove relationship to ${node.title}`}
-                      disabled={Boolean(busyKey)}
-                      onClick={() => void removeRelationship(node.relationship!)}
-                    >
-                      <Trash2 size={14} />
-                    </Button>
-                  </>
-                )}
-                {index < timeline.length - 1 ? <ArrowRight className="intake-timeline-arrow" size={14} aria-hidden="true" /> : null}
-              </li>
-            ))}
-          </ol>
-        </section>
-      ) : null}
-
       <section className="intake-relationship-section">
         <div className="intake-relationship-section-title">
           <FileStack size={17} />
-          <div><h4>Related & similar</h4><p>Related documents and possible duplicates.</p></div>
+          <h4>Linked</h4><span className="related-count">{relationships.length}</span>
+          {related.length ? <div className="related-layout-control" role="group" aria-label="Linked document layout">
+            {(['cards', 'list', 'timeline'] as const).map((layout) => <button type="button" key={layout}
+              aria-pressed={linkedLayout === layout} onClick={() => setLinkedLayout(layout)}>
+              {layout === 'cards' ? 'Cards' : layout === 'list' ? 'List' : 'Timeline'}
+            </button>)}
+          </div> : null}
         </div>
-        {!loading && !error ? unavailableRelationships.map((relationship) => {
+        {relationships.length > 3 || linkedTypeFilter || linkedRelationshipFilter || linkedGroup ? collectionControls(false) : null}
+        {!loading && !error ? filteredRelationships.filter((item) => !item.related_document).map((relationship) => {
           const relatedId = relationship.source_document_id === document.id
             ? relationship.target_document_id : relationship.source_document_id;
           return (
@@ -1316,69 +1442,24 @@ export default function DocumentRelationshipsPanel({
           <p role="status">Loading linked documents…</p>
         ) : error ? (
           <ErrorState message={`Related documents unavailable: ${error}`} onRetry={() => void load()} />
+        ) : relationships.length && !filteredRelationships.length ? (
+          <p role="status">No linked documents match these filters.</p>
         ) : related.length ? (
-          <div className="intake-related-grid">
-            {related.map((relationship) => {
-              const relatedDocument = relationship.related_document;
-              if (!relatedDocument) return null;
-              return (
-                <article className="intake-related-document" key={relationship.id}>
-                  <button
-                    type="button"
-                    aria-label={`Preview ${relatedDocument.title}`}
-                    onClick={() => setPreview(relatedDocument)}
-                  >
-                    <img src={relatedDocument.thumbnail_url} alt="" loading="lazy" />
-                    <span><Eye size={14} /> Open PDF</span>
-                  </button>
-                  <div>
-                    <span className="intake-relationship-kind">
-                      {relationshipLabel(relationship)}
-                    </span>
-                    <strong>{relatedDocument.title}</strong>
-                    <span>{relatedDocument.correspondent_name || 'Correspondent not set'}</span>
-                    <span>{formatDate(relatedDocument.created)} · {relatedDocument.document_type_name || 'Type not set'}</span>
-                    {relationship.relationship_type === 'same_sequence' ? (
-                      <>
-                        <span>This older pairwise link is not reviewed series membership.</span>
-                        <select
-                          aria-label={`Recurring series for linked ${relatedDocument.title}`}
-                          value={seriesSelection[relatedDocument.id] ?? suggestedSeries(relatedDocument.id)?.id ?? ''}
-                          onChange={(event) => setSeriesSelection((current) => ({ ...current, [relatedDocument.id]: event.target.value }))}
-                        >
-                          <option value="">Choose a series</option>
-                          {(seriesContext?.series || []).map((series) => (
-                            <option key={series.id} value={series.id}>{series.name}</option>
-                          ))}
-                        </select>
-                        <Button
-                          size="sm"
-                          disabled={Boolean(busyKey) || !(seriesSelection[relatedDocument.id] ?? suggestedSeries(relatedDocument.id)?.id)}
-                          onClick={() => void addToSeries(
-                            seriesSelection[relatedDocument.id] ?? suggestedSeries(relatedDocument.id)?.id ?? '',
-                            [document.id, relatedDocument.id],
-                            relatedDocument.id,
-                          )}
-                        >
-                          Add both to series
-                        </Button>
-                      </>
-                    ) : null}
-                    <Button
-                      size="sm"
-                      variant="ghost"
-                      disabled={Boolean(busyKey)}
-                      onClick={() => void removeRelationship(relationship)}
-                    >
-                      <Trash2 size={14} /> Remove
-                    </Button>
-                  </div>
-                </article>
-              );
-            })}
-          </div>
+          linkedLayout === 'timeline' ? <ol className="intake-document-timeline related-linked-timeline">
+            {timeline.filter((node) => node.current || filteredRelated.some((item) => item.id === node.relationship?.id)).map((node) => (
+              <li className={node.current ? 'current' : ''} key={node.relationship?.id || `current-${node.id}`}>
+                <span className="intake-timeline-marker" aria-hidden="true" />
+                {node.current ? <><div className="intake-timeline-copy"><time>{formatDate(node.created)}</time>
+                  <strong>{node.title}</strong><DocumentTypeBadge document={matchingDocument || document} />
+                </div><span className="intake-current-badge">Current</span></> : node.relationship ? linkedCard(node.relationship) : null}
+              </li>
+            ))}
+          </ol> : filteredRelated.length ? [...linkedGroups].map(([group, items]) => <div className="related-linked-group" key={group}>
+            {group ? <h5>{group} <span>{items.length}</span></h5> : null}
+            <div className={`intake-related-grid related-linked-grid is-${linkedLayout}`}>{items.map(linkedCard)}</div>
+          </div>) : filteredRelationships.some((item) => !item.related_document) ? null : <p role="status">No linked documents match these filters.</p>
         ) : unavailableRelationships.length ? null : (
-          <p className="intake-series-note">No related records yet.</p>
+          <p className="intake-series-note">No linked documents yet.</p>
         )}
       </section>
 
@@ -1389,16 +1470,18 @@ export default function DocumentRelationshipsPanel({
         open={!loading && relationships.length === 0 && otherEvidence.length === 0}>
           <summary className="intake-relationship-section-title">
             <Sparkles size={17} />
-            <div><h4>Suggested</h4>
-              {!checking && !loading && dismissed !== null ? <span>{suggestedCards.length} {suggestedCards.length === 1 ? 'suggestion' : 'suggestions'}</span> : null}
-              <p>Potential matches from correspondent, type, account, and obligation signals.</p>
-            </div>
+            <h4>Suggested</h4>
+            {!loading && dismissed !== null ? <span className="related-count">{suggestedCards.length}</span> : null}
+            <SuggestionHelp />
             <ChevronRight className="intake-suggestions-chevron" size={16} aria-hidden="true" />
           </summary>
-          <Button size="sm" variant="ghost" disabled={checkingDuplicates} onClick={() => void checkDuplicates()}>
-            <Search size={15} />
-            {checkingDuplicates ? 'Checking for duplicates…' : 'Check for duplicates'}
-          </Button>
+          <details className="related-more-actions"><summary>More</summary>
+            <Button size="sm" variant="ghost" disabled={checkingDuplicates} onClick={() => void checkDuplicates()}>
+              <Search size={15} />
+              {checkingDuplicates ? 'Scanning for duplicates…' : 'Run duplicate scan'}
+            </Button>
+            <p className="intake-related-search-hint">Read-only scan for additional duplicate candidates. Does not link or remove documents.</p>
+          </details>
           {duplicateError ? <p role="alert">{duplicateError}</p> : null}
           {duplicateMatches ? (
             <p role="status">{duplicateMatches.length
@@ -1421,9 +1504,11 @@ export default function DocumentRelationshipsPanel({
           ) : null}
           {dismissalError ? <ErrorState message={dismissalError} onRetry={() => void load()} /> : null}
           {suggestionsLimited ? <p className="intake-related-search-hint">Suggestions are limited. Use Find related to search for other documents.</p> : null}
+          {suggestedCards.length > 3 || suggestionTypeFilter || suggestionRelationshipFilter ? collectionControls(true) : null}
           <div className="intake-related-candidates">
-            {suggestedCards.map(({ candidate, duplicate }) => candidateCard(candidate, true, duplicate))}
+            {filteredSuggestions.map(({ candidate, duplicate }) => candidateCard(candidate, true, duplicate))}
           </div>
+          {suggestedCards.length && !filteredSuggestions.length ? <p role="status">No suggestions match these filters.</p> : null}
           {!checking && !checkStopped && !suggestionErrors.length && !dismissalError && dismissed !== null && !suggestedCards.length ? <p>No suggestions found. Use Find related to search Paperless.</p> : null}
           {dismissed?.length ? (
             <div className="intake-dismissed-suggestions">
