@@ -775,7 +775,7 @@ describe('DocumentWorkspace actions mode', () => {
     documentRelationshipsMock.mockResolvedValue({ relationships: [{
       id: 'linked', source_document_id: 303, target_document_id: 101, relationship_type: 'supports',
       provenance: 'user', reason_codes: ['payment_evidence'], direction: 'incoming',
-      related_document: { id: 303, title: 'Linked receipt', thumbnail_url: '/thumb/303', preview_url: '/preview/303' },
+      related_document: { id: 303, title: 'Linked receipt', invoice_number: '1048', amount: '24.50', thumbnail_url: '/thumb/303', preview_url: '/preview/303' },
     }] });
     relationshipCandidatesMock.mockResolvedValue({ candidates: [receipt(404), receipt(405)] });
     relationshipDismissalsMock.mockResolvedValue({ document_ids: [405] });
@@ -784,6 +784,14 @@ describe('DocumentWorkspace actions mode', () => {
     expect(seriesContextMock).not.toHaveBeenCalled();
     expect(screen.getByText('Linked receipt')).toBeInTheDocument();
     expect(screen.getByText('Receipt 404')).toBeInTheDocument();
+    const linkedCard = screen.getByText('Linked receipt').closest('article')!;
+    const suggestedCard = screen.getByText('Receipt 404').closest('article')!;
+    expect(linkedCard).toHaveClass('payment-receipt-linked');
+    expect(suggestedCard).not.toHaveClass('payment-receipt-linked');
+    expect(within(linkedCard).getByText('Linked')).toBeInTheDocument();
+    expect(within(linkedCard).getByText('Invoice: 1048')).toBeInTheDocument();
+    expect(within(linkedCard).getByText('Amount: 24.50')).toBeInTheDocument();
+    expect(screen.queryByText(/Receipts are supporting evidence/)).not.toBeInTheDocument();
     expect(screen.queryByText('Receipt 405')).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'View Linked receipt' }));
     expect(screen.getByRole('link', { name: 'PDF in new tab' })).toHaveAttribute('href', '/preview/303');
@@ -800,9 +808,9 @@ describe('DocumentWorkspace actions mode', () => {
     expect(updateActionMock).not.toHaveBeenCalled();
   });
 
-  it('shows available amounts for possible receipts, including zero', async () => {
+  it('shows available invoice numbers and amounts for possible receipts, including zero', async () => {
     const receipt = (id: number, amount?: string | number | null) => ({
-      document: { id, title: `Receipt ${id}`, amount, thumbnail_url: `/thumb/${id}`, preview_url: `/preview/${id}` },
+      document: { id, title: `Receipt ${id}`, invoice_number: id === 404 ? 'INV-42' : null, amount, thumbnail_url: `/thumb/${id}`, preview_url: `/preview/${id}` },
       suggested: true,
       recommendation: { source_document_id: id, target_document_id: 101, relationship_type: 'supports',
         confidence: 0.9, reason_codes: ['possible_payment_receipt'], priority_adjustment: 0, priority_explanation: '' },
@@ -811,9 +819,28 @@ describe('DocumentWorkspace actions mode', () => {
     renderWorkspace();
     fireEvent.click(await screen.findByText('Review documents (1 linked, 3 possible)'));
     const card = (title: string) => screen.getByText(title).closest('article')!;
+    expect(within(card('Receipt 404')).getByText('Invoice: INV-42')).toBeInTheDocument();
+    expect(within(card('Receipt 406')).queryByText(/Invoice:/)).not.toBeInTheDocument();
     expect(within(card('Receipt 404')).getByText('Amount: 24.50')).toBeInTheDocument();
     expect(within(card('Receipt 405')).getByText('Amount: 0')).toBeInTheDocument();
     expect(within(card('Receipt 406')).queryByText(/Amount:/)).not.toBeInTheDocument();
+  });
+
+  it('keeps linked receipts visually distinct after reopening the document', async () => {
+    documentRelationshipsMock.mockResolvedValue({ relationships: [{
+      id: 'linked', source_document_id: 303, target_document_id: 101, relationship_type: 'supports',
+      provenance: 'user', reason_codes: ['payment_evidence'], direction: 'incoming',
+      related_document: { id: 303, title: 'Linked receipt', thumbnail_url: '/thumb/303', preview_url: '/preview/303' },
+    }] });
+    const workspace = renderWorkspace();
+    fireEvent.click(await screen.findByText('Review documents (1 linked, 0 possible)'));
+    expect(screen.getByText('Linked receipt').closest('article')).toHaveClass('payment-receipt-linked');
+    workspace.unmount();
+    renderWorkspace();
+    fireEvent.click(await screen.findByText('Review documents (1 linked, 0 possible)'));
+    const card = screen.getByText('Linked receipt').closest('article')!;
+    expect(card).toHaveClass('payment-receipt-linked');
+    expect(within(card).getByText('Linked')).toBeInTheDocument();
   });
 
   it('orders receipt evidence across checks and shows its document date', async () => {
@@ -925,6 +952,36 @@ describe('DocumentWorkspace actions mode', () => {
     await waitFor(() => expect(createRelationshipMock).toHaveBeenCalledWith(expect.objectContaining({
       source_document_id: 101, target_document_id: 404, relationship_type: 'supports', reason_codes: ['check_number_match'],
     })));
+    expect(updateActionMock).not.toHaveBeenCalled();
+  });
+
+  it('refreshes receipt suggestions and check-number searches without completing payment', async () => {
+    actionsMock.mockResolvedValue({
+      actions: actions.map((action) => action.id === 1 ? { ...action, obligation_id: 'obligation-1' } : action),
+      total: actions.length,
+    });
+    paymentCheckMock.mockResolvedValue({ payment_check: {
+      state: 'conflict', revision: 'v1', candidates: [
+        { id: 'check', payee: 'Check #1978', amount: 82.45, currency: 'USD', status: 'posted' },
+      ],
+    } });
+    renderWorkspace();
+    const refresh = await screen.findByRole('button', { name: 'Refresh receipts' });
+    await waitFor(() => expect(refresh).toBeEnabled());
+    await waitFor(() => expect(relationshipCandidatesMock).toHaveBeenCalledWith(
+      101, '1978', {}, expect.objectContaining({ signal: expect.any(AbortSignal) }),
+    ));
+    relationshipCandidatesMock.mockClear();
+    fireEvent.click(refresh);
+    await waitFor(() => expect(relationshipCandidatesMock).toHaveBeenCalledWith(
+      101, undefined, undefined, expect.objectContaining({ stage: 'quick', purpose: 'payment' }),
+    ));
+    expect(relationshipCandidatesMock).toHaveBeenCalledWith(
+      101, undefined, undefined, expect.objectContaining({ stage: 'references', purpose: 'payment' }),
+    );
+    await waitFor(() => expect(relationshipCandidatesMock).toHaveBeenCalledWith(
+      101, '1978', {}, expect.objectContaining({ signal: expect.any(AbortSignal) }),
+    ));
     expect(updateActionMock).not.toHaveBeenCalled();
   });
 

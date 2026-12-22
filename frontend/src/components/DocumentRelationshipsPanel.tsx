@@ -6,6 +6,7 @@ import {
   FileStack,
   Link2,
   Plus,
+  RefreshCw,
   Repeat2,
   Search,
   Sparkles,
@@ -156,6 +157,19 @@ function reasonLabel(reason: string): string {
   return reason.replaceAll('_', ' ');
 }
 
+function ReceiptMetadata({ document }: { document: Pick<RelatedDocument, 'invoice_number' | 'amount' | 'document_date' | 'created'> }) {
+  const date = document.document_date || document.created;
+  if ((document.invoice_number == null || document.invoice_number === '')
+    && (document.amount == null || document.amount === '') && !date) return null;
+  return (
+    <div className="payment-receipt-meta">
+      {document.invoice_number != null && document.invoice_number !== '' ? <span>Invoice: {document.invoice_number}</span> : null}
+      {document.amount != null && document.amount !== '' ? <span>Amount: {document.amount}</span> : null}
+      {date ? <span>Date: {formatDate(date)}</span> : null}
+    </div>
+  );
+}
+
 function compareRelated(left: RelationshipCandidate, right: RelationshipCandidate): number {
   return (right.related_evidence_rank ?? 0) - (left.related_evidence_rank ?? 0)
     || right.recommendation.confidence - left.recommendation.confidence
@@ -214,6 +228,7 @@ export default function DocumentRelationshipsPanel({
   const [checkLookupError, setCheckLookupError] = useState('');
   const [checkResultsLimited, setCheckResultsLimited] = useState(false);
   const [checkingChecks, setCheckingChecks] = useState(false);
+  const [receiptRefresh, setReceiptRefresh] = useState(0);
   const [searchResults, setSearchResults] = useState<RelationshipCandidate[]>([]);
   const [query, setQuery] = useState('');
   const [correspondent, setCorrespondent] = useState('');
@@ -418,7 +433,7 @@ export default function DocumentRelationshipsPanel({
       if (!controller.signal.aborted) setCheckingChecks(false);
     });
     return () => controller.abort();
-  }, [document.id, paymentEvidenceOnly, checkNumbersKey, refreshKey]);
+  }, [document.id, paymentEvidenceOnly, checkNumbersKey, refreshKey, receiptRefresh]);
 
   useEffect(() => {
     if (paymentEvidenceOnly) return;
@@ -1138,9 +1153,16 @@ export default function DocumentRelationshipsPanel({
   if (paymentEvidenceOnly) {
     return (
       <div className="payment-receipts">
+        <div className="payment-receipts-toolbar">
+          <Button size="sm" disabled={loading || checking > 0 || checkingChecks || autoReceiptLoading} onClick={() => {
+            void load();
+            setReceiptRefresh((value) => value + 1);
+          }}>
+            <RefreshCw size={14} aria-hidden="true" /> Refresh receipts
+          </Button>
+        </div>
         <details>
           <summary>Review documents ({linked.length + linkedReceipts.length} linked, {possible.length} possible)</summary>
-          <p>Receipts are supporting evidence, not proof that a payment settled.</p>
           {loading ? <p role="status">Loading linked documents…</p> : null}
           {error ? <ErrorState message={`Related documents unavailable: ${error}`} onRetry={() => void load()} /> : null}
           {checking || checkingChecks ? <p role="status">Checking for related documents…</p> : null}
@@ -1158,13 +1180,15 @@ export default function DocumentRelationshipsPanel({
           ) : null}
           {autoProjectionError ? <p role="alert">{autoProjectionError}</p> : null}
           {suggestionsLimited ? <p>Suggestions are limited. Use Related to search for other documents.</p> : null}
+          {linkedCount > 0 ? <h4 className="payment-receipt-group-heading">Linked documents <span>{linkedCount}</span></h4> : null}
           {linked.map((item) => item.related_document ? (
-            <article className="payment-receipt" key={item.id}>
+            <article className="payment-receipt payment-receipt-linked" key={item.id}>
               <button type="button" className="payment-receipt-thumb" onClick={() => setPreview(item.related_document!)} aria-label={`View ${item.related_document.title}`}>
                 <img src={item.related_document.thumbnail_url} alt="" loading="lazy" />
                 <span className="related-thumbnail-label"><Eye size={14} /> View</span>
               </button>
-              <div><strong>{item.related_document.title}</strong> <span>Linked</span>
+              <div className="payment-receipt-content"><div className="payment-receipt-heading"><strong>{item.related_document.title}</strong><span className="payment-receipt-status linked"><CheckCircle2 size={13} aria-hidden="true" /> Linked</span></div>
+                <ReceiptMetadata document={item.related_document} />
                 {item.related_document.in_inbox ? <div className="payment-related-signals"><span className="payment-evidence-badge review">In Inbox · review metadata</span></div> : null}
                 <p>{item.reason_codes.map(reasonLabel).join(' · ')}</p>
               </div>
@@ -1177,7 +1201,7 @@ export default function DocumentRelationshipsPanel({
           {linkedReceipts.map((item) => {
             const title = item.title || `Document #${item.document_id}`;
             return (
-              <article className="payment-receipt" key={item.document_id}>
+              <article className="payment-receipt payment-receipt-linked" key={item.document_id}>
                 <button type="button" className="payment-receipt-thumb" onClick={() => setPreview({
                   id: item.document_id, title, thumbnail_url: item.thumbnail_url || endpoints.documents.thumbnailUrl(item.document_id),
                   preview_url: item.preview_url || endpoints.documents.previewUrl(item.document_id),
@@ -1185,21 +1209,21 @@ export default function DocumentRelationshipsPanel({
                   <img src={item.thumbnail_url || endpoints.documents.thumbnailUrl(item.document_id)} alt="" loading="lazy" />
                   <span className="related-thumbnail-label"><Eye size={14} /> View</span>
                 </button>
-                <div><strong>{title}</strong> <span>Linked receipt</span>
+                <div className="payment-receipt-content"><div className="payment-receipt-heading"><strong>{title}</strong><span className="payment-receipt-status linked"><CheckCircle2 size={13} aria-hidden="true" /> Linked</span></div>
                   {inboxDocuments.some((document) => document.id === item.document_id) ? <div className="payment-related-signals"><span className="payment-evidence-badge review">In Inbox · review metadata</span></div> : null}
                 </div>
               </article>
             );
           })}
+          {possibleCount > 0 ? <h4 className="payment-receipt-group-heading">Possible documents <span>{possibleCount}</span></h4> : null}
           {possible.map((candidate) => (
             <article className="payment-receipt" key={candidate.document.id}>
               <button type="button" className="payment-receipt-thumb" onClick={() => setPreview(candidate.document)} aria-label={`View ${candidate.document.title}`}>
                 <img src={candidate.document.thumbnail_url} alt="" loading="lazy" />
                 <span className="related-thumbnail-label"><Eye size={14} /> View</span>
               </button>
-              <div><strong>{candidate.document.title}</strong> <span>{candidate.recommendation.reason_codes.includes('check_number_match') ? 'Possible check' : 'Possible receipt'}</span>
-                <p>Date: {formatDate(candidate.document.document_date || candidate.document.created)}</p>
-                {candidate.document.amount != null && candidate.document.amount !== '' ? <p>Amount: {candidate.document.amount}</p> : null}
+              <div className="payment-receipt-content"><div className="payment-receipt-heading"><strong>{candidate.document.title}</strong><span className="payment-receipt-status">{candidate.recommendation.reason_codes.includes('check_number_match') ? 'Possible check' : 'Possible receipt'}</span></div>
+                <ReceiptMetadata document={candidate.document} />
                 <p>{candidate.recommendation.reason_codes.map(reasonLabel).join(' · ')}</p>
                 <div className="payment-receipt-actions">
                   <Button size="sm" disabled={Boolean(busyKey)} onClick={() => void changeDismissal(candidate.document.id, false, 'payment')}>Not payment evidence</Button>

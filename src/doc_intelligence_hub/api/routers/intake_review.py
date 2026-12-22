@@ -942,6 +942,8 @@ def _native_document_payload(
 def _relationship_document_payload(
     document: dict[str, Any],
     taxonomies: dict[str, list[dict[str, Any]]],
+    *,
+    metadata: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     catalogs = {
         key: _catalog_map(taxonomies[key]) for key in ("correspondents", "document_types", "tags")
@@ -962,7 +964,7 @@ def _relationship_document_payload(
             in_inbox = True
         elif all(tag and not tag.get("unresolved") and tag.get("name") for tag in resolved_tags):
             in_inbox = False
-    metadata = _relationship_metadata(document, taxonomies)
+    metadata = metadata if metadata is not None else _relationship_metadata(document, taxonomies)
     invoice_number = metadata.get("invoice_number")
     currency_fields = {
         field["id"]
@@ -2026,9 +2028,9 @@ async def get_intake_relationship_candidates(
             candidates.append(
                 {
                     "document": {
-                        **_relationship_document_payload(document, taxonomies),
-                        "amount": candidate_metadata.get("amount"),
-                        "document_date": candidate_metadata.get("document_date"),
+                        **_relationship_document_payload(
+                            document, taxonomies, metadata=candidate_metadata
+                        ),
                     },
                     "suggested": not bool(query),
                     "recommendation": recommendation,

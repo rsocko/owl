@@ -197,7 +197,9 @@ A receipt suggestion is ranked using available reference, amount, and document-d
 evidence. Suggestions more than 90 days before the invoice are omitted from payment
 evidence unless a reference matches; missing dates are not treated as a mismatch.
 The Related tab and manual search remain available for older receipts and prepayments.
-Dates and match reasons are shown for review; a suggestion is not proof of payment.
+Linked and possible documents appear in separate groups, with available invoice numbers,
+amounts, dates, and match reasons for review. Choose **Refresh receipts** to repeat the
+receipt and check-document searches; a suggestion is not proof of payment.
 A matched transaction does not complete
 the action. Open a receipt thumbnail to review
 the document, or link or dismiss a suggestion. The Related tab remains available
