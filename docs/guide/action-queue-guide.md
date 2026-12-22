@@ -29,7 +29,11 @@ Operations → Refresh all metadata**.
 Opening an Action Queue document also checks Paperless in the background and
 displays and saves its current metadata to all existing Action Queue snapshots
 for that document, so the values survive a page reload without changing action
-drafts or decisions. Use **Refresh metadata** to check again. If the check fails, the last available values remain
+drafts or decisions. The header, preview, metadata tab, linked evidence, and
+document list share the refreshed metadata cache, including TODO documents
+without actions. Titles and dates stay current when switching items or when a
+later refresh fails; search and created-date sorting use the refreshed values.
+Use **Refresh metadata** to check again. If the check fails, the last available values remain
 visible. When analysis is stale, **Re-evaluate in Inbox** opens the document
 where you can choose to run a new evaluation.
 
@@ -106,8 +110,9 @@ The compact series summary shows recent members for preview and links to the ful
 series; no membership is added without confirmation. Existing memberships in another series
 must be resolved in the Sources membership editor. The Related tab also shows the
 current document's reviewed series and links to its full history. Create and manage
-series in Sources. **Other related document** records a general relationship without
-claiming one document supports or replaces the other.
+series in Sources. **Related document** is the general-purpose link; OWL can retain a
+more specific inferred relationship, such as a later notice or supporting evidence.
+Use **Replacement / supersedes** when the new document explicitly replaces the old one.
 
 Select **Payment receipt / evidence** to link each receipt to the invoice. OWL
 stores the relationship and attempts to project it to Paperless. Linking evidence
@@ -136,6 +141,20 @@ authoritative result, source freshness, candidate reasons, and audit history. Ch
 that remain active beyond the connector timeout and finalization grace period are
 recorded as source unavailable so the operator can safely retry.
 
+An optional `payment_evidence_refresh` schedule checks up to five eligible open,
+ready payment actions at a time, prioritizing those least recently checked and then
+earliest due. It covers overdue actions and those due within 30 days with an amount
+and payee; snoozed actions, deferred reviews, and obligations with manual payment
+decisions are excluded.
+Successful checks are refreshed after 24 hours; failed checks retry after six hours.
+The job stops on a source failure, records it, and does not complete an action. It is
+disabled by default. After configuring Tyrion, enable it in **Settings → Schedules**
+or with `PUT /api/admin/schedules` and
+`{"payment_evidence_refresh":{"cron":"*/30 * * * *","enabled":true}}`.
+The payment-check schedule is saved in OWL's Action Queue database and survives service
+restarts. Other schedule changes remain session-only. Scheduler status and the existing
+payment-check results show failures and evidence respectively.
+
 The **Payment evidence** section brings Paperless tags, linked and suggested
 receipts, and Tyrion transactions together. Open a receipt thumbnail to review
 the document, or link or dismiss a suggestion. The Related tab remains available
@@ -150,14 +169,17 @@ the document ID. Filters start empty and can be used to narrow the results.
 The workspace keeps posted, pending, multiple-match, no-match, partial-payment,
 source-unavailable, stale, conflict, and possible-double-payment results distinct. A
 posted candidate does not complete the action automatically. The operator must choose
-the matching transaction and confirm the consequences. Confirming a posted transaction
-completes the action and obligation atomically and rejects other candidates. A pending
-match can be recorded without completing the obligation. Partial payments, conflicting
+the matching transaction; its match button records the choice without another dialog.
+Posted and pending payments can be recorded without completing the action or rejecting
+other candidates. OWL shows when
+recorded posted payments cover the expected amount; the operator separately decides
+whether to mark the action done. Conflicting
 evidence, possible double payments, and receipt links are not confirmation of settlement.
 For conflicting evidence, **Not a match** rejects an individually reviewable
 transaction for this obligation without changing other obligations.
 An unallocated alternative can also be confirmed when resolving the conflict is safe;
-transactions already allocated to another obligation cannot be confirmed.
+transactions already allocated to another obligation cannot be confirmed. The review
+shows the other action and document so the operator can investigate the relationship.
 Use **Check again** to repeat the transaction search and independently refresh tags.
 
 For an open `PAY` action, a Paperless `PAID` tag is separate, advisory evidence:
@@ -228,6 +250,21 @@ Completed actions remain visible in the shared document workspace as auditable
 history. Undoing completion restores the active state and appends a corrective
 event rather than deleting the original completion record.
 
+### Document notes and history
+
+Notes added in Actions belong to the Paperless document and are shared across
+its actions. They are not Mission Control action updates. Document history
+combines available Paperless notes with recorded OWL action events; other
+Paperless audit history and events from before OWL recorded them are not shown.
+
+Completing an action queues a Paperless note in the same transaction. The
+`completion_note_projection` scheduler job retries safe failures while Paperless
+writes are enabled. If a write's outcome is uncertain, OWL checks for its
+completion reference but does not automatically send it again. Check Paperless
+before using **Retry missing note**; Paperless does not provide an idempotency
+key, so exactly-once delivery cannot be guaranteed. A reopened and subsequently
+completed action creates a new completion note.
+
 ### Unavailable source documents
 
 When a preview fails, OWL checks whether the document can still be read in
@@ -265,6 +302,10 @@ Actions are bucketed into 3 display severity tiers (mapped from urgency):
 ### Recommended CTAs (Call-to-Action)
 
 Each action includes an AI-recommended primary action button with optional deep links:
+
+In **Do the work**, repeated destinations appear once even if they were extracted
+more than once. Distinct destinations with the same label show their URLs so you
+can choose the appropriate link. Review extracted links before opening them.
 
 | CTA ID | Label Example | When Used |
 |--------|---------------|-----------|

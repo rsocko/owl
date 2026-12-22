@@ -171,6 +171,25 @@ class ActionLifecycleEvent(Base):
     created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
 
 
+class CompletionNoteProjection(Base):
+    """Durable intent to append one completion note to Paperless."""
+
+    __tablename__ = "completion_note_projections"
+    __table_args__ = (
+        UniqueConstraint("action_id", "transition_version", name="uq_completion_note_transition"),
+    )
+
+    id = Column(String, primary_key=True, default=lambda: uuid.uuid4().hex)
+    action_id = Column(Integer, nullable=False, index=True)
+    transition_version = Column(Integer, nullable=False)
+    document_id = Column(Integer, nullable=False, index=True)
+    action_title = Column(Text, nullable=False)
+    completed_at = Column(DateTime, nullable=False)
+    state = Column(String, nullable=False, default="pending", index=True)
+    updated_at = Column(DateTime, nullable=False, default=datetime.utcnow)
+    last_error = Column(Text, nullable=True)
+
+
 class IntakeSuggestionSnapshot(Base):
     """Cached Paperless suggestions for one source document revision."""
 
@@ -505,6 +524,17 @@ class QueueConfiguration(Base):
     rate_limit_delay = Column(Float, nullable=False, default=0.25)
     remove_source_tag_on_resolve = Column(Boolean, nullable=False, default=True)
     updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
+
+
+class PaymentEvidenceSchedule(Base):
+    """Persistent settings for background Tyrion payment checks."""
+
+    __tablename__ = "payment_evidence_schedule"
+
+    id = Column(Integer, primary_key=True, default=1)
+    cron = Column(String, nullable=False, default="*/30 * * * *")
+    enabled = Column(Boolean, nullable=False, default=False)
+    limit = Column(Integer, nullable=False, default=5)
 
 
 def get_engine():

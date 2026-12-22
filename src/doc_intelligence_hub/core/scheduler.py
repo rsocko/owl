@@ -46,11 +46,32 @@ DEFAULT_SCHEDULES: dict[str, dict[str, Any]] = {
         "method": "POST",
         "enabled": True,
     },
+    "completion_note_projection": {
+        "cron": "* * * * *",
+        "endpoint": "/api/queue/completion-notes/drain",
+        "method": "POST",
+        "enabled": True,
+    },
     "payment_tag_refresh": {
         "cron": "*/15 * * * *",
         "endpoint": "/api/queue/actions/refresh-payment-tags",
         "method": "POST",
         "enabled": True,
+    },
+    "relationship_suggestion_prefetch": {
+        "cron": "*/15 * * * *",
+        "endpoint": "/api/intake/relationship-suggestions/prefetch",
+        "method": "POST",
+        "body": {"limit": 4},
+        "limit": 4,
+        "enabled": True,
+    },
+    "payment_evidence_refresh": {
+        "cron": "*/30 * * * *",
+        "endpoint": "/api/payment-reconciliation/v2/background-checks",
+        "method": "POST",
+        "body": {"limit": 5},
+        "enabled": False,
     },
     "eob_matching": {
         "cron": "0 10 * * *",
@@ -129,6 +150,48 @@ def _parse_cron(expr: str) -> dict[str, str]:
         "month": parts[3],
         "day_of_week": parts[4],
     }
+
+
+def load_payment_evidence_schedule() -> dict[str, Any]:
+    """Load persisted overrides from the Action Queue's durable database."""
+    from doc_intelligence_hub.modules.action_queue.database import (
+        PaymentEvidenceSchedule,
+        get_session,
+        init_db,
+    )
+
+    init_db()
+    db = get_session()
+    try:
+        row = db.get(PaymentEvidenceSchedule, 1)
+        if row is None:
+            return {}
+        return {"cron": row.cron, "enabled": row.enabled, "limit": row.limit}
+    finally:
+        db.close()
+
+
+def save_payment_evidence_schedule(config: dict[str, Any]) -> None:
+    """Persist only user-controlled settings, never endpoints or job state."""
+    from doc_intelligence_hub.modules.action_queue.database import (
+        PaymentEvidenceSchedule,
+        get_session,
+        init_db,
+    )
+
+    init_db()
+    db = get_session()
+    try:
+        row = db.get(PaymentEvidenceSchedule, 1)
+        if row is None:
+            row = PaymentEvidenceSchedule(id=1)
+            db.add(row)
+        row.cron = config["cron"]
+        row.enabled = config["enabled"]
+        row.limit = config.get("limit", 5)
+        db.commit()
+    finally:
+        db.close()
 
 
 def _build_request_body(config: dict[str, Any]) -> dict[str, Any] | None:

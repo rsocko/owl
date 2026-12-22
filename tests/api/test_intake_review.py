@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+from datetime import UTC, datetime
 from unittest.mock import AsyncMock, patch
 
 import httpx
@@ -13,6 +14,10 @@ from doc_intelligence_hub.core.paperless.client import (
     PaperlessPage,
     PaperlessRevisionConflict,
 )
+from doc_intelligence_hub.modules.action_queue.database import Action, PaymentTagEvidence
+from doc_intelligence_hub.modules.action_queue.database import get_session as get_action_session
+from doc_intelligence_hub.modules.triage.database import DocumentRelationship
+from doc_intelligence_hub.modules.triage.database import get_session as get_triage_session
 from doc_intelligence_hub.modules.triage.reference_discovery import (
     ExplicitReference,
     ResolvedReference,
@@ -322,6 +327,7 @@ def test_core_does_not_replace_saved_metadata_when_paperless_fails(client, mock_
     response = client.get("/api/intake/documents/42/core?refresh_action_metadata=true")
 
     assert response.status_code == 502
+    assert "Paperless unavailable" not in response.text
     db = get_session()
     try:
         action = db.query(Action).filter_by(document_id=42).one()
@@ -431,6 +437,110 @@ def test_quick_relationship_stage_does_not_fetch_ocr_or_call_llm(client, mock_pa
     assert [candidate["document"]["id"] for candidate in response.json()["candidates"]] == [77]
     mock_paperless.get_document_content.assert_not_awaited()
     extract.assert_not_awaited()
+
+
+def test_mobile_triage_reads_cached_suggestions_without_discovery_or_linking(
+    client, mock_paperless
+):
+    intake_review._taxonomy_cache = None
+    mock_paperless.get_document.return_value = _document(title="Invoice 4826")
+    mock_paperless.list_documents.return_value = [
+        _document(id=77, title="4826 Payment Receipt"),
+    ]
+    assert (
+        client.get("/api/intake/documents/42/relationship-candidates?stage=quick").status_code
+        == 200
+    )
+    mock_paperless.get_document.reset_mock()
+    mock_paperless.list_documents.reset_mock()
+
+    response = client.get("/api/intake/mobile-triage")
+
+    assert response.status_code == 200
+    assert response.json()["related"][0]["candidate"]["document"]["id"] == 77
+    mock_paperless.get_document.assert_not_awaited()
+    mock_paperless.list_documents.assert_not_awaited()
+    with get_triage_session() as db:
+        assert db.query(DocumentRelationship).count() == 0
+
+    assert client.put("/api/intake/documents/42/relationship-dismissals/77").status_code == 200
+    assert client.get("/api/intake/mobile-triage").json()["related"] == []
+
+
+def test_mobile_triage_surfaces_existing_paid_tag_without_refresh(
+    client, mock_paperless, seed_actions
+):
+    now = datetime.now(UTC).replace(tzinfo=None)
+    with get_action_session() as db:
+        db.add(PaymentTagEvidence(document_id=1, paid=True, paid_since=now, checked_at=now))
+        db.commit()
+    response = client.get("/api/intake/mobile-triage")
+
+    assert response.status_code == 200
+    assert [action["document_id"] for action in response.json()["payments"]] == [1]
+    assert [action["document_id"] for action in response.json()["actions"]] == [1]
+    mock_paperless.get_document.assert_not_awaited()
+
+
+def test_relationship_prefetch_rotates_after_failed_document(client, mock_paperless, seed_actions):
+    with get_action_session() as db:
+        db.add(Action(document_id=4, document_title="Another bill", action_type="PAY", title="Pay"))
+        db.commit()
+
+    async def discover(_request, document_id, **kwargs):
+        if document_id == 1 and kwargs["stage"] == "quick":
+            raise RuntimeError("Paperless unavailable")
+        return {"candidates": []}
+
+    with patch.object(
+        intake_review, "get_intake_relationship_candidates", side_effect=discover
+    ) as run:
+        first = client.post("/api/intake/relationship-suggestions/prefetch", json={"limit": 1})
+        second = client.post("/api/intake/relationship-suggestions/prefetch", json={"limit": 1})
+
+    assert first.status_code == second.status_code == 200
+    assert first.json()["failures"][0]["document_id"] == 1
+    assert second.json()["failures"] == []
+    assert [call.args[1] for call in run.call_args_list] == [1, 1, 4, 4]
+    assert client.get("/api/intake/mobile-triage").json()["prefetch_failures"] == 1
+    mock_paperless.get_document.assert_not_awaited()
+
+
+def test_scheduled_prefetch_populates_mobile_queue_without_creating_links(
+    client, mock_paperless, seed_actions
+):
+    intake_review._taxonomy_cache = None
+    mock_paperless.get_document.return_value = _document(id=1, title="Invoice 4826")
+    mock_paperless.list_documents.return_value = [_document(id=77, title="4826 Payment Receipt")]
+    with patch.object(intake_review, "extract_explicit_references", new=AsyncMock(return_value=[])):
+        response = client.post("/api/intake/relationship-suggestions/prefetch", json={"limit": 1})
+
+    assert response.status_code == 200
+    assert response.json()["failures"] == []
+    assert (
+        client.get("/api/intake/mobile-triage").json()["related"][0]["candidate"]["document"]["id"]
+        == 77
+    )
+    mock_paperless.update_document.assert_not_awaited()
+    with get_triage_session() as db:
+        assert db.query(DocumentRelationship).count() == 0
+
+
+def test_relationship_prefetch_advances_inbox_cursor(client, mock_paperless, seed_actions):
+    mock_paperless.list_document_page.side_effect = [
+        PaperlessPage(results=(_document(id=42),), next_cursor="2", total_count=2),
+        PaperlessPage(results=(_document(id=43),), next_cursor=None, total_count=2),
+    ]
+    with patch.object(
+        intake_review, "get_intake_relationship_candidates", new=AsyncMock(return_value={})
+    ) as discover:
+        first = client.post("/api/intake/relationship-suggestions/prefetch", json={"limit": 2})
+        second = client.post("/api/intake/relationship-suggestions/prefetch", json={"limit": 2})
+
+    assert first.status_code == second.status_code == 200
+    assert [call.args[1] for call in discover.call_args_list] == [1, 1, 42, 42, 1, 1, 43, 43]
+    assert mock_paperless.list_document_page.await_args_list[1].kwargs["cursor"] == "2"
+    assert not client.get("/api/intake/mobile-triage").json()["inbox_prefetch_failed"]
 
 
 def test_reference_relationship_stage_does_not_repeat_quick_search(client, mock_paperless):
@@ -815,6 +925,7 @@ def test_core_exposes_unset_editable_document_fields(client, mock_paperless):
         ("Account Identifier", None, True),
         ("Document Amount", None, True),
         ("Document Due Date", None, True),
+        ("Household Note", None, True),
         ("Invoice Number", None, True),
     ]
 
@@ -1180,6 +1291,118 @@ def test_save_merges_editable_custom_fields(client, mock_paperless):
         },
         expected_modified="2026-10-16T12:00:00Z",
     )
+
+
+def test_save_ordinary_custom_fields_preserves_unrelated_values(client, mock_paperless):
+    mock_paperless.get_document.return_value = _document(
+        custom_fields=[{"field": 9, "value": "keep"}]
+    )
+    mock_paperless.list_custom_fields.return_value = [
+        {"id": 9, "name": "Household Note", "data_type": "string"},
+        {"id": 20, "name": "Verified", "data_type": "boolean"},
+        {"id": 21, "name": "Tax year", "data_type": "integer"},
+    ]
+    response = client.put(
+        "/api/intake/documents/42",
+        json={
+            "expected_modified": "2026-10-16T12:00:00Z",
+            "metadata": {
+                "custom_fields": [{"field": 20, "value": False}, {"field": 21, "value": 2026}]
+            },
+            "disposition": "save",
+        },
+    )
+    assert response.status_code == 200
+    assert mock_paperless.update_document.await_args.args[1]["custom_fields"] == [
+        {"field": 9, "value": "keep"},
+        {"field": 20, "value": False},
+        {"field": 21, "value": 2026},
+    ]
+
+
+def test_ordinary_select_only_accepts_configured_option_ids(client, mock_paperless):
+    mock_paperless.get_document.return_value = _document(custom_fields=[])
+    mock_paperless.list_custom_fields.return_value = [
+        {
+            "id": 20,
+            "name": "Priority",
+            "data_type": "select",
+            "extra_data": {
+                "select_options": [{"id": 7, "label": "High"}, {"id": "low", "label": "Low"}]
+            },
+        }
+    ]
+    payload = {
+        "expected_modified": "2026-10-16T12:00:00Z",
+        "metadata": {"custom_fields": [{"field": 20, "value": 7}]},
+        "disposition": "save",
+    }
+    response = client.put("/api/intake/documents/42", json=payload)
+    assert response.status_code == 200
+    assert mock_paperless.update_document.await_args.args[1]["custom_fields"] == [
+        {"field": 20, "value": 7}
+    ]
+    mock_paperless.update_document.reset_mock()
+    payload["metadata"]["custom_fields"][0]["value"] = "7"
+    response = client.put("/api/intake/documents/42", json=payload)
+    assert response.status_code == 422
+    assert response.json()["error"]["code"] == "invalid_custom_field_value"
+    mock_paperless.update_document.assert_not_awaited()
+
+
+def test_ordinary_document_links_are_validated_and_preserved(client, mock_paperless):
+    mock_paperless.get_document.return_value = _document(
+        custom_fields=[{"field": 20, "value": [7]}]
+    )
+    mock_paperless.list_custom_fields.return_value = [
+        {"id": 20, "name": "Supporting links", "data_type": "documentlink"}
+    ]
+    payload = {
+        "expected_modified": "2026-10-16T12:00:00Z",
+        "metadata": {"custom_fields": [{"field": 20, "value": [7, 12]}]},
+        "disposition": "save",
+    }
+    response = client.put("/api/intake/documents/42", json=payload)
+    assert response.status_code == 200
+    assert mock_paperless.update_document.await_args.args[1]["custom_fields"] == [
+        {"field": 20, "value": [7, 12]}
+    ]
+    mock_paperless.update_document.reset_mock()
+    payload["metadata"]["custom_fields"][0]["value"] = [7, 7]
+    response = client.put("/api/intake/documents/42", json=payload)
+    assert response.status_code == 422
+    assert response.json()["error"]["code"] == "invalid_custom_field_value"
+    mock_paperless.update_document.assert_not_awaited()
+
+
+@pytest.mark.parametrize(
+    ("name", "field_type", "value", "code"),
+    [
+        ("Action Status", "string", "done", "custom_field_not_editable"),
+        ("Household Choice", "select", "anything", "custom_field_not_editable"),
+        ("Tax year", "integer", "not a number", "invalid_custom_field_value"),
+        ("Verified", "boolean", "false", "invalid_custom_field_value"),
+        ("Document Due Date", "date", "not a date", "invalid_custom_field_value"),
+    ],
+)
+def test_save_rejects_protected_or_invalid_custom_fields(
+    client, mock_paperless, name, field_type, value, code
+):
+    mock_paperless.get_document.return_value = _document()
+    mock_paperless.list_custom_fields.return_value = [
+        {"id": 99, "name": name, "data_type": field_type}
+    ]
+    response = client.put(
+        "/api/intake/documents/42",
+        json={
+            "expected_modified": "2026-10-16T12:00:00Z",
+            "metadata": {"custom_fields": [{"field": 99, "value": value}]},
+            "disposition": "save",
+        },
+    )
+    assert response.status_code == 422
+    assert response.json()["error"]["code"] == code
+    mock_paperless.update_document.assert_not_awaited()
 
 
 def test_save_updates_invoice_number(client, mock_paperless):

@@ -99,6 +99,13 @@ export const endpoints = {
   stats: () => api.get('/api/stats'),
   documentViews: {
     list: () => api.get('/api/document-views'),
+    browseCatalog: () => api.get('/api/document-views/browse/catalog'),
+    browseDocuments: (query: string) => api.get(`/api/document-views/browse/documents?${query}`),
+    previewView: (body: unknown) => api.post('/api/document-views/browse/views/preview', body),
+    createView: (body: unknown) => api.post('/api/document-views/browse/views', body),
+    updateView: (id: number, body: unknown) => api.put(`/api/document-views/browse/views/${id}`, body),
+    groups: () => api.get('/api/document-views/browse/groups'),
+    saveGroups: (body: unknown) => api.put('/api/document-views/browse/groups', body),
   },
   paperlessHealth: () => api.get('/api/paperless/health'),
   settings: {
@@ -287,12 +294,12 @@ export const endpoints = {
       api.post<{ payment_tag: import('./documentActions').PaymentTagEvidence }>(`/api/queue/actions/${id}/payment-tag/dismiss`),
     checkPayment: (id: string, body: { revision: string; idempotency_key: string }) =>
       api.post(`/api/payment-reconciliation/v2/actions/${id}/check-payment`, body),
-    confirmPaymentAndComplete: (
+    confirmPayment: (
       id: string,
       body: { revision: string; idempotency_key: string },
     ) =>
       api.post(
-        `/api/payment-reconciliation/v2/actions/${id}/confirm-payment-and-complete`,
+        `/api/payment-reconciliation/v2/actions/${id}/confirm-payment`,
         body,
       ),
     reviewPaymentCandidate: (
@@ -316,6 +323,8 @@ export const endpoints = {
     metadataDocumentTypes: () => api.get('/api/queue/metadata/document-types'),
   },
   intake: {
+    mobileTriage: (signal?: AbortSignal) =>
+      api.get<import('./mobileTriage').MobileTriageResponse>('/api/intake/mobile-triage', signal),
     documents: (params?: {
       pageSize?: number;
       cursor?: string | null;

@@ -459,7 +459,7 @@ describe('DocumentWorkspace inbox mode', () => {
   });
 
   it('filters the queue by documents with pending actions', async () => {
-    renderPage();
+    const { container } = renderPage();
     await screen.findByRole('button', { name: /Document 1/ });
 
     fireEvent.click(screen.getByRole('button', { name: 'Inbox view' }));
@@ -467,8 +467,9 @@ describe('DocumentWorkspace inbox mode', () => {
     expect(screen.getByRole('radio', { name: 'Action needed 1' })).toBeInTheDocument();
     expect(screen.getByRole('radio', { name: 'Missing type 1' })).toBeInTheDocument();
     fireEvent.click(screen.getByRole('radio', { name: /Action needed/ }));
-    expect(screen.queryByRole('button', { name: /Document 1/ })).not.toBeInTheDocument();
-    expect(screen.getByRole('button', { name: /Document 2/ })).toBeInTheDocument();
+    const queue = within(container.querySelector('.intake-queue') as HTMLElement);
+    expect(queue.queryByRole('button', { name: /Document 1/ })).not.toBeInTheDocument();
+    expect(queue.getByRole('button', { name: /Document 2/ })).toBeInTheDocument();
   });
 
   it('searches the full inbox through the paged API', async () => {
@@ -962,7 +963,8 @@ describe('DocumentWorkspace inbox mode', () => {
     });
     renderPage();
 
-    const tag = await screen.findByText('Inbox');
+    fireEvent.click(await screen.findByRole('button', { name: 'Edit Tags: Inbox' }));
+    const tag = screen.getByText('Inbox');
     expect(tag).toHaveStyle({ backgroundColor: '#1f6feb', color: '#ffffff' });
     expect(tag.closest('.intake-tag-control')).not.toBeNull();
     expect(screen.getByRole('combobox', { name: 'Add tag' })).toBeInTheDocument();
@@ -1256,7 +1258,7 @@ describe('DocumentWorkspace inbox mode', () => {
       suggestion_sources: { paperless_ml: { available: true }, paperless_ai: { available: true } },
       cached: true,
     });
-    renderPage();
+    const { container } = renderPage();
 
     fireEvent.click(await screen.findByRole('button', { name: 'Inbox view' }));
     fireEvent.click(await screen.findByRole('radio', { name: /Missing type/ }));
@@ -1264,9 +1266,10 @@ describe('DocumentWorkspace inbox mode', () => {
     fireEvent.click(screen.getByRole('button', { name: /Save changes/ }));
 
     await waitFor(() => expect(documentCoreMock).toHaveBeenCalledTimes(2));
-    expect(await screen.findByRole('button', { name: /Document 1/ })).toHaveAttribute('aria-current', 'true');
+    const queue = within(container.querySelector('.intake-queue') as HTMLElement);
+    expect(await queue.findByRole('button', { name: /Document 1/ })).toHaveAttribute('aria-current', 'true');
     expect(screen.getByText('Document 1', { selector: 'h2' })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: /Document 2/ })).toBeInTheDocument();
+    expect(queue.getByRole('button', { name: /Document 2/ })).toBeInTheDocument();
   });
 
   it('shows the full Paperless total and progressively loads another queue page', async () => {

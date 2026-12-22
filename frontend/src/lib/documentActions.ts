@@ -35,6 +35,11 @@ export interface DocumentAction {
   is_primary?: boolean;
   origin?: 'inferred' | 'user';
   obligation_id?: string | null;
+  linked_documents?: Array<{
+    document_id: number;
+    role: string;
+    title?: string | null;
+  }>;
   payment_tag?: PaymentTagEvidence | null;
   related_duplicate_evidence?: RelatedDuplicateEvidence[];
   history?: Array<{

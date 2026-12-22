@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { NavLink, useLocation } from 'react-router-dom';
 import { useTheme } from '../hooks/useTheme';
+import GlobalDocumentSearch from './GlobalDocumentSearch';
 
 interface NavGroup {
   label: string;
@@ -17,6 +18,7 @@ type NavEntry = NavItem | NavGroup;
 const NAV_ENTRIES: NavEntry[] = [
   { to: '/', label: 'Overview' },
   { to: '/inbox', label: 'Inbox' },
+  { to: '/mobile-triage', label: 'Mobile Triage' },
   { to: '/actions', label: 'Actions' },
   { to: '/needs-review', label: 'Needs Review' },
   {
@@ -176,6 +178,7 @@ export function TopNav() {
           );
         })}
       </div>
+      <GlobalDocumentSearch />
       <div className="topnav-actions">
         <button
           type="button"

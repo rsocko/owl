@@ -839,6 +839,7 @@
 
 .action-work-links a {
   min-height: 2.2rem;
+  max-width: 100%;
   padding: .45rem .65rem;
   display: inline-flex;
   align-items: center;
@@ -850,6 +851,18 @@
   font-size: .68rem;
   font-weight: 800;
   text-decoration: none;
+}
+
+.action-work-links a > span {
+  overflow-wrap: anywhere;
+}
+
+.action-work-link-destination {
+  font-weight: 400;
+}
+
+.action-work-links a svg {
+  flex-shrink: 0;
 }
 
 .action-work-links p {
@@ -911,7 +924,8 @@
 .payment-review-disclosure[open] > summary svg { transform: rotate(180deg); }
 .payment-candidate-heading .payment-candidate { flex: 1; grid-template-columns: repeat(4, minmax(0, 1fr)); }
 .payment-exact { color: #267343; vertical-align: middle; margin-left: .2rem; }
-.payment-score { position: relative; flex: 0 0 auto; font-size: .65rem; }
+.payment-recorded { display: block; color: var(--text-muted); font-size: .62rem; font-weight: 400; }
+.payment-score { position: relative; flex: 0 0 4.5rem; font-size: .65rem; }
 .payment-score summary { cursor: pointer; list-style: none; padding: .3rem .45rem; border: 1px solid var(--border); border-radius: .3rem; font-weight: 700; white-space: nowrap; }
 .payment-score.high summary { color: #195b36; background: #eaf5ed; border-color: #9dc8a9; }
 .payment-score.medium summary { color: #754108; background: #fff5e3; border-color: #dbb983; }
@@ -1080,16 +1094,15 @@
 
 .payment-candidate-results > ol > li {
   padding: .6rem 0;
-  display: flex;
-  flex-wrap: wrap;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 5rem;
   align-items: center;
   gap: .45rem .75rem;
   border-top: 1px solid var(--border);
 }
 
 .payment-candidate-heading {
-  flex: 1 1 28rem;
-  min-width: min(100%, 28rem);
+  min-width: 0;
 }
 
 .payment-candidate-results > ol > li.selected {
@@ -1144,10 +1157,17 @@
 
 .payment-candidate-actions {
   display: flex;
-  flex-wrap: wrap;
   align-items: center;
   justify-content: flex-end;
   gap: .35rem;
+}
+
+.payment-candidate-actions .btn { padding-inline: .5rem; }
+.payment-candidate-note {
+  grid-column: 1 / -1;
+  margin: 0;
+  color: var(--text-muted);
+  font-size: .66rem;
 }
 
 .payment-match-reasons {

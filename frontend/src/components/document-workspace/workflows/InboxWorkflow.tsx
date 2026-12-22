@@ -17,6 +17,7 @@ import DocumentWorkspaceDocumentView from '../DocumentWorkspaceDocumentView';
 import DocumentActionsTab from '../tabs/DocumentActionsTab';
 import DocumentMetadataTab from '../tabs/DocumentMetadataTab';
 import DocumentDetailsFields from '../DocumentDetailsFields';
+import useUnsavedWorkspaceWarning from '../useUnsavedWorkspaceWarning';
 import {
   errorMessage, formatConflictValue, formatDate, initialMetadata, omitConflictField,
   optionName, sourceConflictDetails, sparseMetadataPatch,
@@ -152,6 +153,7 @@ export default function InboxWorkflow() {
   const requestId = useRef(0);
 
   const dirty = useMemo(() => Boolean(metadata && baseline && JSON.stringify(metadata) !== JSON.stringify(baseline)), [baseline, metadata]);
+  useUnsavedWorkspaceWarning(dirty || actionPanelDirty);
   const pendingActions = actions.filter((action) => !['completed', 'not_an_action', 'dismissed'].includes(action.status));
   const selectedQueueItem = queue.find((item) => item.id === selectedId);
   const filteredQueue = useMemo(() => {
@@ -548,13 +550,8 @@ export default function InboxWorkflow() {
   const save = async (disposition: Disposition) => {
     if (!core || !metadata || !baseline) return;
     setBusyKey(disposition);
-    const patches = sparseMetadataPatch(
-      metadata,
-      baseline,
-      core,
-      accountIdentifierClass,
-    );
     try {
+      const patches = sparseMetadataPatch(metadata, baseline, core, accountIdentifierClass);
       await performSave({
         expected_modified: core.document.modified,
         ...patches,
@@ -564,6 +561,8 @@ export default function InboxWorkflow() {
           : {},
         initiated_by: 'owl-intake-review',
       });
+    } catch (error) {
+      showToast(errorMessage(error), 'error');
     } finally {
       setBusyKey('');
     }

@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { HashRouter, Navigate, Route, Routes, useLocation, useParams } from 'react-router-dom';
+import { createHashRouter, Navigate, Route, RouterProvider, Routes, useLocation, useParams } from 'react-router-dom';
 import { TopNav } from './components/TopNav';
 import { TooltipProvider } from './components/ui';
 import OverviewDashboard from './pages/OverviewDashboard';
@@ -11,6 +11,7 @@ import DocumentSources from './pages/DocumentSources';
 import ExpectationSetup from './pages/ExpectationSetup';
 import EobWorkspace from './pages/EobWorkspace';
 import DocumentWorkspace from './pages/DocumentWorkspace';
+import MobileTriage from './pages/MobileTriage';
 import ActionQueueOperations from './pages/ActionQueueOperations';
 import MetadataCorrection from './pages/MetadataCorrection';
 import ManualMatchSearch from './pages/ManualMatchSearch';
@@ -22,12 +23,14 @@ import OrphansDupes from './pages/OrphansDupes';
 import Settings from './pages/Settings';
 import NotFound from './pages/NotFound';
 import DocumentViews from './pages/DocumentViews';
+import BrowseDocumentDetail from './pages/BrowseDocumentDetail';
 import OcrQualityDashboard from './pages/OcrQualityDashboard';
 import OcrFocusInspectorPage from './pages/OcrFocusInspectorPage';
 import { endpoints } from './lib/api';
 import { canonicalActionTarget, type CanonicalActionLocation } from './lib/canonicalAction';
 import { legacyOcrQueueTarget } from './lib/ocrNavigation';
 import { legacySourceTarget } from './lib/routeTargets';
+import { WorkspaceNavigationProvider } from './components/document-workspace/WorkspaceNavigationGuard';
 
 /** Redirect legacy /eob/matches/:matchId to the unified workspace. */
 function EobMatchRedirect() {
@@ -87,9 +90,9 @@ function CanonicalActionRedirect() {
   return <div role="status">Opening action…</div>;
 }
 
-function App() {
+function AppShell() {
   return (
-    <HashRouter>
+    <WorkspaceNavigationProvider>
       <TooltipProvider>
       <div className="app-shell">
         <TopNav />
@@ -98,6 +101,7 @@ function App() {
             <Route path="/" element={<OverviewDashboard />} />
             <Route path="/dashboard-view" element={<DashboardView />} />
             <Route path="/document-views" element={<DocumentViews />} />
+            <Route path="/document-views/:documentId" element={<BrowseDocumentDetail />} />
             <Route path="/corrections" element={<CorrectionHistory />} />
             <Route path="/coverage" element={<DocumentCoverage />} />
             <Route path="/coverage/series/:seriesId" element={<DocumentSeriesDetail />} />
@@ -120,6 +124,7 @@ function App() {
             <Route path="/actions/operations" element={<ActionQueueOperations />} />
             <Route path="/actions/:actionId" element={<CanonicalActionRedirect />} />
             <Route path="/needs-review" element={<DocumentWorkspace mode="review" />} />
+            <Route path="/mobile-triage" element={<MobileTriage />} />
             <Route path="/inbox-review" element={<LegacyRouteRedirect to="/inbox" />} />
             <Route path="/inbox-review/:documentId" element={<LegacyInboxRedirect />} />
             <Route path="/intake-review" element={<LegacyInboxRedirect />} />
@@ -146,8 +151,14 @@ function App() {
         </main>
       </div>
       </TooltipProvider>
-    </HashRouter>
+    </WorkspaceNavigationProvider>
   );
+}
+
+const router = createHashRouter([{ path: '*', element: <AppShell /> }]);
+
+function App() {
+  return <RouterProvider router={router} />;
 }
 
 export function LegacyStatementSeriesRedirect() {

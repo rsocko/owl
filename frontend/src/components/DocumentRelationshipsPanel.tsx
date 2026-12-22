@@ -21,7 +21,7 @@ import { Button, ErrorState } from './ui';
 import '../styles/document-workspace-inbox.css';
 
 type RelationshipType = 'follows' | 'supersedes' | 'supports' | 'same_sequence' | 'possible_duplicate' | 'related';
-type RelationshipChoice = Exclude<RelationshipType, 'same_sequence'> | 'payment_evidence' | 'series_membership' | '';
+import { RELATIONSHIP_OPTIONS, type RelationshipChoice } from '../lib/relationshipChoices';
 
 interface SeriesContext {
   correspondent_id: number | null;
@@ -97,23 +97,13 @@ interface CompletionOffer {
 }
 
 const RELATIONSHIP_LABELS: Record<RelationshipType, string> = {
-  follows: 'Follows',
-  supersedes: 'Supersedes',
-  supports: 'Supporting document',
-  same_sequence: 'Earlier same-sequence link',
+  follows: 'Related document',
+  supersedes: 'Replacement / supersedes',
+  supports: 'Related document',
+  same_sequence: 'Related document',
   possible_duplicate: 'Possible duplicate',
-  related: 'Other related document',
+  related: 'Related document',
 };
-
-const RELATIONSHIP_OPTIONS: Array<{ value: RelationshipChoice; label: string }> = [
-  { value: 'payment_evidence', label: 'Payment receipt / evidence' },
-  { value: 'series_membership', label: 'Add to recurring series' },
-  { value: 'possible_duplicate', label: 'Possible duplicate' },
-  { value: 'supports', label: 'Supporting document' },
-  { value: 'related', label: 'Other related document' },
-  { value: 'follows', label: 'Later notice / follows' },
-  { value: 'supersedes', label: 'Replacement / supersedes' },
-];
 
 function formatDate(value?: string | null): string {
   if (!value) return 'Date unavailable';
@@ -123,6 +113,13 @@ function formatDate(value?: string | null): string {
 
 function reasonLabel(reason: string): string {
   return reason.replaceAll('_', ' ');
+}
+
+function relationshipLabel(relationship: Pick<DocumentRelationship, 'relationship_type' | 'reason_codes'>): string {
+  if (relationship.relationship_type === 'supports' && relationship.reason_codes.some((reason) => (
+    reason === 'payment_evidence' || reason === 'possible_payment_receipt' || reason === 'check_number_match'
+  ))) return 'Payment receipt / evidence';
+  return RELATIONSHIP_LABELS[relationship.relationship_type];
 }
 
 export default function DocumentRelationshipsPanel({
@@ -512,13 +509,17 @@ export default function DocumentRelationshipsPanel({
     );
     const differentPeriod = document.created && candidate.document.created
       && document.created.slice(0, 7) !== candidate.document.created.slice(0, 7);
-    return types[candidate.document.id] ?? (suggestedPaymentEvidence
-      ? 'payment_evidence'
-      : candidate.recommendation.relationship_type === 'same_sequence'
-        ? suggestedSeries(candidate.document.id) && differentPeriod
-          && !candidate.recommendation.reason_codes.includes('invoice_number_match')
-          ? 'series_membership' : ''
-        : candidate.recommendation.relationship_type);
+    const selected = types[candidate.document.id];
+    if (selected !== undefined) return selected;
+    if (suggestedPaymentEvidence) return 'payment_evidence';
+    if (candidate.recommendation.relationship_type === 'same_sequence') {
+      return suggestedSeries(candidate.document.id) && differentPeriod
+        && !candidate.recommendation.reason_codes.includes('invoice_number_match')
+        ? 'series_membership' : '';
+    }
+    if (candidate.recommendation.relationship_type === 'follows'
+      || candidate.recommendation.relationship_type === 'supports') return 'related';
+    return candidate.recommendation.relationship_type;
   };
 
   const suggestedSeries = (otherId: number) => {
@@ -556,7 +557,11 @@ export default function DocumentRelationshipsPanel({
       await addToSeries(seriesId, [document.id, candidate.document.id], candidate.document.id);
       return;
     }
-    const directional = selectedType === 'follows' || selectedType === 'supersedes';
+    const inferredType = types[candidate.document.id] === undefined && selectedType === 'related'
+      ? candidate.recommendation.relationship_type
+      : selectedType;
+    const relationshipType: RelationshipType = inferredType === 'payment_evidence' ? 'supports' : inferredType;
+    const directional = relationshipType === 'follows' || relationshipType === 'supersedes';
     const sourceDocumentId = directional
       ? candidate.recommendation.source_document_id
       : document.id;
@@ -577,7 +582,7 @@ export default function DocumentRelationshipsPanel({
         const response = await endpoints.relationships.create({
           source_document_id: sourceDocumentId,
           target_document_id: targetDocumentId,
-          relationship_type: selectedType === 'payment_evidence' ? 'supports' : selectedType,
+          relationship_type: relationshipType,
           provenance: 'user',
           confidence: candidate.recommendation.confidence,
           reason_codes: candidate.recommendation.reason_codes,
@@ -1039,7 +1044,7 @@ export default function DocumentRelationshipsPanel({
                 ) : (
                   <>
                     <span className="intake-relationship-kind">
-                      {RELATIONSHIP_LABELS[node.relationship!.relationship_type]}
+                      {relationshipLabel(node.relationship!)}
                     </span>
                     <Button size="sm" variant="ghost" onClick={() => setPreview(node as RelatedDocument)}>
                       <Eye size={14} /> View
@@ -1065,7 +1070,7 @@ export default function DocumentRelationshipsPanel({
       <section className="intake-relationship-section">
         <div className="intake-relationship-section-title">
           <FileStack size={17} />
-          <div><h4>Related & similar</h4><p>Supporting documents, possible duplicates, and other related records.</p></div>
+          <div><h4>Related & similar</h4><p>Related documents and possible duplicates.</p></div>
         </div>
         {loading ? (
           <p role="status">Loading linked documents…</p>
@@ -1088,7 +1093,7 @@ export default function DocumentRelationshipsPanel({
                   </button>
                   <div>
                     <span className="intake-relationship-kind">
-                      {RELATIONSHIP_LABELS[relationship.relationship_type]}
+                      {relationshipLabel(relationship)}
                     </span>
                     <strong>{relatedDocument.title}</strong>
                     <span>{relatedDocument.correspondent_name || 'Correspondent not set'}</span>

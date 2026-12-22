@@ -8,6 +8,10 @@ vi.mock('../lib/api', () => ({
   endpoints: {
     documentViews: {
       list: vi.fn(),
+      browseCatalog: vi.fn(),
+      browseDocuments: vi.fn(),
+      groups: vi.fn(),
+      saveGroups: vi.fn(),
     },
   },
 }));
@@ -81,6 +85,13 @@ describe('DocumentViews', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     vi.mocked(endpoints.documentViews.list).mockResolvedValue(catalog);
+    vi.mocked(endpoints.documentViews.browseCatalog).mockResolvedValue({
+      views: [], correspondents: [], document_types: [], tags: [],
+    });
+    vi.mocked(endpoints.documentViews.groups).mockResolvedValue({ groups: [] });
+    vi.mocked(endpoints.documentViews.browseDocuments).mockResolvedValue({
+      results: [], count: 0, next_page: null,
+    });
   });
 
   it('groups views and uses provider-aware launch behavior', async () => {

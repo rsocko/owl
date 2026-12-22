@@ -28,6 +28,7 @@ export interface ReviewField {
   identifier_class?: AccountIdentifierClass | null;
   recovered_from_document?: boolean;
   data_type?: string | null;
+  options?: Array<{ id: number | string; label: string }>;
   editable: boolean;
   audit: boolean;
 }
@@ -108,7 +109,7 @@ export interface IntakeMetadataPatch {
   tags?: number[];
   custom_fields?: Array<{
     field: number;
-    value: string | number | null;
+    value: string | number | boolean | number[] | null;
     identifier_class?: AccountIdentifierClass;
   }>;
 }
@@ -132,6 +133,7 @@ function reviewFieldValue(field: ReviewField, useStoredValue: boolean): string {
   const value = useStoredValue && field.recovered_from_document
     ? field.stored_value
     : field.value;
+  if (field.data_type === 'documentlink' && Array.isArray(value)) return value.join(', ');
   return value == null ? '' : String(value);
 }
 
@@ -185,11 +187,33 @@ function equalDraftValue(left: unknown, right: unknown): boolean {
   return JSON.stringify(normalize(left)) === JSON.stringify(normalize(right));
 }
 
-function customFieldPatchValue(field: ReviewField, value: string): string | number | null {
+function customFieldPatchValue(field: ReviewField, value: string): string | number | boolean | number[] | null {
+  if (field.data_type === 'documentlink') {
+    if (!value.trim()) return [];
+    const parts = value.split(',').map((part) => part.trim());
+    const ids = parts.map(Number);
+    if (parts.some((part) => !/^\d+$/.test(part))
+      || ids.some((id) => !Number.isSafeInteger(id) || id < 1)
+      || new Set(ids).size !== ids.length) {
+      throw new Error(`Enter distinct document IDs separated by commas for ${field.name}.`);
+    }
+    return ids;
+  }
   if (!value) return null;
-  return ['float', 'decimal', 'integer', 'monetary'].includes(field.data_type || '')
-    ? Number(value)
-    : value;
+  if (field.data_type === 'boolean') return value === 'true';
+  if (field.data_type === 'select') {
+    const option = field.options?.find((item) => String(item.id) === value);
+    if (!option) throw new Error(`Choose a valid option for ${field.name}.`);
+    return option.id;
+  }
+  if (['float', 'integer'].includes(field.data_type || '')) {
+    const number = Number(value);
+    if (!Number.isFinite(number) || (field.data_type === 'integer' && !Number.isSafeInteger(number))) {
+      throw new Error(`Enter a valid ${field.data_type === 'integer' ? 'whole number' : 'number'} for ${field.name}.`);
+    }
+    return number;
+  }
+  return value;
 }
 
 export function sparseMetadataPatch(
@@ -234,7 +258,10 @@ export function sparseMetadataPatch(
     }));
     base.custom_fields = changedCustomFields.map((field) => ({
       field: field.field,
-      value: customFieldPatchValue(field, baseline.customFields[String(field.field)] || ''),
+      value: field.data_type === 'documentlink' && field.value == null
+        && !baseline.customFields[String(field.field)]
+        ? null
+        : customFieldPatchValue(field, baseline.customFields[String(field.field)] || ''),
     }));
   }
   return { metadata: patch, base_metadata: base };
@@ -269,4 +296,3 @@ export function formatConflictValue(field: string, value: unknown, core: IntakeC
   }
   return String(value);
 }
-

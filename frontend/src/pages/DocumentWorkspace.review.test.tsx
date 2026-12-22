@@ -3,11 +3,14 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { MemoryRouter } from 'react-router-dom';
 import DocumentWorkspace from './DocumentWorkspace';
 
-const { queueMock, statsMock, resolveMock, undoMock } = vi.hoisted(() => ({
+const { queueMock, statsMock, resolveMock, undoMock, coreMock, suggestionsMock, saveMock } = vi.hoisted(() => ({
   queueMock: vi.fn(),
   statsMock: vi.fn(),
   resolveMock: vi.fn(),
   undoMock: vi.fn(),
+  coreMock: vi.fn(),
+  suggestionsMock: vi.fn(),
+  saveMock: vi.fn(),
 }));
 
 vi.mock('../lib/api', () => ({
@@ -22,6 +25,11 @@ vi.mock('../lib/api', () => ({
       bulk: vi.fn(),
       bulkConfirmThreshold: vi.fn(),
       populate: vi.fn(),
+    },
+    intake: {
+      documentCore: coreMock,
+      documentSuggestions: suggestionsMock,
+      saveDocument: saveMock,
     },
     documents: {
       metadata: vi.fn().mockResolvedValue({ title: 'Uncertain bill' }),
@@ -52,6 +60,16 @@ beforeEach(() => {
   statsMock.mockReset();
   resolveMock.mockReset();
   undoMock.mockReset();
+  coreMock.mockReset();
+  suggestionsMock.mockReset();
+  saveMock.mockReset();
+  coreMock.mockResolvedValue({
+    document: { id: 777, title: 'Uncertain bill', created: '2026-10-10', modified: 'rev-1', tags: [], review_fields: [] },
+    taxonomies: { tags: [], correspondents: [], document_types: [], storage_paths: [], custom_fields: [] },
+    preview_url: '/preview/777', write_enabled: true, analysis: { status: 'fresh' },
+  });
+  suggestionsMock.mockResolvedValue({ suggestions: [], suggestion_sources: {}, cached: false });
+  saveMock.mockResolvedValue({});
   vi.stubGlobal('ResizeObserver', ResizeObserverStub);
   queueMock.mockResolvedValue({
     items: [{
@@ -85,6 +103,53 @@ beforeEach(() => {
 });
 
 describe('Needs Review actions', () => {
+  it('warns before unloading an unsaved action correction', async () => {
+    queueMock.mockResolvedValue({
+      items: [{
+        id: 'action-review-1', item_type: 'action_classification', priority: 80,
+        status: 'pending', source: 'action_queue', target_type: 'action', target_id: '42',
+        reason: 'Uncertain', metadata: { document_id: 777, title: 'Uncertain bill', action_type: 'TASK' },
+        deferred_until: null, resolved_at: null, resolved_action: null, created_at: null,
+      }],
+      count: 1, total: 1, offset: 0, limit: 200,
+    });
+    render(
+      <MemoryRouter initialEntries={['/needs-review?item=action-review-1']}>
+        <DocumentWorkspace mode="review" />
+      </MemoryRouter>,
+    );
+    fireEvent.change(await screen.findByLabelText('Corrected task name'), { target: { value: 'Edited action' } });
+    expect(window.dispatchEvent(new Event('beforeunload', { cancelable: true }))).toBe(false);
+  });
+
+  it('edits Details directly and protects the draft when switching tabs', async () => {
+    queueMock.mockResolvedValue({
+      items: [{
+        id: 'action-review-1', item_type: 'action_classification', priority: 80,
+        status: 'pending', source: 'action_queue', target_type: 'action', target_id: '42',
+        reason: 'Uncertain', metadata: { document_id: 777, title: 'Uncertain bill', action_type: 'TASK' },
+        deferred_until: null, resolved_at: null, resolved_action: null, created_at: null,
+      }],
+      count: 1, total: 1, offset: 0, limit: 200,
+    });
+    render(
+      <MemoryRouter initialEntries={['/needs-review?item=action-review-1']}>
+        <DocumentWorkspace mode="review" />
+      </MemoryRouter>,
+    );
+    fireEvent.click(await screen.findByRole('tab', { name: 'Details' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Edit Title: Uncertain bill' }));
+    fireEvent.change(await screen.findByLabelText('Title'), { target: { value: 'Corrected bill' } });
+    fireEvent.click(screen.getByRole('tab', { name: 'Actions' }));
+    expect(await screen.findByText('Save or discard details edits before switching tabs.')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
+    await waitFor(() => expect(saveMock).toHaveBeenCalledWith(777, expect.objectContaining({
+      metadata: { title: 'Corrected bill' },
+      base_metadata: { title: 'Uncertain bill' },
+      disposition: 'save',
+    })));
+  });
+
   it('uses decision language and keeps Dismiss under More', async () => {
     const { container } = render(
       <MemoryRouter>

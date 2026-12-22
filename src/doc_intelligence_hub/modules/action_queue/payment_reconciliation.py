@@ -10,14 +10,13 @@ from typing import Literal
 
 import httpx
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
-from sqlalchemy import select
+from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
 from doc_intelligence_hub.core.datetime_utils import serialize_utc_datetime
 
 from .database import (
     Action,
-    ActionLifecycleEvent,
     Obligation,
     ObligationPaymentEdge,
     PaymentActionReceipt,
@@ -28,7 +27,6 @@ from .database import (
     PaymentReconciliationCase,
     PaymentRelationshipEvent,
 )
-from .lifecycle import transition_action_status
 
 EvidenceSource = Literal["tyrion_receipt", "tyrion_bill_match", "legacy_receipt"]
 MatchState = Literal[
@@ -75,6 +73,9 @@ TYRION_CHECK_STALE_AFTER = timedelta(
     seconds=TYRION_BILL_MATCH_TIMEOUT_SECONDS + TYRION_CHECK_FINALIZATION_GRACE_SECONDS
 )
 TYRION_BILL_MATCH_CONNECTOR_REF = "tyrion-bill-matching-v2"
+BACKGROUND_CHECK_FRESH_FOR = timedelta(hours=24)
+BACKGROUND_CHECK_RETRY_AFTER = timedelta(hours=6)
+BACKGROUND_CHECK_DUE_WITHIN = timedelta(days=30)
 
 
 def _utcnow() -> datetime:
@@ -899,6 +900,90 @@ class PaymentReconciliationService:
     def _action_revision(action: Action, obligation: Obligation) -> str:
         return f"v1:{action.version or 1}:{obligation.revision or 1}"
 
+    def background_check_candidates(
+        self, *, now: datetime, limit: int, action_id: int | None = None
+    ):
+        """Find open, due obligations without a recent check or a manual payment decision."""
+        recent_run = (
+            self.db.query(PaymentCheckRun.id)
+            .filter(
+                PaymentCheckRun.obligation_id == Obligation.id,
+                or_(
+                    (PaymentCheckRun.status == "completed")
+                    & (PaymentCheckRun.updated_at > now - BACKGROUND_CHECK_FRESH_FOR),
+                    (PaymentCheckRun.status == "source_unavailable")
+                    & (PaymentCheckRun.updated_at > now - BACKGROUND_CHECK_RETRY_AFTER),
+                    (PaymentCheckRun.status == "checking")
+                    & (PaymentCheckRun.updated_at > now - TYRION_CHECK_STALE_AFTER),
+                ),
+            )
+            .exists()
+        )
+        manual_decision = (
+            self.db.query(ObligationPaymentEdge.id)
+            .filter(
+                ObligationPaymentEdge.obligation_id == Obligation.id,
+                ObligationPaymentEdge.manual_precedence.is_(True),
+            )
+            .exists()
+        )
+        deferred_review = (
+            self.db.query(PaymentReconciliationCase.id)
+            .filter(
+                PaymentReconciliationCase.obligation_id == Obligation.id,
+                PaymentReconciliationCase.active.is_(True),
+                PaymentReconciliationCase.state == "deferred",
+                or_(
+                    PaymentReconciliationCase.deferred_until.is_(None),
+                    PaymentReconciliationCase.deferred_until > now,
+                ),
+            )
+            .exists()
+        )
+        last_attempt = (
+            self.db.query(func.max(PaymentCheckRun.updated_at))
+            .filter(PaymentCheckRun.obligation_id == Obligation.id)
+            .correlate(Obligation)
+            .scalar_subquery()
+        )
+        query = (
+            self.db.query(Action, Obligation)
+            .join(Obligation, Action.obligation_id == Obligation.id)
+            .filter(
+                func.upper(Action.action_type) == "PAY",
+                Action.status.in_(("pending", "acknowledged")),
+                Action.action_ready.is_(True),
+                Action.superseded_by_action_id.is_(None),
+                or_(
+                    Obligation.primary_action_id == Action.id,
+                    Obligation.primary_action_id.is_(None) & Action.is_primary.is_(True),
+                ),
+                Obligation.status.in_(("open", "payment_detected")),
+                Action.due_date.isnot(None),
+                Action.due_date <= (now + BACKGROUND_CHECK_DUE_WITHIN).date(),
+                Action.amount >= 0.01,
+                Action.amount <= 1_000_000_000,
+                func.length(
+                    func.trim(
+                        func.coalesce(
+                            func.nullif(Action.payee_or_owner, ""), Action.correspondent, ""
+                        )
+                    )
+                )
+                > 0,
+                ~recent_run,
+                ~manual_decision,
+                ~deferred_review,
+            )
+        )
+        if action_id is not None:
+            query = query.filter(Action.id == action_id)
+        return (
+            query.order_by(last_attempt.asc(), Action.due_date.asc(), Action.id.asc())
+            .limit(limit)
+            .all()
+        )
+
     def payment_projection(self, action_id: int) -> dict:
         action = self.db.query(Action).filter_by(id=action_id).first()
         if action is None:
@@ -941,7 +1026,6 @@ class PaymentReconciliationService:
                 PaymentEvidence.source_system == "tyrion_bill_match",
             )
             .order_by(PaymentEvidence.source_as_of.desc(), PaymentEvidence.id)
-            .limit(10)
             .all()
         )
         latest_generation_rows = (
@@ -1151,25 +1235,71 @@ class PaymentReconciliationService:
                 if evidence.transaction_ref
             ]
         )
+        if visible_raw_candidates is not None:
+            visible_ids = {candidate["id"] for candidate in candidates}
+            for evidence, edge in evidence_rows:
+                if (
+                    not evidence.transaction_ref
+                    or edge.state != "active"
+                    or not edge.manual_precedence
+                    or evidence.id in visible_ids
+                ):
+                    continue
+                candidates.append(
+                    {
+                        "id": evidence.id,
+                        "payee": evidence.payee_hint,
+                        "amount": evidence.amount_minor / 100
+                        if evidence.amount_minor is not None
+                        else None,
+                        "currency": evidence.currency,
+                        "transaction_date": evidence.evidence_date.isoformat()
+                        if evidence.evidence_date
+                        else None,
+                        "status": evidence.source_state
+                        if evidence.source_state in {"posted", "pending"}
+                        else None,
+                        "account_display_name": evidence.account_display_name,
+                        "account_last_four": evidence.account_last_four,
+                        "confidence": evidence.confidence,
+                        "score": evidence.score_basis_points / 100
+                        if evidence.score_basis_points is not None
+                        else None,
+                        "rank": evidence.rank,
+                        "score_gap_basis_points": evidence.score_gap_basis_points,
+                        "match_reasons": evidence.reason_codes,
+                        "receipt_association": evidence.receipt_association,
+                    }
+                )
         reviewable_evidence_ids = {
             case.evidence_id
             for case in cases
             if case.case_kind in {"confirmation_required", "ambiguous", "unmatched", "conflict"}
         }
         candidate_ids = {candidate["id"] for candidate in candidates}
-        allocated_elsewhere = set()
+        allocated_elsewhere: dict[str, list[dict]] = {}
         other_active_edges = False
-        if state == "conflict" and candidate_ids:
-            allocated_elsewhere = {
-                evidence_id
-                for (evidence_id,) in self.db.query(ObligationPaymentEdge.evidence_id)
+        if candidate_ids:
+            for edge, other_action in (
+                self.db.query(ObligationPaymentEdge, Action)
+                .outerjoin(Action, Action.obligation_id == ObligationPaymentEdge.obligation_id)
                 .filter(
                     ObligationPaymentEdge.evidence_id.in_(candidate_ids),
                     ObligationPaymentEdge.obligation_id != obligation.id,
                     ObligationPaymentEdge.state == "active",
                 )
                 .all()
-            }
+            ):
+                entries = allocated_elsewhere.setdefault(edge.evidence_id, [])
+                if other_action:
+                    entries.append(
+                        {
+                            "action_id": other_action.id,
+                            "document_id": other_action.document_id,
+                            "document_title": other_action.document_title,
+                            "action_title": other_action.title,
+                        }
+                    )
             other_active_edges = (
                 self.db.query(ObligationPaymentEdge.id)
                 .filter(
@@ -1180,6 +1310,52 @@ class PaymentReconciliationService:
                 .first()
                 is not None
             )
+        active_edges = {
+            edge.evidence_id: (evidence, edge)
+            for evidence, edge in (
+                self.db.query(PaymentEvidence, ObligationPaymentEdge)
+                .join(
+                    ObligationPaymentEdge, ObligationPaymentEdge.evidence_id == PaymentEvidence.id
+                )
+                .filter(
+                    ObligationPaymentEdge.obligation_id == obligation.id,
+                    ObligationPaymentEdge.state == "active",
+                    PaymentEvidence.active.is_(True),
+                )
+                .all()
+            )
+        }
+        recorded_posted = [
+            (evidence, edge)
+            for evidence, edge in active_edges.values()
+            if edge.manual_precedence
+            and evidence.transaction_ref
+            and evidence.payment_status == "paid"
+        ]
+        coverage = None
+        if (
+            recorded_posted
+            and obligation.expected_amount_minor is not None
+            and obligation.currency is not None
+            and all(
+                evidence.currency == obligation.currency
+                and evidence.amount_minor is not None
+                and evidence.match_state == "matched"
+                for evidence, _edge in recorded_posted
+            )
+        ):
+            total = sum(
+                edge.allocated_amount_minor
+                if edge.allocated_amount_minor is not None
+                else evidence.amount_minor
+                for evidence, edge in recorded_posted
+            )
+            coverage = {
+                "recorded_amount": total / 100,
+                "expected_amount": obligation.expected_amount_minor / 100,
+                "currency": obligation.currency,
+                "covers_total": total >= obligation.expected_amount_minor,
+            }
         can_resolve_conflict = (
             state == "conflict"
             and action.status in {"pending", "acknowledged", "snoozed"}
@@ -1200,35 +1376,125 @@ class PaymentReconciliationService:
             )
         )
         for candidate in candidates:
+            other_confirmed = [
+                (evidence, edge)
+                for evidence_id, (evidence, edge) in active_edges.items()
+                if evidence_id != candidate["id"]
+                and edge.manual_precedence
+                and evidence.payment_status == "paid"
+                and evidence.transaction_ref
+                and evidence.currency == obligation.currency
+            ]
+            confirmed_total = sum(
+                edge.allocated_amount_minor
+                if edge.allocated_amount_minor is not None
+                else (evidence.amount_minor or 0)
+                for evidence, edge in other_confirmed
+            )
+            amount_minor = (
+                round(candidate["amount"] * 100) if candidate["amount"] is not None else None
+            )
+            candidate["covers_total"] = (
+                candidate["status"] == "posted"
+                and amount_minor is not None
+                and obligation.expected_amount_minor is not None
+                and confirmed_total + amount_minor >= obligation.expected_amount_minor
+            )
+            candidate["allocated_actions"] = allocated_elsewhere.get(candidate["id"], [])
             candidate["can_reject"] = (
                 action.status in {"pending", "acknowledged", "snoozed"}
                 and candidate["id"] in reviewable_evidence_ids
             )
-            candidate["can_confirm_conflict"] = (
-                can_resolve_conflict
+            unsafe_other_edge = any(
+                evidence_id != candidate["id"]
+                and (
+                    (
+                        not edge.manual_precedence
+                        and (
+                            evidence_id not in candidate_ids
+                            or evidence_id not in reviewable_evidence_ids
+                        )
+                    )
+                    or (
+                        edge.manual_precedence
+                        and evidence.payment_status == "paid"
+                        and (
+                            evidence.currency != obligation.currency
+                            or evidence.amount_minor is None
+                            or evidence.match_state != "matched"
+                        )
+                    )
+                )
+                for evidence_id, (evidence, edge) in active_edges.items()
+            )
+            recorded = (
+                candidate["id"] in active_edges
+                and active_edges[candidate["id"]][1].manual_precedence
+            )
+            candidate["recorded"] = recorded
+            if recorded:
+                candidate["can_reject"] = False
+            candidate["can_confirm"] = (
+                candidate["can_reject"]
+                and not recorded
+                and state
+                in {
+                    "posted_match",
+                    "pending_match",
+                    "multiple_matches",
+                    "no_match",
+                    "partial_payment",
+                    "conflict",
+                }
                 and candidate["id"] not in allocated_elsewhere
                 and candidate["status"] in {"posted", "pending"}
                 and obligation.expected_amount_minor is not None
                 and obligation.currency is not None
                 and candidate["currency"] == obligation.currency
-                and candidate["amount"] is not None
-                and round(candidate["amount"] * 100) >= obligation.expected_amount_minor
+                and amount_minor is not None
+                and amount_minor > 0
+                and not unsafe_other_edge
+                and (
+                    state != "conflict"
+                    or can_resolve_conflict
+                    or (
+                        not other_active_edges
+                        and all(
+                            case.case_kind
+                            not in {
+                                "double_payment",
+                                "stale",
+                                "source_unavailable",
+                                "projection_failed",
+                            }
+                            and (case.case_kind != "conflict" or case.evidence_id in candidate_ids)
+                            for case in cases
+                        )
+                    )
+                )
             )
-            if state == "conflict" and not candidate["can_confirm_conflict"]:
+            candidate["can_confirm_conflict"] = state == "conflict" and candidate["can_confirm"]
+            if candidate["can_reject"] and not candidate["can_confirm"] and not recorded:
                 if candidate["id"] in allocated_elsewhere:
                     candidate["confirm_block_reason"] = (
                         "This transaction is already allocated to another obligation. "
                         "Resolve that allocation before confirming it here."
                     )
-                elif not can_resolve_conflict:
+                elif unsafe_other_edge or state == "conflict":
                     candidate["confirm_block_reason"] = (
-                        "Other payment evidence must be resolved before confirming this transaction."
+                        "Review other payment evidence before confirming this transaction."
                     )
                 else:
                     candidate["confirm_block_reason"] = (
-                        "This transaction is not eligible to settle the full obligation."
+                        "Check the transaction status, amount, and currency before confirming."
                     )
         message = messages[state]
+        if (
+            state == "posted_match"
+            and coverage
+            and not any(item["can_reject"] for item in candidates)
+        ):
+            message = "A posted payment has been recorded."
         if (
             state == "source_unavailable"
             and latest_run
@@ -1300,6 +1566,7 @@ class PaymentReconciliationService:
             "revision": revision,
             "message": message,
             "candidates": candidates,
+            "coverage": coverage,
             "search_context": search_context,
             "_confirmation_case_id": confirmation_case.id if confirmable else None,
             "_confirmation_case_revision": (confirmation_case.revision if confirmable else None),
@@ -1309,6 +1576,8 @@ class PaymentReconciliationService:
         self,
         action_id: int,
         request: PaymentCheckRequest,
+        *,
+        actor: Literal["user", "system"] = "user",
     ) -> tuple[PaymentCheckRun, TyrionBillCheckRequestV2, bool]:
         action = self.db.query(Action).filter_by(id=action_id).first()
         if action is None:
@@ -1316,6 +1585,10 @@ class PaymentReconciliationService:
         if (action.action_type or "").upper() != "PAY" or not action.obligation_id:
             raise ValueError("payment_check_not_eligible")
         obligation = self.db.query(Obligation).filter_by(id=action.obligation_id).one()
+        if actor == "system":
+            eligible = self.background_check_candidates(now=_utcnow(), limit=1, action_id=action_id)
+            if not eligible:
+                raise RevisionConflictError("background_payment_check_no_longer_eligible")
         if action.amount is None or action.amount <= 0:
             raise ValueError("payment_check_amount_required")
         payee = action.payee_or_owner or action.correspondent
@@ -1397,8 +1670,8 @@ class PaymentReconciliationService:
                 idempotency_key=request.idempotency_key,
                 obligation_id=obligation.id,
                 action="check_started",
-                actor="user",
-                provenance="user",
+                actor=actor,
+                provenance=actor,
                 previous_state={},
                 new_state={"state": "checking", "run_id": run.id},
                 expected_revision=expected_obligation_revision,
@@ -1467,6 +1740,24 @@ class PaymentReconciliationService:
                 if response.match_status != "matched" or candidate_selected
                 else "ambiguous"
             )
+            if candidate and candidate.transaction_state in {"posted", "pending"}:
+                manually_matched = (
+                    self.db.query(ObligationPaymentEdge.id)
+                    .join(PaymentEvidence, PaymentEvidence.id == ObligationPaymentEdge.evidence_id)
+                    .filter(
+                        ObligationPaymentEdge.state == "active",
+                        ObligationPaymentEdge.manual_precedence.is_(True),
+                        PaymentEvidence.source_system == "tyrion_bill_match",
+                        PaymentEvidence.connector_ref == connector_ref,
+                        PaymentEvidence.transaction_ref == candidate.transaction_ref,
+                    )
+                    .first()
+                )
+                if manually_matched:
+                    candidate_match_state = "matched"
+                    candidate_payment_status = (
+                        "paid" if candidate.transaction_state == "posted" else "pending"
+                    )
             reason_codes = (
                 [f"{signal.kind}_{signal.strength}".lower() for signal in candidate.signals]
                 if candidate
@@ -1803,24 +2094,10 @@ class PaymentReconciliationService:
         request: PaymentReviewAction,
         *,
         actor: str,
-        complete_action_id: int | None = None,
-        expected_action_version: int | None = None,
     ) -> dict:
         case = self.db.query(PaymentReconciliationCase).filter_by(id=case_id).first()
         if case is None:
             raise KeyError("payment_reconciliation_case_not_found")
-        action_to_complete = None
-        if complete_action_id is not None:
-            action_to_complete = self.db.query(Action).filter_by(id=complete_action_id).first()
-            if action_to_complete is None:
-                raise KeyError("action_not_found")
-            if action_to_complete.obligation_id != case.obligation_id:
-                raise ValueError("payment_action_obligation_mismatch")
-            if (
-                expected_action_version is not None
-                and (action_to_complete.version or 1) != expected_action_version
-            ):
-                raise RevisionConflictError("payment_check_revision_conflict")
         payload = request.model_dump(mode="json", exclude_none=True)
         payload_digest = _digest(payload)
         prior = (
@@ -1969,27 +2246,6 @@ class PaymentReconciliationService:
             self._append_case_event(case, request, actor)
 
         self._recompute_obligation(obligation)
-        if action_to_complete is not None:
-            previous_status = action_to_complete.status
-            transition_action_status(action_to_complete, "completed")
-            action_to_complete.version = (action_to_complete.version or 1) + 1
-            self.db.add(
-                ActionLifecycleEvent(
-                    action_id=action_to_complete.id,
-                    event_type="payment_confirmed_and_completed",
-                    previous_status=previous_status,
-                    new_status="completed",
-                    action_version=action_to_complete.version,
-                    actor=actor,
-                    details={
-                        "payment_case_id": case.id,
-                        "payment_evidence_id": request.evidence_id,
-                    },
-                )
-            )
-            obligation.status = "settled"
-            obligation.completion_suggested = False
-            obligation.suggestion_reason = None
         self.db.flush()
         authoritative = self._case_dict(case, include_history=True)
         result = {
@@ -2011,7 +2267,7 @@ class PaymentReconciliationService:
         self.db.commit()
         return result
 
-    def confirm_and_complete(
+    def confirm_payment(
         self,
         action_id: int,
         request: PaymentConfirmRequest,
@@ -2055,24 +2311,19 @@ class PaymentReconciliationService:
             or not case_id
             or case_revision is None
             or posted is None
+            or not posted.get("can_confirm")
         ):
             raise ValueError("payment_match_not_confirmable")
-        result = self.act(
-            case_id,
-            PaymentReviewAction(
+        return self.review_candidate(
+            action_id,
+            PaymentCandidateDecisionRequest(
                 action="confirm",
-                expected_revision=case_revision,
+                revision=request.revision,
                 idempotency_key=request.idempotency_key,
                 evidence_id=posted["id"],
-                allocated_amount_minor=(
-                    round(posted["amount"] * 100) if posted["amount"] is not None else None
-                ),
             ),
             actor=actor,
-            complete_action_id=action.id,
-            expected_action_version=action.version or 1,
         )
-        return result
 
     def review_candidate(
         self,
@@ -2110,14 +2361,26 @@ class PaymentReconciliationService:
         projection = self.payment_projection(action.id)
         candidates = {candidate["id"]: candidate for candidate in projection["candidates"]}
         if request.action == "reject_all":
-            target_ids = list(candidates)
+            target_ids = [
+                candidate_id for candidate_id, item in candidates.items() if item["can_reject"]
+            ]
         else:
             if request.evidence_id not in candidates:
                 raise ValueError("payment_candidate_not_found")
+            if not candidates[request.evidence_id]["can_reject"]:
+                raise ValueError("payment_candidate_not_reviewable")
             target_ids = [request.evidence_id]
         if not target_ids:
             raise ValueError("payment_candidate_not_found")
-        review_ids = list(candidates) if request.action in {"confirm", "reject_all"} else target_ids
+        review_ids = (
+            [
+                candidate_id
+                for candidate_id, candidate in candidates.items()
+                if candidate["can_reject"]
+            ]
+            if request.action in {"confirm", "reject_all"}
+            else target_ids
+        )
 
         cases = (
             self.db.query(PaymentReconciliationCase)
@@ -2125,6 +2388,9 @@ class PaymentReconciliationService:
                 PaymentReconciliationCase.obligation_id == obligation.id,
                 PaymentReconciliationCase.evidence_id.in_(review_ids),
                 PaymentReconciliationCase.active.is_(True),
+                PaymentReconciliationCase.case_kind.in_(
+                    ("confirmation_required", "ambiguous", "unmatched", "conflict")
+                ),
             )
             .all()
         )
@@ -2133,6 +2399,8 @@ class PaymentReconciliationService:
             raise ValueError("payment_candidate_not_reviewable")
 
         primary_id = request.evidence_id or target_ids[0]
+        if primary_id not in cases_by_evidence:
+            raise ValueError("payment_candidate_not_reviewable")
         primary_case = cases_by_evidence[primary_id]
 
         def reject_case(case: PaymentReconciliationCase, key: str) -> None:
@@ -2154,16 +2422,23 @@ class PaymentReconciliationService:
 
         if request.action == "confirm":
             candidate = candidates[primary_id]
-            if projection["state"] == "conflict" and not candidate["can_confirm_conflict"]:
-                raise ValueError("payment_candidate_not_confirmable")
-            if candidate["status"] not in {"posted", "pending"}:
+            if not candidate["can_confirm"]:
                 raise ValueError("payment_candidate_not_confirmable")
             evidence = self.db.query(PaymentEvidence).filter_by(id=primary_id).one()
             evidence.match_state = "matched"
             evidence.payment_status = "paid" if candidate["status"] == "posted" else "pending"
-            for evidence_id, case in cases_by_evidence.items():
-                if evidence_id != primary_id:
-                    reject_case(case, f"{request.idempotency_key}:reject:{evidence_id}")
+            for evidence_id in review_ids:
+                if evidence_id == primary_id:
+                    continue
+                edge = self._edge_for_action(obligation.id, evidence_id)
+                if edge.state == "active" and not edge.manual_precedence:
+                    self._transition_edge(
+                        edge,
+                        "proposed",
+                        actor=actor,
+                        action="returned_to_review",
+                        idempotency_key=f"{request.idempotency_key}:review:{evidence_id}",
+                    )
             self.act(
                 primary_case.id,
                 PaymentReviewAction(
@@ -2178,8 +2453,6 @@ class PaymentReconciliationService:
                     ),
                 ),
                 actor=actor,
-                complete_action_id=action.id if candidate["status"] == "posted" else None,
-                expected_action_version=action.version or 1,
             )
         else:
             for evidence_id, case in cases_by_evidence.items():

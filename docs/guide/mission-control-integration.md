@@ -69,15 +69,15 @@ amount tolerances, source/search timestamps, and account/candidate counts.
 Eligible actions expose these OWL-owned source actions:
 
 - `check_payment` — `POST /api/action-queue/actions/{id}/check-payment`
-- `confirm_payment_and_complete` —
-  `POST /api/action-queue/actions/{id}/confirm-payment-and-complete`
+- `confirm_payment` — `POST /api/action-queue/actions/{id}/confirm-payment`
 
 Each action carries an opaque `revision` and stable `idempotency_key`; callers echo both
 in the JSON body. Missing or stale revisions fail explicitly with `409`. Confirmation
-is offered only for a posted match. It atomically confirms the selected OWL evidence,
-completes the Action Queue action, settles the obligation, appends audit history, and
-returns the refreshed completed action with `payment_check.state = "confirmed"`.
-Pending or ambiguous candidates can never use this operation.
+is offered only for a posted match. It confirms the selected OWL evidence and returns
+the refreshed action without completing it. The operator marks the action done
+separately. Pending or ambiguous candidates can be reviewed using the candidate review
+operation. The former `confirm-payment-and-complete` endpoints return HTTP 410; callers
+must refresh the source actions and use the new operation.
 
 All payment-review routes require `Authorization: Bearer
 <OWL_MISSION_CONTROL_API_TOKEN>`. List active exceptions with:
@@ -256,7 +256,20 @@ grouping fields let MC present related work without collapsing task identity:
 
 A split creates a new OWL ID and therefore a new MC task. A merge preserves the
 survivor ID and returns the absorbed ID as a non-ready, dismissed reconciliation
-record so MC can cancel the old task instead of leaving it orphaned.
+record so MC can cancel the old task instead of leaving it orphaned. The same
+projection applies to actions superseded by a linked document, even when their
+stored OWL status remains pending or snoozed. Superseded records have
+`action_ready=false`, `status=dismissed`, no source actions, and a
+`superseded_by_action_id`; they are included in `status=dismissed` results, not
+open-status results. MC must retire existing tasks for these records and must not
+create new open tasks from them. This connector projection does not change OWL's
+stored lifecycle status.
+
+Status and snooze writes to a superseded action return HTTP `409` with
+`error.code=action_superseded` and `error.superseded_by_action_id` identifying
+the surviving action. The connector checks this atomically with the mutation;
+Mission Control must retain unsent edits as a conflict rather than retrying them
+against the superseded action.
 
 ### Readiness and review fields
 

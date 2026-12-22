@@ -19,6 +19,7 @@ import DocumentPreviewPane, { type PreviewAvailability } from '../DocumentPrevie
 import DocumentSourceRecovery from '../DocumentSourceRecovery';
 import DocumentActionsTab from '../tabs/DocumentActionsTab';
 import DocumentDetailsEditor from '../DocumentDetailsEditor';
+import useUnsavedWorkspaceWarning from '../useUnsavedWorkspaceWarning';
 import DocumentOcrTab from '../tabs/DocumentOcrTab';
 import DocumentRelatedTab from '../tabs/DocumentRelatedTab';
 import DocumentRelationshipsPanel from '../../DocumentRelationshipsPanel';
@@ -254,7 +255,11 @@ function groupCreatedAt(group: DocumentGroup) {
   return Math.max(...group.matchingActions.map((action) => parseApiDate(action.created_at ?? '').getTime() || 0));
 }
 
-function sortDocumentGroups(groups: DocumentGroup[], sort: ActionSort) {
+function sortDocumentGroups(
+  groups: DocumentGroup[],
+  sort: ActionSort,
+  documents: Record<number, LiveDocumentCore['document']>,
+) {
   return [...groups].sort((left, right) => {
     if (sort === 'amount_desc') {
       return groupAmount(right) - groupAmount(left) || left.documentId - right.documentId;
@@ -264,8 +269,8 @@ function sortDocumentGroups(groups: DocumentGroup[], sort: ActionSort) {
     }
     if (sort === 'created_asc' || sort === 'created_desc') {
       return compareDocumentDates(
-        groupDocumentDate(left),
-        groupDocumentDate(right),
+        documents[left.documentId] ? documents[left.documentId].created : groupDocumentDate(left),
+        documents[right.documentId] ? documents[right.documentId].created : groupDocumentDate(right),
         sort === 'created_asc' ? 'asc' : 'desc',
       ) || left.documentId - right.documentId;
     }
@@ -315,10 +320,12 @@ export default function ActionsWorkflow() {
   const [railCollapsed, setRailCollapsed] = useState(false);
   const [actionPanelDirty, setActionPanelDirty] = useState(false);
   const [detailsDirty, setDetailsDirty] = useState(false);
+  useUnsavedWorkspaceWarning(actionPanelDirty || detailsDirty);
   const [confirmNotAction, setConfirmNotAction] = useState<number | null>(null);
   const [confirmAllDone, setConfirmAllDone] = useState(false);
   const [availability, setAvailability] = useState<Record<number, PreviewAvailability>>({});
   const [thumbnailErrors, setThumbnailErrors] = useState<Record<number, boolean>>({});
+  const [refreshedDocuments, setRefreshedDocuments] = useState<Record<number, LiveDocumentCore['document']>>({});
   const [metadataRefresh, setMetadataRefresh] = useState<{
     documentId: number;
     state: 'loading' | 'ready' | 'error';
@@ -390,37 +397,44 @@ export default function ActionsWorkflow() {
     ))) return false;
     if (query.trim()) {
       const needle = query.trim().toLowerCase();
+      const document = action.document_id == null ? undefined : refreshedDocuments[action.document_id];
       const haystack = [
-        action.document_title,
+        document ? document.title : action.document_title,
         action.title,
-        action.correspondent,
-        action.document_type,
+        document ? document.correspondent_value?.name : action.correspondent,
+        document ? document.document_type_value?.name : action.document_type,
         action.action_type,
       ].filter(Boolean).join(' ').toLowerCase();
       if (!haystack.includes(needle)) return false;
     }
     return true;
-  }), [actions, dueFilters, lifecycleFilter, query, typeFilters]);
+  }), [actions, dueFilters, lifecycleFilter, query, refreshedDocuments, typeFilters]);
 
   const groups = useMemo(
-    () => sortDocumentGroups(documentGroups(actions, matchingActions), actionSort),
-    [actionSort, actions, matchingActions],
+    () => sortDocumentGroups(documentGroups(actions, matchingActions), actionSort, refreshedDocuments),
+    [actionSort, actions, matchingActions, refreshedDocuments],
   );
   const todoWithoutActiveActions = useMemo(() => todoDocuments.filter((document) => (
     !actions.some((action) => action.document_id === document.id && !RESOLVED_STATUSES.has(normalizedStatus(action.status)))
    )), [actions, todoDocuments]);
   const matchingTodoDocuments = useMemo(() => {
-    const matching = todoWithoutActiveActions.filter((document) => (
-      !query.trim() || (document.title || '').toLowerCase().includes(query.trim().toLowerCase())
-    ));
+    const matching = todoWithoutActiveActions.filter((document) => {
+      const refreshed = refreshedDocuments[document.id];
+      const title = refreshed ? refreshed.title : document.title;
+      return !query.trim() || (title || '').toLowerCase().includes(query.trim().toLowerCase());
+    });
     if (actionSort === 'created_asc' || actionSort === 'created_desc') {
       const direction = actionSort === 'created_asc' ? 'asc' : 'desc';
       return matching.sort((left, right) => (
-        compareDocumentDates(left.created, right.created, direction) || left.id - right.id
+        compareDocumentDates(
+          refreshedDocuments[left.id] ? refreshedDocuments[left.id].created : left.created,
+          refreshedDocuments[right.id] ? refreshedDocuments[right.id].created : right.created,
+          direction,
+        ) || left.id - right.id
       ));
     }
     return matching;
-  }, [actionSort, query, todoWithoutActiveActions]);
+  }, [actionSort, query, refreshedDocuments, todoWithoutActiveActions]);
   const selectedTodo = todoDocuments.find((document) => document.id === selectedTodoId) ?? null;
   const previousQueue = useRef({ actions, groups });
   const selectedAction = useMemo(
@@ -453,6 +467,7 @@ export default function ActionsWorkflow() {
       if (requestId !== metadataRequest.current) return;
       if (core.document.id !== documentId) throw new Error('Unexpected document returned');
       Object.assign(refreshedActionVersions.current, core.action_versions);
+      setRefreshedDocuments((current) => ({ ...current, [documentId]: core.document }));
       setMetadataRefresh({
         documentId, state: 'ready', analysis: core.analysis.status, document: core.document,
       });
@@ -471,7 +486,8 @@ export default function ActionsWorkflow() {
   }, [activeDocumentId, refreshDocumentMetadata]);
 
   const metadataStatus = metadataRefresh?.documentId === activeDocumentId ? metadataRefresh : null;
-  const liveDocument = metadataStatus?.document;
+  const liveDocument = metadataStatus?.document
+    ?? (activeDocumentId === null ? undefined : refreshedDocuments[activeDocumentId]);
   const metadataControls = activeDocumentId === null ? null : (
     <>
       <span role="status">
@@ -695,7 +711,25 @@ export default function ActionsWorkflow() {
     : '';
   const relatedDocuments = selectedAction?.linked_documents?.filter(
     (document) => document.document_id !== selectedGroup?.documentId,
-  ) ?? [];
+  ).map((document) => {
+    const refreshed = refreshedDocuments[document.document_id];
+    if (!refreshed) return document;
+    const metadata = {
+      title: refreshed.title,
+      correspondent: refreshed.correspondent_value?.name ?? null,
+      document_type: refreshed.document_type_value?.name ?? null,
+      document_date: refreshed.created,
+    };
+    return {
+      ...document,
+      ...metadata,
+      document_summary: document.document_summary ? {
+        ...document.document_summary,
+        ...metadata,
+        date_label: refreshed.created ? formatDate(refreshed.created) : 'Not set',
+      } : undefined,
+    };
+  }) ?? [];
   const actionTypes = [...new Set<string>([
     ...DOCUMENT_ACTION_TYPES,
     ...actions.map((action) => normalizeDocumentActionType(action.action_type)),
@@ -830,7 +864,7 @@ export default function ActionsWorkflow() {
             <div className="document-workspace-queue">
               {todoError ? <ErrorState message={`TODO documents unavailable: ${todoError}`} onRetry={() => void loadData()} /> : null}
               {lifecycleFilter === 'pending' && !dueFilters.length && !typeFilters.length ? matchingTodoDocuments.map((document) => {
-                const currentDocument = document.id === activeDocumentId ? liveDocument : undefined;
+                const currentDocument = refreshedDocuments[document.id];
                 const createdDate = currentDocument ? currentDocument.created : document.created;
                 return (
                 <button
@@ -876,7 +910,7 @@ export default function ActionsWorkflow() {
                 const snoozed = group.actions.filter((action) => statusMatches(action, 'snoozed')).length;
                 const resolved = group.actions.filter((action) => statusMatches(action, 'resolved')).length;
                 const amount = group.matchingActions.reduce((sum, action) => sum + (action.amount || 0), 0);
-                const currentDocument = group.documentId === activeDocumentId ? liveDocument : undefined;
+                const currentDocument = refreshedDocuments[group.documentId];
                 const createdDate = currentDocument ? currentDocument.created : groupDocumentDate(group);
                 const lifecycle = [
                   pending ? `${pending} pending` : '',
@@ -1105,6 +1139,7 @@ export default function ActionsWorkflow() {
                   content: (
                     <DocumentActionsTab
                       documentId={selectedGroup.documentId}
+                      documentTitle={liveDocument ? liveDocument.title : selectedAction.document_title}
                       relatedDocuments={relatedDocuments}
                       actions={selectedGroup.actions}
                       selectedActionId={selectedAction.id}
