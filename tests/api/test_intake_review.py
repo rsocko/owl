@@ -689,6 +689,7 @@ def test_suggestions_rank_receipt_evidence_beyond_first_page(client, mock_paperl
     assert response.status_code == 200
     first = response.json()["candidates"][0]
     assert first["document"]["id"] == 500
+    assert str(first["document"]["amount"]) == "82.45"
     assert {"amount_match", "on_or_after_document_date", "possible_payment_receipt"} <= set(
         first["recommendation"]["reason_codes"]
     )
