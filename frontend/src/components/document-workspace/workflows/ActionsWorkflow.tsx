@@ -1,3 +1,4 @@
+import { parseApiDate } from '../../../lib/dateTime';
 import * as Popover from '@radix-ui/react-popover';
 import {
   Check,
@@ -161,7 +162,7 @@ function normalizedStatus(value?: string | null) {
 
 function formatDate(value?: string | null) {
   if (!value) return 'No due date';
-  const parsed = new Date(value.includes('T') ? value : `${value}T00:00:00`);
+  const parsed = parseApiDate(value);
   if (Number.isNaN(parsed.getTime())) return value;
   return parsed.toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' });
 }
@@ -249,7 +250,7 @@ function groupAmount(group: DocumentGroup) {
 }
 
 function groupCreatedAt(group: DocumentGroup) {
-  return Math.max(...group.matchingActions.map((action) => Date.parse(action.created_at ?? '') || 0));
+  return Math.max(...group.matchingActions.map((action) => parseApiDate(action.created_at ?? '').getTime() || 0));
 }
 
 function sortDocumentGroups(groups: DocumentGroup[], sort: ActionSort) {

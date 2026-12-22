@@ -13,6 +13,8 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator, model_valida
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from doc_intelligence_hub.core.datetime_utils import serialize_utc_datetime
+
 from .database import (
     Action,
     ActionLifecycleEvent,
@@ -1028,11 +1030,11 @@ class PaymentReconciliationService:
         if raw_search_context and raw_search_context.get("searchedAt"):
             checked_at = raw_search_context["searchedAt"]
         elif latest_run and latest_run.updated_at:
-            checked_at = latest_run.updated_at.isoformat()
+            checked_at = serialize_utc_datetime(latest_run.updated_at)
         elif latest_evidence:
-            checked_at = latest_evidence.source_as_of.isoformat()
+            checked_at = serialize_utc_datetime(latest_evidence.source_as_of)
         stale_after = (
-            (latest_evidence.source_as_of + timedelta(days=7)).isoformat()
+            serialize_utc_datetime(latest_evidence.source_as_of + timedelta(days=7))
             if latest_evidence
             else None
         )

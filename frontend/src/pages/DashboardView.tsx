@@ -1,3 +1,4 @@
+import { parseApiDate } from '../lib/dateTime';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   Badge,
@@ -62,7 +63,7 @@ interface DashboardResponse {
 
 function formatRelativeTime(isoStr: string | null): string {
   if (!isoStr) return '';
-  const diff = Date.now() - new Date(isoStr).getTime();
+  const diff = Date.now() - parseApiDate(isoStr).getTime();
   const minutes = Math.floor(diff / 60000);
   if (minutes < 1) return 'just now';
   if (minutes < 60) return `${minutes}m ago`;
