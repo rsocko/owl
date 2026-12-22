@@ -103,6 +103,25 @@ beforeEach(() => {
 });
 
 describe('Needs Review actions', () => {
+  it('warns before unloading an unsaved action correction', async () => {
+    queueMock.mockResolvedValue({
+      items: [{
+        id: 'action-review-1', item_type: 'action_classification', priority: 80,
+        status: 'pending', source: 'action_queue', target_type: 'action', target_id: '42',
+        reason: 'Uncertain', metadata: { document_id: 777, title: 'Uncertain bill', action_type: 'TASK' },
+        deferred_until: null, resolved_at: null, resolved_action: null, created_at: null,
+      }],
+      count: 1, total: 1, offset: 0, limit: 200,
+    });
+    render(
+      <MemoryRouter initialEntries={['/needs-review?item=action-review-1']}>
+        <DocumentWorkspace mode="review" />
+      </MemoryRouter>,
+    );
+    fireEvent.change(await screen.findByLabelText('Corrected task name'), { target: { value: 'Edited action' } });
+    expect(window.dispatchEvent(new Event('beforeunload', { cancelable: true }))).toBe(false);
+  });
+
   it('edits Details directly and protects the draft when switching tabs', async () => {
     queueMock.mockResolvedValue({
       items: [{
@@ -119,6 +138,7 @@ describe('Needs Review actions', () => {
       </MemoryRouter>,
     );
     fireEvent.click(await screen.findByRole('tab', { name: 'Details' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Edit Title: Uncertain bill' }));
     fireEvent.change(await screen.findByLabelText('Title'), { target: { value: 'Corrected bill' } });
     fireEvent.click(screen.getByRole('tab', { name: 'Actions' }));
     expect(await screen.findByText('Save or discard details edits before switching tabs.')).toBeInTheDocument();

@@ -1,7 +1,8 @@
-import { Check, ChevronRight, Plus, RefreshCw, Search, X } from 'lucide-react';
-import { useState, type Dispatch, type SetStateAction } from 'react';
+import { Check, ChevronRight, Pencil, Plus, RefreshCw, Search, X } from 'lucide-react';
+import { useEffect, useRef, useState, type Dispatch, type ReactNode, type SetStateAction } from 'react';
 import CurrencyInput from '../CurrencyInput';
 import { ACCOUNT_IDENTIFIER_CLASSES, type AccountIdentifierClass } from '../../lib/accountIdentifier';
+import { formatUsdCurrency } from '../../lib/currency';
 import '../../styles/document-workspace-inbox.css';
 
 import type { IntakeCore, MetadataDraft, Suggestion, TaxonomyKind, TaxonomyValue } from './documentDetailsModel';
@@ -27,6 +28,33 @@ function contrastText(colour: string | null): string {
   const hex = colour.slice(1);
   const [r, g, b] = [0, 2, 4].map((index) => Number.parseInt(hex.slice(index, index + 2), 16));
   return (r * 299 + g * 587 + b * 114) / 1000 > 150 ? '#172033' : '#ffffff';
+}
+
+function InlineField({ label, value, disabled, children, preview }: {
+  label: string;
+  value: string;
+  disabled: boolean;
+  children: ReactNode;
+  preview?: ReactNode;
+}) {
+  const [editing, setEditing] = useState(false);
+  const editor = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (editing) editor.current?.querySelector<HTMLElement>('input, select, textarea')?.focus();
+  }, [editing]);
+  return (
+    <div className="intake-inline-field">
+      {!editing ? (
+        <button type="button" className="intake-inline-value" disabled={disabled}
+          aria-label={`Edit ${label}: ${value || 'Not set'}`} onClick={() => setEditing(true)}>
+          <span>{label}</span>
+          <strong>{preview || value || 'Not set'}</strong>
+          {!disabled ? <Pencil aria-hidden="true" size={13} /> : null}
+        </button>
+      ) : null}
+      <div ref={editor} hidden={!editing}>{children}</div>
+    </div>
+  );
 }
 
 function SuggestionLinks({
@@ -105,7 +133,11 @@ function CreatableCombobox({
               setQuery(event.target.value);
               setOpen(true);
             }}
-            onBlur={() => window.setTimeout(() => setOpen(false), 120)}
+            onBlur={(event) => {
+              const input = event.currentTarget;
+              window.setTimeout(() => { if (document.activeElement !== input) setOpen(false); }, 120);
+            }}
+            onClick={() => setOpen(true)}
           />
           {value ? (
             <button
@@ -254,7 +286,11 @@ function TagPicker({
               setQuery(event.target.value);
               setOpen(true);
             }}
-            onBlur={() => window.setTimeout(() => setOpen(false), 120)}
+            onBlur={(event) => {
+              const input = event.currentTarget;
+              window.setTimeout(() => { if (document.activeElement !== input) setOpen(false); }, 120);
+            }}
+            onClick={() => setOpen(true)}
           />
         </div>
         {open ? (
@@ -325,6 +361,14 @@ export default function DocumentDetailsFields({
     || Boolean(metadata.customFields[String(field.field)])
     || addedFields.includes(String(field.field));
   const addable = fields.filter((field) => field.editable && !visibleField(field));
+  const nameFor = (values: TaxonomyValue[], id: string) => values.find((item) => String(item.id) === id)?.name || '';
+  const customDisplay = (field: typeof fields[number]) => {
+    const value = metadata.customFields[String(field.field)] || '';
+    if (field.data_type === 'select') return field.options?.find((option) => String(option.id) === value)?.label || value;
+    if (field.data_type === 'boolean') return value === 'true' ? 'Yes' : value === 'false' ? 'No' : '';
+    if (field.field_key === 'document_amount' && value) return formatUsdCurrency(value) || value;
+    return value;
+  };
   return (
                       <div className="intake-metadata-panel">
                         {loadingSuggestions ? <div className="intake-inline-state"><RefreshCw className="intake-spin" size={15} /> Loading Paperless suggestions in the background…</div> : null}
@@ -338,31 +382,54 @@ export default function DocumentDetailsFields({
                         ) : null}
 
                         <div className="intake-form-grid">
-                          <label className="intake-field intake-field-wide">
-                            <span>Title</span>
-                            <input value={metadata.title} disabled={!core.write_enabled} onChange={(event) => setMetadata({ ...metadata, title: event.target.value })} />
+                          <div className="intake-field-wide">
+                            <InlineField label="Title" value={metadata.title} disabled={!core.write_enabled}>
+                              <label className="intake-field"><span>Title</span>
+                                <input value={metadata.title} disabled={!core.write_enabled} onChange={(event) => setMetadata({ ...metadata, title: event.target.value })} />
+                              </label>
+                            </InlineField>
                             <SuggestionLinks field="title" suggestions={suggestions} busy={!core.write_enabled || busyKey.startsWith('suggestion-')} onApply={(suggestion) => void applySuggestion(suggestion)} />
-                          </label>
-                          <label className="intake-field">
-                            <span>Document date</span>
-                            <input type="date" value={metadata.created} disabled={!core.write_enabled} onChange={(event) => setMetadata({ ...metadata, created: event.target.value })} />
-                            <SuggestionLinks field="created" suggestions={suggestions} busy={!core.write_enabled || busyKey.startsWith('suggestion-')} onApply={(suggestion) => void applySuggestion(suggestion)} />
-                          </label>
+                          </div>
                           <div>
+                            <InlineField label="Document date" value={metadata.created} disabled={!core.write_enabled}>
+                              <label className="intake-field"><span>Document date</span>
+                                <input type="date" value={metadata.created} disabled={!core.write_enabled} onChange={(event) => setMetadata({ ...metadata, created: event.target.value })} />
+                              </label>
+                            </InlineField>
+                            <SuggestionLinks field="created" suggestions={suggestions} busy={!core.write_enabled || busyKey.startsWith('suggestion-')} onApply={(suggestion) => void applySuggestion(suggestion)} />
+                          </div>
+                          <div>
+                            <InlineField label="Correspondent" value={nameFor(core.taxonomies.correspondents, metadata.correspondent)} disabled={!core.write_enabled}>
                             <CreatableCombobox label="Correspondent" value={metadata.correspondent} values={core.taxonomies.correspondents} disabled={!core.write_enabled} onChange={(value) => setMetadata({ ...metadata, correspondent: value })} onCreate={(name) => createTaxonomy('correspondent', name)} />
+                            </InlineField>
                             <SuggestionLinks field="correspondent" suggestions={suggestions} busy={!core.write_enabled || busyKey.startsWith('suggestion-')} onApply={(suggestion) => void applySuggestion(suggestion)} />
                           </div>
                           <div>
+                            <InlineField label="Document type" value={nameFor(core.taxonomies.document_types, metadata.document_type)} disabled={!core.write_enabled}>
                             <CreatableCombobox label="Document type" value={metadata.document_type} values={core.taxonomies.document_types} disabled={!core.write_enabled} onChange={(value) => setMetadata({ ...metadata, document_type: value })} onCreate={(name) => createTaxonomy('document_type', name)} />
+                            </InlineField>
                             <SuggestionLinks field="document_type" suggestions={suggestions} busy={!core.write_enabled || busyKey.startsWith('suggestion-')} onApply={(suggestion) => void applySuggestion(suggestion)} />
                           </div>
                           <div>
+                            <InlineField label="Storage path" value={nameFor(core.taxonomies.storage_paths, metadata.storage_path)} disabled={!core.write_enabled}>
                             <CreatableCombobox label="Storage path" value={metadata.storage_path} values={core.taxonomies.storage_paths} disabled={!core.write_enabled} onChange={(value) => setMetadata({ ...metadata, storage_path: value })} onCreate={(name) => createTaxonomy('storage_path', name)} />
+                            </InlineField>
                             <SuggestionLinks field="storage_path" suggestions={suggestions} busy={!core.write_enabled || busyKey.startsWith('suggestion-')} onApply={(suggestion) => void applySuggestion(suggestion)} />
                           </div>
                         </div>
 
-                        <TagPicker selectedIds={metadata.tags} values={core.taxonomies.tags} disabled={!core.write_enabled} onChange={(tags) => setMetadata({ ...metadata, tags })} onCreate={(name) => createTaxonomy('tag', name)} />
+                        <InlineField label="Tags" value={metadata.tags.map((id) => nameFor(core.taxonomies.tags, id)).filter(Boolean).join(', ')} disabled={!core.write_enabled}
+                          preview={metadata.tags.length ? metadata.tags.map((id) => {
+                            const tag = core.taxonomies.tags.find((item) => String(item.id) === id);
+                            if (!tag) return null;
+                            const colour = normalizeTagColour(tag);
+                            return <span className="intake-tag-pill" key={id} title={tag.name}
+                              style={{ backgroundColor: colour || undefined, borderColor: colour || undefined, color: contrastText(colour) }}>
+                              {tagHierarchy(tag.name).leaf}
+                            </span>;
+                          }) : undefined}>
+                          <TagPicker selectedIds={metadata.tags} values={core.taxonomies.tags} disabled={!core.write_enabled} onChange={(tags) => setMetadata({ ...metadata, tags })} onCreate={(name) => createTaxonomy('tag', name)} />
+                        </InlineField>
                         <SuggestionLinks field="tags" suggestions={suggestions} busy={!core.write_enabled || busyKey.startsWith('suggestion-')} onApply={(suggestion) => void applySuggestion(suggestion)} />
 
                         {fields.length ? (
@@ -386,7 +453,8 @@ export default function DocumentDetailsFields({
                             ) : null}
                           <div className="intake-form-grid intake-review-fields">
                             {group.fields.map((field) => field.editable ? (
-                              field.field_key === 'account_identifier' ? (
+                              <InlineField key={field.field} label={field.name} value={customDisplay(field)} disabled={!core.write_enabled}>
+                              {field.field_key === 'account_identifier' ? (
                                 <div className="intake-field" key={field.field}>
                                   <label className="intake-field-label" htmlFor={`review-field-${field.field}`}>
                                     {field.name}
@@ -460,8 +528,10 @@ export default function DocumentDetailsFields({
                                       onChange={(event) => setMetadata({ ...metadata, customFields: { ...metadata.customFields, [String(field.field)]: event.target.value } })}
                                     />
                                   )}
+                                  {field.data_type === 'documentlink' ? <small>Document IDs, separated by commas.</small> : null}
                                 </label>
-                              )
+                              )}
+                              </InlineField>
                             ) : (
                               <div className="intake-readonly-field" key={field.field}>
                                 <span>{field.name}{field.audit ? ' · audit' : ''}</span>

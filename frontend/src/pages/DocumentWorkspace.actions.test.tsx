@@ -229,6 +229,7 @@ describe('DocumentWorkspace actions mode', () => {
     fireEvent.click(await screen.findByRole('tab', { name: 'Details' }));
     fireEvent.click(await screen.findByText('Other fields'));
     fireEvent.change(screen.getByLabelText('Add field'), { target: { value: '20' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Edit Verified: Not set' }));
     fireEvent.change(screen.getByLabelText('Verified'), { target: { value: 'false' } });
     fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
     await waitFor(() => expect(saveDocumentMock).toHaveBeenCalledWith(101, expect.objectContaining({

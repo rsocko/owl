@@ -141,7 +141,7 @@ _HIDDEN_CUSTOM_FIELD_NAMES = {
     "Obligation Role",
 }
 _ORDINARY_CUSTOM_FIELD_TYPES = {
-    "string", "url", "date", "boolean", "integer", "float", "decimal", "monetary",
+    "string", "url", "date", "boolean", "integer", "float", "decimal", "monetary", "documentlink",
 }
 
 
@@ -596,6 +596,10 @@ def _validate_ordinary_custom_value(definition: dict[str, Any], value: Any) -> A
                 return value
         if field_type == "integer" and isinstance(value, int) and not isinstance(value, bool):
             return value
+        if field_type == "documentlink" and isinstance(value, list):
+            if all(isinstance(item, int) and not isinstance(item, bool) and item > 0 for item in value) \
+                    and len(value) == len(set(value)):
+                return value
         if field_type in {"float", "decimal", "monetary"} and not isinstance(value, bool):
             number = Decimal(str(value))
             if number.is_finite():

@@ -29,4 +29,23 @@ describe('ordinary custom field drafts', () => {
       { field: 3, value: 7 },
     ]);
   });
+
+  it('sends document links as IDs and rejects invalid or duplicate IDs', () => {
+    const core: IntakeCore = {
+      document: {
+        id: 1, title: 'Document', modified: 'rev', tags: [],
+        review_fields: [{ field: 4, name: 'Links', value: [7, 9], data_type: 'documentlink', editable: true, audit: false }],
+      },
+      taxonomies: { tags: [], correspondents: [], document_types: [], storage_paths: [], custom_fields: [] },
+      preview_url: '/preview/1', write_enabled: true,
+      analysis: { status: 'fresh', available: true, reasons: [], analyzer_version: '', current_source_fingerprint: '' },
+    };
+    const baseline = initialMetadata(core);
+    const draft = { ...baseline, customFields: { '4': '7, 12' } };
+    expect(sparseMetadataPatch(draft, baseline, core, 'service_account')).toEqual({
+      metadata: { custom_fields: [{ field: 4, value: [7, 12] }] },
+      base_metadata: { custom_fields: [{ field: 4, value: [7, 9] }] },
+    });
+    expect(() => sparseMetadataPatch({ ...draft, customFields: { '4': '7, 7' } }, baseline, core, 'service_account')).toThrow('distinct document IDs');
+  });
 });

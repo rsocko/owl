@@ -445,7 +445,18 @@ export default function ReviewWorkflow() {
   const [additionalActionCorrections, setAdditionalActionCorrections] = useState<ActionCorrectionDraft[]>([]);
   const [documentTab, setDocumentTab] = useState<ReviewDocumentTab>('actions');
   const [detailsDirty, setDetailsDirty] = useState(false);
-  useUnsavedWorkspaceWarning(detailsDirty);
+  const selectedItem = useMemo(
+    () => items.find((item) => item.id === selectedId) ?? null,
+    [items, selectedId],
+  );
+  const detectedActionCorrection = useMemo(
+    () => actionCorrectionDraft(selectedItem),
+    [selectedItem],
+  );
+  const actionCorrectionIsDirty = (actionCorrection !== null
+    && !actionDraftsMatch(actionCorrection, detectedActionCorrection))
+    || additionalActionCorrections.length > 0;
+  useUnsavedWorkspaceWarning(detailsDirty || actionCorrectionIsDirty);
 
   // UI state
   const [collapsed, setCollapsed] = useState(false);
@@ -462,8 +473,8 @@ export default function ReviewWorkflow() {
   const [pendingThreshold, setPendingThreshold] = useState(false);
 
   const handleTypeFilterChange = (value: string) => {
-    if (detailsDirty) {
-      setToast({ message: 'Save or discard details edits before changing the queue.', tone: 'error' });
+    if (detailsDirty || actionCorrectionIsDirty) {
+      setToast({ message: 'Save or discard edits before changing the queue.', tone: 'error' });
       return;
     }
     const nextType = itemTypeFilterFromQuery(value);
@@ -479,8 +490,8 @@ export default function ReviewWorkflow() {
   };
 
   const handleStatusFilterChange = (value: StatusFilter) => {
-    if (detailsDirty) {
-      setToast({ message: 'Save or discard details edits before changing the queue.', tone: 'error' });
+    if (detailsDirty || actionCorrectionIsDirty) {
+      setToast({ message: 'Save or discard edits before changing the queue.', tone: 'error' });
       return;
     }
     setStatusFilter(value);
@@ -491,8 +502,8 @@ export default function ReviewWorkflow() {
   };
 
   const handleSearchChange = (value: string) => {
-    if (detailsDirty) {
-      setToast({ message: 'Save or discard details edits before changing the queue.', tone: 'error' });
+    if (detailsDirty || actionCorrectionIsDirty) {
+      setToast({ message: 'Save or discard edits before changing the queue.', tone: 'error' });
       return;
     }
     const nextParams = new URLSearchParams(searchParams);
@@ -503,8 +514,8 @@ export default function ReviewWorkflow() {
   };
 
   const handleOcrReviewStatusChange = (value: OcrReviewStatusFilter) => {
-    if (detailsDirty) {
-      setToast({ message: 'Save or discard details edits before changing the queue.', tone: 'error' });
+    if (detailsDirty || actionCorrectionIsDirty) {
+      setToast({ message: 'Save or discard edits before changing the queue.', tone: 'error' });
       return;
     }
     const nextParams = new URLSearchParams(searchParams);
@@ -515,8 +526,8 @@ export default function ReviewWorkflow() {
   };
 
   const selectItem = useCallback((itemId: string | null) => {
-    if (detailsDirty && itemId !== selectedId) {
-      setToast({ message: 'Save or discard details edits before opening another item.', tone: 'error' });
+    if ((detailsDirty || actionCorrectionIsDirty) && itemId !== selectedId) {
+      setToast({ message: 'Save or discard edits before opening another item.', tone: 'error' });
       return;
     }
     setSelectedId(itemId);
@@ -524,7 +535,7 @@ export default function ReviewWorkflow() {
     if (itemId) nextParams.set('item', itemId);
     else nextParams.delete('item');
     setSearchParams(nextParams, { replace: true });
-  }, [detailsDirty, selectedId, searchParams, setSearchParams]);
+  }, [actionCorrectionIsDirty, detailsDirty, selectedId, searchParams, setSearchParams]);
 
   const changeDocumentTab = (key: string) => {
     if (detailsDirty && key !== documentTab) {
@@ -590,11 +601,6 @@ export default function ReviewWorkflow() {
   // Selection helpers
   // ------------------------------------------------------------------
 
-  const selectedItem = useMemo(
-    () => items.find((item) => item.id === selectedId) ?? null,
-    [items, selectedId],
-  );
-
   useEffect(() => {
     setDocumentTab(selectedItem?.item_type === 'ocr_quality_review' ? 'ocr' : 'actions');
   }, [selectedItem?.id, selectedItem?.item_type]);
@@ -610,12 +616,6 @@ export default function ReviewWorkflow() {
   );
   const selectedReviewCanResolve = selectedItem?.item_type !== 'action_classification'
     || ['pending', 'deferred'].includes(selectedItem.status);
-  const detectedActionCorrection = useMemo(
-    () => actionCorrectionDraft(selectedItem),
-    [selectedItem],
-  );
-  const actionCorrectionIsDirty = !actionDraftsMatch(actionCorrection, detectedActionCorrection)
-    || additionalActionCorrections.length > 0;
   const actionCorrectionMissingRequirement = actionCorrection
     ? [actionCorrection, ...additionalActionCorrections]
       .map((draft, index) => actionDraftRequirement(draft, index))

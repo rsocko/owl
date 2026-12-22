@@ -1230,6 +1230,25 @@ def test_ordinary_select_only_accepts_configured_option_ids(client, mock_paperle
     mock_paperless.update_document.assert_not_awaited()
 
 
+def test_ordinary_document_links_are_validated_and_preserved(client, mock_paperless):
+    mock_paperless.get_document.return_value = _document(custom_fields=[{"field": 20, "value": [7]}])
+    mock_paperless.list_custom_fields.return_value = [{"id": 20, "name": "Supporting links", "data_type": "documentlink"}]
+    payload = {
+        "expected_modified": "2026-10-16T12:00:00Z",
+        "metadata": {"custom_fields": [{"field": 20, "value": [7, 12]}]},
+        "disposition": "save",
+    }
+    response = client.put("/api/intake/documents/42", json=payload)
+    assert response.status_code == 200
+    assert mock_paperless.update_document.await_args.args[1]["custom_fields"] == [{"field": 20, "value": [7, 12]}]
+    mock_paperless.update_document.reset_mock()
+    payload["metadata"]["custom_fields"][0]["value"] = [7, 7]
+    response = client.put("/api/intake/documents/42", json=payload)
+    assert response.status_code == 422
+    assert response.json()["error"]["code"] == "invalid_custom_field_value"
+    mock_paperless.update_document.assert_not_awaited()
+
+
 @pytest.mark.parametrize(
     ("name", "field_type", "value", "code"),
     [
