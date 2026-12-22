@@ -92,8 +92,11 @@ The **Related** tab in Action Review and Inbox Review shows suggested and linked
 documents as they become available. A quick check and a deeper reference check run
 independently; use **Stop checking** to cancel suggestions without hiding links or
 stopping manual search. You can dismiss a suggestion and restore it from **Show
-dismissed**. Dismissal only hides that suggestion for the document pair; it does not
-delete a link, block automatic linking, or prevent manual search.
+dismissed**. **Not related** hides both related and payment-evidence suggestions for
+the pair. Dismissing a possible receipt or check hides only payment-evidence
+suggestions; it can still appear in Related. Restore those suggestions from the
+respective dismissed list. Existing dismissals remain broad because their original
+scope was not recorded. Dismissal does not delete a link or prevent manual search.
 
 In a related document's preview, **Open in OWL** opens its document details in
 the current tab; **OWL in new tab** keeps the current workspace open. **Open in
@@ -122,6 +125,9 @@ Use **Replacement / supersedes** when the new document explicitly replaces the o
 Select **Payment receipt / evidence** to link each receipt to the invoice. OWL
 stores the relationship and attempts to project it to Paperless. Linking evidence
 does not itself complete the action; any offered completion is a separate choice.
+When payment evidence is opened, a user-linked document whose Paperless document
+type is Receipt is also recorded as payment evidence. Previously excluded or
+payment-dismissed documents are not automatically re-linked.
 
 Choose **Check for duplicates** in the Related tab's **Suggested** section to compare the current document
 with Paperless documents, including their Action Queue items. Matches use identical

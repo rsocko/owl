@@ -122,6 +122,77 @@ def test_propose_second_notice(client):
     assert proposal["priority_adjustment"] == 12
 
 
+def test_auto_links_user_related_receipt_once_without_completing_action(client, mock_paperless):
+    with get_action_queue_session() as db:
+        db.add(
+            Action(
+                document_id=10,
+                document_title="Utility notice",
+                action_type="PAY",
+                title="Pay utility",
+                status="pending",
+                version=1,
+                action_ready=True,
+                review_state="ready",
+                is_primary=True,
+            )
+        )
+        db.commit()
+    documents = {
+        10: {"id": 10, "title": "Utility notice", "document_type": 1},
+        20: {"id": 20, "title": "Payment record", "document_type": 2},
+    }
+    mock_paperless.get_document.side_effect = lambda document_id: documents[document_id]
+    mock_paperless.get_document_content.return_value = ""
+    mock_paperless.fetch_all_metadata.return_value = ({}, {}, {1: "Notice", 2: "Receipt"})
+    body = {"left_document_id": 10, "right_document_id": 20, "existing_relationship_only": True}
+    projection = {"synced": True, "status": "synced", "error": None, "error_code": None}
+    with (
+        patch(
+            "doc_intelligence_hub.api.routers.relationships.project_relationships_to_paperless",
+            new=AsyncMock(return_value=projection),
+        ),
+        patch(
+            "doc_intelligence_hub.api.routers.relationships.make_paperless_client",
+            return_value=mock_paperless,
+        ),
+    ):
+        assert client.post("/api/relationships/payment-evidence", json=body).status_code == 409
+        create_document_relationship(
+            source_document_id=10,
+            target_document_id=20,
+            relationship_type="related",
+            provenance="user",
+            project_to_paperless=False,
+        )
+        dismissal = "/api/intake/documents/10/relationship-dismissals/20?scope=payment"
+        assert client.put(dismissal).status_code == 200
+        assert client.post("/api/relationships/payment-evidence", json=body).json()["skipped"]
+        assert client.delete(dismissal).status_code == 200
+        response = client.post("/api/relationships/payment-evidence", json=body)
+        assert response.status_code == 200
+        assert response.json()["created"] is True
+        assert (
+            client.post("/api/relationships/payment-evidence", json=body).json()["skipped"] is True
+        )
+        with get_action_queue_session() as db:
+            action = db.query(Action).filter_by(document_id=10).one()
+            receipt = db.query(ObligationDocument).filter_by(document_id=20).one()
+            assert action.status == "pending"
+            assert receipt.role == "receipt"
+            version = action.version
+            receipt.excluded = True
+            db.commit()
+        assert (
+            client.post("/api/relationships/payment-evidence", json=body).json()["skipped"] is True
+        )
+        with get_action_queue_session() as db:
+            assert db.query(Action).filter_by(document_id=10).one().version == version
+            assert db.query(ObligationDocument).filter_by(document_id=20).one().excluded
+        documents[20]["document_type"] = 1
+        assert client.post("/api/relationships/payment-evidence", json=body).status_code == 409
+
+
 def test_manual_payment_evidence_link_offers_obligation_completion(client, mock_paperless):
     db = get_action_queue_session()
     try:
