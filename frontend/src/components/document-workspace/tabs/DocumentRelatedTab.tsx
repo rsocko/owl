@@ -58,7 +58,7 @@ export default function DocumentRelatedTab({
                   .join(' · ')}
               </small>
             </span>
-            <span className="workspace-related-preview"><Eye size={16} aria-hidden="true" /> Preview</span>
+            <span className="workspace-related-preview"><Eye size={16} aria-hidden="true" /> View</span>
           </button>
         );
       }) : <EmptyState title="No other documents" desc={emptyDescription} />}

@@ -61,6 +61,41 @@ def test_related_document_inbox_status_uses_paperless_tags(tags, expected):
     assert payload["in_inbox"] is expected
 
 
+@pytest.mark.parametrize("invoice_number", ["INV-42", 2048])
+def test_related_document_payload_exposes_structured_fields_without_title_inference(invoice_number):
+    taxonomies = {
+        "correspondents": [],
+        "document_types": [],
+        "tags": [],
+        "custom_fields": [
+            {"id": 101, "name": "Invoice Number"},
+            {"id": 102, "name": "Amount"},
+            {"id": 103, "name": "Document Date"},
+            {"id": 104, "name": "Currency"},
+        ],
+    }
+    payload = intake_review._relationship_document_payload(
+        _document(
+            created="2026-03-02",
+            custom_fields=[
+                {"field": 101, "value": invoice_number},
+                {"field": 102, "value": "0.00"},
+                {"field": 103, "value": "2026-01-01"},
+                {"field": 104, "value": "USD"},
+            ],
+        ),
+        taxonomies,
+    )
+    assert payload["invoice_number"] == str(invoice_number)
+    assert payload["amount"] == "0.00"
+    assert payload["currency"] == "USD"
+    assert payload["document_date"] == "2026-01-01"
+    title_only = intake_review._relationship_document_payload(
+        _document(title="Invoice INV-42", custom_fields=[]), taxonomies
+    )
+    assert title_only["invoice_number"] is None
+
+
 def test_related_documents_endpoint_returns_current_inbox_status(
     client, mock_paperless, monkeypatch
 ):

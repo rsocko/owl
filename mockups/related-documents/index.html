@@ -1,0 +1,99 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Related documents: current vs proposed | OWL</title>
+  <link rel="stylesheet" href="review.css">
+</head>
+<body>
+  <header class="review-header">
+    <a href="../index.html">OWL mockups</a>
+    <span>Design review only &middot; Nothing is saved</span>
+  </header>
+  <main>
+    <h1>Related documents &amp; suggestions</h1>
+    <p class="intro">Compare layouts and try different linked-item counts. Documents, thumbnails, amounts, and scores are illustrative, not live records.</p>
+    <div class="review-controls">
+      <div class="view-controls" role="group" aria-label="Comparison view">
+        <button data-view="both" aria-pressed="true">Compare</button>
+        <button data-view="current" aria-pressed="false">Current</button>
+        <button data-view="proposed" aria-pressed="false">Proposed</button>
+      </div>
+      <label>Linked-item example
+        <select id="scenario">
+          <option value="0">0 linked</option>
+          <option value="1">1 linked</option>
+          <option value="3">3 linked</option>
+          <option value="5" selected>5 linked &middot; filters appear</option>
+        </select>
+      </label>
+      <button id="reset">Reset example</button>
+      <label>Async example
+        <select id="async-outcome" title="Applies to the next add or sync retry. OWL save failure applies only to adding.">
+          <option value="success">Successful save &amp; sync</option>
+          <option value="paperless_error">Paperless sync fails</option>
+          <option value="owl_error">OWL save fails</option>
+        </select>
+      </label>
+    </div>
+    <div class="source-context">
+      <strong>Current document: Invoice #7877 &middot; Lima Brothers Irrigation</strong>
+      <span>Invoice / Bill &middot; $2,500.00 USD &middot; Dec 16, 2025</span>
+    </div>
+    <div class="comparison" data-view="both">
+      <section class="comparison-column current" aria-labelledby="current-title">
+        <div class="column-heading"><h2 id="current-title">Current</h2><span>Existing layout &middot; View labels standardized</span></div>
+        <div class="workspace" id="current-panel"></div>
+      </section>
+      <section class="comparison-column proposed" aria-labelledby="proposed-title">
+        <div class="column-heading"><h2 id="proposed-title">Proposed</h2><span>Same records &middot; clearer evidence</span></div>
+        <div class="workspace" id="proposed-panel"></div>
+      </section>
+    </div>
+    <p id="feedback" role="status" aria-live="polite"></p>
+    <details class="design-notes">
+      <summary>Design decisions &amp; implementation dependencies</summary>
+      <div class="notes-grid">
+        <div>
+          <h3>Scan values, not reasons</h3>
+          <p>Vendor, amount, document date, and invoice reference use the TRX value/checkmark pattern. Thumbnails and relationship selection stay document-specific. Only verified exact matches receive a check; near dates, partial amounts, and inferred references do not.</p>
+          <p>The question-mark tooltip beside Suggested replaces the helper subhead and explains exact-match checks and date warnings. Confidence appears once per suggestion and expands to show its evidence; it is a matching score, not proof of payment.</p>
+        </div>
+        <div>
+          <h3>Document type is not relationship type</h3>
+          <p>A Receipt can be linked as Payment evidence or Related document. An Invoice can be a Possible duplicate or a Replacement. Linked items default to compact two-column cards without match explanations; List and Timeline are optional. Narrow panels use one column.</p>
+          <p>Document type uses the same neutral bordered label on linked items and suggestions. Relationship uses a colored label and matching full card border on linked items; suggestions have matching swatches in the relationship dropdown and a colored selected value. Production should reuse the search-page tag dropdown's react-select formatOptionLabel pattern. Color identifies the relationship, not payment status.</p>
+          <p>More than 3 items reveals separate Type and Relationship filters plus sorting and optional grouping. Controls stay visible when filtering reduces the count. Timeline always uses oldest-first document dates and disables conflicting group/sort controls; it is not proof of a lifecycle. Missing dates and scores sort last.</p>
+        </div>
+        <div>
+          <h3>What current code actually provides</h3>
+          <p>DocumentRelationshipsPanel has candidate confidence, reason codes, optional amount, created date, and document_date. Its cards render created, not document_date. Candidate cards show an amount when supplied; linked cards omit it. Generic relationship labels collapse several underlying types.</p>
+          <p>The current reconstruction keeps the existing Lifecycle / Related &amp; similar split and suggested-card labels. View replaces Preview / Open PDF on all mockup thumbnails, including accessible labels and the document viewer; the current column otherwise retains the existing layout. Apply that same wording consistently when implementing the production UX. The provided screenshot has no amounts; the fixtures intentionally include some to demonstrate the current amount rendering branch.</p>
+        </div>
+        <div>
+          <h3>Date gaps &amp; duplicate scanning</h3>
+          <p>Suggestions show the signed day gap against the current invoice. Only receipt/invoice gaps of 60 or more days are highlighted: red for receipts before the invoice, amber for other long gaps. Short offsets in either direction remain neutral and have no warning banner. The 60-day threshold is a proposed mockup rule, not an existing backend policy. Prepayments are possible, so warnings never disable linking or silently change confidence.</p>
+          <p>Confidence uses the same bordered High/Medium/Low badge palette as TRX, with expandable evidence. The illustrative bands are 80+ / 60+ / below 60; production should use authoritative scoring tiers and consider date signals in its scorer, not recalculate percentages in the UI.</p>
+          <p>Automatic duplicate detection on ingestion is opt-in (duplicate_auto_detect defaults to false). The current Check for duplicates button calls a separate on-demand endpoint. It compares content checksums, correspondent/reference, correspondent/title/date, and correspondent/action/date, then merges new review candidates into suggestions without changing documents or actions. A shared invoice reference can also occur on a receipt, so a possible duplicate is not a confirmed duplicate. Keep this capability under More &gt; Run duplicate scan rather than repeat it as a primary action.</p>
+        </div>
+        <div>
+          <h3>Optimistic linking &amp; asynchronous sync</h3>
+          <p>Add link immediately moves the suggestion into linked items with Saving link in OWL. Once OWL confirms the durable relationship, the card shows Paperless syncing; success and failure stay explicit. A Paperless failure preserves the OWL link and offers Retry sync. An OWL save failure rolls back the optimistic item and restores its suggestion. Try each state with the Async example selector. All timing and failures here are simulated.</p>
+          <p>Production decision: linking remains server-confirmed because the current endpoints await Paperless projection and no durable background worker owns asynchronous saves. App-wide notices preserve pending saves and failures across document switches, warn before closing an unconfirmed save, and offer status checks or per-link sync retries. The optimistic flow above remains an illustrative future design, not the shipped save behavior.</p>
+        </div>
+        <div>
+          <h3>Required before production implementation</h3>
+          <p>Add structured invoice-reference and field-level match evidence to both candidate and linked-document payloads. Compare normalized references and same-currency exact amounts; do not derive a checkmark from a generic explicit-reference or amount-close reason. Prefer document_date with an explicitly labeled created-date fallback.</p>
+          <p>Preserve series membership, directional relationships, duplicate-review actions, search limitations, errors, and unavailable linked documents. Keep payment actions open after linking. This prototype only changes in-memory examples; it has no API writes.</p>
+        </div>
+      </div>
+    </details>
+  </main>
+  <dialog id="preview" aria-labelledby="preview-title">
+    <div class="dialog-heading"><h2 id="preview-title">Document view</h2><button id="close-preview">Close</button></div>
+    <div id="preview-content"></div>
+  </dialog>
+  <script src="review.js"></script>
+</body>
+</html>

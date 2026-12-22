@@ -4,6 +4,14 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import DocumentWorkspace from './DocumentWorkspace';
 import DocumentDetailsEditor from '../components/document-workspace/DocumentDetailsEditor';
 
+vi.mock('../lib/relationshipOperations', () => {
+  const empty: unknown[] = [];
+  return {
+    relationshipOperations: { subscribe: () => () => {}, snapshot: () => empty },
+    trackRelationshipOperation: async (_context: unknown, request: () => Promise<unknown>) => request(),
+  };
+});
+
 beforeEach(() => {
   vi.stubGlobal('fetch', vi.fn().mockImplementation(() => Promise.resolve(
     new Response('%PDF-1.4', { headers: { 'content-type': 'application/pdf' } }),
@@ -544,15 +552,15 @@ describe('DocumentWorkspace inbox mode', () => {
     renderPage('/inbox?document=1&tab=related');
 
     expect(await screen.findByText('September utility statement')).toBeInTheDocument();
-    expect(screen.getAllByText('Suggested')).toHaveLength(2);
+    expect(screen.getAllByText('Suggested')).toHaveLength(1);
 
     const suggested = screen.getByRole('heading', { name: 'Suggested' }).closest('details')!;
     fireEvent.click(within(suggested).getByRole('heading', { name: 'Suggested' }));
     expect(suggested).not.toHaveAttribute('open');
-    expect(within(suggested).getByText('1 suggestion')).toBeInTheDocument();
+    expect(within(suggested).getByText('1', { selector: '.related-count' })).toBeInTheDocument();
     fireEvent.click(within(suggested).getByRole('heading', { name: 'Suggested' }));
 
-    fireEvent.click(screen.getByRole('button', { name: 'Preview September utility statement' }));
+    fireEvent.click(screen.getByRole('button', { name: 'View September utility statement' }));
     expect(await screen.findByTitle('September utility statement')).toHaveAttribute(
       'src',
       expect.stringContaining('blob:'),
@@ -592,7 +600,7 @@ describe('DocumentWorkspace inbox mode', () => {
     ));
     renderPage('/inbox?document=1&tab=related');
     expect(await screen.findByText('Quick result')).toBeInTheDocument();
-    expect(screen.getByText('No related records yet.')).toBeInTheDocument();
+    expect(screen.getByText('No linked documents yet.')).toBeInTheDocument();
     expect(screen.getByText('Checking for related documents…')).toBeInTheDocument();
     const signal = relationshipCandidatesMock.mock.calls.find((call) => call[3]?.stage === 'references')?.[3]?.signal as AbortSignal;
     fireEvent.click(screen.getByRole('button', { name: 'Stop checking' }));
@@ -847,7 +855,8 @@ describe('DocumentWorkspace inbox mode', () => {
     });
     createRelationshipMock.mockResolvedValue({ created: true });
     renderPage('/inbox?document=1&tab=related');
-    fireEvent.change(await screen.findByLabelText('Relationship type for Correspondence'), { target: { value: 'related' } });
+    fireEvent.keyDown(await screen.findByLabelText('Relationship type for Correspondence'), { key: 'ArrowDown', code: 'ArrowDown' });
+    fireEvent.click(screen.getByRole('option', { name: 'Related document' }));
     fireEvent.click(screen.getByRole('button', { name: 'Add link' }));
     await waitFor(() => expect(createRelationshipMock).toHaveBeenCalledWith(
       expect.objectContaining({ source_document_id: 1, target_document_id: 7, relationship_type: 'related' }),
@@ -869,11 +878,11 @@ describe('DocumentWorkspace inbox mode', () => {
     expect(await screen.findByText(/In series:/)).toHaveTextContent('Monthly utility');
     const recent = await screen.findByLabelText('Recent series documents');
     expect(within(recent).queryByText(/Current statement/)).not.toBeInTheDocument();
-    const previous = within(recent).getByRole('button', { name: /Preview Previous statement/ });
+    const previous = within(recent).getByRole('button', { name: /View Previous statement/ });
     expect(previous).toHaveTextContent(new Date('2026-09-14T00:00:00').toLocaleDateString());
     expect(previous).not.toHaveTextContent('Previous statement');
     expect(previous).toHaveAttribute('title', 'Previous statement');
-    expect(within(recent).getByRole('button', { name: /Preview Undated statement/ })).toHaveTextContent('Undated #8');
+    expect(within(recent).getByRole('button', { name: /View Undated statement/ })).toHaveTextContent('Undated #8');
     fireEvent.click(previous);
     await waitFor(() => expect(fetch).toHaveBeenCalledWith(
       '/api/statements/documents/7/preview', expect.objectContaining({ signal: expect.any(AbortSignal) }),
@@ -997,7 +1006,7 @@ describe('DocumentWorkspace inbox mode', () => {
       }],
     });
     renderPage('/inbox?document=1&tab=related');
-    expect(await screen.findByText(/older pairwise link is not reviewed series membership/)).toBeInTheDocument();
+    expect(await screen.findByText(/Legacy pairwise link; not reviewed series membership/)).toBeInTheDocument();
     await waitFor(() => expect(screen.getByLabelText('Recurring series for linked Linked statement')).toHaveValue('series-1'));
     fireEvent.click(screen.getByRole('button', { name: 'Add both to series' }));
     await waitFor(() => expect(addSeriesMembersMock).toHaveBeenCalledWith('series-1', [1, 7]));

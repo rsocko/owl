@@ -1,6 +1,6 @@
 import { formatApiDateTime, parseApiDate } from '../lib/dateTime';
 import * as Popover from '@radix-ui/react-popover';
-import { Check, ChevronDown, CircleDollarSign, ExternalLink, History, Link2, MoreHorizontal, Plus, ReceiptText, RefreshCw, Tag, X } from 'lucide-react';
+import { Check, ChevronDown, CircleDollarSign, ExternalLink, History, Icon, Link2, MoreHorizontal, Plus, ReceiptText, RefreshCw, Tag, X } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { ApiError, endpoints } from '../lib/api';
 import {
@@ -228,6 +228,9 @@ function formatMatchReason(reason: string) {
     notprovided: 'not used',
   };
   const strength = strengthParts.join('');
+  if (kind === 'payee' && (strength === 'strong' || strength === 'partial')) {
+    return `${labels[kind]}: similar (${strength})`;
+  }
   return `${labels[kind] || kind}: ${strengths[strength] || strengthParts.join(' ')}`;
 }
 
@@ -979,8 +982,9 @@ function RelatedPaymentDocument({
   const title = item?.title || inboxDocument?.title || lookup?.title || `Document #${documentId}`;
   return (
     <article className="payment-receipt">
-      <button type="button" className="payment-receipt-thumb" onClick={() => onPreview(title)} aria-label={`Preview ${title}`}>
+      <button type="button" className="payment-receipt-thumb" onClick={() => onPreview(title)} aria-label={`View ${title}`}>
         <img src={endpoints.documents.thumbnailUrl(documentId)} alt="" loading="lazy" />
+        <span className="related-thumbnail-label">View</span>
       </button>
       <div>
         <strong>{title}</strong>
@@ -1244,6 +1248,7 @@ function PaymentCheckPanel({
             <span>{candidates.length} {candidates.length === 1 ? 'result' : 'ranked results'}</span>
           </div>
           <p>Recording a match leaves the action open.</p>
+          <p>Match score: L &lt;70%, M 70–&lt;90%, H ≥90%. A score is not a payment probability. Payee: ✓ exact, ~ similar.</p>
           {paymentCheck?.state === 'no_match' ? (
             <p>These are the closest results, but none met Tyrion&apos;s match threshold.</p>
           ) : null}
@@ -1252,7 +1257,7 @@ function PaymentCheckPanel({
               <li key={item.id}>
                 <div className="payment-candidate-heading">
                 <dl className="payment-candidate">
-                  <div><dt>Payee</dt><dd>{item.payee || 'Payee not provided'}{item.match_reasons?.includes('payee_exact') ? <Check className="payment-exact" size={14} aria-label="Exact payee" /> : null}{item.recorded ? <span className="payment-recorded">Recorded</span> : null}</dd></div>
+                  <div><dt>Payee</dt><dd>{item.payee || 'Payee not provided'}{item.match_reasons?.includes('payee_exact') ? <Check className="payment-exact" size={14} aria-label="Exact payee" /> : item.match_reasons?.some((reason) => reason === 'payee_strong' || reason === 'payee_partial') ? <Icon iconNode={[['path', { d: 'M4 14c4-8 12 8 16-4', key: 'similar' }]]} className="payment-similar" size={14} role="img" aria-label={item.match_reasons.includes('payee_strong') ? 'Similar payee (strong)' : 'Similar payee (partial)'} /> : null}{item.recorded ? <span className="payment-recorded">Recorded</span> : null}</dd></div>
                   <div><dt>Amount</dt><dd>{item.amount == null ? 'Not provided' : formatCurrency(item.amount, item.currency || 'USD')}{item.match_reasons?.includes('amount_exact') ? <Check className="payment-exact" size={14} aria-label="Exact amount" /> : null}</dd></div>
                   <div><dt>Date</dt><dd>{formatTransactionDate(item.transaction_date)}{item.match_reasons?.includes('date_exact') ? <Check className="payment-exact" size={14} aria-label="Exact date" /> : null}{item.status !== 'posted' ? <><br />{item.status || 'unknown'}</> : null}</dd></div>
                   <div><dt>Account</dt><dd>
