@@ -70,6 +70,7 @@ export default function DocumentNotesHistory({ documentId, onDirtyChange, mode =
     setError('');
     try {
       await api.post(`/api/queue/documents/${documentId}/notes`, { note });
+      window.dispatchEvent(new CustomEvent('owl-document-notes-changed', { detail: { documentId } }));
       if (activeDocument.current !== documentId) return;
       setNote('');
       if (mode !== 'entry') {

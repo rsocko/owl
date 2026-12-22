@@ -951,7 +951,7 @@ describe('DocumentWorkspace actions mode', () => {
     expect(container.querySelector('.document-workspace-frame.action-document-workspace')).toBeInTheDocument();
     expect(container.querySelector('.document-workspace-document')).toBeInTheDocument();
     expect(utilityRows).toHaveLength(1);
-    expect(screen.getByRole('tab', { name: 'Actions 2' })).toHaveAttribute('aria-selected', 'true');
+    expect(screen.getByRole('tab', { name: /^Actions, 2 actions/ })).toHaveAttribute('aria-selected', 'true');
     expect(screen.getByRole('button', { name: /PAY · Pay electric bill/ })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: /SIGN · Sign autopay authorization/ })).toBeInTheDocument();
     expect(utilityRows[0]).toHaveTextContent('2 actions · PAY + SIGN');
@@ -976,7 +976,7 @@ describe('DocumentWorkspace actions mode', () => {
     renderWorkspace();
 
     await screen.findByRole('heading', { name: 'Utility bill' });
-    fireEvent.click(screen.getByRole('tab', { name: 'Related' }));
+    fireEvent.click(screen.getByRole('tab', { name: /^Related(?:,|$)/ }));
 
     expect(await screen.findByRole('heading', { name: 'Other documents for this action' })).toBeInTheDocument();
     expect(screen.getByText('These documents are linked to the same obligation as this action.')).toBeInTheDocument();
@@ -993,7 +993,7 @@ describe('DocumentWorkspace actions mode', () => {
     addSeriesMembersMock.mockResolvedValue({ ...series, document_ids: [101, 202] });
     renderWorkspace();
     await screen.findByRole('heading', { name: 'Utility bill' });
-    fireEvent.click(screen.getByRole('tab', { name: 'Related' }));
+    fireEvent.click(screen.getByRole('tab', { name: /^Related(?:,|$)/ }));
     fireEvent.click(await screen.findByText('Choose or manage a series'));
     fireEvent.change(await screen.findByLabelText('Recurring series for current document'), { target: { value: 's1' } });
     fireEvent.click(screen.getByRole('button', { name: 'Add document' }));
@@ -1014,7 +1014,7 @@ describe('DocumentWorkspace actions mode', () => {
     });
     renderWorkspace();
     await screen.findByRole('heading', { name: 'Utility bill' });
-    fireEvent.click(screen.getByRole('tab', { name: 'Related' }));
+    fireEvent.click(screen.getByRole('tab', { name: /^Related(?:,|$)/ }));
     fireEvent.click(await screen.findByRole('button', { name: 'Check for duplicates' }));
     expect(await screen.findByRole('button', { name: 'Preview Bill copy' })).toBeInTheDocument();
     expect(screen.getByText('Possible duplicate', { selector: 'span' })).toBeInTheDocument();
@@ -1030,7 +1030,7 @@ describe('DocumentWorkspace actions mode', () => {
     checkDuplicatesMock.mockResolvedValueOnce({ document_id: 101, matches: [] });
     renderWorkspace();
     await screen.findByRole('heading', { name: 'Utility bill' });
-    fireEvent.click(screen.getByRole('tab', { name: 'Related' }));
+    fireEvent.click(screen.getByRole('tab', { name: /^Related(?:,|$)/ }));
     fireEvent.click(await screen.findByRole('button', { name: 'Check for duplicates' }));
     expect(await screen.findByRole('alert')).toHaveTextContent('Paperless is unavailable');
     fireEvent.click(screen.getByRole('button', { name: 'Check for duplicates' }));
@@ -1045,7 +1045,7 @@ describe('DocumentWorkspace actions mode', () => {
     });
     renderWorkspace();
     await screen.findByRole('heading', { name: 'Utility bill' });
-    fireEvent.click(screen.getByRole('tab', { name: 'Related' }));
+    fireEvent.click(screen.getByRole('tab', { name: /^Related(?:,|$)/ }));
     fireEvent.click(await screen.findByRole('button', { name: 'Check for duplicates' }));
     await screen.findByRole('button', { name: 'Preview Bill copy' });
     fireEvent.click(screen.getByRole('button', { name: 'Add link' }));
@@ -1072,7 +1072,7 @@ describe('DocumentWorkspace actions mode', () => {
     });
     renderWorkspace();
     await screen.findByRole('heading', { name: 'Utility bill' });
-    fireEvent.click(screen.getByRole('tab', { name: 'Related' }));
+    fireEvent.click(screen.getByRole('tab', { name: /^Related(?:,|$)/ }));
     await screen.findByRole('button', { name: 'Preview Bill copy' });
     fireEvent.click(screen.getByRole('button', { name: 'Check for duplicates' }));
     expect(await screen.findByText('Possible duplicate', { selector: 'span' })).toBeInTheDocument();
@@ -1102,7 +1102,7 @@ describe('DocumentWorkspace actions mode', () => {
     });
     renderWorkspace();
     await screen.findByRole('heading', { name: 'Utility bill' });
-    fireEvent.click(screen.getByRole('tab', { name: 'Related' }));
+    fireEvent.click(screen.getByRole('tab', { name: /^Related(?:,|$)/ }));
 
     const relationshipType = await screen.findByLabelText('Relationship type for Later notice');
     expect(relationshipType).toHaveValue('related');
@@ -1143,7 +1143,7 @@ describe('DocumentWorkspace actions mode', () => {
     });
     renderWorkspace();
     await screen.findByRole('heading', { name: 'Utility bill' });
-    fireEvent.click(screen.getByRole('tab', { name: 'Related' }));
+    fireEvent.click(screen.getByRole('tab', { name: /^Related(?:,|$)/ }));
     expect(await screen.findByText(/Possible series:/)).toHaveTextContent('Utility statements');
     fireEvent.click(screen.getByRole('button', { name: 'Check for duplicates' }));
     const type = await screen.findByLabelText('Relationship type for Prior bill');
@@ -1169,7 +1169,7 @@ describe('DocumentWorkspace actions mode', () => {
     });
     renderWorkspace();
     await screen.findByRole('heading', { name: 'Utility bill' });
-    fireEvent.click(screen.getByRole('tab', { name: 'Related' }));
+    fireEvent.click(screen.getByRole('tab', { name: /^Related(?:,|$)/ }));
     fireEvent.click(await screen.findByRole('button', { name: 'Check for duplicates' }));
     expect(await screen.findByText('Already related')).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Add link' }));
@@ -1196,7 +1196,7 @@ describe('DocumentWorkspace actions mode', () => {
     });
     renderWorkspace();
     await screen.findByRole('heading', { name: 'Utility bill' });
-    fireEvent.click(screen.getByRole('tab', { name: 'Related' }));
+    fireEvent.click(screen.getByRole('tab', { name: /^Related(?:,|$)/ }));
     fireEvent.click(await screen.findByRole('button', { name: 'Check for duplicates' }));
     expect(await screen.findByText('Duplicate check complete. New matches appear below.')).toBeInTheDocument();
     const suggested = screen.getByRole('heading', { name: 'Suggested' }).closest('section')!;
@@ -1215,7 +1215,7 @@ describe('DocumentWorkspace actions mode', () => {
     });
     renderWorkspace();
     await screen.findByRole('heading', { name: 'Utility bill' });
-    fireEvent.click(screen.getByRole('tab', { name: 'Related' }));
+    fireEvent.click(screen.getByRole('tab', { name: /^Related(?:,|$)/ }));
     expect(await screen.findByText('Possible duplicate')).toBeInTheDocument();
     expect(screen.getByText('Bill copy')).toBeInTheDocument();
   });
@@ -1283,7 +1283,7 @@ describe('DocumentWorkspace actions mode', () => {
     }));
     renderWorkspace();
     await screen.findByRole('heading', { name: 'Utility bill' });
-    fireEvent.click(screen.getByRole('tab', { name: 'Related' }));
+    fireEvent.click(screen.getByRole('tab', { name: /^Related(?:,|$)/ }));
     fireEvent.click(await screen.findByRole('button', { name: 'Find related' }));
     expect(screen.getByLabelText('Correspondent')).toHaveValue('');
     expect(screen.getByLabelText('Amount')).toHaveValue(null);
@@ -1477,19 +1477,19 @@ describe('DocumentWorkspace actions mode', () => {
     renderWorkspace();
     fireEvent.click(await screen.findByRole('button', { name: 'Edit Details' }));
     fireEvent.change(screen.getByLabelText('Details'), { target: { value: 'Unsaved details' } });
-    fireEvent.click(screen.getByRole('tab', { name: 'Related' }));
+    fireEvent.click(screen.getByRole('tab', { name: /^Related(?:,|$)/ }));
     expect(screen.getByText('Save or discard action edits before switching tabs.')).toBeInTheDocument();
     expect(screen.getByLabelText('Details')).toHaveValue('Unsaved details');
     fireEvent.click(screen.getByRole('button', { name: 'Discard action edits' }));
-    fireEvent.click(screen.getByRole('tab', { name: 'Related' }));
-    expect(screen.getByRole('tab', { name: 'Related' })).toHaveAttribute('aria-selected', 'true');
+    fireEvent.click(screen.getByRole('tab', { name: /^Related(?:,|$)/ }));
+    expect(screen.getByRole('tab', { name: /^Related(?:,|$)/ })).toHaveAttribute('aria-selected', 'true');
   });
 
   it('protects a new action draft until it is saved or cancelled', async () => {
     renderWorkspace();
     fireEvent.click(await screen.findByRole('button', { name: 'Add action' }));
     fireEvent.change(screen.getByLabelText('Title'), { target: { value: 'New task' } });
-    fireEvent.click(screen.getByRole('tab', { name: 'Related' }));
+    fireEvent.click(screen.getByRole('tab', { name: /^Related(?:,|$)/ }));
     expect(screen.getByText('Save or discard action edits before switching tabs.')).toBeInTheDocument();
     expect(screen.getByLabelText('Title')).toHaveValue('New task');
     fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
@@ -1589,7 +1589,7 @@ describe('DocumentWorkspace actions mode', () => {
     expect(screen.getByRole('button', { name: 'Edit Document type: Statement' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Edit Document date: 2025-01-08' })).toBeInTheDocument();
     expect(documentCoreMock.mock.calls).toEqual([[101, true], [202, true], [101, true], [101]]);
-    fireEvent.click(screen.getByRole('tab', { name: 'Actions 2' }));
+    fireEvent.click(screen.getByRole('tab', { name: /^Actions, 2 actions/ }));
     fireEvent.click(screen.getByRole('button', { name: 'Edit Title' }));
     fireEvent.change(screen.getByDisplayValue('Pay electric bill'), { target: { value: 'Updated action' } });
     fireEvent.click(screen.getByRole('button', { name: 'Save action' }));

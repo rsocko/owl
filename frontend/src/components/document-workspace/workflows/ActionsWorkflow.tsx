@@ -990,6 +990,8 @@ export default function ActionsWorkflow() {
               documentType: liveDocument?.document_type_value?.name || 'Not set',
             }}
             activeTab={tab}
+            showCounts
+            countActions={actions.filter((action) => action.document_id === selectedTodo.id)}
             onTabChange={(value) => {
               if ((actionPanelDirty || detailsDirty) && value !== tab) {
                 setToast({ message: detailsDirty ? 'Save or discard details edits before switching tabs.' : 'Save or discard action edits before switching tabs.', tone: 'error' });
@@ -1077,6 +1079,9 @@ export default function ActionsWorkflow() {
                 documentType: (liveDocument ? liveDocument.document_type_value?.name : selectedAction.document_type) || 'Not set',
               }}
               activeTab={tab}
+              showCounts
+              countActions={selectedGroup.actions}
+              relatedEvidence={relatedDocuments}
               onTabChange={(value) => {
                 if ((actionPanelDirty || detailsDirty) && value !== tab) {
                   setToast({ message: detailsDirty ? 'Save or discard details edits before switching tabs.' : 'Save or discard action edits before switching tabs.', tone: 'error' });

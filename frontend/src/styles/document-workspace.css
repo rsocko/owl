@@ -2004,6 +2004,16 @@
   color: var(--warning);
 }
 
+.document-workspace-tab-count.is-open {
+  background: var(--warning-bg);
+  color: color-mix(in srgb, var(--warning) 60%, var(--text));
+}
+
+.document-workspace-tab-count.is-resolved {
+  background: var(--success-bg);
+  color: color-mix(in srgb, var(--success) 60%, var(--text));
+}
+
 .document-workspace-frame-tab-content {
   min-height: 0;
   flex: 1;

@@ -881,6 +881,8 @@ export default function InboxWorkflow() {
                 documentType: core && metadata ? optionName(core.taxonomies.document_types, metadata.document_type) : 'Loading…',
               }}
               activeTab={tab}
+              showCounts
+              countActions={loadingActions || actionError ? undefined : actions.filter((action) => action.document_id === selectedId)}
               onTabChange={(value) => chooseTab(value as ReviewTab)}
               headerClassName="intake-document-header"
               titleClassName="intake-document-title"
@@ -913,11 +915,7 @@ export default function InboxWorkflow() {
               )}
               tabs={[
                 { key: 'metadata', label: 'Details' },
-                {
-                  key: 'actions',
-                  className: pendingActions.length ? 'needs-attention' : '',
-                  label: <>Actions <span className="document-workspace-tab-count">{loadingActions ? '…' : pendingActions.length}</span></>,
-                },
+                { key: 'actions', label: 'Actions' },
                 { key: 'related', label: 'Related' },
                 { key: 'notes', label: 'Notes' },
                 { key: 'history', label: 'History' },
