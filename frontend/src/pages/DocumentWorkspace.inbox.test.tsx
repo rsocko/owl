@@ -560,6 +560,22 @@ describe('DocumentWorkspace inbox mode', () => {
     expect(fetch).toHaveBeenCalledWith('/api/statements/documents/7/preview', expect.objectContaining({ signal: expect.any(AbortSignal) }));
   });
 
+  it('orders related suggestions by evidence across quick and reference checks', async () => {
+    const candidate = (id: number, rank: number) => ({
+      document: { id, title: `Related record ${id}`, thumbnail_url: `/thumb/${id}`, preview_url: `/preview/${id}` },
+      suggested: true, related_evidence_rank: rank, related_date_distance: 30,
+      recommendation: { source_document_id: 1, target_document_id: id, relationship_type: 'same_sequence',
+        confidence: 0.58, reason_codes: ['correspondent_match'], priority_adjustment: 0, priority_explanation: '' },
+    });
+    relationshipCandidatesMock.mockImplementation((_id, _query, _filters, options) => Promise.resolve({
+      candidates: options.stage === 'quick' ? [candidate(7, 0)] : [candidate(8, 3)],
+    }));
+    renderPage('/inbox?document=1&tab=related');
+    const stronger = await screen.findByText('Related record 8');
+    const weaker = await screen.findByText('Related record 7');
+    expect(stronger.compareDocumentPosition(weaker) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+
   it('shows quick results while reference search runs and ignores results after stopping', async () => {
     let finishReferences!: (value: unknown) => void;
     const pending = new Promise((resolve) => { finishReferences = resolve; });

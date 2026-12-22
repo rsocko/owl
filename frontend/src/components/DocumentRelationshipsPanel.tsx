@@ -40,6 +40,7 @@ interface RelatedDocument {
   id: number;
   title: string;
   created?: string | null;
+  document_date?: string | null;
   correspondent_name?: string | null;
   document_type_name?: string | null;
   in_inbox?: boolean | null;
@@ -63,6 +64,9 @@ interface DocumentRelationship {
 interface RelationshipCandidate {
   document: RelatedDocument;
   suggested: boolean;
+  payment_evidence_rank?: number | null;
+  related_evidence_rank?: number;
+  related_date_distance?: number | null;
   recommendation: {
     source_document_id: number;
     target_document_id: number;
@@ -138,6 +142,12 @@ function formatDate(value?: string | null): string {
 
 function reasonLabel(reason: string): string {
   return reason.replaceAll('_', ' ');
+}
+
+function compareRelated(left: RelationshipCandidate, right: RelationshipCandidate): number {
+  return (right.related_evidence_rank ?? 0) - (left.related_evidence_rank ?? 0)
+    || right.recommendation.confidence - left.recommendation.confidence
+    || (left.related_date_distance ?? Number.MAX_SAFE_INTEGER) - (right.related_date_distance ?? Number.MAX_SAFE_INTEGER);
 }
 
 function relationshipLabel(relationship: Pick<DocumentRelationship, 'relationship_type' | 'reason_codes'>): string {
@@ -267,15 +277,21 @@ export default function DocumentRelationshipsPanel({
     })();
     const runStage = async (stage: 'quick' | 'references', controller: AbortController) => {
       try {
-        const response = await endpoints.intake.relationshipCandidates(document.id, undefined, undefined, { stage, signal: controller.signal }) as CandidateResponse;
+        const response = await endpoints.intake.relationshipCandidates(document.id, undefined, undefined, {
+          stage, ...(paymentEvidenceOnly ? { purpose: 'payment' as const } : {}), signal: controller.signal,
+        }) as CandidateResponse;
         if (!isCurrent() || controller.signal.aborted) return;
         setSuggestions((current) => {
           const merged = new Map(current.map((candidate) => [candidate.document.id, candidate]));
           for (const candidate of response.candidates) {
             const previous = merged.get(candidate.document.id);
-            if (!previous || candidate.recommendation.confidence > previous.recommendation.confidence) merged.set(candidate.document.id, candidate);
+            if (!previous || (paymentEvidenceOnly
+              ? (candidate.payment_evidence_rank ?? 0) > (previous.payment_evidence_rank ?? 0)
+              : compareRelated(candidate, previous) < 0)) merged.set(candidate.document.id, candidate);
           }
-          return [...merged.values()];
+          return [...merged.values()].sort(paymentEvidenceOnly
+            ? (left, right) => (right.payment_evidence_rank ?? 0) - (left.payment_evidence_rank ?? 0)
+            : compareRelated);
         });
         setSuggestionsLimited((current) => current || Boolean(response.scan_truncated || response.results_truncated));
       } catch (reason) {
@@ -285,7 +301,7 @@ export default function DocumentRelationshipsPanel({
       }
     };
     await Promise.all([linked, dismissals, runStage('quick', quickController), runStage('references', referenceController)]);
-  }, [document.id]);
+  }, [document.id, paymentEvidenceOnly]);
 
   useEffect(() => {
     duplicateCheckGeneration.current += 1;
@@ -927,7 +943,13 @@ export default function DocumentRelationshipsPanel({
   const possible = visibleSuggestions.filter((item) => item.recommendation.relationship_type === 'supports'
     && isPaymentEvidence(item.recommendation.reason_codes)
     && !paymentDismissed.includes(item.document.id)
-    && !linkedReceipts.some((receipt) => receipt.document_id === item.document.id));
+    && !linkedReceipts.some((receipt) => receipt.document_id === item.document.id))
+    .sort((left, right) => (
+      Number(right.recommendation.reason_codes.includes('check_number_match'))
+      - Number(left.recommendation.reason_codes.includes('check_number_match'))
+      || (right.payment_evidence_rank ?? 0) - (left.payment_evidence_rank ?? 0)
+      || right.recommendation.confidence - left.recommendation.confidence
+    ));
   const receiptStatus: PaymentReceiptSummary['status'] = error || dismissalError || suggestionErrors.length || checkLookupError || autoReceiptError
     ? 'unavailable'
     : loading || checking > 0 || checkingChecks || autoReceiptLoading || dismissed === null
@@ -1007,6 +1029,7 @@ export default function DocumentRelationshipsPanel({
                 <img src={candidate.document.thumbnail_url} alt="" loading="lazy" />
               </button>
               <div><strong>{candidate.document.title}</strong> <span>{candidate.recommendation.reason_codes.includes('check_number_match') ? 'Possible check' : 'Possible receipt'}</span>
+                <p>Date: {formatDate(candidate.document.document_date || candidate.document.created)}</p>
                 {candidate.document.amount != null && candidate.document.amount !== '' ? <p>Amount: {candidate.document.amount}</p> : null}
                 <p>{candidate.recommendation.reason_codes.map(reasonLabel).join(' · ')}</p>
                 <div className="payment-receipt-actions">
@@ -1016,7 +1039,7 @@ export default function DocumentRelationshipsPanel({
               </div>
             </article>
           ))}
-          {!loading && !checking && !checkingChecks && !checkLookupError && !checkResultsLimited && !error && !dismissalError && !suggestionErrors.length && !linked.length && !linkedReceipts.length && !possible.length ? <p>No linked or suggested receipts.</p> : null}
+          {!loading && !checking && !checkingChecks && !checkLookupError && !checkResultsLimited && !error && !dismissalError && !suggestionErrors.length && !linked.length && !linkedReceipts.length && !possible.length ? <p>No linked or suggested receipts. Use Related to search for other documents.</p> : null}
           {paymentDismissed.length ? (
             <details>
               <summary>Show dismissed payment evidence ({paymentDismissed.length})</summary>

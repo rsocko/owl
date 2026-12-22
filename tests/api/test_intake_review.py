@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 from datetime import UTC, datetime
 from unittest.mock import AsyncMock, patch
 
@@ -16,7 +17,10 @@ from doc_intelligence_hub.core.paperless.client import (
 )
 from doc_intelligence_hub.modules.action_queue.database import Action, PaymentTagEvidence
 from doc_intelligence_hub.modules.action_queue.database import get_session as get_action_session
-from doc_intelligence_hub.modules.triage.database import DocumentRelationship
+from doc_intelligence_hub.modules.triage.database import (
+    DocumentRelationship,
+    RelationshipSuggestionSnapshot,
+)
 from doc_intelligence_hub.modules.triage.database import get_session as get_triage_session
 from doc_intelligence_hub.modules.triage.reference_discovery import (
     ExplicitReference,
@@ -736,6 +740,107 @@ def test_suggestions_rank_receipt_evidence_beyond_first_page(client, mock_paperl
         first["recommendation"]["reason_codes"]
     )
     assert response.json()["results_truncated"] is True
+
+
+def test_payment_suggestions_rank_evidence_and_keep_older_documents_searchable(
+    client, mock_paperless
+):
+    intake_review._taxonomy_cache = None
+    invoice = _document(
+        title="Invoice 4826",
+        created="2025-12-10",
+        custom_fields=[{"name": "Amount", "value": "82.45"}],
+    )
+    old = _document(id=70, title="Receipt 1234", created="2024-10-10", custom_fields=[])
+    old_reference = _document(id=71, title="Receipt 4826", created="2024-10-10", custom_fields=[])
+    near_amount = _document(
+        id=72,
+        title="Receipt",
+        created="2025-12-20",
+        custom_fields=[{"name": "Amount", "value": "82.45"}],
+    )
+    near = _document(id=73, title="Receipt", created="2025-12-20", custom_fields=[])
+    undated = _document(id=74, title="Receipt", created=None, custom_fields=[])
+    boundary = _document(id=75, title="Receipt", created="2025-09-11", custom_fields=[])
+    recurring = _document(id=76, title="Earlier invoice", created="2024-01-01", custom_fields=[])
+    over_boundary = _document(id=77, title="Receipt", created="2025-09-10", custom_fields=[])
+    mock_paperless.get_document.return_value = invoice
+    mock_paperless.list_documents.return_value = [
+        old,
+        near,
+        undated,
+        recurring,
+        near_amount,
+        old_reference,
+        boundary,
+        over_boundary,
+    ]
+
+    url = "/api/intake/documents/42/relationship-candidates"
+    response = client.get(url, params={"stage": "quick", "purpose": "payment"})
+    assert response.status_code == 200
+    candidates = response.json()["candidates"]
+    assert [item["document"]["id"] for item in candidates[:3]] == [71, 72, 73]
+    assert {item["document"]["id"] for item in candidates[3:]} == {74, 75}
+    assert "document_before_invoice" in candidates[0]["recommendation"]["reason_codes"]
+    assert "amount_match" in candidates[1]["recommendation"]["reason_codes"]
+    assert "document_date_near_invoice" in candidates[1]["recommendation"]["reason_codes"]
+    assert candidates[0]["payment_evidence_rank"] > candidates[1]["payment_evidence_rank"]
+
+    with get_triage_session() as session:
+        snapshot = (
+            session.query(RelationshipSuggestionSnapshot)
+            .filter_by(document_id=42, stage="quick")
+            .one()
+        )
+        assert 70 in {
+            item["document"]["id"] for item in json.loads(snapshot.response_json)["candidates"]
+        }
+    related = client.get(url, params={"stage": "quick"}).json()["candidates"]
+    assert {70, 76} <= {item["document"]["id"] for item in related}
+    search = client.get(
+        url, params={"search": "true", "q": "Receipt 1234", "purpose": "payment"}
+    ).json()
+    assert 70 in {item["document"]["id"] for item in search["candidates"]}
+
+
+def test_payment_suggestions_filter_before_result_limit(client, mock_paperless):
+    intake_review._taxonomy_cache = None
+    mock_paperless.get_document.return_value = _document(title="Invoice", created="2025-12-10")
+    mock_paperless.list_documents.return_value = [
+        *[_document(id=100 + n, title="Receipt", created="2024-01-01") for n in range(20)],
+        _document(id=200, title="Receipt", created="2025-12-17"),
+    ]
+    response = client.get(
+        "/api/intake/documents/42/relationship-candidates?stage=quick&purpose=payment&limit=1"
+    )
+    assert [item["document"]["id"] for item in response.json()["candidates"]] == [200]
+    assert response.json()["results_truncated"] is False
+
+
+def test_payment_suggestions_keep_receipts_when_invoice_date_is_missing(client, mock_paperless):
+    intake_review._taxonomy_cache = None
+    mock_paperless.get_document.return_value = _document(title="Invoice", created=None)
+    mock_paperless.list_documents.return_value = [
+        _document(id=70, title="Receipt", created="2020-01-01")
+    ]
+    response = client.get(
+        "/api/intake/documents/42/relationship-candidates?stage=quick&purpose=payment"
+    )
+    assert [item["document"]["id"] for item in response.json()["candidates"]] == [70]
+
+
+def test_related_suggestions_prefer_nearby_dates_without_excluding_older_records(
+    client, mock_paperless
+):
+    intake_review._taxonomy_cache = None
+    mock_paperless.get_document.return_value = _document(title="Invoice", created="2025-12-10")
+    mock_paperless.list_documents.return_value = [
+        _document(id=70, title="Invoice", created="2022-01-01"),
+        _document(id=71, title="Invoice", created="2025-11-16"),
+    ]
+    response = client.get("/api/intake/documents/42/relationship-candidates?stage=quick")
+    assert [item["document"]["id"] for item in response.json()["candidates"]] == [71, 70]
 
 
 def test_relationship_search_looks_up_id_and_trusted_url_without_applying_filters(
