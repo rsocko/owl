@@ -10,7 +10,7 @@ from typing import Literal
 
 import httpx
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
-from sqlalchemy import select
+from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
 from doc_intelligence_hub.core.datetime_utils import serialize_utc_datetime
@@ -75,6 +75,9 @@ TYRION_CHECK_STALE_AFTER = timedelta(
     seconds=TYRION_BILL_MATCH_TIMEOUT_SECONDS + TYRION_CHECK_FINALIZATION_GRACE_SECONDS
 )
 TYRION_BILL_MATCH_CONNECTOR_REF = "tyrion-bill-matching-v2"
+BACKGROUND_CHECK_FRESH_FOR = timedelta(hours=24)
+BACKGROUND_CHECK_RETRY_AFTER = timedelta(hours=6)
+BACKGROUND_CHECK_DUE_WITHIN = timedelta(days=30)
 
 
 def _utcnow() -> datetime:
@@ -899,6 +902,90 @@ class PaymentReconciliationService:
     def _action_revision(action: Action, obligation: Obligation) -> str:
         return f"v1:{action.version or 1}:{obligation.revision or 1}"
 
+    def background_check_candidates(
+        self, *, now: datetime, limit: int, action_id: int | None = None
+    ):
+        """Find open, due obligations without a recent check or a manual payment decision."""
+        recent_run = (
+            self.db.query(PaymentCheckRun.id)
+            .filter(
+                PaymentCheckRun.obligation_id == Obligation.id,
+                or_(
+                    (PaymentCheckRun.status == "completed")
+                    & (PaymentCheckRun.updated_at > now - BACKGROUND_CHECK_FRESH_FOR),
+                    (PaymentCheckRun.status == "source_unavailable")
+                    & (PaymentCheckRun.updated_at > now - BACKGROUND_CHECK_RETRY_AFTER),
+                    (PaymentCheckRun.status == "checking")
+                    & (PaymentCheckRun.updated_at > now - TYRION_CHECK_STALE_AFTER),
+                ),
+            )
+            .exists()
+        )
+        manual_decision = (
+            self.db.query(ObligationPaymentEdge.id)
+            .filter(
+                ObligationPaymentEdge.obligation_id == Obligation.id,
+                ObligationPaymentEdge.manual_precedence.is_(True),
+            )
+            .exists()
+        )
+        deferred_review = (
+            self.db.query(PaymentReconciliationCase.id)
+            .filter(
+                PaymentReconciliationCase.obligation_id == Obligation.id,
+                PaymentReconciliationCase.active.is_(True),
+                PaymentReconciliationCase.state == "deferred",
+                or_(
+                    PaymentReconciliationCase.deferred_until.is_(None),
+                    PaymentReconciliationCase.deferred_until > now,
+                ),
+            )
+            .exists()
+        )
+        last_attempt = (
+            self.db.query(func.max(PaymentCheckRun.updated_at))
+            .filter(PaymentCheckRun.obligation_id == Obligation.id)
+            .correlate(Obligation)
+            .scalar_subquery()
+        )
+        query = (
+            self.db.query(Action, Obligation)
+            .join(Obligation, Action.obligation_id == Obligation.id)
+            .filter(
+                func.upper(Action.action_type) == "PAY",
+                Action.status.in_(("pending", "acknowledged")),
+                Action.action_ready.is_(True),
+                Action.superseded_by_action_id.is_(None),
+                or_(
+                    Obligation.primary_action_id == Action.id,
+                    Obligation.primary_action_id.is_(None) & Action.is_primary.is_(True),
+                ),
+                Obligation.status.in_(("open", "payment_detected")),
+                Action.due_date.isnot(None),
+                Action.due_date <= (now + BACKGROUND_CHECK_DUE_WITHIN).date(),
+                Action.amount >= 0.01,
+                Action.amount <= 1_000_000_000,
+                func.length(
+                    func.trim(
+                        func.coalesce(
+                            func.nullif(Action.payee_or_owner, ""), Action.correspondent, ""
+                        )
+                    )
+                )
+                > 0,
+                ~recent_run,
+                ~manual_decision,
+                ~deferred_review,
+            )
+        )
+        if action_id is not None:
+            query = query.filter(Action.id == action_id)
+        return (
+            query.order_by(last_attempt.asc(), Action.due_date.asc(), Action.id.asc())
+            .limit(limit)
+            .all()
+        )
+
     def payment_projection(self, action_id: int) -> dict:
         action = self.db.query(Action).filter_by(id=action_id).first()
         if action is None:
@@ -1309,6 +1396,8 @@ class PaymentReconciliationService:
         self,
         action_id: int,
         request: PaymentCheckRequest,
+        *,
+        actor: Literal["user", "system"] = "user",
     ) -> tuple[PaymentCheckRun, TyrionBillCheckRequestV2, bool]:
         action = self.db.query(Action).filter_by(id=action_id).first()
         if action is None:
@@ -1316,6 +1405,10 @@ class PaymentReconciliationService:
         if (action.action_type or "").upper() != "PAY" or not action.obligation_id:
             raise ValueError("payment_check_not_eligible")
         obligation = self.db.query(Obligation).filter_by(id=action.obligation_id).one()
+        if actor == "system":
+            eligible = self.background_check_candidates(now=_utcnow(), limit=1, action_id=action_id)
+            if not eligible:
+                raise RevisionConflictError("background_payment_check_no_longer_eligible")
         if action.amount is None or action.amount <= 0:
             raise ValueError("payment_check_amount_required")
         payee = action.payee_or_owner or action.correspondent
@@ -1397,8 +1490,8 @@ class PaymentReconciliationService:
                 idempotency_key=request.idempotency_key,
                 obligation_id=obligation.id,
                 action="check_started",
-                actor="user",
-                provenance="user",
+                actor=actor,
+                provenance=actor,
                 previous_state={},
                 new_state={"state": "checking", "run_id": run.id},
                 expected_revision=expected_obligation_revision,
