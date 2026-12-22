@@ -90,8 +90,15 @@ describe('DocumentBrowser', () => {
     render(<MemoryRouter><DocumentBrowser /></MemoryRouter>);
     await screen.findByRole('link', { name: 'Bill' });
     expect(screen.getByRole('link', { name: 'Manage view groups in Settings' })).toHaveAttribute('href', '/settings#view-groups');
-    fireEvent.click(screen.getByRole('button', { name: 'Switch to list view' }));
-    expect(screen.getByRole('button', { name: 'Switch to grid view' })).toBeInTheDocument();
+    const layouts = within(screen.getByRole('group', { name: 'Document layout' }));
+    expect(layouts.getByRole('button', { name: 'Grid view' })).toHaveAttribute('aria-pressed', 'true');
+    fireEvent.click(layouts.getByRole('button', { name: 'List view' }));
+    expect(layouts.getByRole('button', { name: 'List view' })).toHaveAttribute('aria-pressed', 'true');
+    expect(layouts.getByRole('button', { name: 'Grid view' })).toHaveAttribute('aria-pressed', 'false');
+    fireEvent.click(layouts.getByRole('button', { name: 'Split view' }));
+    expect(layouts.getByRole('button', { name: 'Split view' })).toHaveAttribute('aria-pressed', 'true');
+    fireEvent.click(layouts.getByRole('button', { name: 'List view' }));
+    expect(layouts.getByRole('button', { name: 'List view' })).toHaveAttribute('aria-pressed', 'true');
     fireEvent.change(screen.getByRole('combobox', { name: 'Correspondent' }), { target: { value: '3' } });
     fireEvent.click(screen.getByRole('button', { name: 'Clear correspondent: Energy' }));
     await waitFor(() => expect(endpoints.documentViews.browseDocuments).toHaveBeenLastCalledWith(''));
@@ -115,7 +122,7 @@ describe('DocumentBrowser', () => {
       : { results: [{ id: 42, title: 'Bill' }, { id: 43, title: 'Statement' }], count: 4, next_page: 2 });
     render(<MemoryRouter><DocumentBrowser /></MemoryRouter>);
     await screen.findByRole('link', { name: 'Bill' });
-    fireEvent.click(screen.getByRole('button', { name: 'Split' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Split view' }));
     fireEvent.click(screen.getByRole('button', { name: 'Next document' }));
     expect(screen.getByText('Document details 43')).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Next document' }));
@@ -155,7 +162,7 @@ describe('DocumentBrowser', () => {
     });
     render(<MemoryRouter><DocumentBrowser /></MemoryRouter>);
     await screen.findByRole('link', { name: 'Bill' });
-    fireEvent.click(screen.getByRole('button', { name: 'Split' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Split view' }));
     expect(screen.getByRole('button', { name: 'Expand saved views' })).toHaveAttribute('aria-expanded', 'false');
     const bill = screen.getByRole('button', { name: /Bill/ });
     expect(bill.querySelector('img')).toHaveAttribute('src', '/thumb/42');
@@ -180,7 +187,7 @@ describe('DocumentBrowser', () => {
     }).mockResolvedValueOnce({ results: [], count: 0, next_page: null });
     render(<MemoryRouter><DocumentBrowser /></MemoryRouter>);
     await screen.findByRole('link', { name: 'Bill' });
-    fireEvent.click(screen.getByRole('button', { name: 'Split' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Split view' }));
     fireEvent.click(screen.getByRole('button', { name: /Statement/ }));
     expect(screen.getByText('Document details 43')).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Saved view' }));
@@ -199,14 +206,15 @@ describe('DocumentBrowser', () => {
     const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false);
     render(<MemoryRouter><DocumentBrowser /></MemoryRouter>);
     await screen.findByRole('link', { name: 'Bill' });
-    fireEvent.click(screen.getByRole('button', { name: 'Split' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Split view' }));
     fireEvent.click(screen.getByRole('button', { name: 'Edit document' }));
     fireEvent.click(screen.getByRole('button', { name: /Statement/ }));
     fireEvent.click(screen.getByRole('button', { name: 'Saved view' }));
     fireEvent.click(screen.getByRole('radio', { name: 'Invoices' }));
     fireEvent.click(screen.getByRole('button', { name: 'Next' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Switch to grid view' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Grid view' }));
     expect(confirm).toHaveBeenCalledTimes(4);
+    expect(screen.getByRole('button', { name: 'Split view' })).toHaveAttribute('aria-pressed', 'true');
     expect(screen.getByText('Document details 42')).toBeInTheDocument();
     expect(endpoints.documentViews.browseDocuments).toHaveBeenCalledTimes(1);
     confirm.mockRestore();
@@ -223,7 +231,7 @@ describe('DocumentBrowser', () => {
     });
     render(<MemoryRouter><DocumentBrowser /></MemoryRouter>);
     await screen.findByRole('link', { name: 'Bill' });
-    fireEvent.click(screen.getByRole('button', { name: 'Split' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Split view' }));
     const bill = screen.getByRole('button', { name: /Bill/ });
     expect(await within(bill).findByText('Needs attention · Open OWL action')).toBeInTheDocument();
     expect(within(bill).getByText('PAID tag in Paperless')).toBeInTheDocument();
@@ -237,7 +245,7 @@ describe('DocumentBrowser', () => {
       .mockResolvedValueOnce({ needs_attention: [42] });
     render(<MemoryRouter><DocumentBrowser /></MemoryRouter>);
     await screen.findByRole('link', { name: 'Bill' });
-    fireEvent.click(screen.getByRole('button', { name: 'Split' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Split view' }));
     fireEvent.click(screen.getByRole('button', { name: 'Edit document' }));
     await screen.findByText(/OWL action indicators are unavailable/);
     fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
@@ -254,7 +262,7 @@ describe('DocumentBrowser', () => {
     vi.mocked(endpoints.documentViews.createView).mockReturnValue(new Promise((resolve) => { finishSave = resolve; }));
     render(<MemoryRouter><DocumentBrowser /></MemoryRouter>);
     await screen.findByRole('link', { name: 'Bill' });
-    fireEvent.click(screen.getByRole('button', { name: 'Split' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Split view' }));
     fireEvent.click(screen.getByRole('button', { name: 'Save as view' }));
     fireEvent.change(await screen.findByRole('textbox', { name: 'View name' }), { target: { value: 'Bills' } });
     fireEvent.click(screen.getByRole('button', { name: 'Create view' }));
@@ -268,7 +276,7 @@ describe('DocumentBrowser', () => {
   it('uses the Actions-style controls to refine and sort the split list', async () => {
     render(<MemoryRouter><DocumentBrowser /></MemoryRouter>);
     await screen.findByRole('link', { name: 'Bill' });
-    fireEvent.click(screen.getByRole('button', { name: 'Split' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Split view' }));
     fireEvent.click(screen.getByRole('button', { name: /Filter documents/ }));
     fireEvent.click(screen.getByRole('radio', { name: 'Energy' }));
     await waitFor(() => expect(endpoints.documentViews.browseDocuments).toHaveBeenLastCalledWith('correspondent=3'));
