@@ -995,6 +995,7 @@
 .payment-review-disclosure[open] > summary svg { transform: rotate(180deg); }
 .payment-candidate-heading .payment-candidate { flex: 1; grid-template-columns: repeat(4, minmax(0, 1fr)); }
 .payment-exact { color: #267343; vertical-align: middle; margin-left: .2rem; }
+.payment-similar { color: #754108; vertical-align: middle; margin-left: .2rem; }
 .payment-recorded { display: block; color: var(--text-muted); font-size: .62rem; font-weight: 400; }
 .payment-score { position: relative; flex: 0 0 4.5rem; font-size: .65rem; }
 .payment-score summary { cursor: pointer; list-style: none; padding: .3rem .45rem; border: 1px solid var(--border); border-radius: .3rem; font-weight: 700; white-space: nowrap; }
