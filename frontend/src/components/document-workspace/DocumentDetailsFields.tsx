@@ -359,8 +359,16 @@ export default function DocumentDetailsFields({
   const fields = core.document.review_fields || [];
   const documentType = core.taxonomies.document_types.find((item) => String(item.id) === metadata.document_type)?.name || '';
   const financialDocument = /invoice|bill|statement/i.test(documentType);
+  const medicalDocument = /eob|medical|insurance|hospital|provider/i.test(documentType);
   const isFocused = (field: typeof fields[number]) => field.field_key === 'account_identifier'
     || (financialDocument && ['document_amount', 'document_due_date', 'invoice_number'].includes(field.field_key || ''))
+    || (medicalDocument && [
+      'patient_name',
+      'provider_name',
+      'date_of_service',
+      'patient_responsibility',
+      'claim_number',
+    ].includes(field.field_key || ''))
     || (/\b(?:check|cheque)\b/i.test(documentType) && /\b(?:check|cheque)\s*(?:number|no\.?|#)/i.test(field.name));
   const visibleField = (field: typeof fields[number]) => isFocused(field)
     || Boolean(metadata.customFields[String(field.field)])

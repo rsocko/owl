@@ -136,6 +136,11 @@ _EDITABLE_CUSTOM_FIELD_KEYS = {
     MetadataFieldKey.DOCUMENT_AMOUNT,
     MetadataFieldKey.DOCUMENT_DUE_DATE,
     MetadataFieldKey.INVOICE_NUMBER,
+    MetadataFieldKey.PATIENT_NAME,
+    MetadataFieldKey.PROVIDER_NAME,
+    MetadataFieldKey.DATE_OF_SERVICE,
+    MetadataFieldKey.PATIENT_RESPONSIBILITY,
+    MetadataFieldKey.CLAIM_NUMBER,
 }
 _HIDDEN_CUSTOM_FIELD_NAMES = {
     "Action Status",
@@ -574,6 +579,11 @@ def _custom_field_editable(definition: dict[str, Any]) -> bool:
         allowed_types = {
             MetadataFieldKey.ACCOUNT_IDENTIFIER: {"string"},
             MetadataFieldKey.INVOICE_NUMBER: {"string"},
+            MetadataFieldKey.PATIENT_NAME: {"string"},
+            MetadataFieldKey.PROVIDER_NAME: {"string"},
+            MetadataFieldKey.DATE_OF_SERVICE: {"date"},
+            MetadataFieldKey.PATIENT_RESPONSIBILITY: {"integer", "float", "decimal", "monetary"},
+            MetadataFieldKey.CLAIM_NUMBER: {"string"},
             MetadataFieldKey.DOCUMENT_AMOUNT: {"integer", "float", "decimal", "monetary"},
             MetadataFieldKey.DOCUMENT_DUE_DATE: {"date"},
         }

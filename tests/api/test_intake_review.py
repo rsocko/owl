@@ -1012,6 +1012,8 @@ def test_core_exposes_unset_editable_document_fields(client, mock_paperless):
         {"id": 12, "name": "Action Status", "data_type": "string"},
         {"id": 13, "name": "Household Note", "data_type": "string"},
         {"id": 14, "name": "Invoice Number", "data_type": "string"},
+        {"id": 15, "name": "Patient Name", "data_type": "string"},
+        {"id": 16, "name": "Claim Number", "data_type": "string"},
     ]
 
     response = client.get("/api/intake/documents/42/core")
@@ -1024,6 +1026,8 @@ def test_core_exposes_unset_editable_document_fields(client, mock_paperless):
         ("Document Due Date", None, True),
         ("Household Note", None, True),
         ("Invoice Number", None, True),
+        ("Patient Name", None, True),
+        ("Claim Number", None, True),
     ]
 
 
@@ -1538,6 +1542,39 @@ def test_save_updates_invoice_number(client, mock_paperless):
     mock_paperless.update_document.assert_awaited_once_with(
         42,
         {"custom_fields": [{"field": 12, "value": "INV-2026-1042"}]},
+        expected_modified="2026-10-16T12:00:00Z",
+    )
+
+
+@pytest.mark.parametrize(
+    ("name", "field_type", "value"),
+    [
+        ("Patient Name", "string", "Jane Doe"),
+        ("Provider Name", "string", "City Medical"),
+        ("Claim Number", "string", "CLM-2026-1042"),
+        ("Date of Service", "date", "2026-10-16"),
+        ("Patient Responsibility", "monetary", "84.20"),
+    ],
+)
+def test_save_updates_durable_medical_fields(client, mock_paperless, name, field_type, value):
+    mock_paperless.get_document.return_value = _document(custom_fields=[])
+    mock_paperless.list_custom_fields.return_value = [
+        {"id": 99, "name": name, "data_type": field_type},
+    ]
+
+    response = client.put(
+        "/api/intake/documents/42",
+        json={
+            "expected_modified": "2026-10-16T12:00:00Z",
+            "metadata": {"custom_fields": [{"field": 99, "value": value}]},
+            "disposition": "save",
+        },
+    )
+
+    assert response.status_code == 200
+    mock_paperless.update_document.assert_awaited_once_with(
+        42,
+        {"custom_fields": [{"field": 99, "value": value}]},
         expected_modified="2026-10-16T12:00:00Z",
     )
 
