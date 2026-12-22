@@ -203,6 +203,12 @@ the action. Open a receipt thumbnail to review
 the document, or link or dismiss a suggestion. The Related tab remains available
 for broader search and restoring dismissed suggestions. The score on a transaction
 is a matching score, not a calibrated probability; open it for the signals.
+Transaction confidence is **Low** below 70%, **Medium** from 70% to below 90%,
+and **High** at 90% or above. Tyrion weights amount at 55%, date at 25%, payee at
+15%, and account at 5%. A high score alone does not prove payment; candidates
+within five score points can still be ambiguous. Exact payees show a check mark;
+non-exact strong or partial payee similarities show a `~` icon, with the strength
+explained in the score details. Unmatched payees have no match icon.
 When a transaction payee identifies a check number, OWL also looks for matching
 Paperless check titles and check-number custom fields. These are suggestions to
 review and link, not proof of settlement. Related search uses Paperless full text
@@ -222,9 +228,13 @@ For conflicting evidence, **Not a match** rejects an individually reviewable
 transaction for this obligation without changing other obligations.
 Dismissed transactions can be restored using **Undo**. When multiple transactions
 are shown, **None of these** dismisses all reviewable suggestions, not recorded payments.
-An unallocated alternative can also be confirmed when resolving the conflict is safe;
-transactions already allocated to another obligation cannot be confirmed. The review
-shows the other action and document so the operator can investigate the relationship.
+The operator may confirm a transaction even when it is already linked to another
+action or other payment evidence conflicts; OWL warns about the existing link or
+evidence and records the user's choice without removing the other link. This supports
+duplicate or split actions while keeping the relationship visible for review. Reviewable
+stale results and possible additional payments can also be recorded with a warning.
+OWL explains remaining blocks, such as a missing review record or invalid amount,
+currency, or transaction status.
 Use **Check again** to repeat the transaction search and independently refresh tags.
 
 For an open `PAY` action, a Paperless `PAID` tag is separate, advisory evidence:

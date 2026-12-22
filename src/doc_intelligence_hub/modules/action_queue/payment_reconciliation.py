@@ -1281,7 +1281,6 @@ class PaymentReconciliationService:
         }
         candidate_ids = {candidate["id"] for candidate in candidates}
         allocated_elsewhere: dict[str, list[dict]] = {}
-        other_active_edges = False
         if candidate_ids:
             for edge, other_action in (
                 self.db.query(ObligationPaymentEdge, Action)
@@ -1303,16 +1302,6 @@ class PaymentReconciliationService:
                             "action_title": other_action.title,
                         }
                     )
-            other_active_edges = (
-                self.db.query(ObligationPaymentEdge.id)
-                .filter(
-                    ObligationPaymentEdge.obligation_id == obligation.id,
-                    ObligationPaymentEdge.state == "active",
-                    ObligationPaymentEdge.evidence_id.not_in(candidate_ids),
-                )
-                .first()
-                is not None
-            )
         active_edges = {
             edge.evidence_id: (evidence, edge)
             for evidence, edge in (
@@ -1359,25 +1348,6 @@ class PaymentReconciliationService:
                 "currency": obligation.currency,
                 "covers_total": total >= obligation.expected_amount_minor,
             }
-        can_resolve_conflict = (
-            state == "conflict"
-            and action.status in {"pending", "acknowledged", "snoozed"}
-            and bool(candidate_ids)
-            and candidate_ids <= reviewable_evidence_ids
-            and not other_active_edges
-            and all(
-                case.case_kind
-                not in {
-                    "partial_payment",
-                    "double_payment",
-                    "stale",
-                    "source_unavailable",
-                    "projection_failed",
-                }
-                and (case.case_kind != "conflict" or case.evidence_id in candidate_ids)
-                for case in cases
-            )
-        )
         for candidate in candidates:
             other_confirmed = [
                 (evidence, edge)
@@ -1408,28 +1378,19 @@ class PaymentReconciliationService:
                 action.status in {"pending", "acknowledged", "snoozed"}
                 and candidate["id"] in reviewable_evidence_ids
             )
-            unsafe_other_edge = any(
+            other_automatic_evidence = any(
                 evidence_id != candidate["id"]
-                and (
-                    (
-                        not edge.manual_precedence
-                        and (
-                            evidence_id not in candidate_ids
-                            or evidence_id not in reviewable_evidence_ids
-                        )
-                    )
-                    or (
-                        edge.manual_precedence
-                        and evidence.payment_status == "paid"
-                        and (
-                            evidence.currency != obligation.currency
-                            or evidence.amount_minor is None
-                            or evidence.match_state != "matched"
-                        )
-                    )
-                )
-                for evidence_id, (evidence, edge) in active_edges.items()
+                and not edge.manual_precedence
+                and (evidence_id not in candidate_ids or evidence_id not in reviewable_evidence_ids)
+                for evidence_id, (_evidence, edge) in active_edges.items()
             )
+            other_recorded_evidence = [
+                evidence
+                for evidence_id, (evidence, edge) in active_edges.items()
+                if evidence_id != candidate["id"]
+                and edge.manual_precedence
+                and evidence.payment_status == "paid"
+            ]
             recorded = (
                 candidate["id"] in active_edges
                 and active_edges[candidate["id"]][1].manual_precedence
@@ -1448,48 +1409,88 @@ class PaymentReconciliationService:
                     "no_match",
                     "partial_payment",
                     "conflict",
+                    "possible_double_payment",
+                    "stale",
                 }
-                and candidate["id"] not in allocated_elsewhere
                 and candidate["status"] in {"posted", "pending"}
                 and obligation.expected_amount_minor is not None
                 and obligation.currency is not None
                 and candidate["currency"] == obligation.currency
                 and amount_minor is not None
                 and amount_minor > 0
-                and not unsafe_other_edge
-                and (
-                    state != "conflict"
-                    or can_resolve_conflict
-                    or (
-                        not other_active_edges
-                        and all(
-                            case.case_kind
-                            not in {
-                                "double_payment",
-                                "stale",
-                                "source_unavailable",
-                                "projection_failed",
-                            }
-                            and (case.case_kind != "conflict" or case.evidence_id in candidate_ids)
-                            for case in cases
-                        )
-                    )
-                )
             )
             candidate["can_confirm_conflict"] = state == "conflict" and candidate["can_confirm"]
-            if candidate["can_reject"] and not candidate["can_confirm"] and not recorded:
-                if candidate["id"] in allocated_elsewhere:
+            confirm_warnings = []
+            if candidate["id"] in allocated_elsewhere:
+                confirm_warnings.append(
+                    "This transaction is already linked to another obligation. "
+                    "Confirming here will link it to both obligations."
+                )
+            if other_automatic_evidence:
+                confirm_warnings.append(
+                    "Other automatically linked payment evidence is missing from these results "
+                    "or cannot be reviewed here."
+                )
+            if any(
+                evidence.currency != obligation.currency for evidence in other_recorded_evidence
+            ):
+                confirm_warnings.append("Another recorded payment has a different currency.")
+            if any(evidence.amount_minor is None for evidence in other_recorded_evidence):
+                confirm_warnings.append("Another recorded payment has no amount.")
+            if any(evidence.match_state != "matched" for evidence in other_recorded_evidence):
+                confirm_warnings.append("Another recorded payment is not marked as matched.")
+            if state == "conflict" and candidate["id"] not in allocated_elsewhere:
+                confirm_warnings.append("Other payment evidence conflicts with another obligation.")
+            if state == "possible_double_payment":
+                confirm_warnings.append("Payment evidence indicates a possible additional payment.")
+            if state == "stale":
+                confirm_warnings.append("These payment results are stale; check again if possible.")
+            if "payee_none" in (candidate.get("match_reasons") or []):
+                confirm_warnings.append("The transaction payee did not match the payment search.")
+            candidate["confirm_warning"] = " ".join(confirm_warnings) or None
+            if not candidate["can_confirm"] and not recorded:
+                if action.status not in {"pending", "acknowledged", "snoozed"}:
                     candidate["confirm_block_reason"] = (
-                        "This transaction is already allocated to another obligation. "
-                        "Resolve that allocation before confirming it here."
+                        "This payment action is no longer open for review."
                     )
-                elif unsafe_other_edge or state == "conflict":
+                elif candidate["id"] not in reviewable_evidence_ids:
                     candidate["confirm_block_reason"] = (
-                        "Review other payment evidence before confirming this transaction."
+                        "OWL has no active review record for this transaction. "
+                        "Check again to refresh the results."
+                    )
+                elif state not in {
+                    "posted_match",
+                    "pending_match",
+                    "multiple_matches",
+                    "no_match",
+                    "partial_payment",
+                    "conflict",
+                    "possible_double_payment",
+                    "stale",
+                }:
+                    candidate["confirm_block_reason"] = (
+                        f"Payment results are {state.replace('_', ' ')} and cannot be confirmed."
+                    )
+                elif candidate["status"] not in {"posted", "pending"}:
+                    candidate["confirm_block_reason"] = (
+                        "Only posted or pending transactions can be confirmed."
+                    )
+                elif obligation.expected_amount_minor is None or obligation.currency is None:
+                    candidate["confirm_block_reason"] = (
+                        "Add an amount and currency to this payment action before confirming."
+                    )
+                elif candidate["currency"] != obligation.currency:
+                    candidate["confirm_block_reason"] = (
+                        f"Transaction currency {candidate['currency']} does not match "
+                        f"action currency {obligation.currency}."
+                    )
+                elif amount_minor is None or amount_minor <= 0:
+                    candidate["confirm_block_reason"] = (
+                        "The transaction must have an amount greater than zero to confirm."
                     )
                 else:
                     candidate["confirm_block_reason"] = (
-                        "Check the transaction status, amount, and currency before confirming."
+                        "This transaction cannot be confirmed in its current state."
                     )
         message = messages[state]
         if (
@@ -2147,17 +2148,6 @@ class PaymentReconciliationService:
         }:
             edge = self._edge_for_action(obligation.id, request.evidence_id)
             if request.action == "confirm":
-                conflicting_edge = (
-                    self.db.query(ObligationPaymentEdge)
-                    .filter(
-                        ObligationPaymentEdge.evidence_id == edge.evidence_id,
-                        ObligationPaymentEdge.obligation_id != obligation.id,
-                        ObligationPaymentEdge.state == "active",
-                    )
-                    .first()
-                )
-                if conflicting_edge:
-                    raise ValueError("payment_evidence_already_allocated")
                 if edge.state == "rejected":
                     edge.state = "proposed"
                 edge.allocated_amount_minor = request.allocated_amount_minor
