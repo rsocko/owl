@@ -305,13 +305,47 @@ describe('DocumentWorkspace inbox mode', () => {
 
     renderPage('/inbox?document=1&tab=actions');
 
-    expect(await screen.findByLabelText('Details')).toHaveValue(
+    fireEvent.click(await screen.findByRole('button', { name: 'Edit Details' }));
+    expect(screen.getByLabelText('Details')).toHaveValue(
       'Decide whether the new terms are acceptable.',
     );
-    expect(screen.getByLabelText('Review by')).toHaveValue('2026-10-31');
+    expect(screen.getByRole('button', { name: 'Edit Review by' })).toHaveTextContent('2026-10-31');
     expect(screen.queryByLabelText('Amount')).not.toBeInTheDocument();
     expect(screen.queryByLabelText('Payee')).not.toBeInTheDocument();
     expect(screen.queryByLabelText('Invoice or reference')).not.toBeInTheDocument();
+  });
+
+  it('keeps action edits when changing tabs or documents', async () => {
+    documentActionsMock.mockResolvedValue({
+      actions: [{
+        id: 11,
+        document_id: 1,
+        action_type: 'REVIEW',
+        title: 'Review policy',
+        summary: 'Original details',
+        status: 'pending',
+        version: 1,
+        origin: 'inferred',
+      }],
+    });
+    renderPage('/inbox?document=1&tab=actions');
+    fireEvent.click(await screen.findByRole('button', { name: 'Edit Details' }));
+    fireEvent.change(screen.getByLabelText('Details'), { target: { value: 'Unsaved details' } });
+    fireEvent.click(screen.getByRole('tab', { name: 'Related' }));
+    expect(screen.getByText('Save or discard action edits before switching tabs.')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: /Document 2/ }));
+    expect(screen.getByText('Save or discard action edits before opening another document.')).toBeInTheDocument();
+    expect(screen.getByLabelText('Details')).toHaveValue('Unsaved details');
+  });
+
+  it('retains a new action draft when creation fails', async () => {
+    createActionMock.mockRejectedValueOnce(new Error('Creation failed'));
+    renderPage('/inbox?document=1&tab=actions');
+    fireEvent.click(await screen.findByRole('button', { name: 'Add action' }));
+    fireEvent.change(screen.getByLabelText('Title'), { target: { value: 'New task' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Add action' }));
+    expect(await screen.findByText('Creation failed')).toBeInTheDocument();
+    expect(screen.getByLabelText('Title')).toHaveValue('New task');
   });
 
   it('uses the canonical action lifecycle controls inside Inbox Review', async () => {
@@ -393,7 +427,9 @@ describe('DocumentWorkspace inbox mode', () => {
 
     renderPage('/inbox?document=1&tab=actions');
 
-    fireEvent.change(await screen.findByLabelText('Type'), { target: { value: 'REVIEW' } });
+    fireEvent.click(await screen.findByRole('button', { name: 'Edit Type' }));
+    fireEvent.change(screen.getByLabelText('Type'), { target: { value: 'REVIEW' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Edit Details' }));
     fireEvent.change(screen.getByLabelText('Details'), {
       target: { value: 'Check the disputed charge.' },
     });
