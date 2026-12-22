@@ -7,7 +7,7 @@ UPPERCASE, silently breaking Mission Control's `isTaskAction()` filter
 """
 
 import json
-from datetime import date
+from datetime import date, datetime
 
 import pytest
 from fastapi.testclient import TestClient
@@ -237,6 +237,80 @@ class TestMcListActions:
         assert tombstone["status"] == "dismissed"
         assert tombstone["superseded_by_action_id"] == "1"
         assert tombstone["action_ready"] is False
+
+    def test_superseded_actions_are_reconciled_as_dismissed_without_changing_owl(
+        self, seeded_client
+    ):
+        db = get_session()
+        try:
+            db.add_all(
+                [
+                    Action(
+                        id=2,
+                        document_id=43,
+                        document_title="Related bill",
+                        action_type="PAY",
+                        title="Superseded pending action",
+                        status="pending",
+                        action_ready=False,
+                        review_state="linked_document",
+                        superseded_by_action_id=1,
+                    ),
+                    Action(
+                        id=3,
+                        document_id=44,
+                        document_title="Related reminder",
+                        action_type="RESPOND",
+                        title="Superseded snoozed action",
+                        status="snoozed",
+                        snoozed_until=datetime(2099, 1, 1),
+                        action_ready=True,
+                        superseded_by_action_id=1,
+                    ),
+                ]
+            )
+            db.commit()
+        finally:
+            db.close()
+
+        for suffix in ("", "&include_not_ready=true"):
+            response = seeded_client.get(
+                f"/api/action-queue/actions?updated_since=2000-01-01T00:00:00{suffix}"
+            )
+            actions = {action["id"]: action for action in response.json()}
+            assert response.headers["x-total-count"] == "3"
+            assert actions["1"]["status"] == "pending"
+            for action_id in ("2", "3"):
+                assert actions[action_id]["status"] == "dismissed"
+                assert actions[action_id]["action_ready"] is False
+                assert actions[action_id]["superseded_by_action_id"] == "1"
+                assert actions[action_id]["source_actions"] == []
+                assert actions[action_id]["snoozed_until"] is None
+
+        pending = seeded_client.get("/api/action-queue/actions?status=pending").json()
+        snoozed = seeded_client.get("/api/action-queue/actions?status=snoozed").json()
+        dismissed = seeded_client.get("/api/action-queue/actions?status=dismissed").json()
+        assert [action["id"] for action in pending] == ["1"]
+        assert snoozed == []
+        assert {action["id"] for action in dismissed} == {"2", "3"}
+
+        db = get_session()
+        try:
+            pending_action = db.query(Action).filter_by(id=2).one()
+            snoozed_action = db.query(Action).filter_by(id=3).one()
+            assert pending_action.status == "pending"
+            assert snoozed_action.status == "snoozed"
+            assert snoozed_action.snoozed_until == datetime(2099, 1, 1)
+            pending_action.superseded_by_action_id = None
+            pending_action.action_ready = True
+            pending_action.review_state = "ready"
+            db.commit()
+        finally:
+            db.close()
+
+        reopened = seeded_client.get("/api/action-queue/actions?status=pending").json()
+        assert {action["id"] for action in reopened} == {"1", "2"}
+        assert next(action for action in reopened if action["id"] == "2")["action_ready"] is True
 
     def test_amount_feedback_can_clear_paperless_document_amount(self, seeded_client):
         from unittest.mock import AsyncMock, patch
