@@ -44,6 +44,7 @@ interface PaymentCandidate {
   can_confirm?: boolean;
   covers_total?: boolean;
   recorded?: boolean;
+  confirm_warning?: string | null;
   confirm_block_reason?: string | null;
   allocated_actions?: { action_id: number; document_id: number; document_title?: string | null; action_title?: string | null }[];
 }
@@ -1123,7 +1124,7 @@ function PaymentCheckPanel({
     pending_match: 'Pending payment found',
     multiple_matches: 'Multiple possible payments',
     no_match: 'No payment found',
-    partial_payment: 'Partial payment found',
+    partial_payment: 'Obligation partially covered',
     source_unavailable: 'Payment source unavailable',
     stale: 'Payment result is stale',
     conflict: 'Conflicting payment evidence',
@@ -1197,7 +1198,7 @@ function PaymentCheckPanel({
                     </ul>
                   </details>
                 </div>
-                {closestResults || postedResults || (pendingResults && item.can_reject) || paymentCheck?.state === 'multiple_matches' || ((paymentCheck?.state === 'conflict' || paymentCheck?.state === 'partial_payment') && (item.can_reject || item.can_confirm)) ? (
+                {item.can_reject || item.can_confirm || closestResults || postedResults || paymentCheck?.state === 'multiple_matches' ? (
                   <div className="payment-candidate-actions">
                     {(item.can_reject ?? (closestResults || postedResults || paymentCheck?.state === 'multiple_matches')) ? (
                     <Button
@@ -1230,11 +1231,16 @@ function PaymentCheckPanel({
                     ) : null}
                   </div>
                 ) : null}
+                {item.confirm_warning ? (
+                  <p className="payment-candidate-warning" role="status">
+                    {item.confirm_warning}
+                    {item.allocated_actions?.map((allocated) => (
+                      <span key={allocated.action_id}> Linked to <a href={`/actions/${allocated.action_id}`}>{allocated.action_title || 'Action'}</a> — {allocated.document_title || `Document #${allocated.document_id}`} (document #{allocated.document_id}).</span>
+                    ))}
+                  </p>
+                ) : null}
                 {item.confirm_block_reason ? (
                   <p className="payment-candidate-note">{item.confirm_block_reason}
-                    {item.allocated_actions?.map((allocated) => (
-                      <span key={allocated.action_id}> <a href={`/actions/${allocated.action_id}`}>{allocated.action_title || 'Action'}</a> — {allocated.document_title || `Document #${allocated.document_id}`} (document #{allocated.document_id}).</span>
-                    ))}
                   </p>
                 ) : null}
               </li>

@@ -1240,6 +1240,15 @@
   color: var(--text-muted);
   font-size: .66rem;
 }
+.payment-candidate-warning {
+  grid-column: 1 / -1;
+  margin: 0;
+  padding: .35rem .5rem;
+  border-left: 2px solid var(--warning);
+  background: var(--warning-bg);
+  color: color-mix(in srgb, var(--warning) 65%, var(--text));
+  font-size: .66rem;
+}
 
 .payment-match-reasons {
   margin: .45rem 0 0;
