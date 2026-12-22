@@ -28,9 +28,7 @@ from doc_intelligence_hub.modules.triage.relationships import list_document_rela
 
 logger = logging.getLogger(__name__)
 
-_PROJECTION_FIELDS = (
-    MetadataFieldKey.RELATED_DOCUMENTS,
-)
+_PROJECTION_FIELDS = (MetadataFieldKey.RELATED_DOCUMENTS,)
 _LEGACY_RELATED_DOCUMENT_IDS_FIELD = "Related Document IDs"
 
 

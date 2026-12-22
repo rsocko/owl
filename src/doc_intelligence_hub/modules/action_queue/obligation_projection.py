@@ -18,9 +18,7 @@ from .database import ObligationDocument
 
 logger = logging.getLogger(__name__)
 
-_PROJECTION_FIELDS = (
-    MetadataFieldKey.OBLIGATION_RELATED_DOCUMENTS,
-)
+_PROJECTION_FIELDS = (MetadataFieldKey.OBLIGATION_RELATED_DOCUMENTS,)
 
 
 def obligation_projection_document_ids(
