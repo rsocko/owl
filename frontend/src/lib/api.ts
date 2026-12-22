@@ -309,10 +309,11 @@ export const endpoints = {
     reviewPaymentCandidate: (
       id: string,
       body: {
-        action: 'confirm' | 'reject' | 'reject_all';
+        action: 'confirm' | 'reject' | 'reject_all' | 'undo_reject';
         revision: string;
         idempotency_key: string;
         evidence_id?: string;
+        rejection_key?: string;
       },
     ) =>
       api.post(

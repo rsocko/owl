@@ -1061,6 +1061,105 @@ def test_ambiguous_candidates_can_all_be_rejected(db) -> None:
     assert action.status == "pending"
 
 
+@pytest.mark.parametrize("decision", ["reject", "reject_all"])
+def test_rejected_candidates_can_be_undone(db, decision: str) -> None:
+    obligation = _obligation(db)
+    action = _pay_action(db, obligation)
+    service = PaymentReconciliationService(db)
+    run, _, _ = service.start_check(
+        action.id,
+        PaymentCheckRequest(revision="v1:1:1", idempotency_key="check-undo-rejection"),
+    )
+    projection = service.finish_check(
+        run.id,
+        _ambiguous_response_with_candidates(run.id, action.document_id),
+        connector_ref="tyrion-bill-matching-v2",
+    )
+    original_ids = {item["id"] for item in projection["candidates"]}
+    rejected = service.review_candidate(
+        action.id,
+        PaymentCandidateDecisionRequest(
+            action=decision,
+            revision=projection["revision"],
+            idempotency_key="reject-for-undo",
+            evidence_id=projection["candidates"][0]["id"] if decision == "reject" else None,
+        ),
+        actor="owl",
+    )
+    undo_request = PaymentCandidateDecisionRequest(
+        action="undo_reject",
+        revision=rejected["payment_check"]["revision"],
+        idempotency_key="undo-rejection",
+        rejection_key="reject-for-undo",
+    )
+    restored = service.review_candidate(action.id, undo_request, actor="owl")
+    assert {item["id"] for item in restored["payment_check"]["candidates"]} == original_ids
+    assert restored["payment_check"]["state"] == projection["state"]
+    assert service.review_candidate(action.id, undo_request, actor="owl")["idempotent"]
+    assert all(
+        not edge.manual_precedence
+        for edge in db.query(ObligationPaymentEdge).filter_by(obligation_id=obligation.id).all()
+    )
+    events = db.query(PaymentRelationshipEvent).filter_by(action="rejection_undone").all()
+    assert len(events) == (1 if decision == "reject" else len(original_ids))
+    assert all(event.previous_state["state"] == "rejected" for event in events)
+    assert all(event.previous_state["manual_precedence"] for event in events)
+    assert all(not event.new_state["manual_precedence"] for event in events)
+    with pytest.raises(IdempotencyConflictError):
+        service.review_candidate(
+            action.id,
+            undo_request.model_copy(update={"rejection_key": "different-rejection"}),
+            actor="owl",
+        )
+    db.refresh(action)
+    assert action.status == "pending"
+
+
+def test_undo_reject_refuses_stale_revision(db) -> None:
+    obligation = _obligation(db)
+    action = _pay_action(db, obligation)
+    service = PaymentReconciliationService(db)
+    run, _, _ = service.start_check(
+        action.id, PaymentCheckRequest(revision="v1:1:1", idempotency_key="check-stale-undo")
+    )
+    projection = service.finish_check(
+        run.id,
+        _ambiguous_response_with_candidates(run.id, action.document_id),
+        connector_ref="tyrion-bill-matching-v2",
+    )
+    rejected = service.review_candidate(
+        action.id,
+        PaymentCandidateDecisionRequest(
+            action="reject",
+            revision=projection["revision"],
+            idempotency_key="reject-stale-undo",
+            evidence_id=projection["candidates"][0]["id"],
+        ),
+        actor="owl",
+    )
+    service.review_candidate(
+        action.id,
+        PaymentCandidateDecisionRequest(
+            action="reject",
+            revision=rejected["payment_check"]["revision"],
+            idempotency_key="reject-another-candidate",
+            evidence_id=projection["candidates"][1]["id"],
+        ),
+        actor="owl",
+    )
+    with pytest.raises(RevisionConflictError):
+        service.review_candidate(
+            action.id,
+            PaymentCandidateDecisionRequest(
+                action="undo_reject",
+                revision=rejected["payment_check"]["revision"],
+                idempotency_key="undo-stale-rejection",
+                rejection_key="reject-stale-undo",
+            ),
+            actor="owl",
+        )
+
+
 def test_selected_pending_transaction_can_be_reviewed_without_completing(db) -> None:
     obligation = _obligation(db)
     action = _pay_action(db, obligation)

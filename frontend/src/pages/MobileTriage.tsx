@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { CheckCircle2, FileText } from 'lucide-react';
-import DocumentActionsPanel from '../components/DocumentActionsPanel';
+import DocumentActionsPanel, { type PaymentDismissalUndo } from '../components/DocumentActionsPanel';
 import DocumentViewerModal from '../components/DocumentViewerModal';
 import { endpoints } from '../lib/api';
 import { documentActionMutation, type DocumentAction, type DocumentActionDraft, type DocumentActionStatus } from '../lib/documentActions';
@@ -53,6 +53,7 @@ export default function MobileTriage() {
   const locked = busy || childBusy;
   const [notice, setNotice] = useState('');
   const [undoDismissal, setUndoDismissal] = useState<{ key: string; documentId: number; otherId: number } | null>(null);
+  const [paymentUndo, setPaymentUndo] = useState<PaymentDismissalUndo | null>(null);
   const request = useRef(0);
 
   const loadQueue = useCallback(async () => {
@@ -125,6 +126,24 @@ export default function MobileTriage() {
     } catch (reason) { setError(`Suggestion could not be restored: ${message(reason)}`); }
     finally { setBusy(false); }
   };
+  const undoPayment = async () => {
+    if (!paymentUndo) return;
+    setBusy(true);
+    setError('');
+    try {
+      await endpoints.actionQueue.reviewPaymentCandidate(String(paymentUndo.actionId), {
+        action: 'undo_reject',
+        revision: paymentUndo.revision,
+        idempotency_key: `owl-review-payment:undo_reject:${paymentUndo.actionId}:${paymentUndo.revision}:all`,
+        rejection_key: paymentUndo.rejectionKey,
+      });
+      setPaymentUndo(null);
+      setPaymentDecisions((current) => Math.max(0, current - 1));
+      setNotice('Transaction suggestion restored.');
+      await loadQueue();
+    } catch (reason) { setError(`Transaction dismissal could not be undone: ${message(reason)}`); }
+    finally { setBusy(false); }
+  };
   const saveAction = async (action: DocumentAction, draft: DocumentActionDraft) => {
     if (action.version == null) { setError('Action version is unavailable. Reload before saving.'); return; }
     setBusy(true);
@@ -171,6 +190,7 @@ export default function MobileTriage() {
         {error ? <div className="mobile-triage-alert" role="alert">{error} <button type="button" onClick={() => void loadQueue()}>Retry</button></div> : null}
         {inboxError && scope === 'all' ? <div className="mobile-triage-alert" role="alert">{inboxError} <button type="button" onClick={() => void loadInbox(inboxLoaded ? inboxCursor : null)}>Retry</button></div> : null}
         {notice ? <div className="mobile-triage-notice" role="status">{notice} {undoDismissal ? <button type="button" disabled={locked || dirty} onClick={() => void undo()}>Undo dismissal</button> : null}</div> : null}
+        {paymentUndo ? <div className="mobile-triage-notice" role="status">{paymentUndo.all ? 'Transaction suggestions dismissed.' : 'Transaction dismissed.'} <button type="button" disabled={locked || dirty} onClick={() => void undoPayment()}>Undo</button></div> : null}
         {dirty ? <p className="mobile-triage-hint">Save action changes before moving to another card.</p> : null}
         {data?.prefetch_failures || data?.inbox_prefetch_failed ? <p className="mobile-triage-hint">Some background relationship checks failed. Existing suggestions may be out of date.</p> : null}
         {data?.prefetch_attempts === 0 && !data.inbox_prefetch_failed ? <p className="mobile-triage-hint">Background discovery has not run yet. Suggestions can appear after the scheduled job runs.</p> : null}
@@ -178,7 +198,7 @@ export default function MobileTriage() {
         {item?.kind === 'related' ? (
           <RelatedCard key={item.key} suggestion={item.suggestion} busy={busy} setBusy={setBusy} onPreview={setPreview} onHandled={(text, dismissal) => handled(item.key, text, dismissal)} />
         ) : item?.kind === 'payment' || item?.kind === 'action' ? (
-          <ActionCard key={item.key} item={item} busy={locked} dirty={dirty} allowChecks={scope === 'all'} onBusyChange={setChildBusy} onPaymentDecision={() => setPaymentDecisions((current) => current + 1)} onDirtyChange={setDirty} onPreview={setPreview} onSave={saveAction} onStatus={setActionStatus} onRefresh={loadQueue} />
+          <ActionCard key={item.key} item={item} busy={locked} dirty={dirty} allowChecks={scope === 'all'} onBusyChange={setChildBusy} onPaymentDecision={() => setPaymentDecisions((current) => current + 1)} onPaymentDismissal={setPaymentUndo} onDirtyChange={setDirty} onPreview={setPreview} onSave={saveAction} onStatus={setActionStatus} onRefresh={loadQueue} />
         ) : item?.kind === 'inbox' ? (
           <section className="mobile-triage-card">
             <div className="mobile-triage-card-heading"><span>Inbox review</span><h2>{item.document.correspondent_name || 'Unknown correspondent'}</h2><p>{item.document.title}</p></div>
@@ -343,13 +363,14 @@ function RelatedCard({ suggestion, busy, setBusy, onPreview, onHandled }: {
   );
 }
 
-function ActionCard({ item, busy, dirty, allowChecks, onBusyChange, onPaymentDecision, onDirtyChange, onPreview, onSave, onStatus, onRefresh }: {
+function ActionCard({ item, busy, dirty, allowChecks, onBusyChange, onPaymentDecision, onPaymentDismissal, onDirtyChange, onPreview, onSave, onStatus, onRefresh }: {
   item: Extract<TriageItem, { kind: 'payment' | 'action' }>;
   busy: boolean;
   dirty: boolean;
   allowChecks: boolean;
   onBusyChange: (busy: boolean) => void;
   onPaymentDecision: () => void;
+  onPaymentDismissal: (undo: PaymentDismissalUndo | null) => void;
   onDirtyChange: (dirty: boolean) => void;
   onPreview: (document: Preview) => void;
   onSave: (action: DocumentAction, draft: DocumentActionDraft) => Promise<void>;
@@ -367,7 +388,7 @@ function ActionCard({ item, busy, dirty, allowChecks, onBusyChange, onPaymentDec
         ))}
         <dl className="mobile-triage-details"><div><dt>Amount</dt><dd>{formatAmount(action.amount)}</dd></div><div><dt>Due</dt><dd>{formatDate(action.due_date)}</dd></div><div><dt>Document date</dt><dd>{formatDate(action.document_date)}</dd></div><div><dt>Reference</dt><dd>{action.reference || 'Not provided'}</dd></div></dl>
         <details open={item.kind === 'payment'} className="mobile-triage-edit"><summary>{item.kind === 'payment' ? 'Review payment and action' : 'Review or correct action'}</summary>
-          <DocumentActionsPanel actions={[action]} selectedActionId={action.id} onSelectAction={() => {}} onSave={onSave} onCreate={async () => { throw new Error('Add actions in the Actions workspace.'); }} onStatus={onStatus} onRefresh={onRefresh} onBusyChange={onBusyChange} onPaymentDecision={onPaymentDecision} onDirtyChange={onDirtyChange} busy={busy} triageMode allowChecks={allowChecks} />
+          <DocumentActionsPanel actions={[action]} selectedActionId={action.id} onSelectAction={() => {}} onSave={onSave} onCreate={async () => { throw new Error('Add actions in the Actions workspace.'); }} onStatus={onStatus} onRefresh={onRefresh} onBusyChange={onBusyChange} onPaymentDecision={onPaymentDecision} onPaymentDismissal={onPaymentDismissal} onDirtyChange={onDirtyChange} busy={busy} triageMode allowChecks={allowChecks} />
         </details>
         {!dirty && !busy ? <div className="mobile-triage-more-links">
           {action.document_id ? <Link to={`/inbox?document=${action.document_id}&tab=metadata`}>Correct document fields</Link> : null}

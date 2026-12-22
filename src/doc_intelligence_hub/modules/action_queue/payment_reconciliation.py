@@ -821,15 +821,18 @@ class PaymentCandidateDecisionRequest(BaseModel):
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
 
     contract_version: Literal["1.0"] = "1.0"
-    action: Literal["confirm", "reject", "reject_all"]
+    action: Literal["confirm", "reject", "reject_all", "undo_reject"]
     revision: str = Field(min_length=3, max_length=100, pattern=r"^[A-Za-z0-9._:-]+$")
     idempotency_key: str = Field(min_length=8, max_length=200, pattern=r"^[A-Za-z0-9._:-]+$")
     evidence_id: str | None = Field(default=None, min_length=1, max_length=200)
+    rejection_key: str | None = Field(default=None, min_length=8, max_length=200)
 
     @model_validator(mode="after")
     def validate_candidate(self) -> PaymentCandidateDecisionRequest:
-        if self.action != "reject_all" and not self.evidence_id:
+        if self.action in {"confirm", "reject"} and not self.evidence_id:
             raise ValueError(f"{self.action} requires evidence_id")
+        if self.action == "undo_reject" and not self.rejection_key:
+            raise ValueError("undo_reject requires rejection_key")
         return self
 
 
@@ -2094,6 +2097,7 @@ class PaymentReconciliationService:
         request: PaymentReviewAction,
         *,
         actor: str,
+        undo_snapshot: list[dict] | None = None,
     ) -> dict:
         case = self.db.query(PaymentReconciliationCase).filter_by(id=case_id).first()
         if case is None:
@@ -2256,6 +2260,8 @@ class PaymentReconciliationService:
             "authoritative_read_back": True,
             "idempotent": False,
         }
+        if undo_snapshot is not None:
+            result["_undo_rejection"] = undo_snapshot
         self.db.add(
             PaymentActionReceipt(
                 case_id=case_id,
@@ -2350,12 +2356,75 @@ class PaymentReconciliationService:
             .first()
         )
         if prior:
+            if request.action == "undo_reject" and prior.payload_digest != _digest(
+                request.model_dump(mode="json", exclude_none=True)
+            ):
+                raise IdempotencyConflictError("idempotency_key_payload_conflict")
             return {
                 "payment_check": self.payment_projection(action.id),
                 "idempotent": True,
             }
         if request.revision != self._action_revision(action, obligation):
             raise RevisionConflictError("payment_check_revision_conflict")
+
+        if request.action == "undo_reject":
+            receipt = (
+                self.db.query(PaymentActionReceipt)
+                .filter(
+                    PaymentActionReceipt.idempotency_key == request.rejection_key,
+                    PaymentActionReceipt.case_id.in_(obligation_case_ids),
+                )
+                .first()
+            )
+            snapshots = receipt.result.get("_undo_rejection") if receipt else None
+            if not snapshots:
+                raise ValueError("payment_rejection_not_undoable")
+            for snapshot in snapshots:
+                case = (
+                    self.db.query(PaymentReconciliationCase)
+                    .filter_by(id=snapshot["case_id"], obligation_id=obligation.id)
+                    .one()
+                )
+                edge = self._edge_for_action(obligation.id, case.evidence_id)
+                if (
+                    case.active
+                    or case.revision != snapshot["case_revision"] + 1
+                    or edge.state != "rejected"
+                    or edge.revision != snapshot["edge_revision"] + 1
+                ):
+                    raise RevisionConflictError("payment_check_revision_conflict")
+            for snapshot in snapshots:
+                case = (
+                    self.db.query(PaymentReconciliationCase).filter_by(id=snapshot["case_id"]).one()
+                )
+                edge = self._edge_for_action(obligation.id, case.evidence_id)
+                previous = self._edge_state(edge)
+                edge.manual_precedence = snapshot["manual_precedence"]
+                edge.provenance = snapshot["provenance"]
+                self._transition_edge(
+                    edge,
+                    snapshot["edge_state"],
+                    actor=actor,
+                    action="rejection_undone",
+                    idempotency_key=f"{request.idempotency_key}:{edge.id}",
+                    previous_state=previous,
+                )
+                case.state = snapshot["case_state"]
+                case.active = True
+                case.attention_state = snapshot["attention_state"]
+                case.revision += 1
+            self._recompute_obligation(obligation)
+            self.db.flush()
+            self.db.add(
+                PaymentActionReceipt(
+                    case_id=receipt.case_id,
+                    idempotency_key=request.idempotency_key,
+                    payload_digest=_digest(request.model_dump(mode="json", exclude_none=True)),
+                    result={"action": "undo_reject"},
+                )
+            )
+            self.db.commit()
+            return {"payment_check": self.payment_projection(action.id), "idempotent": False}
 
         self._backfill_legacy_ranked_candidates(action, obligation)
         projection = self.payment_projection(action.id)
@@ -2402,6 +2471,22 @@ class PaymentReconciliationService:
         if primary_id not in cases_by_evidence:
             raise ValueError("payment_candidate_not_reviewable")
         primary_case = cases_by_evidence[primary_id]
+        undo_snapshot = []
+        if request.action != "confirm":
+            for case in cases_by_evidence.values():
+                edge = self._edge_for_action(obligation.id, case.evidence_id)
+                undo_snapshot.append(
+                    {
+                        "case_id": case.id,
+                        "case_revision": case.revision,
+                        "case_state": case.state,
+                        "attention_state": case.attention_state,
+                        "edge_state": edge.state,
+                        "edge_revision": edge.revision,
+                        "manual_precedence": bool(edge.manual_precedence),
+                        "provenance": edge.provenance,
+                    }
+                )
 
         def reject_case(case: PaymentReconciliationCase, key: str) -> None:
             edge = self._edge_for_action(obligation.id, case.evidence_id)
@@ -2467,6 +2552,7 @@ class PaymentReconciliationService:
                     evidence_id=primary_id,
                 ),
                 actor=actor,
+                undo_snapshot=undo_snapshot,
             )
 
         return {
@@ -2921,8 +3007,9 @@ class PaymentReconciliationService:
         action: str,
         idempotency_key: str,
         expected_revision: int | None = None,
+        previous_state: dict | None = None,
     ) -> None:
-        previous = self._edge_state(edge)
+        previous = previous_state if previous_state is not None else self._edge_state(edge)
         edge.state = state
         edge.revision += 1
         edge.removed_at = _utcnow() if state in {"removed", "rejected", "replaced"} else None
