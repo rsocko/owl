@@ -123,7 +123,7 @@ export default function DocumentPreview({
             )}
             <div className="doc-preview-compact-links">
               <a href="#" onClick={(e) => { e.preventDefault(); setViewerOpen(true); }}>
-                Preview
+                View
               </a>
               {paperlessUrl && (
                 <a href={paperlessUrl} target="_blank" rel="noreferrer">

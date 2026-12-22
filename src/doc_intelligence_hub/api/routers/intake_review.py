@@ -962,10 +962,25 @@ def _relationship_document_payload(
             in_inbox = True
         elif all(tag and not tag.get("unresolved") and tag.get("name") for tag in resolved_tags):
             in_inbox = False
+    metadata = _relationship_metadata(document, taxonomies)
+    invoice_number = metadata.get("invoice_number")
+    currency_fields = {
+        field["id"] for field in taxonomies.get("custom_fields", [])
+        if str(field.get("name") or "").strip().casefold().replace("_", " ")
+        in {"currency", "currency code"}
+    }
+    currency = next(
+        (field.get("value") for field in document.get("custom_fields") or []
+         if field.get("field") in currency_fields and field.get("value") is not None), None
+    )
     return {
         "id": document_id,
         "title": document.get("title") or f"Document #{document_id}",
         "created": document.get("created"),
+        "document_date": metadata.get("document_date"),
+        "amount": metadata.get("amount"),
+        "currency": str(currency) if currency is not None else None,
+        "invoice_number": str(invoice_number) if invoice_number is not None else None,
         "correspondent_name": (
             _catalog_value(catalogs["correspondents"], document.get("correspondent")) or {}
         ).get("name"),
@@ -989,7 +1004,7 @@ def _relationship_metadata(
     }
     field_names = {
         int(item["id"]): str(item["name"])
-        for item in taxonomies["custom_fields"]
+        for item in taxonomies.get("custom_fields", [])
         if isinstance(item.get("id"), int) and item.get("name")
     }
     document_types = {
@@ -2071,6 +2086,7 @@ async def get_intake_relationship_candidates(
         )
         response = {
             "candidates": candidates[:bounded_limit],
+            "current_document": _relationship_document_payload(current, taxonomies),
             "query": query,
             "search_defaults": {
                 "correspondent": current_relationship_metadata.get("correspondent"),

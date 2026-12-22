@@ -1,0 +1,104 @@
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import DocumentRelationshipsPanel from './DocumentRelationshipsPanel';
+import RelationshipOperationNotices from './RelationshipOperationNotices';
+import { relationshipOperations } from '../lib/relationshipOperations';
+
+const { linked, candidates, create } = vi.hoisted(() => ({ linked: vi.fn(), candidates: vi.fn(), create: vi.fn() }));
+vi.mock('../lib/api', () => ({ endpoints: {
+  intake: { documentRelationships: linked, relationshipCandidates: candidates,
+    relationshipDismissals: vi.fn().mockResolvedValue({ document_ids: [] }) },
+  documentSources: { seriesContext: vi.fn().mockResolvedValue({ correspondent_id: null, series: [] }) },
+  relationships: { create },
+} }));
+
+const current = { id: 101, title: 'Invoice', document_type_name: 'Invoice', document_date: '2026-03-02', amount: 50 };
+const other = (id: number, type = 'Receipt') => ({ id, title: `${type} ${id}`, document_type_name: type,
+  amount: '50.00', document_date: '2026-01-01', thumbnail_url: '/thumb', preview_url: '/preview' });
+const candidate = (id: number) => ({ document: other(id), suggested: true,
+  recommendation: { source_document_id: 101, target_document_id: id, relationship_type: 'related',
+    confidence: .9, reason_codes: ['amount_match'], priority_adjustment: 0, priority_explanation: '' } });
+const relationship = (id: number, type = 'Receipt') => ({ id: `r${id}`, source_document_id: 101, target_document_id: id,
+  relationship_type: 'related', provenance: 'user', reason_codes: [], direction: 'outgoing', related_document: other(id, type) });
+
+beforeEach(() => {
+  linked.mockResolvedValue({ relationships: [] });
+  candidates.mockResolvedValue({ candidates: [] });
+  create.mockResolvedValue({ relationship: { id: 'saved' }, projection: { synced: true } });
+});
+afterEach(() => {
+  for (const operation of relationshipOperations.snapshot()) relationshipOperations.dismiss(operation.id);
+  vi.clearAllMocks();
+});
+
+describe('document relationship UX', () => {
+  it('filters linked items and suggestions independently above three items, preserves badges and groups layouts', async () => {
+    linked.mockResolvedValue({ relationships: [relationship(201), relationship(202), relationship(203, 'Invoice'), relationship(204),
+      { ...relationship(205), related_document: null }] });
+    candidates.mockResolvedValue({ candidates: [candidate(301), candidate(302), candidate(303), candidate(304)] });
+    render(<DocumentRelationshipsPanel document={current} onToast={vi.fn()} />);
+    await screen.findByRole('button', { name: 'View Receipt 201' });
+    expect(screen.getByText(/Linked document #205 was not found/)).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText('Filter linked documents by document type'), { target: { value: 'Invoice' } });
+    expect(screen.queryByRole('button', { name: 'View Receipt 201' })).not.toBeInTheDocument();
+    expect(screen.queryByText(/Linked document #205 was not found/)).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'View Invoice 203' })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('heading', { name: 'Suggested' }));
+    expect(screen.getByRole('button', { name: 'View Receipt 301' })).toBeInTheDocument();
+    expect(screen.getByLabelText('Filter suggestions by document type')).toHaveValue('');
+    fireEvent.change(screen.getByLabelText('Group linked documents'), { target: { value: 'document_type' } });
+    expect(screen.getByRole('heading', { name: 'Invoice 1' })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Timeline' }));
+    expect(screen.getByLabelText('Sort linked documents')).toBeDisabled();
+    expect(screen.getByLabelText('Group linked documents')).toBeDisabled();
+    expect(screen.getByText('Current')).toBeInTheDocument();
+  });
+
+  it('keeps small collections compact and shows confidence, field checks and the severe date warning', async () => {
+    candidates.mockResolvedValue({ candidates: [candidate(301)] });
+    render(<DocumentRelationshipsPanel document={current} onToast={vi.fn()} />);
+    const card = (await screen.findByRole('button', { name: 'View Receipt 301' })).closest('article')!;
+    expect(screen.queryByLabelText('Filter suggestions by document type')).not.toBeInTheDocument();
+    expect(within(card).getByText('Receipt', { selector: '.related-document-type' })).toBeInTheDocument();
+    expect(within(card).getByLabelText('Amount matches current document')).toBeInTheDocument();
+    expect(within(card).getByLabelText('Match confidence 90 percent')).toHaveTextContent('H · 90%');
+    expect(within(card).getByText('Before invoice:')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'About document suggestions' })).toBeInTheDocument();
+  });
+
+  it('keeps active filters clearable after a refresh drops the collection below four items', async () => {
+    linked.mockResolvedValue({ relationships: [relationship(201), relationship(202), relationship(203), relationship(204, 'Invoice')] });
+    const { rerender } = render(<DocumentRelationshipsPanel document={current} onToast={vi.fn()} />);
+    await screen.findByRole('button', { name: 'View Receipt 201' });
+    fireEvent.change(screen.getByLabelText('Filter linked documents by document type'), { target: { value: 'Invoice' } });
+    linked.mockResolvedValue({ relationships: [relationship(201), relationship(202), relationship(204, 'Invoice')] });
+    rerender(<DocumentRelationshipsPanel document={current} onToast={vi.fn()} refreshKey={1} />);
+    await screen.findByRole('button', { name: 'View Invoice 204' });
+    expect(screen.getByLabelText('Filter linked documents by document type')).toHaveValue('Invoice');
+    expect(screen.queryByRole('button', { name: 'View Receipt 201' })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Clear filters' }));
+    expect(screen.getByRole('button', { name: 'View Receipt 201' })).toBeInTheDocument();
+    expect(screen.queryByLabelText('Filter linked documents by document type')).not.toBeInTheDocument();
+  });
+
+  it('waits for server acknowledgement and does not apply an old save or completion offer to a new document', async () => {
+    let finish!: (value: unknown) => void;
+    create.mockImplementationOnce(() => new Promise((resolve) => { finish = resolve; }));
+    candidates.mockImplementation((id) => Promise.resolve({ candidates: id === 101 ? [candidate(301)] : [] }));
+    const toast = vi.fn();
+    const changed = vi.fn();
+    const { rerender } = render(<><RelationshipOperationNotices /><DocumentRelationshipsPanel document={current} onToast={toast} onChanged={changed} /></>);
+    fireEvent.click(await screen.findByRole('button', { name: 'Add link' }));
+    expect(screen.getByRole('button', { name: 'View Receipt 301' })).toBeInTheDocument();
+    expect(screen.getByText(/Switching documents will not cancel/)).toBeInTheDocument();
+    rerender(<><RelationshipOperationNotices /><DocumentRelationshipsPanel document={{ ...current, id: 102, title: 'New invoice' }} onToast={toast} onChanged={changed} /></>);
+    await waitFor(() => expect(candidates).toHaveBeenCalledWith(102, undefined, undefined, expect.anything()));
+    await act(async () => finish({ relationship: { id: 'saved' }, projection: { synced: true },
+      completion_offer: { action_id: 1, action_title: 'Old invoice payment', action_version: 1, reason: 'Receipt found' } }));
+    expect(screen.getByText('Link saved.')).toBeInTheDocument();
+    expect(screen.queryByText('Old invoice payment')).not.toBeInTheDocument();
+    expect(toast).not.toHaveBeenCalled();
+    expect(changed).not.toHaveBeenCalled();
+    expect(create).toHaveBeenCalledTimes(1);
+  });
+});

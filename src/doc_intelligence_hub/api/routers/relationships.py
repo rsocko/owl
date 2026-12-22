@@ -53,6 +53,7 @@ from doc_intelligence_hub.modules.triage.relationships import (
     classify_document_role,
     classify_related_notice,
     create_document_relationship,
+    get_document_relationship,
     get_projection_health,
     list_document_relationships,
     list_pending_projection_relationships,
@@ -198,6 +199,16 @@ async def create_relationship(
         return {"relationship": relationship, "created": created, "projection": None}
     result = await _project_and_record(request, relationship)
     return {**result, "created": created}
+
+
+@router.post("/{relationship_id}/retry-projection")
+async def retry_relationship_projection(request: Request, relationship_id: str) -> dict[str, Any]:
+    relationship = get_document_relationship(relationship_id)
+    if relationship is None:
+        raise HTTPException(status_code=404, detail="Relationship not found")
+    if not relationship["paperless_projection_enabled"]:
+        raise HTTPException(status_code=400, detail="Paperless projection is disabled for this link")
+    return await _project_and_record(request, relationship)
 
 
 @router.post("/payment-evidence")
