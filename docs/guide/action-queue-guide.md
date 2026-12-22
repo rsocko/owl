@@ -109,6 +109,8 @@ amount, and on-or-after date filters help find payment receipts; clear filters t
 broaden the search. Documents with missing filter metadata remain eligible, so
 review the evidence before linking. Search is bounded and reports when results
 may be incomplete.
+General related-document suggestions also consider reference and date proximity,
+without excluding older recurring documents.
 
 Use **Add to recurring series** to add the current document and a candidate to a
 reviewed series in Sources. A series already containing either document is suggested
@@ -182,6 +184,11 @@ completed PAY actions, otherwise amber. A limited receipt search with no current
 results shows a gray zero count and a separate incomplete-search warning. Transaction
 candidates remain amber even when none meets the automatic match threshold. Badge
 labels distinguish these states and show linked and possible counts separately.
+A receipt suggestion is ranked using available reference, amount, and document-date
+evidence. Suggestions more than 90 days before the invoice are omitted from payment
+evidence unless a reference matches; missing dates are not treated as a mismatch.
+The Related tab and manual search remain available for older receipts and prepayments.
+Dates and match reasons are shown for review; a suggestion is not proof of payment.
 A matched transaction does not complete
 the action. Open a receipt thumbnail to review
 the document, or link or dismiss a suggestion. The Related tab remains available
