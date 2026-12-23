@@ -17,9 +17,27 @@ class TestTodoDocuments:
         response = client.get("/api/queue/todo-documents")
         assert response.status_code == 200
         assert response.json()["documents"] == [
-            {"id": 42, "title": "Letter", "created": "2026-01-01", "correspondent": "City Utilities", "correspondent_unavailable": False},
-            {"id": 43, "title": "Unknown", "created": None, "correspondent": None, "correspondent_unavailable": True},
-            {"id": 44, "title": "Unset", "created": None, "correspondent": None, "correspondent_unavailable": False},
+            {
+                "id": 42,
+                "title": "Letter",
+                "created": "2026-01-01",
+                "correspondent": "City Utilities",
+                "correspondent_unavailable": False,
+            },
+            {
+                "id": 43,
+                "title": "Unknown",
+                "created": None,
+                "correspondent": None,
+                "correspondent_unavailable": True,
+            },
+            {
+                "id": 44,
+                "title": "Unset",
+                "created": None,
+                "correspondent": None,
+                "correspondent_unavailable": False,
+            },
         ]
         mock_paperless.list_documents_by_tag_ids.assert_awaited_once_with([8])
 
