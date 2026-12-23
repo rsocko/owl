@@ -3396,6 +3396,23 @@ class PaymentReconciliationService:
                 f"Posted payment evidence covers {total} minor units of the "
                 f"{obligation.expected_amount_minor} {obligation.currency} obligation."
             )
+        elif obligation.status != "settled" and (
+            legacy_receipt := next(
+                (
+                    item
+                    for edge, item in zip(active_edges, evidence, strict=True)
+                    if edge.manual_precedence
+                    and item.active
+                    and item.source_system == "legacy_receipt"
+                ),
+                None,
+            )
+        ):
+            obligation.completion_suggested = True
+            receipt_document_id = legacy_receipt.evidence_ref.removeprefix("legacy-receipt-")
+            obligation.suggestion_reason = (
+                f"Payment receipt #{receipt_document_id} remains linked to this obligation."
+            )
         else:
             obligation.completion_suggested = False
             obligation.suggestion_reason = None
