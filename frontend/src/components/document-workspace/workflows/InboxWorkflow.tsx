@@ -20,7 +20,7 @@ import DocumentMetadataTab from '../tabs/DocumentMetadataTab';
 import DocumentDetailsFields, { type MetadataCheck } from '../DocumentDetailsFields';
 import useUnsavedWorkspaceWarning from '../useUnsavedWorkspaceWarning';
 import {
-  errorMessage, formatConflictValue, formatDate, initialMetadata, omitConflictField,
+  applyMetadataSuggestion, errorMessage, formatConflictValue, formatDate, initialMetadata, omitConflictField,
   optionName, sourceConflictDetails, sparseMetadataPatch,
   type Disposition, type IntakeCore, type IntakeSavePayload, type MetadataDraft,
   type PendingWriteConflict, type Suggestion, type TaxonomyKind, type TaxonomyValue,
@@ -485,12 +485,7 @@ export default function InboxWorkflow() {
       }
       return;
     }
-    setMetadata({
-      ...metadata,
-      [suggestion.field]: suggestion.field === 'tags'
-        ? Array.from(new Set([...metadata.tags, String(suggestion.id)]))
-        : suggestion.id != null ? String(suggestion.id) : suggestion.value || suggestion.name,
-    });
+    setMetadata(applyMetadataSuggestion(metadata, suggestion));
   };
 
   const performSave = async (payload: IntakeSavePayload) => {

@@ -11,12 +11,22 @@ export interface TaxonomyValue {
 }
 
 export interface Suggestion {
-  field: 'title' | 'created' | 'correspondent' | 'document_type' | 'storage_path' | 'tags';
-  source: 'paperless_ml' | 'paperless_ai';
+  field: 'title' | 'created' | 'correspondent' | 'document_type' | 'storage_path' | 'tags' | 'custom_fields';
+  source: 'paperless_ml' | 'paperless_ai' | 'check_extraction';
   id?: number | null;
   name: string;
   value?: string;
   create?: boolean;
+  label?: string;
+}
+
+export interface CheckExtractionResult {
+  document_id: number;
+  source_modified: string;
+  suggestions: Suggestion[];
+  warnings: string[];
+  direction: 'issued' | 'received' | 'unknown';
+  page: number;
 }
 
 export interface ReviewField {
@@ -151,6 +161,22 @@ export function initialMetadata(core: IntakeCore, useStoredValues = false): Meta
         reviewFieldValue(field, useStoredValues),
       ]),
     ),
+  };
+}
+
+export function applyMetadataSuggestion(metadata: MetadataDraft, suggestion: Suggestion): MetadataDraft {
+  if (suggestion.field === 'custom_fields') {
+    if (suggestion.id == null || suggestion.value == null) return metadata;
+    return {
+      ...metadata,
+      customFields: { ...metadata.customFields, [String(suggestion.id)]: suggestion.value },
+    };
+  }
+  return {
+    ...metadata,
+    [suggestion.field]: suggestion.field === 'tags'
+      ? Array.from(new Set([...metadata.tags, String(suggestion.id)]))
+      : suggestion.id != null ? String(suggestion.id) : suggestion.value || suggestion.name,
   };
 }
 

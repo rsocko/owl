@@ -64,16 +64,19 @@ function SuggestionLinks({
   suggestions,
   busy,
   onApply,
+  customFieldId,
 }: {
   field: Suggestion['field'];
   suggestions: Suggestion[];
   busy: boolean;
   onApply: (suggestion: Suggestion) => void;
+  customFieldId?: number;
 }) {
-  const matches = suggestions.filter((suggestion) => suggestion.field === field);
+  const matches = suggestions.filter((suggestion) => suggestion.field === field
+    && (field !== 'custom_fields' || suggestion.id === customFieldId));
   if (!matches.length) return null;
   return (
-    <div className="intake-field-suggestions" aria-label={`Suggestions for ${field.replace('_', ' ')}`}>
+    <div className="intake-field-suggestions" aria-label={`Suggestions for ${field === 'custom_fields' ? matches[0].label || 'document field' : field.replace('_', ' ')}`}>
       <span>Suggested:</span>
       {matches.map((suggestion) => (
         <button
@@ -81,7 +84,8 @@ function SuggestionLinks({
           key={`${suggestion.source}-${suggestion.id ?? suggestion.name}`}
           disabled={busy}
           onClick={() => onApply(suggestion)}
-          title={suggestion.source === 'paperless_ai' ? 'Paperless AI suggestion' : 'Paperless suggestion'}
+          title={suggestion.source === 'check_extraction' ? 'OWL check extraction suggestion'
+            : suggestion.source === 'paperless_ai' ? 'Paperless AI suggestion' : 'Paperless suggestion'}
         >
           {suggestion.name}{suggestion.create ? ' (new)' : ''}
         </button>
@@ -358,7 +362,7 @@ export default function DocumentDetailsFields({
   const [check, setCheck] = useState<MetadataCheck>('both');
   const fields = core.document.review_fields || [];
   const documentType = core.taxonomies.document_types.find((item) => String(item.id) === metadata.document_type)?.name || '';
-  const financialDocument = /invoice|bill|statement/i.test(documentType);
+  const financialDocument = /invoice|bill|statement|check|cheque/i.test(documentType);
   const medicalDocument = /eob|medical|insurance|hospital|provider/i.test(documentType);
   const isFocused = (field: typeof fields[number]) => field.field_key === 'account_identifier'
     || (financialDocument && ['document_amount', 'document_due_date', 'invoice_number'].includes(field.field_key || ''))
@@ -372,6 +376,7 @@ export default function DocumentDetailsFields({
     || (/\b(?:check|cheque)\b/i.test(documentType) && /\b(?:check|cheque)\s*(?:number|no\.?|#)/i.test(field.name));
   const visibleField = (field: typeof fields[number]) => isFocused(field)
     || Boolean(metadata.customFields[String(field.field)])
+    || suggestions.some((suggestion) => suggestion.field === 'custom_fields' && suggestion.id === field.field)
     || addedFields.includes(String(field.field));
   const addable = fields.filter((field) => field.editable && !visibleField(field));
   const nameFor = (values: TaxonomyValue[], id: string) => values.find((item) => String(item.id) === id)?.name || '';
@@ -466,7 +471,10 @@ export default function DocumentDetailsFields({
                             { title: '', fields: fields.filter((field) => isFocused(field)) },
                             { title: 'Other fields', fields: fields.filter((field) => !isFocused(field) && visibleField(field)) },
                           ].map((group) => (
-                          <details className="intake-field-group" key={group.title || 'focused'} open={!group.title || undefined}>
+                          <details className="intake-field-group" key={group.title || 'focused'}
+                            open={!group.title || group.fields.some((field) => suggestions.some(
+                              (suggestion) => suggestion.field === 'custom_fields' && suggestion.id === field.field,
+                            )) || undefined}>
                             <summary><span>{group.title || 'Document fields'}</span>
                             {group.title && addable.length ? (
                               <label className="intake-add-field" onClick={(event) => event.stopPropagation()}>
@@ -486,7 +494,8 @@ export default function DocumentDetailsFields({
                             </summary>
                           <div className="intake-form-grid intake-review-fields">
                             {group.fields.map((field) => field.editable ? (
-                              <InlineField key={field.field} label={field.name} value={customDisplay(field)} disabled={!core.write_enabled}>
+                              <div key={field.field}>
+                              <InlineField label={field.name} value={customDisplay(field)} disabled={!core.write_enabled}>
                               {field.field_key === 'account_identifier' ? (
                                 <div className="intake-field" key={field.field}>
                                   <label className="intake-field-label" htmlFor={`review-field-${field.field}`}>
@@ -565,6 +574,10 @@ export default function DocumentDetailsFields({
                                 </label>
                               )}
                               </InlineField>
+                              <SuggestionLinks field="custom_fields" customFieldId={field.field}
+                                suggestions={suggestions} busy={!core.write_enabled || busyKey.startsWith('suggestion-')}
+                                onApply={(suggestion) => void applySuggestion(suggestion)} />
+                              </div>
                             ) : (
                               <div className="intake-readonly-field" key={field.field}>
                                 <span>{field.name}{field.audit ? ' · audit' : ''}</span>
