@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { endpoints } from '../../lib/api';
 import DocumentDetailsEditor from './DocumentDetailsEditor';
 import type { CheckExtractionResult } from './documentDetailsModel';
+import { CheckExtractionFailure } from '../../lib/checkExtraction';
 
 vi.mock('../../lib/api', () => ({
   endpoints: { intake: {
@@ -54,7 +55,9 @@ async function openAndExtract() {
   expect(endpoints.intake.extractCheck).not.toHaveBeenCalled();
   expect(screen.getByText(/including any sensitive information/)).toBeInTheDocument();
   fireEvent.click(screen.getByRole('button', { name: 'Send first page to AI' }));
-  await waitFor(() => expect(endpoints.intake.extractCheck).toHaveBeenCalledWith(42, 'v1'));
+  await waitFor(() => expect(endpoints.intake.extractCheck).toHaveBeenCalledWith(
+    42, 'v1', expect.any(Function), expect.any(AbortSignal),
+  ));
 }
 
 describe('check extraction in Details', () => {
@@ -95,11 +98,33 @@ describe('check extraction in Details', () => {
   });
 
   it('reports gateway failure and permits a retry', async () => {
-    vi.mocked(endpoints.intake.extractCheck).mockRejectedValueOnce(new Error('Configure a vision model.'));
+    vi.mocked(endpoints.intake.extractCheck).mockRejectedValueOnce(new CheckExtractionFailure(
+      'Bifrost rejected authentication. Verify LLM_API_KEY.', 'check_ai_access_denied',
+      { model: 'gpt-4o-mini', gateway: 'gateway.test', upstream_status: 401, reference: 'test-reference' },
+    ));
     await openAndExtract();
-    expect(await screen.findByRole('alert')).toHaveTextContent('Configure a vision model.');
+    expect(await screen.findByRole('alert')).toHaveTextContent('Bifrost rejected authentication.');
+    fireEvent.click(screen.getByText('Diagnostic details'));
+    expect(screen.getByText('check_ai_access_denied')).toBeVisible();
+    expect(screen.getByText('test-reference')).toBeVisible();
+    expect(screen.getByRole('button', { name: 'Try extraction again' })).toBeEnabled();
     expect(screen.getByRole('button', { name: 'Extract check details' })).toBeEnabled();
     expect(endpoints.intake.saveDocument).not.toHaveBeenCalled();
+  });
+
+  it('shows real progress stages and elapsed time while waiting', async () => {
+    let finish!: (value: CheckExtractionResult) => void;
+    vi.mocked(endpoints.intake.extractCheck).mockImplementation((_id, _revision, onProgress) => {
+      onProgress?.({ stage: 'requesting_ai', message: "Waiting for model 'gpt-4o-mini' at gateway.test." });
+      return new Promise((resolve) => { finish = resolve; });
+    });
+    await openAndExtract();
+    expect(screen.getByText(/Waiting for model 'gpt-4o-mini'/)).toBeInTheDocument();
+    expect(screen.getByText(/0s elapsed/)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Extracting check details…' })).toBeDisabled();
+    finish(extraction);
+    await screen.findByRole('button', { name: 'Example Clinic - Check #1596' });
+    expect(screen.queryByText(/elapsed/)).not.toBeInTheDocument();
   });
 
   it('ignores results for a document that is no longer open', async () => {
@@ -111,8 +136,10 @@ describe('check extraction in Details', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'Extract check details' }));
     fireEvent.click(screen.getByRole('button', { name: 'Send first page to AI' }));
     await waitFor(() => expect(endpoints.intake.extractCheck).toHaveBeenCalled());
+    const signal = vi.mocked(endpoints.intake.extractCheck).mock.calls[0][3];
     vi.mocked(endpoints.intake.documentCore).mockResolvedValue({ ...core, document: { ...core.document, id: 43 } });
     view.rerender(<DocumentDetailsEditor documentId={43} onDirtyChange={onDirtyChange} onSaved={onSaved} />);
+    expect(signal?.aborted).toBe(true);
     resolve(extraction);
     await waitFor(() => expect(screen.getByRole('button', { name: 'Edit Title: Old title' })).toBeInTheDocument());
     expect(screen.queryByRole('button', { name: 'Example Clinic - Check #1596' })).not.toBeInTheDocument();

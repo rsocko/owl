@@ -171,6 +171,16 @@ Set `LLM_VISION_MODEL` to a vision-capable model available through that gateway,
 or use a vision-capable `LLM_MODEL`. This workflow does not use text-only OCR
 to guess handwriting and does not change the stored OCR text.
 
+The request sends a high-detail page image with check-reading instructions and
+structured JSON output, not a conversational agent task. It explicitly disables
+tool selection and sends Bifrost's empty `x-bf-mcp-include-clients` and
+`x-bf-mcp-include-tools` filters to opt this request out of automatic MCP
+injection. This does not change MCP access for other OWL workflows. See
+[Bifrost request-level tool filtering](https://docs.getbifrost.ai/mcp/filtering).
+After deployment, verify the provider request in Bifrost has no injected
+Paperless MCP tools or server instructions; older gateways or proxies may
+require configuration changes if they do not honor these filters.
+
 Use a first page containing one check or check copy. Results appear as
 **Suggested** values below title, correspondent, document date, Document Amount
 (or an existing numeric Amount / Check Amount field),
@@ -187,10 +197,78 @@ suggestion. Date differences and an unverified written amount are called out
 for review. Issued/received/unknown direction is advisory, not an automatic tag.
 For received checks, a legible payer is suggested as the correspondent.
 
+Check identification is separate from field legibility: an identifiable check
+can produce partial suggestions even when its payee or number is unreadable.
+An AI response saying it could not identify one check is not a gateway failure
+or proof that the page contains no check; review the image and scan quality.
+
 Extraction does not create an action, confirm payment, or mark anything done.
 A written check copy is evidence of issuance, not proof that the payment cleared.
 After saving, use the existing payment-evidence workflow to review transaction
 matches.
+
+##### Layout hints and OCR zones
+
+The vision prompt includes approximate label/layout hints for the date, number,
+payee, and amount lines, but reads the entire first page. No template setup in
+Paperless is required, and this workflow does not currently consume reusable
+zone templates. Handwritten fields are read independently rather than inferring
+one amount from the other or guessing from a fixed position.
+
+For consistently repeated check layouts, optional field-labeled regions could
+provide larger close-ups and reduce irrelevant context. Regions should be
+relative to the check's edges, not the PDF page, with generous padding above
+and below each printed line to retain off-line handwriting. They should
+accompany the whole-check image and use reviewer-confirmed positions, since
+scan offsets, rotation, receipt margins, and different check stock make fixed
+crops brittle. The current prompt also explicitly allows handwriting to extend
+beyond printed boxes and baselines.
+A reusable zone editor is a separate enhancement, not part of this extraction
+workflow.
+
+##### Troubleshooting check extraction
+
+Extraction streams its actual stages (Paperless loading, page rendering, AI
+request, response validation, and suggestion matching). An elapsed timer and
+five-second connection heartbeats keep long requests visible. The AI stage
+shows the selected model and gateway hostname: OWL uses `LLM_VISION_MODEL` when
+set, otherwise `LLM_MODEL`. Bifrost's allowed-model list does not choose the
+model for OWL.
+
+An AI request has an absolute timeout of at most 90 seconds (`LLM_TIMEOUT` can
+reduce it), and the entire extraction has a 120-second deadline. A dropped
+connection or incomplete stream is an error, never a successful extraction.
+Nothing is retried automatically or saved on failure.
+
+Errors distinguish connection/DNS/TLS failures, timeouts, authentication or
+model-access denial, missing models/endpoints, quota, unsupported image input,
+and other rejected requests. Expand **Diagnostic details** for the model,
+gateway, upstream HTTP status, and OWL log reference. Search the OWL container
+logs for that reference and inspect the corresponding Bifrost request; a
+gateway request ID is included when supplied by the gateway. Provider response
+text, prompts, images, and API keys are not copied into these diagnostics.
+
+Check the settings **in the running OWL container**, not just on your host.
+For example, this command reports the model selection without printing keys:
+replace `doc-intelligence-hub` with your actual container name (for example,
+`owl`) if different.
+
+```bash
+docker exec doc-intelligence-hub python -c "from doc_intelligence_hub.core.llm import get_llm_settings; from urllib.parse import urlsplit; s=get_llm_settings(); print('Gateway host:', urlsplit(s.base_url).hostname); print('LLM_MODEL:', s.model); print('LLM_VISION_MODEL:', s.vision_model); print('API key configured:', bool(s.api_key) and s.api_key != 'local-development')"
+```
+
+For a Bifrost virtual key that permits Azure `gpt-4o-mini`, use the corresponding
+gateway model identifier in `LLM_VISION_MODEL` (Bifrost supports provider-agnostic
+`gpt-4o-mini` routing through the virtual key). Ensure the virtual key permits
+that model **and** the Azure provider key/deployment supports it. The provider's
+allowlist and the virtual key's allowlist are separate. `gpt-4o` also supports
+images but must be explicitly permitted on the virtual key before using it.
+
+`LLM_API_KEY` must be the client credential accepted by the gateway, not a
+provider key copied from Azure. Bifrost supports virtual keys via the existing
+`Authorization: Bearer` header. Restart/recreate the OWL container after changing
+its environment. Do not paste keys or personal document contents into logs,
+issues, or chat. See [Bifrost virtual-key documentation](https://docs.getbifrost.ai/features/governance/virtual-keys).
 
 #### Search transaction evidence
 

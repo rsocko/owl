@@ -2037,6 +2037,39 @@
   min-height: 0;
 }
 
+.intake-inline-error.document-check-extraction-error {
+  display: block;
+  color: var(--text);
+  overflow-wrap: anywhere;
+}
+
+.document-check-extraction-error > p {
+  margin: 0 0 0.6rem;
+}
+
+.document-check-extraction-error details {
+  margin-bottom: 0.6rem;
+}
+
+.document-check-extraction-error summary {
+  cursor: pointer;
+}
+
+.document-check-extraction-error dl {
+  margin: 0.6rem 0;
+}
+
+.document-check-extraction-error dl > div {
+  display: grid;
+  grid-template-columns: minmax(0, 8rem) minmax(0, 1fr);
+  gap: 0.4rem;
+  margin-top: 0.25rem;
+}
+
+.document-check-extraction-error dd {
+  margin: 0;
+}
+
 .document-workspace-frame-panel {
   min-width: 0;
   min-height: 0;

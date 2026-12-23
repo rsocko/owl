@@ -3,11 +3,17 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
+import json
 import logging
-from typing import Literal
+import time
+from collections.abc import AsyncIterator
+from typing import Any, Literal
+from uuid import uuid4
 
 from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel, Field
+from starlette.responses import StreamingResponse
 
 from doc_intelligence_hub.api.document_access import (
     DOCUMENT_ACCESS_ERRORS,
@@ -17,12 +23,16 @@ from doc_intelligence_hub.api.routers import make_paperless_client
 from doc_intelligence_hub.api.routers.intake_review import _load_taxonomies, _review_custom_fields
 from doc_intelligence_hub.modules.check_extraction import (
     CheckExtractionError,
+    ProgressCallback,
     check_suggestions,
     extract_check,
+    gateway_details,
 )
 
 router = APIRouter(prefix="/api/intake", tags=["check-extraction"])
 logger = logging.getLogger(__name__)
+EXTRACTION_TIMEOUT_SECONDS = 120
+HEARTBEAT_INTERVAL_SECONDS = 5.0
 
 
 class ExtractCheckRequest(BaseModel):
@@ -33,9 +43,84 @@ class ExtractCheckRequest(BaseModel):
 @router.post("/documents/{document_id}/extract-check")
 async def extract_document_check(
     request: Request, document_id: int, body: ExtractCheckRequest
-) -> dict:
+) -> dict[str, Any]:
+    return await _extract_document_check(request, document_id, body)
+
+
+async def _extract_document_check(
+    request: Request,
+    document_id: int,
+    body: ExtractCheckRequest,
+    on_progress: ProgressCallback | None = None,
+) -> dict[str, Any]:
+    reference = uuid4().hex[:16]
+    started = time.monotonic()
+    diagnostics = {**gateway_details(), "reference": reference}
+    logger.info(
+        "Check extraction started document=%s reference=%s model=%s gateway=%s timeout=%s",
+        document_id,
+        reference,
+        diagnostics["model"],
+        diagnostics["gateway"],
+        diagnostics["timeout_seconds"],
+    )
+    try:
+        async with asyncio.timeout(EXTRACTION_TIMEOUT_SECONDS):
+            result = await _extract_source(request, document_id, body, on_progress)
+        logger.info(
+            "Check extraction completed document=%s reference=%s elapsed_seconds=%.1f",
+            document_id,
+            reference,
+            time.monotonic() - started,
+        )
+        return result
+    except CheckExtractionError as exc:
+        details = {**diagnostics, **exc.details}
+        logger.warning(
+            "Check extraction failed document=%s reference=%s code=%s model=%s gateway=%s "
+            "upstream_status=%s upstream_request_id=%s elapsed_seconds=%.1f",
+            document_id,
+            reference,
+            exc.code,
+            details["model"],
+            details["gateway"],
+            details.get("upstream_status"),
+            details.get("upstream_request_id"),
+            time.monotonic() - started,
+        )
+        raise HTTPException(
+            exc.status,
+            detail={"code": exc.code, "message": str(exc), "details": details},
+        ) from exc
+    except TimeoutError as exc:
+        logger.warning(
+            "Check extraction timed out document=%s reference=%s elapsed_seconds=%.1f",
+            document_id,
+            reference,
+            time.monotonic() - started,
+        )
+        raise HTTPException(
+            504,
+            detail={
+                "code": "check_extraction_timeout",
+                "message": f"Check extraction exceeded {EXTRACTION_TIMEOUT_SECONDS} seconds. "
+                "Check OWL and Bifrost logs using the diagnostic reference before retrying. "
+                "No metadata was changed.",
+                "details": diagnostics,
+            },
+        ) from exc
+
+
+async def _extract_source(
+    request: Request,
+    document_id: int,
+    body: ExtractCheckRequest,
+    on_progress: ProgressCallback | None,
+) -> dict[str, Any]:
     client = make_paperless_client(request, timeout=30.0)
     try:
+        if on_progress:
+            on_progress("loading_document", "Loading the saved check document from Paperless.")
         document, taxonomies = await asyncio.gather(
             client.get_document(document_id), _load_taxonomies(client)
         )
@@ -52,7 +137,11 @@ async def extract_document_check(
             raise CheckExtractionError(
                 "check_pdf_required", "Check extraction requires a PDF preview."
             )
-        reading = await extract_check(pdf_bytes)
+        reading = await extract_check(pdf_bytes, on_progress=on_progress)
+        if on_progress:
+            on_progress(
+                "matching_suggestions", "Verifying the document and matching metadata suggestions."
+            )
         current = await client.get_document(document_id)
         if current.get("modified") != body.expected_modified:
             raise HTTPException(
@@ -74,8 +163,52 @@ async def extract_document_check(
         }
     except DOCUMENT_ACCESS_ERRORS as exc:
         raise_document_access_error(exc, document_id)
-    except CheckExtractionError as exc:
-        logger.warning("Check extraction failed for document %s: %s", document_id, exc.code)
-        raise HTTPException(exc.status, detail={"code": exc.code, "message": str(exc)}) from exc
     finally:
         await client.aclose()
+
+
+@router.post("/documents/{document_id}/extract-check/stream")
+async def stream_document_check(
+    request: Request,
+    document_id: int,
+    body: ExtractCheckRequest,
+) -> StreamingResponse:
+    """Stream real stages and heartbeats; never report a disconnected stream as success."""
+
+    async def events() -> AsyncIterator[str]:
+        updates: asyncio.Queue[dict[str, Any] | None] = asyncio.Queue()
+
+        def progress(stage: str, message: str) -> None:
+            updates.put_nowait({"stage": stage, "message": message})
+
+        task = asyncio.create_task(_extract_document_check(request, document_id, body, progress))
+        task.add_done_callback(lambda _: updates.put_nowait(None))
+        try:
+            while True:
+                try:
+                    update = await asyncio.wait_for(
+                        updates.get(), timeout=HEARTBEAT_INTERVAL_SECONDS
+                    )
+                except TimeoutError:
+                    update = {"stage": "heartbeat"}
+                if update is None:
+                    try:
+                        result = await task
+                    except HTTPException as exc:
+                        update = {"stage": "error", **exc.detail}
+                    else:
+                        update = {"stage": "complete", "result": result}
+                    yield f"data: {json.dumps(update)}\n\n"
+                    return
+                yield f"data: {json.dumps(update)}\n\n"
+        finally:
+            if not task.done():
+                task.cancel()
+                with contextlib.suppress(asyncio.CancelledError):
+                    await task
+
+    return StreamingResponse(
+        events(),
+        media_type="text/event-stream",
+        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+    )
