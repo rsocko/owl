@@ -1,0 +1,401 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>OWL | Payment history investigation prototype</title>
+  <style>
+    :root { --ink:#202c3c; --muted:#566579; --line:#d8e0e9; --bg:#f3f6fa; --blue:#245eb5; --bluewash:#eaf1fc; --green:#176247; --greenwash:#eaf6ef; --amber:#80520a; --amberwash:#fff5df; }
+    * { box-sizing:border-box; }
+    body { margin:0; color:var(--ink); background:var(--bg); font:14px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif; }
+    button,input,select { font:inherit; }
+    button { cursor:pointer; }
+    button:disabled { cursor:not-allowed; opacity:.55; }
+    button,a,input,select { outline-offset:4px; }
+    :focus-visible { outline:3px solid var(--blue); }
+    ::selection { background:#c9ddff; }
+    h1,h2,h3,p { margin:0; }
+    h1 { font-size:27px; line-height:1.25; letter-spacing:-.025em; }
+    h2 { font-size:19px; letter-spacing:-.015em; }
+    h3 { font-size:15px; }
+    p { max-width:72ch; }
+    small,.muted { color:var(--muted); }
+    .nums { font-variant-numeric:tabular-nums; }
+    .demo { padding:8px 24px; background:#e8edf5; color:#384d69; text-align:center; font-size:12px; }
+    .topbar { height:62px; display:flex; align-items:center; gap:30px; padding:0 28px; background:white; border-bottom:1px solid var(--line); }
+    .brand { color:var(--blue); font-size:21px; font-weight:800; letter-spacing:-.04em; }
+    .topbar span:not(.brand) { color:var(--muted); }
+    .topbar .current { color:var(--ink)!important; font-weight:600; }
+    .topbar small { margin-left:auto; }
+    main { max-width:1400px; margin:auto; padding:28px; }
+    .heading { display:flex; justify-content:space-between; align-items:center; gap:20px; margin-bottom:22px; }
+    .heading p { margin-top:7px; }
+    .btn { padding:9px 14px; border:1px solid var(--line); border-radius:7px; background:white; color:var(--ink); font-weight:600; }
+    .btn:hover { background:#edf2f8; }
+    .primary { background:var(--blue); border-color:var(--blue); color:white; }
+    .primary:hover { background:#1b4d96; }
+    .textbtn { border:0; background:transparent; color:var(--blue); padding:6px 2px; text-decoration:underline; text-underline-offset:3px; }
+    .actions { display:flex; flex-wrap:wrap; align-items:center; gap:10px; }
+    .pill { display:inline-block; border-radius:20px; padding:3px 9px; font-size:12px; font-weight:650; background:#edf1f6; white-space:nowrap; }
+    .amber { background:var(--amberwash); color:var(--amber); }
+    .green { background:var(--greenwash); color:var(--green); }
+    .blue { background:var(--bluewash); color:var(--blue); }
+    .tabs { display:flex; gap:24px; border-bottom:1px solid var(--line); margin-bottom:22px; overflow:auto; }
+    .tabs button { border:0; border-bottom:3px solid transparent; padding:12px 0; background:transparent; color:var(--muted); white-space:nowrap; }
+    .tabs button[aria-current="page"] { border-color:var(--blue); color:var(--blue); font-weight:700; }
+    [hidden] { display:none!important; }
+    .panel { background:white; border:1px solid var(--line); border-radius:12px; overflow:hidden; }
+    .pad { padding:24px; }
+    .sectionhead { display:flex; justify-content:space-between; align-items:center; gap:16px; padding:18px 22px; border-bottom:1px solid var(--line); }
+    .split { display:grid; grid-template-columns:minmax(0,1.65fr) minmax(280px,1fr); gap:22px; }
+    .stack { display:grid; gap:20px; align-content:start; }
+    .notice { padding:14px 18px; border:1px solid #e5ce99; border-radius:8px; background:var(--amberwash); color:#704909; }
+    .notice p { margin-top:5px; }
+    .success { background:var(--greenwash); border-color:#b9d8c7; color:var(--green); }
+    .facts { display:grid; grid-template-columns:repeat(3,1fr); gap:24px; margin:24px 0; }
+    .facts strong { display:block; margin-top:4px; font-size:20px; }
+    .row { display:flex; justify-content:space-between; gap:16px; align-items:center; padding:15px 0; border-bottom:1px solid var(--line); }
+    .row:last-child { border:0; }
+    .row p { margin-top:3px; }
+    .blockgap { margin-top:20px; }
+    .timeline-layout { display:grid; grid-template-columns:minmax(300px,.85fr) minmax(0,1.5fr); }
+    .timeline { padding:12px 16px 20px; background:#fafbfd; border-right:1px solid var(--line); }
+    .event { display:grid; grid-template-columns:58px 1fr auto; gap:12px; padding:17px 12px; width:100%; text-align:left; border:1px solid transparent; border-radius:8px; background:transparent; color:var(--ink); margin:4px 0; }
+    .event:hover { background:#eef3fa; }
+    .event[aria-pressed="true"] { border-color:#9bbbe8; background:var(--bluewash); }
+    .date { font-size:12px; color:var(--muted); }
+    .date strong { display:block; font-size:19px; color:var(--ink); }
+    .event small { display:block; margin-top:5px; }
+    .event .amount { font-weight:700; }
+    .event.payment { color:var(--green); }
+    .detail { padding:24px; min-width:0; }
+    .detailgrid { display:grid; grid-template-columns:minmax(0,1fr) minmax(0,1fr); gap:22px; margin-top:20px; }
+    .field { display:grid; grid-template-columns:1fr auto auto; gap:12px; align-items:center; padding:12px 0; border-bottom:1px solid var(--line); }
+    .field strong { font-variant-numeric:tabular-nums; }
+    .paper { background:#fff; padding:24px; border:1px solid #cdd5df; min-height:330px; font-size:12px; }
+    .paperhead { border-bottom:2px solid #394d67; padding-bottom:20px; margin-bottom:22px; }
+    .paperhead b { font-size:17px; }
+    .paper .line { display:flex; justify-content:space-between; gap:12px; margin:12px -5px; padding:5px; }
+    .paper .line.highlight { background:#fff0ae; outline:2px solid #c28e13; }
+    .paper .total { border-top:1px solid var(--line); padding-top:14px; font-weight:700; }
+    .equation { background:var(--greenwash); color:var(--green); padding:12px; margin-top:18px; border-radius:7px; }
+    .foot { padding:15px 22px; border-top:1px solid var(--line); display:flex; justify-content:space-between; align-items:center; gap:14px; flex-wrap:wrap; }
+    .finding { padding:24px; }
+    .finding h2 { margin:12px 0 8px; }
+    .evidence { list-style:none; padding:0; margin:20px 0; }
+    .evidence li { display:flex; align-items:center; justify-content:space-between; gap:20px; padding:12px 0; border-bottom:1px solid var(--line); }
+    .evidence li span::before { content:""; display:inline-block; width:7px; height:7px; background:var(--green); border-radius:50%; margin-right:10px; }
+    .allocation { width:100%; border-collapse:collapse; margin-top:20px; }
+    .allocation th { text-align:left; font-size:12px; color:var(--muted); background:#f5f7fa; }
+    .allocation th,.allocation td { padding:14px; border-bottom:1px solid var(--line); }
+    .allocation input { width:115px; max-width:100%; border:1px solid #aebdd0; border-radius:5px; padding:8px; text-align:right; }
+    .allocation small { display:block; }
+    .totals { display:flex; flex-wrap:wrap; justify-content:flex-end; gap:30px; padding:20px 14px; }
+    .totals strong { display:block; font-size:19px; }
+    .flow { display:grid; grid-template-columns:1fr 34px 1fr 34px 1fr; gap:8px; align-items:center; margin:24px 0; }
+    .node { border:1px solid var(--line); border-radius:8px; padding:18px; min-height:130px; }
+    .node p { font-size:13px; margin-top:8px; }
+    .arrow { color:var(--blue); text-align:center; }
+    .arrow svg { width:26px; }
+    .history { padding:0 22px; }
+    label { display:block; }
+    select,input[type="date"] { border:1px solid #aebdd0; background:white; border-radius:6px; padding:9px; width:100%; color:var(--ink); }
+    dialog { border:1px solid var(--line); border-radius:12px; padding:0; width:min(600px,calc(100% - 32px)); color:var(--ink); max-height:90vh; }
+    dialog::backdrop { background:rgba(24,38,58,.38); }
+    .formgrid { display:grid; grid-template-columns:1fr 1fr; gap:16px; margin:20px 0; }
+    .check { display:flex; align-items:start; gap:10px; margin:15px 0; }
+    input { accent-color:var(--blue); }
+    .status { margin-top:18px; min-height:24px; color:var(--blue); }
+    .trace { padding-left:22px; }
+    .trace li { padding:8px 0; }
+    .trace li strong { display:block; }
+    @media(max-width:1000px) { .detailgrid { grid-template-columns:1fr; } .split { grid-template-columns:1fr; } }
+    @media(max-width:650px) {
+      main { padding:18px 12px; } .heading { align-items:start; flex-direction:column; }
+      .topbar { padding:0 16px; gap:18px; } .topbar .optional { display:none; }
+      .timeline-layout { grid-template-columns:1fr; } .timeline { border-right:0; border-bottom:1px solid var(--line); }
+      .pad,.detail,.finding { padding:18px; } .facts { gap:12px; }
+      .tabs { gap:20px; } .flow { grid-template-columns:1fr; } .arrow { transform:rotate(90deg); }
+      .node { min-height:0; } .formgrid { grid-template-columns:1fr; }
+      .allocation th,.allocation td { padding:10px 6px; } .allocation input { width:85px; }
+      .event { grid-template-columns:45px 1fr auto; } .demo { padding:8px 12px; }
+    }
+  </style>
+</head>
+<body>
+  <div class="demo">Interactive design prototype &middot; Synthetic documents and transactions &middot; No live data, LLM calls, or records changed</div>
+  <header class="topbar"><span class="brand">OWL</span><span class="current">Action Review</span><span class="optional">Sources</span><span class="optional">Needs Review</span><small>Design preview</small></header>
+  <main>
+    <div class="heading">
+      <div><h1>Payment history investigation</h1><p class="muted">City Utilities &middot; Account ending 4821 &middot; January&ndash;April 2026</p></div>
+      <div class="actions"><span class="pill amber" id="action-state">PAY action open</span><button class="btn" id="reset">Reset demo</button></div>
+    </div>
+    <nav class="tabs" aria-label="Prototype views">
+      <button data-view="review" aria-current="page">Action review</button>
+      <button data-view="timeline">Account timeline</button>
+      <button data-view="findings">Findings</button>
+      <button data-view="allocations">Allocations</button>
+      <button data-view="workflow">Investigation flow</button>
+    </nav>
+
+    <section id="review" class="view" aria-label="Action review">
+      <div class="split">
+        <div class="panel">
+          <div class="sectionhead"><h2>March utility statement</h2><span class="pill amber">Review payment evidence</span></div>
+          <div class="pad">
+            <p class="muted">PAY &middot; Statement issued March 5 &middot; Due March 25</p>
+            <div class="facts nums"><div><small>Document total due</small><strong>$300.00</strong></div><div><small>New charges</small><strong>$100.00</strong></div><div><small>Prior balance</small><strong>$200.00</strong></div></div>
+            <h3>Payment evidence</h3>
+            <div class="row"><div><b>Transactions</b><p class="muted">Quick lookup did not find a clear single-bill match.</p></div><span class="pill">Unresolved</span></div>
+            <div class="row"><div><b>Related documents</b><p class="muted">Two earlier statements and a later account summary.</p></div><button class="textbtn" data-go="timeline">View history</button></div>
+            <div class="notice blockgap"><b>This bill includes an earlier balance.</b><p>A late payment may cover several billing periods. Investigate distinct charges, not the sum of repeated statement totals.</p></div>
+            <div class="actions blockgap"><button class="btn primary" data-scope>Investigate payment history</button><button class="btn" data-go="timeline">View account timeline</button></div>
+          </div>
+          <div class="foot"><small>Recording evidence never completes this action automatically.</small><span class="pill">Recorded coverage: <span id="review-coverage">$0.00</span></span></div>
+        </div>
+        <aside class="stack">
+          <div class="panel pad"><h2>What the deeper scan does</h2><ol class="trace"><li><strong>Reads document details</strong><span class="muted">LLM extraction proposes cited balances, charges and payment entries.</span></li><li><strong>Reconstructs account history</strong><span class="muted">Code checks arithmetic and prevents repeated balances from becoming new debt.</span></li><li><strong>Returns reviewable findings</strong><span class="muted">You confirm evidence and allocations. The action stays open.</span></li></ol></div>
+          <div class="panel pad"><h3>Prototype guide</h3><p class="muted blockgap">Explore the tabs directly, or start an investigation to walk through a simulated scan. Select timeline documents and source citations; edit allocations to try the guardrails.</p></div>
+        </aside>
+      </div>
+    </section>
+
+    <section id="timeline" class="view" hidden aria-label="Account timeline">
+      <div class="panel">
+        <div class="sectionhead"><div><h2>Account history</h2><small id="scope-caption">Jan 1 &ndash; Apr 30, 2026 &middot; Account 4821</small></div><button class="btn" data-scope>Change scope</button></div>
+        <div class="timeline-layout">
+          <div class="timeline" aria-label="Select a document or transaction" id="events"></div>
+          <div class="detail" id="document-detail"></div>
+        </div>
+        <div class="foot"><small>Demo coverage: 4 statements and 1 posted transaction. No live retrieval performed.</small><button class="btn primary" data-go="findings">Review findings</button></div>
+      </div>
+    </section>
+
+    <section id="findings" class="view" hidden aria-label="Investigation findings">
+      <div class="split">
+        <div class="panel finding">
+          <div class="actions"><span class="pill green" id="finding-state">Supported hypothesis</span><span class="pill">Not confirmed</span></div>
+          <h2>A $300 payment may cover January&ndash;March</h2>
+          <p class="muted">Distinct new charges total $300. A posted bank payment and the later statement's payment entry support account-level settlement.</p>
+          <ul class="evidence">
+            <li><span>February carries January's $120 balance.</span><button class="textbtn" data-doc="feb">Source</button></li>
+            <li><span>March carries February's $200 balance.</span><button class="textbtn" data-doc="mar">Source</button></li>
+            <li><span>A $300 bank payment posted on March 20.</span><button class="textbtn" data-doc="payment">Source</button></li>
+            <li><span>April records a $300 payment received.</span><button class="textbtn" data-doc="apr">Source</button></li>
+          </ul>
+          <div class="notice"><b>Individual invoice allocation is still inferred.</b><p>No remittance identifies the three bills. The statement entry and bank transaction may describe the same payment, so they must not count twice.</p></div>
+          <div class="actions blockgap"><button class="btn primary" data-go="allocations">Review proposed allocation</button><button class="btn" id="reject">Reject hypothesis</button></div>
+          <p class="status" id="finding-message" role="status"></p>
+        </div>
+        <aside class="stack">
+          <div class="panel pad"><h2>Investigate uncertainty</h2><p class="muted blockgap">A second LLM pass can consider alternative explanations. This prototype only simulates the request.</p><label class="blockgap" for="question">Investigation guidance</label><select id="question"><option>Could a credit or adjustment explain settlement?</option><option>Is there evidence of invoice-specific allocation?</option><option>Could this be a different account's payment?</option></select><button class="btn blockgap" id="deeper">Simulate deeper investigation</button><p class="status" id="deeper-result" role="status"></p></div>
+          <div class="panel pad"><h3>Evidence, not payment status</h3><p class="muted blockgap">A supported hypothesis is not a confirmed payment. Arithmetic checks do not prove extraction accuracy. Open each source before deciding.</p></div>
+        </aside>
+      </div>
+    </section>
+
+    <section id="allocations" class="view" hidden aria-label="Review allocations">
+      <div class="split">
+        <div class="panel">
+          <div class="sectionhead"><div><h2>Review payment allocation</h2><small>March 20 &middot; Posted bank transaction &middot; USD</small></div><span class="pill green">$300.00 payment</span></div>
+          <div class="pad">
+            <p class="muted">Available: $300.00 &middot; Already allocated elsewhere: $0.00</p>
+            <table class="allocation nums"><thead><tr><th scope="col">Obligation</th><th scope="col">Distinct charge</th><th scope="col">Allocate (USD)</th></tr></thead><tbody>
+              <tr><td>January<small>Statement total $120</small></td><td>$120.00</td><td><input aria-label="January allocation" class="alloc" type="number" min="0" max="120" step=".01" value="120"></td></tr>
+              <tr><td>February<small>Statement total $200</small></td><td>$80.00</td><td><input aria-label="February allocation" class="alloc" type="number" min="0" max="80" step=".01" value="80"></td></tr>
+              <tr><td>March<small>Statement total $300</small></td><td>$100.00</td><td><input aria-label="March allocation" class="alloc" type="number" min="0" max="100" step=".01" value="100"></td></tr>
+            </tbody></table>
+            <div class="totals nums"><div><small>Allocated</small><strong id="allocated">$300.00</strong></div><div><small>Unallocated</small><strong id="unallocated">$0.00</strong></div></div>
+            <div class="notice"><b>Repeated statement balances are not new charges.</b><p>The three document totals add to $620, but only $300 represents distinct January&ndash;March charges.</p></div>
+            <label class="check blockgap"><input id="ack" type="checkbox"><span>I reviewed the sources and accept this inferred bill-level allocation.</span></label>
+            <p id="allocation-error" role="alert"></p>
+            <div class="actions blockgap"><button class="btn primary" id="confirm" disabled>Confirm allocations in demo</button><button class="btn" id="account-only">Record account-level evidence only</button></div>
+            <p class="status" id="allocation-status" role="status"></p>
+          </div>
+          <div class="foot"><small>No real records are saved. Confirmation leaves all PAY actions open.</small></div>
+        </div>
+        <aside class="panel pad"><h2>Decision safeguards</h2><ol class="trace"><li><strong>One payment, one available amount</strong><span class="muted">Do not also allocate its statement representation.</span></li><li><strong>Partial allocation is allowed</strong><span class="muted">Leave unexplained value unallocated.</span></li><li><strong>Account evidence is a valid outcome</strong><span class="muted">Do not invent bill-level attribution when evidence is insufficient.</span></li><li><strong>Completion is separate</strong><span class="muted">This prototype has no automatic completion path.</span></li></ol></aside>
+      </div>
+    </section>
+
+    <section id="workflow" class="view" hidden aria-label="Investigation flow">
+      <div class="panel pad">
+        <h2>From document history to operator decision</h2><p class="muted blockgap">LLM interpretation and deterministic accounting have different responsibilities.</p>
+        <div class="flow">
+          <div class="node"><span class="pill">Sources</span><h3 class="blockgap">Scope and collect</h3><p>Reviewed account series, related documents and bounded transaction results.</p></div>
+          <div class="arrow" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M2 12h18m-6-6 6 6-6 6"/></svg></div>
+          <div class="node blue"><span class="pill blue">LLM extraction</span><h3 class="blockgap">Read cited facts</h3><p>Prior balances, new charges, credits, fees and payment entries. Unknown stays unknown.</p></div>
+          <div class="arrow" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M2 12h18m-6-6 6 6-6 6"/></svg></div>
+          <div class="node"><span class="pill">Code</span><h3 class="blockgap">Validate and reconstruct</h3><p>Verify citations, balance equations, account identity and candidate allocation limits.</p></div>
+        </div>
+        <div class="notice"><b>If evidence conflicts or remains unclear</b><p>Correct extraction, inspect OCR, expand scope, or dispatch a bounded LLM hypothesis investigation. Validate its output before offering decisions.</p></div>
+        <div class="flow">
+          <div class="node"><span class="pill amber">Suspected / supported</span><h3 class="blockgap">Present findings</h3><p>Show supporting facts, contradictions, missing evidence and proposed allocations.</p></div>
+          <div class="arrow" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M2 12h18m-6-6 6 6-6 6"/></svg></div>
+          <div class="node"><span class="pill blue">Operator</span><h3 class="blockgap">Review and decide</h3><p>Confirm, edit, reject, or retain account-level evidence without invented attribution.</p></div>
+          <div class="arrow" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M2 12h18m-6-6 6 6-6 6"/></svg></div>
+          <div class="node green"><span class="pill green">Recorded evidence</span><h3 class="blockgap">Update coverage</h3><p>Persist evidence and audit history in the proposed product. PAY actions stay open.</p></div>
+        </div>
+      </div>
+      <div class="panel blockgap"><div class="sectionhead"><h2>Demo run history</h2><small>Session only; reload clears decisions</small></div><div id="history" class="history"><div class="row"><span>Illustrative evidence packet loaded</span><span class="pill">Demo</span></div></div></div>
+    </section>
+    <p class="status" id="global-status" role="status"></p>
+  </main>
+
+  <dialog id="scope-dialog" aria-labelledby="scope-title">
+    <form id="scope-form">
+      <div class="sectionhead"><h2 id="scope-title">Investigate payment history</h2><button type="button" class="btn" id="close-scope">Cancel</button></div>
+      <div class="pad">
+        <label for="account">Account</label><select id="account"><option>City Utilities &middot; Account ending 4821</option></select>
+        <div class="formgrid"><label>From<input id="from" type="date" value="2026-01-01" required></label><label>Through<input id="through" type="date" value="2026-04-30" required></label></div>
+        <h3>Evidence sources</h3>
+        <label class="check"><input type="checkbox" checked disabled><span>Reviewed account series <small>&middot; 4 statements</small></span></label>
+        <label class="check"><input type="checkbox" checked disabled><span>Transaction evidence <small>&middot; 1 demo payment</small></span></label>
+        <label class="check"><input id="other-docs" type="checkbox"><span>Other documents from this correspondent <small>&middot; 1 uncertain account</small></span></label>
+        <div class="notice"><b>Simulated scan only</b><p>No documents are transmitted and no LLM is called. The fixed demo contains January&ndash;April 2026 evidence only.</p></div>
+        <p id="scope-error" class="status" role="alert"></p><p id="scan-status" role="status"></p>
+      </div>
+      <div class="foot"><small>Extract facts, then validate in code.</small><button class="btn primary" id="start-scan" type="submit">Simulate investigation</button></div>
+    </form>
+  </dialog>
+  <script>
+    const money = cents => new Intl.NumberFormat('en-US', { style:'currency', currency:'USD' }).format(cents / 100);
+    const docs = [
+      { id:'jan', month:'JAN', day:'05', title:'January statement', prior:0, charges:12000, paid:0, total:12000 },
+      { id:'feb', month:'FEB', day:'05', title:'February statement', prior:12000, charges:8000, paid:0, total:20000 },
+      { id:'mar', month:'MAR', day:'05', title:'March statement', prior:20000, charges:10000, paid:0, total:30000 },
+      { id:'payment', month:'MAR', day:'20', title:'Posted bank payment', total:30000 },
+      { id:'apr', month:'APR', day:'05', title:'April statement', prior:30000, charges:9000, paid:30000, total:9000 }
+    ];
+    let selected = 'feb';
+    let rejected = false;
+    let recorded = false;
+    let scanTimer;
+    const dialog = document.querySelector('#scope-dialog');
+    function show(view) {
+      document.querySelectorAll('.view').forEach(el => el.hidden = el.id !== view);
+      document.querySelectorAll('[data-view]').forEach(el => {
+        if (el.dataset.view === view) el.setAttribute('aria-current', 'page');
+        else el.removeAttribute('aria-current');
+      });
+    }
+    function log(message) {
+      const row = document.createElement('div');
+      row.className = 'row';
+      const text = document.createElement('span');
+      text.textContent = message;
+      const badge = document.createElement('span');
+      badge.className = 'pill';
+      badge.textContent = 'Demo';
+      row.append(text, badge);
+      document.querySelector('#history').prepend(row);
+    }
+    function selectDoc(id, field) {
+      selected = id;
+      renderDoc();
+      show('timeline');
+      if (field) highlight(field);
+    }
+    function highlight(field) {
+      document.querySelectorAll('.paper .line').forEach(el => el.classList.toggle('highlight', el.dataset.source === field));
+      document.querySelector('#source-caption').textContent = `Highlighted source: ${field.replaceAll('_', ' ')}. Synthetic page 1.`;
+    }
+    function renderDoc() {
+      const d = docs.find(item => item.id === selected);
+      document.querySelector('#events').innerHTML = docs.map(item => `<button class="event ${item.id === 'payment' ? 'payment' : ''}" data-event="${item.id}" aria-pressed="${item.id === selected}"><span class="date">${item.month}<strong>${item.day}</strong></span><span><b>${item.title}</b><small>${item.id === 'payment' ? 'Posted transaction; attribution unconfirmed' : `New charges ${money(item.charges)}${item.prior ? ` / prior ${money(item.prior)}` : ''}`}</small></span><span class="amount nums">${money(item.total)}</span></button>`).join('');
+      if (d.id === 'payment') {
+        document.querySelector('#document-detail').innerHTML = `<h2>Posted bank payment</h2><p class="muted blockgap">March 20, 2026 &middot; Demo checking account</p><div class="facts"><div><small>Amount</small><strong>$300.00</strong></div><div><small>State</small><strong>Posted</strong></div></div><div class="paper"><h3>Transaction details</h3><div class="row"><span>Description</span><b>CITY UTILITIES PAYMENT</b></div><div class="row"><span>Reference</span><b>DEMO-TX-0320</b></div><p class="muted blockgap">No individual invoice references are present. This transaction alone does not prove which bills were paid.</p></div><button class="btn blockgap" data-go="findings">Compare with document evidence</button>`;
+        return;
+      }
+      const fields = [['prior_balance','Prior balance',d.prior],['new_charges','New charges',d.charges],['payments','Payments received',d.paid],['total_due','Total due',d.total]];
+      document.querySelector('#document-detail').innerHTML = `<div class="actions"><h2>${d.title}</h2><span class="pill blue">LLM extraction &middot; illustrative</span></div><p class="muted blockgap">Account 4821 &middot; Document and source preview</p><div class="detailgrid"><div>${fields.map(([key,label,value]) => `<div class="field"><span>${label}</span><strong>${money(value)}</strong><button class="textbtn" data-highlight="${key}" aria-label="View source for ${label}">View</button></div>`).join('')}<div class="equation nums">${money(d.prior)} + ${money(d.charges)} &minus; ${money(d.paid)} = ${money(d.total)}<br><b>Arithmetic agrees</b> &middot; extraction still requires review</div><p class="muted blockgap">Values are cited, not independently verified. Missing fields would remain unknown.</p></div><div><div class="paper"><div class="paperhead"><b>CITY UTILITIES</b><p>${d.title} &middot; 2026</p><p>Account ending 4821</p></div>${fields.map(([key,label,value]) => `<div class="line ${key === 'total_due' ? 'total' : ''}" data-source="${key}"><span>${label}</span><span class="nums">${money(value)}</span></div>`).join('')}<p class="muted blockgap">Synthetic document preview &middot; Page 1 of 1</p></div><p id="source-caption" class="muted blockgap" role="status">Select a field to highlight its source.</p></div></div>`;
+    }
+    function validateAllocation() {
+      const inputs = [...document.querySelectorAll('.alloc')];
+      const cents = inputs.map(el => Math.round(Number(el.value) * 100));
+      const total = cents.reduce((a,b) => a+b,0);
+      const invalid = inputs.some(el => el.value === '' || !el.checkValidity()) || !Number.isFinite(total);
+      const error = invalid ? 'Enter non-negative cent amounts within each distinct charge.' : total > 30000 ? 'Allocations exceed the available $300 payment. Reduce an amount.' : total === 0 ? 'Allocate a positive amount, or record account-level evidence only.' : '';
+      document.querySelector('#allocated').textContent = Number.isFinite(total) ? money(total) : 'Invalid';
+      document.querySelector('#unallocated').textContent = Number.isFinite(total) ? money(30000-total) : 'Invalid';
+      document.querySelector('#allocation-error').textContent = error;
+      document.querySelector('#confirm').disabled = Boolean(error) || !document.querySelector('#ack').checked || rejected || recorded;
+      return { total, cents, valid:!error };
+    }
+    document.addEventListener('click', event => {
+      const button = event.target.closest('button');
+      if (!button) return;
+      if (button.dataset.view) show(button.dataset.view);
+      if (button.dataset.go) show(button.dataset.go);
+      if (button.dataset.doc) selectDoc(button.dataset.doc);
+      if (button.dataset.event) { selected = button.dataset.event; renderDoc(); }
+      if (button.dataset.highlight) highlight(button.dataset.highlight);
+      if (button.hasAttribute('data-scope')) dialog.showModal();
+    });
+    document.querySelector('#close-scope').onclick = () => { clearTimeout(scanTimer); dialog.close(); document.querySelector('#start-scan').disabled = false; document.querySelector('#scan-status').textContent = ''; };
+    dialog.addEventListener('cancel', () => { clearTimeout(scanTimer); document.querySelector('#start-scan').disabled = false; document.querySelector('#scan-status').textContent = ''; });
+    document.querySelector('#scope-form').onsubmit = event => {
+      event.preventDefault();
+      const from = document.querySelector('#from').value;
+      const through = document.querySelector('#through').value;
+      if (from !== '2026-01-01' || through !== '2026-04-30') {
+        document.querySelector('#scope-error').textContent = 'This fixed prototype only supports Jan 1-Apr 30, 2026. Restore those dates to simulate the scan.';
+        return;
+      }
+      document.querySelector('#scope-error').textContent = '';
+      document.querySelector('#start-scan').disabled = true;
+      document.querySelector('#scan-status').textContent = 'Simulating cited extraction and balance validation...';
+      scanTimer = setTimeout(() => {
+        dialog.close();
+        document.querySelector('#start-scan').disabled = false;
+        document.querySelector('#scan-status').textContent = '';
+        document.querySelector('#global-status').textContent = document.querySelector('#other-docs').checked ? 'Demo scan finished. One extra correspondent document has uncertain account identity and was excluded from confirmed history.' : 'Demo scan finished. Four statements and one transaction reviewed; findings are illustrative.';
+        log('Simulated extraction and reconciliation completed; no live sources used');
+        show('timeline');
+      }, 900);
+    };
+    document.querySelector('#deeper').onclick = () => {
+      const choice = document.querySelector('#question').selectedIndex;
+      const answers = [
+        'Illustrative result: April explicitly labels $300 as a payment. No credit entry appears in the demo packet; missing documents could still change the conclusion.',
+        'Illustrative result: no remittance names the individual bills. Account-level settlement is supported; bill-level allocation remains inferred.',
+        'Illustrative result: statements share account 4821, but the bank description has no account identifier. Account attribution still needs operator review.'
+      ];
+      document.querySelector('#deeper-result').textContent = answers[choice];
+      log('Deeper investigation simulated: ' + document.querySelector('#question').value);
+    };
+    document.querySelector('#reject').onclick = () => {
+      if (recorded) return;
+      rejected = !rejected;
+      document.querySelector('#finding-state').textContent = rejected ? 'Rejected by operator (demo)' : 'Supported hypothesis';
+      document.querySelector('#reject').textContent = rejected ? 'Undo rejection' : 'Reject hypothesis';
+      document.querySelector('#finding-message').textContent = rejected ? 'Hypothesis rejected in this demo. Allocation confirmation is blocked until you undo rejection.' : 'Rejection undone. Evidence still requires review.';
+      validateAllocation();
+      log(rejected ? 'Operator rejected hypothesis' : 'Operator undid rejection');
+    };
+    document.querySelectorAll('.alloc').forEach(el => el.addEventListener('input', validateAllocation));
+    document.querySelector('#ack').addEventListener('change', validateAllocation);
+    document.querySelector('#confirm').onclick = () => {
+      const result = validateAllocation();
+      if (!result.valid || rejected || recorded || !document.querySelector('#ack').checked) return;
+      recorded = true;
+      document.querySelector('#allocation-status').textContent = `Demo allocation recorded: ${money(result.total)}. PAY actions remain open. No real data was saved.`;
+      document.querySelector('#review-coverage').textContent = money(result.cents[2]);
+      document.querySelector('#finding-state').textContent = 'Operator confirmed (demo)';
+      document.querySelector('#findings .pill:not(#finding-state)').textContent = 'Evidence recorded';
+      document.querySelector('#reject').disabled = true;
+      document.querySelector('#account-only').disabled = true;
+      document.querySelectorAll('.alloc,#ack').forEach(el => el.disabled = true);
+      validateAllocation();
+      log(`Operator confirmed ${money(result.total)} in allocations; actions remain open`);
+    };
+    document.querySelector('#account-only').onclick = () => {
+      document.querySelector('#allocation-status').textContent = 'Account-level evidence noted in the demo. No bill allocations or payment coverage changed. PAY actions remain open.';
+      log('Account-level evidence noted without bill allocations');
+    };
+    document.querySelector('#reset').onclick = () => location.reload();
+    renderDoc();
+    validateAllocation();
+  </script>
+</body>
+</html>
