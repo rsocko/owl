@@ -37,6 +37,12 @@ Use **Refresh metadata** to check again. If the check fails, the last available 
 visible. When analysis is stale, **Re-evaluate in Inbox** opens the document
 where you can choose to run a new evaluation.
 
+In Actions, use **Filter actions → Correspondent** to focus on one or more
+correspondents, or **Group by → Correspondent** to organize documents by
+correspondent. The selected sort order applies within each group. Documents with
+no correspondent, or one whose name is unavailable, appear in separate groups.
+TODO documents without actions are included when the active filters allow them.
+
 :::info Interactive Mockup
 Preview the Needs Review UI: [Unified Review Dashboard](../../mockups/triage-correction/triage-unified.html) — The human-review workflow with keyboard shortcuts and bulk operations.
 :::

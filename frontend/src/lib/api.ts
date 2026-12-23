@@ -254,7 +254,7 @@ export const endpoints = {
     run: (body?: unknown) => api.post('/api/queue/run', body),
     runStreamUrl: '/api/queue/run/stream',
     status: () => api.get('/api/queue/status'),
-    todoDocuments: () => api.get<{ documents: Array<{ id: number; title: string | null; created: string | null }> }>('/api/queue/todo-documents'),
+    todoDocuments: () => api.get<{ documents: Array<{ id: number; title: string | null; created: string | null; correspondent?: string | null; correspondent_unavailable?: boolean }> }>('/api/queue/todo-documents'),
     clearTodoDocument: (id: number) => api.delete(`/api/queue/todo-documents/${id}`),
     actions: (params?: string) => api.get(`/api/queue/actions${params ? `?${params}` : ''}`),
     action: (id: string) => api.get(`/api/queue/actions/${id}`),
