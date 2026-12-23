@@ -1024,6 +1024,7 @@ def manually_link_document(
             evidence_date=linked.document_date,
             confidence=linked.confidence,
             manual=True,
+            explicit_user_link=True,
         )
         from doc_intelligence_hub.modules.triage.relationships import (
             create_document_relationship,
@@ -1240,12 +1241,12 @@ def _receipt_match_score(
     return min(score, 1.0)
 
 
-def associate_receipt(
+def suggest_receipt_match(
     db: Session,
     document: dict[str, Any],
     content: str,
 ) -> tuple[Action, float] | None:
-    """Attach a receipt to the strongest open PAY action and suggest completion."""
+    """Return the strongest open PAY candidate without creating a relationship."""
     document_id = int(document["id"])
     correspondent = _normalized(document.get("correspondent_name") or document.get("correspondent"))
     reference_number = _document_reference(document, content)
@@ -1286,52 +1287,8 @@ def associate_receipt(
     ):
         return None
 
-    obligation = ensure_obligation(db, action)
-    if _document_excluded(db, obligation.id, document_id):
+    if action.obligation_id and _document_excluded(db, action.obligation_id, document_id):
         return None
-    _add_action_document(db, obligation, action, {}, source="action_queue")
-    add_document(
-        db,
-        obligation,
-        document_id=document_id,
-        role="receipt",
-        title=str(document.get("title") or f"Receipt #{document_id}"),
-        document_type=str(document.get("document_type_name") or "Receipt"),
-        correspondent=str(document.get("correspondent_name") or "") or None,
-        document_date=_document_date(document),
-        amount=amount,
-        reference_number=reference_number or account_identifier or None,
-        confidence=best_score,
-        source="receipt_match",
-    )
-    from .payment_reconciliation import PaymentReconciliationService
-
-    PaymentReconciliationService(db).record_legacy_receipt(
-        obligation,
-        document_id=document_id,
-        amount_minor=round(amount * 100) if amount is not None else None,
-        evidence_date=_document_date(document),
-        confidence=best_score,
-        manual=False,
-    )
-    from doc_intelligence_hub.modules.triage.relationships import create_document_relationship
-
-    create_document_relationship(
-        source_document_id=document_id,
-        target_document_id=action.document_id,
-        relationship_type="supports",
-        provenance="automatic",
-        confidence=best_score,
-        reason_codes=["payment_evidence", "receipt_match"],
-        priority_explanation="No relationship priority adjustment",
-        reconcile_action_queue=False,
-    )
-    obligation.status = "payment_detected"
-    obligation.completion_suggested = True
-    obligation.suggestion_reason = (
-        f"Payment receipt #{document_id} matches this obligation at "
-        f"{round(best_score * 100)}% confidence."
-    )
     return action, best_score
 
 
@@ -1443,8 +1400,8 @@ def sync_obligation_status(db: Session, action: Action) -> None:
             .filter(
                 ObligationPaymentEdge.obligation_id == obligation.id,
                 ObligationPaymentEdge.state == "active",
+                ObligationPaymentEdge.manual_precedence.is_(True),
                 PaymentEvidence.active.is_(True),
-                PaymentEvidence.source_system != "legacy_receipt",
             )
             .first()
         )
@@ -1454,22 +1411,15 @@ def sync_obligation_status(db: Session, action: Action) -> None:
             obligation.status = "open"
             PaymentReconciliationService(db).recompute_obligation(obligation)
             return
-        receipt = (
-            db.query(ObligationDocument)
-            .filter_by(obligation_id=obligation.id, role="receipt")
-            .order_by(ObligationDocument.created_at.desc())
-            .first()
-        )
-        obligation.status = "payment_detected" if receipt else "open"
-        obligation.completion_suggested = receipt is not None
-        if receipt and not obligation.suggestion_reason:
-            obligation.suggestion_reason = (
-                f"Payment receipt #{receipt.document_id} remains linked to this obligation."
-            )
+        obligation.status = "open"
+        obligation.completion_suggested = False
+        obligation.suggestion_reason = None
 
 
 def linked_documents(db: Session, action: Action) -> list[dict[str, Any]]:
     """Return timeline documents for serialization, including legacy actions."""
+    from .database import ObligationPaymentEdge, PaymentEvidence, PaymentReconciliationCase
+
     obligation = (
         db.query(Obligation).filter_by(id=action.obligation_id).first()
         if action.obligation_id
@@ -1483,6 +1433,44 @@ def linked_documents(db: Session, action: Action) -> list[dict[str, Any]]:
         if action.obligation_id
         else []
     )
+    receipt_document_ids = [row.document_id for row in rows if row.role == "receipt"]
+    evidence_by_document: dict[int, PaymentEvidence] = {}
+    edge_by_evidence: dict[str, ObligationPaymentEdge] = {}
+    case_by_evidence: dict[str, PaymentReconciliationCase] = {}
+    if action.obligation_id and receipt_document_ids:
+        receipt_evidence = (
+            db.query(PaymentEvidence)
+            .filter(
+                PaymentEvidence.source_system == "legacy_receipt",
+                PaymentEvidence.connector_ref == "owl-action-queue",
+                PaymentEvidence.evidence_ref.in_(
+                    [f"legacy-receipt-{document_id}" for document_id in receipt_document_ids]
+                ),
+            )
+            .all()
+        )
+        evidence_by_document = {
+            int(evidence.evidence_ref.removeprefix("legacy-receipt-")): evidence
+            for evidence in receipt_evidence
+        }
+        evidence_ids = [evidence.id for evidence in receipt_evidence]
+        if evidence_ids:
+            edge_by_evidence = {
+                edge.evidence_id: edge
+                for edge in db.query(ObligationPaymentEdge).filter(
+                    ObligationPaymentEdge.obligation_id == action.obligation_id,
+                    ObligationPaymentEdge.evidence_id.in_(evidence_ids),
+                )
+            }
+            case_by_evidence = {
+                case.evidence_id: case
+                for case in db.query(PaymentReconciliationCase).filter(
+                    PaymentReconciliationCase.obligation_id == action.obligation_id,
+                    PaymentReconciliationCase.evidence_id.in_(evidence_ids),
+                    PaymentReconciliationCase.case_kind == "confirmation_required",
+                    PaymentReconciliationCase.active.is_(True),
+                )
+            }
     if not rows:
         return [
             {
@@ -1500,24 +1488,36 @@ def linked_documents(db: Session, action: Action) -> list[dict[str, Any]]:
                 "source": "action_queue",
             }
         ]
-    return [
-        {
-            "document_id": row.document_id,
-            "role": row.role,
-            "title": row.title,
-            "document_type": row.document_type,
-            "correspondent": row.correspondent,
-            "document_date": row.document_date.isoformat() if row.document_date else None,
-            "amount": row.amount,
-            "reference_number": row.reference_number,
-            "confidence": row.confidence,
-            "source": row.source,
-            "is_authoritative": bool(
-                obligation and row.document_id == obligation.authoritative_document_id
-            ),
-        }
-        for row in rows
-    ]
+    documents = []
+    for row in rows:
+        evidence = evidence_by_document.get(row.document_id)
+        edge = edge_by_evidence.get(evidence.id) if evidence else None
+        case = case_by_evidence.get(evidence.id) if evidence else None
+        documents.append(
+            {
+                "document_id": row.document_id,
+                "role": row.role,
+                "title": row.title,
+                "document_type": row.document_type,
+                "correspondent": row.correspondent,
+                "document_date": row.document_date.isoformat() if row.document_date else None,
+                "amount": row.amount,
+                "reference_number": row.reference_number,
+                "confidence": row.confidence,
+                "source": row.source,
+                "is_authoritative": bool(
+                    obligation and row.document_id == obligation.authoritative_document_id
+                ),
+                "payment_evidence_id": evidence.id if evidence else None,
+                "payment_evidence_state": edge.state if edge else None,
+                "payment_evidence_manual_precedence": (
+                    bool(edge.manual_precedence) if edge else False
+                ),
+                "payment_evidence_case_id": case.id if case else None,
+                "payment_evidence_case_revision": case.revision if case else None,
+            }
+        )
+    return documents
 
 
 def completion_suggestion(db: Session, action: Action) -> dict[str, Any] | None:
@@ -1535,7 +1535,7 @@ def completion_suggestion(db: Session, action: Action) -> dict[str, Any] | None:
         .filter(
             ObligationPaymentEdge.obligation_id == obligation.id,
             ObligationPaymentEdge.state == "active",
-            PaymentEvidence.source_system != "legacy_receipt",
+            ObligationPaymentEdge.manual_precedence.is_(True),
             PaymentEvidence.active.is_(True),
         )
         .order_by(PaymentEvidence.source_as_of.desc())
@@ -1543,6 +1543,18 @@ def completion_suggestion(db: Session, action: Action) -> dict[str, Any] | None:
     )
     if normalized:
         evidence, edge = normalized
+        if evidence.source_system == "legacy_receipt":
+            receipt_document_id = evidence.evidence_ref.removeprefix("legacy-receipt-")
+            return {
+                "type": "payment_receipt",
+                "reason": obligation.suggestion_reason,
+                "receipt_document_id": (
+                    int(receipt_document_id)
+                    if receipt_document_id.isascii() and receipt_document_id.isdecimal()
+                    else None
+                ),
+                "confidence": evidence.confidence,
+            }
         return {
             "type": "payment_evidence",
             "reason": obligation.suggestion_reason,
@@ -1553,15 +1565,4 @@ def completion_suggestion(db: Session, action: Action) -> dict[str, Any] | None:
             "allocated_amount_minor": edge.allocated_amount_minor,
             "currency": evidence.currency,
         }
-    receipt = (
-        db.query(ObligationDocument)
-        .filter_by(obligation_id=obligation.id, role="receipt")
-        .order_by(ObligationDocument.created_at.desc())
-        .first()
-    )
-    return {
-        "type": "payment_receipt",
-        "reason": obligation.suggestion_reason,
-        "receipt_document_id": receipt.document_id if receipt else None,
-        "confidence": receipt.confidence if receipt else None,
-    }
+    return None

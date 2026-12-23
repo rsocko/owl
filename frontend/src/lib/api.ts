@@ -288,6 +288,8 @@ export const endpoints = {
     updateSettings: (body: unknown) => api.put('/api/queue/settings', body),
     paymentCheck: (id: string) =>
       api.get(`/api/payment-reconciliation/v2/actions/${id}`),
+    documentPaymentCheck: (documentId: number) =>
+      api.get(`/api/payment-reconciliation/v2/documents/${documentId}`),
     refreshPaymentTag: (id: string) =>
       api.post<{
         payment_tag: import('./documentActions').PaymentTagEvidence;
@@ -298,6 +300,40 @@ export const endpoints = {
       api.post<{ payment_tag: import('./documentActions').PaymentTagEvidence }>(`/api/queue/actions/${id}/payment-tag/dismiss`),
     checkPayment: (id: string, body: { revision: string; idempotency_key: string }) =>
       api.post(`/api/payment-reconciliation/v2/actions/${id}/check-payment`, body),
+    checkDocumentPayment: (
+      documentId: number,
+      body: {
+        revision: number;
+        idempotency_key: string;
+        payee: string;
+        amount_minor: number;
+        currency: string;
+        bill_date: string | null;
+        due_date: string | null;
+        reference: string | null;
+      },
+    ) => api.post(`/api/payment-reconciliation/v2/documents/${documentId}/check-payment`, body),
+    reviewDocumentPayment: (
+      documentId: number,
+      body: {
+        action: 'confirm' | 'reject';
+        transaction_ref: string;
+        revision: number;
+        idempotency_key: string;
+      },
+    ) => api.post(`/api/payment-reconciliation/v2/documents/${documentId}/review`, body),
+    reviewLegacyReceipt: (
+      actionId: number,
+      documentId: number,
+      body: {
+        action: 'confirm' | 'reject';
+        expected_revision: number;
+        idempotency_key: string;
+      },
+    ) => api.post(
+      `/api/payment-reconciliation/v2/actions/${actionId}/receipts/${documentId}/review`,
+      body,
+    ),
     confirmPayment: (
       id: string,
       body: { revision: string; idempotency_key: string },
@@ -525,6 +561,8 @@ export const endpoints = {
     create: (body: unknown) => api.post('/api/relationships', body),
     createPaymentEvidence: (body: { left_document_id: number; right_document_id: number; existing_relationship_only?: boolean }) =>
       api.post('/api/relationships/payment-evidence', body),
+    confirmPaymentEvidence: (id: string) =>
+      api.post(`/api/relationships/${id}/confirm-payment-evidence`),
     remove: (id: string) => api.delete(`/api/relationships/${id}`),
     retryProjection: (id: string) => api.post(`/api/relationships/${encodeURIComponent(id)}/retry-projection`),
     projectionHealth: () => api.get('/api/relationships/projection-health'),

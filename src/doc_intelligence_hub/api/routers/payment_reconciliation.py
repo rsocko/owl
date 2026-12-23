@@ -6,6 +6,7 @@ import asyncio
 import logging
 import uuid
 from datetime import UTC, datetime
+from typing import Literal
 
 import httpx
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
@@ -16,9 +17,20 @@ from doc_intelligence_hub.api.routers import (
     require_mission_control_auth,
     require_receipt_intake_auth,
 )
-from doc_intelligence_hub.modules.action_queue.database import get_session, init_db
+from doc_intelligence_hub.modules.action_queue.database import (
+    Action,
+    ObligationPaymentEdge,
+    PaymentActionReceipt,
+    PaymentEvidence,
+    PaymentReconciliationCase,
+    get_session,
+    init_db,
+)
 from doc_intelligence_hub.modules.action_queue.payment_reconciliation import (
     TYRION_BILL_MATCH_TIMEOUT_SECONDS,
+    DocumentPaymentCheckRequest,
+    DocumentPaymentDecisionRequest,
+    DocumentPaymentReconciliationService,
     IdempotencyConflictError,
     PaymentActionResult,
     PaymentCandidateDecisionRequest,
@@ -44,6 +56,12 @@ from doc_intelligence_hub.modules.statements.database import Database as Stateme
 
 router = APIRouter(tags=["payment-reconciliation"])
 logger = logging.getLogger(__name__)
+
+
+class LegacyReceiptReviewRequest(BaseModel):
+    action: Literal["confirm", "reject"]
+    expected_revision: int = Field(ge=1)
+    idempotency_key: str = Field(min_length=8, max_length=200, pattern=r"^[A-Za-z0-9._:-]+$")
 
 
 def _public_payment_projection(projection: dict) -> dict:
@@ -140,6 +158,12 @@ def _raise_service_error(exc: Exception) -> None:
             },
         ) from exc
     messages = {
+        "document_payment_candidates_unavailable": (
+            "Check transactions before reviewing a document payment candidate."
+        ),
+        "document_payment_candidate_not_found": (
+            "This transaction is no longer in the document payment results. Check again."
+        ),
         "payment_candidate_not_found": (
             "This transaction is no longer in the payment results. Check for payment again."
         ),
@@ -331,6 +355,229 @@ async def get_action_payment_check(request: Request, action_id: int) -> dict:
             return {
                 "contract_version": "2.0",
                 "payment_check": _public_payment_projection(projection),
+            }
+        except (KeyError, ValueError) as exc:
+            _raise_service_error(exc)
+    finally:
+        db.close()
+
+
+@router.post("/api/payment-reconciliation/v2/actions/{action_id}/receipts/{document_id}/review")
+async def review_legacy_receipt_association(
+    action_id: int,
+    document_id: int,
+    body: LegacyReceiptReviewRequest,
+) -> dict:
+    init_db()
+    db = get_session()
+    try:
+        action = db.query(Action).filter_by(id=action_id).first()
+        if action is None:
+            raise HTTPException(status_code=404, detail="Action not found.")
+        if not action.obligation_id:
+            raise HTTPException(status_code=409, detail="Action has no payment obligation.")
+        evidence = (
+            db.query(PaymentEvidence)
+            .filter_by(
+                source_system="legacy_receipt",
+                connector_ref="owl-action-queue",
+                evidence_ref=f"legacy-receipt-{document_id}",
+            )
+            .first()
+        )
+        if evidence is None:
+            raise HTTPException(status_code=404, detail="Receipt evidence was not found.")
+        edge = (
+            db.query(ObligationPaymentEdge)
+            .filter_by(obligation_id=action.obligation_id, evidence_id=evidence.id)
+            .first()
+        )
+        case = (
+            db.query(PaymentReconciliationCase)
+            .filter_by(
+                obligation_id=action.obligation_id,
+                evidence_id=evidence.id,
+                case_kind="confirmation_required",
+            )
+            .order_by(
+                PaymentReconciliationCase.active.desc(),
+                PaymentReconciliationCase.updated_at.desc(),
+            )
+            .first()
+        )
+        if edge is None or case is None:
+            raise HTTPException(
+                status_code=409, detail="Receipt suggestion is no longer reviewable."
+            )
+        prior = (
+            db.query(PaymentActionReceipt)
+            .filter_by(case_id=case.id, idempotency_key=body.idempotency_key)
+            .first()
+        )
+        if prior is None and (
+            not case.active or edge.state != "proposed" or edge.manual_precedence
+        ):
+            raise HTTPException(
+                status_code=409, detail="Receipt suggestion is no longer reviewable."
+            )
+        try:
+            result = PaymentReconciliationService(db).act(
+                case.id,
+                PaymentReviewAction(
+                    action=body.action,
+                    expected_revision=body.expected_revision,
+                    idempotency_key=body.idempotency_key,
+                    evidence_id=evidence.id,
+                    allocated_amount_minor=(
+                        evidence.amount_minor if body.action == "confirm" else None
+                    ),
+                ),
+                actor="user",
+            )
+        except (KeyError, ValueError, RevisionConflictError, IdempotencyConflictError) as exc:
+            _raise_service_error(exc)
+        return {"action_id": action.id, "document_id": document_id, **result}
+    finally:
+        db.close()
+
+
+@router.get("/api/payment-reconciliation/v2/documents/{document_id}")
+async def get_document_payment_check(document_id: int) -> dict:
+    init_db()
+    db = get_session()
+    try:
+        projection = DocumentPaymentReconciliationService(db).projection(document_id)
+        return {
+            "contract_version": "1.0",
+            "document_payment_check": projection,
+        }
+    finally:
+        db.close()
+
+
+@router.post("/api/payment-reconciliation/v2/documents/{document_id}/check-payment")
+async def check_document_payment(
+    request: Request,
+    document_id: int,
+    body: DocumentPaymentCheckRequest,
+) -> dict:
+    init_db()
+    db = get_session()
+    try:
+        settings = request.app.state.hub_settings
+        service = DocumentPaymentReconciliationService(
+            db,
+            bill_matching_connector_ref=settings.tyrion_bill_matching_connector_ref,
+        )
+        try:
+            check, tyrion_request, replay = service.start_check(document_id, body)
+        except (KeyError, ValueError) as exc:
+            _raise_service_error(exc)
+        if replay:
+            return {
+                "contract_version": "1.0",
+                "status": check.status,
+                "idempotent": True,
+                "document_payment_check": service.projection(document_id),
+            }
+
+        try:
+            credentials = _effective_bill_matching_credentials(request)
+        except Exception:
+            logger.exception("Could not load Tyrion settings for document %s", document_id)
+            service.fail_check(document_id, check.run_id, "tyrion_check_failed")
+            raise
+        if not credentials["url"]:
+            projection = service.fail_check(document_id, check.run_id, "tyrion_not_configured")
+            return {
+                "contract_version": "1.0",
+                "status": "source_unavailable",
+                "idempotent": False,
+                "document_payment_check": projection,
+            }
+        try:
+            response = await TyrionBillMatchingClient(
+                url=credentials["url"],
+                api_token=credentials["api_token"],
+                verify_ssl=credentials["verify_ssl"],
+                timeout_seconds=credentials["timeout_seconds"],
+            ).check(tyrion_request)
+        except asyncio.CancelledError:
+            service.fail_check(document_id, check.run_id, "tyrion_check_cancelled")
+            raise
+        except httpx.TimeoutException:
+            projection = service.fail_check(document_id, check.run_id, "tyrion_timeout")
+        except httpx.HTTPStatusError as exc:
+            logger.warning(
+                "Tyrion payment check returned HTTP %s for document %s",
+                exc.response.status_code,
+                document_id,
+            )
+            projection = service.fail_check(
+                document_id, check.run_id, f"tyrion_http_{exc.response.status_code}"
+            )
+        except httpx.RequestError as exc:
+            logger.warning(
+                "Tyrion payment check transport failed for document %s: %s", document_id, exc
+            )
+            projection = service.fail_check(
+                document_id, check.run_id, "tyrion_transport_unavailable"
+            )
+        except TyrionInvalidResponseError as exc:
+            logger.warning(
+                "Tyrion returned an invalid payment response for document %s: %s", document_id, exc
+            )
+            projection = service.fail_check(document_id, check.run_id, "tyrion_response_invalid")
+        except Exception:
+            logger.exception("Unexpected Tyrion payment check failure for document %s", document_id)
+            service.fail_check(document_id, check.run_id, "tyrion_check_failed")
+            raise
+        else:
+            try:
+                projection = service.finish_check(document_id, check.run_id, response)
+            except ValueError as exc:
+                if str(exc) not in {
+                    "tyrion_request_ref_mismatch",
+                    "tyrion_bill_ref_mismatch",
+                }:
+                    logger.exception("Could not apply Tyrion result for document %s", document_id)
+                    service.fail_check(document_id, check.run_id, "tyrion_check_failed")
+                    raise
+                logger.warning(
+                    "Tyrion result identifiers did not match document %s: %s", document_id, exc
+                )
+                projection = service.fail_check(document_id, check.run_id, str(exc))
+        return {
+            "contract_version": "1.0",
+            "status": "source_unavailable"
+            if projection["state"] == "source_unavailable"
+            else "completed",
+            "idempotent": False,
+            "document_payment_check": projection,
+        }
+    finally:
+        db.close()
+
+
+@router.post("/api/payment-reconciliation/v2/documents/{document_id}/review")
+async def review_document_payment_candidate(
+    document_id: int,
+    body: DocumentPaymentDecisionRequest,
+) -> dict:
+    init_db()
+    db = get_session()
+    try:
+        try:
+            projection = DocumentPaymentReconciliationService(db).decide(
+                document_id,
+                body,
+                actor="owl",
+            )
+            idempotent = projection.pop("idempotent", False)
+            return {
+                "contract_version": "1.0",
+                "document_payment_check": _public_payment_projection(projection),
+                "idempotent": idempotent,
             }
         except (KeyError, ValueError) as exc:
             _raise_service_error(exc)

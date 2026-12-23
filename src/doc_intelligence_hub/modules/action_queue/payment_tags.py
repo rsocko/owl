@@ -98,7 +98,17 @@ def related_payment_evidence(db: Session, action: Action) -> list[dict[str, Any]
     """Return advisory payment signals on directly linked documents."""
     if action.status not in ACTIVE_STATUSES or (action.action_type or "").upper() != "PAY":
         return []
-    document_ids = related_document_ids(action.document_id)
+    from doc_intelligence_hub.modules.triage.relationships import list_document_relationships
+
+    document_ids = sorted(
+        {
+            relationship["target_document_id"]
+            if relationship["source_document_id"] == action.document_id
+            else relationship["source_document_id"]
+            for relationship in list_document_relationships(action.document_id)
+            if relationship["provenance"] != "automatic"
+        }
+    )
     if not document_ids:
         return []
 

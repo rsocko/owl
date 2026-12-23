@@ -19,6 +19,7 @@ import {
 } from '../lib/documentActions';
 import CurrencyInput from './CurrencyInput';
 import ActionTypeBadge from './ActionTypeBadge';
+import DocumentPaymentEvidencePanel, { type DocumentPaymentSeed } from './DocumentPaymentEvidencePanel';
 import DocumentRelationshipsPanel, { type PaymentInboxDocument, type PaymentReceiptSummary } from './DocumentRelationshipsPanel';
 import DocumentNotesHistory from './DocumentNotesHistory';
 import DocumentViewerModal from './DocumentViewerModal';
@@ -46,7 +47,7 @@ interface PaymentCandidate {
   recorded?: boolean;
   confirm_warning?: string | null;
   confirm_block_reason?: string | null;
-  allocated_actions?: { action_id: number; document_id: number; document_title?: string | null; action_title?: string | null }[];
+  allocated_actions?: { action_id: number; document_id: number; document_title?: string | null; action_title?: string | null; edge_state?: 'active' | 'proposed' }[];
 }
 
 interface LinkedPaymentEvidence {
@@ -692,6 +693,22 @@ export default function DocumentActionsPanel({
         </div>
       ) : null}
 
+      {documentId && (!selectedAction
+        || normalizeDocumentActionType(selectedAction.action_type) !== 'PAY'
+        || !selectedAction.obligation_id) ? (
+        <DocumentPaymentEvidencePanel
+          key={`${documentId}:${selectedAction?.id ?? 'document'}`}
+          documentId={documentId}
+          seed={selectedAction ? {
+            payee: selectedAction.payee_or_owner || selectedAction.correspondent || '',
+            amount: selectedAction.amount == null ? '' : String(selectedAction.amount),
+            billDate: selectedAction.document_date || '',
+            dueDate: selectedAction.due_date || '',
+            reference: selectedAction.reference || '',
+          } satisfies DocumentPaymentSeed : undefined}
+        />
+      ) : null}
+
       {selectedAction ? (
         <>
           <div className="selected-action-context">
@@ -827,6 +844,7 @@ export default function DocumentActionsPanel({
                         key={documentId ?? selectedAction.document_id}
                         paymentEvidenceOnly
                         allowAutomaticReceiptLinking={!dirty && !newActionDirty}
+                        paymentActionId={selectedAction.id}
                         checkNumbers={(paymentCheck?.candidates || []).flatMap((candidate) => {
                           if (candidate.status !== 'posted' && candidate.status !== 'pending') return [];
                           const match = candidate.payee?.match(/\b(?:check|cheque)\s*(?:number|no\.?|#)?\s*(\d+)\b/i);
@@ -1317,7 +1335,7 @@ function PaymentCheckPanel({
                   <p className="payment-candidate-warning" role="status">
                     {item.confirm_warning}
                     {item.allocated_actions?.map((allocated) => (
-                      <span key={allocated.action_id}> Linked to <a href={`/actions/${allocated.action_id}`}>{allocated.action_title || 'Action'}</a> — {allocated.document_title || `Document #${allocated.document_id}`} (document #{allocated.document_id}).</span>
+                      <span key={allocated.action_id}> {allocated.edge_state === 'proposed' ? 'Suggested for' : 'Linked to'} <a href={`/actions/${allocated.action_id}`}>{allocated.action_title || 'Action'}</a> — {allocated.document_title || `Document #${allocated.document_id}`} (document #{allocated.document_id}).</span>
                     ))}
                   </p>
                 ) : null}

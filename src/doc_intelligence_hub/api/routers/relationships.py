@@ -52,6 +52,7 @@ from doc_intelligence_hub.modules.triage.relationships import (
     RelationshipConflictError,
     classify_document_role,
     classify_related_notice,
+    confirm_payment_evidence_relationship,
     create_document_relationship,
     get_document_relationship,
     get_projection_health,
@@ -211,6 +212,17 @@ async def retry_relationship_projection(request: Request, relationship_id: str) 
             status_code=400, detail="Paperless projection is disabled for this link"
         )
     return await _project_and_record(request, relationship)
+
+
+@router.post("/{relationship_id}/confirm-payment-evidence")
+async def confirm_payment_evidence_link(relationship_id: str) -> dict[str, Any]:
+    try:
+        relationship = confirm_payment_evidence_relationship(relationship_id)
+    except ValueError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    if relationship is None:
+        raise HTTPException(status_code=404, detail="Relationship not found")
+    return {"relationship": relationship, "confirmed": True}
 
 
 @router.post("/payment-evidence")

@@ -447,6 +447,67 @@ class PaymentCheckRun(Base):
     updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
 
 
+class DocumentPaymentCheck(Base):
+    """Latest transaction search for a document that has no payable obligation."""
+
+    __tablename__ = "document_payment_checks"
+
+    document_id = Column(Integer, primary_key=True)
+    revision = Column(Integer, nullable=False, default=1)
+    status = Column(String, nullable=False, default="unchecked", index=True)
+    run_id = Column(String, nullable=True)
+    idempotency_key = Column(String, nullable=True)
+    request_digest = Column(String, nullable=True)
+    request_payload = Column(JSON, nullable=True)
+    response_payload = Column(JSON, nullable=True)
+    error_code = Column(String, nullable=True)
+    checked_at = Column(DateTime, nullable=True)
+    created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+    updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
+
+
+class DocumentPaymentEvidenceLink(Base):
+    """User-confirmed or rejected transaction association for a standalone document."""
+
+    __tablename__ = "document_payment_evidence_links"
+    __table_args__ = (
+        UniqueConstraint("document_id", "transaction_ref", name="uq_document_payment_transaction"),
+    )
+
+    id = Column(String, primary_key=True, default=lambda: uuid.uuid4().hex)
+    document_id = Column(Integer, nullable=False, index=True)
+    transaction_ref = Column(String, nullable=False, index=True)
+    state = Column(String, nullable=False, default="confirmed", index=True)
+    candidate = Column(JSON, nullable=False)
+    revision = Column(Integer, nullable=False, default=1)
+    created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+    updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
+
+
+class DocumentPaymentEvidenceEvent(Base):
+    """Append-only audit of standalone document transaction decisions."""
+
+    __tablename__ = "document_payment_evidence_events"
+    __table_args__ = (
+        UniqueConstraint(
+            "document_id",
+            "idempotency_key",
+            name="uq_document_payment_evidence_event_key",
+        ),
+    )
+
+    id = Column(String, primary_key=True, default=lambda: uuid.uuid4().hex)
+    document_id = Column(Integer, nullable=False, index=True)
+    transaction_ref = Column(String, nullable=False, index=True)
+    action = Column(String, nullable=False)
+    actor = Column(String, nullable=False)
+    idempotency_key = Column(String, nullable=False)
+    previous_state = Column(JSON, nullable=False, default=dict)
+    new_state = Column(JSON, nullable=False, default=dict)
+    revision = Column(Integer, nullable=False)
+    created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+
+
 class ObligationEvent(Base):
     """Auditable history for relationship-driven obligation recalculation."""
 

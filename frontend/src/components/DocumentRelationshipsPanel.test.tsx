@@ -4,12 +4,15 @@ import DocumentRelationshipsPanel from './DocumentRelationshipsPanel';
 import RelationshipOperationNotices from './RelationshipOperationNotices';
 import { relationshipOperations } from '../lib/relationshipOperations';
 
-const { linked, candidates, create } = vi.hoisted(() => ({ linked: vi.fn(), candidates: vi.fn(), create: vi.fn() }));
+const { linked, candidates, create, reviewLegacyReceipt } = vi.hoisted(() => ({
+  linked: vi.fn(), candidates: vi.fn(), create: vi.fn(), reviewLegacyReceipt: vi.fn(),
+}));
 vi.mock('../lib/api', () => ({ endpoints: {
   intake: { documentRelationships: linked, relationshipCandidates: candidates,
     relationshipDismissals: vi.fn().mockResolvedValue({ document_ids: [] }) },
   documentSources: { seriesContext: vi.fn().mockResolvedValue({ correspondent_id: null, series: [] }) },
   relationships: { create },
+  actionQueue: { reviewLegacyReceipt },
 } }));
 
 const current = { id: 101, title: 'Invoice', document_type_name: 'Invoice', document_date: '2026-03-02', amount: 50 };
@@ -79,6 +82,45 @@ describe('document relationship UX', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Clear filters' }));
     expect(screen.getByRole('button', { name: 'View Receipt 201' })).toBeInTheDocument();
     expect(screen.queryByLabelText('Filter linked documents by document type')).not.toBeInTheDocument();
+  });
+
+  it('shows historical automatic receipts as review suggestions, not linked evidence', async () => {
+    const toast = vi.fn();
+    const changed = vi.fn().mockResolvedValue(undefined);
+    reviewLegacyReceipt.mockResolvedValue({});
+    const receipt = {
+      document_id: 202,
+      role: 'receipt',
+      source: 'receipt_match',
+      title: 'Matched receipt',
+      payment_evidence_state: 'proposed' as const,
+      payment_evidence_case_id: 'review-case',
+      payment_evidence_case_revision: 3,
+      amount: 50,
+      thumbnail_url: '/thumbnail',
+      preview_url: '/preview',
+      document_summary: { document_id: 202, title: 'Matched receipt' },
+    };
+    render(
+      <DocumentRelationshipsPanel
+        document={current}
+        onToast={toast}
+        onChanged={changed}
+        paymentEvidenceOnly
+        paymentActionId={17}
+        additionalEvidence={[receipt]}
+      />,
+    );
+    expect(await screen.findByText('Existing automatic links to review')).toBeInTheDocument();
+    expect(screen.getByText('This existing receipt association is preserved but is not confirmed payment evidence.')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Confirm receipt evidence' }));
+    await waitFor(() => expect(reviewLegacyReceipt).toHaveBeenCalledWith(17, 202, {
+      action: 'confirm',
+      expected_revision: 3,
+      idempotency_key: 'owl-legacy-receipt-confirm:17:202:3',
+    }));
+    expect(toast).toHaveBeenCalledWith('Automatic receipt suggestion confirmed as payment evidence.', 'success');
+    expect(changed).toHaveBeenCalledOnce();
   });
 
   it('waits for server acknowledgement and does not apply an old save or completion offer to a new document', async () => {

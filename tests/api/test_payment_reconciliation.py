@@ -19,7 +19,10 @@ from doc_intelligence_hub.modules.action_queue.database import (
     Action,
     CompletionNoteProjection,
     Obligation,
+    ObligationDocument,
     ObligationPaymentEdge,
+    PaymentActionReceipt,
+    PaymentEvidence,
     PaymentReconciliationCase,
     get_session,
     init_db,
@@ -27,6 +30,7 @@ from doc_intelligence_hub.modules.action_queue.database import (
 from doc_intelligence_hub.modules.action_queue.payment_reconciliation import (
     PaymentCheckRequest,
     PaymentCheckRun,
+    PaymentReconciliationService,
     PaymentRelationshipEvent,
     TyrionBillMatchResponseV2,
     TyrionInvalidResponseError,
@@ -113,6 +117,95 @@ def _seed_obligation() -> None:
             )
         )
         db.commit()
+    finally:
+        db.close()
+
+
+def test_legacy_receipt_review_is_confirmation_only_and_idempotent(client) -> None:
+    _seed_obligation()
+    db = get_session()
+    try:
+        obligation = db.query(Obligation).filter_by(id="api-obligation").one()
+        db.add(
+            Action(
+                id=707,
+                document_id=1707,
+                document_title="Invoice",
+                action_type="PAY",
+                title="Pay invoice",
+                amount=100,
+                status="pending",
+                obligation_id=obligation.id,
+            )
+        )
+        db.add(
+            ObligationDocument(
+                obligation_id=obligation.id,
+                document_id=1708,
+                role="receipt",
+                title="Matched receipt",
+                source="receipt_match",
+            )
+        )
+        db.commit()
+        service = PaymentReconciliationService(db)
+        service.record_legacy_receipt(
+            obligation,
+            document_id=1708,
+            amount_minor=10_000,
+            evidence_date=date(2026, 10, 18),
+            confidence=0.9,
+            manual=False,
+        )
+        case = (
+            db.query(PaymentReconciliationCase)
+            .filter_by(
+                obligation_id=obligation.id,
+                case_kind="confirmation_required",
+                active=True,
+            )
+            .one()
+        )
+        db.commit()
+        revision = case.revision
+    finally:
+        db.close()
+
+    payload = {
+        "action": "confirm",
+        "expected_revision": revision,
+        "idempotency_key": "legacy-receipt-confirm-1",
+    }
+    response = client.post(
+        "/api/payment-reconciliation/v2/actions/707/receipts/1708/review",
+        json=payload,
+    )
+    assert response.status_code == 200, response.text
+    assert response.json()["action"] == "confirm"
+    assert response.json()["idempotent"] is False
+
+    replay = client.post(
+        "/api/payment-reconciliation/v2/actions/707/receipts/1708/review",
+        json=payload,
+    )
+    assert replay.status_code == 200, replay.text
+    assert replay.json()["idempotent"] is True
+
+    db = get_session()
+    try:
+        evidence = db.query(PaymentEvidence).filter_by(evidence_ref="legacy-receipt-1708").one()
+        edge = db.query(ObligationPaymentEdge).filter_by(evidence_id=evidence.id).one()
+        action = db.query(Action).filter_by(id=707).one()
+        assert edge.state == "active"
+        assert edge.manual_precedence is True
+        assert edge.provenance == "user"
+        assert action.status == "pending"
+        assert (
+            db.query(PaymentActionReceipt)
+            .filter_by(idempotency_key=payload["idempotency_key"])
+            .count()
+            == 1
+        )
     finally:
         db.close()
 
@@ -619,8 +712,8 @@ def test_active_check_and_confirmation_leave_action_open(client, app) -> None:
     }
     assert checked_payment["search_context"]["eligible_account_count"] == 3
     live_payment = client.get("/api/payment-reconciliation/v2/actions/701").json()["payment_check"]
-    assert live_payment["linked_evidence"][0]["kind"] == "transaction"
-    assert live_payment["linked_evidence"][0]["link_origin"] == "automatic"
+    assert live_payment["linked_evidence"] == []
+    assert live_payment["candidates"][0]["recorded"] is False
 
     refreshed = client.get("/api/action-queue/actions").json()[0]
     assert refreshed["payment_check"]["candidates"][0]["can_reject"] is True
@@ -812,5 +905,115 @@ async def test_tyrion_failures_record_distinct_durable_reason_codes(
     try:
         run = db.query(PaymentCheckRun).filter_by(action_id=action_id).one()
         assert run.error_code == expected_error_code
+    finally:
+        db.close()
+
+
+def test_document_only_transaction_check_and_confirmation(client, monkeypatch) -> None:
+    monkeypatch.setattr(
+        "doc_intelligence_hub.api.routers.payment_reconciliation."
+        "_effective_bill_matching_credentials",
+        lambda _request: {
+            "url": "http://tyrion.test/api/connector/v1/bill-matches",
+            "api_token": None,
+            "verify_ssl": True,
+            "timeout_seconds": 30,
+        },
+    )
+
+    async def match(request):
+        return TyrionBillMatchResponseV2.model_validate(
+            {
+                "contractVersion": "2.0",
+                "requestRef": request.request_ref,
+                "billRef": request.bill_ref,
+                "matchStatus": "matched",
+                "paymentStatus": "paid",
+                "selectedTransactionRef": "transaction-document-only",
+                "candidates": [
+                    {
+                        "rank": 1,
+                        "transactionRef": "transaction-document-only",
+                        "transactionDate": "2026-10-18",
+                        "transactionState": "posted",
+                        "payee": "City Utilities",
+                        "amountMinor": 10_000,
+                        "currency": "USD",
+                        "accountDisplayName": "Checking",
+                        "accountLastFour": "1234",
+                        "scoreBasisPoints": 9500,
+                        "confidence": "high",
+                        "signals": [
+                            {
+                                "kind": "amount",
+                                "strength": "exact",
+                                "contributionBasisPoints": 5500,
+                            },
+                            {"kind": "date", "strength": "strong", "contributionBasisPoints": 2200},
+                            {
+                                "kind": "payee",
+                                "strength": "strong",
+                                "contributionBasisPoints": 1400,
+                            },
+                            {
+                                "kind": "account",
+                                "strength": "partial",
+                                "contributionBasisPoints": 500,
+                            },
+                        ],
+                    }
+                ],
+                "searchContext": {
+                    "anchorDate": "2026-10-10",
+                    "windowStart": "2026-09-10",
+                    "windowEnd": "2026-10-17",
+                    "dateWindowDays": 30,
+                    "amountToleranceMinor": 100,
+                    "sourceAsOf": "2026-10-18T12:00:00Z",
+                    "searchedAt": "2026-10-18T12:01:00Z",
+                    "eligibleAccountCount": 1,
+                    "candidatePoolSize": 8,
+                },
+            }
+        )
+
+    with patch(
+        "doc_intelligence_hub.modules.action_queue.payment_reconciliation."
+        "TyrionBillMatchingClient.check",
+        new=AsyncMock(side_effect=match),
+    ):
+        checked = client.post(
+            "/api/payment-reconciliation/v2/documents/8779/check-payment",
+            json={
+                "revision": 1,
+                "idempotency_key": "document-check-8779-v1",
+                "payee": "City Utilities",
+                "amount_minor": 10_000,
+                "currency": "USD",
+                "bill_date": "2026-10-10",
+            },
+        )
+
+    assert checked.status_code == 200
+    projection = checked.json()["document_payment_check"]
+    assert projection["state"] == "posted_match"
+    assert projection["candidates"][0]["can_confirm"]
+    confirmed = client.post(
+        "/api/payment-reconciliation/v2/documents/8779/review",
+        json={
+            "action": "confirm",
+            "transaction_ref": "transaction-document-only",
+            "revision": projection["revision"],
+            "idempotency_key": "document-confirm-8779-v1",
+        },
+    )
+    assert confirmed.status_code == 200
+    assert confirmed.json()["document_payment_check"]["confirmed_evidence"][0][
+        "transaction_ref"
+    ] == ("transaction-document-only")
+    db = get_session()
+    try:
+        assert db.query(Action).count() == 0
+        assert db.query(Obligation).count() == 0
     finally:
         db.close()

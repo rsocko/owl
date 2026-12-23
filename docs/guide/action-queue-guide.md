@@ -130,6 +130,11 @@ Use **Replacement / supersedes** when the new document explicitly replaces the o
 Select **Payment receipt / evidence** to link each receipt to the invoice. OWL
 stores the relationship and attempts to project it to Paperless. Linking evidence
 does not itself complete the action; any offered completion is a separate choice.
+Automatically matched receipt and transaction relationships are suggestions that
+require review; they do not become confirmed evidence or change payment coverage
+until confirmed. Existing automatic document relationships remain available for
+review, and reviewing them records the decision in OWL without changing Paperless
+fields.
 When payment evidence is opened, a user-linked document whose Paperless document
 type is Receipt is also recorded as payment evidence. Previously excluded or
 payment-dismissed documents are not automatically re-linked.
@@ -156,6 +161,13 @@ all financial accounts except any optional configured exclusions, and persists t
 authoritative result, source freshness, candidate reasons, and audit history. Checks
 that remain active beyond the connector timeout and finalization grace period are
 recorded as source unavailable so the operator can safely retry.
+
+Documents without a `PAY` action can use **Payment evidence for this document**
+in the document workspace. Enter a payee, amount, currency, document or due date,
+and optional reference to search Tyrion's internal payment records. Confirming a
+candidate records an auditable document-to-transaction evidence link only: OWL
+does not create an action or obligation, update Paperless metadata, or complete an
+action. A `PAY` action stays open until the operator marks it complete separately.
 
 An optional `payment_evidence_refresh` schedule checks up to five eligible open,
 ready payment actions at a time, prioritizing those least recently checked and then
