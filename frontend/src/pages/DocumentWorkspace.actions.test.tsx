@@ -1500,7 +1500,7 @@ describe('DocumentWorkspace actions mode', () => {
     const relationshipType = await screen.findByLabelText('Relationship type for Later notice');
     expect(relationshipType.closest('.related-relationship-select')).toHaveTextContent('Related document');
     fireEvent.keyDown(relationshipType, { key: 'ArrowDown', code: 'ArrowDown' });
-    expect(screen.getAllByRole('option').map((option) => option.textContent)).toEqual([
+    expect(within(relationshipType.closest('.related-relationship-select') as HTMLElement).getAllByRole('option').map((option) => option.textContent)).toEqual([
       'Payment receipt / evidence',
       'Add to recurring series',
       'Possible duplicate',
@@ -1757,6 +1757,69 @@ describe('DocumentWorkspace actions mode', () => {
     expect(screen.getByRole('button', { name: /Utility bill/ })).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /Insurance renewal/ })).not.toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Remove Pay filter' })).toBeInTheDocument();
+  });
+
+  it('filters correspondents across action and TODO documents and clears the filter', async () => {
+    todoDocumentsMock.mockResolvedValue({ documents: [
+      { id: 404, title: 'Utility letter', created: '2026-10-15', correspondent: 'City Utilities' },
+      { id: 405, title: 'Unassigned letter', created: null, correspondent: null },
+    ] });
+    renderWorkspace();
+
+    await screen.findByRole('button', { name: /Utility bill/ });
+    fireEvent.click(screen.getByRole('button', { name: 'Filter actions' }));
+    fireEvent.click(screen.getByRole('checkbox', { name: 'City Utilities 2' }));
+    expect(screen.getByRole('button', { name: /Utility bill/ })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /Utility letter/ })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Insurance renewal/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Unassigned letter/ })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Remove City Utilities filter' }));
+    expect(screen.getByRole('button', { name: /Unassigned letter/ })).toBeInTheDocument();
+  });
+
+  it('groups documents by correspondent and sorts dates within each group', async () => {
+    const queue = [
+      { ...actions[0], document_title: 'Later utility bill', document_date: '2026-10-20' },
+      { ...actions[2], document_title: 'Insurance notice', document_date: '2026-10-12' },
+      { ...actions[2], id: 4, document_id: 303, document_title: 'Unassigned notice', correspondent: null },
+    ];
+    actionsMock.mockResolvedValue({ actions: queue, total: queue.length });
+    todoDocumentsMock.mockResolvedValue({ documents: [
+      { id: 404, title: 'Earlier utility letter', created: '2026-10-01', correspondent: 'City Utilities' },
+    ] });
+    const { container } = renderWorkspace();
+
+    await screen.findByRole('button', { name: /Later utility bill/ });
+    fireEvent.click(screen.getByRole('button', { name: 'Sort: Oldest due first' }));
+    fireEvent.click(screen.getByRole('radio', { name: 'Oldest created first' }));
+    fireEvent.change(screen.getByLabelText('Group action documents'), { target: { value: 'correspondent' } });
+
+    const queueItems = Array.from(container.querySelectorAll('.document-workspace-queue > h2, .document-workspace-queue-item > span > strong'))
+      .map((element) => element.textContent);
+    expect(queueItems).toEqual([
+      'City Utilities', 'Earlier utility letter', 'Later utility bill',
+      'Example Insurance', 'Insurance notice', 'Correspondent not set', 'Unassigned notice',
+    ]);
+    fireEvent.click(screen.getByRole('button', { name: 'Filter actions' }));
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Correspondent not set 1' }));
+    expect(screen.getByRole('button', { name: /Unassigned notice/ })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Insurance notice/ })).not.toBeInTheDocument();
+  });
+
+  it('updates correspondent grouping and filtering when document metadata refreshes', async () => {
+    let finish!: (value: unknown) => void;
+    documentCoreMock.mockImplementationOnce(() => new Promise((resolve) => { finish = resolve; }));
+    renderWorkspace();
+    await screen.findByRole('button', { name: /Utility bill/ });
+    fireEvent.change(screen.getByLabelText('Group action documents'), { target: { value: 'correspondent' } });
+    await act(async () => finish({
+      document: { id: 101, title: 'Utility bill', correspondent_value: { name: 'Updated supplier' } },
+      analysis: { status: 'fresh' },
+    }));
+    expect(await screen.findByRole('heading', { name: 'Updated supplier' })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Filter actions' }));
+    expect(screen.getByRole('checkbox', { name: 'Updated supplier 1' })).toBeInTheDocument();
+    expect(screen.queryByRole('checkbox', { name: /City Utilities/ })).not.toBeInTheDocument();
   });
 
   it.each(['RENEW', 'DISPUTE', 'CANCEL', 'FUTURE_ACTION'])(
