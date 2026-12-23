@@ -8,7 +8,7 @@ import {
   ExternalLink,
   RefreshCw,
 } from 'lucide-react';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { Button, EmptyState, ErrorState, SkeletonLoader, Toast } from '../../ui';
 import {
@@ -122,6 +122,8 @@ interface TodoDocument {
   id: number;
   title: string | null;
   created: string | null;
+  correspondent?: string | null;
+  correspondent_unavailable?: boolean;
 }
 
 interface LiveDocumentCore {
@@ -153,6 +155,27 @@ interface DocumentGroup {
   actions: ActionItem[];
   matchingActions: ActionItem[];
   primary: ActionItem;
+}
+
+const UNSET_CORRESPONDENT = 'unset';
+const UNAVAILABLE_CORRESPONDENT = 'unavailable';
+
+function correspondentKey(name?: string | null, unavailable = false) {
+  const trimmed = name?.trim();
+  return trimmed ? `name:${trimmed}` : unavailable ? UNAVAILABLE_CORRESPONDENT : UNSET_CORRESPONDENT;
+}
+
+function correspondentLabel(key: string) {
+  if (key === UNSET_CORRESPONDENT) return 'Correspondent not set';
+  if (key === UNAVAILABLE_CORRESPONDENT) return 'Correspondent unavailable';
+  return key.slice(5);
+}
+
+function compareCorrespondents(left: string, right: string) {
+  const leftNamed = left.startsWith('name:');
+  const rightNamed = right.startsWith('name:');
+  if (leftNamed !== rightNamed) return leftNamed ? -1 : 1;
+  return correspondentLabel(left).localeCompare(correspondentLabel(right));
 }
 
 type ToastState = { message: string; tone?: 'success' | 'error' } | null;
@@ -314,6 +337,8 @@ export default function ActionsWorkflow() {
   const [lifecycleFilter, setLifecycleFilter] = useState<LifecycleFilter>('pending');
   const [dueFilters, setDueFilters] = useState<Array<Exclude<DueFilter, 'all'>>>([]);
   const [typeFilters, setTypeFilters] = useState<string[]>([]);
+  const [correspondentFilters, setCorrespondentFilters] = useState<string[]>([]);
+  const [groupByCorrespondent, setGroupByCorrespondent] = useState(false);
   const [actionSort, setActionSort] = useState<ActionSort>('due_asc');
   const [query, setQuery] = useState('');
   const [selectedActionId, setSelectedActionId] = useState<number | null>(linkedActionId);
@@ -398,9 +423,12 @@ export default function ActionsWorkflow() {
     if (dueFilters.length && !dueFilters.some((filter) => (
       filter === 'overdue' ? isOverdue(action) : isUpcoming(action)
     ))) return false;
+    const document = action.document_id == null ? undefined : refreshedDocuments[action.document_id];
+    if (correspondentFilters.length && !correspondentFilters.includes(correspondentKey(
+      document ? document.correspondent_value?.name : action.correspondent,
+    ))) return false;
     if (query.trim()) {
       const needle = query.trim().toLowerCase();
-      const document = action.document_id == null ? undefined : refreshedDocuments[action.document_id];
       const haystack = [
         document ? document.title : action.document_title,
         action.title,
@@ -411,11 +439,20 @@ export default function ActionsWorkflow() {
       if (!haystack.includes(needle)) return false;
     }
     return true;
-  }), [actions, dueFilters, lifecycleFilter, query, refreshedDocuments, typeFilters]);
+  }), [actions, correspondentFilters, dueFilters, lifecycleFilter, query, refreshedDocuments, typeFilters]);
 
   const groups = useMemo(
-    () => sortDocumentGroups(documentGroups(actions, matchingActions), actionSort, refreshedDocuments),
-    [actionSort, actions, matchingActions, refreshedDocuments],
+    () => {
+      const sorted = sortDocumentGroups(documentGroups(actions, matchingActions), actionSort, refreshedDocuments);
+      if (!groupByCorrespondent) return sorted;
+      return sorted.sort((left, right) => compareCorrespondents(
+        correspondentKey(refreshedDocuments[left.documentId]
+          ? refreshedDocuments[left.documentId].correspondent_value?.name : left.primary.correspondent),
+        correspondentKey(refreshedDocuments[right.documentId]
+          ? refreshedDocuments[right.documentId].correspondent_value?.name : right.primary.correspondent),
+      ));
+    },
+    [actionSort, actions, groupByCorrespondent, matchingActions, refreshedDocuments],
   );
   const todoWithoutActiveActions = useMemo(() => todoDocuments.filter((document) => (
     !actions.some((action) => action.document_id === document.id && !RESOLVED_STATUSES.has(normalizedStatus(action.status)))
@@ -424,7 +461,12 @@ export default function ActionsWorkflow() {
     const matching = todoWithoutActiveActions.filter((document) => {
       const refreshed = refreshedDocuments[document.id];
       const title = refreshed ? refreshed.title : document.title;
-      return !query.trim() || (title || '').toLowerCase().includes(query.trim().toLowerCase());
+      const correspondent = refreshed ? refreshed.correspondent_value?.name : document.correspondent;
+      const key = correspondentKey(correspondent, !refreshed && document.correspondent_unavailable);
+      if (correspondentFilters.length && !correspondentFilters.includes(key)) return false;
+      return !query.trim() || [title, correspondent].some((value) => (
+        (value || '').toLowerCase().includes(query.trim().toLowerCase())
+      ));
     });
     if (actionSort === 'created_asc' || actionSort === 'created_desc') {
       const direction = actionSort === 'created_asc' ? 'asc' : 'desc';
@@ -437,7 +479,7 @@ export default function ActionsWorkflow() {
       ));
     }
     return matching;
-  }, [actionSort, query, refreshedDocuments, todoWithoutActiveActions]);
+  }, [actionSort, correspondentFilters, query, refreshedDocuments, todoWithoutActiveActions]);
   const selectedTodo = todoDocuments.find((document) => document.id === selectedTodoId) ?? null;
   const previousQueue = useRef({ actions, groups });
   const selectedAction = useMemo(
@@ -759,9 +801,63 @@ export default function ActionsWorkflow() {
       : [...current, filter]);
   };
 
+  const toggleCorrespondentFilter = (value: string) => {
+    setCorrespondentFilters((current) => current.includes(value)
+      ? current.filter((candidate) => candidate !== value)
+      : [...current, value]);
+  };
+  const actionCorrespondent = (group: DocumentGroup) => correspondentKey(
+    refreshedDocuments[group.documentId]
+      ? refreshedDocuments[group.documentId].correspondent_value?.name : group.primary.correspondent,
+  );
+  const todoCorrespondent = (document: TodoDocument) => {
+    const refreshed = refreshedDocuments[document.id];
+    return correspondentKey(
+      refreshed ? refreshed.correspondent_value?.name : document.correspondent,
+      !refreshed && document.correspondent_unavailable,
+    );
+  };
+  const correspondentOptions = new Map<string, Set<number>>();
+  const addCorrespondent = (key: string, documentId: number) => {
+    const ids = correspondentOptions.get(key) ?? new Set<number>();
+    ids.add(documentId);
+    correspondentOptions.set(key, ids);
+  };
+  actions.filter((action) => statusMatches(action, lifecycleFilter)).forEach((action) => {
+    if (action.document_id == null) return;
+    const document = refreshedDocuments[action.document_id];
+    addCorrespondent(correspondentKey(document ? document.correspondent_value?.name : action.correspondent), action.document_id);
+  });
+  if (lifecycleFilter === 'pending') {
+    todoWithoutActiveActions.forEach((document) => addCorrespondent(todoCorrespondent(document), document.id));
+  }
+  const showTodos = lifecycleFilter === 'pending' && !dueFilters.length && !typeFilters.length;
+  type QueueRow = { kind: 'todo'; document: TodoDocument; correspondent: string }
+    | { kind: 'action'; group: DocumentGroup; correspondent: string };
+  const queueRows: QueueRow[] = [
+    ...(showTodos ? matchingTodoDocuments.map((document): QueueRow => ({
+      kind: 'todo', document, correspondent: todoCorrespondent(document),
+    })) : []),
+    ...groups.map((group): QueueRow => ({ kind: 'action', group, correspondent: actionCorrespondent(group) })),
+  ];
+  if (groupByCorrespondent) {
+    queueRows.sort((left, right) => {
+      const correspondentOrder = compareCorrespondents(left.correspondent, right.correspondent);
+      if (correspondentOrder) return correspondentOrder;
+      if (actionSort === 'created_asc' || actionSort === 'created_desc') {
+        const rowDate = (row: QueueRow) => row.kind === 'todo'
+          ? (refreshedDocuments[row.document.id] ? refreshedDocuments[row.document.id].created : row.document.created)
+          : (refreshedDocuments[row.group.documentId] ? refreshedDocuments[row.group.documentId].created : groupDocumentDate(row.group));
+        const dateOrder = compareDocumentDates(rowDate(left), rowDate(right), actionSort === 'created_asc' ? 'asc' : 'desc');
+        if (dateOrder) return dateOrder;
+      } else if (left.kind !== right.kind) {
+        return left.kind === 'action' ? -1 : 1;
+      }
+      return 0;
+    });
+  }
   const visibleDocumentCount = groups.length + (
-    lifecycleFilter === 'pending' && !dueFilters.length && !typeFilters.length
-      ? matchingTodoDocuments.length : 0
+    showTodos ? matchingTodoDocuments.length : 0
   );
 
   return (
@@ -825,6 +921,15 @@ export default function ActionsWorkflow() {
                       count,
                     })),
                   },
+                  {
+                    label: 'Correspondent',
+                    mode: 'multiple',
+                    selected: correspondentFilters,
+                    onSelect: toggleCorrespondentFilter,
+                    options: [...correspondentOptions.entries()]
+                      .sort(([left], [right]) => compareCorrespondents(left, right))
+                      .map(([value, ids]) => ({ value, label: correspondentLabel(value), count: ids.size })),
+                  },
                 ]}
                 activeFilters={[
                   ...dueFilters.map((filter) => {
@@ -845,10 +950,16 @@ export default function ActionsWorkflow() {
                       onRemove: () => toggleTypeFilter(filter),
                     };
                   }),
+                  ...correspondentFilters.map((filter) => ({
+                    key: `correspondent-${filter}`,
+                    label: correspondentLabel(filter),
+                    onRemove: () => toggleCorrespondentFilter(filter),
+                  })),
                 ]}
                 onClearFilters={() => {
                   setDueFilters([]);
                   setTypeFilters([]);
+                  setCorrespondentFilters([]);
                 }}
                 sort={{
                   value: actionSort,
@@ -863,16 +974,32 @@ export default function ActionsWorkflow() {
                   onChange: (value) => setActionSort(value as ActionSort),
                 }}
               />
+              <label className="action-queue-group-control">
+                Group by
+                <select
+                  aria-label="Group action documents"
+                  value={groupByCorrespondent ? 'correspondent' : 'none'}
+                  onChange={(event) => setGroupByCorrespondent(event.target.value === 'correspondent')}
+                >
+                  <option value="none">None</option>
+                  <option value="correspondent">Correspondent</option>
+                </select>
+              </label>
             </div>
-            <div className="document-workspace-queue">
+            <div className={`document-workspace-queue${groupByCorrespondent ? ' action-queue-grouped' : ''}`}>
               {todoError ? <ErrorState message={`TODO documents unavailable: ${todoError}`} onRetry={() => void loadData()} /> : null}
-              {lifecycleFilter === 'pending' && !dueFilters.length && !typeFilters.length ? matchingTodoDocuments.map((document) => {
+              {queueRows.map((row, index) => {
+                const heading = groupByCorrespondent && (index === 0 || queueRows[index - 1].correspondent !== row.correspondent)
+                  ? <h2 className="action-queue-group-heading">{correspondentLabel(row.correspondent)}</h2> : null;
+                if (row.kind === 'todo') {
+                const document = row.document;
                 const currentDocument = refreshedDocuments[document.id];
                 const createdDate = currentDocument ? currentDocument.created : document.created;
                 return (
+                <Fragment key={`todo-${document.id}`}>
+                {heading}
                 <button
                   type="button"
-                  key={`todo-${document.id}`}
                   className={`document-workspace-queue-item${selectedTodoId === document.id ? ' active' : ''}`}
                   onClick={() => {
                     if (actionPanelDirty || detailsDirty) {
@@ -904,9 +1031,10 @@ export default function ActionsWorkflow() {
                   </span>
                   <ChevronRight size={17} aria-hidden="true" />
                 </button>
+                </Fragment>
                 );
-              }) : null}
-              {groups.length ? groups.map((group) => {
+                }
+                const group = row.group;
                 const selected = selectedTodoId === null && selectedAction?.document_id === group.documentId;
                 const types = [...new Set(group.actions.map((action) => normalizeDocumentActionType(action.action_type)))];
                 const pending = group.actions.filter((action) => statusMatches(action, 'pending')).length;
@@ -921,9 +1049,10 @@ export default function ActionsWorkflow() {
                   resolved ? `${resolved} resolved` : '',
                 ].filter(Boolean).join(' · ');
                 return (
+                  <Fragment key={`action-${group.documentId}`}>
+                  {heading}
                   <button
                     type="button"
-                    key={group.documentId}
                     className={`document-workspace-queue-item${selected ? ' active' : ''}`}
                     onClick={() => selectAction(group.matchingActions[0]?.id ?? group.primary.id)}
                     aria-current={selected || undefined}
@@ -969,9 +1098,11 @@ export default function ActionsWorkflow() {
                     </span>
                     <ChevronRight size={17} aria-hidden="true" />
                   </button>
+                  </Fragment>
                 );
-              }) : !(lifecycleFilter === 'pending' && !dueFilters.length && !typeFilters.length && matchingTodoDocuments.length) ? (
-                <EmptyState title="No matching documents" desc="Try another status, due-window, type, or search filter." />
+              })}
+              {!queueRows.length ? (
+                <EmptyState title="No matching documents" desc="Try another status, due-window, type, correspondent, or search filter." />
               ) : null}
             </div>
           </>

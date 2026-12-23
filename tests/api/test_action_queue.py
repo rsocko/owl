@@ -9,12 +9,17 @@ class TestTodoDocuments:
     def test_lists_tagged_documents_without_creating_actions(self, client, mock_paperless):
         mock_paperless.list_tags.return_value = [{"id": 8, "name": "Todo"}]
         mock_paperless.list_documents_by_tag_ids.return_value = [
-            {"id": 42, "title": "Letter", "created": "2026-01-01"}
+            {"id": 42, "title": "Letter", "created": "2026-01-01", "correspondent": 3},
+            {"id": 43, "title": "Unknown", "correspondent": 4},
+            {"id": 44, "title": "Unset"},
         ]
+        mock_paperless.list_correspondents.return_value = [{"id": 3, "name": "City Utilities"}]
         response = client.get("/api/queue/todo-documents")
         assert response.status_code == 200
         assert response.json()["documents"] == [
-            {"id": 42, "title": "Letter", "created": "2026-01-01"}
+            {"id": 42, "title": "Letter", "created": "2026-01-01", "correspondent": "City Utilities", "correspondent_unavailable": False},
+            {"id": 43, "title": "Unknown", "created": None, "correspondent": None, "correspondent_unavailable": True},
+            {"id": 44, "title": "Unset", "created": None, "correspondent": None, "correspondent_unavailable": False},
         ]
         mock_paperless.list_documents_by_tag_ids.assert_awaited_once_with([8])
 
@@ -35,6 +40,12 @@ class TestTodoDocuments:
 
     def test_paperless_failure_is_visible(self, client, mock_paperless):
         mock_paperless.list_tags.side_effect = RuntimeError("unavailable")
+        assert client.get("/api/queue/todo-documents").status_code == 502
+
+    def test_correspondent_lookup_failure_is_visible(self, client, mock_paperless):
+        mock_paperless.list_tags.return_value = [{"id": 8, "name": "TODO"}]
+        mock_paperless.list_documents_by_tag_ids.return_value = [{"id": 42, "correspondent": 3}]
+        mock_paperless.list_correspondents.side_effect = RuntimeError("unavailable")
         assert client.get("/api/queue/todo-documents").status_code == 502
 
     def test_explicit_removal_requires_paperless_writes(self, client, mock_paperless):

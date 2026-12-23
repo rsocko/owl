@@ -1247,12 +1247,22 @@ async def list_todo_documents(request: Request) -> dict[str, Any]:
         tags = await client.list_tags()
         tag_ids = [tag["id"] for tag in tags if str(tag.get("name", "")).casefold() == "todo"]
         documents = await client.list_documents_by_tag_ids(tag_ids) if tag_ids else []
+        correspondents = (
+            {item["id"]: item["name"] for item in await client.list_correspondents()}
+            if any(document.get("correspondent") is not None for document in documents)
+            else {}
+        )
         return {
             "documents": [
                 {
                     "id": document["id"],
                     "title": document.get("title"),
                     "created": document.get("created"),
+                    "correspondent": correspondents.get(document.get("correspondent")),
+                    "correspondent_unavailable": (
+                        document.get("correspondent") is not None
+                        and document["correspondent"] not in correspondents
+                    ),
                 }
                 for document in documents
             ]
