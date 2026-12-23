@@ -416,6 +416,11 @@ export const endpoints = {
     },
     documentSuggestions: (id: string | number, refresh = false) =>
       api.get(`/api/intake/documents/${id}/suggestions${refresh ? '?refresh=true' : ''}`),
+    extractCheck: (id: string | number, expectedModified: string) =>
+      api.post<import('../components/document-workspace/documentDetailsModel').CheckExtractionResult>(
+        `/api/intake/documents/${id}/extract-check`,
+        { expected_modified: expectedModified, send_to_ai: true },
+      ),
     documentActions: (id: string | number) => api.get(`/api/intake/documents/${id}/actions`),
     documentOcr: (id: string | number) => api.get(`/api/intake/documents/${id}/ocr`),
     saveDocument: (id: string | number, body: unknown) =>

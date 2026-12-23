@@ -23,6 +23,7 @@ from doc_intelligence_hub.api.routers import (
     alerts,
     analysis,
     analysis_invalidation,
+    check_extraction,
     dashboard,
     document_sources,
     document_types,
@@ -483,6 +484,7 @@ def create_app(settings: HubSettings | None = None) -> FastAPI:
     app.include_router(analysis.router)
     app.include_router(insights.router)
     app.include_router(intake_review.router)
+    app.include_router(check_extraction.router)
     app.include_router(extraction.router)
     app.include_router(webhooks.router)
     app.include_router(ocr_quality.router)
