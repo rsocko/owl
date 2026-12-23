@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import io
 import json
 from types import SimpleNamespace
@@ -9,7 +10,7 @@ from unittest.mock import AsyncMock, MagicMock
 
 import httpx
 import pytest
-from openai import APIConnectionError
+from openai import APIConnectionError, APIStatusError, APITimeoutError, AsyncOpenAI
 from reportlab.pdfgen.canvas import Canvas
 
 from doc_intelligence_hub.api.routers import check_extraction as router
@@ -239,8 +240,189 @@ async def test_gateway_failure_is_actionable(monkeypatch):
     monkeypatch.setattr(extraction, "get_llm_client", lambda: gateway)
     monkeypatch.setattr(extraction, "get_llm_settings", lambda: LLMSettings())
     monkeypatch.setattr(extraction, "get_circuit_breaker", lambda *a, **k: MagicMock())
-    with pytest.raises(extraction.CheckExtractionError, match="LLM_VISION_MODEL"):
+    with pytest.raises(extraction.CheckExtractionError, match="DNS, TLS, and network access"):
         await extraction.extract_check(b"pdf")
+
+
+@pytest.mark.asyncio
+async def test_serialized_vision_request_disables_mcp_and_preserves_partial_readings(monkeypatch):
+    settings = LLMSettings(
+        base_url="https://gateway.test/v1",
+        api_key="synthetic-test-key",
+        model="azure/gpt-4o-mini",
+        vision_model=None,
+    )
+    partial = reading(
+        payee={"value": None, "legible": False},
+        check_number={"value": None, "legible": False},
+        written_amount={"value": None, "legible": False},
+        direction="unknown",
+    )
+    requests = []
+
+    def respond(request: httpx.Request) -> httpx.Response:
+        requests.append(request)
+        return httpx.Response(
+            200,
+            json={
+                "id": "synthetic-vision-request",
+                "object": "chat.completion",
+                "created": 0,
+                "model": settings.model,
+                "choices": [
+                    {
+                        "index": 0,
+                        "finish_reason": "stop",
+                        "message": {"role": "assistant", "content": partial.model_dump_json()},
+                    }
+                ],
+            },
+        )
+
+    monkeypatch.setattr(extraction, "_render_check_page", lambda _: b"synthetic-png")
+    monkeypatch.setattr(extraction, "get_llm_settings", lambda: settings)
+    monkeypatch.setattr(extraction, "get_circuit_breaker", lambda *a, **k: MagicMock())
+    async with AsyncOpenAI(
+        base_url=settings.base_url,
+        api_key=settings.api_key,
+        http_client=httpx.AsyncClient(transport=httpx.MockTransport(respond)),
+    ) as gateway:
+        monkeypatch.setattr(extraction, "get_llm_client", lambda: gateway)
+        result = await extraction.extract_check(b"synthetic-pdf")
+
+    assert result == partial
+    assert len(requests) == 1
+    request = requests[0]
+    assert request.url.path == "/v1/chat/completions"
+    for header in ("x-bf-mcp-include-clients", "x-bf-mcp-include-tools"):
+        assert header in request.headers
+        assert request.headers[header] == ""
+    payload = json.loads(request.content)
+    assert payload["model"] == settings.model
+    assert payload["tool_choice"] == "none"
+    assert "tools" not in payload and "functions" not in payload
+    assert [message["role"] for message in payload["messages"]] == ["system", "user"]
+    image = payload["messages"][1]["content"][1]["image_url"]
+    assert image == {
+        "url": "data:image/png;base64,c3ludGhldGljLXBuZw==",
+        "detail": "high",
+    }
+    assert payload["response_format"] == {"type": "json_object"}
+    suggestions_for_partial = suggestions(result)
+    assert any(item.get("id") == 11 for item in suggestions_for_partial["suggestions"])
+    assert not any(item["field"] == "title" for item in suggestions_for_partial["suggestions"])
+
+
+@pytest.mark.asyncio
+async def test_unidentified_check_is_not_reported_as_a_gateway_failure(monkeypatch):
+    monkeypatch.setattr(extraction, "_render_check_page", lambda _: b"synthetic-png")
+    monkeypatch.setattr(extraction, "get_llm_settings", lambda: LLMSettings())
+    monkeypatch.setattr(extraction, "get_circuit_breaker", lambda *a, **k: MagicMock())
+    gateway = MagicMock()
+    gateway.with_options.return_value.chat.completions.create = AsyncMock(
+        return_value=SimpleNamespace(
+            choices=[
+                SimpleNamespace(
+                    finish_reason="stop",
+                    message=SimpleNamespace(content=reading(single_check=False).model_dump_json()),
+                )
+            ]
+        )
+    )
+    monkeypatch.setattr(extraction, "get_llm_client", lambda: gateway)
+    with pytest.raises(
+        extraction.CheckExtractionError, match="could not confidently identify"
+    ) as exc:
+        await extraction.extract_check(b"synthetic-pdf")
+    assert exc.value.code == "check_not_identified"
+    assert exc.value.status == 422
+
+
+@pytest.mark.parametrize(
+    ("status", "message", "expected_code"),
+    [
+        (401, "invalid key", "check_ai_access_denied"),
+        (403, "model forbidden", "check_ai_access_denied"),
+        (404, "model not found", "check_ai_model_not_found"),
+        (429, "quota exceeded", "check_ai_rate_limited"),
+        (400, "images are not supported", "check_ai_vision_unsupported"),
+        (400, "unsupported response_format", "check_ai_request_rejected"),
+        (504, "provider timed out", "check_ai_provider_timeout"),
+        (502, "upstream error", "check_ai_provider_failed"),
+    ],
+)
+def test_gateway_http_failures_are_specific_and_do_not_echo_documents(
+    status, message, expected_code
+):
+    secret = "PRIVATE-CHECK-CONTENT"
+    response = httpx.Response(
+        status,
+        request=httpx.Request("POST", "https://gateway.test/v1/chat/completions"),
+        headers={"x-request-id": "gateway-request-123"},
+    )
+    error = APIStatusError(
+        message,
+        response=response,
+        body={"error": {"message": message + " " + secret}},
+    )
+    result = extraction._gateway_failure(
+        error,
+        {
+            "model": "gpt-4o-mini",
+            "gateway": "gateway.test",
+            "timeout_seconds": 90.0,
+        },
+    )
+    assert result.code == expected_code
+    assert f"HTTP {status}" in str(result)
+    assert "gpt-4o-mini" in str(result)
+    assert result.details["upstream_status"] == status
+    assert result.details["upstream_request_id"] == "gateway-request-123"
+    assert secret not in str(result)
+    assert secret not in json.dumps(result.details)
+
+
+def test_gateway_sdk_timeout_is_not_reported_as_bad_configuration():
+    error = APITimeoutError(request=httpx.Request("POST", "https://gateway.test"))
+    result = extraction._gateway_failure(
+        error,
+        {
+            "model": "gpt-4o-mini",
+            "gateway": "gateway.test",
+            "timeout_seconds": 90.0,
+        },
+    )
+    assert result.code == "check_ai_timeout"
+    assert result.status == 504
+    assert "90 seconds" in str(result)
+
+
+@pytest.mark.asyncio
+async def test_ai_has_an_absolute_deadline_and_emits_progress(monkeypatch):
+    monkeypatch.setattr(extraction, "_render_check_page", lambda _: b"png")
+    monkeypatch.setattr(
+        extraction,
+        "get_llm_settings",
+        lambda: LLMSettings(
+            vision_model="gpt-4o-mini",
+            timeout=0.01,
+        ),
+    )
+    gateway = MagicMock()
+
+    async def never_responds(**_):
+        await asyncio.sleep(1)
+
+    gateway.with_options.return_value.chat.completions.create = never_responds
+    monkeypatch.setattr(extraction, "get_llm_client", lambda: gateway)
+    monkeypatch.setattr(extraction, "get_circuit_breaker", lambda *a, **k: MagicMock())
+    progress = []
+    with pytest.raises(extraction.CheckExtractionError) as error:
+        await extraction.extract_check(
+            b"pdf", on_progress=lambda stage, message: progress.append(stage)
+        )
+    assert error.value.code == "check_ai_timeout"
+    assert progress == ["rendering_page", "requesting_ai"]
 
 
 def prepare_endpoint(mock_paperless, monkeypatch):
@@ -290,7 +472,7 @@ def test_endpoint_never_saves_metadata_or_completes_actions(client, mock_paperle
     assert response.status_code == 200
     assert response.json()["source_modified"] == "v1"
     assert response.json()["suggestions"][0]["value"] == "Example Clinic - Check #001596"
-    extractor.assert_awaited_once_with(b"%PDF-1.4")
+    extractor.assert_awaited_once_with(b"%PDF-1.4", on_progress=None)
     mock_paperless.update_document.assert_not_awaited()
     mock_paperless.create_correspondent.assert_not_awaited()
     db = get_session()
@@ -345,3 +527,119 @@ def test_endpoint_reports_non_check_without_success_response(client, mock_paperl
     assert response.status_code == 422
     assert response.json()["error"]["code"] == "check_not_identified"
     mock_paperless.update_document.assert_not_awaited()
+
+
+def _stream_events(response):
+    return [
+        json.loads(line[6:]) for line in response.text.splitlines() if line.startswith("data: ")
+    ]
+
+
+def test_stream_reports_real_stages_and_completion(client, mock_paperless, monkeypatch):
+    prepare_endpoint(mock_paperless, monkeypatch)
+
+    async def extract_with_progress(_pdf, *, on_progress):
+        on_progress("rendering_page", "Rendering the first page.")
+        on_progress("requesting_ai", "Waiting for gpt-4o-mini.")
+        on_progress("validating_response", "Checking the response.")
+        return reading()
+
+    monkeypatch.setattr(router, "extract_check", extract_with_progress)
+    response = client.post(
+        "/api/intake/documents/42/extract-check/stream",
+        json={
+            "expected_modified": "v1",
+            "send_to_ai": True,
+        },
+    )
+    assert response.status_code == 200
+    assert response.headers["x-accel-buffering"] == "no"
+    events = _stream_events(response)
+    assert [event["stage"] for event in events] == [
+        "loading_document",
+        "rendering_page",
+        "requesting_ai",
+        "validating_response",
+        "matching_suggestions",
+        "complete",
+    ]
+    assert events[-1]["result"]["document_id"] == 42
+    mock_paperless.update_document.assert_not_awaited()
+
+
+def test_stream_keeps_alive_and_reports_timeout_with_diagnostics(
+    client, mock_paperless, monkeypatch
+):
+    prepare_endpoint(mock_paperless, monkeypatch)
+    monkeypatch.setattr(router, "HEARTBEAT_INTERVAL_SECONDS", 0.001)
+    monkeypatch.setattr(router, "EXTRACTION_TIMEOUT_SECONDS", 0.02)
+
+    async def stalled_extraction(_pdf, *, on_progress):
+        on_progress("requesting_ai", "Waiting for the model.")
+        await asyncio.sleep(1)
+
+    monkeypatch.setattr(router, "extract_check", stalled_extraction)
+    response = client.post(
+        "/api/intake/documents/42/extract-check/stream",
+        json={
+            "expected_modified": "v1",
+            "send_to_ai": True,
+        },
+    )
+    events = _stream_events(response)
+    assert any(event["stage"] == "heartbeat" for event in events)
+    assert events[-1]["stage"] == "error"
+    assert events[-1]["code"] == "check_extraction_timeout"
+    assert events[-1]["details"]["reference"]
+    assert not any(event["stage"] == "complete" for event in events)
+    mock_paperless.aclose.assert_awaited()
+
+
+def test_stream_error_preserves_safe_gateway_diagnostics(
+    client, mock_paperless, monkeypatch, caplog
+):
+    extractor = prepare_endpoint(mock_paperless, monkeypatch)
+    extractor.side_effect = extraction.CheckExtractionError(
+        "check_ai_access_denied",
+        "Bifrost rejected authentication.",
+        502,
+        {"model": "gpt-4o-mini", "gateway": "gateway.test", "upstream_status": 401},
+    )
+    response = client.post(
+        "/api/intake/documents/42/extract-check/stream",
+        json={
+            "expected_modified": "v1",
+            "send_to_ai": True,
+        },
+    )
+    events = _stream_events(response)
+    assert events[-1]["stage"] == "error"
+    assert events[-1]["code"] == "check_ai_access_denied"
+    reference = events[-1]["details"]["reference"]
+    assert reference in caplog.text
+    assert "upstream_status=401" in caplog.text
+    assert not any(event["stage"] == "complete" for event in events)
+
+
+@pytest.mark.asyncio
+async def test_disconnect_cancels_in_flight_extraction(monkeypatch):
+    cancelled = asyncio.Event()
+
+    async def work(_request, _document_id, _body, progress):
+        progress("loading_document", "Loading the document.")
+        try:
+            await asyncio.sleep(60)
+        except asyncio.CancelledError:
+            cancelled.set()
+            raise
+
+    monkeypatch.setattr(router, "_extract_document_check", work)
+    response = await router.stream_document_check(
+        SimpleNamespace(),
+        42,
+        router.ExtractCheckRequest(expected_modified="v1", send_to_ai=True),
+    )
+    iterator = response.body_iterator
+    assert "loading_document" in await anext(iterator)
+    await iterator.aclose()
+    assert cancelled.is_set()

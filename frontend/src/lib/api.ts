@@ -5,6 +5,8 @@
  * paths just work.
  */
 
+import { streamCheckExtraction, type CheckExtractionProgress } from './checkExtraction';
+
 export class ApiError extends Error {
   status: number;
   details?: unknown;
@@ -416,10 +418,14 @@ export const endpoints = {
     },
     documentSuggestions: (id: string | number, refresh = false) =>
       api.get(`/api/intake/documents/${id}/suggestions${refresh ? '?refresh=true' : ''}`),
-    extractCheck: (id: string | number, expectedModified: string) =>
-      api.post<import('../components/document-workspace/documentDetailsModel').CheckExtractionResult>(
-        `/api/intake/documents/${id}/extract-check`,
+    extractCheck: (
+      id: string | number, expectedModified: string,
+      onProgress?: (progress: CheckExtractionProgress) => void, signal?: AbortSignal,
+    ) =>
+      streamCheckExtraction(
+        `/api/intake/documents/${id}/extract-check/stream`,
         { expected_modified: expectedModified, send_to_ai: true },
+        onProgress, signal,
       ),
     documentActions: (id: string | number) => api.get(`/api/intake/documents/${id}/actions`),
     documentOcr: (id: string | number) => api.get(`/api/intake/documents/${id}/ocr`),
