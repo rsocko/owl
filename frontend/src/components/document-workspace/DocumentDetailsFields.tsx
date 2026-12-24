@@ -1,5 +1,5 @@
 import { Check, ChevronRight, Pencil, Plus, RefreshCw, Search, X } from 'lucide-react';
-import { useEffect, useRef, useState, type Dispatch, type ReactNode, type SetStateAction } from 'react';
+import { useEffect, useId, useRef, useState, type Dispatch, type ReactNode, type SetStateAction } from 'react';
 import CurrencyInput from '../CurrencyInput';
 import { ACCOUNT_IDENTIFIER_CLASSES, type AccountIdentifierClass } from '../../lib/accountIdentifier';
 import { formatUsdCurrency } from '../../lib/currency';
@@ -214,28 +214,47 @@ function TagPicker({
   onChange: (values: string[]) => void;
   onCreate: (name: string) => Promise<void>;
 }) {
+  const listboxId = useId();
   const [query, setQuery] = useState('');
   const [open, setOpen] = useState(false);
   const [creating, setCreating] = useState(false);
+  const [activeIndex, setActiveIndex] = useState(-1);
   const available = values
     .filter((tag) => !selectedIds.includes(String(tag.id)))
     .filter((tag) => tag.name.toLocaleLowerCase().includes(query.toLocaleLowerCase()))
     .slice(0, 40);
   const exact = values.some((tag) => tag.name.trim().toLocaleLowerCase() === query.trim().toLocaleLowerCase());
-  const renderOption = (tag: TaxonomyValue) => {
+  const canCreate = Boolean(query.trim() && !exact);
+  const optionCount = available.length + Number(canCreate);
+  const optionId = (index: number) => `${listboxId}-option-${index}`;
+  const chooseTag = (tag: TaxonomyValue) => {
+    onChange([...selectedIds, String(tag.id)]);
+    setQuery('');
+    setActiveIndex(-1);
+  };
+  const createTag = () => {
+    if (creating || !canCreate) return;
+    setCreating(true);
+    void onCreate(query.trim()).finally(() => {
+      setCreating(false);
+      setOpen(false);
+      setQuery('');
+      setActiveIndex(-1);
+    });
+  };
+  const renderOption = (tag: TaxonomyValue, index?: number) => {
     const hierarchy = tagHierarchy(tag.name);
     const colour = normalizeTagColour(tag);
     return (
       <button
         type="button"
         role="option"
-        aria-selected="false"
+        id={index == null ? undefined : optionId(index)}
+        aria-selected={index != null && activeIndex === index}
+        className={index != null && activeIndex === index ? 'is-active' : undefined}
         key={tag.id}
         onMouseDown={(event) => event.preventDefault()}
-        onClick={() => {
-          onChange([...selectedIds, String(tag.id)]);
-          setQuery('');
-        }}
+        onClick={() => chooseTag(tag)}
       >
         <i style={{ backgroundColor: colour || undefined }} />
         <span className="intake-tag-option">
@@ -283,6 +302,9 @@ function TagPicker({
           <input
             role="combobox"
             aria-label="Add tag"
+            aria-autocomplete="list"
+            aria-controls={listboxId}
+            aria-activedescendant={open && query.trim() && activeIndex >= 0 ? optionId(activeIndex) : undefined}
             aria-expanded={open}
             value={query}
             placeholder="Find or create a tag…"
@@ -290,6 +312,7 @@ function TagPicker({
             onFocus={() => setOpen(true)}
             onChange={(event) => {
               setQuery(event.target.value);
+              setActiveIndex(-1);
               setOpen(true);
             }}
             onBlur={(event) => {
@@ -297,35 +320,53 @@ function TagPicker({
               window.setTimeout(() => { if (document.activeElement !== input) setOpen(false); }, 120);
             }}
             onClick={() => setOpen(true)}
+            onKeyDown={(event) => {
+              if ((event.key === 'ArrowDown' || event.key === 'ArrowUp') && query.trim() && optionCount) {
+                event.preventDefault();
+                const direction = event.key === 'ArrowDown' ? 1 : -1;
+                setActiveIndex((current) => {
+                  if (current < 0) return direction > 0 ? 0 : optionCount - 1;
+                  return (current + direction + optionCount) % optionCount;
+                });
+              } else if (event.key === 'Enter' && query.trim()) {
+                event.preventDefault();
+                let index = activeIndex;
+                if (index < 0) index = available.length ? 0 : canCreate ? available.length : -1;
+                if (index >= 0) {
+                  if (index < available.length) chooseTag(available[index]);
+                  else createTag();
+                }
+              } else if (event.key === 'Escape' && open) {
+                event.preventDefault();
+                setOpen(false);
+                setActiveIndex(-1);
+              }
+            }}
           />
         </div>
         {open ? (
-          <div className="intake-combobox-menu" role="listbox">
+          <div className="intake-combobox-menu" id={listboxId} role="listbox">
             {query.trim() ? available.map(renderOption) : (
               <>
-                {available.filter((tag) => !tagHierarchy(tag.name).parents.length).map(renderOption)}
+                {available.filter((tag) => !tagHierarchy(tag.name).parents.length).map((tag) => renderOption(tag))}
                 {roots.map((root) => (
                   <details key={root} onMouseDown={(event) => event.preventDefault()}>
                     <summary>{root}</summary>
-                    {available.filter((tag) => tagHierarchy(tag.name).parents[0] === root).map(renderOption)}
+                    {available.filter((tag) => tagHierarchy(tag.name).parents[0] === root).map((tag) => renderOption(tag))}
                   </details>
                 ))}
               </>
             )}
-            {query.trim() && !exact ? (
+            {canCreate ? (
               <button
                 type="button"
-                className="intake-create-option"
+                id={optionId(available.length)}
+                role="option"
+                aria-selected={activeIndex === available.length}
+                className={`intake-create-option${activeIndex === available.length ? ' is-active' : ''}`}
                 disabled={creating}
                 onMouseDown={(event) => event.preventDefault()}
-                onClick={() => {
-                  setCreating(true);
-                  void onCreate(query.trim()).finally(() => {
-                    setCreating(false);
-                    setOpen(false);
-                    setQuery('');
-                  });
-                }}
+                onClick={createTag}
               >
                 <Plus size={16} />
                 {creating ? 'Creating…' : `Create “${query.trim()}”`}

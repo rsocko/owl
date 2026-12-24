@@ -107,6 +107,44 @@ describe('saved Paperless suggestions', () => {
   });
 });
 
+describe('tag picker keyboard support', () => {
+  it('moves through matching tags with arrow keys and selects the active option with Enter', async () => {
+    vi.mocked(endpoints.intake.documentCore).mockResolvedValueOnce({
+      ...core,
+      taxonomies: {
+        ...core.taxonomies,
+        tags: [{ id: 3, name: 'Insurance' }, { id: 4, name: 'Insurance::Home' }],
+      },
+    });
+    render(<DocumentDetailsEditor documentId={42} onDirtyChange={vi.fn()} onSaved={vi.fn()} />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Edit Tags: Not set' }));
+    const input = await screen.findByRole('combobox', { name: 'Add tag' });
+    fireEvent.change(input, { target: { value: 'Insurance' } });
+    const options = within(input.closest('.intake-tag-combobox')!).getAllByRole('option');
+
+    fireEvent.keyDown(input, { key: 'ArrowDown' });
+    fireEvent.keyDown(input, { key: 'ArrowDown' });
+    expect(options[1]).toHaveAttribute('aria-selected', 'true');
+    fireEvent.keyDown(input, { key: 'Enter' });
+
+    expect(screen.getByRole('button', { name: 'Remove Insurance::Home' })).toBeInTheDocument();
+    expect(input).toHaveValue('');
+  });
+
+  it('lets Enter create a new tag from the keyboard', async () => {
+    vi.mocked(endpoints.intake.createTaxonomy).mockResolvedValue({ value: { id: 9, name: 'Custom Tag' } });
+    render(<DocumentDetailsEditor documentId={42} onDirtyChange={vi.fn()} onSaved={vi.fn()} />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Edit Tags: Not set' }));
+    const input = await screen.findByRole('combobox', { name: 'Add tag' });
+    fireEvent.change(input, { target: { value: 'Custom Tag' } });
+    fireEvent.keyDown(input, { key: 'ArrowDown' });
+    fireEvent.keyDown(input, { key: 'Enter' });
+
+    await waitFor(() => expect(endpoints.intake.createTaxonomy).toHaveBeenCalledWith('tag', 'Custom Tag'));
+    expect(await screen.findByRole('button', { name: 'Remove Custom Tag' })).toBeInTheDocument();
+  });
+});
+
 async function openAndExtract() {
   render(<DocumentDetailsEditor documentId={42} onDirtyChange={vi.fn()} onSaved={vi.fn()} />);
   fireEvent.click(await screen.findByRole('button', { name: 'Extract check details' }));
