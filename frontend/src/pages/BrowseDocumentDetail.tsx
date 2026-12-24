@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { ChevronLeft, ChevronRight } from 'lucide-react';
 import { Link, useLocation, useNavigate, useParams } from 'react-router-dom';
 import DocumentWorkspaceDocumentView from '../components/document-workspace/DocumentWorkspaceDocumentView';
 import DocumentDetailsEditor from '../components/document-workspace/DocumentDetailsEditor';
@@ -186,13 +187,6 @@ export function BrowseDocument({ documentId, embedded = false, onDirtyChange, na
   const correspondent = core.taxonomies.correspondents.find((item) => item.id === core.document.correspondent);
   const documentType = core.taxonomies.document_types.find((item) => item.id === core.document.document_type);
   return <div className={`browse-document-detail${embedded ? ' browse-document-detail--embedded' : ''}`}>
-    <div className="browser-detail-navigation">
-      {!embedded ? <Link className="browser-back" to={`/document-views${location.search}`}>Back to documents</Link> : null}
-      {controls ? <nav aria-label="Document navigation" className="browser-detail-navigation-controls">
-        <button type="button" className="btn" disabled={dirty || navigationBusy || !controls.previous} onClick={controls.onPrevious}>Previous document</button>
-        <button type="button" className="btn" disabled={dirty || navigationBusy || !controls.next} onClick={controls.onNext}>Next document</button>
-      </nav> : null}
-    </div>
     {dirty && controls ? <p role="status">Save or discard your changes before moving to another document.</p> : null}
     {navigationError ? <div role="alert">{navigationError}{' '}
       {!embedded ? <button type="button" className="btn" onClick={() => setNavigationRevision((value) => value + 1)}>Retry navigation</button> : null}
@@ -202,6 +196,7 @@ export function BrowseDocument({ documentId, embedded = false, onDirtyChange, na
       document={{
         id: documentId,
         title: core.document.title,
+        context: <>{!embedded ? <Link className="browser-back" to={`/document-views${location.search}`}>Back to documents</Link> : null}<span>Document #{documentId}</span></>,
         date: core.document.created || 'Not set',
         correspondent: correspondent ? <Link to={`/sources/${correspondent.id}`}>{correspondent.name}</Link> : 'Not set',
         documentType: documentType?.name || 'Not set',
@@ -218,7 +213,13 @@ export function BrowseDocument({ documentId, embedded = false, onDirtyChange, na
         setTab(value as Tab);
       }}
       previewUrl={`${core.preview_url || endpoints.documents.previewUrl(documentId)}#page=1&view=FitH`}
-      headerActions={core.paperless_url ? <a className="btn" href={core.paperless_url} target="_blank" rel="noreferrer">Open in Paperless</a> : undefined}
+      headerActions={controls || core.paperless_url ? <>
+        {controls ? <nav aria-label="Document navigation" className="browser-detail-navigation-controls">
+          <button type="button" className="btn browser-detail-navigation-button" aria-label="Previous document" title="Previous document" disabled={dirty || navigationBusy || !controls.previous} onClick={controls.onPrevious}><ChevronLeft size={18} aria-hidden="true" /></button>
+          <button type="button" className="btn browser-detail-navigation-button" aria-label="Next document" title="Next document" disabled={dirty || navigationBusy || !controls.next} onClick={controls.onNext}><ChevronRight size={18} aria-hidden="true" /></button>
+        </nav> : null}
+        {core.paperless_url ? <a className="btn" href={core.paperless_url} target="_blank" rel="noreferrer">Open in Paperless</a> : null}
+      </> : undefined}
       tabs={[{ key: 'details', label: 'Details' }, { key: 'actions', label: 'Actions' }, { key: 'related', label: 'Related' }, { key: 'notes', label: 'Notes' }, { key: 'history', label: 'History' }, { key: 'ocr', label: 'OCR' }]}
     >
       {tab === 'details' ? <DocumentDetailsEditor documentId={documentId} onDirtyChange={setDetailsDirty}
