@@ -262,6 +262,18 @@ async def test_serialized_vision_request_disables_mcp_and_preserves_partial_read
 
     def respond(request: httpx.Request) -> httpx.Response:
         requests.append(request)
+        payload = json.loads(request.content)
+        if "tool_choice" in payload and not payload.get("tools"):
+            return httpx.Response(
+                400,
+                json={
+                    "error": {
+                        "type": "invalid_request_error",
+                        "param": "tool_choice",
+                        "message": "'tool_choice' is only allowed when 'tools' are specified.",
+                    }
+                },
+            )
         return httpx.Response(
             200,
             json={
@@ -299,7 +311,7 @@ async def test_serialized_vision_request_disables_mcp_and_preserves_partial_read
         assert request.headers[header] == ""
     payload = json.loads(request.content)
     assert payload["model"] == settings.model
-    assert payload["tool_choice"] == "none"
+    assert "tool_choice" not in payload
     assert "tools" not in payload and "functions" not in payload
     assert [message["role"] for message in payload["messages"]] == ["system", "user"]
     image = payload["messages"][1]["content"][1]["image_url"]
@@ -346,6 +358,11 @@ async def test_unidentified_check_is_not_reported_as_a_gateway_failure(monkeypat
         (404, "model not found", "check_ai_model_not_found"),
         (429, "quota exceeded", "check_ai_rate_limited"),
         (400, "images are not supported", "check_ai_vision_unsupported"),
+        (
+            400,
+            "Multimodal data provided, but model does not support multimodal requests.",
+            "check_ai_vision_unsupported",
+        ),
         (400, "unsupported response_format", "check_ai_request_rejected"),
         (504, "provider timed out", "check_ai_provider_timeout"),
         (502, "upstream error", "check_ai_provider_failed"),
