@@ -54,6 +54,7 @@ export function BrowseDocument({ documentId, embedded = false, onDirtyChange, na
   const [navigationError, setNavigationError] = useState('');
   const [navigationBusy, setNavigationBusy] = useState(false);
   const [navigationRevision, setNavigationRevision] = useState(0);
+  const [advanceAfterSave, setAdvanceAfterSave] = useState(false);
   const active = useRef(true);
   const dirtyRef = useRef(false);
   const dirty = detailsDirty || actionDirty || noteDirty || busy;
@@ -169,6 +170,16 @@ export function BrowseDocument({ documentId, embedded = false, onDirtyChange, na
     onPrevious: () => void moveDocument(-1),
     onNext: () => void moveDocument(1),
   };
+  const nextControl = useRef(controls);
+  nextControl.current = controls;
+  useEffect(() => {
+    if (!advanceAfterSave || dirty) return;
+    const timer = window.setTimeout(() => {
+      if (!dirtyRef.current && nextControl.current?.next) nextControl.current.onNext();
+      setAdvanceAfterSave(false);
+    }, 0);
+    return () => window.clearTimeout(timer);
+  }, [advanceAfterSave, dirty]);
 
   if (loading && !core) return <SkeletonLoader variant="detail-panel" />;
   if (!core || error) return <ErrorState message={`Document unavailable: ${error}`} onRetry={() => void loadCore()} />;
@@ -210,7 +221,9 @@ export function BrowseDocument({ documentId, embedded = false, onDirtyChange, na
       headerActions={core.paperless_url ? <a className="btn" href={core.paperless_url} target="_blank" rel="noreferrer">Open in Paperless</a> : undefined}
       tabs={[{ key: 'details', label: 'Details' }, { key: 'actions', label: 'Actions' }, { key: 'related', label: 'Related' }, { key: 'notes', label: 'Notes' }, { key: 'history', label: 'History' }, { key: 'ocr', label: 'OCR' }]}
     >
-      {tab === 'details' ? <DocumentDetailsEditor documentId={documentId} onDirtyChange={setDetailsDirty} onSaved={() => void loadCore()} /> : null}
+      {tab === 'details' ? <DocumentDetailsEditor documentId={documentId} onDirtyChange={setDetailsDirty}
+        onSaved={() => void loadCore()} onSaveAndNext={controls ? () => setAdvanceAfterSave(true) : undefined}
+        canSaveAndNext={Boolean(controls?.next) && !navigationBusy} /> : null}
       {tab === 'actions' ? <DocumentActionsTab
         documentId={documentId} actions={actions} selectedActionId={selectedAction} onSelectAction={setSelectedAction}
         onDirtyChange={setActionDirty} loading={actionsLoading} error={actionError} busy={busy}

@@ -5,6 +5,7 @@ import { endpoints } from '../../lib/api';
 import { CheckExtractionFailure, type CheckExtractionDiagnostics, type CheckExtractionProgress } from '../../lib/checkExtraction';
 import type { AccountIdentifierClass } from '../../lib/accountIdentifier';
 import DocumentDetailsFields, { type MetadataCheck } from './DocumentDetailsFields';
+import SaveSplitButton from './SaveSplitButton';
 import {
   applyMetadataSuggestion, errorMessage, formatConflictValue, initialMetadata, omitConflictField,
   sourceConflictDetails, sparseMetadataPatch,
@@ -18,10 +19,14 @@ export default function DocumentDetailsEditor({
   documentId,
   onDirtyChange,
   onSaved,
+  onSaveAndNext,
+  canSaveAndNext = false,
 }: {
   documentId: number;
   onDirtyChange: (dirty: boolean) => void;
   onSaved: () => void;
+  onSaveAndNext?: () => void;
+  canSaveAndNext?: boolean;
 }) {
   const [core, setCore] = useState<IntakeCore | null>(null);
   const [metadata, setMetadata] = useState<MetadataDraft | null>(null);
@@ -51,6 +56,7 @@ export default function DocumentDetailsEditor({
   const [trustCheckExtractionRouteOnConfirm, setTrustCheckExtractionRouteOnConfirm] = useState(false);
   const extractionController = useRef<AbortController | null>(null);
   const extractionGeneration = useRef(0);
+  const saveAndNext = useRef(false);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -64,8 +70,10 @@ export default function DocumentDetailsEditor({
       setAccountClass(next.document.review_fields?.find(
         (field) => field.field_key === 'account_identifier',
       )?.identifier_class || 'service_account');
+      return true;
     } catch (loadError) {
       setError(errorMessage(loadError));
+      return false;
     } finally {
       setLoading(false);
     }
@@ -260,11 +268,12 @@ export default function DocumentDetailsEditor({
       setConflict(null);
       setCheckExtraction(null);
       setMessage(response.warnings?.length
-        ? `Changes saved. ${response.warnings.map((warning) => warning.message).join(' ')}`
+        ? `Changes saved. ${response.warnings.map((warning) => warning.message).join(' ')}${saveAndNext.current ? ' Review the warnings before moving to the next document.' : ''}`
         : 'Changes saved.');
-      await load();
+      const loaded = await load();
       await loadSuggestions();
       onSaved();
+      if (loaded && saveAndNext.current && !response.warnings?.length) onSaveAndNext?.();
     } catch (saveError) {
       const details = sourceConflictDetails(saveError);
       if (details) {
@@ -281,8 +290,9 @@ export default function DocumentDetailsEditor({
     }
   };
 
-  const save = () => {
+  const save = (advance = false) => {
     if (!core || !metadata || !baseline) return;
+    saveAndNext.current = advance;
     try {
       void performSave({
         expected_modified: core.document.modified,
@@ -379,9 +389,13 @@ export default function DocumentDetailsEditor({
           setConflict(null);
           setMessage('');
         }}>Discard changes</Button>
-        <Button variant="primary" disabled={!dirty || !core.write_enabled || Boolean(busy)} onClick={save}>
+        {onSaveAndNext ? <SaveSplitButton variant="primary"
+          disabled={!dirty || !core.write_enabled || Boolean(busy)}
+          canNext={canSaveAndNext}
+          onSave={(choice) => save(choice === 'next')}
+        /> : <Button variant="primary" disabled={!dirty || !core.write_enabled || Boolean(busy)} onClick={() => save()}>
           Save changes
-        </Button>
+        </Button>}
       </div>
       {confirmExtraction ? (
         <Modal title="Extract check details" onClose={() => setConfirmExtraction(false)} footer={(
