@@ -1397,7 +1397,9 @@ def test_consecutive_saves_after_background_update(client, mock_paperless, monke
 
     async def update_document(_document_id, patch, *, expected_modified):
         assert expected_modified == document["modified"]
-        document.update(patch, modified=f"revision-{len(mock_paperless.update_document.await_args_list)}")
+        document.update(
+            patch, modified=f"revision-{len(mock_paperless.update_document.await_args_list)}"
+        )
         return dict(document)
 
     mock_paperless.get_document.side_effect = get_document
@@ -1475,9 +1477,12 @@ def test_save_rebases_custom_field_without_overwriting_other_fields(client, mock
     assert response.status_code == 200
     mock_paperless.update_document.assert_awaited_once_with(
         42,
-        {"custom_fields": [
-            {"field": 9, "value": "new background value"}, {"field": 10, "value": 84.2}
-        ]},
+        {
+            "custom_fields": [
+                {"field": 9, "value": "new background value"},
+                {"field": 10, "value": 84.2},
+            ]
+        },
         expected_modified="2026-10-17T09:00:00Z",
     )
 
