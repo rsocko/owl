@@ -206,7 +206,7 @@ export function BrowseDocument({ documentId, embedded = false, onDirtyChange, na
         setMessage('');
         setTab(value as Tab);
       }}
-      previewUrl={`${core.preview_url || endpoints.documents.previewUrl(documentId)}#page=1&zoom=page-fit`}
+      previewUrl={`${core.preview_url || endpoints.documents.previewUrl(documentId)}#page=1&zoom=page-width`}
       headerActions={core.paperless_url ? <a className="btn" href={core.paperless_url} target="_blank" rel="noreferrer">Open in Paperless</a> : undefined}
       tabs={[{ key: 'details', label: 'Details' }, { key: 'actions', label: 'Actions' }, { key: 'related', label: 'Related' }, { key: 'notes', label: 'Notes' }, { key: 'history', label: 'History' }, { key: 'ocr', label: 'OCR' }]}
     >

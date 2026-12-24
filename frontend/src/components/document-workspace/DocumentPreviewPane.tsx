@@ -100,7 +100,9 @@ export default function DocumentPreviewPane({
       </div>
     );
   }
-  const fragment = previewUrl.includes('#') ? `#${previewUrl.split('#')[1]}` : '';
+  const fragmentParams = new URLSearchParams(previewUrl.split('#')[1] || '');
+  if (!fragmentParams.has('zoom')) fragmentParams.set('zoom', 'page-width');
+  const fragment = `#${fragmentParams.toString()}`;
   return (
     <>
       <iframe title={iframeTitle ?? `Preview of ${title}`} src={`${current.blobUrl}${fragment}`} />
@@ -110,7 +112,7 @@ export default function DocumentPreviewPane({
             <Maximize2 size={15} /> Expand
           </button>
         ) : null}
-        <a href={previewUrl} target="_blank" rel="noopener noreferrer">
+        <a href={`${previewUrl.split('#')[0]}${fragment}`} target="_blank" rel="noopener noreferrer">
           <ExternalLink size={15} /> Open preview
         </a>
       </div>
