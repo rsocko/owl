@@ -166,14 +166,15 @@ def test_correspondent_matching_respects_exact_unclear_and_received_readings():
         [],
     )
     assert received["recognized_correspondent"] == "Example Clinics"
-    assert next(item for item in received["suggestions"] if item["field"] == "correspondent")["id"] == 6
+    assert (
+        next(item for item in received["suggestions"] if item["field"] == "correspondent")["id"]
+        == 6
+    )
 
 
 def test_correspondent_fuzzy_matches_are_capped_and_short_readings_are_not_matched():
     catalog = taxonomies()
-    catalog["correspondents"] = [
-        {"id": n, "name": f"Example Clinic {n}"} for n in range(1, 6)
-    ]
+    catalog["correspondents"] = [{"id": n, "name": f"Example Clinic {n}"} for n in range(1, 6)]
     result = extraction.check_suggestions(reading(), {}, catalog, [])
     assert len([item for item in result["suggestions"] if item.get("possible_match")]) == 3
     short = extraction.check_suggestions(
