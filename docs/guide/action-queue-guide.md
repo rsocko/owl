@@ -172,8 +172,9 @@ or use a vision-capable `LLM_MODEL`. This workflow does not use text-only OCR
 to guess handwriting and does not change the stored OCR text.
 
 The request sends a high-detail page image with check-reading instructions and
-structured JSON output, not a conversational agent task. It explicitly disables
-tool selection and sends Bifrost's empty `x-bf-mcp-include-clients` and
+structured JSON output, not a conversational agent task. It omits both tool
+definitions and `tool_choice` (Azure can reject `tool_choice` without tools)
+and sends Bifrost's empty `x-bf-mcp-include-clients` and
 `x-bf-mcp-include-tools` filters to opt this request out of automatic MCP
 injection. This does not change MCP access for other OWL workflows. See
 [Bifrost request-level tool filtering](https://docs.getbifrost.ai/mcp/filtering).
@@ -263,6 +264,13 @@ gateway model identifier in `LLM_VISION_MODEL` (Bifrost supports provider-agnost
 that model **and** the Azure provider key/deployment supports it. The provider's
 allowlist and the virtual key's allowlist are separate. `gpt-4o` also supports
 images but must be explicitly permitted on the virtual key before using it.
+
+Every fallback on the selected Bifrost route must also accept image input.
+A text-only fallback such as `ollama/llama3.2:3b` will reject this request and
+can obscure the original Azure failure. Inspect the routing events as well as
+the final provider error; after a fallback, the log may be listed under Ollama
+rather than the Azure model OWL requested. Use no fallback or a permitted
+vision-capable fallback for this route.
 
 `LLM_API_KEY` must be the client credential accepted by the gateway, not a
 provider key copied from Azure. Bifrost supports virtual keys via the existing

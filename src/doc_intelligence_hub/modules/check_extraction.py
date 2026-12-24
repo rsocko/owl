@@ -100,13 +100,14 @@ def _gateway_failure(exc: APIError, details: dict[str, Any]) -> CheckExtractionE
             code = "check_ai_image_rejected"
             explanation = "The gateway rejected the image size. Use a smaller scan or check the gateway's upload limit."
         elif exc.status_code in {400, 422} and (
-            ("image" in message or "vision" in message)
+            ("image" in message or "vision" in message or "multimodal" in message)
             and any(word in message for word in ("support", "invalid", "cannot"))
         ):
             code = "check_ai_vision_unsupported"
             explanation = (
-                "The model rejected image input. Set LLM_VISION_MODEL to an image-capable "
-                "model enabled in Bifrost, then restart OWL."
+                "The selected model or a gateway fallback rejected image input. Set "
+                "LLM_VISION_MODEL to an image-capable model enabled in Bifrost and ensure "
+                "its route has no text-only fallbacks, then restart OWL if its settings changed."
             )
         elif exc.status_code == 404 or error.get("code") == "model_not_found":
             code = "check_ai_model_not_found"
@@ -290,7 +291,6 @@ async def extract_check(
                     ],
                     max_tokens=2048,
                     response_format={"type": "json_object"},
-                    tool_choice="none",
                     # Empty filters opt this request out of Bifrost's automatic MCP injection.
                     extra_headers={
                         "x-bf-mcp-include-clients": "",
