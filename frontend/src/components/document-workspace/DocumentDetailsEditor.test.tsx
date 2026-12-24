@@ -38,8 +38,20 @@ const extraction: CheckExtractionResult = {
   ],
 };
 
+const checkExtractionStorage = new Map<string, string>();
+
 beforeEach(() => {
   vi.resetAllMocks();
+  checkExtractionStorage.clear();
+  Object.defineProperty(window, 'localStorage', {
+    configurable: true,
+    value: {
+      getItem: (key: string) => checkExtractionStorage.get(key) ?? null,
+      setItem: (key: string, value: string) => checkExtractionStorage.set(key, value),
+      removeItem: (key: string) => checkExtractionStorage.delete(key),
+      clear: () => checkExtractionStorage.clear(),
+    },
+  });
   vi.mocked(endpoints.intake.documentCore).mockResolvedValue(core);
   vi.mocked(endpoints.intake.documentSuggestions).mockResolvedValue({
     suggestions: [{ field: 'title', source: 'paperless_ai', name: 'Paperless title', value: 'Paperless title' }],
@@ -141,6 +153,26 @@ describe('check extraction in Details', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
     expect(endpoints.intake.extractCheck).not.toHaveBeenCalled();
+  });
+
+  it('remembers the trusted route only after sending and skips later confirmations', async () => {
+    const firstView = render(<DocumentDetailsEditor documentId={42} onDirtyChange={vi.fn()} onSaved={vi.fn()} />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Extract check details' }));
+    fireEvent.click(screen.getByLabelText("Don't show this warning again on this device"));
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+    expect(window.localStorage.getItem('owl_check_extraction_trusted_route')).toBeNull();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Extract check details' }));
+    fireEvent.click(screen.getByLabelText("Don't show this warning again on this device"));
+    fireEvent.click(screen.getByRole('button', { name: 'Send first page to AI' }));
+    await waitFor(() => expect(endpoints.intake.extractCheck).toHaveBeenCalledTimes(1));
+    expect(window.localStorage.getItem('owl_check_extraction_trusted_route')).toBe('true');
+
+    firstView.unmount();
+    render(<DocumentDetailsEditor documentId={42} onDirtyChange={vi.fn()} onSaved={vi.fn()} />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Extract check details' }));
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    await waitFor(() => expect(endpoints.intake.extractCheck).toHaveBeenCalledTimes(2));
   });
 
   it('reports gateway failure and permits a retry', async () => {
