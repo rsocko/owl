@@ -30,6 +30,7 @@ export function MetadataTypeahead({
   const selected = options.find((option) => option.value === value);
   const [query, setQuery] = useState(selected?.label ?? '');
   const [open, setOpen] = useState(false);
+  const [activeIndex, setActiveIndex] = useState(-1);
   const filtered = useMemo(() => {
     const normalized = query.trim().toLocaleLowerCase();
     if (!normalized || selected?.label === query) return options;
@@ -40,6 +41,7 @@ export function MetadataTypeahead({
     onChange(option.value);
     setQuery(option.label);
     setOpen(false);
+    setActiveIndex(-1);
   };
 
   return (
@@ -50,28 +52,44 @@ export function MetadataTypeahead({
           aria-label={ariaLabel}
           aria-autocomplete="list"
           aria-controls={listboxId}
+          aria-activedescendant={open && activeIndex >= 0 ? `${listboxId}-option-${activeIndex}` : undefined}
           aria-expanded={open}
+          aria-haspopup="listbox"
           autoComplete="off"
           disabled={disabled}
           placeholder={placeholder}
           value={query}
-          onFocus={() => setOpen(true)}
+          onFocus={() => {
+            setActiveIndex(-1);
+            setOpen(true);
+          }}
           onBlur={() => window.setTimeout(() => {
             setOpen(false);
             setQuery(selected?.label ?? '');
+            setActiveIndex(-1);
           }, 100)}
           onChange={(event) => {
             setQuery(event.target.value);
             onChange('');
+            setActiveIndex(-1);
             setOpen(true);
           }}
           onKeyDown={(event) => {
-            if (event.key === 'Enter' && filtered[0]) {
+            if ((event.key === 'ArrowDown' || event.key === 'ArrowUp') && open && filtered.length) {
               event.preventDefault();
-              choose(filtered[0]);
-            } else if (event.key === 'Escape') {
+              const direction = event.key === 'ArrowDown' ? 1 : -1;
+              setActiveIndex((current) => {
+                if (current < 0) return direction > 0 ? 0 : filtered.length - 1;
+                return (current + direction + filtered.length) % filtered.length;
+              });
+            } else if (event.key === 'Enter' && open && filtered.length && (query.trim() || activeIndex >= 0)) {
+              event.preventDefault();
+              choose(filtered[activeIndex >= 0 ? activeIndex : 0]);
+            } else if (event.key === 'Escape' && open) {
+              event.preventDefault();
               setOpen(false);
               setQuery(selected?.label ?? '');
+              setActiveIndex(-1);
             }
           }}
         />
@@ -93,11 +111,12 @@ export function MetadataTypeahead({
         <div className="metadata-typeahead-list" id={listboxId} role="listbox">
           {filtered.length === 0 ? (
             <span className="metadata-typeahead-empty">No matches</span>
-          ) : filtered.map((option) => (
+          ) : filtered.map((option, index) => (
             <button
               type="button"
               role="option"
-              aria-selected={option.value === value}
+              id={`${listboxId}-option-${index}`}
+              aria-selected={activeIndex === index || (activeIndex < 0 && option.value === value)}
               key={option.value}
               onMouseDown={(event) => event.preventDefault()}
               onClick={() => choose(option)}
@@ -132,6 +151,7 @@ export function MetadataMultiTypeahead({
     () => new Map(options.map((option) => [option.value, option.label])),
     [options],
   );
+  const [activeIndex, setActiveIndex] = useState(-1);
   const filtered = useMemo(() => {
     const normalized = query.trim().toLocaleLowerCase();
     return options.filter((option) =>
@@ -143,6 +163,7 @@ export function MetadataMultiTypeahead({
     onChange([...values, option.value]);
     setQuery('');
     setOpen(false);
+    setActiveIndex(-1);
   };
 
   return (
@@ -168,27 +189,43 @@ export function MetadataMultiTypeahead({
           aria-label={ariaLabel}
           aria-autocomplete="list"
           aria-controls={listboxId}
+          aria-activedescendant={open && activeIndex >= 0 ? `${listboxId}-option-${activeIndex}` : undefined}
           aria-expanded={open}
+          aria-haspopup="listbox"
           autoComplete="off"
           disabled={disabled}
           placeholder={placeholder}
           value={query}
-          onFocus={() => setOpen(true)}
+          onFocus={() => {
+            setActiveIndex(-1);
+            setOpen(true);
+          }}
           onBlur={() => window.setTimeout(() => {
             setOpen(false);
             setQuery('');
+            setActiveIndex(-1);
           }, 100)}
           onChange={(event) => {
             setQuery(event.target.value);
+            setActiveIndex(-1);
             setOpen(true);
           }}
           onKeyDown={(event) => {
-            if (event.key === 'Enter' && filtered[0]) {
+            if ((event.key === 'ArrowDown' || event.key === 'ArrowUp') && open && filtered.length) {
               event.preventDefault();
-              add(filtered[0]);
-            } else if (event.key === 'Escape') {
+              const direction = event.key === 'ArrowDown' ? 1 : -1;
+              setActiveIndex((current) => {
+                if (current < 0) return direction > 0 ? 0 : filtered.length - 1;
+                return (current + direction + filtered.length) % filtered.length;
+              });
+            } else if (event.key === 'Enter' && open && filtered.length && (query.trim() || activeIndex >= 0)) {
+              event.preventDefault();
+              add(filtered[activeIndex >= 0 ? activeIndex : 0]);
+            } else if (event.key === 'Escape' && open) {
+              event.preventDefault();
               setOpen(false);
               setQuery('');
+              setActiveIndex(-1);
             }
           }}
         />
@@ -196,11 +233,12 @@ export function MetadataMultiTypeahead({
           <div className="metadata-typeahead-list" id={listboxId} role="listbox">
             {filtered.length === 0 ? (
               <span className="metadata-typeahead-empty">No matches</span>
-            ) : filtered.map((option) => (
+            ) : filtered.map((option, index) => (
               <button
                 type="button"
                 role="option"
-                aria-selected={false}
+                id={`${listboxId}-option-${index}`}
+                aria-selected={activeIndex === index}
                 key={option.value}
                 onMouseDown={(event) => event.preventDefault()}
                 onClick={() => add(option)}

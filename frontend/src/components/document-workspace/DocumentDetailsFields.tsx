@@ -109,14 +109,35 @@ function CreatableCombobox({
   onChange: (value: string) => void;
   onCreate: (name: string) => Promise<void>;
 }) {
+  const listboxId = useId();
   const [query, setQuery] = useState('');
   const [open, setOpen] = useState(false);
   const [creating, setCreating] = useState(false);
+  const [activeIndex, setActiveIndex] = useState(-1);
   const selected = values.find((item) => String(item.id) === value);
   const filtered = values
     .filter((item) => item.name.toLocaleLowerCase().includes(query.toLocaleLowerCase()))
     .slice(0, 30);
   const exact = values.some((item) => item.name.trim().toLocaleLowerCase() === query.trim().toLocaleLowerCase());
+  const canCreate = Boolean(query.trim() && !exact);
+  const optionCount = filtered.length + Number(canCreate);
+  const optionId = (index: number) => `${listboxId}-option-${index}`;
+  const chooseValue = (item: TaxonomyValue) => {
+    onChange(String(item.id));
+    setQuery('');
+    setActiveIndex(-1);
+    setOpen(false);
+  };
+  const createValue = () => {
+    if (creating || !canCreate) return;
+    setCreating(true);
+    void onCreate(query.trim()).finally(() => {
+      setCreating(false);
+      setOpen(false);
+      setQuery('');
+      setActiveIndex(-1);
+    });
+  };
   return (
     <div className="intake-field intake-combobox">
       <label>
@@ -126,24 +147,61 @@ function CreatableCombobox({
           <input
             role="combobox"
             aria-label={label}
+            aria-autocomplete="list"
+            aria-controls={listboxId}
+            aria-activedescendant={open && activeIndex >= 0 ? optionId(activeIndex) : undefined}
             aria-expanded={open}
-            aria-controls={`${label.replaceAll(' ', '-').toLowerCase()}-options`}
+            aria-haspopup="listbox"
             value={open ? query : selected?.name || ''}
             placeholder={`Search ${label.toLowerCase()}…`}
             disabled={disabled}
             onFocus={() => {
               setQuery('');
+              setActiveIndex(-1);
               setOpen(true);
             }}
             onChange={(event) => {
               setQuery(event.target.value);
+              setActiveIndex(-1);
               setOpen(true);
             }}
             onBlur={(event) => {
               const input = event.currentTarget;
-              window.setTimeout(() => { if (document.activeElement !== input) setOpen(false); }, 120);
+              window.setTimeout(() => {
+                if (document.activeElement !== input) {
+                  setOpen(false);
+                  setActiveIndex(-1);
+                }
+              }, 120);
             }}
             onClick={() => setOpen(true)}
+            onKeyDown={(event) => {
+              if ((event.key === 'ArrowDown' || event.key === 'ArrowUp') && open && optionCount) {
+                event.preventDefault();
+                const direction = event.key === 'ArrowDown' ? 1 : -1;
+                setActiveIndex((current) => {
+                  if (current < 0) return direction > 0 ? 0 : optionCount - 1;
+                  return (current + direction + optionCount) % optionCount;
+                });
+              } else if (
+                event.key === 'Enter'
+                && open
+                && !creating
+                && optionCount
+                && (query.trim() || activeIndex >= 0)
+              ) {
+                event.preventDefault();
+                let index = activeIndex;
+                if (index < 0) index = filtered.length ? 0 : canCreate ? filtered.length : -1;
+                if (index >= 0 && index < filtered.length) chooseValue(filtered[index]);
+                else if (index === filtered.length && canCreate) createValue();
+              } else if (event.key === 'Escape' && open) {
+                event.preventDefault();
+                setOpen(false);
+                setQuery('');
+                setActiveIndex(-1);
+              }
+            }}
           />
           {value ? (
             <button
@@ -159,18 +217,17 @@ function CreatableCombobox({
         </div>
       </label>
       {open ? (
-        <div className="intake-combobox-menu" id={`${label.replaceAll(' ', '-').toLowerCase()}-options`} role="listbox">
-          {filtered.map((item) => (
+        <div className="intake-combobox-menu" id={listboxId} role="listbox">
+          {filtered.map((item, index) => (
             <button
               type="button"
               role="option"
-              aria-selected={String(item.id) === value}
+              id={optionId(index)}
+              aria-selected={activeIndex === index}
+              className={activeIndex === index ? 'is-active' : undefined}
               key={item.id}
               onMouseDown={(event) => event.preventDefault()}
-              onClick={() => {
-                onChange(String(item.id));
-                setOpen(false);
-              }}
+              onClick={() => chooseValue(item)}
             >
               <span>{item.name}</span>
               {String(item.id) === value ? <Check size={16} /> : null}
@@ -179,16 +236,13 @@ function CreatableCombobox({
           {query.trim() && !exact ? (
             <button
               type="button"
-              className="intake-create-option"
+              id={optionId(filtered.length)}
+              role="option"
+              aria-selected={activeIndex === filtered.length}
+              className={`intake-create-option${activeIndex === filtered.length ? ' is-active' : ''}`}
               disabled={creating}
               onMouseDown={(event) => event.preventDefault()}
-              onClick={() => {
-                setCreating(true);
-                void onCreate(query.trim()).finally(() => {
-                  setCreating(false);
-                  setOpen(false);
-                });
-              }}
+              onClick={createValue}
             >
               <Plus size={16} />
               {creating ? 'Creating…' : `Create “${query.trim()}”`}

@@ -192,6 +192,62 @@ describe('tag picker keyboard support', () => {
   });
 });
 
+describe('taxonomy lookup keyboard support', () => {
+  it('moves through document type, correspondent, and storage path options with arrow keys and Enter', async () => {
+    vi.mocked(endpoints.intake.documentCore).mockResolvedValueOnce({
+      ...core,
+      taxonomies: {
+        ...core.taxonomies,
+        document_types: [{ id: 2, name: 'Letter' }, { id: 5, name: 'Invoice' }],
+        correspondents: [{ id: 1, name: 'Bank' }, { id: 4, name: 'Example Clinic' }],
+        storage_paths: [{ id: 6, name: 'Archive' }, { id: 7, name: 'Taxes' }],
+      },
+    });
+    render(<DocumentDetailsEditor documentId={42} onDirtyChange={vi.fn()} onSaved={vi.fn()} />);
+
+    for (const [label, current, next] of [
+      ['Document type', 'Letter', 'Invoice'],
+      ['Correspondent', 'Bank', 'Example Clinic'],
+    ]) {
+      fireEvent.click(await screen.findByRole('button', { name: `Edit ${label}: ${current}` }));
+      const input = screen.getByRole('combobox', { name: label });
+      fireEvent.focus(input);
+      fireEvent.keyDown(input, { key: 'ArrowDown' });
+      fireEvent.keyDown(input, { key: 'ArrowDown' });
+      const options = within(input.closest('.intake-combobox')!).getAllByRole('option');
+      expect(options[1]).toHaveAttribute('aria-selected', 'true');
+      expect(input).toHaveAttribute('aria-activedescendant', options[1].id);
+      fireEvent.keyDown(input, { key: 'Enter' });
+      expect(input).toHaveValue(next);
+    }
+
+    fireEvent.click(screen.getByText('Storage path', { selector: 'summary' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Edit Storage path: Not set' }));
+    const pathInput = screen.getByRole('combobox', { name: 'Storage path' });
+    fireEvent.focus(pathInput);
+    fireEvent.keyDown(pathInput, { key: 'Escape' });
+    expect(pathInput).toHaveAttribute('aria-expanded', 'false');
+    fireEvent.focus(pathInput);
+    fireEvent.keyDown(pathInput, { key: 'ArrowDown' });
+    fireEvent.keyDown(pathInput, { key: 'ArrowDown' });
+    fireEvent.keyDown(pathInput, { key: 'Enter' });
+    expect(pathInput).toHaveValue('Taxes');
+  });
+
+  it('creates an unmatched correspondent with Enter', async () => {
+    vi.mocked(endpoints.intake.createTaxonomy).mockResolvedValue({ value: { id: 9, name: 'New provider' } });
+    render(<DocumentDetailsEditor documentId={42} onDirtyChange={vi.fn()} onSaved={vi.fn()} />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Edit Correspondent: Bank' }));
+    const input = screen.getByRole('combobox', { name: 'Correspondent' });
+    fireEvent.focus(input);
+    fireEvent.change(input, { target: { value: 'New provider' } });
+    fireEvent.keyDown(input, { key: 'ArrowDown' });
+    fireEvent.keyDown(input, { key: 'Enter' });
+
+    await waitFor(() => expect(endpoints.intake.createTaxonomy).toHaveBeenCalledWith('correspondent', 'New provider'));
+  });
+});
+
 async function openAndExtract() {
   render(<DocumentDetailsEditor documentId={42} onDirtyChange={vi.fn()} onSaved={vi.fn()} />);
   fireEvent.click(await screen.findByRole('button', { name: 'Extract check details' }));
