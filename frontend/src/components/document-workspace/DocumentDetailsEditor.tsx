@@ -12,6 +12,8 @@ import {
   type CheckExtractionResult, type Suggestion, type TaxonomyKind, type TaxonomyValue,
 } from './documentDetailsModel';
 
+const CHECK_EXTRACTION_TRUST_STORAGE_KEY = 'owl_check_extraction_trusted_route';
+
 export default function DocumentDetailsEditor({
   documentId,
   onDirtyChange,
@@ -41,6 +43,10 @@ export default function DocumentDetailsEditor({
   const [checkDiagnostics, setCheckDiagnostics] = useState<CheckExtractionDiagnostics | null>(null);
   const [checkProgress, setCheckProgress] = useState<CheckExtractionProgress | null>(null);
   const [elapsedSeconds, setElapsedSeconds] = useState(0);
+  const [trustedCheckExtractionRoute, setTrustedCheckExtractionRoute] = useState(
+    () => window.localStorage.getItem(CHECK_EXTRACTION_TRUST_STORAGE_KEY) === 'true',
+  );
+  const [trustCheckExtractionRouteOnConfirm, setTrustCheckExtractionRouteOnConfirm] = useState(false);
   const extractionController = useRef<AbortController | null>(null);
   const extractionGeneration = useRef(0);
 
@@ -145,6 +151,23 @@ export default function DocumentDetailsEditor({
         extractionController.current = null;
       }
     }
+  };
+
+  const requestCheckExtraction = () => {
+    if (trustedCheckExtractionRoute) {
+      void extractCheck();
+      return;
+    }
+    setTrustCheckExtractionRouteOnConfirm(false);
+    setConfirmExtraction(true);
+  };
+
+  const confirmCheckExtraction = () => {
+    if (trustCheckExtractionRouteOnConfirm) {
+      window.localStorage.setItem(CHECK_EXTRACTION_TRUST_STORAGE_KEY, 'true');
+      setTrustedCheckExtractionRoute(true);
+    }
+    void extractCheck();
   };
 
   const checkMetadata = async (check: MetadataCheck) => {
@@ -291,7 +314,7 @@ export default function DocumentDetailsEditor({
           <h3>Check details</h3>
           <p>Read handwriting from the first page and review suggestions before saving.</p>
         </div>
-        <Button disabled={Boolean(busy)} onClick={() => setConfirmExtraction(true)}>
+        <Button disabled={Boolean(busy)} onClick={requestCheckExtraction}>
           <ScanLine size={16} aria-hidden="true" className={busy === 'check-extraction' ? 'intake-spin' : undefined} />
           {busy === 'check-extraction' ? 'Extracting check details…' : 'Extract check details'}
         </Button>
@@ -316,7 +339,7 @@ export default function DocumentDetailsEditor({
               {checkDiagnostics.upstream_request_id ? <div><dt>Gateway request ID</dt><dd>{checkDiagnostics.upstream_request_id}</dd></div> : null}
             </dl>
           </details> : null}
-          <Button disabled={Boolean(busy)} onClick={() => setConfirmExtraction(true)}>Try extraction again</Button>
+          <Button disabled={Boolean(busy)} onClick={requestCheckExtraction}>Try extraction again</Button>
         </div>
       ) : null}
       {checkExtraction ? (
@@ -350,8 +373,11 @@ export default function DocumentDetailsEditor({
       {confirmExtraction ? (
         <Modal title="Extract check details" onClose={() => setConfirmExtraction(false)} footer={(
           <>
-            <Button onClick={() => setConfirmExtraction(false)}>Cancel</Button>
-            <Button variant="primary" onClick={() => void extractCheck()}>Send first page to AI</Button>
+            <Button onClick={() => {
+              setConfirmExtraction(false);
+              setTrustCheckExtractionRouteOnConfirm(false);
+            }}>Cancel</Button>
+            <Button variant="primary" onClick={confirmCheckExtraction}>Send first page to AI</Button>
           </>
         )}>
           <p>This sends the saved document&apos;s first-page image, including any sensitive information visible on it,
@@ -359,6 +385,14 @@ export default function DocumentDetailsEditor({
           <p>Use a page containing one check. Results are suggestions only: nothing is saved to Paperless,
             no payment is confirmed, and no action is completed.</p>
           <p>Suggested title format: Payee - Check #1234.</p>
+          <label>
+            <input
+              type="checkbox"
+              checked={trustCheckExtractionRouteOnConfirm}
+              onChange={(event) => setTrustCheckExtractionRouteOnConfirm(event.currentTarget.checked)}
+            />
+            Don&apos;t show this warning again on this device
+          </label>
         </Modal>
       ) : null}
       {conflict ? (
