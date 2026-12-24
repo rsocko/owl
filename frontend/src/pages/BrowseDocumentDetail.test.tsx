@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { createMemoryRouter, RouterProvider } from 'react-router-dom';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { WorkspaceNavigationProvider } from '../components/document-workspace/WorkspaceNavigationGuard';
@@ -67,6 +67,10 @@ describe('BrowseDocumentDetail', () => {
     openDocument();
     expect(await screen.findByText('Bill')).toBeInTheDocument();
     expect(screen.getByRole('link', { name: 'Back to documents' })).toHaveAttribute('href', '/document-views?saved_view=7&page=2');
+    const header = screen.getByRole('heading', { name: 'Bill' }).closest('header')!;
+    expect(within(header).getByRole('link', { name: 'Back to documents' })).toBeInTheDocument();
+    expect(within(header).getByRole('button', { name: 'Previous document' })).toBeInTheDocument();
+    expect(within(header).getByRole('button', { name: 'Next document' })).toBeInTheDocument();
     expect(screen.getByRole('link', { name: 'Energy' })).toHaveAttribute('href', '/sources/3');
     fireEvent.click(screen.getByRole('tab', { name: 'Related' }));
     expect(screen.getByText('Related content')).toBeInTheDocument();
@@ -186,6 +190,9 @@ describe('BrowseDocumentDetail', () => {
     }]);
     render(<RouterProvider router={router} />);
     await screen.findByText('Bill');
+    const header = screen.getByRole('heading', { name: 'Bill' }).closest('header')!;
+    expect(within(header).getByRole('button', { name: 'Next document' })).toBeInTheDocument();
+    expect(within(header).queryByRole('link', { name: 'Back to documents' })).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Edit details' }));
     fireEvent.click(screen.getByRole('button', { name: 'Finish save and next' }));
     await waitFor(() => expect(onNext).toHaveBeenCalledTimes(1));
