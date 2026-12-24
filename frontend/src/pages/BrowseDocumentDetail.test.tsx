@@ -201,7 +201,11 @@ describe('BrowseDocumentDetail', () => {
   it('reports when the document is missing from the current results page', async () => {
     vi.mocked(endpoints.documentViews.browseDocuments).mockResolvedValue({ results: [], count: 0, next_page: null });
     openDocument();
-    expect(await screen.findByRole('alert')).toHaveTextContent('no longer on this results page');
+    const alert = await screen.findByRole('alert');
+    expect(alert).toHaveTextContent('no longer on this results page');
+    expect(alert.closest('header')).toContainElement(screen.getByRole('button', { name: 'Next document' }));
+    expect(within(alert).getByRole('link', { name: 'Back to documents' })).toHaveAttribute('href', '/document-views?saved_view=7&page=2');
+    expect(within(alert).queryByRole('button', { name: 'Retry navigation' })).not.toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Next document' })).toBeDisabled();
   });
 
@@ -213,6 +217,35 @@ describe('BrowseDocumentDetail', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Retry navigation' }));
     await waitFor(() => expect(screen.getByRole('button', { name: 'Next document' })).toBeEnabled());
     expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+  });
+
+  it('retries the failed adjacent page rather than reloading the current page', async () => {
+    vi.mocked(endpoints.documentViews.browseDocuments)
+      .mockResolvedValueOnce({ results: [{ id: 42 }], count: 2, next_page: 3 })
+      .mockRejectedValueOnce(new Error('Paperless unavailable'))
+      .mockResolvedValueOnce({ results: [{ id: 43 }], count: 2, next_page: null });
+    const router = openDocument();
+    await screen.findByText('Bill');
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Next document' })).toBeEnabled());
+    fireEvent.click(screen.getByRole('button', { name: 'Next document' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('Paperless unavailable');
+    fireEvent.click(screen.getByRole('button', { name: 'Retry navigation' }));
+    await waitFor(() => expect(router.state.location.pathname).toBe('/document-views/43'));
+    expect(router.state.location.search).toBe('?saved_view=7&page=3');
+  });
+
+  it('offers to return to results when an adjacent page is empty', async () => {
+    vi.mocked(endpoints.documentViews.browseDocuments)
+      .mockResolvedValueOnce({ results: [{ id: 42 }], count: 2, next_page: 3 })
+      .mockResolvedValueOnce({ results: [], count: 1, next_page: null });
+    openDocument();
+    await screen.findByText('Bill');
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Next document' })).toBeEnabled());
+    fireEvent.click(screen.getByRole('button', { name: 'Next document' }));
+    const alert = await screen.findByRole('alert');
+    expect(alert).toHaveTextContent('The adjacent results page is empty.');
+    expect(within(alert).getByRole('link', { name: 'Back to documents' })).toHaveAttribute('href', '/document-views?saved_view=7&page=2');
+    expect(within(alert).queryByRole('button', { name: 'Retry navigation' })).not.toBeInTheDocument();
   });
 
   it('does not navigate if edits begin while an adjacent page is loading', async () => {
