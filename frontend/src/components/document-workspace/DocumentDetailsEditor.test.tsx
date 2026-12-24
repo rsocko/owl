@@ -213,6 +213,29 @@ async function openAndExtract() {
 }
 
 describe('check extraction in Details', () => {
+  it('shows the check reading and applies a possible existing correspondent without creating one', async () => {
+    vi.mocked(endpoints.intake.extractCheck).mockResolvedValueOnce({
+      ...extraction,
+      recognized_correspondent: 'Example Clinc',
+      suggestions: [
+        { field: 'correspondent', source: 'check_extraction', name: 'Example Clinc', id: null, create: true },
+        { field: 'correspondent', source: 'check_extraction', name: 'Example Clinic', id: 4, possible_match: true },
+      ],
+    });
+    await openAndExtract();
+    expect(await screen.findByText('Read from check: Example Clinc')).toBeVisible();
+    const choices = screen.getByLabelText('Suggestions for correspondent');
+    expect(within(choices).getByRole('button', { name: 'Example Clinc (new)' })).toBeVisible();
+    fireEvent.click(within(choices).getByRole('button', { name: 'Example Clinic (possible match)' }));
+    expect(screen.getByRole('button', { name: 'Edit Correspondent: Example Clinic' })).toBeVisible();
+    expect(endpoints.intake.createTaxonomy).not.toHaveBeenCalled();
+    expect(endpoints.intake.saveDocument).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
+    await waitFor(() => expect(endpoints.intake.saveDocument).toHaveBeenCalledWith(
+      42, expect.objectContaining({ metadata: { correspondent: 4 } }),
+    ));
+  });
+
   it('requires confirmation and leaves metadata unchanged until suggestions are chosen and saved', async () => {
     await openAndExtract();
     const title = await screen.findByRole('button', { name: 'Example Clinic - Check #1596' });

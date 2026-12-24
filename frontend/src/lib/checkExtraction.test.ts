@@ -30,6 +30,28 @@ describe('check extraction progress stream', () => {
     expect(progress).toHaveBeenCalledExactlyOnceWith({ stage: 'rendering_page', message: 'Rendering.' });
   });
 
+  it('validates the check reading and possible correspondent matches', async () => {
+    const withMatch = {
+      ...result,
+      recognized_correspondent: 'Example Clinc',
+      suggestions: [{
+        field: 'correspondent', source: 'check_extraction', name: 'Example Clinic',
+        id: 4, possible_match: true,
+      }],
+    };
+    vi.stubGlobal('fetch', vi.fn()
+      .mockResolvedValueOnce(response([`data: ${JSON.stringify({ stage: 'complete', result: withMatch })}\n\n`]))
+      .mockResolvedValueOnce(response([`data: ${JSON.stringify({
+        stage: 'complete', result: { ...withMatch, recognized_correspondent: {} },
+      })}\n\n`]))
+      .mockResolvedValueOnce(response([`data: ${JSON.stringify({
+        stage: 'complete', result: { ...withMatch, suggestions: [{ ...withMatch.suggestions[0], possible_match: 'yes' }] },
+      })}\n\n`])));
+    await expect(streamCheckExtraction('/stream', {})).resolves.toEqual(withMatch);
+    await expect(streamCheckExtraction('/stream', {})).rejects.toMatchObject({ code: 'check_stream_invalid' });
+    await expect(streamCheckExtraction('/stream', {})).rejects.toMatchObject({ code: 'check_stream_invalid' });
+  });
+
   it('preserves useful error diagnostics without treating an error as completion', async () => {
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue(response([
       `data: ${JSON.stringify({

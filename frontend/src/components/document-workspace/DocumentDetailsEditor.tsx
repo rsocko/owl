@@ -365,6 +365,7 @@ export default function DocumentDetailsEditor({
       <DocumentDetailsFields
         core={{ ...core, write_enabled: core.write_enabled && !busy }} metadata={metadata} setMetadata={setMetadata}
         accountIdentifierClass={accountClass} setAccountIdentifierClass={setAccountClass}
+        recognizedCorrespondent={checkExtraction?.recognized_correspondent}
         suggestions={[...suggestions, ...(checkExtraction?.suggestions || [])]} suggestionSources={sources} suggestionsCached={cached}
         suggestionsAvailable={suggestionsAvailable} suggestionsStale={suggestionsStale}
         loadingSuggestions={loadingSuggestions} suggestionError={suggestionError} busyKey={busy ? 'suggestion-busy' : ''}

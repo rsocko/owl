@@ -199,6 +199,10 @@ are not suggested; conflicting numeric/written amounts suppress the amount
 suggestion. Date differences and an unverified written amount are called out
 for review. Issued/received/unknown direction is advisory, not an automatic tag.
 For received checks, a legible payer is suggested as the correspondent.
+The name read from the check remains visible alongside up to three possible
+matches from existing correspondents. Similarity is not proof of identity:
+compare the choices with the check before selecting one. Selecting an existing
+match updates the draft; it does not create a correspondent.
 
 Check identification is separate from field legibility: an identifiable check
 can produce partial suggestions even when its payee or number is unreadable.
