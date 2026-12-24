@@ -164,9 +164,11 @@ when the existing conservative invoice identity requirements are met.
 #### Extract handwritten check details
 
 In a document's **Details** tab, choose **Extract check details** and confirm
-**Send first page to AI**. OWL renders the saved PDF's first page and sends its
-image to the configured OpenAI-compatible gateway (`LLM_BASE_URL` / `LLM_API_KEY`).
-Use a trusted route: the image includes any visible sensitive information.
+**Send first page to AI**. To skip this confirmation in future on the same
+device, select **Don't show this warning again on this device** before sending.
+OWL renders the saved PDF's first page and sends its image to the configured
+OpenAI-compatible gateway (`LLM_BASE_URL` / `LLM_API_KEY`). Use a trusted route:
+the image includes any visible sensitive information.
 Set `LLM_VISION_MODEL` to a vision-capable model available through that gateway,
 or use a vision-capable `LLM_MODEL`. This workflow does not use text-only OCR
 to guess handwriting and does not change the stored OCR text.
