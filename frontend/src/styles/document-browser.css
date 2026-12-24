@@ -151,8 +151,14 @@
 .document-browser :focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
 .browser-back { color: var(--accent-hover); font-size: .75rem; font-weight: 650; letter-spacing: normal; text-transform: none; }
 .browse-document-detail .document-workspace-frame-title > span { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; }
+.browser-detail-navigation { display: flex; flex-direction: column; align-items: flex-end; gap: .35rem; min-width: 0; max-width: min(22rem, 100%); }
 .browser-detail-navigation-controls { display: flex; gap: .25rem; }
 .browser-detail-navigation-button { display: inline-flex; align-items: center; justify-content: center; min-width: 2.5rem; min-height: 2.5rem; padding: .5rem; }
+.browser-detail-navigation-warning { display: flex; align-items: flex-start; gap: .4rem; width: min(100%, 22rem); padding: .4rem .55rem; border: 1px solid color-mix(in srgb, var(--warning) 45%, var(--border)); border-radius: var(--radius-sm); background: var(--warning-bg); color: var(--text); font-size: .75rem; line-height: 1.4; overflow-wrap: anywhere; }
+.browser-detail-navigation-warning svg { flex: 0 0 auto; color: var(--warning); }
+.browser-detail-navigation-warning a, .browser-detail-navigation-warning button { color: var(--accent-hover); font: inherit; font-weight: 700; text-decoration: underline; text-underline-offset: .15em; }
+.browser-detail-navigation-warning button { padding: 0; border: 0; background: transparent; cursor: pointer; }
+.browser-detail-navigation-warning :focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
 .app-main:has(> .browse-document-detail) { max-width: none; }
 .browse-document-detail { display: flex; flex-direction: column; min-width: 0; height: max(42rem, calc(100dvh - var(--topnav-height) - 40px)); }
 @container (max-width: 560px) {
