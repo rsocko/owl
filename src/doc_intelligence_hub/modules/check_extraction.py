@@ -17,6 +17,7 @@ from openai import APIConnectionError, APIError, APIStatusError, APITimeoutError
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from pypdf import PdfReader
 from pypdf.errors import PdfReadError
+from rapidfuzz import fuzz, utils
 
 from doc_intelligence_hub.core.llm import get_llm_client, get_llm_settings
 from doc_intelligence_hub.core.resilience import get_circuit_breaker
@@ -370,8 +371,10 @@ def check_suggestions(
         warnings.append("The check date is missing or unclear; no date was suggested.")
 
     correspondent = reading.payer if reading.direction == "received" else reading.payee
+    recognized_correspondent = None
     if correspondent.legible and correspondent.value and correspondent.value.strip():
         name = correspondent.value.strip()
+        recognized_correspondent = name
         matches = [
             item
             for item in taxonomies["correspondents"]
@@ -382,6 +385,20 @@ def check_suggestions(
                 suggest("correspondent", matches[0]["name"], id=matches[0]["id"])
         elif not matches:
             suggest("correspondent", name, id=None, create=True)
+            normalized = utils.default_process(name)
+            if normalized and len(normalized.replace(" ", "")) >= 4:
+                candidates = []
+                for item in taxonomies["correspondents"]:
+                    candidate_name = str(item.get("name") or "").strip()
+                    candidate_normalized = utils.default_process(candidate_name)
+                    if not candidate_normalized or item.get("id") is None:
+                        continue
+                    score = fuzz.WRatio(normalized, candidate_normalized)
+                    if score >= 75:
+                        candidates.append((score, candidate_name, item["id"]))
+                candidates.sort(key=lambda item: (-item[0], item[1].casefold(), item[2]))
+                for _, candidate_name, candidate_id in candidates[:3]:
+                    suggest("correspondent", candidate_name, id=candidate_id, possible_match=True)
         else:
             warnings.append("Multiple correspondents have the extracted name. Choose one manually.")
     else:
@@ -463,6 +480,7 @@ def check_suggestions(
         warnings.append("The check number is missing or unclear; no number or title was suggested.")
     return {
         "suggestions": suggestions,
+        "recognized_correspondent": recognized_correspondent,
         "warnings": warnings,
         "direction": reading.direction,
         "page": 1,
