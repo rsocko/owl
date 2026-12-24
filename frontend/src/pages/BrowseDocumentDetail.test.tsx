@@ -16,8 +16,15 @@ vi.mock('../lib/api', () => ({
 }));
 vi.mock('../hooks/useOcrSummary', () => ({ useOcrSummary: () => ({}) }));
 vi.mock('../components/document-workspace/DocumentDetailsEditor', () => ({
-  default: ({ onDirtyChange }: { onDirtyChange: (dirty: boolean) => void }) =>
-    <button onClick={() => onDirtyChange(true)}>Edit details</button>,
+  default: ({ onDirtyChange, onSaveAndNext, canSaveAndNext }: {
+    onDirtyChange: (dirty: boolean) => void; onSaveAndNext?: () => void; canSaveAndNext?: boolean;
+  }) => <>
+    <button onClick={() => onDirtyChange(true)}>Edit details</button>
+    {onSaveAndNext ? <button disabled={!canSaveAndNext} onClick={() => {
+      onDirtyChange(false);
+      onSaveAndNext();
+    }}>Finish save and next</button> : null}
+  </>,
 }));
 vi.mock('../components/document-workspace/tabs/DocumentActionsTab', () => ({
   default: ({ onDirtyChange }: { onDirtyChange: (dirty: boolean) => void }) =>
@@ -149,6 +156,39 @@ describe('BrowseDocumentDetail', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Edit details' }));
     expect(screen.getByRole('button', { name: 'Previous document' })).toBeDisabled();
     expect(screen.getByRole('button', { name: 'Next document' })).toBeDisabled();
+  });
+
+  it('advances across results pages after saved details clear the navigation guard', async () => {
+    vi.mocked(endpoints.intake.documentCore).mockImplementation(async (id) => ({
+      document: { id, title: `Document ${id}` },
+      taxonomies: { correspondents: [], document_types: [] },
+    }));
+    vi.mocked(endpoints.documentViews.browseDocuments).mockImplementation(async (query) => query.includes('page=3')
+      ? { results: [{ id: 43 }], count: 2, next_page: null }
+      : { results: [{ id: 42 }], count: 2, next_page: 3 });
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false);
+    const router = openDocument();
+    await screen.findByText('Document 42');
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Finish save and next' })).toBeEnabled());
+    fireEvent.click(screen.getByRole('button', { name: 'Edit details' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Finish save and next' }));
+    await waitFor(() => expect(router.state.location.pathname).toBe('/document-views/43'));
+    expect(router.state.location.search).toBe('?saved_view=7&page=3');
+    expect(confirm).not.toHaveBeenCalled();
+    confirm.mockRestore();
+  });
+
+  it('advances embedded results after the saved draft clears', async () => {
+    const onNext = vi.fn();
+    const router = createMemoryRouter([{
+      path: '/', element: <WorkspaceNavigationProvider><BrowseDocument documentId={42} embedded
+        onDirtyChange={vi.fn()} navigation={{ previous: false, next: true, onPrevious: vi.fn(), onNext }} /></WorkspaceNavigationProvider>,
+    }]);
+    render(<RouterProvider router={router} />);
+    await screen.findByText('Bill');
+    fireEvent.click(screen.getByRole('button', { name: 'Edit details' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Finish save and next' }));
+    await waitFor(() => expect(onNext).toHaveBeenCalledTimes(1));
   });
 
   it('reports when the document is missing from the current results page', async () => {

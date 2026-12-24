@@ -95,6 +95,7 @@ treated as an idempotent replay rather than written again.
 | Control | Result |
 |---|---|
 | **Save changes** | Persist metadata without changing Inbox disposition |
+| **Save & next** | Persist metadata, keep the `Inbox` tag, and open the next document in the current queue |
 | **Defer & next** | Discard unsaved metadata changes, keep the `Inbox` tag, and advance |
 | **Save & file** | Persist metadata, remove the `Inbox` tag, and advance |
 | **File only** | File the document while leaving proposed actions pending |
@@ -103,6 +104,10 @@ treated as an idempotent replay rather than written again.
 Saving in place keeps the current document selected and visible, even when an
 edit means it no longer matches the active queue filter. The item leaves that
 filtered list after the reviewer selects another document, defers, or files it.
+Use the arrow beside **Save changes** to choose **Save & next**. The most
+recent choice becomes the main button for this browser session; choose
+**Save changes** from the arrow to switch back. At the end of the queue, the
+main button saves in place until another document is available.
 
 Tags, correspondents, document types, and storage paths use one searchable
 combobox for selection and creation. Typing a value that does not exist offers

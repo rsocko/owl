@@ -179,6 +179,7 @@ function renderPage(entry = '/inbox') {
 describe('DocumentWorkspace inbox mode', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    window.sessionStorage.clear();
     documentsMock.mockResolvedValue({
       documents: [
         { id: 1, title: 'Document 1', created: '2026-10-14', thumbnail_url: '/thumb/1', pending_action_count: 0 },
@@ -248,6 +249,62 @@ describe('DocumentWorkspace inbox mode', () => {
     fireEvent.change(screen.getByLabelText('Add a shared document note'), { target: { value: 'Follow up' } });
     fireEvent.click(screen.getByRole('tab', { name: 'History' }));
     expect(screen.getByLabelText('Add a shared document note')).toHaveValue('Follow up');
+  });
+
+  it('saves and advances, remembers the choice, and switches back to save', async () => {
+    renderPage();
+    fireEvent.change(await screen.findByLabelText('Title'), { target: { value: 'Updated title' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Choose save action' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Save & next' }));
+    await waitFor(() => expect(documentCoreMock).toHaveBeenCalledWith(2));
+    expect(saveDocumentMock).toHaveBeenCalledWith(1, expect.objectContaining({ disposition: 'save' }));
+    expect(await screen.findByLabelText('Title')).toHaveValue('Document 2');
+
+    fireEvent.click(screen.getByRole('button', { name: /Document 1/ }));
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Save & next' })).toBeEnabled());
+    fireEvent.click(screen.getByRole('button', { name: 'Choose save action' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
+    await waitFor(() => expect(saveDocumentMock).toHaveBeenCalledTimes(2));
+    expect(await screen.findByRole('button', { name: 'Save changes' })).toBeInTheDocument();
+    expect(screen.getByLabelText('Title')).toHaveValue('Document 1');
+  });
+
+  it('does not advance when saving fails', async () => {
+    saveDocumentMock.mockRejectedValueOnce(new Error('Save failed'));
+    renderPage();
+    fireEvent.change(await screen.findByLabelText('Title'), { target: { value: 'Unsaved title' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Choose save action' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Save & next' }));
+    expect(await screen.findByText('Save failed')).toBeInTheDocument();
+    expect(screen.getByLabelText('Title')).toHaveValue('Unsaved title');
+    expect(documentCoreMock).not.toHaveBeenCalledWith(2);
+  });
+
+  it('continues save and next after resolving a source conflict', async () => {
+    saveDocumentMock.mockRejectedValueOnce(Object.assign(new Error('Changed'), {
+      details: { error: { code: 'source_revision_conflict', expected_modified: 'revision-1',
+        current_modified: 'revision-2', conflicts: [] } },
+    }));
+    renderPage();
+    await screen.findByLabelText('Title');
+    fireEvent.click(screen.getByRole('button', { name: 'Choose save action' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Save & next' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Apply my changes' }));
+    await waitFor(() => expect(documentCoreMock).toHaveBeenCalledWith(2));
+  });
+
+  it('loads the next queue page when saving the last loaded document', async () => {
+    documentsMock.mockImplementation(async ({ cursor }: { cursor?: string | null }) => cursor
+      ? { documents: [{ id: 2, title: 'Document 2', thumbnail_url: '/thumb/2', pending_action_count: 0 }],
+        total: 2, next_cursor: null, filter_counts: { all: 2, actions: 0, missing_type: 0 } }
+      : { documents: [{ id: 1, title: 'Document 1', thumbnail_url: '/thumb/1', pending_action_count: 0 }],
+        total: 2, next_cursor: 'page-2', filter_counts: { all: 2, actions: 0, missing_type: 0 } });
+    renderPage();
+    await screen.findByLabelText('Title');
+    fireEvent.click(screen.getByRole('button', { name: 'Choose save action' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Save & next' }));
+    await waitFor(() => expect(documentCoreMock).toHaveBeenCalledWith(2));
+    expect(documentsMock).toHaveBeenCalledWith(expect.objectContaining({ cursor: 'page-2' }));
   });
 
   it('moves list focus without changing the active document until Enter', async () => {

@@ -1595,6 +1595,25 @@
   border-radius: 0 var(--radius-sm) var(--radius-sm) 0;
 }
 
+.save-split-button {
+  display: inline-flex;
+}
+
+.save-split-button > button:first-child {
+  border-radius: var(--radius-sm) 0 0 var(--radius-sm);
+}
+
+.save-split-button > button + button {
+  width: 2.2rem;
+  padding-inline: .35rem;
+  border-radius: 0 var(--radius-sm) var(--radius-sm) 0;
+}
+
+.save-split-menu button:disabled {
+  opacity: .5;
+  cursor: not-allowed;
+}
+
 .workspace-popover {
   z-index: 100;
   width: 14rem;

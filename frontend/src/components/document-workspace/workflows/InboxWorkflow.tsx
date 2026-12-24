@@ -7,7 +7,6 @@ import {
   FileClock,
   Minimize2,
   RefreshCw,
-  Save,
 } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useParams, useSearchParams } from 'react-router-dom';
@@ -18,6 +17,7 @@ import DocumentActionsTab from '../tabs/DocumentActionsTab';
 import DocumentNotesHistory from '../../DocumentNotesHistory';
 import DocumentMetadataTab from '../tabs/DocumentMetadataTab';
 import DocumentDetailsFields, { type MetadataCheck } from '../DocumentDetailsFields';
+import SaveSplitButton from '../SaveSplitButton';
 import useUnsavedWorkspaceWarning from '../useUnsavedWorkspaceWarning';
 import {
   applyMetadataSuggestion, errorMessage, formatConflictValue, formatDate, initialMetadata, omitConflictField,
@@ -156,6 +156,7 @@ export default function InboxWorkflow() {
   const queueButtonRefs = useRef(new Map<number, HTMLButtonElement>());
   const queueRequestId = useRef(0);
   const requestId = useRef(0);
+  const saveAndNext = useRef(false);
   const queueViewRef = useRef({ queueLength: queue.length, queueQuery, queueFilter, queueSort });
   queueViewRef.current = { queueLength: queue.length, queueQuery, queueFilter, queueSort };
 
@@ -498,10 +499,12 @@ export default function InboxWorkflow() {
     setMetadata(applyMetadataSuggestion(metadata, suggestion));
   };
 
-  const performSave = async (payload: IntakeSavePayload) => {
+  const performSave = async (payload: IntakeSavePayload, advance = false) => {
     if (!core) return;
     const currentIndex = queue.findIndex((item) => item.id === core.document.id);
     const nextDocument = queue[currentIndex + 1] || queue[currentIndex - 1];
+    const visibleIndex = filteredQueue.findIndex((item) => item.id === core.document.id);
+    const nextVisible = visibleIndex >= 0 ? filteredQueue[visibleIndex + 1] : undefined;
     try {
       const response = await endpoints.intake.saveDocument(
         core.document.id,
@@ -515,7 +518,7 @@ export default function InboxWorkflow() {
         response.warnings?.length ? 'error' : 'success',
       );
       const refreshedQueue = await loadQueue(
-        Math.max(1, Math.ceil(queue.length / QUEUE_PAGE_SIZE)),
+        Math.max(1, Math.ceil(queue.length / QUEUE_PAGE_SIZE)) + (advance && !nextVisible && nextQueueCursor ? 1 : 0),
         queueQuery,
         queueFilter,
         queueSort,
@@ -530,6 +533,17 @@ export default function InboxWorkflow() {
           setSelectedId(null);
           updateUrl(null);
           setCore(null);
+        }
+      } else if (advance && (nextVisible || nextQueueCursor)) {
+        const refreshedIndex = refreshedQueue.findIndex((item) => item.id === core.document.id);
+        const target = nextVisible
+          ? refreshedQueue.find((item) => item.id === nextVisible.id)
+          : refreshedIndex >= 0 ? refreshedQueue[refreshedIndex + 1] : undefined;
+        if (target) {
+          activateDocument(target.id);
+        } else {
+          await loadDocument(core.document.id);
+          showToast('Changes saved, but the next document is unavailable. Refresh the queue and try again.', 'error');
         }
       } else {
         const refreshedCurrent = refreshedQueue.find((item) => item.id === core.document.id);
@@ -557,8 +571,9 @@ export default function InboxWorkflow() {
     }
   };
 
-  const save = async (disposition: Disposition) => {
+  const save = async (disposition: Disposition, advance = false) => {
     if (!core || !metadata || !baseline) return;
+    saveAndNext.current = advance;
     setBusyKey(disposition);
     try {
       const patches = sparseMetadataPatch(metadata, baseline, core, accountIdentifierClass);
@@ -570,7 +585,7 @@ export default function InboxWorkflow() {
           ? Object.fromEntries(pendingActions.map((action) => [action.id, action.version]))
           : {},
         initiated_by: 'owl-intake-review',
-      });
+      }, advance);
     } catch (error) {
       showToast(errorMessage(error), 'error');
     } finally {
@@ -595,7 +610,7 @@ export default function InboxWorkflow() {
         expected_modified: writeConflict.details.current_modified,
         metadata: metadataPatch,
         base_metadata: basePatch,
-      });
+      }, saveAndNext.current);
     } finally {
       setBusyKey('');
     }
@@ -1018,7 +1033,12 @@ export default function InboxWorkflow() {
                 {core && !core.write_enabled ? <span className="intake-write-warning">Paperless writes are disabled.</span> : null}
               </div>
               <div className="intake-footer-actions">
-                <Button disabled={!core?.write_enabled || Boolean(busyKey) || actionPanelDirty} onClick={() => void save('save')}><Save size={16} /> Save changes</Button>
+                <SaveSplitButton
+                  disabled={!core?.write_enabled || Boolean(busyKey) || actionPanelDirty}
+                  canNext={filteredQueue.findIndex((item) => item.id === selectedId) >= 0
+                    && (filteredQueue.findIndex((item) => item.id === selectedId) < filteredQueue.length - 1 || Boolean(nextQueueCursor))}
+                  onSave={(choice) => void save('save', choice === 'next')}
+                />
                 {pendingActions.length ? (
                   <>
                     <Button disabled={!core?.write_enabled || Boolean(busyKey) || actionPanelDirty} onClick={() => void save('file_only')}><FileCheck2 size={16} /> File only</Button>

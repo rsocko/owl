@@ -11,6 +11,11 @@ The results show the total document count and page count. Previous and next
 document controls follow the current filtered order across pages in both
 standalone and Split detail views. They are disabled while changes are unsaved
 or a document operation is in progress.
+The Details editor's save split button also offers **Save & next**, which saves
+before following that same filtered order. The last selected save action is
+the main button for the browser session. If no next document is available, the
+main button saves in place. Save errors and warnings remain visible instead of
+automatically leaving the document.
 
 These endpoints are separate from the existing `GET /api/document-views`
 configured launcher, which remains unchanged. They use the configured Paperless

@@ -42,6 +42,7 @@ const checkExtractionStorage = new Map<string, string>();
 
 beforeEach(() => {
   vi.resetAllMocks();
+  window.sessionStorage.clear();
   checkExtractionStorage.clear();
   Object.defineProperty(window, 'localStorage', {
     configurable: true,
@@ -62,6 +63,52 @@ beforeEach(() => {
 });
 
 describe('saved Paperless suggestions', () => {
+  it('advances only after a successful save and retains the session choice', async () => {
+    const advance = vi.fn();
+    const view = render(<DocumentDetailsEditor documentId={42} onDirtyChange={vi.fn()} onSaved={vi.fn()}
+      onSaveAndNext={advance} canSaveAndNext />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Paperless title' }));
+    vi.mocked(endpoints.intake.saveDocument).mockRejectedValueOnce(new Error('Save failed'));
+    fireEvent.click(screen.getByRole('button', { name: 'Choose save action' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Save & next' }));
+    expect(await screen.findByText(/Could not save changes: Save failed/)).toBeInTheDocument();
+    expect(advance).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: 'Save & next' }));
+    await waitFor(() => expect(advance).toHaveBeenCalledTimes(1));
+    view.unmount();
+    render(<DocumentDetailsEditor documentId={42} onDirtyChange={vi.fn()} onSaved={vi.fn()}
+      onSaveAndNext={advance} canSaveAndNext />);
+    expect(await screen.findByRole('button', { name: 'Save & next' })).toBeInTheDocument();
+  });
+
+  it('keeps warnings visible instead of advancing after a save', async () => {
+    const advance = vi.fn();
+    vi.mocked(endpoints.intake.saveDocument).mockResolvedValueOnce({ warnings: [{ message: 'Check the metadata.' }] });
+    render(<DocumentDetailsEditor documentId={42} onDirtyChange={vi.fn()} onSaved={vi.fn()}
+      onSaveAndNext={advance} canSaveAndNext />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Paperless title' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Choose save action' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Save & next' }));
+    expect(await screen.findByText(/Review the warnings before moving/)).toBeInTheDocument();
+    expect(advance).not.toHaveBeenCalled();
+  });
+
+  it('saves in place at the end without losing the remembered next choice', async () => {
+    window.sessionStorage.setItem('owl_document_save_choice', 'next');
+    const advance = vi.fn();
+    const view = render(<DocumentDetailsEditor documentId={42} onDirtyChange={vi.fn()} onSaved={vi.fn()}
+      onSaveAndNext={advance} canSaveAndNext={false} />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Paperless title' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Choose save action' }));
+    expect(screen.getByRole('button', { name: 'Save & next' })).toBeDisabled();
+    fireEvent.click(screen.getAllByRole('button', { name: 'Save changes' })[0]);
+    await waitFor(() => expect(endpoints.intake.saveDocument).toHaveBeenCalled());
+    expect(advance).not.toHaveBeenCalled();
+    view.unmount();
+    render(<DocumentDetailsEditor documentId={42} onDirtyChange={vi.fn()} onSaved={vi.fn()}
+      onSaveAndNext={advance} canSaveAndNext />);
+    expect(await screen.findByRole('button', { name: 'Save & next' })).toBeInTheDocument();
+  });
   it('explains how to request suggestions when none are saved', async () => {
     vi.mocked(endpoints.intake.documentSuggestions).mockResolvedValueOnce({
       suggestions: [], suggestion_sources: {}, cached: false, has_snapshot: false, stale: false,
