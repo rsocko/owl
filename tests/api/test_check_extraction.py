@@ -126,6 +126,62 @@ def test_received_check_suggests_payer_not_payee():
     assert correspondent["id"] is None
 
 
+def test_correspondent_reading_offers_ranked_existing_matches_without_creating_them():
+    catalog = taxonomies()
+    catalog["correspondents"] = [
+        {"id": 8, "name": "William Raveis Real Estate"},
+        {"id": 9, "name": "William Raveis RE Home Services"},
+        {"id": 10, "name": "Unrelated Clinic"},
+    ]
+    result = extraction.check_suggestions(
+        reading(payee={"value": "William Raveis RE & Home Serv.", "legible": True}),
+        {},
+        catalog,
+        [],
+    )
+    assert result["recognized_correspondent"] == "William Raveis RE & Home Serv."
+    matches = [item for item in result["suggestions"] if item["field"] == "correspondent"]
+    assert matches[0]["create"] is True
+    assert [item["id"] for item in matches[1:]] == [9, 8]
+    assert all(item["possible_match"] for item in matches[1:])
+
+
+def test_correspondent_matching_respects_exact_unclear_and_received_readings():
+    catalog = taxonomies()
+    catalog["correspondents"].append({"id": 6, "name": "Example Clinics"})
+    exact = extraction.check_suggestions(reading(), {"correspondent": 4}, catalog, [])
+    assert exact["recognized_correspondent"] == "Example Clinic"
+    assert not any(item["field"] == "correspondent" for item in exact["suggestions"])
+
+    unclear = extraction.check_suggestions(
+        reading(payee={"value": "Example Clinic", "legible": False}), {}, catalog, []
+    )
+    assert unclear["recognized_correspondent"] is None
+    assert not any(item["field"] == "correspondent" for item in unclear["suggestions"])
+
+    received = extraction.check_suggestions(
+        reading(direction="received", payer={"value": "Example Clinics", "legible": True}),
+        {},
+        catalog,
+        [],
+    )
+    assert received["recognized_correspondent"] == "Example Clinics"
+    assert next(item for item in received["suggestions"] if item["field"] == "correspondent")["id"] == 6
+
+
+def test_correspondent_fuzzy_matches_are_capped_and_short_readings_are_not_matched():
+    catalog = taxonomies()
+    catalog["correspondents"] = [
+        {"id": n, "name": f"Example Clinic {n}"} for n in range(1, 6)
+    ]
+    result = extraction.check_suggestions(reading(), {}, catalog, [])
+    assert len([item for item in result["suggestions"] if item.get("possible_match")]) == 3
+    short = extraction.check_suggestions(
+        reading(payee={"value": "Ex", "legible": True}), {}, catalog, []
+    )
+    assert not any(item.get("possible_match") for item in short["suggestions"])
+
+
 def test_existing_amount_field_and_ambiguous_fields():
     fields = [
         {

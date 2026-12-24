@@ -87,7 +87,7 @@ function SuggestionLinks({
           title={suggestion.source === 'check_extraction' ? 'OWL check extraction suggestion'
             : suggestion.source === 'paperless_ai' ? 'Paperless AI suggestion' : 'Paperless suggestion'}
         >
-          {suggestion.name}{suggestion.create ? ' (new)' : ''}
+          {suggestion.name}{suggestion.create ? ' (new)' : suggestion.possible_match ? ' (possible match)' : ''}
         </button>
       ))}
     </div>
@@ -340,7 +340,7 @@ function TagPicker({
 
 export default function DocumentDetailsFields({
   core, metadata, setMetadata, accountIdentifierClass, setAccountIdentifierClass,
-  suggestions, suggestionSources, suggestionsCached, suggestionsAvailable, suggestionsStale, loadingSuggestions, suggestionError,
+  suggestions, recognizedCorrespondent, suggestionSources, suggestionsCached, suggestionsAvailable, suggestionsStale, loadingSuggestions, suggestionError,
   busyKey, createTaxonomy, applySuggestion, onRefreshSuggestions,
 }: {
   core: IntakeCore;
@@ -349,6 +349,7 @@ export default function DocumentDetailsFields({
   accountIdentifierClass: AccountIdentifierClass;
   setAccountIdentifierClass: Dispatch<SetStateAction<AccountIdentifierClass>>;
   suggestions: Suggestion[];
+  recognizedCorrespondent?: string | null;
   suggestionSources: Record<string, { available: boolean; error?: string | null }>;
   suggestionsCached: boolean;
   suggestionsAvailable: boolean;
@@ -449,6 +450,7 @@ export default function DocumentDetailsFields({
                             <InlineField label="Correspondent" value={nameFor(core.taxonomies.correspondents, metadata.correspondent)} disabled={!core.write_enabled}>
                             <CreatableCombobox label="Correspondent" value={metadata.correspondent} values={core.taxonomies.correspondents} disabled={!core.write_enabled} onChange={(value) => setMetadata({ ...metadata, correspondent: value })} onCreate={(name) => createTaxonomy('correspondent', name)} />
                             </InlineField>
+                            {recognizedCorrespondent ? <div className="intake-field-suggestions"><span>Read from check: {recognizedCorrespondent}</span></div> : null}
                             <SuggestionLinks field="correspondent" suggestions={suggestions} busy={!core.write_enabled || busyKey.startsWith('suggestion-')} onApply={(suggestion) => void applySuggestion(suggestion)} />
                           </div>
                         </div>

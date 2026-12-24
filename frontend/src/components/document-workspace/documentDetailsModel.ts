@@ -17,6 +17,7 @@ export interface Suggestion {
   name: string;
   value?: string;
   create?: boolean;
+  possible_match?: boolean;
   label?: string;
 }
 
@@ -24,6 +25,7 @@ export interface CheckExtractionResult {
   document_id: number;
   source_modified: string;
   suggestions: Suggestion[];
+  recognized_correspondent?: string | null;
   warnings: string[];
   direction: 'issued' | 'received' | 'unknown';
   page: number;

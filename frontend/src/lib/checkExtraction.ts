@@ -39,6 +39,7 @@ function isSuggestion(value: unknown): value is Suggestion {
     && (value.id == null || (typeof value.id === 'number' && Number.isSafeInteger(value.id) && value.id > 0))
     && (value.value == null || typeof value.value === 'string')
     && (value.create == null || typeof value.create === 'boolean')
+    && (value.possible_match == null || typeof value.possible_match === 'boolean')
     && (value.label == null || typeof value.label === 'string')
     && (value.field !== 'custom_fields' || (typeof value.id === 'number' && typeof value.value === 'string'));
 }
@@ -47,6 +48,7 @@ function isResult(value: unknown): value is CheckExtractionResult {
   return isRecord(value) && typeof value.document_id === 'number' && value.document_id > 0
     && typeof value.source_modified === 'string' && value.page === 1
     && ['issued', 'received', 'unknown'].includes(String(value.direction))
+    && (value.recognized_correspondent == null || typeof value.recognized_correspondent === 'string')
     && Array.isArray(value.suggestions) && value.suggestions.every(isSuggestion)
     && Array.isArray(value.warnings) && value.warnings.every((warning) => typeof warning === 'string');
 }
