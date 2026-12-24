@@ -30,6 +30,8 @@ export default function DocumentDetailsEditor({
   const [suggestions, setSuggestions] = useState<Suggestion[]>([]);
   const [sources, setSources] = useState<Record<string, { available: boolean; error?: string | null }>>({});
   const [cached, setCached] = useState(false);
+  const [suggestionsAvailable, setSuggestionsAvailable] = useState(false);
+  const [suggestionsStale, setSuggestionsStale] = useState(false);
   const [loading, setLoading] = useState(true);
   const [loadingSuggestions, setLoadingSuggestions] = useState(true);
   const [error, setError] = useState('');
@@ -78,10 +80,14 @@ export default function DocumentDetailsEditor({
         suggestions: Suggestion[];
         suggestion_sources: Record<string, { available: boolean; error?: string | null }>;
         cached: boolean;
+        has_snapshot: boolean;
+        stale: boolean;
       };
       setSuggestions(result.suggestions);
       setSources(result.suggestion_sources);
       setCached(result.cached);
+      setSuggestionsAvailable(result.has_snapshot);
+      setSuggestionsStale(result.stale);
     } catch (suggestionsError) {
       setSuggestionError(errorMessage(suggestionsError));
     } finally {
@@ -199,7 +205,11 @@ export default function DocumentDetailsEditor({
         setSuggestions(response.suggestions);
         setSources(response.suggestion_sources);
         setCached(false);
+        setSuggestionsAvailable(true);
+        setSuggestionsStale(false);
         setSuggestionError('');
+      } else if (suggestionsAvailable && response.core.document.modified !== core.document.modified) {
+        await loadSuggestions();
       }
       setMessage('Metadata analysis refreshed.');
       onSaved();
@@ -253,6 +263,7 @@ export default function DocumentDetailsEditor({
         ? `Changes saved. ${response.warnings.map((warning) => warning.message).join(' ')}`
         : 'Changes saved.');
       await load();
+      await loadSuggestions();
       onSaved();
     } catch (saveError) {
       const details = sourceConflictDetails(saveError);
@@ -355,6 +366,7 @@ export default function DocumentDetailsEditor({
         core={{ ...core, write_enabled: core.write_enabled && !busy }} metadata={metadata} setMetadata={setMetadata}
         accountIdentifierClass={accountClass} setAccountIdentifierClass={setAccountClass}
         suggestions={[...suggestions, ...(checkExtraction?.suggestions || [])]} suggestionSources={sources} suggestionsCached={cached}
+        suggestionsAvailable={suggestionsAvailable} suggestionsStale={suggestionsStale}
         loadingSuggestions={loadingSuggestions} suggestionError={suggestionError} busyKey={busy ? 'suggestion-busy' : ''}
         createTaxonomy={createTaxonomy} applySuggestion={applySuggestion} onRefreshSuggestions={(check) => void checkMetadata(check)}
       />

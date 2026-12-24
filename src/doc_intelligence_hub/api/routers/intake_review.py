@@ -1105,24 +1105,36 @@ async def _suggestions_for_document(
     taxonomies: dict[str, list[dict[str, Any]]],
     *,
     force: bool = False,
-) -> tuple[list[dict[str, Any]], dict[str, dict[str, Any]], bool]:
+) -> tuple[list[dict[str, Any]], dict[str, dict[str, Any]], bool, bool]:
     init_db()
     db = get_session()
     source_modified = str(document.get("modified") or "")
     try:
         snapshot = db.get(IntakeSuggestionSnapshot, int(document["id"]))
-        if (
-            not force
-            and snapshot
-            and snapshot.source_modified == source_modified
-            and _utcnow_naive() - snapshot.fetched_at < _SUGGESTION_CACHE_TTL
-            and all(state.get("available") for state in (snapshot.source_states or {}).values())
-        ):
+        if not force and snapshot:
+            suggestions = _sanitize_tag_suggestions(list(snapshot.suggestions or []), taxonomies)
+            suggestions = [
+                suggestion
+                for suggestion in suggestions
+                if not (
+                    suggestion.get("field") in ("correspondent", "document_type", "storage_path")
+                    and suggestion.get("id") is not None
+                    and suggestion["id"] == document.get(suggestion["field"])
+                    or suggestion.get("field") == "tags"
+                    and suggestion.get("id") in (document.get("tags") or [])
+                    or suggestion.get("field") in ("title", "created")
+                    and suggestion.get("value") == document.get(suggestion["field"])
+                )
+            ]
             return (
-                _sanitize_tag_suggestions(list(snapshot.suggestions or []), taxonomies),
+                suggestions,
                 dict(snapshot.source_states or {}),
                 True,
+                snapshot.source_modified != source_modified
+                or _utcnow_naive() - snapshot.fetched_at >= _SUGGESTION_CACHE_TTL,
             )
+        if not force:
+            return [], {}, False, False
 
         catalogs = {
             key: _catalog_map(taxonomies[key])
@@ -1170,7 +1182,7 @@ async def _suggestions_for_document(
         snapshot.source_states = source_states
         snapshot.fetched_at = _utcnow_naive()
         db.commit()
-        return suggestions, source_states, False
+        return suggestions, source_states, False, False
     finally:
         db.close()
 
@@ -1233,9 +1245,12 @@ async def _document_detail(request: Request, document_id: int) -> dict[str, Any]
             )
         except Exception as exc:
             _raise_paperless_error(exc, "loading the intake document")
-        suggestions, suggestion_sources, suggestion_cached = await _suggestions_for_document(
-            client, document, taxonomies
-        )
+        (
+            suggestions,
+            suggestion_sources,
+            suggestion_cached,
+            suggestion_stale,
+        ) = await _suggestions_for_document(client, document, taxonomies)
         action_payload = _action_and_quality_payload(document_id)
         return {
             "document": _native_document_payload(document, taxonomies, content=content),
@@ -1243,6 +1258,7 @@ async def _document_detail(request: Request, document_id: int) -> dict[str, Any]
             "suggestions": suggestions,
             "suggestion_sources": suggestion_sources,
             "suggestions_cached": suggestion_cached,
+            "suggestions_stale": suggestion_stale,
             "actions": action_payload["actions"],
             "ocr": {
                 **action_payload["ocr_quality"],
@@ -2419,7 +2435,7 @@ async def get_intake_document_suggestions(
                 client.get_document(document_id),
                 _load_taxonomies(client),
             )
-            suggestions, sources, cached = await _suggestions_for_document(
+            suggestions, sources, cached, stale = await _suggestions_for_document(
                 client, document, taxonomies, force=refresh
             )
         except HTTPException:
@@ -2430,6 +2446,8 @@ async def get_intake_document_suggestions(
             "suggestions": suggestions,
             "suggestion_sources": sources,
             "cached": cached,
+            "has_snapshot": cached or refresh,
+            "stale": stale,
             "source_modified": document.get("modified"),
         }
     finally:
@@ -2934,7 +2952,7 @@ async def refresh_intake_analysis(
         if _needs_account_identifier_recovery(document, taxonomies["custom_fields"]):
             content = await client.get_document_content(document_id)
         if refresh_suggestions:
-            suggestions, sources, _ = await _suggestions_for_document(
+            suggestions, sources, _, _ = await _suggestions_for_document(
                 client, document, taxonomies, force=True
             )
     finally:

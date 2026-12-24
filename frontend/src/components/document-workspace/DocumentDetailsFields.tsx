@@ -340,7 +340,7 @@ function TagPicker({
 
 export default function DocumentDetailsFields({
   core, metadata, setMetadata, accountIdentifierClass, setAccountIdentifierClass,
-  suggestions, suggestionSources, suggestionsCached, loadingSuggestions, suggestionError,
+  suggestions, suggestionSources, suggestionsCached, suggestionsAvailable, suggestionsStale, loadingSuggestions, suggestionError,
   busyKey, createTaxonomy, applySuggestion, onRefreshSuggestions,
 }: {
   core: IntakeCore;
@@ -351,6 +351,8 @@ export default function DocumentDetailsFields({
   suggestions: Suggestion[];
   suggestionSources: Record<string, { available: boolean; error?: string | null }>;
   suggestionsCached: boolean;
+  suggestionsAvailable: boolean;
+  suggestionsStale: boolean;
   loadingSuggestions: boolean;
   suggestionError: string;
   busyKey: string;
@@ -402,12 +404,19 @@ export default function DocumentDetailsFields({
                             <RefreshCw size={15} /> {busyKey === 'refresh' ? 'Checking metadata…' : 'Re-check metadata'}
                           </button>
                         </div> : null}
-                        {loadingSuggestions ? <div className="intake-inline-state"><RefreshCw className="intake-spin" size={15} /> Loading Paperless suggestions in the background…</div> : null}
+                        {loadingSuggestions ? <div className="intake-inline-state"><RefreshCw className="intake-spin" size={15} /> Loading Paperless suggestions…</div> : null}
                         {suggestionError ? <div className="intake-inline-error">Suggestions unavailable: {suggestionError}</div> : null}
-                        {!loadingSuggestions && !suggestionError && !suggestions.length ? (
+                        {!loadingSuggestions && !suggestionError && !suggestionsAvailable ? (
+                          <div className="intake-inline-state">No saved Paperless suggestions. Select Paperless and re-check metadata to get suggestions.</div>
+                        ) : null}
+                        {!loadingSuggestions && !suggestionError && suggestionsAvailable && suggestionsCached ? (
+                          <div className="intake-inline-state">
+                            {suggestionsStale ? 'Saved Paperless suggestions may be out of date. Re-check metadata to update them.' : 'Showing saved Paperless suggestions.'}
+                          </div>
+                        ) : null}
+                        {!loadingSuggestions && !suggestionError && suggestionsAvailable && !suggestions.length ? (
                           <div className="intake-inline-state">
                             No unapplied suggestions.
-                            {suggestionsCached ? ' Checked from the saved analysis.' : ''}
                           </div>
                         ) : null}
                         {!loadingSuggestions && !suggestionError && Object.values(suggestionSources).some((state) => !state.available)

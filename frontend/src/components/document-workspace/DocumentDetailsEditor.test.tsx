@@ -61,6 +61,52 @@ beforeEach(() => {
   vi.mocked(endpoints.intake.saveDocument).mockResolvedValue({});
 });
 
+describe('saved Paperless suggestions', () => {
+  it('explains how to request suggestions when none are saved', async () => {
+    vi.mocked(endpoints.intake.documentSuggestions).mockResolvedValueOnce({
+      suggestions: [], suggestion_sources: {}, cached: false, has_snapshot: false, stale: false,
+    });
+    render(<DocumentDetailsEditor documentId={42} onDirtyChange={vi.fn()} onSaved={vi.fn()} />);
+    expect(await screen.findByText(/No saved Paperless suggestions/)).toBeInTheDocument();
+    expect(endpoints.intake.documentSuggestions).toHaveBeenCalledWith(42, false);
+
+    vi.mocked(endpoints.intake.documentSuggestions).mockResolvedValueOnce({
+      suggestions: [], suggestion_sources: {}, cached: false, has_snapshot: true, stale: false,
+    });
+    fireEvent.change(screen.getByLabelText('Check with'), { target: { value: 'paperless' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Re-check metadata' }));
+    await waitFor(() => expect(endpoints.intake.documentSuggestions).toHaveBeenCalledWith(42, true));
+    expect(await screen.findByText('No unapplied suggestions.')).toBeInTheDocument();
+  });
+
+  it('shows stale saved suggestions with a warning', async () => {
+    vi.mocked(endpoints.intake.documentSuggestions).mockResolvedValueOnce({
+      suggestions: [{ field: 'title', source: 'paperless_ai', name: 'Saved title', value: 'Saved title' }],
+      suggestion_sources: {}, cached: true, has_snapshot: true, stale: true,
+    });
+    render(<DocumentDetailsEditor documentId={42} onDirtyChange={vi.fn()} onSaved={vi.fn()} />);
+    expect(await screen.findByText(/Saved Paperless suggestions may be out of date/)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Saved title' })).toBeInTheDocument();
+  });
+
+  it('reloads saved suggestions after saving metadata', async () => {
+    vi.mocked(endpoints.intake.documentSuggestions)
+      .mockResolvedValueOnce({
+        suggestions: [{ field: 'title', source: 'paperless_ai', name: 'Saved title', value: 'Saved title' }],
+        suggestion_sources: {}, cached: true, has_snapshot: true, stale: false,
+      })
+      .mockResolvedValueOnce({
+        suggestions: [], suggestion_sources: {}, cached: true, has_snapshot: true, stale: true,
+      });
+    render(<DocumentDetailsEditor documentId={42} onDirtyChange={vi.fn()} onSaved={vi.fn()} />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Saved title' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
+    expect(await screen.findByText(/Saved Paperless suggestions may be out of date/)).toBeInTheDocument();
+    expect(endpoints.intake.documentSuggestions).toHaveBeenCalledTimes(2);
+    expect(endpoints.intake.documentSuggestions).not.toHaveBeenCalledWith(42, true);
+  });
+});
+
 async function openAndExtract() {
   render(<DocumentDetailsEditor documentId={42} onDirtyChange={vi.fn()} onSaved={vi.fn()} />);
   fireEvent.click(await screen.findByRole('button', { name: 'Extract check details' }));
