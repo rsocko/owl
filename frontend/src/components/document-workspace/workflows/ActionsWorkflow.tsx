@@ -752,7 +752,7 @@ export default function ActionsWorkflow() {
   if (error) return <ErrorState message={error} onRetry={() => void loadData()} />;
 
   const previewUrl = selectedAction?.document_id
-    ? `${endpoints.documents.previewUrl(selectedAction.document_id)}#page=1&zoom=page-width`
+    ? `${endpoints.documents.previewUrl(selectedAction.document_id)}#page=1&view=FitH`
     : '';
   const relatedDocuments = selectedAction?.linked_documents?.filter(
     (document) => document.document_id !== selectedGroup?.documentId,
@@ -1131,8 +1131,8 @@ export default function ActionsWorkflow() {
               setTab(value as WorkspaceTab);
             }}
             headerActions={metadataControls}
-            previewUrl={`${endpoints.documents.previewUrl(selectedTodo.id)}#page=1&zoom=page-width`}
-            preview={<DocumentPreviewPane title={(liveDocument ? liveDocument.title : selectedTodo.title) || `Document #${selectedTodo.id}`} previewUrl={`${endpoints.documents.previewUrl(selectedTodo.id)}#page=1&zoom=page-width`} />}
+            previewUrl={`${endpoints.documents.previewUrl(selectedTodo.id)}#page=1&view=FitH`}
+            preview={<DocumentPreviewPane title={(liveDocument ? liveDocument.title : selectedTodo.title) || `Document #${selectedTodo.id}`} previewUrl={`${endpoints.documents.previewUrl(selectedTodo.id)}#page=1&view=FitH`} />}
             tabs={[{
               key: 'metadata',
               label: 'Details',

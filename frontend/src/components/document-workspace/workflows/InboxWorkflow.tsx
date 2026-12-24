@@ -161,6 +161,7 @@ export default function InboxWorkflow() {
   queueViewRef.current = { queueLength: queue.length, queueQuery, queueFilter, queueSort };
 
   const dirty = useMemo(() => Boolean(metadata && baseline && JSON.stringify(metadata) !== JSON.stringify(baseline)), [baseline, metadata]);
+  const saving = ['save', 'file_only', 'confirm_and_file', 'resolve-conflict'].includes(busyKey);
   useUnsavedWorkspaceWarning(dirty || actionPanelDirty);
   const pendingActions = actions.filter((action) => !['completed', 'not_an_action', 'dismissed'].includes(action.status));
   const selectedQueueItem = queue.find((item) => item.id === selectedId);
@@ -412,6 +413,7 @@ export default function InboxWorkflow() {
   };
 
   const selectDocument = (id: number) => {
+    if (saving) return;
     if (actionPanelDirty) {
       showToast('Save or discard action edits before opening another document.', 'error');
       return;
@@ -751,7 +753,7 @@ export default function InboxWorkflow() {
   };
 
   const previewUrl = selectedId
-    ? `${core?.preview_url || `/api/statements/documents/${selectedId}/preview`}#page=1&zoom=page-width`
+    ? `${core?.preview_url || `/api/statements/documents/${selectedId}/preview`}#page=1&view=FitH`
     : '';
   const title = metadata?.title || core?.document.title || selectedQueueItem?.title || 'Loading document…';
   const analysisLabel = core?.analysis.status === 'fresh'
@@ -869,6 +871,7 @@ export default function InboxWorkflow() {
                   else queueButtonRefs.current.delete(item.id);
                 }}
                 type="button"
+                disabled={saving}
                 className={`intake-queue-item${item.id === selectedId ? ' active' : ''}`}
                 aria-current={item.id === selectedId ? 'true' : undefined}
                 onFocus={() => setFocusedId(item.id)}
@@ -969,7 +972,7 @@ export default function InboxWorkflow() {
                     loadingCore || !core || !metadata ? <SkeletonLoader variant="detail-panel" /> : (
                       <DocumentMetadataTab>
                       <DocumentDetailsFields
-                        core={{ ...core, write_enabled: core.write_enabled && busyKey !== 'refresh' }} metadata={metadata} setMetadata={setMetadata}
+                        core={{ ...core, write_enabled: core.write_enabled && !saving && busyKey !== 'refresh' }} metadata={metadata} setMetadata={setMetadata}
                         accountIdentifierClass={accountIdentifierClass} setAccountIdentifierClass={setAccountIdentifierClass}
                         suggestions={suggestions} suggestionSources={suggestionSources}
                         suggestionsCached={suggestionsCached} suggestionsAvailable={suggestionsAvailable}

@@ -44,7 +44,7 @@ describe('DocumentViewerModal navigation', () => {
     expect(screen.getByRole('link', { name: 'Open in OWL in new tab' })).toHaveAttribute('target', '_blank');
     fireEvent.keyDown(document, { key: 'Escape' });
     expect(screen.queryByRole('link', { name: 'Open in OWL in new tab' })).not.toBeInTheDocument();
-    expect(screen.getByRole('link', { name: 'PDF in new tab' })).toHaveAttribute('href', '/preview/42#page=1&zoom=page-width');
+    expect(screen.getByRole('link', { name: 'PDF in new tab' })).toHaveAttribute('href', '/preview/42#page=1&view=FitH');
     fireEvent.click(screen.getByRole('link', { name: 'Open in OWL' }));
     expect(screen.getByText('OWL document details')).toBeInTheDocument();
   });

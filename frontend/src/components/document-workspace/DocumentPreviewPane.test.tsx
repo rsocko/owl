@@ -29,8 +29,8 @@ describe('DocumentPreviewPane', () => {
     expect(screen.queryByTitle('Preview of Bill')).not.toBeInTheDocument();
     expect(screen.getByRole('link', { name: 'Check in Paperless' })).toHaveAttribute('href', 'https://paperless.test/documents/1/details');
     fireEvent.click(screen.getByRole('button', { name: 'Retry preview' }));
-    expect(await screen.findByTitle('Preview of Bill')).toHaveAttribute('src', 'blob:preview#page=1&zoom=page-width');
-    expect(screen.getByRole('link', { name: 'Open preview' })).toHaveAttribute('href', '/preview/1#page=1&zoom=page-width');
+    expect(await screen.findByTitle('Preview of Bill')).toHaveAttribute('src', 'blob:preview#page=1&view=FitH');
+    expect(screen.getByRole('link', { name: 'Open preview' })).toHaveAttribute('href', '/preview/1#page=1&view=FitH');
     expect(fetchMock).toHaveBeenCalledWith('/preview/1', expect.objectContaining({ signal: expect.any(AbortSignal) }));
     expect(availability).toHaveBeenCalledWith('available');
     unmount();
@@ -59,6 +59,14 @@ describe('DocumentPreviewPane', () => {
     }));
     render(<DocumentPreviewPane title="Bill" previewUrl="/preview/1#page=2&zoom=125" />);
     expect(await screen.findByTitle('Preview of Bill')).toHaveAttribute('src', 'blob:preview#page=2&zoom=125');
+  });
+
+  it('preserves an explicit PDF view setting', async () => {
+    fetchMock.mockResolvedValue(new Response('%PDF-1.4', {
+      headers: { 'content-type': 'application/pdf' },
+    }));
+    render(<DocumentPreviewPane title="Bill" previewUrl="/preview/1#view=Fit" />);
+    expect(await screen.findByTitle('Preview of Bill')).toHaveAttribute('src', 'blob:preview#view=Fit');
   });
 
   it('never shows a stale PDF when switching documents', async () => {
