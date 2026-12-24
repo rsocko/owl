@@ -1245,9 +1245,12 @@ async def _document_detail(request: Request, document_id: int) -> dict[str, Any]
             )
         except Exception as exc:
             _raise_paperless_error(exc, "loading the intake document")
-        suggestions, suggestion_sources, suggestion_cached, suggestion_stale = await _suggestions_for_document(
-            client, document, taxonomies
-        )
+        (
+            suggestions,
+            suggestion_sources,
+            suggestion_cached,
+            suggestion_stale,
+        ) = await _suggestions_for_document(client, document, taxonomies)
         action_payload = _action_and_quality_payload(document_id)
         return {
             "document": _native_document_payload(document, taxonomies, content=content),
