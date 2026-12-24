@@ -736,7 +736,7 @@ export default function InboxWorkflow() {
   };
 
   const previewUrl = selectedId
-    ? `${core?.preview_url || `/api/statements/documents/${selectedId}/preview`}#page=1&zoom=page-fit`
+    ? `${core?.preview_url || `/api/statements/documents/${selectedId}/preview`}#page=1&zoom=page-width`
     : '';
   const title = metadata?.title || core?.document.title || selectedQueueItem?.title || 'Loading document…';
   const analysisLabel = core?.analysis.status === 'fresh'

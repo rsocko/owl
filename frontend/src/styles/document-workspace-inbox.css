@@ -1262,8 +1262,10 @@
 }
 
 .intake-combobox-menu > button:hover,
+.intake-combobox-menu > button.is-active,
 .intake-combobox-menu > button:focus-visible,
 .intake-combobox-menu details > button:hover,
+.intake-combobox-menu details > button.is-active,
 .intake-combobox-menu details > button:focus-visible {
   background: var(--surface-hover);
   outline: 0;
