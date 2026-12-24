@@ -269,6 +269,27 @@ describe('DocumentWorkspace inbox mode', () => {
     expect(screen.getByLabelText('Title')).toHaveValue('Document 1');
   });
 
+  it('prevents edits and document switches while save and next is in flight', async () => {
+    let finishSave!: (value: { filed: boolean }) => void;
+    saveDocumentMock.mockReturnValueOnce(new Promise((resolve) => { finishSave = resolve; }));
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false);
+    renderPage();
+    const title = await screen.findByLabelText('Title');
+    fireEvent.change(title, { target: { value: 'Updated title' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Choose save action' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Save & next' }));
+    await waitFor(() => expect(title).toBeDisabled());
+    expect(screen.getByRole('button', { name: /Document 2/ })).toBeDisabled();
+    fireEvent.click(screen.getByRole('button', { name: /Document 2/ }));
+    expect(confirm).not.toHaveBeenCalled();
+    expect(documentCoreMock).not.toHaveBeenCalledWith(2);
+    finishSave({ filed: false });
+    await waitFor(() => expect(documentCoreMock).toHaveBeenCalledWith(2));
+    expect(await screen.findByLabelText('Title')).toHaveValue('Document 2');
+    expect(confirm).not.toHaveBeenCalled();
+    confirm.mockRestore();
+  });
+
   it('does not advance when saving fails', async () => {
     saveDocumentMock.mockRejectedValueOnce(new Error('Save failed'));
     renderPage();

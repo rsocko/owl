@@ -28,7 +28,7 @@ export default function DocumentViewerModal({
   paperlessUrl,
   onClose,
 }: DocumentViewerModalProps) {
-  const previewSrc = `${endpoints.documents.previewUrl(documentId)}#page=1&zoom=page-width`;
+  const previewSrc = `${endpoints.documents.previewUrl(documentId)}#page=1&view=FitH`;
   const downloadUrl = endpoints.documents.downloadUrl(documentId);
   const [openOptions, setOpenOptions] = useState(false);
   const [paperlessLookup, setPaperlessLookup] = useState<{

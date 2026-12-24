@@ -1277,7 +1277,7 @@ export default function ReviewWorkflow() {
                   activeTab={documentTab}
                   onTabChange={changeDocumentTab}
                   previewUrl={itemDocumentId(selectedItem)
-                    ? `${endpoints.documents.previewUrl(itemDocumentId(selectedItem) as number)}#page=1&zoom=page-width`
+                    ? `${endpoints.documents.previewUrl(itemDocumentId(selectedItem) as number)}#page=1&view=FitH`
                     : undefined}
                   tabs={[
                     { key: 'actions', label: 'Actions' },

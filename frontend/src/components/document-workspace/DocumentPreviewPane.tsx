@@ -101,7 +101,7 @@ export default function DocumentPreviewPane({
     );
   }
   const fragmentParams = new URLSearchParams(previewUrl.split('#')[1] || '');
-  if (!fragmentParams.has('zoom')) fragmentParams.set('zoom', 'page-width');
+  if (!fragmentParams.has('zoom') && !fragmentParams.has('view')) fragmentParams.set('view', 'FitH');
   const fragment = `#${fragmentParams.toString()}`;
   return (
     <>

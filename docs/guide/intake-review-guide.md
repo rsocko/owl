@@ -84,7 +84,10 @@ can be bookmarked or shared, for example
 
 Paperless remains authoritative. OWL loads the current `modified` revision and
 compares it again immediately before writeback. OWL sends only fields changed
-in the workspace, so unrelated Paperless edits are preserved.
+in the workspace. For **Save changes**, OWL applies a draft over a newer
+revision when the edited fields still match their loaded values, preserving
+unrelated Paperless edits, including background updates. Filing decisions
+still require review on a changed revision unless the request is a replay.
 
 If the same field changed in both places, OWL shows the loaded, current
 Paperless, and reviewed OWL values. Choose **Keep Paperless** or **Apply OWL**

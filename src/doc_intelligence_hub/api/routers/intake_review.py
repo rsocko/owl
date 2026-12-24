@@ -2556,7 +2556,17 @@ async def save_intake_document(
         replayed = current.get("modified") != body.expected_modified and is_idempotent_replay(
             current_values, proposed_values
         )
-        if current.get("modified") != body.expected_modified and not replayed:
+        safe_rebase = (
+            body.disposition == "save"
+            and bool(proposed_values)
+            and proposed_values.keys() <= loaded_values.keys()
+            and not build_write_conflicts(
+                loaded=loaded_values,
+                current=current_values,
+                proposed=proposed_values,
+            )
+        )
+        if current.get("modified") != body.expected_modified and not (replayed or safe_rebase):
             audit_paperless_write(
                 logger,
                 initiator=initiator,
