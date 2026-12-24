@@ -121,6 +121,13 @@ AI-generated tag names are not offered as suggestions; reviewers can still
 create a new tag explicitly by typing it into the tag control. This is enforced
 by OWL and does not require a Paperless setting change.
 
+Paperless suggestions are loaded from saved results when a document is opened;
+OWL does not run Paperless AI or ML automatically. If there are no saved
+results, choose **Paperless AI/ML only** (or **Paperless AI/ML and OWL AI**)
+and select **Re-check metadata** to request them. Saved results are marked
+potentially out of date after six hours or when the Paperless document changes.
+Re-checking explicitly replaces them with new results.
+
 Durable review fields such as Document Amount, Document Due Date, and Account
 Identifier are editable in the metadata panel. Account Identifier shows the
 exact Paperless value in this trusted review flow and requires an identifier
@@ -163,9 +170,9 @@ searchable OCR already stored in Paperless. Deeper PDF geometry and overlay
 analysis remain explicit through **Inspect OCR**. The searchable-text preview
 is collapsed by default so assessment evidence and actions stay above the fold.
 
-Suggestions are cached by document ID and Paperless `modified` revision for up
-to six hours. Changing the source revision or re-checking with Paperless
-bypasses the snapshot.
+Suggestions remain saved by document ID until Paperless is explicitly
+re-checked. OWL flags the snapshot as potentially stale after six hours or a
+change to the Paperless document.
 
 In Details, **Re-check metadata** can run Paperless AI/ML suggestions, OWL AI
 action analysis, or both. OWL analysis can update extracted metadata and
@@ -214,7 +221,7 @@ available in the document header and expanded viewer.
 | `GET /api/intake/documents` | List documents tagged `Inbox` |
 | `GET /api/intake/documents/{id}` | Load the review contract |
 | `GET /api/intake/documents/{id}/core` | Load source metadata and taxonomies |
-| `GET /api/intake/documents/{id}/suggestions` | Load revision-cached suggestions |
+| `GET /api/intake/documents/{id}/suggestions` | Load saved suggestions; `?refresh=true` requests new Paperless suggestions |
 | `GET /api/intake/documents/{id}/actions` | Load actions and analysis state |
 | `GET /api/intake/documents/{id}/ocr` | Load current searchable text (legacy quality fields remain compatibility-only) |
 | `GET /api/ocr-quality/documents/{id}` | Load the authoritative multidimensional OCR assessment |

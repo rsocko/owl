@@ -125,6 +125,8 @@ export default function InboxWorkflow() {
   const [suggestions, setSuggestions] = useState<Suggestion[]>([]);
   const [suggestionSources, setSuggestionSources] = useState<Record<string, { available: boolean; error?: string | null }>>({});
   const [suggestionsCached, setSuggestionsCached] = useState(false);
+  const [suggestionsAvailable, setSuggestionsAvailable] = useState(false);
+  const [suggestionsStale, setSuggestionsStale] = useState(false);
   const [actions, setActions] = useState<IntakeAction[]>([]);
   const [selectedActionId, setSelectedActionId] = useState<number | null>(null);
   const [actionEditorDirty, setActionPanelDirty] = useState(false);
@@ -255,6 +257,10 @@ export default function InboxWorkflow() {
     setBaseline(null);
     setAccountIdentifierClass('service_account');
     setSuggestions([]);
+    setSuggestionsCached(false);
+    setSuggestionsAvailable(false);
+    setSuggestionsStale(false);
+    setSuggestionSources({});
     setActions([]);
     setCoreError('');
     setSuggestionError('');
@@ -289,10 +295,14 @@ export default function InboxWorkflow() {
           suggestions: Suggestion[];
           suggestion_sources: Record<string, { available: boolean; error?: string | null }>;
           cached: boolean;
+          has_snapshot: boolean;
+          stale: boolean;
         };
         setSuggestions(result.suggestions);
         setSuggestionSources(result.suggestion_sources);
         setSuggestionsCached(result.cached);
+        setSuggestionsAvailable(result.has_snapshot);
+        setSuggestionsStale(result.stale);
       })
       .catch((error) => {
         if (requestId.current === currentRequest) setSuggestionError(errorMessage(error));
@@ -654,11 +664,15 @@ export default function InboxWorkflow() {
           suggestions: Suggestion[];
           suggestion_sources: Record<string, { available: boolean; error?: string | null }>;
           cached: boolean;
+          has_snapshot: boolean;
+          stale: boolean;
         };
         if (requestId.current !== currentRequest) return;
         setSuggestions(response.suggestions);
         setSuggestionSources(response.suggestion_sources);
         setSuggestionsCached(response.cached);
+        setSuggestionsAvailable(response.has_snapshot);
+        setSuggestionsStale(response.stale);
       } catch (error) {
         if (requestId.current === currentRequest) setSuggestionError(errorMessage(error));
       } finally {
@@ -704,7 +718,12 @@ export default function InboxWorkflow() {
         setSuggestions(response.suggestions);
         setSuggestionSources(response.suggestion_sources);
         setSuggestionsCached(false);
+        setSuggestionsAvailable(true);
+        setSuggestionsStale(false);
         setSuggestionError('');
+      } else if (suggestionsAvailable && response.core.document.modified !== core.document.modified) {
+        setSuggestionsCached(true);
+        setSuggestionsStale(true);
       }
       ocrSummary.reload();
       setRelationshipRefreshKey((current) => current + 1);
@@ -938,7 +957,8 @@ export default function InboxWorkflow() {
                         core={{ ...core, write_enabled: core.write_enabled && busyKey !== 'refresh' }} metadata={metadata} setMetadata={setMetadata}
                         accountIdentifierClass={accountIdentifierClass} setAccountIdentifierClass={setAccountIdentifierClass}
                         suggestions={suggestions} suggestionSources={suggestionSources}
-                        suggestionsCached={suggestionsCached} loadingSuggestions={loadingSuggestions}
+                        suggestionsCached={suggestionsCached} suggestionsAvailable={suggestionsAvailable}
+                        suggestionsStale={suggestionsStale} loadingSuggestions={loadingSuggestions}
                         suggestionError={suggestionError} busyKey={busyKey}
                         createTaxonomy={createTaxonomy} applySuggestion={applySuggestion}
                         onRefreshSuggestions={(check) => void refreshAnalysis(check)}

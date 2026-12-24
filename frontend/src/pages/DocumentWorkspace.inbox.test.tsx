@@ -200,6 +200,8 @@ describe('DocumentWorkspace inbox mode', () => {
         paperless_ai: { available: true },
       },
       cached: true,
+      has_snapshot: true,
+      stale: false,
     });
     documentActionsMock.mockResolvedValue({
       actions: [],
@@ -1161,11 +1163,26 @@ describe('DocumentWorkspace inbox mode', () => {
     expect(await screen.findByText('Save or discard metadata changes before refreshing analysis.')).toBeInTheDocument();
   });
 
+  it('shows stale saved Paperless suggestions without requesting a refresh', async () => {
+    documentSuggestionsMock.mockResolvedValue({
+      suggestions: [{ field: 'title', source: 'paperless_ai', name: 'Saved title', value: 'Saved title' }],
+      suggestion_sources: { paperless_ai: { available: true } },
+      cached: true, has_snapshot: true, stale: true,
+    });
+    renderPage();
+    expect(await screen.findByText(/Saved Paperless suggestions may be out of date/)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Saved title' })).toBeInTheDocument();
+    expect(documentSuggestionsMock).toHaveBeenCalledWith(1);
+    expect(documentSuggestionsMock).not.toHaveBeenCalledWith(1, true);
+  });
+
   it('runs OWL alone without replacing Paperless suggestions', async () => {
     documentSuggestionsMock.mockResolvedValue({
       suggestions: [{ field: 'title', source: 'paperless_ai', name: 'Suggested title', value: 'Suggested title' }],
       suggestion_sources: { paperless_ai: { available: true } },
       cached: true,
+      has_snapshot: true,
+      stale: false,
     });
     refreshMock.mockResolvedValue({ core: core(1), actions: { actions: [] } });
     renderPage();
@@ -1174,6 +1191,19 @@ describe('DocumentWorkspace inbox mode', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Re-check metadata' }));
     await waitFor(() => expect(refreshMock).toHaveBeenCalledWith(1, 'revision-1', false));
     expect(await screen.findByRole('button', { name: 'Suggested title' })).toBeInTheDocument();
+  });
+
+  it('marks saved suggestions stale when an OWL-only check changes the document', async () => {
+    refreshMock.mockResolvedValue({
+      core: { ...core(1), document: { ...core(1).document, modified: 'new-revision' } },
+      actions: { actions: [] },
+    });
+    renderPage();
+    expect(await screen.findByText('Showing saved Paperless suggestions.')).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText('Check with'), { target: { value: 'owl' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Re-check metadata' }));
+    expect(await screen.findByText(/Saved Paperless suggestions may be out of date/)).toBeInTheDocument();
+    expect(documentSuggestionsMock).not.toHaveBeenCalledWith(1, true);
   });
 
   it('runs combined checks from the shared document details editor', async () => {
