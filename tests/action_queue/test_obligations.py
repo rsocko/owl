@@ -2,6 +2,7 @@
 
 import json
 from datetime import UTC, date, datetime
+from unittest.mock import patch
 
 import pytest
 
@@ -20,6 +21,7 @@ from doc_intelligence_hub.modules.action_queue.obligations import (
     linked_documents,
     manually_link_actions,
     manually_link_document,
+    process_manual_relationship_intents,
     reconcile_deleted_source_documents,
     reconcile_relationship_obligations,
     suggest_receipt_match,
@@ -562,6 +564,55 @@ def test_manual_link_receipt_suggests_completion_without_receipt_action(db):
     assert linked.role == "receipt"
     assert linked.source == "user_link"
     assert completion_suggestion(db, action)["receipt_document_id"] == 9
+
+
+def test_manual_document_link_is_durable_and_retryable(db):
+    action = _pay_action(1, "Utility invoice")
+    db.add(action)
+    db.flush()
+    manually_link_document(db, action, {"id": 9, "title": "Supporting letter"})
+    assert list_document_relationships(1) == []
+    db.commit()
+
+    with patch(
+        "doc_intelligence_hub.modules.triage.relationships.create_document_relationship",
+        side_effect=RuntimeError("triage unavailable"),
+    ):
+        with pytest.raises(RuntimeError, match="triage unavailable"):
+            process_manual_relationship_intents(db)
+    assert list_document_relationships(1) == []
+    assert process_manual_relationship_intents(db) == 1
+    assert process_manual_relationship_intents(db) == 0
+    assert [item["target_document_id"] for item in list_document_relationships(1)] == [9]
+
+    unlink_document(db, action, 9)
+    db.commit()
+    assert process_manual_relationship_intents(db) == 1
+    assert list_document_relationships(1) == []
+
+
+def test_rolled_back_manual_link_does_not_create_relationship(db):
+    action = _pay_action(1, "Utility invoice")
+    db.add(action)
+    db.flush()
+    manually_link_document(db, action, {"id": 9, "title": "Supporting letter"})
+    db.rollback()
+    assert process_manual_relationship_intents(db) == 0
+    assert list_document_relationships(1) == []
+
+
+def test_unlink_preserves_preexisting_independent_relationship(db):
+    _relationship(1, 2, relationship_type="supports")
+    action = _pay_action(1, "Utility invoice")
+    db.add(action)
+    db.flush()
+    manually_link_document(db, action, {"id": 2, "title": "Supporting letter"})
+    db.commit()
+    process_manual_relationship_intents(db)
+    unlink_document(db, action, 2)
+    db.commit()
+    process_manual_relationship_intents(db)
+    assert len(list_document_relationships(1)) == 1
 
 
 def test_receipt_match_is_only_a_suggestion_until_user_links(db):

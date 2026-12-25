@@ -11,6 +11,7 @@ from fastapi import APIRouter, HTTPException, Query, Request
 from pydantic import BaseModel, Field
 
 from doc_intelligence_hub.api.routers import make_paperless_client
+from doc_intelligence_hub.core.paperless import PaperlessRevisionConflict
 from doc_intelligence_hub.modules.action_queue.database import (
     Action,
     Obligation,
@@ -25,6 +26,7 @@ from doc_intelligence_hub.modules.action_queue.database import (
 from doc_intelligence_hub.modules.action_queue.obligations import (
     completion_suggestion,
     manually_link_document,
+    process_manual_relationship_intents,
 )
 from doc_intelligence_hub.modules.action_queue.relationship_graph import (
     RelationshipGraphNotFoundError,
@@ -37,6 +39,10 @@ from doc_intelligence_hub.modules.triage.database import (
     get_session as get_triage_session,
 )
 from doc_intelligence_hub.modules.triage.duplicates import get_document_metadata
+from doc_intelligence_hub.modules.triage.related_migration import (
+    apply_related_migration,
+    preview_related_migration,
+)
 from doc_intelligence_hub.modules.triage.relationship_projection import (
     project_relationships_to_paperless,
 )
@@ -84,6 +90,15 @@ class RelationshipProposalRequest(BaseModel):
     right_document_id: int = Field(gt=0)
     left_metadata: dict[str, Any] | None = None
     right_metadata: dict[str, Any] | None = None
+
+
+class RelatedMigrationRequest(BaseModel):
+    snapshot: str
+    retain_pairs: list[tuple[int, int]] = Field(default_factory=list)
+    discard_pairs: list[tuple[int, int]] = Field(default_factory=list)
+    retain_memberships: list[int] = Field(default_factory=list)
+    discard_memberships: list[int] = Field(default_factory=list)
+    writers_paused: bool = False
 
 
 class PaymentEvidenceLinkRequest(BaseModel):
@@ -167,6 +182,49 @@ async def propose_relationship(body: RelationshipProposalRequest) -> dict[str, A
         right,
     )
     return {"proposal": proposal.to_dict() if proposal else None}
+
+
+@router.get("/migration/preview")
+async def related_migration_preview(request: Request) -> dict[str, Any]:
+    """Inventory both fields and identify links that need a user decision."""
+    init_action_queue_db()
+    client = make_paperless_client(request, timeout=30.0)
+    try:
+        return await preview_related_migration(client)
+    except ValueError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    finally:
+        await client.aclose()
+
+
+@router.post("/migration/apply")
+async def related_migration_apply(
+    request: Request, body: RelatedMigrationRequest
+) -> dict[str, Any]:
+    """Apply a reviewed inventory while all other metadata writers are paused."""
+    if not request.app.state.hub_settings.write_to_paperless:
+        raise HTTPException(status_code=409, detail="Paperless writes are disabled")
+    if not body.writers_paused:
+        raise HTTPException(status_code=409, detail="Pause other metadata writers first")
+    init_action_queue_db()
+    client = make_paperless_client(request, timeout=30.0)
+    try:
+        return await apply_related_migration(
+            client,
+            snapshot=body.snapshot,
+            retain_pairs=[list(pair) for pair in body.retain_pairs],
+            discard_pairs=[list(pair) for pair in body.discard_pairs],
+            retain_memberships=body.retain_memberships,
+            discard_memberships=body.discard_memberships,
+        )
+    except PaperlessRevisionConflict as exc:
+        raise HTTPException(
+            status_code=409, detail="A Paperless document changed; review a new preview."
+        ) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    finally:
+        await client.aclose()
 
 
 @router.post("")
@@ -364,6 +422,14 @@ async def create_payment_evidence_relationship(
         )
         primary.version = (primary.version or 1) + 1
         db.commit()
+        try:
+            process_manual_relationship_intents(db)
+        except Exception as exc:
+            logger.exception("Could not sync saved payment relationship")
+            raise HTTPException(
+                status_code=503,
+                detail="Payment evidence saved, but relationship synchronization is pending.",
+            ) from exc
         db.refresh(primary)
         suggestion = completion_suggestion(db, primary)
         completion_offer = (
@@ -413,6 +479,12 @@ async def reconcile_relationship_projections(
     limit: int = Query(default=100, ge=1, le=1000),
 ) -> dict[str, Any]:
     """Retry durable Paperless projections that did not previously sync."""
+    init_action_queue_db()
+    db = get_action_queue_session()
+    try:
+        process_manual_relationship_intents(db)
+    finally:
+        db.close()
     relationships = list_pending_projection_relationships(limit)
     run_id = start_sync_run()
 

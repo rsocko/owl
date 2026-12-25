@@ -145,7 +145,6 @@ class TestListActions:
         assert {field["name"] for field in response.json()["fields"]} >= {
             "Patient Name",
             "Action Status",
-            "OWL Related Documents",
             "Related Documents",
         }
         assert not {"Obligation ID", "Obligation Role", "Relationship Summary"} & {
@@ -192,6 +191,48 @@ class TestListActions:
         assert len(response.json()["fields"]) == len(provisioned_metadata_field_keys())
         assert response.json()["requeued_relationships"] == 0
         assert tuple(resolver.ensure.await_args.args[0]) == provisioned_metadata_field_keys()
+
+    def test_metadata_setup_marks_new_related_field_ready(self, client):
+        from unittest.mock import AsyncMock, MagicMock, patch
+
+        from doc_intelligence_hub.core.paperless import MetadataDiagnosticCode
+
+        paperless = MagicMock()
+        paperless.aclose = AsyncMock()
+        paperless.list_custom_fields = AsyncMock(
+            side_effect=[
+                [],
+                [{"id": 101, "name": "Related Documents", "data_type": "documentlink"}],
+            ]
+        )
+        missing = MagicMock()
+        missing.diagnostics = []
+        missing.field.return_value = MagicMock(
+            canonical_id=None,
+            is_compatible=False,
+            diagnostics=[MagicMock(code=MetadataDiagnosticCode.MISSING_FIELD)],
+        )
+        ready = MagicMock()
+        ready.diagnostics = []
+        ready.field.return_value = MagicMock(canonical_id=101, is_compatible=True, diagnostics=[])
+        resolver = MagicMock()
+        resolver.resolve = AsyncMock(return_value=missing)
+        resolver.ensure = AsyncMock(return_value=ready)
+        with (
+            patch(
+                "doc_intelligence_hub.api.routers.action_queue.make_paperless_client",
+                return_value=paperless,
+            ),
+            patch(
+                "doc_intelligence_hub.api.routers.action_queue.PaperlessMetadataResolver",
+                return_value=resolver,
+            ),
+            patch("doc_intelligence_hub.api.routers.action_queue.mark_migration_ready") as mark,
+        ):
+            response = client.post("/api/queue/metadata/schema/setup")
+
+        assert response.status_code == 200
+        mark.assert_called_once_with(paperless, 101, None)
 
     def test_list_actions_returns_preview_url(self, seeded_client):
         resp = seeded_client.get("/api/queue/actions")

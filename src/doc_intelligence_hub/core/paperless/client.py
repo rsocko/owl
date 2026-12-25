@@ -1428,10 +1428,16 @@ class PaperlessClient:
         custom_fields: list[dict],
         *,
         numeric_field_ids: set[int] | None = None,
+        expected_modified: str | None = None,
     ) -> dict:
         """Merge custom fields and verify the requested values by reading them back."""
         numeric_field_ids = numeric_field_ids or set()
-        await self.update_custom_fields(document_id, custom_fields)
+        if expected_modified is None:
+            await self.update_custom_fields(document_id, custom_fields)
+        else:
+            await self.update_custom_fields(
+                document_id, custom_fields, expected_modified=expected_modified
+            )
         verified = await self.get_document(document_id)
         actual = {
             int(item["field"]): item.get("value")

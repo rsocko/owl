@@ -72,6 +72,7 @@ from doc_intelligence_hub.modules.action_queue.obligations import (
     linked_documents,
     manually_link_actions,
     manually_link_document,
+    process_manual_relationship_intents,
     replace_action_source,
     suggest_related_actions,
     sync_obligation_status,
@@ -88,6 +89,12 @@ from doc_intelligence_hub.modules.action_queue.payment_tags import (
 from doc_intelligence_hub.modules.action_queue.pipeline import get_pipeline_progress, run_pipeline
 from doc_intelligence_hub.modules.action_queue.risk_scoring import recalculate_risk_scores
 from doc_intelligence_hub.modules.statements.config import resolve_api_token
+from doc_intelligence_hub.modules.triage.related_migration import (
+    _definitions as related_field_ids,
+)
+from doc_intelligence_hub.modules.triage.related_migration import (
+    mark_migration_ready,
+)
 from doc_intelligence_hub.modules.triage.relationships import (
     requeue_active_relationship_projections,
 )
@@ -930,6 +937,12 @@ async def queue_setup_metadata_schema(request: Request) -> dict[str, Any]:
         native_relationship_field_missing = (
             current.field(MetadataFieldKey.RELATED_DOCUMENTS).canonical_id is None
         )
+        new_relationship_field = False
+        if native_relationship_field_missing:
+            new_relationship_field = related_field_ids(await client.list_custom_fields()) == (
+                None,
+                None,
+            )
         if readiness["status"] == "incompatible":
             raise HTTPException(
                 status_code=409,
@@ -942,6 +955,15 @@ async def queue_setup_metadata_schema(request: Request) -> dict[str, Any]:
                 },
             )
         schema = await resolver.ensure(keys)
+        if new_relationship_field:
+            field_id, legacy_id = related_field_ids(await client.list_custom_fields())
+            if (
+                field_id is None
+                or legacy_id is not None
+                or field_id != schema.field(MetadataFieldKey.RELATED_DOCUMENTS).canonical_id
+            ):
+                raise ValueError("Paperless relationship fields changed during setup")
+            mark_migration_ready(client, field_id, legacy_id)
         result = _metadata_schema_readiness(schema, write_enabled=True)
         result["requeued_relationships"] = (
             requeue_active_relationship_projections() if native_relationship_field_missing else 0
@@ -2405,6 +2427,14 @@ async def link_action_document(
             db.commit()
         primary.version = (primary.version or 1) + 1
         db.commit()
+        try:
+            process_manual_relationship_intents(db)
+        except Exception as exc:
+            logger.exception("Could not sync saved manual relationship")
+            raise HTTPException(
+                status_code=503,
+                detail="Link saved, but document relationship synchronization is pending.",
+            ) from exc
         db.refresh(primary)
         projection_ids = obligation_projection_document_ids(
             db,
@@ -2443,6 +2473,14 @@ async def unlink_action_document(
 
         primary.version = (primary.version or 1) + 1
         db.commit()
+        try:
+            process_manual_relationship_intents(db)
+        except Exception as exc:
+            logger.exception("Could not sync removed manual relationship")
+            raise HTTPException(
+                status_code=503,
+                detail="Unlink saved, but document relationship synchronization is pending.",
+            ) from exc
         for restored in restored_actions:
             await sync_action_status(
                 db,
@@ -2472,6 +2510,7 @@ async def reconcile_obligation_projections(request: Request) -> dict[str, Any]:
     init_db()
     db = get_session()
     try:
+        process_manual_relationship_intents(db)
         document_ids = obligation_projection_document_ids(db)
         return await _project_obligation_documents(request, db, document_ids)
     finally:
