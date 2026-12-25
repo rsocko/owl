@@ -1,9 +1,10 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { Fragment, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { ChevronLeft, ChevronRight, Columns2, FileText, Grid2X2, List, X } from 'lucide-react';
 import Select from 'react-select';
 import { ApiError, endpoints } from '../lib/api';
 import { BrowseDocument } from '../pages/BrowseDocumentDetail';
+import type { DocumentSeries } from '../lib/documentSources';
 import WorkspaceQueueControls from './document-workspace/WorkspaceQueueControls';
 import { formatUsdCurrency } from '../lib/currency';
 import '../styles/document-browser.css';
@@ -18,6 +19,62 @@ type Page = { results: Document[]; count: number; next_page: number | null; cust
 type ViewRefinements = { saved_view?: number; search?: string; correspondent?: number; document_type?: number; tag?: number; ordering?: string };
 type ViewPreview = { source_id: number | null; revision: string | null; can_update: boolean | null; writes_enabled: boolean; filter_rules: Array<{ rule_type: number; value: string | null }>; sort_field: string; sort_reverse: boolean };
 type ViewSaveState = { query: string; refinements: ViewRefinements; preview: ViewPreview };
+type GroupBy = 'none' | 'month' | 'correspondent' | 'series' | 'obligation' | 'review_state';
+type GroupValue = { key: string; label: string };
+type DocumentGroup = { key: string; label: string; documents: Document[] };
+
+const GROUPING_OPTIONS: Array<{ value: GroupBy; label: string }> = [
+  { value: 'none', label: 'None' },
+  { value: 'month', label: 'Month' },
+  { value: 'correspondent', label: 'Correspondent' },
+  { value: 'series', label: 'Series' },
+  { value: 'obligation', label: 'Obligation' },
+  { value: 'review_state', label: 'Review state' },
+];
+
+function groupDocuments(
+  documents: Document[],
+  groupBy: GroupBy,
+  names: { correspondents: Map<number, string> },
+  values: Record<number, GroupValue>,
+): DocumentGroup[] {
+  if (groupBy === 'none') return [{ key: 'all', label: '', documents }];
+  const groups = new Map<string, DocumentGroup>();
+  for (const document of documents) {
+    let value: GroupValue;
+    if (groupBy === 'month') {
+      const match = document.created?.match(/^(\d{4})-(\d{2})/);
+      if (match && Number(match[2]) >= 1 && Number(match[2]) <= 12) {
+        const year = Number(match[1]);
+        const month = Number(match[2]);
+        value = {
+          key: `${year}-${match[2]}`,
+          label: new Intl.DateTimeFormat(undefined, { month: 'long', year: 'numeric', timeZone: 'UTC' })
+            .format(new Date(Date.UTC(year, month - 1, 1))),
+        };
+      } else {
+        value = { key: 'none', label: 'No date' };
+      }
+    } else if (groupBy === 'correspondent') {
+      value = document.correspondent
+        ? {
+          key: String(document.correspondent),
+          label: names.correspondents.get(document.correspondent) || `Correspondent #${document.correspondent}`,
+        }
+        : { key: 'none', label: 'No correspondent' };
+    } else {
+      value = values[document.id] ?? {
+        key: 'none',
+        label: groupBy === 'series' ? 'No series'
+          : groupBy === 'obligation' ? 'No linked obligation' : 'No OWL action',
+      };
+    }
+    const group = groups.get(value.key) ?? { ...value, documents: [] };
+    group.documents.push(document);
+    groups.set(value.key, group);
+  }
+  return [...groups.values()];
+}
 
 const message = (error: unknown) => error instanceof Error ? error.message : 'The request failed.';
 const tagColour = (tag?: Tag) => {
@@ -82,15 +139,24 @@ export default function DocumentBrowser() {
   const [catalog, setCatalog] = useState<Catalog | null>(null);
   const [groups, setGroups] = useState<Group[]>([]);
   const [page, setPage] = useState<Page | null>(null);
+  const [loadedQuery, setLoadedQuery] = useState('');
   const [catalogError, setCatalogError] = useState('');
   const [pageError, setPageError] = useState('');
   const [indicatorError, setIndicatorError] = useState('');
+  const [groupingError, setGroupingError] = useState('');
+  const [groupingLoading, setGroupingLoading] = useState(false);
+  const [groupingRevision, setGroupingRevision] = useState(0);
+  const [groupingData, setGroupingData] = useState<{ key: string; values: Record<number, GroupValue> }>({
+    key: '',
+    values: {},
+  });
   const [attention, setAttention] = useState<number[]>([]);
   const [groupError, setGroupError] = useState('');
   const [loading, setLoading] = useState(true);
   const [viewSearch, setViewSearch] = useState('');
   const [query, setQuery] = useState(params.get('search') || '');
   const [layout, setLayout] = useState<'grid' | 'list' | 'split'>('grid');
+  const [groupBy, setGroupBy] = useState<GroupBy>('none');
   const [viewsCollapsed, setViewsCollapsed] = useState(false);
   const [selectedDocument, setSelectedDocument] = useState<number | null>(null);
   const [detailDirty, setDetailDirty] = useState(false);
@@ -115,7 +181,7 @@ export default function DocumentBrowser() {
   currentQuery.current = requestQuery;
   const detailDirtyRef = useRef(detailDirty);
   detailDirtyRef.current = detailDirty;
-  const pendingPageSelection = useRef<'first' | 'last'>('first');
+  const pendingPageSelection = useRef<'first' | 'last' | 'none'>('first');
   const pageSize = Number(params.get('page_size') || 25);
   const totalPages = page ? Math.ceil(page.count / pageSize) : 0;
 
@@ -139,17 +205,65 @@ export default function DocumentBrowser() {
       .then((response) => {
         if (active) {
           const nextPage = response as Page;
-          const selection = pendingPageSelection.current;
           setPage(nextPage);
-          setSelectedDocument((current) => nextPage.results.some((item) => item.id === current) ? current
-            : (selection === 'last' ? nextPage.results.at(-1)?.id : nextPage.results[0]?.id) ?? null);
-          pendingPageSelection.current = 'first';
+          setLoadedQuery(requestQuery);
+          setSelectedDocument((current) => nextPage.results.some((item) => item.id === current) ? current : null);
         }
       })
       .catch((error: unknown) => { if (active) { setPage(null); setPageError(message(error)); } })
       .finally(() => { if (active) setLoading(false); });
     return () => { active = false; };
   }, [requestQuery, pageRevision]);
+
+  const groupingUsesMetadata = layout !== 'grid'
+    && (groupBy === 'series' || groupBy === 'obligation' || groupBy === 'review_state');
+  const groupingKey = `${loadedQuery}|${groupBy}|${page?.results.map((item) => item.id).join(',') ?? ''}`;
+  useEffect(() => {
+    let active = true;
+    if (!page || loadedQuery !== requestQuery || !groupingUsesMetadata) {
+      setGroupingLoading(false);
+      setGroupingError('');
+      return () => { active = false; };
+    }
+    const documentIds = page.results.map((item) => item.id);
+    if (!documentIds.length) {
+      setGroupingData({ key: groupingKey, values: {} });
+      setGroupingError('');
+      setGroupingLoading(false);
+      return () => { active = false; };
+    }
+    setGroupingData({ key: '', values: {} });
+    setGroupingError('');
+    setGroupingLoading(true);
+    const loadValues = groupBy === 'series'
+      ? endpoints.documentSources.series().then((response) => {
+        const values: Record<number, GroupValue> = {};
+        const series = response as DocumentSeries[];
+        for (const item of series) {
+          for (const documentId of item.document_ids) {
+            if (documentIds.includes(documentId)) {
+              values[documentId] = { key: item.id, label: item.name };
+            }
+          }
+        }
+        return values;
+      })
+      : endpoints.documentViews.browseGroupingValues(documentIds, groupBy)
+        .then((response) => Object.fromEntries(
+          Object.entries(response.values).map(([documentId, value]) => [Number(documentId), value]),
+        ));
+    loadValues.then((values) => {
+      if (active) setGroupingData({ key: groupingKey, values });
+    }).catch((error: unknown) => {
+      if (active) {
+        setGroupingError(message(error));
+        setGroupingData({ key: groupingKey, values: {} });
+      }
+    }).finally(() => {
+      if (active) setGroupingLoading(false);
+    });
+    return () => { active = false; };
+  }, [page, groupBy, loadedQuery, requestQuery, groupingUsesMetadata, groupingKey, groupingRevision]);
 
   useEffect(() => { setQuery(params.get('search') || ''); }, [params]);
   useEffect(() => { setSaveMode(null); setSaveState(null); setSaveError(''); }, [requestQuery]);
@@ -240,6 +354,7 @@ export default function DocumentBrowser() {
     if (resetPage) next.delete('page');
     if (next.toString() === requestQuery) return true;
     if (!canLeaveDetail()) return false;
+    pendingPageSelection.current = 'first';
     setSelectedDocument(null);
     setParams(next);
     return true;
@@ -248,6 +363,7 @@ export default function DocumentBrowser() {
     const next = new URLSearchParams(id ? { saved_view: id } : {});
     if (next.toString() !== requestQuery) {
       if (!canLeaveDetail()) return;
+      pendingPageSelection.current = 'first';
       setSelectedDocument(null);
     }
     setQuery('');
@@ -258,10 +374,27 @@ export default function DocumentBrowser() {
     if (next === 'split' && layout !== 'split') setViewsCollapsed(true);
     setLayout(next);
   };
-  const selectedIndex = page?.results.findIndex((item) => item.id === selectedDocument) ?? -1;
+  const names = useMemo(() => ({
+    correspondents: new Map(catalog?.correspondents.map((item) => [item.id, item.name])),
+    types: new Map(catalog?.document_types.map((item) => [item.id, item.name])),
+    tags: new Map(catalog?.tags.map((item) => [item.id, item.name])),
+    tagColours: new Map(catalog?.tags.map((item) => [item.id, tagColour(item)])),
+  }), [catalog]);
+  const groupingReady = !groupingUsesMetadata
+    || (loadedQuery === requestQuery && groupingData.key === groupingKey);
+  const groupedDocuments = useMemo(() => {
+    if (!page) return [];
+    const activeGrouping = layout !== 'grid' && groupingReady && !groupingError ? groupBy : 'none';
+    return groupDocuments(page.results, activeGrouping, names, groupingData.values);
+  }, [page, layout, groupBy, groupingReady, groupingError, names, groupingData.values]);
+  const orderedDocuments = useMemo(
+    () => groupedDocuments.flatMap((group) => group.documents),
+    [groupedDocuments],
+  );
+  const selectedIndex = orderedDocuments.findIndex((item) => item.id === selectedDocument);
   const moveDocument = (direction: -1 | 1) => {
     if (detailDirty || loading || !page || selectedIndex < 0) return;
-    const adjacent = page.results[selectedIndex + direction];
+    const adjacent = orderedDocuments[selectedIndex + direction];
     if (adjacent) {
       setSelectedDocument(adjacent.id);
     } else {
@@ -271,12 +404,15 @@ export default function DocumentBrowser() {
       }
     }
   };
-  const names = useMemo(() => ({
-    correspondents: new Map(catalog?.correspondents.map((item) => [item.id, item.name])),
-    types: new Map(catalog?.document_types.map((item) => [item.id, item.name])),
-    tags: new Map(catalog?.tags.map((item) => [item.id, item.name])),
-    tagColours: new Map(catalog?.tags.map((item) => [item.id, tagColour(item)])),
-  }), [catalog]);
+  useEffect(() => {
+    if (!page || loading || loadedQuery !== requestQuery || !groupingReady
+      || pendingPageSelection.current === 'none') return;
+    const target = pendingPageSelection.current === 'last'
+      ? orderedDocuments.at(-1)
+      : orderedDocuments[0];
+    setSelectedDocument(target?.id ?? null);
+    pendingPageSelection.current = 'none';
+  }, [page, loading, loadedQuery, requestQuery, groupingReady, orderedDocuments]);
   const groupedIds = new Set(groups.flatMap((group) => group.view_ids));
   const matchingViews = (items: SavedView[]) => items.filter((item) => item.name.toLocaleLowerCase().includes(filter));
   const viewButton = (item: SavedView) => (
@@ -425,6 +561,10 @@ export default function DocumentBrowser() {
           <div className="browser-resultbar"><strong>{loading ? 'Loading documents…' : page ? `${page.count} ${page.count === 1 ? 'document' : 'documents'}` : 'Documents unavailable'}</strong>
             <div className="browser-controls">
               {layout !== 'split' ? <label>Preview size <select value={size} onChange={(event) => setSize(event.target.value)}><option value="small">Small</option><option value="medium">Medium</option><option value="large">Large</option></select></label> : null}
+              {layout === 'list' ? <label>Group by <select aria-label="Group by" value={groupBy} onChange={(event) => {
+                const option = GROUPING_OPTIONS.find((item) => item.value === event.target.value);
+                if (option) setGroupBy(option.value);
+              }}>{GROUPING_OPTIONS.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}</select></label> : null}
               <div className="browser-layout-selector" role="group" aria-label="Document layout">
                 <button type="button" aria-label="Grid view" title="Grid view" aria-pressed={layout === 'grid'} onClick={() => changeLayout('grid')}>
                   <Grid2X2 size={16} aria-hidden="true" />
@@ -440,10 +580,17 @@ export default function DocumentBrowser() {
           </div>
           {layout !== 'split' && pageError ? <div role="alert"><p>{pageError}</p><button className="btn" onClick={() => setPageRevision((current) => current + 1)}>Retry documents</button></div> : null}
           {indicatorError ? <p role="status">{indicatorError} <button type="button" className="btn" onClick={() => setIndicatorRevision((current) => current + 1)}>Retry</button></p> : null}
+          {(layout === 'list' || layout === 'split') && groupingLoading ? <p role="status">Loading group information…</p> : null}
+          {(layout === 'list' || layout === 'split') && groupingError ? <p role="alert">
+            Group information unavailable; showing ungrouped results. {groupingError}{' '}
+            <button type="button" className="btn" onClick={() => setGroupingRevision((current) => current + 1)}>Retry grouping</button>
+          </p> : null}
           {page?.custom_fields_available === false ? <p role="status">Paperless custom fields are unavailable for this page.</p> : null}
           {layout !== 'split' && !loading && page && !page.results.length ? <p>No documents match these criteria.</p> : null}
           {!loading && page && layout !== 'split' ? <div className={`browser-documents ${layout} ${size}`}>
-            {page.results.map((document) => {
+            {groupedDocuments.map((group) => <Fragment key={group.key}>
+              {layout !== 'grid' && groupBy !== 'none' ? <h3 className="browser-group-heading">{group.label}<span>{group.documents.length}</span></h3> : null}
+              {group.documents.map((document) => {
               const { paidTag, paidField, fields } = documentEvidence(document, names.tags, document.document_type ? names.types.get(document.document_type) || '' : '');
               return <article className="browser-document" key={document.id}>
               <DocumentThumbnail document={document} target={`/document-views/${document.id}${requestQuery ? `?${requestQuery}` : ''}`} />
@@ -460,7 +607,8 @@ export default function DocumentBrowser() {
                 <div>{document.tags?.map((id) => <span className="browser-tag" key={id}><i aria-hidden="true" style={{ backgroundColor: names.tagColours.get(id) }} />{names.tags.get(id) || `Tag #${id}`}</span>)}</div>
               </div>
             </article>;
-            })}
+              })}
+            </Fragment>)}
           </div> : null}
           {layout === 'split' ? <div className="browser-split">
             <nav className="browser-split-list" aria-label="Documents on this page">
@@ -491,19 +639,26 @@ export default function DocumentBrowser() {
                     { value: '-added', label: 'Added · newest' }, { value: 'added', label: 'Added · oldest' },
                     { value: 'title', label: 'Title · A–Z' }, { value: '-title', label: 'Title · Z–A' },
                   ], onChange: (value) => update({ ordering: value }) }}
+                  grouping={{ value: groupBy, options: GROUPING_OPTIONS, onChange: (value) => {
+                    const option = GROUPING_OPTIONS.find((item) => item.value === value);
+                    if (option) setGroupBy(option.value);
+                  } }}
                 />
               </div>
               <div className="document-workspace-queue">
               {loading ? <p role="status">Loading documents…</p> : null}
               {pageError ? <div role="alert"><p>{pageError}</p><button className="btn" onClick={() => setPageRevision((current) => current + 1)}>Retry documents</button></div> : null}
               {!loading && page && !page.results.length ? <p>No documents match these criteria.</p> : null}
-              {!loading && page && !pageError ? page.results.map((document) => <DocumentQueueItem
-                key={document.id} document={document} selected={selectedDocument === document.id}
-                correspondent={document.correspondent ? names.correspondents.get(document.correspondent) || `Correspondent #${document.correspondent}` : 'Correspondent not set'}
-                documentType={document.document_type ? names.types.get(document.document_type) || `Type #${document.document_type}` : 'Type not set'}
-                tagNames={names.tags} tagColours={names.tagColours} needsAttention={attention.includes(document.id)}
-                onSelect={() => { if (document.id !== selectedDocument && canLeaveDetail()) setSelectedDocument(document.id); }}
-              />) : null}
+              {!loading && page && !pageError ? groupedDocuments.map((group) => <Fragment key={group.key}>
+                {groupBy !== 'none' ? <h3 className="browser-group-heading">{group.label}<span>{group.documents.length}</span></h3> : null}
+                {group.documents.map((document) => <DocumentQueueItem
+                  key={document.id} document={document} selected={selectedDocument === document.id}
+                  correspondent={document.correspondent ? names.correspondents.get(document.correspondent) || `Correspondent #${document.correspondent}` : 'Correspondent not set'}
+                  documentType={document.document_type ? names.types.get(document.document_type) || `Type #${document.document_type}` : 'Type not set'}
+                  tagNames={names.tags} tagColours={names.tagColours} needsAttention={attention.includes(document.id)}
+                  onSelect={() => { if (document.id !== selectedDocument && canLeaveDetail()) setSelectedDocument(document.id); }}
+                />)}
+              </Fragment>) : null}
               </div>
               {!loading && page ? <div className="browser-pagination">
                 <button className="btn" disabled={selectedPage <= 1} onClick={() => update({ page: String(selectedPage - 1) }, false)}>Previous</button>
@@ -516,7 +671,7 @@ export default function DocumentBrowser() {
                 ? <BrowseDocument key={selectedDocument} documentId={selectedDocument} embedded onDirtyChange={setDetailDirty}
                   navigation={{
                     previous: selectedIndex > 0 || selectedPage > 1,
-                    next: selectedIndex < page.results.length - 1 || Boolean(page.next_page),
+                    next: selectedIndex < orderedDocuments.length - 1 || Boolean(page.next_page),
                     onPrevious: () => moveDocument(-1),
                     onNext: () => moveDocument(1),
                   }} />

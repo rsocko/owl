@@ -25,7 +25,8 @@ vi.mock('../lib/api', () => ({
     }
   },
   endpoints: {
-    documentViews: { browseCatalog: vi.fn(), browseDocuments: vi.fn(), browseIndicators: vi.fn(), groups: vi.fn(), saveGroups: vi.fn(), previewView: vi.fn(), createView: vi.fn(), updateView: vi.fn() },
+    documentViews: { browseCatalog: vi.fn(), browseDocuments: vi.fn(), browseIndicators: vi.fn(), browseGroupingValues: vi.fn(), groups: vi.fn(), saveGroups: vi.fn(), previewView: vi.fn(), createView: vi.fn(), updateView: vi.fn() },
+    documentSources: { series: vi.fn() },
     documents: { thumbnailUrl: (id: number) => `/thumb/${id}` },
   },
 }));
@@ -39,6 +40,8 @@ describe('DocumentBrowser', () => {
     });
     vi.mocked(endpoints.documentViews.groups).mockResolvedValue({ groups: [{ id: 'one', name: 'Household', view_ids: [7] }] });
     vi.mocked(endpoints.documentViews.browseIndicators).mockResolvedValue({ needs_attention: [42] });
+    vi.mocked(endpoints.documentViews.browseGroupingValues).mockResolvedValue({ values: {} });
+    vi.mocked(endpoints.documentSources.series).mockResolvedValue([]);
     vi.mocked(endpoints.documentViews.browseDocuments).mockResolvedValue({
       results: [{ id: 42, title: 'Bill', correspondent: 3 }], count: 21, next_page: 2,
     });
@@ -218,6 +221,58 @@ describe('DocumentBrowser', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Search' }));
     expect(await screen.findByText('No documents match these criteria.')).toBeInTheDocument();
     expect(screen.queryByText(/Document details/)).not.toBeInTheDocument();
+  });
+
+  it('groups List results in their existing sort order without applying groups to Grid', async () => {
+    vi.mocked(endpoints.documentViews.browseDocuments).mockResolvedValue({
+      results: [
+        { id: 42, title: 'A bill', correspondent: 3 },
+        { id: 43, title: 'B bill', correspondent: 4 },
+        { id: 44, title: 'C bill', correspondent: 3 },
+      ],
+      count: 3, next_page: null,
+    });
+    vi.mocked(endpoints.documentViews.browseCatalog).mockResolvedValue({
+      views: [], correspondents: [{ id: 3, name: 'Energy' }, { id: 4, name: 'Water' }], document_types: [], tags: [],
+    });
+    render(<MemoryRouter><DocumentBrowser /></MemoryRouter>);
+    await screen.findByRole('link', { name: 'A bill' });
+    fireEvent.click(screen.getByRole('button', { name: 'List view' }));
+    fireEvent.change(screen.getByRole('combobox', { name: 'Group by' }), { target: { value: 'correspondent' } });
+    const results = document.querySelector('.browser-documents');
+    expect(results).toHaveTextContent('Energy2');
+    expect(results).toHaveTextContent('Water1');
+    const titles = [...results!.querySelectorAll('.browser-document-title')].map((link) => link.textContent);
+    expect(titles).toEqual(['A bill', 'C bill', 'B bill']);
+    fireEvent.click(screen.getByRole('button', { name: 'Grid view' }));
+    expect(document.querySelector('.browser-group-heading')).not.toBeInTheDocument();
+  });
+
+  it('groups Split results and navigates in the flattened grouped order', async () => {
+    vi.mocked(endpoints.documentViews.browseDocuments).mockResolvedValue({
+      results: [{ id: 42, title: 'A bill' }, { id: 43, title: 'B bill' }, { id: 44, title: 'C bill' }],
+      count: 3, next_page: null,
+    });
+    vi.mocked(endpoints.documentViews.browseGroupingValues).mockResolvedValue({
+      values: {
+        42: { key: 'obligation-1', label: 'Mortgage' },
+        43: { key: 'obligation-2', label: 'Utilities' },
+        44: { key: 'obligation-1', label: 'Mortgage' },
+      },
+    });
+    render(<MemoryRouter><DocumentBrowser /></MemoryRouter>);
+    await screen.findByRole('link', { name: 'A bill' });
+    fireEvent.click(screen.getByRole('button', { name: 'Split view' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Group by: None' }));
+    fireEvent.click(screen.getByRole('radio', { name: 'Obligation' }));
+    await waitFor(() => expect(endpoints.documentViews.browseGroupingValues)
+      .toHaveBeenCalledWith([42, 43, 44], 'obligation'));
+    expect(await screen.findByText('Document details 42')).toBeInTheDocument();
+    const list = document.querySelector('.document-workspace-queue');
+    expect(list).toHaveTextContent('Mortgage2');
+    expect(list).toHaveTextContent('Utilities1');
+    fireEvent.click(screen.getByRole('button', { name: 'Next document' }));
+    expect(screen.getByText('Document details 44')).toBeInTheDocument();
   });
 
   it('protects unsaved split-view edits when changing documents, filters, pages, or layout', async () => {

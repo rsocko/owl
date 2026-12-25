@@ -53,6 +53,11 @@ interface WorkspaceQueueControlsProps {
     options: WorkspaceQueueOption[];
     onChange: (value: string) => void;
   };
+  grouping?: {
+    value: string;
+    options: WorkspaceQueueOption[];
+    onChange: (value: string) => void;
+  };
 }
 
 function isSelected(group: WorkspaceQueueFilterGroup, value: string) {
@@ -69,11 +74,14 @@ export default function WorkspaceQueueControls({
   activeFilters = [],
   onClearFilters,
   sort,
+  grouping,
 }: WorkspaceQueueControlsProps) {
   const selectedPrimary = primary.options.find((option) => option.value === primary.value)
     ?? primary.options[0];
   const selectedSort = sort.options.find((option) => option.value === sort.value)
     ?? sort.options[0];
+  const selectedGrouping = grouping?.options.find((option) => option.value === grouping.value)
+    ?? grouping?.options[0];
   const searchInputRef = useRef<HTMLInputElement>(null);
 
   return (
@@ -191,6 +199,45 @@ export default function WorkspaceQueueControls({
                     </div>
                   </section>
                 ))}
+              </Popover.Content>
+            </Popover.Portal>
+          </Popover.Root>
+        ) : null}
+
+        {grouping ? (
+          <Popover.Root>
+            <Popover.Trigger asChild>
+              <button
+                type="button"
+                className="workspace-control workspace-group-control"
+                aria-label={`Group by: ${selectedGrouping?.label ?? 'None'}`}
+                title={`Group by: ${selectedGrouping?.label ?? 'None'}`}
+              >
+                <span>{selectedGrouping?.label ?? 'Group'}</span>
+                <ChevronDown size={15} />
+              </button>
+            </Popover.Trigger>
+            <Popover.Portal>
+              <Popover.Content className="workspace-queue-menu workspace-group-menu" sideOffset={6} align="end">
+                <div role="radiogroup" aria-label="Group by">
+                  {grouping.options.map((option) => {
+                    const selected = option.value === grouping.value;
+                    return (
+                      <Popover.Close asChild key={option.value}>
+                        <button
+                          type="button"
+                          role="radio"
+                          aria-checked={selected}
+                          className={selected ? 'selected' : ''}
+                          onClick={() => grouping.onChange(option.value)}
+                        >
+                          <span>{option.label}</span>
+                          <Check size={14} aria-hidden="true" />
+                        </button>
+                      </Popover.Close>
+                    );
+                  })}
+                </div>
               </Popover.Content>
             </Popover.Portal>
           </Popover.Root>

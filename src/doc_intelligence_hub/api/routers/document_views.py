@@ -6,7 +6,7 @@ import asyncio
 import json
 from datetime import UTC, datetime
 from enum import Enum
-from typing import Annotated, Any
+from typing import Annotated, Any, Literal
 
 import httpx
 from fastapi import APIRouter, HTTPException, Query, Request
@@ -40,7 +40,13 @@ from doc_intelligence_hub.core.resilience import (
     PaperlessError,
     UnsupportedSavedViewError,
 )
-from doc_intelligence_hub.modules.action_queue.database import Action, get_session, init_db
+from doc_intelligence_hub.modules.action_queue.database import (
+    Action,
+    Obligation,
+    ObligationDocument,
+    get_session,
+    init_db,
+)
 from doc_intelligence_hub.modules.triage.database import (
     count_queue_items,
     get_triage_setting,
@@ -111,6 +117,13 @@ class BrowseIndicatorsRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     document_ids: list[Annotated[StrictInt, Field(gt=0)]] = Field(max_length=100)
+
+
+class BrowseGroupingValuesRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    document_ids: list[Annotated[StrictInt, Field(gt=0)]] = Field(max_length=100)
+    group_by: Literal["obligation", "review_state"]
 
 
 class BrowseRefinements(BaseModel):
@@ -409,6 +422,105 @@ def browse_indicators(body: BrowseIndicatorsRequest) -> dict[str, list[int]]:
     except SQLAlchemyError as exc:
         raise HTTPException(
             503, detail={"message": "OWL action indicators are unavailable."}
+        ) from exc
+
+
+@router.post("/browse/grouping-values")
+def browse_grouping_values(
+    body: BrowseGroupingValuesRequest,
+) -> dict[str, dict[str, dict[str, str]]]:
+    if not body.document_ids:
+        return {"values": {}}
+    try:
+        init_db()
+        db = get_session()
+        try:
+            values: dict[int, set[str]] = {document_id: set() for document_id in body.document_ids}
+            if body.group_by == "review_state":
+                rows = (
+                    db.query(Action.document_id, Action.review_state)
+                    .filter(
+                        Action.document_id.in_(body.document_ids),
+                        Action.superseded_by_action_id.is_(None),
+                    )
+                    .all()
+                )
+                for document_id, review_state in rows:
+                    values[document_id].add(review_state or "unknown")
+                labels = {
+                    "needs_review": "Needs review",
+                    "ready": "Ready",
+                    "resolved_no_action": "Resolved, no action",
+                    "linked_document": "Linked document",
+                    "source_deleted": "Source unavailable",
+                }
+                result = {}
+                for document_id, states in values.items():
+                    if not states:
+                        result[str(document_id)] = {"key": "none", "label": "No OWL action"}
+                    elif len(states) == 1:
+                        state = next(iter(states))
+                        result[str(document_id)] = {
+                            "key": state,
+                            "label": labels.get(state, "Other review state"),
+                        }
+                    else:
+                        result[str(document_id)] = {
+                            "key": "mixed",
+                            "label": "Multiple review states",
+                        }
+            else:
+                rows = (
+                    db.query(
+                        ObligationDocument.document_id,
+                        Obligation.id,
+                        Action.title,
+                    )
+                    .join(Obligation, Obligation.id == ObligationDocument.obligation_id)
+                    .outerjoin(Action, Action.id == Obligation.primary_action_id)
+                    .filter(
+                        ObligationDocument.document_id.in_(body.document_ids),
+                        ObligationDocument.excluded.is_(False),
+                    )
+                    .all()
+                )
+                obligation_labels: dict[int, dict[str, str]] = {
+                    document_id: {} for document_id in body.document_ids
+                }
+                for document_id, obligation_id, title in rows:
+                    obligation_labels[document_id][obligation_id] = title or "Linked obligation"
+
+                direct_rows = (
+                    db.query(Action.document_id, Action.obligation_id, Action.title)
+                    .filter(
+                        Action.document_id.in_(body.document_ids),
+                        Action.obligation_id.isnot(None),
+                        Action.superseded_by_action_id.is_(None),
+                    )
+                    .all()
+                )
+                for document_id, obligation_id, title in direct_rows:
+                    obligation_labels[document_id][obligation_id] = title or "Linked obligation"
+
+                result = {}
+                for document_id, obligations in obligation_labels.items():
+                    if not obligations:
+                        result[str(document_id)] = {"key": "none", "label": "No linked obligation"}
+                    elif len(obligations) == 1:
+                        obligation_id, label = next(iter(obligations.items()))
+                        result[str(document_id)] = {"key": obligation_id, "label": label}
+                    else:
+                        result[str(document_id)] = {
+                            "key": "multiple",
+                            "label": "Multiple linked obligations",
+                        }
+            return {"values": result}
+        finally:
+            db.close()
+    except SQLAlchemyError as exc:
+        raise HTTPException(
+            503,
+            detail={"message": "Document grouping information is unavailable."},
         ) from exc
 
 

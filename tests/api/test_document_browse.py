@@ -224,6 +224,77 @@ def test_browse_indicators_include_only_ready_open_actions(client):
     assert response.json() == {"needs_attention": [201]}
 
 
+def test_browse_grouping_values_use_obligations_and_review_state(client):
+    from doc_intelligence_hub.modules.action_queue.database import (
+        Action,
+        Obligation,
+        ObligationDocument,
+        get_session,
+    )
+
+    db = get_session()
+    try:
+        needs_review = Action(
+            document_id=301,
+            document_title="Electric bill",
+            action_type="PAY",
+            title="Pay electric bill",
+            review_state="needs_review",
+            obligation_id="obligation-1",
+        )
+        ready = Action(
+            document_id=302,
+            document_title="Lease",
+            action_type="REVIEW",
+            title="Review lease",
+            review_state="ready",
+        )
+        db.add_all([needs_review, ready])
+        db.flush()
+        db.add(
+            Obligation(
+                id="obligation-1",
+                primary_action_id=needs_review.id,
+            )
+        )
+        db.add(
+            ObligationDocument(
+                obligation_id="obligation-1",
+                document_id=301,
+                title="Electric bill",
+            )
+        )
+        db.commit()
+    finally:
+        db.close()
+
+    obligation_response = client.post(
+        "/api/document-views/browse/grouping-values",
+        json={"document_ids": [301, 302, 303], "group_by": "obligation"},
+    )
+    assert obligation_response.status_code == 200
+    assert obligation_response.json() == {
+        "values": {
+            "301": {"key": "obligation-1", "label": "Pay electric bill"},
+            "302": {"key": "none", "label": "No linked obligation"},
+            "303": {"key": "none", "label": "No linked obligation"},
+        }
+    }
+
+    review_response = client.post(
+        "/api/document-views/browse/grouping-values",
+        json={"document_ids": [301, 302, 303], "group_by": "review_state"},
+    )
+    assert review_response.status_code == 200
+    assert review_response.json() == {
+        "values": {
+            "301": {"key": "needs_review", "label": "Needs review"},
+            "302": {"key": "ready", "label": "Ready"},
+            "303": {"key": "none", "label": "No OWL action"},
+        }
+    }
+
+
 def test_browse_displays_only_supported_custom_fields(client, paperless_transport):
     responses, _ = paperless_transport
     responses["/api/documents/", 1] = (
