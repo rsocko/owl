@@ -214,8 +214,8 @@ describe('DocumentBrowser', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Split view' }));
     fireEvent.click(screen.getByRole('button', { name: /Statement/ }));
     expect(screen.getByText('Document details 43')).toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: 'Saved view' }));
-    fireEvent.click(screen.getByRole('radio', { name: 'Invoices' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Expand saved views' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Invoices' }));
     expect(await screen.findByText('Document details 42')).toBeInTheDocument();
     fireEvent.change(screen.getByRole('textbox', { name: 'Search documents' }), { target: { value: 'nothing' } });
     fireEvent.click(screen.getByRole('button', { name: 'Search' }));
@@ -244,6 +244,10 @@ describe('DocumentBrowser', () => {
     expect(results).toHaveTextContent('Water1');
     const titles = [...results!.querySelectorAll('.browser-document-title')].map((link) => link.textContent);
     expect(titles).toEqual(['A bill', 'C bill', 'B bill']);
+    fireEvent.click(screen.getByRole('button', { name: 'Collapse Energy' }));
+    expect(screen.queryByRole('link', { name: 'C bill' })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Expand Energy' }));
+    expect(screen.getByRole('link', { name: 'C bill' })).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Grid view' }));
     expect(document.querySelector('.browser-group-heading')).not.toBeInTheDocument();
   });
@@ -275,7 +279,24 @@ describe('DocumentBrowser', () => {
     expect(screen.getByText('Document details 44')).toBeInTheDocument();
   });
 
-  it('protects unsaved split-view edits when changing documents, filters, pages, or layout', async () => {
+  it('removes the duplicate saved-view picker and continuously loads Split results', async () => {
+    vi.mocked(endpoints.documentViews.browseDocuments).mockImplementation(async (query) => query.includes('page=2')
+      ? { results: [{ id: 43, title: 'B bill' }], count: 2, next_page: null }
+      : { results: [{ id: 42, title: 'A bill' }], count: 2, next_page: 2 });
+    render(<MemoryRouter><DocumentBrowser /></MemoryRouter>);
+    await screen.findByRole('link', { name: 'A bill' });
+    fireEvent.click(screen.getByRole('button', { name: 'Split view' }));
+    expect(screen.queryByRole('button', { name: 'Saved view' })).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Expand saved views' })).toBeInTheDocument();
+    expect(screen.getByText('Showing 1 of 2 documents')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Load more' }));
+    expect(await screen.findByText('Showing 2 of 2 documents')).toBeInTheDocument();
+    expect(screen.queryByText(/Page \d+ of \d+/)).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Next document' }));
+    expect(screen.getByText('Document details 43')).toBeInTheDocument();
+  });
+
+  it('protects unsaved split-view edits when changing documents, views, filters, or layout', async () => {
     vi.mocked(endpoints.documentViews.browseDocuments).mockResolvedValue({
       results: [{ id: 42, title: 'Bill' }, { id: 43, title: 'Statement' }], count: 21, next_page: 2,
     });
@@ -285,9 +306,10 @@ describe('DocumentBrowser', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Split view' }));
     fireEvent.click(screen.getByRole('button', { name: 'Edit document' }));
     fireEvent.click(screen.getByRole('button', { name: /Statement/ }));
-    fireEvent.click(screen.getByRole('button', { name: 'Saved view' }));
-    fireEvent.click(screen.getByRole('radio', { name: 'Invoices' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Next' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Expand saved views' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Invoices' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Filter documents' }));
+    fireEvent.click(screen.getByRole('radio', { name: 'Energy' }));
     fireEvent.click(screen.getByRole('button', { name: 'Grid view' }));
     expect(confirm).toHaveBeenCalledTimes(4);
     expect(screen.getByRole('button', { name: 'Split view' })).toHaveAttribute('aria-pressed', 'true');
