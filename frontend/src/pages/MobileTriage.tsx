@@ -238,8 +238,8 @@ function RelatedCard({ suggestion, busy, setBusy, onPreview, onHandled }: {
     && recommendation.reason_codes.some((reason) => ['possible_payment_receipt', 'payment_evidence', 'check_number_match'].includes(reason))
     ? 'payment_evidence'
     : recommendation.relationship_type === 'same_sequence' ? ''
-      : recommendation.relationship_type === 'follows' || recommendation.relationship_type === 'supports' ? 'related'
-        : recommendation.relationship_type === 'supersedes' || recommendation.relationship_type === 'possible_duplicate' || recommendation.relationship_type === 'related'
+      : recommendation.relationship_type === 'follows' || recommendation.relationship_type === 'supersedes' || recommendation.relationship_type === 'supports' ? 'related'
+        : recommendation.relationship_type === 'possible_duplicate' || recommendation.relationship_type === 'related'
           ? recommendation.relationship_type : '';
   const [selectedType, setSelectedType] = useState<RelationshipChoice | null>(null);
   const [series, setSeries] = useState<DocumentSeries[] | null>(null);
@@ -350,7 +350,7 @@ function RelatedCard({ suggestion, busy, setBusy, onPreview, onHandled }: {
             {seriesError ? <p role="alert">Series unavailable: {seriesError} <button type="button" onClick={() => setSeriesReload((value) => value + 1)}>Retry</button></p>
               : !series ? <p role="status">Loading series…</p> : !series.length ? <p>Create a series in Sources first.</p> : alreadyInSeries ? <p>Both documents are already in this series.</p> : <p>Adds both documents to the selected reviewed series.</p>}
           </> : null}
-          {(relationshipType === 'supersedes' || (selectedType === null && recommendation.relationship_type === 'follows' && relationshipType === 'related')) ? <p>{nameFor(first)} → {nameFor(second)} <button type="button" onClick={() => setReverse(!reverse)}>Reverse direction</button></p> : null}
+          {(selectedType === null && ['follows', 'supersedes'].includes(recommendation.relationship_type) && relationshipType === 'related') ? <p>{nameFor(first)} → {nameFor(second)} <button type="button" onClick={() => setReverse(!reverse)}>Reverse direction</button></p> : null}
           <p>Linking preserves both documents and does not complete an action.</p>
           <div className="mobile-triage-actions"><button type="button" disabled={busy} onClick={() => void dismiss()}>Not related</button><button type="button" className="mobile-triage-primary" disabled={busy || !relationshipType || (relationshipType === 'series_membership' && (!seriesId || alreadyInSeries))} onClick={() => void link()}>{relationshipType === 'series_membership' ? 'Add to series' : 'Link documents'}</button></div>
         </> : null}

@@ -77,7 +77,7 @@ are created during Action Queue analysis, attach the receipt to the existing obl
 as payment evidence, set payment-detected state, and suggest completion without settling
 the obligation. Ambiguous matches remain review proposals. Manual relationship controls
 offer **Payment receipt / evidence**, **Add to recurring series**, **Possible duplicate**,
-**Related document**, and **Replacement / supersedes**. OWL can retain inferred `follows`
+and **Related document**. OWL can retain inferred `follows`, `supersedes`,
 or `supports` semantics when a suggested link is accepted, so the simpler choice list
 does not discard notice chronology or payment-evidence behavior. After a successful
 payment-evidence match, OWL offers to mark the payable obligation done as a separate

@@ -707,6 +707,7 @@ export default function DocumentRelationshipsPanel({
         ? 'series_membership' : '';
     }
     if (candidate.recommendation.relationship_type === 'follows'
+      || candidate.recommendation.relationship_type === 'supersedes'
       || candidate.recommendation.relationship_type === 'supports') return 'related';
     return candidate.recommendation.relationship_type;
   };
