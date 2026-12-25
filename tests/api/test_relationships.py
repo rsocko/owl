@@ -152,8 +152,8 @@ def test_projection_excludes_opted_out_relationships_when_rebuilding(client):
         project_to_paperless=True,
     )
 
-    assert _projection_values(101)[0] == [303]
-    assert _projection_values(202)[0] == []
+    assert _projection_values(101) == [303]
+    assert _projection_values(202) == []
 
 
 def test_propose_second_notice(client):
@@ -738,15 +738,11 @@ async def test_projection_uses_injected_runtime_client_without_loading_statement
         ),
         patch(
             "doc_intelligence_hub.modules.triage.relationship_projection._projection_values",
-            return_value=([], ""),
+            return_value=[],
         ),
         patch(
             "doc_intelligence_hub.modules.triage.relationship_projection.build_metadata_update",
             return_value={"field": 1, "value": ""},
-        ),
-        patch(
-            "doc_intelligence_hub.modules.triage.relationship_projection.migration_ready",
-            return_value=True,
         ),
     ):
         result = await project_relationships_to_paperless(client, {1})
@@ -754,51 +750,6 @@ async def test_projection_uses_injected_runtime_client_without_loading_statement
     assert result["synced"] is True
     client.update_custom_fields_verified.assert_awaited_once()
     resolver.ensure.assert_awaited_once_with((MetadataFieldKey.RELATED_DOCUMENTS,))
-
-
-def test_related_migration_requires_paused_writers_and_uses_runtime_client(client):
-    paperless = MagicMock()
-    paperless.aclose = AsyncMock()
-    preview = {"snapshot": "reviewed", "review_pairs": [[1, 2]]}
-    with (
-        patch(
-            "doc_intelligence_hub.api.routers.relationships.make_paperless_client",
-            return_value=paperless,
-        ),
-        patch(
-            "doc_intelligence_hub.api.routers.relationships.preview_related_migration",
-            new=AsyncMock(return_value=preview),
-        ),
-        patch(
-            "doc_intelligence_hub.api.routers.relationships.apply_related_migration",
-            new=AsyncMock(return_value={"synced": True}),
-        ) as apply,
-    ):
-        assert client.get("/api/relationships/migration/preview").json() == preview
-        denied = client.post("/api/relationships/migration/apply", json={"snapshot": "reviewed"})
-        assert denied.status_code == 409
-        apply.assert_not_awaited()
-        result = client.post(
-            "/api/relationships/migration/apply",
-            json={
-                "snapshot": "reviewed",
-                "writers_paused": True,
-                "retain_pairs": [[1, 2]],
-                "discard_pairs": [],
-                "retain_memberships": [],
-                "discard_memberships": [],
-            },
-        )
-    assert result.status_code == 200
-    assert result.json()["synced"] is True
-    apply.assert_awaited_once_with(
-        paperless,
-        snapshot="reviewed",
-        retain_pairs=[[1, 2]],
-        discard_pairs=[],
-        retain_memberships=[],
-        discard_memberships=[],
-    )
 
 
 @pytest.mark.asyncio
@@ -821,15 +772,11 @@ async def test_projection_isolates_one_failed_paperless_document():
         ),
         patch(
             "doc_intelligence_hub.modules.triage.relationship_projection._projection_values",
-            return_value=([], ""),
+            return_value=[],
         ),
         patch(
             "doc_intelligence_hub.modules.triage.relationship_projection.build_metadata_update",
             return_value={"field": 1, "value": ""},
-        ),
-        patch(
-            "doc_intelligence_hub.modules.triage.relationship_projection.migration_ready",
-            return_value=True,
         ),
     ):
         result = await project_relationships_to_paperless(client, {1, 2})

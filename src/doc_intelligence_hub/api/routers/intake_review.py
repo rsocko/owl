@@ -151,7 +151,6 @@ _HIDDEN_CUSTOM_FIELD_NAMES = {
     "Action Summary",
     "Action Count",
     "Related Document IDs",
-    "OWL Related Documents",
     "Relationship Summary",
     "Related Documents",
     "Obligation ID",

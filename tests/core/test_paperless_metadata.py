@@ -83,7 +83,6 @@ def test_complete_provisioning_set_contains_every_active_owned_field() -> None:
     assert MetadataFieldKey.SERIES_NAME in keys
     assert MetadataFieldKey.ACTION_STATUS in keys
     assert MetadataFieldKey.RELATED_DOCUMENTS in keys
-    assert MetadataFieldKey.OBLIGATION_RELATED_DOCUMENTS not in keys
     assert MetadataFieldKey.ACTION_ANALYZED not in keys
     assert MetadataFieldKey.LEGACY_ACTION_TYPE not in keys
     assert MetadataFieldKey.OBLIGATION_ID not in keys
@@ -93,14 +92,9 @@ def test_complete_provisioning_set_contains_every_active_owned_field() -> None:
 
 
 def test_legacy_obligation_projection_field_is_retired() -> None:
-    related = get_metadata_field_spec(MetadataFieldKey.OBLIGATION_RELATED_DOCUMENTS)
     obligation_id = get_metadata_field_spec(MetadataFieldKey.OBLIGATION_ID)
     role = get_metadata_field_spec(MetadataFieldKey.OBLIGATION_ROLE)
 
-    assert related.canonical_name == "OWL Related Documents"
-    assert related.create_policy is MetadataCreatePolicy.NEVER
-    assert related.write_policy is MetadataWritePolicy.DISABLED
-    assert related.retirement_policy is MetadataRetirementPolicy.RETIRE_WHEN_EMPTY
     assert obligation_id.canonical_name == "Obligation ID"
     assert obligation_id.create_policy is MetadataCreatePolicy.NEVER
     assert obligation_id.write_policy is MetadataWritePolicy.DISABLED

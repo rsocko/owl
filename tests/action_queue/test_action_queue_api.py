@@ -192,19 +192,13 @@ class TestListActions:
         assert response.json()["requeued_relationships"] == 0
         assert tuple(resolver.ensure.await_args.args[0]) == provisioned_metadata_field_keys()
 
-    def test_metadata_setup_marks_new_related_field_ready(self, client):
+    def test_metadata_setup_requeues_relationships_for_new_related_field(self, client):
         from unittest.mock import AsyncMock, MagicMock, patch
 
         from doc_intelligence_hub.core.paperless import MetadataDiagnosticCode
 
         paperless = MagicMock()
         paperless.aclose = AsyncMock()
-        paperless.list_custom_fields = AsyncMock(
-            side_effect=[
-                [],
-                [{"id": 101, "name": "Related Documents", "data_type": "documentlink"}],
-            ]
-        )
         missing = MagicMock()
         missing.diagnostics = []
         missing.field.return_value = MagicMock(
@@ -227,12 +221,16 @@ class TestListActions:
                 "doc_intelligence_hub.api.routers.action_queue.PaperlessMetadataResolver",
                 return_value=resolver,
             ),
-            patch("doc_intelligence_hub.api.routers.action_queue.mark_migration_ready") as mark,
+            patch(
+                "doc_intelligence_hub.api.routers.action_queue.requeue_active_relationship_projections",
+                return_value=3,
+            ) as requeue,
         ):
             response = client.post("/api/queue/metadata/schema/setup")
 
         assert response.status_code == 200
-        mark.assert_called_once_with(paperless, 101, None)
+        assert response.json()["requeued_relationships"] == 3
+        requeue.assert_called_once_with()
 
     def test_list_actions_returns_preview_url(self, seeded_client):
         resp = seeded_client.get("/api/queue/actions")

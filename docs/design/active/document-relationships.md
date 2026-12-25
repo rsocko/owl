@@ -150,13 +150,9 @@ OWL's active graph. Projection failure is explicit in the API response and audit
 it does not roll back the authoritative OWL relationship. The next sync can safely retry
 because projection is rebuilt, not incrementally appended.
 
-Existing **OWL Related Documents** and **Related Documents** values must be reviewed
-and migrated before projection begins; see the Paperless metadata migration guide.
-OWL leaves the older **Related Document IDs** text field unchanged.
-
 When Admin Setup creates **Related Documents** for the first time, OWL marks every
 active relationship projection pending so the existing relationship-sync repair action
-can repopulate native links and clear legacy text values. Already-compatible deployments
+can repopulate native links. Already-compatible deployments
 are not requeued on every setup check.
 
 When **automatic duplicate detection** is enabled, Paperless post-consumption automation
@@ -209,7 +205,7 @@ errors. Projection work uses the API's canonical request-scoped Paperless client
 than loading a separate statements configuration. Each document update is isolated, so
 a failure marks relationships touching the affected document while
 successful relationship projections remain synced. Stable categories distinguish
-missing runtime configuration, migration requirements, incompatible custom-field schema,
+missing runtime configuration, incompatible custom-field schema,
 and document update failures; detailed exceptions remain in server logs. OWL remains
 authoritative when any Paperless retry fails.
 

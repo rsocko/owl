@@ -28,6 +28,9 @@ from doc_intelligence_hub.modules.triage.database import (
 from doc_intelligence_hub.modules.triage.database import (
     set_db_url as set_triage_db_url,
 )
+from doc_intelligence_hub.modules.triage.relationship_projection import (
+    project_relationships_to_paperless,
+)
 from doc_intelligence_hub.modules.triage.relationships import create_document_relationship
 
 
@@ -83,18 +86,46 @@ def _client() -> AsyncMock:
     return client
 
 
-@pytest.fixture(autouse=True)
-def migrated(monkeypatch):
-    monkeypatch.setattr(
-        "doc_intelligence_hub.modules.triage.relationship_projection.migration_ready",
-        lambda *_: True,
-    )
-
-
 def _updates_by_document(client: AsyncMock) -> dict[int, list[dict]]:
     return {
         call.args[0]: call.args[1] for call in client.update_custom_fields_verified.await_args_list
     }
+
+
+@pytest.mark.asyncio
+async def test_projection_creates_missing_related_field_without_migration(db):
+    create_document_relationship(
+        source_document_id=10,
+        target_document_id=20,
+        relationship_type="related",
+        provenance="user",
+        reconcile_action_queue=False,
+    )
+    client = _client()
+    client.list_custom_fields.side_effect = [
+        [],
+        [{"id": 101, "name": "Related Documents", "data_type": "documentlink"}],
+    ]
+
+    result = await project_relationships_to_paperless(client, {10})
+
+    assert result["synced"] is True
+    client.create_custom_field.assert_awaited_once()
+    assert _updates_by_document(client)[10] == [{"field": 101, "value": [20]}]
+
+
+@pytest.mark.asyncio
+async def test_projection_rejects_incompatible_related_field(db):
+    client = _client()
+    client.list_custom_fields.return_value = [
+        {"id": 101, "name": "Related Documents", "data_type": "string"},
+    ]
+
+    result = await project_relationships_to_paperless(client, {10})
+
+    assert result["error_code"] == "paperless_schema_incompatible"
+    client.create_custom_field.assert_not_awaited()
+    client.update_custom_fields_verified.assert_not_awaited()
 
 
 @pytest.mark.asyncio
