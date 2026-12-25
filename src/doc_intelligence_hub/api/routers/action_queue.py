@@ -89,12 +89,6 @@ from doc_intelligence_hub.modules.action_queue.payment_tags import (
 from doc_intelligence_hub.modules.action_queue.pipeline import get_pipeline_progress, run_pipeline
 from doc_intelligence_hub.modules.action_queue.risk_scoring import recalculate_risk_scores
 from doc_intelligence_hub.modules.statements.config import resolve_api_token
-from doc_intelligence_hub.modules.triage.related_migration import (
-    _definitions as related_field_ids,
-)
-from doc_intelligence_hub.modules.triage.related_migration import (
-    mark_migration_ready,
-)
 from doc_intelligence_hub.modules.triage.relationships import (
     requeue_active_relationship_projections,
 )
@@ -937,12 +931,6 @@ async def queue_setup_metadata_schema(request: Request) -> dict[str, Any]:
         native_relationship_field_missing = (
             current.field(MetadataFieldKey.RELATED_DOCUMENTS).canonical_id is None
         )
-        new_relationship_field = False
-        if native_relationship_field_missing:
-            new_relationship_field = related_field_ids(await client.list_custom_fields()) == (
-                None,
-                None,
-            )
         if readiness["status"] == "incompatible":
             raise HTTPException(
                 status_code=409,
@@ -955,15 +943,6 @@ async def queue_setup_metadata_schema(request: Request) -> dict[str, Any]:
                 },
             )
         schema = await resolver.ensure(keys)
-        if new_relationship_field:
-            field_id, legacy_id = related_field_ids(await client.list_custom_fields())
-            if (
-                field_id is None
-                or legacy_id is not None
-                or field_id != schema.field(MetadataFieldKey.RELATED_DOCUMENTS).canonical_id
-            ):
-                raise ValueError("Paperless relationship fields changed during setup")
-            mark_migration_ready(client, field_id, legacy_id)
         result = _metadata_schema_readiness(schema, write_enabled=True)
         result["requeued_relationships"] = (
             requeue_active_relationship_projections() if native_relationship_field_missing else 0

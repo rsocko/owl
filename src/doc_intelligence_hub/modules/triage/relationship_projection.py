@@ -11,32 +11,24 @@ from doc_intelligence_hub.core.paperless import (
     PaperlessMetadataResolver,
     build_metadata_update,
 )
-from doc_intelligence_hub.modules.triage.related_migration import (
-    _definitions,
-    mark_migration_ready,
-    migration_ready,
-)
 from doc_intelligence_hub.modules.triage.relationships import list_document_relationships
 
 logger = logging.getLogger(__name__)
 _PROJECTION_FIELDS = (MetadataFieldKey.RELATED_DOCUMENTS,)
 
 
-def _projection_values(document_id: int) -> tuple[list[int], str]:
+def _projection_values(document_id: int) -> list[int]:
     relationships = list_document_relationships(document_id)
     related_ids: list[int] = []
-    summaries: list[str] = []
     for relationship in relationships:
         if not relationship["paperless_projection_enabled"]:
             continue
         if relationship["source_document_id"] == document_id:
             other_id = relationship["target_document_id"]
-            summaries.append(f"{relationship['relationship_type']} #{other_id}")
         else:
             other_id = relationship["source_document_id"]
-            summaries.append(f"#{other_id} {relationship['relationship_type']} this")
         related_ids.append(other_id)
-    return sorted(set(related_ids)), "; ".join(summaries)
+    return sorted(set(related_ids))
 
 
 def _failed(targets: list[int], code: str, message: str) -> dict[str, Any]:
@@ -59,7 +51,7 @@ async def project_relationships_to_paperless(
     client: PaperlessClient,
     document_ids: set[int],
 ) -> dict[str, Any]:
-    """Rebuild the shared field only after existing values have been reviewed."""
+    """Rebuild the shared field from OWL's direct relationships."""
     targets = sorted(document_ids)
     if not targets:
         return {
@@ -76,24 +68,7 @@ async def project_relationships_to_paperless(
             "obligation_projection": None,
         }
     try:
-        definitions = await client.list_custom_fields()
-        current, legacy = _definitions(definitions)
-        if current is None and legacy is None:
-            schema = await PaperlessMetadataResolver(client).ensure(_PROJECTION_FIELDS)
-            field_id = schema.field(MetadataFieldKey.RELATED_DOCUMENTS).canonical_id
-            definitions = await client.list_custom_fields()
-            current, legacy = _definitions(definitions)
-            if field_id is None or current != field_id or legacy is not None:
-                raise ValueError("Paperless relationship fields changed during setup")
-            mark_migration_ready(client, current, legacy)
-        elif not migration_ready(client, definitions):
-            return _failed(
-                targets,
-                "related_documents_migration_required",
-                "Review and migrate the existing Paperless related-document fields first.",
-            )
-        else:
-            schema = await PaperlessMetadataResolver(client).ensure(_PROJECTION_FIELDS)
+        schema = await PaperlessMetadataResolver(client).ensure(_PROJECTION_FIELDS)
         if not schema.field(MetadataFieldKey.RELATED_DOCUMENTS).is_compatible:
             return _failed(
                 targets,
@@ -112,7 +87,7 @@ async def project_relationships_to_paperless(
     errors: list[dict[str, Any]] = []
     for document_id in targets:
         try:
-            related_ids, _ = _projection_values(document_id)
+            related_ids = _projection_values(document_id)
             update = build_metadata_update(MetadataFieldKey.RELATED_DOCUMENTS, related_ids, schema)
             await client.update_custom_fields_verified(document_id, [update])
             succeeded.append(document_id)
