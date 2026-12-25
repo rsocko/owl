@@ -1481,13 +1481,13 @@ describe('DocumentWorkspace actions mode', () => {
     })));
   });
 
-  it('offers the simplified relationship choices and preserves inferred notice direction', async () => {
+  it.each(['follows', 'supersedes'])('offers simplified choices and preserves inferred %s direction', async (inferredType) => {
     relationshipCandidatesMock.mockResolvedValue({
       candidates: [{
         document: { id: 202, title: 'Later notice', created: '2026-10-20', thumbnail_url: '/thumb/202', preview_url: '/preview/202' },
         suggested: true,
         recommendation: {
-          source_document_id: 202, target_document_id: 101, relationship_type: 'follows',
+          source_document_id: 202, target_document_id: 101, relationship_type: inferredType,
           confidence: 0.9, reason_codes: ['notice_stage_progression'], priority_adjustment: 12,
           priority_explanation: 'Later notice.',
         },
@@ -1505,7 +1505,6 @@ describe('DocumentWorkspace actions mode', () => {
       'Add to recurring series',
       'Possible duplicate',
       'Related document',
-      'Replacement / supersedes',
     ]);
     fireEvent.keyDown(relationshipType, { key: 'Escape', code: 'Escape' });
 
@@ -1513,7 +1512,7 @@ describe('DocumentWorkspace actions mode', () => {
     await waitFor(() => expect(createRelationshipMock).toHaveBeenCalledWith(expect.objectContaining({
       source_document_id: 202,
       target_document_id: 101,
-      relationship_type: 'follows',
+      relationship_type: inferredType,
     })));
   });
 
