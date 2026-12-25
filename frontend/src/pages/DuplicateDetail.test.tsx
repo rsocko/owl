@@ -65,16 +65,31 @@ describe('DuplicateDetail related-document resolution', () => {
     expect(screen.getByText(/Priority \+12: second notice/)).toBeTruthy();
   });
 
-  it('supports choosing a superseding relationship', async () => {
+  it('maps a supersedes proposal to the available later notice choice', async () => {
+    getMock.mockResolvedValue({
+      ...pair,
+      relationship_proposal: {
+        source_document_id: 20,
+        target_document_id: 10,
+        relationship_type: 'supersedes',
+        confidence: 0.9,
+        reason_codes: ['explicit_supersession'],
+        priority_adjustment: 8,
+        priority_explanation: 'Priority +8: explicit supersession',
+        auto_create: false,
+      },
+    });
     render(<DuplicateDetail pairId="pair-1" />);
 
-    fireEvent.change(await screen.findByRole('combobox'), { target: { value: 'supersedes' } });
+    const picker = await screen.findByRole('combobox');
+    expect(picker).toHaveValue('follows');
+    expect(screen.queryByRole('option', { name: /supersedes/i })).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: /Keep Both and Link/i }));
 
     await waitFor(() => {
       expect(resolveMock).toHaveBeenCalledWith(
         'pair-1',
-        expect.objectContaining({ relationship_type: 'supersedes' }),
+        expect.objectContaining({ primary_doc_id: 20, relationship_type: 'follows' }),
       );
     });
   });
