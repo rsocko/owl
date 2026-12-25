@@ -10,6 +10,7 @@ from doc_intelligence_hub.core.paperless import (
     MetadataFieldKey,
     PaperlessClient,
     PaperlessMetadataResolver,
+    PaperlessRevisionConflict,
     build_metadata_update,
 )
 from doc_intelligence_hub.modules.action_queue.database import (
@@ -109,6 +110,19 @@ def _links(document: dict[str, Any], field_id: int | None) -> set[int]:
 
 def _pair(left: int, right: int) -> tuple[int, int]:
     return min(left, right), max(left, right)
+
+
+def _without_link_updates(document: dict[str, Any], field_ids: set[int]) -> dict[str, Any]:
+    result = {key: value for key, value in document.items() if key != "modified"}
+    result["custom_fields"] = sorted(
+        (
+            item
+            for item in document.get("custom_fields", [])
+            if not isinstance(item, dict) or item.get("field") not in field_ids
+        ),
+        key=lambda item: json.dumps(item, sort_keys=True),
+    )
+    return result
 
 
 def _graph(*, include_disabled: bool = False) -> set[tuple[int, int]]:
@@ -292,6 +306,33 @@ async def apply_related_migration(
     for left, right in graph:
         desired[left].add(right)
         desired[right].add(left)
+    expected_links = {
+        int(key): {
+            "current": set(value["current"]),
+            "legacy": set(value["legacy"]),
+        }
+        for key, value in preview["documents"].items()
+    }
+    write_ids = [
+        int(key)
+        for key, old in preview["documents"].items()
+        if old["current"] != sorted(desired[int(key)])
+        or (preview["legacy_field_id"] is not None and old["legacy"])
+    ]
+    link_field_ids = {field_id}
+    if preview["legacy_field_id"] is not None:
+        link_field_ids.add(preview["legacy_field_id"])
+    baseline: dict[int, dict[str, Any]] = {}
+    for document_id in write_ids:
+        document = await client.get_document(document_id)
+        expected_modified = preview["documents"][document_id]["modified"]
+        if not expected_modified or document.get("modified") != expected_modified:
+            raise PaperlessRevisionConflict(
+                expected_modified=expected_modified, current_document=document
+            )
+        baseline[document_id] = _without_link_updates(document, link_field_ids)
+
+    touched: set[int] = set()
     for raw_id, old in preview["documents"].items():
         document_id = int(raw_id)
         value = sorted(desired[document_id])
@@ -299,11 +340,39 @@ async def apply_related_migration(
         if preview["legacy_field_id"] is not None and old["legacy"]:
             updates.append({"field": preview["legacy_field_id"], "value": []})
         if old["current"] != value or len(updates) > 1:
-            if not old["modified"]:
-                raise ValueError("Paperless document revision is unavailable")
+            expected_modified = old["modified"]
+            if document_id in touched:
+                document = await client.get_document(document_id)
+                expected = expected_links[document_id]
+                if (
+                    _without_link_updates(document, link_field_ids) != baseline[document_id]
+                    or _links(document, field_id) != expected["current"]
+                    or _links(document, preview["legacy_field_id"]) != expected["legacy"]
+                ):
+                    raise PaperlessRevisionConflict(
+                        expected_modified=expected_modified, current_document=document
+                    )
+                expected_modified = document.get("modified")
+                if not expected_modified:
+                    raise ValueError("Paperless document revision is unavailable")
             await client.update_custom_fields_verified(
-                document_id, updates, expected_modified=old["modified"]
+                document_id, updates, expected_modified=expected_modified
             )
+            changes = [("current", set(value))]
+            if len(updates) > 1:
+                changes.append(("legacy", set()))
+            for key, updated in changes:
+                previous = expected_links[document_id][key]
+                for other in previous ^ updated:
+                    if other not in expected_links:
+                        raise ValueError("A linked document disappeared during migration")
+                    reciprocal = expected_links[other][key]
+                    if other in updated:
+                        reciprocal.add(document_id)
+                    else:
+                        reciprocal.discard(document_id)
+                    touched.add(other)
+                expected_links[document_id][key] = updated
     if _graph() != graph:
         raise ValueError("Relationships changed during migration; review a new preview")
     verified = await preview_related_migration(client)
