@@ -426,7 +426,9 @@ def browse_indicators(body: BrowseIndicatorsRequest) -> dict[str, list[int]]:
 
 
 @router.post("/browse/grouping-values")
-def browse_grouping_values(body: BrowseGroupingValuesRequest) -> dict[str, dict[str, dict[str, str]]]:
+def browse_grouping_values(
+    body: BrowseGroupingValuesRequest,
+) -> dict[str, dict[str, dict[str, str]]]:
     if not body.document_ids:
         return {"values": {}}
     try:
