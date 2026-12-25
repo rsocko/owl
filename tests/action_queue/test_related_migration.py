@@ -5,6 +5,7 @@ from types import SimpleNamespace
 
 import pytest
 
+from doc_intelligence_hub.core.paperless import PaperlessRevisionConflict
 from doc_intelligence_hub.modules.action_queue.config import settings
 from doc_intelligence_hub.modules.action_queue.database import (
     Action,
@@ -68,9 +69,14 @@ class Paperless:
         }
         self.writes = []
         self.fail_document = None
+        self.reciprocal = False
+        self.after_write = None
 
     async def list_custom_fields(self):
         return deepcopy(self.fields)
+
+    async def get_document(self, document_id):
+        return deepcopy(self.documents[document_id])
 
     async def create_custom_field(self, definition):
         self.fields.append({"id": 10, **definition})
@@ -85,12 +91,35 @@ class Paperless:
         if expected_modified is not None and document["modified"] != expected_modified:
             raise RuntimeError("Paperless revision changed")
         values = {item["field"]: item["value"] for item in document["custom_fields"]}
+        previous = deepcopy(values)
         values.update({item["field"]: item["value"] for item in updates})
         document["custom_fields"] = [
             {"field": field, "value": value} for field, value in values.items()
         ]
         document["modified"] = str(int(document["modified"]) + 1)
         self.writes.append((document_id, deepcopy(updates)))
+        if self.reciprocal:
+            for update in updates:
+                field = update["field"]
+                before = set(previous.get(field) or [])
+                after = set(update["value"] or [])
+                for other in before ^ after:
+                    linked = self.documents[other]
+                    linked_values = {
+                        item["field"]: item["value"] for item in linked["custom_fields"]
+                    }
+                    links = set(linked_values.get(field) or [])
+                    if other in after:
+                        links.add(document_id)
+                    else:
+                        links.discard(document_id)
+                    linked_values[field] = sorted(links)
+                    linked["custom_fields"] = [
+                        {"field": key, "value": value} for key, value in linked_values.items()
+                    ]
+                    linked["modified"] = str(int(linked["modified"]) + 1)
+        if self.after_write:
+            self.after_write(document_id, self)
         return deepcopy(document)
 
 
@@ -226,6 +255,88 @@ async def test_stale_preview_and_partial_failure_are_safe_to_retry(db):
     )
     assert _value(client, 2, 10) == [1]
     assert migration_ready(client, client.fields)
+
+
+@pytest.mark.asyncio
+async def test_migration_accounts_for_reciprocal_paperless_updates(db):
+    _link(1, 2)
+    client = Paperless()
+    client.reciprocal = True
+    client.documents[2]["custom_fields"] = [
+        {"field": 10, "value": [1]},
+        {"field": 11, "value": [1]},
+    ]
+    client.documents[3]["custom_fields"] = [{"field": 10, "value": [1]}]
+    preview = await preview_related_migration(client)
+
+    await apply_related_migration(
+        client,
+        snapshot=preview["snapshot"],
+        retain_pairs=[[1, 3]],
+        discard_pairs=[],
+        retain_memberships=[],
+        discard_memberships=[],
+    )
+
+    assert _value(client, 1, 11) == []
+    assert _value(client, 2, 11) == []
+    assert migration_ready(client, client.fields)
+
+
+@pytest.mark.asyncio
+async def test_migration_handles_multiple_reciprocal_updates_to_same_document(db):
+    _link(1, 2)
+    _link(1, 3)
+    _link(2, 3)
+    client = Paperless()
+    client.reciprocal = True
+    for document_id, other_ids in ((1, [2, 3]), (2, [1, 3]), (3, [1, 2])):
+        client.documents[document_id]["custom_fields"] = [{"field": 11, "value": other_ids}]
+    preview = await preview_related_migration(client)
+
+    await apply_related_migration(
+        client,
+        snapshot=preview["snapshot"],
+        retain_pairs=[],
+        discard_pairs=[],
+        retain_memberships=[],
+        discard_memberships=[],
+    )
+
+    for document_id, other_ids in ((1, [2, 3]), (2, [1, 3]), (3, [1, 2])):
+        assert _value(client, document_id, 10) == other_ids
+        assert _value(client, document_id, 11) == []
+    assert migration_ready(client, client.fields)
+
+
+@pytest.mark.asyncio
+async def test_reciprocal_update_does_not_hide_unrelated_document_changes(db):
+    _link(1, 2)
+    client = Paperless()
+    client.reciprocal = True
+    client.documents[2]["custom_fields"] = [
+        {"field": 10, "value": [1]},
+        {"field": 11, "value": [1]},
+    ]
+    client.documents[3]["custom_fields"] = [{"field": 10, "value": [1]}]
+
+    def change_title(document_id, paperless):
+        if document_id == 1:
+            paperless.documents[2]["title"] = "Changed externally"
+
+    client.after_write = change_title
+    preview = await preview_related_migration(client)
+    with pytest.raises(PaperlessRevisionConflict):
+        await apply_related_migration(
+            client,
+            snapshot=preview["snapshot"],
+            retain_pairs=[[1, 3]],
+            discard_pairs=[],
+            retain_memberships=[],
+            discard_memberships=[],
+        )
+    assert not migration_ready(client, client.fields)
+    assert [document_id for document_id, _ in client.writes] == [1]
 
 
 @pytest.mark.asyncio

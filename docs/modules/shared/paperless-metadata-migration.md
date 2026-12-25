@@ -98,9 +98,12 @@ relationships until it completes. Resume writers only after the operation succee
    OWL; only its inferred Paperless navigation is omitted. Decisions are recorded in
    OWL's correction audit. Retained pairs become explicit user relationships.
 4. OWL verifies the snapshot, writes and verifies each document, clears migrated values
-   from `OWL Related Documents`, and verifies the final state. A changed snapshot,
-   missing document, unreviewed decision, or failed write prevents completion. After
-   a failure, keep writers paused, obtain a new preview and retry. The old field
+   from `OWL Related Documents`, and verifies the final state. Paperless may update
+   reciprocal links and revisions on other documents; OWL checks those changes against
+   the expected links and other document metadata before continuing. A changed
+   snapshot, missing document, unreviewed decision, or failed write prevents completion.
+   After a failure, keep writers paused and investigate partial changes before
+   reviewing a new preview and retrying. The old field
    definition is not automatically deleted: use the existing `field-audit` and
    `retire-fields` process to check dependencies and retire it when empty.
 
