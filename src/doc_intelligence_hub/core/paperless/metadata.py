@@ -282,7 +282,7 @@ _REGISTRY_ENTRIES = (
     ),
     _spec(
         MetadataFieldKey.RELATED_DOCUMENTS,
-        "OWL Related Documents",
+        "Related Documents",
         PaperlessFieldType.DOCUMENT_LINK,
         MetadataNormalization.DOCUMENT_LINK,
         projection_policy=_OPERATIONAL,
@@ -299,12 +299,12 @@ _REGISTRY_ENTRIES = (
     ),
     _spec(
         MetadataFieldKey.OBLIGATION_RELATED_DOCUMENTS,
-        "Related Documents",
+        "OWL Related Documents",
         PaperlessFieldType.DOCUMENT_LINK,
         MetadataNormalization.DOCUMENT_LINK,
         projection_policy=_OPERATIONAL,
-        create_policy=_CREATE,
-        create_type=PaperlessFieldType.DOCUMENT_LINK,
+        write_policy=MetadataWritePolicy.DISABLED,
+        retirement_policy=MetadataRetirementPolicy.RETIRE_WHEN_EMPTY,
     ),
     _spec(
         MetadataFieldKey.OBLIGATION_ID,

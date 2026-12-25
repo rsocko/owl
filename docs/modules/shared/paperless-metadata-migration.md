@@ -54,9 +54,9 @@ be retired. Unknown fields are user-owned and are always preserved.
 | Outcome | Fields |
 |---|---|
 | Keep — durable archive metadata | `Account Identifier`, `Patient Name`, `Provider Name`, `Date of Service`, `Patient Responsibility`, `Claim Number`, `Invoice Number`, `Series Name`, `Document Amount`, `Document Due Date` |
-| Keep — OWL projection | `OWL Related Documents`, `Related Documents`, `Action Status` |
+| Keep — OWL projection | `Related Documents`, `Action Status` |
 | No longer projected | `Relationship Summary`, `Obligation ID`, `Obligation Role` |
-| Migrate, then retire when empty | `di_account_id`, `di_patient_name`, `di_provider_name`, `di_date_of_service`, `di_patient_resp`, `di_claim_number`, `di_invoice_number`, `Action Amount` |
+| Migrate, then retire when empty | `OWL Related Documents`, `di_account_id`, `di_patient_name`, `di_provider_name`, `di_date_of_service`, `di_patient_resp`, `di_claim_number`, `di_invoice_number`, `Action Amount` |
 | Retire when empty | `Related Document IDs`, `Action Analyzed`, `Action Type`, `Action Due Date`, `Action Urgency`, `Action Summary`, `Action Count`, `EOB Match Status`, `EOB Match Score`, `EOB Match Confidence`, `EOB Matched Document`, `EOB Document Type`, `EOB Patient Responsibility`, `EOB Analyzed` |
 | Preserve | Every unregistered/custom deployment field |
 
@@ -66,33 +66,76 @@ projection written during enrichment; `ProcessingHistory.processed_at` and actio
 `created_at` remain the authoritative timestamps. The retired EOB fields contain match
 analytics or duplicate metadata that now remains OWL-local or uses canonical durable fields.
 
-## OWL obligation projection
+## Related-document consolidation
 
-OWL projects one Paperless custom field for obligation navigation:
+`Related Documents` is the single OWL-owned document-link projection. It contains
+direct, projection-enabled OWL relationships, not every pair of documents sharing
+an obligation. Manually linked Action Queue documents create direct relationships;
+obligation membership, payment evidence and action state remain in their OWL stores.
+The relationship and obligation reconciliation paths rebuild the same field.
 
-| Field | Paperless type | Purpose |
-|---|---|---|
-| `Related Documents` | Document Link | Multi-value links to every other active document in the obligation |
+Before switching an existing installation, back up Paperless and the OWL Action Queue
+and triage databases. Keep one OWL instance running for the migration and pause its
+scheduler, other clients, other OWL instances, Paperless-AI, and all other writers.
+Paperless writes must remain enabled for the migration itself. Do not edit documents or
+relationships until it completes. Resume writers only after the operation succeeds.
 
-`OWL Related Documents` describes generic typed document relationships, while
-`Related Documents` provides obligation membership navigation. OWL no longer reads,
-writes, or provisions `Obligation ID`, `Obligation Role`, or `Relationship Summary`.
-Existing field values are not automatically removed. OWL remains authoritative for confidence, provenance,
-rejected-link tombstones, action suppression, and completion state.
+1. Call `GET /api/relationships/migration/preview` from the configured OWL deployment.
+   The response contains document and field IDs and link values; handle it as
+   sensitive operational data. No data is changed. Synchronize any
+   `pending_manual_relationships` with `POST /api/relationships/reconcile-projections`
+   and resolve `missing_document_ids` before continuing.
+2. Review every pair in `review_pairs`: retain it as an explicit relationship or
+   discard it from the projection. Review each `manual_memberships` entry separately;
+   the current primary document is context, not proof of the original link. A
+   membership retained for navigation must have a direct OWL relationship to one of
+   its `other_document_ids`. If necessary, create that relationship in OWL and obtain
+   a fresh preview.
+3. Submit the exact preview `snapshot` to `POST /api/relationships/migration/apply`
+   with `writers_paused: true`, and partition all `review_pairs` between `retain_pairs`
+   and `discard_pairs`. Partition all manual membership IDs between
+   `retain_memberships` and `discard_memberships`. A discarded membership remains in
+   OWL; only its inferred Paperless navigation is omitted. Decisions are recorded in
+   OWL's correction audit. Retained pairs become explicit user relationships.
+4. OWL verifies the snapshot, writes and verifies each document, clears migrated values
+   from `OWL Related Documents`, and verifies the final state. A changed snapshot,
+   missing document, unreviewed decision, or failed write prevents completion. After
+   a failure, keep writers paused, obtain a new preview and retry. The old field
+   definition is not automatically deleted: use the existing `field-audit` and
+   `retire-fields` process to check dependencies and retire it when empty.
 
-Link and unlink operations rebuild the projection on every affected document. The
-projection merges only the owned link value into each document's custom fields, so
-unrelated Paperless metadata is preserved. A removed or rejected link clears stale OWL
-values without deleting the document. Operators can idempotently backfill or repair all
-known obligations with:
+The endpoints are available in OWL's API documentation (`/docs`). For example, an
+apply request with no review items is:
 
-```text
-POST /api/queue/obligations/reconcile-projections
+```json
+{
+  "snapshot": "<snapshot from the latest preview>",
+  "writers_paused": true,
+  "retain_pairs": [],
+  "discard_pairs": [],
+  "retain_memberships": [],
+  "discard_memberships": []
+}
 ```
 
-The response reports per-document successes and failures. When Paperless writes are
-disabled, OWL still records the authoritative relationship and returns an explicit
-`Paperless writes are disabled` projection result for later reconciliation.
+For review items, each pair is a two-element document-ID array; each membership
+entry is the numeric `membership_id` from the preview.
+
+OWL refuses automatic projection to an existing field until this review has completed.
+A new installation without either field can provision it without migration. Changing
+the Paperless instance or field identity requires a new review. A migrated legacy field
+can subsequently be deleted without invalidating the completed migration.
+
+Link and unlink operations preserve other custom fields. To repair known relationships:
+
+```text
+POST /api/relationships/reconcile-projections
+```
+
+The Action Queue obligation reconciliation endpoint uses the same direct-link writer.
+Failed cross-store manual-link updates are durable and retried by either reconciliation
+endpoint. When Paperless writes are disabled, the authoritative OWL records are retained
+and projection is deferred.
 
 ## Output classes
 

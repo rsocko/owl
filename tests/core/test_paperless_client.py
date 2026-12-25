@@ -199,6 +199,14 @@ async def test_update_document_rejects_changed_revision_before_patch(client):
 
 
 @pytest.mark.asyncio
+async def test_verified_custom_field_update_rejects_changed_revision(client):
+    with pytest.raises(PaperlessRevisionConflict):
+        await client.update_custom_fields_verified(
+            1, [{"field": 2, "value": [3]}], expected_modified="stale-revision"
+        )
+
+
+@pytest.mark.asyncio
 async def test_resolve_tag_ids_is_case_insensitive(client):
     assert await client.resolve_tag_ids(["BILLS", "Monthly"]) == [1, 2]
 

@@ -227,6 +227,20 @@ class ObligationDocument(Base):
     created_at = Column(DateTime, default=datetime.utcnow)
 
 
+class ManualRelationshipIntent(Base):
+    """Durable cross-store request to update a manually assigned document link."""
+
+    __tablename__ = "manual_relationship_intents"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    source_document_id = Column(Integer, nullable=False)
+    target_document_id = Column(Integer, nullable=False)
+    operation = Column(String, nullable=False)
+    relationship_type = Column(String, nullable=False)
+    processed = Column(Boolean, nullable=False, default=False, index=True)
+    created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+
+
 class PaymentEvidence(Base):
     """Privacy-bounded payment evidence owned by the Action Queue aggregate."""
 
