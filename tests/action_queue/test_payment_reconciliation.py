@@ -1034,15 +1034,45 @@ def test_search_limit_recovery_survives_failed_checks(db, use_v3, mode, error_co
         assert projection["candidates"] == []
         assert "could not search this wide a date range" not in projection["message"]
         if use_v3:
-            assert "Refine transaction search" in projection["message"]
+            assert "Advanced search" in projection["message"]
         else:
-            assert "Advanced search requires Tyrion v3" in projection["message"]
+            assert "Advanced search requires a supported Tyrion v3" in projection["message"]
             assert projection["mapping_notice"] == "Find more requires a Tyrion upgrade."
         db.refresh(action)
         db.refresh(obligation)
         assert action.status == "pending"
         assert obligation.expected_amount_minor == 10_000
         revision = projection["revision"]
+
+
+def test_failed_discovery_projects_exact_retry_criteria_after_reload(db) -> None:
+    obligation = _obligation(db)
+    action = _pay_action(db, obligation)
+    search = PaymentSearchOptions(
+        mode="discovery",
+        start_date=date(2026, 8, 1),
+        end_date=date(2026, 10, 20),
+        amount_minor=12550,
+        amount_tolerance_minor=250,
+        candidate_limit=25,
+    )
+    service = PaymentReconciliationService(db)
+    run, _, _ = service.start_check(
+        action.id,
+        PaymentCheckRequest(
+            revision="v1:1:1",
+            idempotency_key="persisted-retry-criteria",
+            search=search,
+        ),
+        use_v3=True,
+    )
+    service.fail_check(run.id, connector_ref="bill-connector", error_code="tyrion_timeout")
+    db.expire_all()
+    projection = service.payment_projection(action.id)
+    assert projection["last_search"] == search.model_dump(mode="json", exclude_none=True)
+    assert "excludedTransactionRefs" not in projection["last_search"]
+    assert projection["search_context"] is None
+    assert projection["discovery_available"] is True
 
 
 def test_search_failure_preserves_recorded_payments_and_dismissals(db) -> None:
