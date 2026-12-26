@@ -1,17 +1,31 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { endpoints } from '../../lib/api';
 import { humanize, type CoveragePeriodReview, type RecognitionReview } from '../../lib/documentSources';
 import { Button } from '../ui';
 
 function pageNearDocument(periods: CoveragePeriodReview[], documentDate: string): number {
-  const nearest = periods.findIndex((period) => period.due_end >= documentDate);
+  const sameMonth = periods.findIndex((period) => period.period_key === documentDate.slice(0, 7));
+  const nearest = sameMonth >= 0 ? sameMonth : periods.findIndex((period) => period.due_end >= documentDate);
   return Math.floor((nearest < 0 ? Math.max(periods.length - 1, 0) : nearest) / 6);
 }
 
-export default function SeriesPeriodReview({ documentId, documentDate, seriesId, onCheckDuplicates, onCompare }: {
+function validDocumentDate(value?: string | null): string | null {
+  const reference = value?.slice(0, 10);
+  if (!reference || !/^\d{4}-\d{2}-\d{2}$/.test(reference)) return null;
+  const parsed = new Date(`${reference}T00:00:00Z`);
+  return !Number.isNaN(parsed.valueOf()) && parsed.toISOString().slice(0, 10) === reference ? reference : null;
+}
+
+function localToday(): string {
+  const now = new Date();
+  return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+}
+
+export default function SeriesPeriodReview({ documentId, documentDate, seriesId, isMember = true, onCheckDuplicates, onCompare }: {
   documentId: number;
   documentDate?: string | null;
   seriesId: string;
+  isMember?: boolean;
   onCheckDuplicates: () => void;
   onCompare: (otherId: number, periodKey: string) => void;
 }) {
@@ -28,17 +42,16 @@ export default function SeriesPeriodReview({ documentId, documentDate, seriesId,
   const [error, setError] = useState('');
   const [message, setMessage] = useState('');
   const mounted = useRef(true);
+  const requestId = useRef(0);
   useEffect(() => {
     mounted.current = true;
     return () => { mounted.current = false; };
   }, []);
 
-  const loadPeriods = async () => {
-    const reference = documentDate?.slice(0, 10);
-    if (!reference || !/^\d{4}-\d{2}-\d{2}$/.test(reference)) {
-      setError('A document date is needed to find nearby coverage periods.');
-      return;
-    }
+  const loadPeriods = useCallback(async () => {
+    const request = ++requestId.current;
+    const today = localToday();
+    const reference = validDocumentDate(documentDate) ?? today;
     const year = Number(reference.slice(0, 4));
     setLoading(true);
     setError('');
@@ -46,10 +59,8 @@ export default function SeriesPeriodReview({ documentId, documentDate, seriesId,
     setConfirmed({});
     setOverrides({});
     try {
-      const now = new Date();
-      const today = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
       const result = await endpoints.coverage.seriesPeriods(seriesId, `${year + 1}-12-31`, `${year - 1}-01-01`, today);
-      if (mounted.current) {
+      if (mounted.current && request === requestId.current) {
         setPeriods(result);
         setSelectedId('');
         setPrimaryId(null);
@@ -59,11 +70,15 @@ export default function SeriesPeriodReview({ documentId, documentDate, seriesId,
         setPage(pageNearDocument(group, reference));
       }
     } catch (reason) {
-      if (mounted.current) setError(reason instanceof Error ? reason.message : 'Coverage periods could not be loaded.');
+      if (mounted.current && request === requestId.current) setError(reason instanceof Error ? reason.message : 'Coverage periods could not be loaded.');
     } finally {
-      if (mounted.current) setLoading(false);
+      if (mounted.current && request === requestId.current) setLoading(false);
     }
-  };
+  }, [documentDate, seriesId]);
+
+  useEffect(() => {
+    void loadPeriods();
+  }, [loadPeriods]);
 
   const selected = periods?.find((period) => period.id === selectedId);
   const expectations = useMemo(() => [...new Map((periods ?? []).map((period) => [
@@ -71,6 +86,12 @@ export default function SeriesPeriodReview({ documentId, documentDate, seriesId,
   ])).entries()], [periods]);
   const timeline = (periods ?? []).filter((period) => period.expectation_id === expectationId);
   const visiblePeriods = timeline.slice(page * 6, page * 6 + 6);
+  const assignedPeriod = timeline.find((period) => period.period_document_ids.includes(documentId));
+  const pendingPeriod = timeline.find((period) => period.pending_document_id === documentId);
+  const dateMonth = validDocumentDate(documentDate)?.slice(0, 7);
+  const suggestedPeriod = !assignedPeriod && !pendingPeriod && /^\d{4}-\d{2}$/.test(dateMonth ?? '')
+    ? timeline.find((period) => period.period_key === dateMonth)
+    : undefined;
   const existingPrimary = selected?.fulfilled_document_id ?? null;
   const otherDocuments = selected?.period_document_ids.filter((id) => id !== documentId) ?? [];
   const reviewIds = primaryId === null ? [] : [...new Set([documentId, primaryId])];
@@ -123,18 +144,19 @@ export default function SeriesPeriodReview({ documentId, documentDate, seriesId,
   };
 
   return <div className="intake-series-period">
-    <p>Series membership does not assign a coverage period.</p>
+    <p>{isMember ? 'Series membership does not assign a coverage period.' : 'Confirm series membership before assigning a coverage period.'}</p>
     <Button size="sm" disabled={loading || saving} onClick={() => void loadPeriods()}>
-      {loading ? 'Loading periods…' : periods ? 'Refresh periods' : 'Choose period'}
+      {loading ? 'Loading periods…' : periods ? 'Refresh periods' : 'Retry periods'}
     </Button>
     {error ? <p role="alert">{error}</p> : null}
     {message ? <p role="status">{message}</p> : null}
+    {!validDocumentDate(documentDate) ? <p>No valid document date is available; showing periods near today without a date-based suggestion.</p> : null}
     {periods?.length === 0 ? <p>No monitored periods are available in this date range.</p> : null}
     {periods?.length ? <>
       {expectations.length > 1 ? <label>Expectation
         <select value={expectationId} disabled={saving} onChange={(event) => {
           setExpectationId(event.target.value);
-          setPage(pageNearDocument(periods.filter((item) => item.expectation_id === event.target.value), documentDate?.slice(0, 10) ?? ''));
+          setPage(pageNearDocument(periods.filter((item) => item.expectation_id === event.target.value), validDocumentDate(documentDate) ?? localToday()));
           setSelectedId('');
           setPrimaryId(null);
           resetReview();
@@ -143,22 +165,29 @@ export default function SeriesPeriodReview({ documentId, documentDate, seriesId,
           {expectations.map(([id, name]) => <option key={id} value={id}>{name}</option>)}
         </select>
       </label> : null}
+      {assignedPeriod ? <p>This document is assigned to {assignedPeriod.period_key} for this schedule.</p>
+        : pendingPeriod ? <p>This document has an unverified proposal for {pendingPeriod.period_key}.</p>
+          : suggestedPeriod ? <p><strong>May match {suggestedPeriod.period_key}</strong> based on the document date.
+            Verify the covered dates and schedule; this is not an assignment.</p> : null}
       <fieldset className="intake-period-timeline" disabled={saving}>
-        <legend>Choose a coverage period{expectations.length === 1 ? ` · ${expectations[0][1]}` : ''}</legend>
-        <p>Choose the period represented by this document; selection does not confirm it.</p>
+        <legend>Series coverage periods{expectations.length === 1 ? ` · ${expectations[0][1]}` : ''}</legend>
+        <p>{isMember ? 'Choose the period represented by this document; selection does not confirm it.' : 'Review these periods; membership and period confirmation are separate decisions.'}</p>
         <div className="intake-period-list">
           {visiblePeriods.map((period) => {
             const status = period.fulfilled_document_id ? `Covered by #${period.fulfilled_document_id}`
               : period.period_document_ids.length ? 'Primary needs review' : period.state.replaceAll('_', ' ');
-            return <label className="intake-period-option" key={period.id}>
+            const description = <span><strong>{period.period_key}</strong><small>{status}</small>
+              {suggestedPeriod?.id === period.id ? <small>Possible match</small> : null}</span>;
+            const className = `intake-period-option${suggestedPeriod?.id === period.id ? ' intake-period-suggested' : ''}`;
+            return isMember ? <label className={className} key={period.id}>
               <input type="radio" name={`period-${seriesId}`} checked={selectedId === period.id} onChange={() => {
                 setSelectedId(period.id);
                 setMessage('');
                 setPrimaryId(!period.period_document_ids.some((id) => id !== documentId) ? documentId : null);
                 resetReview();
               }} />
-              <span><strong>{period.period_key}</strong><small>{status}</small></span>
-            </label>;
+              {description}
+            </label> : <div className={className} key={period.id}>{description}</div>;
           })}
         </div>
         {timeline.length > 6 ? <div className="intake-period-navigation">
