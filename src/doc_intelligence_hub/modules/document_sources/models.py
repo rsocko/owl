@@ -194,6 +194,31 @@ class SeriesAnalysisDismiss(ContractModel):
 
 class SourceSeriesAnalysisRequest(ContractModel):
     signal_id: str | None = Field(default=None, min_length=1, max_length=200)
+    scope: Literal["full", "selected", "recent"] = "full"
+    document_ids: list[int] | None = Field(default=None, min_length=1, max_length=5000)
+    recent_limit: int | None = Field(default=None, strict=True, ge=1, le=5000)
+
+    @field_validator("document_ids", mode="before")
+    @classmethod
+    def validate_selected_ids(cls, value: object) -> object:
+        if value is not None and (
+            not isinstance(value, list) or any(type(item) is not int or item <= 0 for item in value)
+        ):
+            raise ValueError("document_ids must contain positive integer Paperless IDs")
+        return value
+
+    @model_validator(mode="after")
+    def validate_scope(self) -> SourceSeriesAnalysisRequest:
+        if self.scope == "selected":
+            if self.document_ids is None or self.recent_limit is not None:
+                raise ValueError("selected scope requires document_ids and no recent_limit")
+            self.document_ids = sorted(set(self.document_ids))
+        elif self.scope == "recent":
+            if self.recent_limit is None or self.document_ids is not None:
+                raise ValueError("recent scope requires recent_limit and no document_ids")
+        elif self.document_ids is not None or self.recent_limit is not None:
+            raise ValueError("full scope does not accept document_ids or recent_limit")
+        return self
 
 
 class SourceSeriesAIRequest(ContractModel):
@@ -250,8 +275,13 @@ class SeriesMembersAdd(ContractModel):
 class SourceSeriesAnalysisResult(CorrespondentAnalysisResult):
     signal_id: str | None = None
     signal_label: str | None = None
+    scope: Literal["full", "selected", "recent"] = "full"
     low_evidence_document_count: int = Field(default=0, ge=0)
     documents: list[SourceSeriesAnalysisDocument] = Field(default_factory=list)
+    scope_document_ids: list[int] = Field(
+        default_factory=lambda data: [document.id for document in data["documents"]]
+    )
+    recent_limit: int | None = None
 
 
 class DocumentExpectationCreate(ContractModel):

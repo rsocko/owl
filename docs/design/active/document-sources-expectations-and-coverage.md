@@ -396,6 +396,13 @@ documents to an existing reviewed series. Confirmed membership survives later
 analysis, including deliberate grouping across replacement-card suffixes.
 Different suffixes are never automatically inferred to be the same account.
 
+Source analysis accepts full history, an explicit selection of document IDs, or
+a requested number of recent documents. Recent selection orders document dates
+descending, then IDs descending to break ties. If an external signal is supplied,
+recent selection is applied after signal filtering; selected IDs outside the
+source or signal are rejected. Scoped results do not replace the cached
+full-history analysis or modify reviewed membership.
+
 Both source review and the membership editor show document titles, dates, types,
 tags, masked account evidence, and uncropped 96-by-116-pixel thumbnails. **Open**
 uses a right-side preview with previous/next navigation; **New tab** remains an

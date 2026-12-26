@@ -19,6 +19,7 @@ from doc_intelligence_hub.core.paperless import (
     MetadataFieldKey,
     PaperlessClient,
     PaperlessMetadataResolver,
+    ResolvedMetadataSchema,
 )
 from doc_intelligence_hub.modules.document_sources.database import SourceDatabase
 from doc_intelligence_hub.modules.document_sources.models import (
@@ -81,10 +82,51 @@ from doc_intelligence_hub.modules.statements.policy_evaluation import evaluate_e
 router = APIRouter(prefix="/api", tags=["document-sources"])
 
 
-async def _source_documents(client: PaperlessClient, correspondent_id: int) -> list[DocumentRecord]:
+async def _source_documents(
+    client: PaperlessClient,
+    correspondent_id: int,
+    *,
+    selected_ids: set[int] | None = None,
+    recent_limit: int | None = None,
+) -> list[DocumentRecord]:
     correspondents, tags, document_types = await client.fetch_all_metadata()
     raw_documents = await client.list_documents(correspondent_id=correspondent_id)
+    raw_documents = [
+        item for item in raw_documents if item.get("correspondent") == correspondent_id
+    ]
+    if selected_ids is not None:
+        if not selected_ids.issubset({item["id"] for item in raw_documents}):
+            raise_api_error(
+                409,
+                "source_membership_conflict",
+                "Some selected documents are unavailable or no longer belong to this source.",
+            )
+        raw_documents = [item for item in raw_documents if item["id"] in selected_ids]
     schema = await PaperlessMetadataResolver(client).resolve((MetadataFieldKey.ACCOUNT_IDENTIFIER,))
+    if recent_limit is not None:
+        records = build_document_records(
+            raw_documents, correspondents, tags, document_types, metadata_schema=schema
+        )
+        recent_ids = {
+            document.id
+            for document in sorted(
+                records, key=lambda document: (document.created, document.id), reverse=True
+            )[:recent_limit]
+        }
+        raw_documents = [item for item in raw_documents if item["id"] in recent_ids]
+    return await _records_with_accounts(
+        client, raw_documents, correspondents, tags, document_types, schema
+    )
+
+
+async def _records_with_accounts(
+    client: PaperlessClient,
+    raw_documents: list[dict],
+    correspondents: dict[int, str],
+    tags: dict[int, str],
+    document_types: dict[int, str],
+    schema: ResolvedMetadataSchema,
+) -> list[DocumentRecord]:
     documents = build_document_records(
         raw_documents, correspondents, tags, document_types, metadata_schema=schema
     )
@@ -437,9 +479,18 @@ async def analyze_source_series(
         source = database.get_source(correspondent_id)
         if source is None:
             raise_api_error(404, "document_source_not_found", "Document source not found.")
-        documents = await _source_documents(client, correspondent_id)
+        body = body or SourceSeriesAnalysisRequest()
+        requested_ids = set(body.document_ids or []) if body.scope == "selected" else None
+        documents = await _source_documents(
+            client,
+            correspondent_id,
+            selected_ids=requested_ids,
+            recent_limit=body.recent_limit
+            if body.scope == "recent" and not body.signal_id
+            else None,
+        )
         signal = None
-        if body and body.signal_id:
+        if body.signal_id:
             signal = next(
                 (
                     item
@@ -468,6 +519,20 @@ async def analyze_source_series(
                     else any(term in document.title.casefold() for term in terms)
                 )
             ]
+        if body.scope == "selected":
+            assert requested_ids is not None
+            if not requested_ids.issubset({document.id for document in documents}):
+                raise_api_error(
+                    409,
+                    "series_analysis_scope_conflict",
+                    "Some selected documents do not match the requested signal.",
+                )
+            documents = [document for document in documents if document.id in requested_ids]
+            documents.sort(key=lambda document: (document.created, document.id), reverse=True)
+        elif body.scope == "recent":
+            documents = sorted(
+                documents, key=lambda document: (document.created, document.id), reverse=True
+            )[: body.recent_limit]
         existing_series = [
             {
                 "id": item.id,
@@ -508,11 +573,15 @@ async def analyze_source_series(
             suggestions=suggestions,
             signal_id=signal.id if signal else None,
             signal_label=signal.display_hint if signal else None,
+            scope=body.scope,
+            scope_document_ids=[document.id for document in documents],
+            recent_limit=body.recent_limit,
             low_evidence_document_count=low_evidence_document_count,
             documents=[_document_evidence(document) for document in documents],
         )
         response.observed_summary.candidate_series_count = len(suggestions)
-        database.save_series_analysis(response)
+        if body.scope == "full":
+            database.save_series_analysis(response)
         return response
     finally:
         database.close()

@@ -3,7 +3,10 @@ from unittest.mock import AsyncMock
 
 import pytest
 
+import pytest
+
 from doc_intelligence_hub.core.paperless.client import PaperlessPage
+from doc_intelligence_hub.modules.document_sources.models import SourceSeriesAnalysisResult
 from doc_intelligence_hub.modules.statements.correspondent_models import (
     paperless_deployment_identity,
 )
@@ -395,6 +398,14 @@ def test_document_source_series_analysis_returns_reviewable_candidates(
         "Example Bank Checking Statement 2026-04",
     ]
     assert client.get("/api/sources/42/series-analysis").json() == payload
+    legacy_payload = {
+        key: value
+        for key, value in payload.items()
+        if key not in {"scope", "scope_document_ids", "recent_limit"}
+    }
+    restored = SourceSeriesAnalysisResult.model_validate(legacy_payload)
+    assert restored.scope == "full"
+    assert restored.scope_document_ids == [1, 2, 3, 4]
     assert client.get("/api/series?correspondent_id=42").json() == []
 
 
@@ -443,6 +454,170 @@ def test_source_series_analysis_groups_metadata_and_prioritizes_statements(
         item["title"] for item in mock_paperless.list_documents.return_value
     ]
     assert client.get("/api/series?correspondent_id=42").json() == []
+
+
+def test_scoped_analysis_preserves_cache_selection_and_reviewed_membership(
+    client, app, mock_paperless, tmp_path
+) -> None:
+    _configure_database(app, tmp_path)
+    mock_paperless.list_correspondents.return_value = [{"id": 42, "name": "Example Bank"}]
+    mock_paperless.fetch_all_metadata.return_value = ({42: "Example Bank"}, {}, {3: "Statement"})
+    mock_paperless.list_documents.return_value = [
+        {
+            "id": document_id,
+            "title": f"Document {document_id}",
+            "correspondent": 42,
+            "document_type": 3,
+            "tags": [],
+            "created": created,
+            "content": "",
+        }
+        for document_id, created in (
+            (1, "2026-01-03"),
+            (2, "2026-02-03"),
+            (3, "2026-03-03"),
+            (4, "2026-03-03"),
+            (5, "2026-04-03"),
+        )
+    ]
+    client.post("/api/sources/sync")
+    series = client.post(
+        "/api/series",
+        json={
+            "source_correspondent_id": 42,
+            "name": "Reviewed",
+            "kind": "statement",
+            "document_ids": [1, 3, 5],
+        },
+    ).json()
+    full = client.post("/api/sources/42/series-analysis").json()
+
+    selected = client.post(
+        "/api/sources/42/series-analysis",
+        json={"scope": "selected", "document_ids": [1, 3, 1]},
+    )
+    assert selected.status_code == 200, selected.text
+    result = selected.json()
+    assert result["scope"] == "selected"
+    assert result["recent_limit"] is None
+    assert result["scope_document_ids"] == [3, 1]
+    assert [item["id"] for item in result["documents"]] == [3, 1]
+    assert result["suggestions"][0]["document_ids"] == [1, 3]
+    assert result["suggestions"][0]["statement_series_id"] == series["id"]
+    assert client.get("/api/series").json()[0]["document_ids"] == [1, 3, 5]
+    assert client.get("/api/sources/42/series-analysis").json() == full
+
+    recent = client.post(
+        "/api/sources/42/series-analysis", json={"scope": "recent", "recent_limit": 3}
+    )
+    assert recent.status_code == 200, recent.text
+    assert recent.json()["scope_document_ids"] == [5, 4, 3]
+    assert recent.json()["recent_limit"] == 3
+    assert client.get("/api/sources/42/series-analysis").json() == full
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        {"scope": "selected"},
+        {"scope": "selected", "document_ids": []},
+        {"scope": "selected", "document_ids": [0]},
+        {"scope": "selected", "document_ids": [True]},
+        {"scope": "selected", "document_ids": ["1"]},
+        {"scope": "selected", "document_ids": [1] * 5001},
+        {"scope": "selected", "document_ids": [1], "recent_limit": 2},
+        {"scope": "recent"},
+        {"scope": "recent", "recent_limit": 0},
+        {"scope": "recent", "recent_limit": 5001},
+        {"scope": "recent", "recent_limit": True},
+        {"scope": "recent", "recent_limit": 2, "document_ids": [1]},
+        {"scope": "full", "document_ids": [1]},
+        {"scope": "full", "recent_limit": 2},
+        {"scope": "unexpected"},
+    ],
+)
+def test_scoped_analysis_rejects_invalid_scope(client, body) -> None:
+    assert client.post("/api/sources/42/series-analysis", json=body).status_code == 422
+
+
+def test_scoped_analysis_rejects_missing_or_foreign_documents_without_changing_cache(
+    client, app, mock_paperless, tmp_path
+) -> None:
+    _configure_database(app, tmp_path)
+    mock_paperless.list_correspondents.return_value = [{"id": 42, "name": "Example Bank"}]
+    mock_paperless.fetch_all_metadata.return_value = ({42: "Example Bank"}, {}, {3: "Statement"})
+    mock_paperless.list_documents.return_value = [
+        {
+            "id": 1,
+            "title": "Allowed",
+            "correspondent": 42,
+            "document_type": 3,
+            "tags": [],
+            "created": "2026-01-03",
+            "content": "",
+        },
+        {
+            "id": 2,
+            "title": "Other source",
+            "correspondent": 99,
+            "document_type": 3,
+            "tags": [],
+            "created": "2026-02-03",
+            "content": "",
+        },
+    ]
+    client.post("/api/sources/sync")
+    full = client.post("/api/sources/42/series-analysis").json()
+    assert full["scope_document_ids"] == [1]
+    recent = client.post(
+        "/api/sources/42/series-analysis", json={"scope": "recent", "recent_limit": 50}
+    )
+    assert recent.json()["scope_document_ids"] == [1]
+    for selected_id in (2, 999):
+        response = client.post(
+            "/api/sources/42/series-analysis",
+            json={"scope": "selected", "document_ids": [1, selected_id]},
+        )
+        assert response.status_code == 409
+        assert response.json()["error"]["code"] == "source_membership_conflict"
+        assert client.get("/api/sources/42/series-analysis").json() == full
+
+
+def test_scoped_analysis_only_enriches_selected_and_recent_documents(
+    client, app, mock_paperless, tmp_path
+) -> None:
+    _configure_database(app, tmp_path)
+    mock_paperless.list_correspondents.return_value = [{"id": 42, "name": "Example Bank"}]
+    mock_paperless.fetch_all_metadata.return_value = ({42: "Example Bank"}, {}, {3: "Statement"})
+    mock_paperless.list_documents.return_value = [
+        {
+            "id": item,
+            "title": "Statement",
+            "correspondent": 42,
+            "document_type": 3,
+            "tags": [],
+            "created": f"2026-0{item}-03",
+        }
+        for item in (1, 2, 3)
+    ]
+    mock_paperless.get_document_content.side_effect = lambda document_id: (
+        "" if document_id == 3 else (_ for _ in ()).throw(RuntimeError("unexpected document"))
+    )
+    client.post("/api/sources/sync")
+    for body in (
+        {"scope": "selected", "document_ids": [3]},
+        {"scope": "recent", "recent_limit": 1},
+    ):
+        response = client.post("/api/sources/42/series-analysis", json=body)
+        assert response.status_code == 200, response.text
+        assert response.json()["scope_document_ids"] == [3]
+    failure = client.post(
+        "/api/sources/42/series-analysis",
+        json={"scope": "selected", "document_ids": [1]},
+    )
+    assert failure.status_code == 500
+    assert failure.json()["error"]["details"]["message"] == "unexpected document"
+    assert client.get("/api/sources/42/series-analysis").json() is None
 
 
 def test_source_discovery_uses_stored_accounts_and_existing_ocr_without_writeback(
@@ -765,6 +940,19 @@ def test_series_analysis_can_target_a_linked_tyrion_account(
     assert payload["signal_id"] == "account-1234"
     assert payload["signal_label"] == "Example Bank checking •••• 1234"
     assert [item["id"] for item in payload["documents"]] == [1, 2, 4]
+    assert client.get("/api/sources/42/series-analysis?signal_id=account-1234").json() == payload
+    selected = client.post(
+        "/api/sources/42/series-analysis",
+        json={"signal_id": "account-1234", "scope": "selected", "document_ids": [1, 5]},
+    )
+    assert selected.status_code == 409
+    assert selected.json()["error"]["code"] == "series_analysis_scope_conflict"
+    recent = client.post(
+        "/api/sources/42/series-analysis",
+        json={"signal_id": "account-1234", "scope": "recent", "recent_limit": 2},
+    )
+    assert recent.status_code == 200
+    assert recent.json()["scope_document_ids"] == [4, 2]
     assert client.get("/api/sources/42/series-analysis?signal_id=account-1234").json() == payload
 
 
