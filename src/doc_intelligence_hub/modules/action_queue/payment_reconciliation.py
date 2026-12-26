@@ -889,6 +889,9 @@ class TyrionBillMatchCapabilities(BaseModel):
         alias="billMatchVersions",
         min_length=1,
     )
+    unmapped_search_supported: bool = Field(
+        default=False, alias="unmappedSearchSupported", strict=True
+    )
 
 
 class TyrionBillSearchV3(BaseModel):
@@ -991,7 +994,9 @@ class TyrionBillCheckRequestV3(BaseModel):
         ge=0,
         le=1_000_000,
     )
-    connector_ref: str = Field(alias="connectorRef", min_length=1, max_length=200)
+    connector_ref: str | None = Field(
+        default=None, alias="connectorRef", min_length=1, max_length=200
+    )
     reviewed_payee_refs: list[str] = Field(
         default_factory=list,
         alias="reviewedPayeeRefs",
@@ -1011,6 +1016,8 @@ class TyrionBillCheckRequestV3(BaseModel):
     def validate_anchor_date(self) -> TyrionBillCheckRequestV3:
         if self.due_date is None and self.bill_date is None:
             raise ValueError("dueDate or billDate is required")
+        if self.reviewed_payee_refs and not self.connector_ref:
+            raise ValueError("connectorRef is required with reviewedPayeeRefs")
         return self
 
 
@@ -1032,7 +1039,7 @@ class TyrionBillMatchCandidateV3(BaseModel):
     transaction_date: date = Field(alias="transactionDate")
     transaction_state: Literal["posted", "pending"] = Field(alias="transactionState")
     payee: str = Field(min_length=1, max_length=120)
-    payee_ref: str = Field(alias="payeeRef", min_length=1, max_length=200)
+    payee_ref: str | None = Field(alias="payeeRef", min_length=1, max_length=200)
     reviewed_payee_match: bool = Field(alias="reviewedPayeeMatch")
     amount_minor: int = Field(alias="amountMinor", ge=0, le=100_000_000_000)
     currency: str = Field(pattern=r"^[A-Z]{3}$")
@@ -1057,6 +1064,12 @@ class TyrionBillMatchCandidateV3(BaseModel):
     )
 
     _validate_transaction_ref = field_validator("transaction_ref")(_validate_source_reference)
+
+    @model_validator(mode="after")
+    def validate_reviewed_identity(self) -> TyrionBillMatchCandidateV3:
+        if self.reviewed_payee_match and self.payee_ref is None:
+            raise ValueError("reviewedPayeeMatch requires payeeRef")
+        return self
 
 
 class TyrionBillCheckRequestV4(TyrionBillCheckRequestV3):
@@ -1200,6 +1213,17 @@ class PaymentSearchLimitError(ValueError):
     pass
 
 
+def _validate_payee_identity_scope(
+    request: TyrionBillCheckRequestV3, result: TyrionBillMatchResponseV3
+) -> None:
+    for candidate in result.candidates:
+        if request.connector_ref is None:
+            if candidate.payee_ref is not None or candidate.reviewed_payee_match:
+                raise ValueError("Unmapped searches must not return payee identity")
+        elif candidate.payee_ref is None:
+            raise ValueError("Configured searches must return payee identity")
+
+
 class TyrionBillMatchingClient:
     def __init__(
         self,
@@ -1262,7 +1286,9 @@ class TyrionBillMatchingClient:
             raise PaymentSearchLimitError("payment_v3_request_too_large")
         response = await self._post_payload(payload)
         try:
-            return TyrionBillMatchResponseV3.model_validate(response)
+            result = TyrionBillMatchResponseV3.model_validate(response)
+            _validate_payee_identity_scope(request, result)
+            return result
         except ValueError as exc:
             raise TyrionInvalidResponseError("tyrion_v3_response_invalid") from exc
 
@@ -1272,7 +1298,9 @@ class TyrionBillMatchingClient:
             raise PaymentSearchLimitError("payment_v3_request_too_large")
         response = await self._post_payload(payload)
         try:
-            return TyrionBillMatchResponseV4.model_validate(response)
+            result = TyrionBillMatchResponseV4.model_validate(response)
+            _validate_payee_identity_scope(request, result)
+            return result
         except ValueError as exc:
             raise TyrionInvalidResponseError("tyrion_v4_response_invalid") from exc
 
@@ -2363,11 +2391,11 @@ class PaymentReconciliationService:
                 "tyrion_bill_match_search_limit_exceeded",
             }:
                 message += (
-                    " Use Refine transaction search to try a shorter period or a more specific "
+                    " Use Advanced search to try a shorter period or a more specific "
                     "amount and tolerance. If it still fails, check Tyrion logs."
                     if discovery_available
-                    else " Check Tyrion's version and logs, then retry the payment check. "
-                    "Advanced search requires Tyrion v3 and OWL's payee connector configuration."
+                    else " Check Tyrion's version and logs, then use Retry search. "
+                    "Advanced search requires a supported Tyrion v3 deployment."
                 )
         if (
             latest_run
@@ -2427,6 +2455,7 @@ class PaymentReconciliationService:
                 "result_limit": raw_search_context.get("resultLimit"),
                 "results_truncated": raw_search_context.get("resultsTruncated"),
             }
+        last_search = (latest_run.request_payload or {}).get("search", {}) if latest_run else {}
         return {
             "state": state,
             "checked_at": checked_at,
@@ -2443,6 +2472,22 @@ class PaymentReconciliationService:
             "linked_evidence": linked_evidence,
             "coverage": coverage,
             "search_context": search_context,
+            "last_search": (
+                {
+                    key: last_search[source_key]
+                    for key, source_key in (
+                        ("mode", "mode"),
+                        ("start_date", "startDate"),
+                        ("end_date", "endDate"),
+                        ("amount_minor", "amountMinor"),
+                        ("amount_tolerance_minor", "amountToleranceMinor"),
+                        ("candidate_limit", "candidateLimit"),
+                    )
+                    if last_search.get(source_key) is not None
+                }
+                if last_search.get("mode") == "discovery"
+                else None
+            ),
             "discovery_available": discovery_available,
             "search_error_code": search_error_code,
             "mapping_notice": raw_run_result.get("mapping_notice"),
@@ -2481,7 +2526,7 @@ class PaymentReconciliationService:
             raise ValueError("payment_check_payee_required")
         if request.search.mode == "discovery" and not use_v3:
             raise ValueError("payment_find_more_requires_tyrion_v3")
-        if use_v3 and not payee_connector_ref:
+        if use_v3 and reviewed_payee_refs and not payee_connector_ref:
             raise ValueError("payment_payee_connector_not_configured")
         expected_amount_minor = round(action.amount * 100)
         run_id = _stable_id("payment_check", obligation.id, request.idempotency_key)

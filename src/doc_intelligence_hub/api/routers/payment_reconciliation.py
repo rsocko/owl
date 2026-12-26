@@ -814,17 +814,6 @@ async def _check_payment(
                     "message": "Find more requires a configured Tyrion bill-matching endpoint.",
                 },
             )
-        if body.search.mode == "discovery" and not payee_connector_ref:
-            raise HTTPException(
-                status_code=409,
-                detail={
-                    "code": "payment_payee_connector_not_configured",
-                    "message": (
-                        "Find more requires OWL's Tyrion payee connector reference. "
-                        "Configure it before retrying."
-                    ),
-                },
-            )
         if bill_matching_url:
             tyrion_client = TyrionBillMatchingClient(
                 url=bill_matching_url,
@@ -832,7 +821,7 @@ async def _check_payment(
                 verify_ssl=credentials["verify_ssl"],
                 timeout_seconds=credentials["timeout_seconds"],
             )
-        if bill_matching_url and payee_connector_ref:
+        if bill_matching_url:
             try:
                 capabilities = await tyrion_client.bill_match_capabilities()
             except httpx.HTTPStatusError as exc:
@@ -869,9 +858,34 @@ async def _check_payment(
                         "message": "Tyrion returned an invalid capability response.",
                     },
                 ) from exc
-            use_v4 = bool(capabilities and "4.0" in capabilities.bill_match_versions)
-            use_v3 = use_v4 or bool(capabilities and "3.0" in capabilities.bill_match_versions)
-            if not use_v3:
+            supports_v4 = bool(capabilities and "4.0" in capabilities.bill_match_versions)
+            supports_v3 = supports_v4 or bool(
+                capabilities and "3.0" in capabilities.bill_match_versions
+            )
+            use_v3 = bool(
+                supports_v3 and (payee_connector_ref or capabilities.unmapped_search_supported)
+            )
+            use_v4 = supports_v4 and use_v3
+            if supports_v3 and not use_v3:
+                if body.search.mode == "discovery":
+                    raise HTTPException(
+                        status_code=409,
+                        detail={
+                            "code": "payment_unmapped_search_requires_tyrion_upgrade",
+                            "message": (
+                                "This Tyrion deployment does not support Find more without "
+                                "reviewed payee setup. Upgrade Tyrion to a version advertising "
+                                "unmappedSearchSupported, then retry. No mapping setup is "
+                                "needed after that upgrade; Check again remains available using v2."
+                            ),
+                        },
+                    )
+                mapping_notice = (
+                    "This ordinary check used v2. Upgrade Tyrion to enable Find more without "
+                    "payee mapping setup. Reviewed payee mappings were not used because "
+                    "OWL_TYRION_PAYEE_CONNECTOR_REF is not configured."
+                )
+            elif not use_v3:
                 if body.search.mode == "discovery":
                     raise HTTPException(
                         status_code=409,
@@ -887,14 +901,16 @@ async def _check_payment(
                     "Tyrion v3 is unavailable. This ordinary check used v2; reviewed payee "
                     "mappings and Find more require a Tyrion upgrade."
                 )
-        elif not payee_connector_ref:
+        if use_v3 and not payee_connector_ref:
             mapping_notice = (
-                "Reviewed payee mappings and Find more are unavailable because OWL's Tyrion "
-                "payee connector reference is not configured."
+                "Reviewed payee mappings were not used because OWL_TYRION_PAYEE_CONNECTOR_REF "
+                "is not configured. Payment search and Find more do not require mapping setup. "
+                "To use existing reviewed mappings, configure their exact Tyrion payee "
+                "projection connectorRef and restart OWL."
             )
 
         reviewed_payee_refs: list[str] = []
-        if use_v3:
+        if use_v3 and payee_connector_ref:
             action = db.query(Action).filter_by(id=action_id).first()
             if action is None:
                 _raise_service_error(KeyError("action_not_found"))

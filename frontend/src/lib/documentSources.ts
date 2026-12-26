@@ -90,6 +90,28 @@ export interface SeriesSuggestions {
   limited: boolean;
 }
 
+export interface WebsiteLookup {
+  id: string;
+  website_url: string;
+  status: 'pending' | 'ready' | 'failed';
+  site_title: string | null;
+  category: string | null;
+  has_icon: boolean;
+  warning: string | null;
+  error: string | null;
+  updated_at: string;
+}
+
+export interface PayeeSuggestion {
+  id: string;
+  display_hint: string;
+  classification: string;
+  basis: 'linked_account' | 'name_only';
+  source_as_of: string;
+  reviewed_at: string | null;
+  document_decision: 'unknown' | 'documents_expected' | 'no_documents_expected';
+}
+
 export interface SeriesAnalysisSuggestion {
   suggestion_key: string;
   kind: DocumentKind;
@@ -142,6 +164,8 @@ export interface CorrespondentActivity {
   possible_payment: ActivityPayment | null;
   recorded_payment: ActivityPayment | null;
   paid_tag: { document_id: number; observed_at: string | null; refresh_failed: boolean } | null;
+  pending_actions?: (ActivityAction & { urgency: string | null; due_date: string | null })[];
+  payment_reviews?: { action_id: number | null; document_id: number; candidate_count: number }[];
 }
 
 interface ActivityAction {

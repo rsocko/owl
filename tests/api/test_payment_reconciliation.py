@@ -52,6 +52,16 @@ RECEIPT_HEADERS = {"Authorization": "Bearer receipt-intake-test-token"}
 MC_HEADERS = {"Authorization": "Bearer mc-secret"}
 
 
+@pytest.fixture(autouse=True)
+def legacy_tyrion_capabilities():
+    with patch(
+        "doc_intelligence_hub.modules.action_queue.payment_reconciliation."
+        "TyrionBillMatchingClient.bill_match_capabilities",
+        new=AsyncMock(return_value=None),
+    ):
+        yield
+
+
 @pytest.mark.parametrize(
     ("code", "message"),
     [
@@ -1019,6 +1029,248 @@ async def test_tyrion_failures_record_distinct_durable_reason_codes(
         assert run.error_code == expected_error_code
     finally:
         db.close()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("unmapped_support", [False, None])
+@pytest.mark.parametrize("versions", [["2.0", "3.0"], ["2.0", "3.0", "4.0"]])
+async def test_old_tyrion_preserves_v2_and_explains_unmapped_upgrade(
+    app, unmapped_support, versions
+) -> None:
+    action_id = 715
+    _seed_check_action(action_id, "missing-payee-namespace")
+    app.state.hub_settings.tyrion_bill_matching_url = "http://tyrion.test/bill-matches"
+    app.state.hub_settings.tyrion_payee_connector_ref = None
+    client_path = (
+        "doc_intelligence_hub.modules.action_queue.payment_reconciliation.TyrionBillMatchingClient"
+    )
+    with (
+        patch(
+            f"{client_path}.bill_match_capabilities",
+            new=AsyncMock(
+                return_value=TyrionBillMatchCapabilities.model_validate(
+                    {
+                        "contractVersion": "1.0",
+                        "billMatchVersions": versions,
+                        **(
+                            {"unmappedSearchSupported": unmapped_support}
+                            if unmapped_support is not None
+                            else {}
+                        ),
+                    }
+                )
+            ),
+        ) as capabilities,
+        patch(
+            f"{client_path}.check",
+            new=AsyncMock(side_effect=httpx.ConnectError("synthetic unavailable")),
+        ) as check_v2,
+        patch(f"{client_path}.check_v3", new=AsyncMock()) as check_v3,
+        patch(f"{client_path}.check_v4", new=AsyncMock()) as check_v4,
+    ):
+        result = await _check_payment(
+            _request_for(app, action_id),
+            action_id,
+            PaymentCheckRequest(revision="v1:1:1", idempotency_key="missing-namespace-check"),
+        )
+        assert "OWL_TYRION_PAYEE_CONNECTOR_REF" in result["payment"]["mapping_notice"]
+        assert "Upgrade Tyrion" in result["payment"]["mapping_notice"]
+        assert result["payment"]["discovery_available"] is False
+        check_v2.assert_awaited_once()
+        check_v3.assert_not_awaited()
+        check_v4.assert_not_awaited()
+        capabilities.assert_awaited_once()
+        with pytest.raises(HTTPException) as raised:
+            await _check_payment(
+                _request_for(app, action_id),
+                action_id,
+                PaymentCheckRequest(
+                    revision=result["payment"]["revision"],
+                    idempotency_key="missing-namespace-discovery",
+                    search=PaymentSearchOptions(mode="discovery"),
+                ),
+            )
+        assert raised.value.status_code == 409
+        assert raised.value.detail["code"] == "payment_unmapped_search_requires_tyrion_upgrade"
+        assert "unmappedSearchSupported" in raised.value.detail["message"]
+        check_v2.assert_awaited_once()
+        check_v3.assert_not_awaited()
+        check_v4.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("mode", ["check", "discovery"])
+@pytest.mark.parametrize("use_v4", [False, True])
+async def test_unmapped_search_negotiates_and_never_loads_reviewed_mappings(
+    app, mode, use_v4
+) -> None:
+    action_id = 715
+    _seed_check_action(action_id, "unmapped-search")
+    app.state.hub_settings.tyrion_bill_matching_url = "http://tyrion.test/bill-matches"
+    app.state.hub_settings.tyrion_payee_connector_ref = None
+    client_path = (
+        "doc_intelligence_hub.modules.action_queue.payment_reconciliation.TyrionBillMatchingClient"
+    )
+    with (
+        patch(
+            f"{client_path}.bill_match_capabilities",
+            new=AsyncMock(
+                return_value=TyrionBillMatchCapabilities(
+                    contractVersion="1.0",
+                    billMatchVersions=["2.0", "3.0", "4.0"] if use_v4 else ["2.0", "3.0"],
+                    unmappedSearchSupported=True,
+                )
+            ),
+        ) as capabilities,
+        patch(f"{client_path}.check", new=AsyncMock()) as check_v2,
+        patch(
+            f"{client_path}.check_v3",
+            new=AsyncMock(side_effect=httpx.ConnectError("synthetic unavailable")),
+        ) as check_v3,
+        patch(
+            f"{client_path}.check_v4",
+            new=AsyncMock(side_effect=httpx.ConnectError("synthetic unavailable")),
+        ) as check_v4,
+        patch(
+            "doc_intelligence_hub.api.routers.payment_reconciliation."
+            "_reviewed_payee_mapping_context",
+            new=AsyncMock(),
+        ) as mappings,
+    ):
+        result = await _check_payment(
+            _request_for(app, action_id),
+            action_id,
+            PaymentCheckRequest(
+                revision="v1:1:1",
+                idempotency_key=f"unmapped-{mode}",
+                search=PaymentSearchOptions(mode=mode),
+            ),
+        )
+    capabilities.assert_awaited_once()
+    check_v2.assert_not_awaited()
+    assert check_v3.await_count == int(not use_v4)
+    assert check_v4.await_count == int(use_v4)
+    mappings.assert_not_awaited()
+    request = (check_v4 if use_v4 else check_v3).call_args.args[0]
+    assert request.contract_version == ("4.0" if use_v4 else "3.0")
+    assert "connectorRef" not in request.model_dump(by_alias=True, exclude_none=True)
+    assert request.reviewed_payee_refs == []
+    assert result["payment"]["discovery_available"] is True
+    assert (
+        "Payment search and Find more do not require mapping setup"
+        in result["payment"]["mapping_notice"]
+    )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("versions", [["2.0", "3.0", "4.0"], ["2.0", "3.0"], ["2.0"]])
+async def test_unmapped_retry_rechecks_downgraded_capability_without_fallback(
+    app, versions
+) -> None:
+    action_id = 715
+    _seed_check_action(action_id, "unmapped-downgrade")
+    app.state.hub_settings.tyrion_bill_matching_url = "http://tyrion.test/bill-matches"
+    app.state.hub_settings.tyrion_payee_connector_ref = None
+    db = get_session()
+    try:
+        service = PaymentReconciliationService(db)
+        run, _, _ = service.start_check(
+            action_id,
+            PaymentCheckRequest(revision="v1:1:1", idempotency_key="unmapped-before-downgrade"),
+            use_v3=True,
+        )
+        payment = service.fail_check(
+            run.id,
+            connector_ref="bill-matching",
+            error_code="tyrion_bill_match_search_limit_exceeded",
+        )
+        assert payment["discovery_available"]
+    finally:
+        db.close()
+    client_path = (
+        "doc_intelligence_hub.modules.action_queue.payment_reconciliation.TyrionBillMatchingClient"
+    )
+    with (
+        patch(
+            f"{client_path}.bill_match_capabilities",
+            new=AsyncMock(
+                return_value=TyrionBillMatchCapabilities(
+                    contractVersion="1.0", billMatchVersions=versions, unmappedSearchSupported=False
+                ),
+            ),
+        ) as capabilities,
+        patch(f"{client_path}.check", new=AsyncMock()) as check_v2,
+        patch(f"{client_path}.check_v3", new=AsyncMock()) as check_v3,
+        patch(f"{client_path}.check_v4", new=AsyncMock()) as check_v4,
+    ):
+        with pytest.raises(HTTPException) as raised:
+            await _check_payment(
+                _request_for(app, action_id),
+                action_id,
+                PaymentCheckRequest(
+                    revision=payment["revision"],
+                    idempotency_key="unmapped-after-downgrade",
+                    search=PaymentSearchOptions(mode="discovery"),
+                ),
+            )
+    assert raised.value.status_code == 409
+    assert raised.value.detail["code"] == (
+        "payment_unmapped_search_requires_tyrion_upgrade"
+        if "3.0" in versions
+        else "payment_find_more_requires_tyrion_v3"
+    )
+    capabilities.assert_awaited_once()
+    check_v2.assert_not_awaited()
+    check_v3.assert_not_awaited()
+    check_v4.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "failure,code,status",
+    [
+        (
+            httpx.HTTPStatusError(
+                "synthetic unauthorized",
+                request=httpx.Request("GET", "http://tyrion.test"),
+                response=httpx.Response(401),
+            ),
+            "tyrion_capabilities_auth_failed",
+            502,
+        ),
+        (httpx.ConnectError("synthetic unavailable"), "tyrion_capabilities_unavailable", 503),
+        (
+            TyrionInvalidResponseError("synthetic invalid"),
+            "tyrion_capabilities_response_invalid",
+            502,
+        ),
+    ],
+)
+async def test_unmapped_capability_failure_never_silently_uses_v2(
+    app, failure, code, status
+) -> None:
+    action_id = 715
+    _seed_check_action(action_id, "unmapped-capability-error")
+    app.state.hub_settings.tyrion_bill_matching_url = "http://tyrion.test/bill-matches"
+    app.state.hub_settings.tyrion_payee_connector_ref = None
+    client_path = (
+        "doc_intelligence_hub.modules.action_queue.payment_reconciliation.TyrionBillMatchingClient"
+    )
+    with (
+        patch(f"{client_path}.bill_match_capabilities", new=AsyncMock(side_effect=failure)),
+        patch(f"{client_path}.check", new=AsyncMock()) as check_v2,
+        patch(f"{client_path}.check_v3", new=AsyncMock()) as check_v3,
+    ):
+        with pytest.raises(HTTPException) as raised:
+            await _check_payment(
+                _request_for(app, action_id),
+                action_id,
+                PaymentCheckRequest(revision="v1:1:1", idempotency_key="unmapped-error-request"),
+            )
+    assert raised.value.status_code == status
+    assert raised.value.detail["code"] == code
+    check_v2.assert_not_awaited()
+    check_v3.assert_not_awaited()
 
 
 @pytest.mark.asyncio

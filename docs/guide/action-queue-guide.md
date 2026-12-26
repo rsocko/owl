@@ -379,7 +379,7 @@ issues, or chat. See [Bifrost virtual-key documentation](https://docs.getbifrost
 
 #### Search transaction evidence
 
-Action Review shows **Check for payment** for eligible `PAY` actions with a payee,
+Action Review shows **Find transactions** for eligible `PAY` actions with a payee,
 amount, obligation, and due or bill date. OWL asks Tyrion Bill Matching to search only
 all financial accounts except any optional configured exclusions, and persists the
 authoritative result, source freshness, candidate reasons, and audit history. Checks
@@ -394,8 +394,13 @@ not select or record a payment. Tyrion's leading candidate is advisory; the oper
 must review and confirm it, and separately mark the `PAY` action complete.
 
 **Find more** runs a discovery search with a wider date range and more results while
-keeping the bill amount and amount tolerance unchanged by default. **Advanced find
-more** lets the operator set search-only dates, amount, tolerance, and result limit.
+keeping the bill amount and amount tolerance unchanged by default. A single primary
+button shows **Find transactions** before the first search, **Find more** after a
+completed search (including no results or rejected suggestions), and **Retry search**
+after a failure. Retries retain the attempted search criteria, including after reload.
+On legacy deployments without discovery, **Find transactions** repeats the ordinary
+check instead of offering unsupported **Find more**. **Advanced search** lets the
+operator set search-only dates, amount, tolerance, and result limit.
 These criteria affect which transactions are retrieved; candidate scoring continues
 to use the original bill amount, tolerance, and date. Transactions previously
 dismissed for the obligation are excluded from later discovery results. If the
@@ -407,14 +412,37 @@ not available, ordinary checks can use the legacy v2 contract with a notice that
 reviewed mappings and **Find more** require a Tyrion upgrade. Discovery is not
 silently replaced by an ordinary check.
 
+**Find more does not require reviewed payee mapping setup.** When Tyrion's
+authenticated capability response advertises both `3.0` and
+`unmappedSearchSupported: true`, OWL can search without a payee namespace. These
+requests omit `connectorRef` and send no reviewed payee references; candidates
+have no opaque payee identity and cannot claim a reviewed mapping match.
+The notice about missing `OWL_TYRION_PAYEE_CONNECTOR_REF` applies only to
+reviewed mappings, not transaction discovery.
+
+Older v3 deployments lacking that capability still require a namespace. Without
+one, OWL keeps ordinary **Find transactions** on v2 and reports an explicit upgrade
+requirement for **Find more**. Upgrade Tyrion, then **Find transactions** to refresh
+the available controls. OWL never invents a namespace or silently substitutes
+ordinary checking for discovery. A saved Tyrion URL/token or connection health
+test alone does not establish this capability.
+
+Only operators who want reviewed mapping evidence need
+`OWL_TYRION_PAYEE_CONNECTOR_REF`: use the exact `connectorRef` of the committed
+Tyrion Finance Insights history generation used for the existing payee
+projection, then restart OWL (recreate a container after changing its environment).
+Obtain it from that generation's publisher or existing successful payee sync.
+Do not substitute the URL, bill-matching connector, or document-signals namespace.
+Existing connector/payee identities and mappings are never renamed or transferred.
+
 When Tyrion cannot finish within its search limits, OWL shows **Payment search
 incomplete**, not a diagnosis of a date-range or source outage. On a negotiated v3
-search, **Refine transaction search** opens the search-only criteria even if no
+search, **Advanced search** opens the search-only criteria even if no
 search results were returned. Try a shorter period or a more specific amount and
 tolerance; a smaller result limit does not necessarily reduce source retrieval.
 If the search still fails, check Tyrion logs. Older Tyrion versions can conflate
 search bounds and incomplete source results under the same error code; use the
-version/configuration notice and **Check again** rather than unsupported discovery.
+version/configuration notice and **Retry search** rather than unsupported discovery.
 Every retry negotiates capabilities again, so an upgrade or downgrade is not
 silently bypassed. Failed searches do not establish absence of payment or clear
 recorded evidence.
@@ -522,7 +550,7 @@ duplicate or split actions while keeping the relationship visible for review. Re
 stale results and possible additional payments can also be recorded with a warning.
 OWL explains remaining blocks, such as a missing review record or invalid amount,
 currency, or transaction status.
-Use **Check again** to repeat the transaction search and independently refresh tags.
+Use the primary transaction search button to search and independently refresh tags.
 
 For an open `PAY` action, a Paperless `PAID` tag is separate, advisory evidence:
 OWL displays the tag and lets the operator mark the action done or dismiss

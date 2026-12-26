@@ -29,6 +29,7 @@
 .correspondents-status.due_soon, .correspondents-status.fulfilled_late { background: var(--warning-bg); color: var(--warning); }
 .correspondents-notice, .correspondents-empty { margin-top: 1rem; padding: 1rem; background: var(--surface-hover); border: 1px solid var(--border); line-height: 1.5; }
 .correspondent-detail-header { margin-top: 1.2rem; }
+.correspondent-detail :is(#correspondent-series, #correspondent-attention, #correspondent-relationships, #correspondent-settings, .correspondent-analysis) { scroll-margin-top: calc(var(--topnav-height) + 16px); }
 .correspondent-title { display: flex; align-items: center; gap: .55rem; }
 .correspondent-overview { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); margin-top: 1.25rem; border: 1px solid var(--border); border-radius: .65rem; background: var(--card); overflow: hidden; }
 .correspondent-overview a { display: grid; align-content: start; gap: .15rem; min-width: 0; padding: 1rem; color: var(--text); text-decoration: none; }
@@ -37,12 +38,13 @@
 .correspondent-overview strong { font-size: 1.5rem; line-height: 1.15; }
 .correspondent-overview span { font-size: .85rem; font-weight: 700; }
 .correspondent-overview small { display: flex; align-items: center; gap: .3rem; color: var(--text-muted); font-size: .75rem; white-space: nowrap; }
+.correspondent-workspace-primary, .correspondent-workspace-context { min-width: 0; overflow-wrap: anywhere; }
+.correspondent-workspace-context ul { padding-inline-start: 1.2rem; }
 .correspondent-recent { margin-top: 1.25rem; padding: 1rem 1.15rem; border: 1px solid var(--border); border-radius: .65rem; background: var(--card); }
-.correspondent-recent-heading { display: flex; align-items: start; justify-content: space-between; gap: 1rem; }
+.correspondent-recent-heading { display: flex; flex-wrap: wrap; align-items: start; justify-content: space-between; gap: .25rem 1rem; }
 .correspondent-recent-heading p { margin: 0 0 .75rem; font-size: .85rem; }
 .correspondent-series-block > details { margin-top: .75rem; font-size: .85rem; }
 .correspondent-series-block > details summary { color: var(--accent); cursor: pointer; }
-.correspondent-context-links { display: flex; gap: .5rem; flex-wrap: wrap; font-size: .85rem; }
 .correspondent-category { margin-top: 1rem; overflow-wrap: anywhere; }
 .correspondent-category > div { display: flex; align-items: center; gap: .55rem; flex-wrap: wrap; }
 .correspondent-category form { max-width: 40rem; margin-top: .75rem; }
@@ -97,6 +99,10 @@
 .unassigned-filters button[aria-pressed="true"] { border-color: var(--accent); background: var(--accent-bg); color: var(--accent); }
 .unassigned-actions label { display: grid; gap: .3rem; font-size: .85rem; font-weight: 700; }
 .unassigned-actions select { min-height: 2.4rem; padding: .5rem; border: 1px solid var(--border); border-radius: .4rem; color: var(--text); background: var(--card); font: inherit; }
+.unassigned-suggestions { margin: 1rem 0; padding-top: .75rem; border-top: 1px solid var(--border); }
+.unassigned-suggestions h4, .unassigned-suggestion h5 { margin: .5rem 0; }
+.unassigned-suggestion { padding: .5rem 0; }
+.correspondent-uploaded-icon { width: 24px; height: 24px; object-fit: contain; }
 .unassigned-restore { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .5rem; padding: .5rem 0; border-top: 1px solid var(--border); }
 .correspondent-analysis-content { display: grid; gap: 1rem; margin-top: 1rem; }
 .correspondent-analysis-content > section, .proposal-review { padding-top: 1rem; border-top: 1px solid var(--border); }
@@ -135,6 +141,10 @@
 .timeline-schedule li small { color: var(--text-muted); }
 .correspondent-documents label { display: grid; gap: .35rem; max-width: 30rem; margin: 1rem 0; font-weight: 700; }
 .correspondent-documents input { padding: .65rem; border: 1px solid var(--border); border-radius: .4rem; background: var(--card); color: var(--text); font: inherit; }
+@media (min-width: 60rem) {
+  .correspondent-workspace { display: grid; grid-template-columns: minmax(0, 2fr) minmax(18rem, 1fr); align-items: start; gap: 1.25rem; }
+  .correspondent-workspace-context .activity-grid { grid-template-columns: 1fr; gap: 1rem; }
+}
 @media (max-width: 650px) {
   .correspondent-overview { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .correspondent-overview a:nth-child(3) { border-left: 0; }

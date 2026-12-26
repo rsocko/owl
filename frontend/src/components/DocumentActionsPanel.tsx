@@ -132,6 +132,7 @@ interface PaymentCheck {
   discovery_available?: boolean;
   search_error_code?: string | null;
   mapping_notice?: string | null;
+  last_search?: PaymentDiscoverySearch | null;
 }
 
 type PaymentCandidateDecision = 'confirm' | 'reject' | 'reject_all' | 'undo_reject';
@@ -340,6 +341,7 @@ export default function DocumentActionsPanel({
   showDocumentPayment?: boolean;
 }) {
   const [sortByUrgency, setSortByUrgency] = useState(false);
+  const attemptedPaymentSearches = useRef(new Map<number, PaymentDiscoverySearch | undefined>());
   const orderedActions = useMemo(
     () => sortByUrgency ? sortDocumentActionsByUrgency(actions) : actions,
     [actions, sortByUrgency],
@@ -487,6 +489,7 @@ export default function DocumentActionsPanel({
   const checkForPayment = async (search?: PaymentDiscoverySearch) => {
     if (!selectedAction) return;
     const actionId = selectedAction.id;
+    attemptedPaymentSearches.current.set(actionId, search);
     void refreshTag(actionId);
     setPaymentBusy(true);
     setPaymentError('');
@@ -926,6 +929,13 @@ export default function DocumentActionsPanel({
               relatedDocuments={relatedDocuments || []}
               allowChecks={allowChecks}
               onCheck={() => void checkForPayment()}
+              onRetry={() => {
+                if (!selectedAction) return;
+                const search = attemptedPaymentSearches.current.has(selectedAction.id)
+                  ? attemptedPaymentSearches.current.get(selectedAction.id)
+                  : paymentCheck?.last_search ?? undefined;
+                void checkForPayment(search);
+              }}
               onFindMore={(search) => void checkForPayment(search)}
               onPreviewDocument={(documentId, title) => setRelatedPreview({ documentId, title })}
               onReviewCandidate={(action, candidate) => {
@@ -1194,6 +1204,7 @@ function PaymentCheckPanel({
   relatedDocuments,
   allowChecks,
   onCheck,
+  onRetry,
   onFindMore,
   onPreviewDocument,
   onReviewCandidate,
@@ -1207,6 +1218,7 @@ function PaymentCheckPanel({
   relatedDocuments: RelatedDocument[];
   allowChecks: boolean;
   onCheck: () => void;
+  onRetry: () => void;
   onFindMore: (search: PaymentDiscoverySearch) => void;
   onPreviewDocument: (documentId: number, title: string) => void;
   onReviewCandidate: (action: PaymentCandidateDecision, candidate?: PaymentCandidate) => void;
@@ -1248,6 +1260,15 @@ function PaymentCheckPanel({
     paymentCheck.search_error_code === 'tyrion_bill_match_query_too_broad'
     || paymentCheck.search_error_code === 'tyrion_bill_match_search_limit_exceeded'
   );
+  const searchFailed = Boolean(error) || paymentCheck?.state === 'source_unavailable';
+  const hasSearched = Boolean(
+    paymentCheck?.checked_at || searchContext || paymentCheck?.discovery_available
+    || paymentCheck?.search_error_code || paymentCheck?.last_search
+  );
+  const findMore = hasSearched && canFindMore;
+  const searchLabel = loading ? 'Loading…' : checking ? 'Searching…'
+    : searchFailed ? 'Retry search'
+    : findMore ? 'Find more' : 'Find transactions';
   const rejectableCount = candidates.filter((item) => item.can_reject ?? (
     closestResults || postedResults || paymentCheck?.state === 'multiple_matches'
   )).length;
@@ -1323,16 +1344,13 @@ function PaymentCheckPanel({
         <span className="payment-evidence-label"><CircleDollarSign size={16} /> Transactions</span>
         <div className="payment-transaction-status" aria-live="polite">{loading ? 'Loading payment status…' : unavailable ? 'Payment status unavailable' : stateLabel[paymentCheck?.state || 'unchecked']}</div>
         <div className="payment-check-controls">
-          {allowChecks ? <Button size="sm" disabled={!eligible || loading || checking} onClick={onCheck}>
-            <RefreshCw size={15} className={checking ? 'spin' : ''} /> {checking ? 'Checking…' : unavailable ? 'Retry check' : paymentCheck?.state === 'unchecked' ? 'Check for payment' : 'Check again'}
-          </Button> : null}
-          {canFindMore && !searchLimitFailure ? <Button
-            size="sm"
-            variant="ghost"
-            disabled={!eligible || loading}
-            onClick={() => onFindMore({ mode: 'discovery', candidate_limit: 50 })}
+          {allowChecks ? <Button
+            size="sm" disabled={!eligible || loading || checking}
+            onClick={searchFailed ? onRetry
+              : findMore ? () => onFindMore({ mode: 'discovery', candidate_limit: 50 })
+              : onCheck}
           >
-            Find more
+            <RefreshCw size={15} className={checking ? 'spin' : ''} /> {searchLabel}
           </Button> : null}
           {paymentCheck?.checked_at ? <small>Last checked {formatApiDateTime(paymentCheck.checked_at)}</small> : null}
         </div>
@@ -1345,7 +1363,7 @@ function PaymentCheckPanel({
       ) : null}
       {canFindMore ? (
         <details className="payment-find-more" open={searchLimitFailure || undefined}>
-          <summary>{searchLimitFailure ? 'Refine transaction search' : 'Advanced find more'}</summary>
+          <summary>Advanced search</summary>
           <p>
             Set a transaction search period, amount, and tolerance. Search amount changes affect retrieval only;
             scoring remains based on the bill amount and date.
