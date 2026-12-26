@@ -1,0 +1,7 @@
+.guided-account-filters { margin: 1.25rem 0 0; padding: .8rem 1rem; border: 1px solid var(--border); border-radius: .5rem; min-width: 0; }
+.guided-account-filters legend { padding: 0 .25rem; font-weight: 700; }
+.guided-account-filters p { margin: .25rem 0 .75rem; color: var(--text-muted); font-size: .85rem; line-height: 1.5; }
+.guided-account-options { display: flex; flex-wrap: wrap; gap: .6rem 1.25rem; }
+.guided-series-panel .guided-account-options label.guided-account-option { display: flex; align-items: center; gap: .4rem; margin: 0; font-size: .9rem; font-weight: 500; overflow-wrap: anywhere; }
+.guided-account-group { margin: 1.25rem 0; min-width: 0; }
+.guided-account-group h3 { margin: 0 0 .5rem; font-size: .95rem; overflow-wrap: anywhere; }
