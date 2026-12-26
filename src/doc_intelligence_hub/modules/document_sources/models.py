@@ -451,6 +451,7 @@ class AttachStandaloneExpectation(ContractModel):
 
 class ExternalSignalRelationshipUpdate(ContractModel):
     source_correspondent_id: int | None = Field(default=None, gt=0)
+    series_ids: list[str] = Field(default_factory=list, max_length=100)
     expectation_ids: list[str] = Field(default_factory=list, max_length=100)
     resolution: ExternalResolution
     safe_label: str | None = Field(default=None, max_length=200)
@@ -458,13 +459,14 @@ class ExternalSignalRelationshipUpdate(ContractModel):
 
     @model_validator(mode="after")
     def validate_relationship(self) -> ExternalSignalRelationshipUpdate:
+        self.series_ids = list(dict.fromkeys(self.series_ids))
         self.expectation_ids = list(dict.fromkeys(self.expectation_ids))
-        if self.expectation_ids and self.source_correspondent_id is None:
-            raise ValueError("expectation links require a source link")
+        if (self.series_ids or self.expectation_ids) and self.source_correspondent_id is None:
+            raise ValueError("series and expectation links require a source link")
         if self.resolution == "linked" and self.source_correspondent_id is None:
             raise ValueError("linked relationships require a source")
-        if self.resolution in {"not_expected", "unresolved"} and self.expectation_ids:
-            raise ValueError(f"{self.resolution} relationships cannot link expectations")
+        if self.resolution in {"not_expected", "unresolved"} and (self.series_ids or self.expectation_ids):
+            raise ValueError(f"{self.resolution} relationships cannot link series or expectations")
         if self.resolution == "deferred" and self.revisit_date is None:
             raise ValueError("deferred relationships require revisit_date")
         return self

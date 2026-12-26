@@ -140,16 +140,26 @@ def test_source_and_expectation_external_links_are_independent(tmp_path) -> None
         assert database.list_expectations() == []
 
         series = _series(database)
+        second_series = database.create_series(
+            DocumentSeriesCreate(
+                source_correspondent_id=42,
+                name="Savings statements",
+                kind="statement",
+            )
+        )
         expectation = _expectation(database, series.id)
         linked = database.set_external_relationship(
             "signal-1",
             ExternalSignalRelationshipUpdate(
                 source_correspondent_id=42,
+                series_ids=[series.id, second_series.id],
                 expectation_ids=[expectation.id],
                 resolution="linked",
             ),
         )
+        assert set(linked.series_ids) == {series.id, second_series.id}
         assert linked.expectation_ids == [expectation.id]
+        assert set(database.get_external_relationship("signal-1").series_ids) == {series.id, second_series.id}
 
         database.sync_sources([{"id": 42, "name": "Example Bank"}, {"id": 84, "name": "Other"}])
         other_series = database.create_series(
@@ -170,6 +180,15 @@ def test_source_and_expectation_external_links_are_independent(tmp_path) -> None
                 evidence=ExpectationEvidence(source="user"),
             )
         )
+        with pytest.raises(ValueError, match="series links"):
+            database.set_external_relationship(
+                "signal-1",
+                ExternalSignalRelationshipUpdate(
+                    source_correspondent_id=42,
+                    series_ids=[other_series.id],
+                    resolution="linked",
+                ),
+            )
         with pytest.raises(ValueError, match="selected source"):
             database.set_external_relationship(
                 "signal-1",

@@ -92,6 +92,7 @@ export default function Correspondents({ attention = false }: { attention?: bool
         <p>{attention ? 'Review source decisions and actionable coverage, grouped by schedule.' : 'Find a correspondent to review its document series and schedules.'}</p></div>
       <div className="correspondents-links">
         <Link to={attention ? '/correspondents-home' : '/attention'}>{attention ? 'Browse correspondents' : 'All attention'}</Link>
+        {!attention ? <Link to="/tyrion-relationships">Tyrion relationships</Link> : null}
         <Link to="/sources">Open source review</Link>
         <Link to="/coverage">Document Coverage</Link>
       </div>

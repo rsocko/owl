@@ -179,6 +179,15 @@ CREATE TABLE IF NOT EXISTS external_signal_expectation_links (
     FOREIGN KEY (expectation_id) REFERENCES source_expectations(id) ON DELETE RESTRICT
 );
 
+CREATE TABLE IF NOT EXISTS external_signal_series_links (
+    deployment_id TEXT NOT NULL,
+    signal_id TEXT NOT NULL,
+    series_id TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    PRIMARY KEY (deployment_id, signal_id, series_id),
+    FOREIGN KEY (series_id) REFERENCES document_series_v2(id) ON DELETE RESTRICT
+);
+
 CREATE TABLE IF NOT EXISTS coverage_occurrences (
     id TEXT PRIMARY KEY,
     deployment_id TEXT NOT NULL,
@@ -1688,6 +1697,12 @@ class SourceDatabase:
                 raise KeyError("document_expectation_not_found")
             if expectation.source_correspondent_id != update.source_correspondent_id:
                 raise ValueError("all expectation links must belong to the selected source")
+        for series_id in update.series_ids:
+            series = self.get_series(series_id)
+            if series is None:
+                raise KeyError("document_series_not_found")
+            if series.source_correspondent_id != update.source_correspondent_id:
+                raise ValueError("all series links must belong to the selected source")
         now = _now()
         with conn:
             conn.execute(
@@ -1725,6 +1740,20 @@ class SourceDatabase:
                     for expectation_id in update.expectation_ids
                 ],
             )
+            conn.execute(
+                """DELETE FROM external_signal_series_links
+                   WHERE deployment_id = ? AND signal_id = ?""",
+                (self.deployment_id, signal_id),
+            )
+            conn.executemany(
+                """INSERT INTO external_signal_series_links (
+                       deployment_id, signal_id, series_id, created_at
+                   ) VALUES (?, ?, ?, ?)""",
+                [
+                    (self.deployment_id, signal_id, series_id, now)
+                    for series_id in update.series_ids
+                ],
+            )
         if update.source_correspondent_id is not None:
             self.reopen_source(
                 update.source_correspondent_id,
@@ -1750,9 +1779,16 @@ class SourceDatabase:
                ORDER BY created_at, expectation_id""",
             (self.deployment_id, signal_id),
         ).fetchall()
+        series_links = conn.execute(
+            """SELECT series_id FROM external_signal_series_links
+               WHERE deployment_id = ? AND signal_id = ?
+               ORDER BY created_at, series_id""",
+            (self.deployment_id, signal_id),
+        ).fetchall()
         return ExternalSignalRelationship(
             signal_id=signal_id,
             source_correspondent_id=row["source_correspondent_id"],
+            series_ids=[item["series_id"] for item in series_links],
             expectation_ids=[item["expectation_id"] for item in links],
             resolution=row["resolution"],
             safe_label=row["safe_label"],

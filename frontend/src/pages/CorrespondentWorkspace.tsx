@@ -113,7 +113,7 @@ export default function CorrespondentWorkspace() {
     {!loading && !error && source ? <>
       <header className="correspondents-header correspondent-detail-header">
         <div><h1>{source.current_name}</h1><p>{source.review_state === 'needs_review' ? 'Correspondent review needed' : humanize(source.disposition ?? 'Reviewed')} · Paperless #{source.correspondent_id}</p></div>
-        <div className="correspondents-links"><Link to={`/sources/${sourceId}`}>Open source review</Link><Link to={`/sources/${sourceId}/series/new`}>Set up a series</Link></div>
+        <div className="correspondents-links"><Link to="/tyrion-relationships">Tyrion relationships</Link><Link to={`/sources/${sourceId}`}>Open source review</Link><Link to={`/sources/${sourceId}/series/new`}>Set up a series</Link></div>
       </header>
       <CategoryEditor key={source.correspondent_id} source={source} categories={data?.sources.flatMap((item) => item.category ? [item.category] : []) ?? []} onSaved={replaceSource} />
       <section className="correspondent-attention" aria-label="Items needing attention">
@@ -127,7 +127,7 @@ export default function CorrespondentWorkspace() {
         <h2>Latest activity</h2>
         <p>Source evidence recorded: <strong>{formatDate(source.last_evidence_at)}</strong></p>
         {documentsLoading ? <p role="status">Loading documents…</p> : documentsError ? <div role="alert">Documents unavailable: {documentsError} <Button onClick={() => setDocumentRevision((value) => value + 1)}>Retry documents</Button></div> : orderedDocuments.length ? <p>Latest document by document date: <strong>{orderedDocuments[0].title}</strong> · {formatDate(orderedDocuments[0].created)}</p> : <p>No documents returned for this correspondent.</p>}
-        <p>Document date is not necessarily the arrival date. Payment and notification activity are unavailable.</p>
+        <p>Document date is not necessarily the arrival date. Payment and completed-action activity are not available from this correspondent evidence feed.</p>
       </section>
       <details className="correspondent-analysis">
         <summary><strong>Analyze documents</strong> <span>Evidence-based or optional AI analysis</span></summary>

@@ -52,7 +52,7 @@ export default function ExpectationSetup() {
   const [tyrionSignalId, setTyrionSignalId] = useState(requestedSignalId);
   const [existingId, setExistingId] = useState('');
   const [initialSignalId, setInitialSignalId] = useState('');
-  const [signals, setSignals] = useState<Array<{ id: string; display_hint: string; relationship?: { source_correspondent_id?: number | null; expectation_ids: string[] } | null }>>([]);
+  const [signals, setSignals] = useState<Array<{ id: string; display_hint: string; relationship?: { source_correspondent_id?: number | null; series_ids: string[]; expectation_ids: string[] } | null }>>([]);
 
   const loadExpectation = (item: DocumentExpectation, signalId: string) => {
     setExistingId(item.id);
@@ -84,7 +84,7 @@ export default function ExpectationSetup() {
       endpoints.documentSources.series(sourceId) as Promise<DocumentSeries[]>,
       endpoints.documentSources.expectations(sourceId) as Promise<DocumentExpectation[]>,
       endpoints.documentSources.acquisitionSources() as Promise<AcquisitionSource[]>,
-      endpoints.documentSources.externalSignals() as Promise<Array<{ id: string; display_hint: string; relationship?: { source_correspondent_id?: number | null; expectation_ids: string[] } | null }>>,
+      endpoints.documentSources.externalSignals() as Promise<Array<{ id: string; display_hint: string; relationship?: { source_correspondent_id?: number | null; series_ids: string[]; expectation_ids: string[] } | null }>>,
     ]).then(([sourceData, seriesData, expectationData, acquisitionData, signalData]) => {
       setSource(sourceData);
       setSeries(seriesData);
@@ -266,6 +266,7 @@ export default function ExpectationSetup() {
         const signal = signals.find((item) => item.id === tyrionSignalId);
         await endpoints.documentSources.setExternalSignalRelationship(tyrionSignalId, {
           source_correspondent_id: source.correspondent_id,
+          series_ids: signal?.relationship?.series_ids ?? [],
           expectation_ids: Array.from(new Set([...(signal?.relationship?.expectation_ids ?? []), saved.id])),
           resolution: 'linked',
           safe_label: signal?.display_hint ?? null,

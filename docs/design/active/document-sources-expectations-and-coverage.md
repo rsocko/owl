@@ -139,6 +139,16 @@ The workspace provides an explicit, reversible OWL-only category edit.
 The directory can search, group and filter by category, including uncategorized
 correspondents. Payment and notification activity are not yet available there.
 
+Tyrion relationship review is exposed alongside the correspondent workspace and
+uses the existing external-signal feed and relationship endpoint. A relationship
+may link a Paperless correspondent and zero or more existing series and
+expectations independently. `series_ids` and `expectation_ids` are optional
+lists; every selected record must belong to the selected correspondent.
+Saving or removing a link does not create, modify, or enable its series or
+expectation policy. The preview names additions and removals before saving.
+Tyrion account suffixes remain display evidence, not correspondent identity;
+payment and completed-action summaries are not supplied by this signal feed.
+
 The design interview selected:
 
 - correspondent-first navigation, useful for setup and ongoing review;

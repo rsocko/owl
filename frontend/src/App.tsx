@@ -120,6 +120,7 @@ function AppShell() {
             <Route path="/sources/:correspondentId/expectations/new" element={<ExpectationSetup />} />
             <Route path="/correspondents-home" element={<Correspondents />} />
             <Route path="/correspondents-home/:correspondentId" element={<CorrespondentWorkspace />} />
+            <Route path="/tyrion-relationships" element={<DocumentSources initialMode="signals" />} />
             <Route path="/attention" element={<Correspondents attention />} />
             <Route path="/sources/:correspondentId/series/new" element={<GuidedSeriesSetup />} />
             <Route path="/sources/:correspondentId/series/review/:expectationId" element={<StandaloneSeriesReview />} />

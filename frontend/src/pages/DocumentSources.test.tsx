@@ -136,6 +136,7 @@ function renderPage(path = '/sources') {
       <Routes>
         <Route path="/sources" element={<DocumentSources />} />
         <Route path="/sources/:correspondentId" element={<DocumentSources />} />
+        <Route path="/tyrion-relationships" element={<DocumentSources initialMode="signals" />} />
       </Routes>
     </MemoryRouter>,
   );
@@ -181,9 +182,9 @@ describe('Document Sources', () => {
     renderPage();
     await screen.findByRole('heading', { name: 'Harbor Bank' });
 
-    fireEvent.click(screen.getByRole('button', { name: /external signals/i }));
+    fireEvent.click(screen.getByRole('button', { name: /Tyrion/ }));
     expect(await screen.findByRole('heading', { name: 'Harbor Bank checking •••• 4821' })).toBeInTheDocument();
-    expect(screen.getByText(/never establishes expectation policy/i)).toBeInTheDocument();
+    expect(screen.getByText(/does not create or change a series, expectation, or monitoring policy/i)).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole('button', { name: /all correspondents/i }));
     fireEvent.click(screen.getByRole('button', { name: /pine mutual/i }));
@@ -376,6 +377,7 @@ describe('Document Sources', () => {
         relationship: {
           signal_id: signal.id,
           source_correspondent_id: 41,
+          series_ids: [],
           expectation_ids: [],
           resolution: 'linked',
           safe_label: signal.display_hint,
@@ -479,29 +481,33 @@ describe('Document Sources', () => {
     }));
   });
 
-  it('links an external signal to a source with zero expectation links and never creates policy implicitly', async () => {
+  it('saves a source-only relationship without inferring the source or creating policy', async () => {
     mockLoadedData({ expectations: [] });
     vi.mocked(endpoints.documentSources.setExternalSignalRelationship).mockResolvedValue({
       signal_id: 'signal-1',
       source_correspondent_id: 41,
+      series_ids: [],
       expectation_ids: [],
       resolution: 'linked',
       safe_label: signal.display_hint,
       revisit_date: null,
       updated_at: '2026-10-18T00:00:00Z',
     });
-    renderPage();
-    await screen.findByRole('heading', { name: 'Harbor Bank' });
-    fireEvent.click(screen.getByRole('button', { name: /external signals/i }));
+    renderPage('/tyrion-relationships');
     await screen.findByRole('heading', { name: signal.display_hint });
 
-    expect(screen.getByRole('combobox', { name: 'Document source' })).toHaveValue('Harbor Bank');
-    expect(screen.getByText('Exact institution match')).toBeInTheDocument();
-    expect(screen.getByText(/zero expectation links/i)).toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: /save resolution/i }));
+    const sourceInput = screen.getByRole('combobox', { name: 'Document source' });
+    expect(sourceInput).toHaveValue('');
+    expect(screen.getByText(/institution-name text match · verify before linking/i)).toBeInTheDocument();
+    expect(screen.getByText(/ending 4821 · evidence only/i)).toBeInTheDocument();
+    fireEvent.focus(sourceInput);
+    fireEvent.click(screen.getByRole('option', { name: /Harbor Bank/ }));
+    expect(screen.getByText(/does not create or change a series, expectation, or monitoring policy/i)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: /save relationship review/i }));
 
     await waitFor(() => expect(endpoints.documentSources.setExternalSignalRelationship).toHaveBeenCalledWith('signal-1', {
       source_correspondent_id: 41,
+      series_ids: [],
       expectation_ids: [],
       resolution: 'linked',
       safe_label: signal.display_hint,
@@ -510,11 +516,121 @@ describe('Document Sources', () => {
     expect(endpoints.documentSources).not.toHaveProperty('createExpectation.mock');
   });
 
+  it('allows multiple series links and previews removals before saving', async () => {
+    const secondSeries: DocumentSeries = {
+      ...series[0],
+      id: 'series-2',
+      name: 'Savings statements',
+      discriminator: null,
+      document_ids: [201],
+    };
+    mockLoadedData({
+      sourceSeries: [series[0], secondSeries],
+      signals: [{
+        ...signal,
+        relationship: {
+          signal_id: signal.id,
+          source_correspondent_id: 41,
+          series_ids: ['series-1'],
+          expectation_ids: ['expectation-1'],
+          resolution: 'linked',
+          updated_at: '2026-10-18T00:00:00Z',
+        },
+      }],
+    });
+    vi.mocked(endpoints.documentSources.setExternalSignalRelationship).mockResolvedValue({
+      signal_id: signal.id,
+      source_correspondent_id: 41,
+      series_ids: ['series-1', 'series-2'],
+      expectation_ids: ['expectation-1'],
+      resolution: 'linked',
+      safe_label: signal.display_hint,
+      revisit_date: null,
+      updated_at: '2026-10-18T00:00:00Z',
+    });
+    renderPage('/tyrion-relationships');
+    await screen.findByRole('heading', { name: signal.display_hint });
+
+    const secondSeriesCheckbox = screen.getByRole('checkbox', { name: /Savings statements/ });
+    fireEvent.click(secondSeriesCheckbox);
+    fireEvent.click(screen.getByRole('button', { name: /save relationship review/i }));
+    await waitFor(() => expect(endpoints.documentSources.setExternalSignalRelationship).toHaveBeenCalledWith(signal.id, {
+      source_correspondent_id: 41,
+      series_ids: ['series-1', 'series-2'],
+      expectation_ids: ['expectation-1'],
+      resolution: 'linked',
+      safe_label: signal.display_hint,
+      revisit_date: null,
+    }));
+    expect(await screen.findByText('Relationship review saved. No series or expectation policy was created or enabled.')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: /no document relationship/i }));
+    expect(screen.getByText(/Remove series link: Checking ending 4821/)).toBeInTheDocument();
+    expect(screen.getByText(/Remove expectation link: Checking statement/)).toBeInTheDocument();
+  });
+
+  it('filters active reconciliation items separately from resolved relationship history', async () => {
+    mockLoadedData({
+      signals: [
+        signal,
+        {
+          ...signal,
+          id: 'linked-signal',
+          display_hint: 'Linked account',
+          relationship: {
+            signal_id: 'linked-signal',
+            source_correspondent_id: 41,
+            series_ids: [],
+            expectation_ids: [],
+            resolution: 'linked',
+            updated_at: '2026-10-18T00:00:00Z',
+          },
+        },
+        {
+          ...signal,
+          id: 'unrelated-signal',
+          display_hint: 'No document relationship account',
+          relationship: {
+            signal_id: 'unrelated-signal',
+            source_correspondent_id: null,
+            series_ids: [],
+            expectation_ids: [],
+            resolution: 'not_expected',
+            updated_at: '2026-10-18T00:00:00Z',
+          },
+        },
+      ],
+    });
+    renderPage('/tyrion-relationships');
+    await screen.findByRole('heading', { name: signal.display_hint });
+    expect(screen.queryByRole('button', { name: /Linked account/ })).not.toBeInTheDocument();
+
+    fireEvent.change(screen.getByLabelText('Show relationships'), { target: { value: 'all' } });
+    expect(screen.getByRole('button', { name: /Linked account/ })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /No document relationship account/ })).toBeInTheDocument();
+    expect(endpoints.documentSources.externalSignals).toHaveBeenCalledWith(false);
+  });
+
+  it('does not infer a correspondent from account-name or account-suffix text', async () => {
+    mockLoadedData({
+      signals: [{
+        ...signal,
+        display_hint: 'Harbor Bank • ending 4821',
+        account_name: 'Harbor Bank',
+        institution_name: null,
+      }],
+    });
+    renderPage('/tyrion-relationships');
+    await screen.findByRole('heading', { name: 'Harbor Bank • ending 4821' });
+    expect(screen.queryByText(/Possible correspondent:/)).not.toBeInTheDocument();
+    expect(screen.getByRole('combobox', { name: 'Document source' })).toHaveValue('');
+  });
+
   it('filters Paperless correspondents as the operator types and selects an option', async () => {
     mockLoadedData();
     renderPage();
     await screen.findByRole('heading', { name: 'Harbor Bank' });
-    fireEvent.click(screen.getByRole('button', { name: /external signals/i }));
+    fireEvent.click(screen.getByRole('button', { name: /Tyrion/ }));
     await screen.findByRole('heading', { name: signal.display_hint });
 
     const input = screen.getByRole('combobox', { name: 'Document source' });
@@ -526,17 +642,17 @@ describe('Document Sources', () => {
     expect(input).toHaveValue('Pine Mutual');
   });
 
-  it('preselects a strong fuzzy Tyrion institution match', async () => {
+  it('shows an institution-name suggestion without preselecting a correspondent', async () => {
     mockLoadedData({
       sources: [{ ...sourceOne, current_name: 'Harbor Bnk', aliases: [] }, sourceTwo],
     });
     renderPage();
     await screen.findByRole('heading', { name: 'Harbor Bnk' });
-    fireEvent.click(screen.getByRole('button', { name: /external signals/i }));
+    fireEvent.click(screen.getByRole('button', { name: /Tyrion/ }));
     await screen.findByRole('heading', { name: signal.display_hint });
 
-    expect(screen.getByRole('combobox', { name: 'Document source' })).toHaveValue('Harbor Bnk');
-    expect(screen.getByText('Closest Tyrion text match')).toBeInTheDocument();
+    expect(screen.getByRole('combobox', { name: 'Document source' })).toHaveValue('');
+    expect(screen.getByText(/Closest institution-name text match · verify before linking/)).toBeInTheDocument();
   });
 
   it('shows explicit empty and error states', async () => {

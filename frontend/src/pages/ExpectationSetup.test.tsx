@@ -58,7 +58,7 @@ function mockSetupData() {
   vi.mocked(endpoints.documentSources.externalSignals).mockResolvedValue([{
     id: 'signal-1',
     display_hint: 'Harbor Bank checking •••• 4821',
-    relationship: { source_correspondent_id: 41, expectation_ids: [] },
+    relationship: { source_correspondent_id: 41, series_ids: ['series-1'], expectation_ids: [] },
   }]);
 }
 
@@ -141,6 +141,54 @@ describe('Expectation Setup', () => {
       disposition: 'expectations_configured',
     }));
     expect(await screen.findByText('Source saved')).toBeInTheDocument();
+  });
+
+  it('preserves existing series links when setup adds an expectation-scoped signal link', async () => {
+    vi.mocked(endpoints.documentSources.createExpectation).mockResolvedValue({
+      id: 'expectation-new',
+      source_correspondent_id: 41,
+      series_id: 'series-1',
+      name: 'Checking statement',
+      kind: 'statement',
+      expectation_mode: 'recurring',
+      status: 'confirmed',
+      importance: 'routine',
+      monitoring_mode: 'presence',
+      grace_period_days: 7,
+      evidence: { source: 'user', reason_codes: ['user_confirmed_series'], sample_size: 3 },
+    });
+    vi.mocked(endpoints.documentSources.setExternalSignalRelationship).mockResolvedValue({
+      signal_id: 'signal-1',
+      source_correspondent_id: 41,
+      series_ids: ['series-1'],
+      expectation_ids: ['expectation-new'],
+      resolution: 'linked',
+      updated_at: '2026-10-18T00:00:00Z',
+    });
+    vi.mocked(endpoints.documentSources.setDisposition).mockResolvedValue({
+      ...source,
+      review_state: 'resolved',
+      disposition: 'expectations_configured',
+    });
+    renderSetup('/sources/41/expectations/new?series=series-1&signal=signal-1');
+    await screen.findByRole('heading', { name: 'Identify the document' });
+
+    fireEvent.click(screen.getByRole('button', { name: /continue/i }));
+    fireEvent.click(screen.getByRole('button', { name: /continue/i }));
+    fireEvent.change(screen.getByLabelText('Expected near day'), { target: { value: '27' } });
+    fireEvent.click(screen.getByRole('button', { name: /continue/i }));
+    fireEvent.change(screen.getByLabelText('Paperless title convention'), { target: { value: '{correspondent} - {period}' } });
+    fireEvent.click(screen.getByRole('button', { name: /continue/i }));
+    fireEvent.click(screen.getByRole('button', { name: /confirm policy/i }));
+
+    await waitFor(() => expect(endpoints.documentSources.setExternalSignalRelationship).toHaveBeenCalledWith('signal-1', {
+      source_correspondent_id: 41,
+      series_ids: ['series-1'],
+      expectation_ids: ['expectation-new'],
+      resolution: 'linked',
+      safe_label: 'Harbor Bank checking •••• 4821',
+      revisit_date: null,
+    }));
   });
 
   it('creates a confirmed expectation before any reviewed series or documents exist', async () => {
@@ -234,7 +282,7 @@ describe('Expectation Setup', () => {
       evidence: { source: 'user', reason_codes: ['reviewed'], sample_size: 3 },
     } as DocumentExpectation;
     vi.mocked(endpoints.documentSources.expectations).mockResolvedValue([existing]);
-    vi.mocked(endpoints.documentSources.externalSignals).mockResolvedValue([{ id: 'signal-1', display_hint: 'Account', relationship: { source_correspondent_id: 41, expectation_ids: ['existing'] } }]);
+    vi.mocked(endpoints.documentSources.externalSignals).mockResolvedValue([{ id: 'signal-1', display_hint: 'Account', relationship: { source_correspondent_id: 41, series_ids: [], expectation_ids: ['existing'] } }]);
     vi.mocked(endpoints.documentSources.updateExpectation).mockResolvedValue(existing);
     renderSetup('/sources/41/expectations/new?expectation=existing');
     await screen.findByRole('heading', { name: 'Edit expectation' });

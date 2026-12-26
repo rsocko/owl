@@ -162,6 +162,7 @@ export interface DocumentExpectation {
 export interface ExternalSignalRelationship {
   signal_id: string;
   source_correspondent_id?: number | null;
+  series_ids: string[];
   expectation_ids: string[];
   resolution: 'unresolved' | 'linked' | 'not_expected' | 'deferred';
   safe_label?: string | null;
