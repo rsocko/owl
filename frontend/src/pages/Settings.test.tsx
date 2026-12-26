@@ -1,8 +1,14 @@
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { fireEvent, render as rtlRender, screen, waitFor, within } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { MemoryRouter } from 'react-router-dom';
+import type { ReactElement } from 'react';
 import { endpoints } from '../lib/api';
 import Settings from './Settings';
 import { CurrencySettingsProvider } from '../components/CurrencySettings';
+
+function render(ui: ReactElement) {
+  return rtlRender(ui, { wrapper: MemoryRouter });
+}
 
 const {
   getTyrionMock,
@@ -113,6 +119,44 @@ beforeEach(() => {
 });
 
 describe('Action Queue settings', () => {
+  it('finds settings by their controls and links to the matching section', async () => {
+    render(<Settings />);
+    await screen.findByLabelText('Default currency');
+    const nav = screen.getByRole('navigation', { name: 'Settings sections' });
+    const search = screen.getByRole('searchbox', { name: 'Search settings' });
+
+    fireEvent.change(search, { target: { value: 'payment checks' } });
+    expect(within(nav).getByRole('link', { name: 'Schedules' })).toHaveAttribute('href', '/settings#schedules');
+    expect(within(nav).queryByRole('link', { name: 'Currency' })).not.toBeInTheDocument();
+
+    fireEvent.change(search, { target: { value: 'unfindable setting' } });
+    expect(within(nav).getByRole('status')).toHaveTextContent('No settings found');
+    fireEvent.change(search, { target: { value: '' } });
+    expect(within(nav).getByRole('link', { name: 'View groups' })).toHaveAttribute('href', '/settings#view-groups');
+  });
+
+  it('keeps unsaved settings when navigating between sections', async () => {
+    render(<CurrencySettingsProvider><Settings /></CurrencySettingsProvider>);
+    const currency = await screen.findByLabelText('Default currency');
+    const tyrionSection = document.getElementById('tyrion');
+    const scrollIntoView = vi.fn();
+    expect(tyrionSection).not.toBeNull();
+    Object.defineProperty(tyrionSection!, 'scrollIntoView', { value: scrollIntoView });
+    fireEvent.change(currency, { target: { value: 'EUR' } });
+    fireEvent.click(screen.getByRole('link', { name: /^Tyrion$/ }));
+    expect(currency).toHaveValue('EUR');
+    expect(screen.getByRole('link', { name: /^Tyrion$/ })).toHaveAttribute('aria-current', 'location');
+    scrollIntoView.mockClear();
+    fireEvent.click(screen.getByRole('link', { name: /^Tyrion$/ }));
+    expect(scrollIntoView).toHaveBeenCalled();
+  });
+
+  it('recognizes existing settings deep links', async () => {
+    rtlRender(<MemoryRouter initialEntries={['/settings#view-groups']}><Settings /></MemoryRouter>);
+    await screen.findByLabelText('Default currency');
+    expect(screen.getByRole('link', { name: 'View groups' })).toHaveAttribute('aria-current', 'location');
+  });
+
   it('saves the default currency and loads it again', async () => {
     vi.mocked(endpoints.currencySettings.get).mockResolvedValue({ default_currency: 'USD' });
     vi.mocked(endpoints.currencySettings.update).mockResolvedValue({ default_currency: 'EUR' });
