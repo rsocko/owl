@@ -112,6 +112,31 @@ curl -X PUT http://service-005.example.invalid/api/statements/providers/chase-vi
   }'
 ```
 
+### Optional Paperless series tag
+
+In Settings, choose an existing Paperless tag and enable series tag projection.
+OWL remains authoritative: the tag denotes confirmed series membership, not a
+matched period or payment. Enabling projection does not alter existing
+documents. To include those documents, preview the optional backfill and confirm
+it separately. The preview also shows accessible tagged documents outside a
+confirmed series; those are queued for review, not automatic removal.
+
+Future membership changes are queued automatically when Paperless writeback is
+enabled. OWL waits for the specific Paperless task to succeed and then verifies
+the document's tag. Existing or externally changed tags are reviewable
+conflicts. A successful OWL addition does not prove exclusive ownership, so
+removing a tag always requires explicit review and confirmation. Unrelated tags
+are not changed.
+
+The status list shows pending tasks, errors and conflicts. A failed operation
+can be retried after OWL rechecks the document. An uncertain submission cannot
+be retried automatically: check Paperless tasks because the original operation
+may still complete. There is currently no automated resolution for an
+uncertain submission without its task ID. Disabling projection stops new
+submissions but does not cancel already queued Paperless tasks. Once projection
+history exists, changing the selected tag is not supported; disabling
+projection does not remove any tags.
+
 ## API Reference
 
 | Endpoint | Method | Description |

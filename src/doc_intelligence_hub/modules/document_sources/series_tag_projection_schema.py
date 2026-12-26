@@ -22,6 +22,44 @@ SCHEMA = (
            updated_at TEXT NOT NULL,
            PRIMARY KEY (deployment_id, document_id)
        )""",
+    """CREATE TABLE IF NOT EXISTS series_tag_projection_state (
+           deployment_id TEXT NOT NULL,
+           document_id INTEGER NOT NULL,
+           tag_id INTEGER NOT NULL,
+           generation INTEGER NOT NULL,
+           status TEXT NOT NULL,
+           reason TEXT,
+           origin TEXT NOT NULL DEFAULT 'none',
+           operation TEXT,
+           task_id TEXT,
+           claim_id TEXT,
+           accepted_member INTEGER,
+           accepted_tagged INTEGER,
+           observed_member INTEGER,
+           observed_tagged INTEGER,
+           updated_at TEXT NOT NULL,
+           last_checked_at TEXT,
+           PRIMARY KEY (deployment_id, document_id)
+       )""",
+    """CREATE TABLE IF NOT EXISTS series_tag_projection_previews (
+           id TEXT PRIMARY KEY,
+           deployment_id TEXT NOT NULL,
+           tag_id INTEGER NOT NULL,
+           documents_json TEXT NOT NULL,
+           created_at TEXT NOT NULL
+       )""",
+    """CREATE TABLE IF NOT EXISTS series_tag_projection_backfill_intents (
+           deployment_id TEXT NOT NULL,
+           document_id INTEGER NOT NULL,
+           generation INTEGER NOT NULL,
+           expected_tagged INTEGER NOT NULL CHECK (expected_tagged IN (0, 1)),
+           PRIMARY KEY (deployment_id, document_id, generation)
+       )""",
+    """CREATE TABLE IF NOT EXISTS series_tag_projection_health (
+           deployment_id TEXT PRIMARY KEY,
+           error TEXT,
+           updated_at TEXT NOT NULL
+       )""",
     """CREATE TRIGGER IF NOT EXISTS series_tag_projection_member_added
        AFTER INSERT ON document_series_members_v2
        BEGIN

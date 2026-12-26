@@ -1,8 +1,9 @@
 from __future__ import annotations
 
+import asyncio
 import logging
 import signal
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, suppress
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
@@ -41,6 +42,7 @@ from doc_intelligence_hub.api.routers import (
     payment_reconciliation,
     receipt_intake,
     relationships,
+    series_tag_projection,
     statements,
     stats,
     system,
@@ -341,10 +343,14 @@ def create_app(settings: HubSettings | None = None) -> FastAPI:
 
         logger.info("Document Intelligence Hub started successfully.")
 
+        projection_task = asyncio.create_task(series_tag_projection.projection_worker(app))
         yield
 
         # --- Shutdown ---
         logger.info("Shutting down Document Intelligence Hub gracefully...")
+        projection_task.cancel()
+        with suppress(asyncio.CancelledError):
+            await projection_task
         scheduler.shutdown()
 
     app = FastAPI(
@@ -467,6 +473,7 @@ def create_app(settings: HubSettings | None = None) -> FastAPI:
 
     app.include_router(system.router)
     app.include_router(document_sources.router)
+    app.include_router(series_tag_projection.router)
     app.include_router(statements.router, prefix="/api/statements")
     app.include_router(eob.router)
     app.include_router(action_queue.router)
