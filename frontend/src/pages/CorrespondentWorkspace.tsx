@@ -283,10 +283,10 @@ export default function CorrespondentWorkspace() {
       {analysisMessage ? <div className="correspondents-notice" role="status">{analysisMessage}
         {periodHandoff?.sourceId === sourceId ? <ul>{periodHandoff.documentIds.map((id) => <li key={id}><Link to={`/document-views/${id}?tab=related`}>Review period for {currentDocuments.find((item) => item.id === id)?.title ?? `document #${id}`}</Link></li>)}</ul> : null}
       </div> : null}
-      <div className="correspondent-tabs" role="group" aria-label="Correspondent workspace">
+      <div className="correspondent-tabs" id="correspondent-series" role="group" aria-label="Correspondent workspace">
         {(['series', 'timeline', 'documents'] as const).map((tab) => <button key={tab} type="button" aria-pressed={view === tab} onClick={() => setView(tab)}>{tab === 'documents' ? 'All documents' : humanize(tab)}</button>)}
       </div>
-      {view === 'series' ? <section aria-label="Series" id="correspondent-series">
+      {view === 'series' ? <section aria-label="Series">
         {series.length ? series.map((item) => {
           const itemPolicies = policies.filter((policy) => policy.series_id === item.id);
           return <SeriesBlock key={item.id} source={source} series={item} policies={itemPolicies} coverageError={coverageError} documents={currentDocuments} activity={activityState?.sourceId === sourceId ? activityState.activity : null} onPreview={setPreview} occurrences={occurrences.filter((occurrence) => itemPolicies.some((policy) => policy.id === occurrence.expectation_id))} />;
