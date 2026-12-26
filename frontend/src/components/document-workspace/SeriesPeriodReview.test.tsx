@@ -21,7 +21,6 @@ it('requires an explicit primary for an occupied period and keeps both documents
   const compare = vi.fn();
   render(<SeriesPeriodReview documentId={1} documentDate="2026-10-14" seriesId="s1"
     onCheckDuplicates={() => {}} onCompare={compare} />);
-  fireEvent.click(screen.getByRole('button', { name: 'Choose period' }));
   fireEvent.click(await screen.findByRole('radio', { name: /2026-10/ }));
   expect(screen.getByRole('button', { name: 'Review period match' })).toBeDisabled();
   fireEvent.click(screen.getByRole('button', { name: 'Compare document #7' }));
@@ -45,7 +44,6 @@ it('requires choosing a primary when older overlapping documents have none', asy
   }]);
   render(<SeriesPeriodReview documentId={1} documentDate="2026-10-14" seriesId="s1"
     onCheckDuplicates={() => {}} onCompare={() => {}} />);
-  fireEvent.click(screen.getByRole('button', { name: 'Choose period' }));
   fireEvent.click(await screen.findByRole('radio', { name: /2026-10/ }));
   expect(screen.getByRole('button', { name: 'Review period match' })).toBeDisabled();
   fireEvent.click(screen.getByLabelText('Make document #8 primary'));
@@ -60,7 +58,6 @@ it('surfaces conflicting updates without reporting success', async () => {
   confirm.mockRejectedValue(new Error('Period changed; refresh.'));
   render(<SeriesPeriodReview documentId={1} documentDate="2026-10-14" seriesId="s1"
     onCheckDuplicates={() => {}} onCompare={() => {}} />);
-  fireEvent.click(screen.getByRole('button', { name: 'Choose period' }));
   fireEvent.click(await screen.findByRole('radio', { name: /2026-10/ }));
   fireEvent.click(screen.getByLabelText('Make this document primary'));
   fireEvent.click(screen.getByRole('button', { name: 'Review period match' }));
@@ -82,7 +79,6 @@ it('navigates periods and switches between expectations without selecting one', 
   ]);
   render(<SeriesPeriodReview documentId={1} documentDate="2026-01-10" seriesId="s1"
     onCheckDuplicates={() => {}} onCompare={() => {}} />);
-  fireEvent.click(screen.getByRole('button', { name: 'Choose period' }));
   expect(await screen.findByRole('radio', { name: /2026-01.*missing/i })).not.toBeChecked();
   fireEvent.click(screen.getByRole('button', { name: 'Later periods' }));
   expect(screen.getByRole('radio', { name: /2026-08.*missing/i })).toBeInTheDocument();
@@ -97,7 +93,6 @@ it('requires explicit acknowledgment for each document conflict', async () => {
   });
   render(<SeriesPeriodReview documentId={1} documentDate="2026-10-14" seriesId="s1"
     onCheckDuplicates={() => {}} onCompare={() => {}} />);
-  fireEvent.click(screen.getByRole('button', { name: 'Choose period' }));
   fireEvent.click(await screen.findByRole('radio', { name: /2026-10/ }));
   fireEvent.click(screen.getByLabelText('Make this document primary'));
   fireEvent.click(screen.getByRole('button', { name: 'Review period match' }));
@@ -106,4 +101,57 @@ it('requires explicit acknowledgment for each document conflict', async () => {
   fireEvent.click(screen.getByLabelText('Override these conflicts for document #1'));
   fireEvent.click(screen.getByRole('button', { name: 'Confirm period match' }));
   await waitFor(() => expect(confirm).toHaveBeenCalled());
+});
+
+it('shows date-based suggestions and period states without assigning a period', async () => {
+  periods.mockResolvedValue([
+    { id: 'oct', period_key: '2026-10', expectation_id: 'e1', expectation_name: 'Monthly bill',
+      due_end: '2026-10-31', state: 'fulfilled', fulfilled_document_id: 7, period_document_ids: [7] },
+    { id: 'nov', period_key: '2026-11', expectation_id: 'e1', expectation_name: 'Monthly bill',
+      due_end: '2026-11-30', state: 'missing', fulfilled_document_id: null, period_document_ids: [] },
+    { id: 'dec', period_key: '2026-12', expectation_id: 'e1', expectation_name: 'Monthly bill',
+      due_end: '2026-12-31', state: 'upcoming', fulfilled_document_id: null, period_document_ids: [] },
+  ]);
+  render(<SeriesPeriodReview documentId={1} documentDate="2026-11-27" seriesId="s1"
+    onCheckDuplicates={() => {}} onCompare={() => {}} />);
+  expect(await screen.findByText(/May match 2026-11/)).toBeInTheDocument();
+  expect(screen.getByText(/based on the document date/)).toHaveTextContent('not an assignment');
+  expect(screen.getByRole('radio', { name: /2026-10.*Covered by #7/ })).not.toBeChecked();
+  expect(screen.getByRole('radio', { name: /2026-11.*missing.*Possible match/ })).not.toBeChecked();
+  expect(screen.getByRole('radio', { name: /2026-12.*upcoming/ })).not.toBeChecked();
+  expect(confirm).not.toHaveBeenCalled();
+});
+
+it('shows a candidate series timeline without allowing a period selection', async () => {
+  periods.mockResolvedValue([{
+    id: 'nov', period_key: '2026-11', expectation_id: 'e1', expectation_name: 'Monthly bill',
+    due_end: '2026-11-30', state: 'missing', fulfilled_document_id: null, period_document_ids: [],
+  }]);
+  render(<SeriesPeriodReview documentId={1} documentDate="2026-11-27" seriesId="s1" isMember={false}
+    onCheckDuplicates={() => {}} onCompare={() => {}} />);
+  expect(await screen.findByText(/May match 2026-11/)).toBeInTheDocument();
+  expect(screen.getByText(/Confirm series membership before assigning/)).toBeInTheDocument();
+  expect(screen.queryByRole('radio')).not.toBeInTheDocument();
+  expect(confirm).not.toHaveBeenCalled();
+});
+
+it('reports an existing assignment instead of suggesting another month', async () => {
+  periods.mockResolvedValue([
+    { id: 'oct', period_key: '2026-10', expectation_id: 'e1', expectation_name: 'Monthly bill',
+      due_end: '2026-10-31', state: 'fulfilled', fulfilled_document_id: 1, period_document_ids: [1] },
+    { id: 'nov', period_key: '2026-11', expectation_id: 'e1', expectation_name: 'Monthly bill',
+      due_end: '2026-11-30', state: 'missing', fulfilled_document_id: null, period_document_ids: [] },
+  ]);
+  render(<SeriesPeriodReview documentId={1} documentDate="2026-11-27" seriesId="s1"
+    onCheckDuplicates={() => {}} onCompare={() => {}} />);
+  expect(await screen.findByText(/assigned to 2026-10/)).toBeInTheDocument();
+  expect(screen.queryByText(/May match/)).not.toBeInTheDocument();
+});
+
+it('shows coverage without suggesting a period when the document date is invalid', async () => {
+  render(<SeriesPeriodReview documentId={1} documentDate="2026-02-30" seriesId="s1"
+    onCheckDuplicates={() => {}} onCompare={() => {}} />);
+  expect(await screen.findByRole('radio', { name: /2026-10/ })).toBeInTheDocument();
+  expect(screen.getByText(/showing periods near today without a date-based suggestion/)).toBeInTheDocument();
+  expect(screen.queryByText(/May match/)).not.toBeInTheDocument();
 });
