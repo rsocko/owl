@@ -2,6 +2,7 @@
 const el = (id) => document.getElementById(id);
 const escape = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;' })[c]);
 const ACTIVITY_AS_OF = '2026-12-25';
+// Source-wide last_evidence_at fixtures, independent of event occurrence dates.
 const sources = [
   { id:'harbor', name:'Harbor Bank', category:'Financial', latest:'2026-12-23', documents:18, status:'review', reason:'Suggested statement matches and an October overlap need review', links:['Checking ending 4821', 'Savings ending 1394'], history:[] },
   { id:'energy', name:'Northline Energy', category:'Utilities', latest:'2026-12-20', documents:12, status:'monitoring', reason:'December invoice missing; recent invoice has an unresolved period', links:[], history:[] },
@@ -26,7 +27,7 @@ const documents = [
   {id:104,source:'harbor',title:'Oct 2026 statement copy - Harbor Bank',date:'2026-11-02',period:'2026-10',account:'4821',kind:'Statement'},
   {id:110,source:'harbor',title:'scan_20261201_003.pdf',date:'2026-12-01',period:'2026-11',account:'4821',kind:'Statement',notification:'Email received Dec 1',download:'2026-12-02'},
   {id:111,source:'harbor',title:'Nov 2026 savings statement - Harbor Bank',date:'2026-12-01',period:'2026-11',account:'1394',kind:'Statement'},
-  {id:112,source:'harbor',title:'Dec 2026 statement - Harbor Bank',date:'2026-12-23',period:'2026-12',account:'4821',kind:'Statement',notification:'Email notification Dec 23',download:'2026-12-23'},
+  {id:112,source:'harbor',title:'Dec 2026 statement - Harbor Bank',date:'2026-12-23',period:'2026-12',account:'4821',kind:'Statement',member:'checking',notification:'Email notification Dec 23',download:'2026-12-23'},
   {id:301,source:'harbor',title:'2025 tax form - Harbor Bank',date:'2026-02-15',period:'2025',account:'4821',kind:'Tax document',member:'tax'},
   {id:201,source:'energy',title:'Oct 2026 invoice - Northline Energy',date:'2026-10-06',period:'2026-10',account:'7720',kind:'Invoice',member:'power'},
   {id:202,source:'energy',title:'Sep 2026 invoice - Northline Energy',date:'2026-09-06',period:'2026-09',account:'7720',kind:'Invoice',member:'power'},
@@ -40,11 +41,15 @@ const documents = [
 series.forEach((s)=>s.periods.filter((p)=>p.state==='confirmed').forEach((p)=>{p.primary=p.docs.find((id)=>documents.find((d)=>d.id===id)?.member===s.id)||null;}));
 series.forEach((s)=>{s.importance=['checking','power','tax'].includes(s.id)?'important':'routine';});
 const activities = {
-  harbor:[{type:'new_document',date:'Dec 23',occurred:'2026-12-23',label:'Checking statement',detail:'Membership review pending',text:'New checking statement received Dec 23, 2026; membership review pending.'},{type:'payment_made',date:'Dec 22',occurred:'2026-12-22',label:'Payment made',detail:'PAY action open',text:'Payment made Dec 22: posted transaction recorded as payment evidence. PAY action remains open.'}],
-  energy:[{type:'possible_payment',date:'Dec 21',occurred:'2026-12-21',label:'Possible payment',detail:'Unconfirmed; PAY action pending',text:'Possible payment Dec 21: suggested Tyrion transaction, not confirmed. PAY action pending.'},{type:'new_document',date:'Dec 20',occurred:'2026-12-20',label:'Invoice received',detail:'Period unresolved',text:'Invoice received Dec 20, 2026; billing period unresolved.'}],
-  pine:[{type:'paid',date:'Jun 16',occurred:'2026-06-16',label:'Paid',detail:'Operator marked PAY action done',text:'Paid: operator marked renewal PAY action done June 16, 2026; confirmed payment evidence recorded.'},{type:'new_document',date:'Jun 15',occurred:'2026-06-15',label:'Renewal received',detail:'Document period covered',text:'Renewal received June 15, 2026; document occurrence covered.'}],
-  aaa:[{type:'new_document',date:'Dec 10',occurred:'2026-12-10',label:'Receipt received',detail:'No series decision',text:'Membership receipt received Dec 10, 2026; no series decision yet.'}],
-  old:[{type:'new_document',date:'Nov 2023',occurred:'2023-11-30',label:'Last statement',detail:'Payment status unknown',text:'Last statement Nov 30, 2023; no current payment information.'}],
+  harbor:[
+    {type:'new_document',date:'Dec 23',occurred:'2026-12-23',assignment:'linked',seriesId:'checking',documentId:112,label:'Checking statement',detail:'Confirmed member; period match pending',text:'New checking statement received Dec 23, 2026; explicitly confirmed member #112 of checking, period match pending.'},
+    {type:'payment_made',date:'Dec 22',occurred:'2026-12-22',assignment:'unassigned',label:'Payment receipt recorded',detail:'Unassigned receipt; PAY action open',text:'Payment receipt Dec 22: explicitly unassigned to a series. Posted payment evidence does not complete the PAY action.'},
+    {type:'new_document',date:'Dec 21',occurred:'2026-12-21',assignment:'linked',seriesId:'unavailable-series',label:'Imported receipt',detail:'Series reference unavailable; relationship unresolved',text:'Receipt imported Dec 21, 2026 with an unavailable series reference. Linkage is unknown/incomplete, not explicitly unassigned.'},
+  ],
+  energy:[{type:'possible_payment',date:'Dec 21',occurred:'2026-12-21',assignment:'linked',seriesId:'power',documentId:203,label:'Possible payment',detail:'Unconfirmed payment; linked invoice #203; PAY action pending',text:'Possible payment Dec 21: suggested Tyrion transaction for explicit series member #203, not confirmed. PAY action pending.'},{type:'new_document',date:'Dec 20',occurred:'2026-12-20',assignment:'unknown',documentId:204,label:'Invoice received',detail:'Series linkage unknown; period unresolved',text:'Invoice #204 received Dec 20, 2026; series linkage and billing period unresolved. Its name and account signal do not confirm membership.'}],
+  pine:[{type:'paid',date:'Jun 16',occurred:'2026-06-16',assignment:'linked',seriesId:'renewal',documentId:401,label:'Paid',detail:'Operator marked PAY action done',text:'Paid: operator marked renewal PAY action done June 16, 2026; explicitly linked renewal #401.'},{type:'new_document',date:'Jun 15',occurred:'2026-06-15',assignment:'linked',seriesId:'renewal',documentId:401,label:'Renewal received',detail:'Document period covered',text:'Renewal #401 received June 15, 2026; confirmed series member and document occurrence covered.'}],
+  aaa:[{type:'new_document',date:'Dec 10',occurred:'2026-12-10',assignment:'unassigned',documentId:501,label:'Receipt received',detail:'Unassigned receipt; no series decision',text:'Membership receipt #501 received Dec 10, 2026; explicitly unassigned to a series.'}],
+  old:[{type:'new_document',date:'Nov 2023',occurred:'2023-11-30',assignment:'unknown',label:'Last statement',detail:'Series linkage unknown; historical data incomplete',text:'Last statement Nov 30, 2023; incomplete historical linkage, not an explicit unassigned decision.'}],
 };
 const signals = [
   {id:'checking-account',kind:'Account',label:'Harbor checking · ending 4821',basis:'Tyrion account; institution and account evidence',suggested:'harbor',resolution:'linked',source:'harbor',series:['checking','tax']},
@@ -69,6 +74,24 @@ function source() { return sources.find((s) => s.id === currentSource); }
 function sourceSeries() { return series.filter((s) => s.source === currentSource); }
 function activityList(id, compact=false) {
   return `<ul class="activity-list${compact?' compact':''}">${activities[id].map((a)=>`<li><time datetime="${a.occurred}">${escape(a.date)}</time><strong>${escape(a.label)}</strong><span class="activity-detail">${escape(a.detail)}</span></li>`).join('')}</ul>`;
+}
+function linkedActivitySeries(id, activity) {
+  return activity.assignment==='linked' ? series.find((item)=>item.id===activity.seriesId&&item.source===id) : undefined;
+}
+function eventMatches(activity) {
+  const type=el('activity-filter').value, start=activityStart(el('activity-date').value);
+  return (!type||activity.type===type)&&(!start||activity.occurred>=start&&activity.occurred<=ACTIVITY_AS_OF);
+}
+function directoryActivity(id, events, correspondentWide=false) {
+  const filtering=el('activity-filter').value||el('activity-date').value;
+  if(!events.length)return '<p class="hint">No linked activity in fixture</p>';
+  const ordered=[...events].sort((a,b)=>b.occurred.localeCompare(a.occurred));
+  const latest=correspondentWide?['unassigned','unknown'].flatMap((state)=>{
+    const event=ordered.find((a)=>(a.assignment==='unassigned'?'unassigned':'unknown')===state);
+    return event?[event]:[];
+  }):[ordered[0]];
+  const shown=(filtering?[...new Set([...latest,...ordered.filter(eventMatches)])]:latest).sort((a,b)=>b.occurred.localeCompare(a.occurred));
+  return `<ul class="activity-list compact">${shown.map((a)=>`<li><time datetime="${a.occurred}">${escape(a.date)}</time><a href="correspondents.html?route=source&amp;correspondent=${id}&amp;activity=1">${escape(a.label)}</a><span class="activity-detail">${escape(a.detail)}</span>${!linkedActivitySeries(id,a)?`<span class="assignment">${a.assignment==='unassigned'?'Unassigned to a series':'Series linkage unknown / incomplete'}</span>`:''}${filtering&&eventMatches(a)?'<span class="event-match">Matches event filter</span>':''}</li>`).join('')}</ul>`;
 }
 function activityStart(range) {
   if(!range)return '';
@@ -100,9 +123,10 @@ function directorySeriesStatus(item, attention) {
   ];
   return statuses.join('')||badge('confirmed','No issues shown');
 }
-function directorySeries(items, attention) {
-  if(!items.length)return '<span class="hint">No series defined</span>';
-  return `<ul class="directory-series">${items.map((item)=>`<li><button data-directory-series="${item.id}" aria-label="Review ${escape(item.name)}">${escape(item.name)}</button><div class="counts">${directorySeriesStatus(item,attention.filter((entry)=>entry.series===item.id))}</div></li>`).join('')}</ul>`;
+function directorySeries(id, items, attention) {
+  const rows=items.length?`<ul class="directory-series">${items.map((item)=>`<li data-series-id="${item.id}"><div><a href="correspondents.html?route=source&amp;correspondent=${id}&amp;series=${item.id}">${escape(item.name)}</a><div class="counts">${directorySeriesStatus(item,attention.filter((entry)=>entry.series===item.id))}</div></div><div class="series-activity"><span class="mobile-label">Latest activity</span>${directoryActivity(id,activities[id].filter((a)=>linkedActivitySeries(id,a)?.id===item.id))}</div></li>`).join('')}</ul>`:'<p class="hint">No series defined</p>';
+  const other=activities[id].filter((a)=>!linkedActivitySeries(id,a));
+  return `${rows}${other.length?`<section class="correspondent-activity" aria-label="Correspondent activity for ${escape(sources.find((s)=>s.id===id).name)}"><h3>Correspondent activity</h3><p class="hint">Not assigned to a known series</p>${directoryActivity(id,other,true)}</section>`:''}`;
 }
 function attentionAction(item) {
   return `<button data-attention-source="${item.source}" ${item.series?`data-attention-series="${item.series}" data-attention-period="${item.period}"`:''}>${item.type==='missing'?'Investigate':item.type==='suggestion'?'Review match':item.type==='overlap'?'Review overlap':item.type==='review'?'Review source':'View period'}</button>`;
@@ -138,7 +162,7 @@ function coverageItems() {
 }
 function renderDirectory() {
   const q=el('search').value.trim().toLowerCase();
-  const activityType=el('activity-filter').value, activityRange=el('activity-date').value, start=activityStart(activityRange);
+  const activityType=el('activity-filter').value, activityRange=el('activity-date').value;
   const status=el('status-filter').value, attention=attentionItems();
   const filtered=sources.filter((s)=>{
     const items=series.filter((item)=>item.source===s.id), names=items.map((item)=>`${item.name} ${item.account}`).join(' ');
@@ -147,22 +171,23 @@ function renderDirectory() {
     return (!q || `${s.name} ${s.category} ${names}`.toLowerCase().includes(q))
       && (!el('category-filter').value || el('category-filter').value===s.category)
       && statusMatches
-      && (!(activityType||activityRange) || activities[s.id].some((a)=>(!activityType||a.type===activityType)&&(!start||a.occurred>=start&&a.occurred<=ACTIVITY_AS_OF)))
+      && (!(activityType||activityRange) || activities[s.id].some(eventMatches))
+      && (!el('evidence-date').value || s.latest>=el('evidence-date').value)
       && (el('include-old').checked || s.latest>='2026-01-01')
       && (el('include-closed').checked || status==='not_expected' || s.status!=='not_expected')
       && (!el('only-reemerged').checked || s.id==='old' && reemerged);
-  }).sort((a,b)=>b.latest.localeCompare(a.latest));
+  }).sort((a,b)=>el('sort-by').value==='name'?a.name.localeCompare(b.name):b.latest.localeCompare(a.latest)||a.name.localeCompare(b.name));
   const grouping=el('group-by').value;
-  const groupKey=(s)=>grouping==='category'?s.category:grouping==='status'?statusLabel[s.status]:grouping==='activity'?s.latest>='2026-01-01'?'Current activity (2026)':'Older activity':'';
+  const groupKey=(s)=>grouping==='category'?s.category:grouping==='status'?statusLabel[s.status]:'';
   const groups=[...new Set(filtered.map(groupKey))].sort();
-  el('source-rows').innerHTML=groups.map((group)=>`${grouping?`<tr class="group-row"><th colspan="4">${escape(group)} / ${filtered.filter((s)=>groupKey(s)===group).length} correspondent${filtered.filter((s)=>groupKey(s)===group).length===1?'':'s'}</th></tr>`:''}${filtered.filter((s)=>groupKey(s)===group).map((s)=>{
+  el('source-rows').innerHTML=groups.map((group)=>`${grouping?`<tr class="group-row"><th colspan="2">${escape(group)} / ${filtered.filter((s)=>groupKey(s)===group).length} correspondent${filtered.filter((s)=>groupKey(s)===group).length===1?'':'s'}</th></tr>`:''}${filtered.filter((s)=>groupKey(s)===group).map((s)=>{
     const items=series.filter((item)=>item.source===s.id), sourceAttention=attention.filter((item)=>item.source===s.id);
     const sourceReview=sourceAttention.some((item)=>!item.series);
-    return `<tr><td data-label="Correspondent"><strong>${escape(s.name)}</strong><small>${escape(s.category)}${s.id==='old' && reemerged ? ' / renewed activity' : ''}</small><small>${s.documents} archive documents</small>${sourceReview?`<div class="source-review-label">${badge('review','Correspondent review')}</div>`:''}</td><td data-label="Series and status">${directorySeries(items,sourceAttention)}</td><td data-label="Latest activity">${activityList(s.id,true)}</td><td><button data-open-source="${s.id}">Open ${escape(s.name)}</button></td></tr>`;
+    return `<tr data-source-id="${s.id}"><td data-label="Correspondent"><a class="directory-name" href="correspondents.html?route=source&amp;correspondent=${s.id}">${escape(s.name)}</a><small>${escape(s.category)}${s.id==='old' && reemerged ? ' / renewed activity' : ''}</small><small>${s.documents} archive documents</small><small>Evidence recorded <time datetime="${s.latest}">${s.latest}</time><br>Correspondent-wide review timestamp</small>${sourceReview?`<div class="source-review-label">${badge('review','Correspondent review')}</div>`:''}</td><td data-label="Series and latest activity"><div class="series-column-headings" aria-hidden="true"><span>Series and status</span><span>Latest activity</span></div>${directorySeries(s.id,items,sourceAttention)}</td></tr>`;
   }).join('')}`).join('');
   el('directory-empty').hidden=filtered.length!==0;
   const statusHelp={attention:'Includes shown source and series issues, setup and due-soon periods.',review:'Only source-level review; series warnings can occur elsewhere.',monitored_series:'At least one series is monitored; others may not be.',waiting:'Source review is deferred; monitoring can continue.',not_expected:'Source-level decision; existing documents remain.'};
-  const guidance=[statusHelp[status],activityType==='new_document'?'Received documents may be assigned, suggested or unassigned.':'',activityType||activityRange?'Activity filters match the same shown event as of Dec 25, 2026.':''].filter(Boolean).join(' ');
+  const guidance=[statusHelp[status],activityType==='new_document'?'Received documents may be explicitly linked, unassigned or unknown.':'',activityType||activityRange?'Event filters match the same event; matching events are labeled, other context remains visible.':'',el('evidence-date').value?'Evidence filter uses source review timestamps only.':''].filter(Boolean).join(' ');
   el('filter-summary').textContent=`Showing ${filtered.length} of ${sources.length} synthetic correspondents. ${guidance||'Archive document counts are distinct from reviewed membership.'}`;
 }
 function renderSeries() {
@@ -190,7 +215,7 @@ function renderTimeline() {
 }
 function renderSource() {
   const s=source(); el('source-name').textContent=s.name;
-  el('source-context').textContent=`${s.category} / ${s.documents} archive documents / latest activity ${s.latest}.`;
+  el('source-context').textContent=`${s.category} / ${s.documents} archive documents / evidence recorded ${s.latest} (correspondent-wide review timestamp).`;
   el('source-setup').href=setupLink(s);
   const attention=attentionItems().filter((item)=>item.source===s.id);
   el('source-attention').innerHTML=`<div class="local-attention"><div class="section-heading"><h2>Needs attention</h2><div class="counts">${attentionCounts(attention)||badge('confirmed','No items')}</div></div>${attention.length?`<ul class="attention-list">${attention.map((item)=>attentionLine(item,true)).join('')}</ul>`:'<p class="hint">No open items for this correspondent.</p>'}</div>`;
@@ -226,7 +251,6 @@ function renderAttention() {
 function render() {
   ['directory','source','attention','accounts','map'].forEach((route)=>{el(route).hidden=route!==currentRoute;});
   document.querySelectorAll('[data-route]').forEach((button)=>{if(button.dataset.route===currentRoute)button.setAttribute('aria-current','page');else button.removeAttribute('aria-current');});
-  el('attention-count').textContent=attentionItems().length;
   renderDirectory();renderAttention();renderSignals();if(currentRoute==='source')renderSource();
 }
 function renderSignals() {
@@ -353,7 +377,7 @@ document.addEventListener('click',(event)=>{
   switch(button.id){
     case 'close-review':case 'cancel-impact':closeReview();break;
     case 'back-impact':restoreReview(reviewState.previous);break;
-    case 'clear-filters':el('search').value='';el('category-filter').value='';el('status-filter').value='';el('activity-filter').value='';el('activity-date').value='';el('include-old').checked=true;el('include-closed').checked=false;el('only-reemerged').checked=false;renderDirectory();break;
+    case 'clear-filters':el('search').value='';el('category-filter').value='';el('status-filter').value='';el('activity-filter').value='';el('activity-date').value='';el('evidence-date').value='';el('include-old').checked=true;el('include-closed').checked=false;el('only-reemerged').checked=false;renderDirectory();break;
     case 'simulate-reemerged':{
       const old=sources.find((s)=>s.id==='old');if(!reemerged){old.documents++;documents.push({id:801,source:'old',title:'Dec 2026 statement - Previous Card Services',date:'2026-12-25',period:'2026-12',account:'',kind:'Statement'});}reemerged=true;old.latest='2026-12-25';old.status='review';old.reason='New statement after 3 years; verify whether this is a new account or series.';activities.old=[{type:'new_document',date:'Dec 25',occurred:'2026-12-25',label:'New statement',detail:'Account unconfirmed',text:'New statement Dec 25, 2026; previous activity Nov 2023. Account identity unconfirmed.'}];render();el('status').textContent='Synthetic old correspondent reopened because new evidence appeared. No existing account or series was merged.';break;
     }
@@ -489,7 +513,7 @@ document.addEventListener('change',(event)=>{
   if(d.correctPeriod){documents.find((doc)=>doc.id===Number(d.correctPeriod)).period=event.target.value.trim();renderDocuments();}
   if(d.analyzeDoc){event.target.checked?selectedDocuments.add(Number(d.analyzeDoc)):selectedDocuments.delete(Number(d.analyzeDoc));renderDocuments();}
   if(d.bulkSeries){event.target.checked?bulkSelection.add(d.bulkSeries):bulkSelection.delete(d.bulkSeries);}
-  if(['category-filter','status-filter','include-old','include-closed','only-reemerged','group-by','activity-filter','activity-date'].includes(event.target.id))renderDirectory();
+  if(['category-filter','status-filter','include-old','include-closed','only-reemerged','group-by','sort-by','activity-filter','activity-date','evidence-date'].includes(event.target.id))renderDirectory();
   if(['attention-filter','attention-source','attention-kind','attention-importance'].includes(event.target.id))renderAttention();
   if(event.target.id==='signal-filter')renderSignals();
   if(event.target.id==='signal-resolution'||event.target.id==='signal-source'){
@@ -504,6 +528,8 @@ const initialSource = initial.get('correspondent') || 'harbor';
 if (initial.get('route')==='source' && sources.some((s)=>s.id===initialSource)) {
   openSource(initialSource);
   if (['series','timeline','documents'].includes(initial.get('view'))) { sourceView=initial.get('view');renderSource(); }
+  if (series.some((item)=>item.id===initial.get('series')&&item.source===initialSource)) seriesReview(initial.get('series'));
+  if (initial.get('activity')==='1') el('review-activity').click();
 } else if (['attention','accounts'].includes(initial.get('route'))) {
   route(initial.get('route'));
 }
