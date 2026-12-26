@@ -134,6 +134,19 @@ describe('Correspondent workspace', () => {
     expect(screen.getByRole('heading', { name: 'Harbor Bank' })).toBeInTheDocument();
   });
 
+  it('switches back to series and scrolls to the workspace tabs', async () => {
+    renderWorkspace();
+    await screen.findByRole('heading', { name: 'Harbor Bank' });
+    fireEvent.click(screen.getByRole('button', { name: 'Timeline' }));
+    const tabs = screen.getByRole('group', { name: 'Correspondent workspace' });
+    const scroll = vi.fn();
+    Object.defineProperty(tabs, 'scrollIntoView', { value: scroll, configurable: true });
+    expect(fireEvent.click(screen.getByRole('link', { name: /Reviewed series/ }))).toBe(false);
+    await waitFor(() => expect(scroll).toHaveBeenCalledWith({ behavior: 'smooth', block: 'start' }));
+    expect(screen.getByRole('button', { name: 'Series' })).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.getByRole('region', { name: 'Series' })).toBeInTheDocument();
+  });
+
   it('groups due coverage ahead of review items and includes unresolved linked signals once', async () => {
     mocks.coverage.mockResolvedValue([occurrences[0], occurrences[0]]);
     mocks.signals.mockResolvedValue([

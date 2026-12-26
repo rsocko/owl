@@ -1074,6 +1074,28 @@ describe('DocumentWorkspace actions mode', () => {
     expect(updateActionMock).not.toHaveBeenCalled();
   });
 
+  it('offers unmapped discovery without requiring payee connector setup', async () => {
+    actionsMock.mockResolvedValue({
+      actions: actions.map((action) => action.id === 1 ? { ...action, obligation_id: 'obligation-1' } : action),
+      total: actions.length,
+    });
+    paymentCheckMock.mockResolvedValue({ payment_check: {
+      state: 'no_match', revision: 'v1:2:1', candidates: [],
+      discovery_available: true,
+      message: 'You rejected all suggested transactions.',
+      mapping_notice: 'Reviewed payee mappings were not used. Payment search and Find more do not require mapping setup.',
+    } });
+    renderWorkspace();
+    expect(await screen.findByText('Reviewed payee mappings were not used. Payment search and Find more do not require mapping setup.')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Check again' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Find more' })).toBeEnabled();
+    fireEvent.click(screen.getByRole('button', { name: 'Find more' }));
+    await waitFor(() => expect(checkPaymentMock).toHaveBeenCalledWith('1', expect.objectContaining({
+      search: { mode: 'discovery', candidate_limit: 50 },
+    })));
+    expect(updateActionMock).not.toHaveBeenCalled();
+  });
+
   it('shows linked and suggested receipts, respects dismissals, and opens the actual document', async () => {
     const receipt = (id: number) => ({
       document: { id, title: `Receipt ${id}`, thumbnail_url: `/thumb/${id}`, preview_url: `/preview/${id}` },
