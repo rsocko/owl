@@ -37,6 +37,14 @@ A missing period becomes skipped only through an explicit, reversible user
 decision. A skipped period remains visible, is not counted as received, and
 does not raise a missing-document warning.
 
+Membership correction previews affected period matches. Unaffected matches
+remain intact, and the user resolves affected matches rather than having them
+silently moved or deleted.
+
+Analysis should offer an optional LLM-assisted mode alongside evidence-based
+matching and user input. LLM output is advisory and requires review; it must
+not automatically establish membership, account identity or period matches.
+
 The directory shows older correspondents by default, after more recent ones
 within each group. Correspondents explicitly marked no series expected are
 hidden by default but remain discoverable by filter. Correspondent review
