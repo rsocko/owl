@@ -17,7 +17,8 @@ export default function Correspondents({ attention = false }: { attention?: bool
   const { data, loading, error, coverageError, retry } = useCorrespondentData();
   const [search, setSearch] = useState('');
   const [show, setShow] = useState('');
-  const [group, setGroup] = useState('activity');
+  const [group, setGroup] = useState('none');
+  const [sort, setSort] = useState('activity');
   const [kind, setKind] = useState('');
   const [importance, setImportance] = useState('');
   const [sourceId, setSourceId] = useState('');
@@ -42,8 +43,10 @@ export default function Correspondents({ attention = false }: { attention?: bool
       if (show === 'attention' && source.review_state !== 'needs_review' && !needsSetup && !data.occurrences.some((item) => item.source_correspondent_id === source.correspondent_id && isActionable(item))) return false;
       if (activityDate && (!source.last_evidence_at || source.last_evidence_at.slice(0, 10) < activityDate)) return false;
       return !query || [source.current_name, source.category ?? '', ...source.aliases, ...sourceSeries.flatMap((item) => [item.name, item.discriminator ?? ''])].some((value) => value.toLowerCase().includes(query));
-    }).sort((a, b) => (b.last_evidence_at ?? '').localeCompare(a.last_evidence_at ?? '') || a.current_name.localeCompare(b.current_name));
-  }, [activityDate, category, data, search, show]);
+    }).sort((a, b) => sort === 'name'
+      ? a.current_name.localeCompare(b.current_name)
+      : (b.last_evidence_at ?? '').localeCompare(a.last_evidence_at ?? '') || a.current_name.localeCompare(b.current_name));
+  }, [activityDate, category, data, search, show, sort]);
 
   const sourceGroups = useMemo(() => {
     const groups = new Map<string | null, typeof visibleSources>();
@@ -150,7 +153,8 @@ export default function Correspondents({ attention = false }: { attention?: bool
     </> : <>
       <div className="correspondents-toolbar">
         <label>Search correspondents or series<input type="search" value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Name, category, series or account ending" /></label>
-        <label>Group by<select value={group} onChange={(event) => setGroup(event.target.value)}><option value="activity">Latest activity</option><option value="category">Category</option><option value="review">Review state</option><option value="none">No grouping</option></select></label>
+        <label>Sort by<select value={sort} onChange={(event) => setSort(event.target.value)}><option value="activity">Latest activity</option><option value="name">Name</option></select></label>
+        <label>Group by<select value={group} onChange={(event) => setGroup(event.target.value)}><option value="none">No grouping</option><option value="category">Category</option><option value="review">Review state</option></select></label>
         <label>Category<select value={category} onChange={(event) => setCategory(event.target.value)}><option value="">All categories</option><option value="uncategorized">Uncategorized</option>{categories.map((value) => <option key={value} value={`category:${value}`}>{value === 'Uncategorized' ? 'Uncategorized (category)' : value}</option>)}</select></label>
         <label>Show correspondents<select value={show} onChange={(event) => setShow(event.target.value)}><option value="">Current and older</option><option value="attention">With warnings or review</option><option value="review">Correspondent review needed</option><option value="monitored">At least one monitored series</option><option value="not_expected">No series expected</option></select></label>
         <label>Evidence recorded on or after<input type="date" value={activityDate} onChange={(event) => setActivityDate(event.target.value)} /></label>
@@ -159,7 +163,7 @@ export default function Correspondents({ attention = false }: { attention?: bool
       {coverageError && show === 'attention' ? <p className="correspondents-hint">Coverage warnings are unavailable; this filter shows source and schedule reviews only.</p> : null}
       {visibleSources.length === 0 ? <p className="correspondents-empty">No correspondents match these filters.</p> : null}
       {sourceGroups.map(([heading, sources]) => {
-        return <section className="correspondents-group" key={heading === null ? 'null' : `value:${heading}`}><h2>{heading === null ? 'Uncategorized' : group === 'category' && heading === 'Uncategorized' ? 'Uncategorized (category)' : heading}</h2>{sources.map((source) => {
+        return <section className="correspondents-group" key={heading === null ? 'null' : `value:${heading}`}>{group !== 'none' ? <h2>{heading === null ? 'Uncategorized' : group === 'category' && heading === 'Uncategorized' ? 'Uncategorized (category)' : heading}</h2> : null}{sources.map((source) => {
           const sourceSeries = data.series.filter((item) => item.source_correspondent_id === source.correspondent_id);
           const policies = data.expectations.filter((item) => item.source_correspondent_id === source.correspondent_id);
           return <article className="correspondents-row" key={source.correspondent_id}>
