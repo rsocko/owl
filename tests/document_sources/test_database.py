@@ -21,6 +21,8 @@ from doc_intelligence_hub.modules.document_sources.models import (
 )
 from doc_intelligence_hub.modules.statements.correspondent_models import (
     Cadence,
+    CadenceAnchor,
+    CalendarRule,
     ExpectationEvidence,
     FulfillmentRule,
 )
@@ -52,6 +54,9 @@ def _expectation(
     series_id: str,
     *,
     kind: str = "statement",
+    frequency: str = "monthly",
+    anchor_month: int | None = None,
+    calendar_rule: CalendarRule | None = None,
     cadence_grace_period_days: int = 5,
     grace_period_days: int = 0,
 ):
@@ -64,10 +69,16 @@ def _expectation(
             expectation_mode="recurring",
             status="confirmed",
             cadence=Cadence(
-                frequency="monthly",
+                frequency=frequency,
                 expected_day=5,
                 grace_period_days=cadence_grace_period_days,
+                anchor=(
+                    CadenceAnchor(version=1, month=anchor_month)
+                    if anchor_month is not None
+                    else None
+                ),
             ),
+            calendar_rule=calendar_rule,
             monitoring_mode="presence",
             grace_period_days=grace_period_days,
             evidence=ExpectationEvidence(source="user"),
@@ -683,6 +694,167 @@ def test_coverage_reassignment_preserves_membership_in_other_series(tmp_path) ->
             (existing_series.id, 501),
         ).fetchone()
         assert member["period_key"] == "2026-08"
+    finally:
+        database.close()
+
+
+def test_anchored_cadences_are_horizon_invariant_and_persisted(tmp_path) -> None:
+    database = _database(tmp_path)
+    try:
+        _sync_bank(database)
+        series = _series(database)
+        quarterly = _expectation(
+            database,
+            series.id,
+            frequency="quarterly",
+            anchor_month=2,
+        )
+        annual = _expectation(
+            database,
+            series.id,
+            frequency="annual",
+            anchor_month=7,
+        )
+        database.update_source(
+            42,
+            DocumentSourceUpdate(disposition="expectations_configured"),
+        )
+
+        broad = database.evaluate_coverage(
+            date(2027, 12, 31),
+            horizon_start=date(2026, 1, 1),
+        )
+        narrow = database.evaluate_coverage(
+            date(2027, 12, 31),
+            horizon_start=date(2026, 6, 1),
+        )
+        for expectation in (quarterly, annual):
+            broad_periods = {
+                item.period_key: (item.due_start, item.due_end)
+                for item in broad
+                if item.expectation_id == expectation.id
+            }
+            narrow_periods = {
+                item.period_key: (item.due_start, item.due_end)
+                for item in narrow
+                if item.expectation_id == expectation.id
+            }
+            for period_key in broad_periods.keys() & narrow_periods.keys():
+                assert broad_periods[period_key] == narrow_periods[period_key]
+            assert all(
+                not item.schedule_review_required
+                for item in narrow
+                if item.expectation_id == expectation.id
+            )
+
+        assert next(
+            item for item in broad if item.expectation_id == quarterly.id
+        ).due_start == date(2026, 2, 5)
+        assert next(item for item in broad if item.expectation_id == annual.id).due_start == date(
+            2026, 7, 5
+        )
+        assert database.get_expectation(quarterly.id).cadence.anchor.version == 1
+        assert database.get_expectation(quarterly.id).cadence.anchor.month == 2
+    finally:
+        database.close()
+
+
+def test_unanchored_legacy_cadences_keep_horizon_phase_and_review_signal(tmp_path) -> None:
+    database = _database(tmp_path)
+    try:
+        _sync_bank(database)
+        series = _series(database)
+        quarterly = _expectation(database, series.id, frequency="quarterly")
+        annual = _expectation(database, series.id, frequency="annual")
+        database.update_source(
+            42,
+            DocumentSourceUpdate(disposition="expectations_configured"),
+        )
+
+        january = database.evaluate_coverage(
+            date(2026, 12, 31),
+            horizon_start=date(2026, 1, 1),
+        )
+        february = database.evaluate_coverage(
+            date(2026, 12, 31),
+            horizon_start=date(2026, 2, 1),
+        )
+        for expectation in (quarterly, annual):
+            january_item = next(item for item in january if item.expectation_id == expectation.id)
+            february_item = next(item for item in february if item.expectation_id == expectation.id)
+            assert january_item.due_start == date(2026, 1, 5)
+            assert february_item.due_start == date(2026, 2, 5)
+            assert january_item.schedule_review_required is True
+            assert february_item.schedule_review_required is True
+
+        no_current_occurrences = database.evaluate_coverage(
+            date(2026, 12, 31),
+            horizon_start=date(2027, 1, 1),
+        )
+        assert not no_current_occurrences
+        assert database.get_expectation(quarterly.id).schedule_review_required is True
+        assert database.get_expectation(annual.id).schedule_review_required is True
+    finally:
+        database.close()
+
+
+def test_calendar_rules_keep_their_existing_schedule_and_review_status(tmp_path) -> None:
+    database = _database(tmp_path)
+    try:
+        _sync_bank(database)
+        series = _series(database)
+        annual = _expectation(
+            database,
+            series.id,
+            frequency="annual",
+            anchor_month=9,
+            calendar_rule=CalendarRule(rule_type="annual_month", expected_month=6),
+        )
+        tax = database.create_expectation(
+            DocumentExpectationCreate(
+                source_correspondent_id=42,
+                series_id=series.id,
+                name="Tax document",
+                kind="statement",
+                expectation_mode="periodic",
+                status="confirmed",
+                cadence=Cadence(frequency="annual", expected_day=5),
+                calendar_rule=CalendarRule(
+                    rule_type="tax_year",
+                    expected_month=4,
+                    tax_year_offset=-1,
+                ),
+                monitoring_mode="presence",
+                evidence=ExpectationEvidence(source="user"),
+            )
+        )
+        quarter_rule = _expectation(
+            database,
+            series.id,
+            frequency="quarterly",
+            anchor_month=8,
+            calendar_rule=CalendarRule(rule_type="quarter", expected_quarter=2),
+        )
+        database.update_source(
+            42,
+            DocumentSourceUpdate(disposition="expectations_configured"),
+        )
+
+        coverage = database.evaluate_coverage(
+            date(2026, 12, 31),
+            horizon_start=date(2026, 1, 1),
+        )
+        by_expectation = {
+            item.expectation_id: item
+            for item in coverage
+            if item.period_key in {"2026", "2025", "2026-Q1"}
+        }
+        assert by_expectation[annual.id].due_start == date(2026, 6, 1)
+        assert by_expectation[annual.id].schedule_review_required is False
+        assert by_expectation[tax.id].due_start == date(2026, 4, 1)
+        assert by_expectation[tax.id].schedule_review_required is False
+        assert by_expectation[quarter_rule.id].due_start == date(2026, 1, 5)
+        assert by_expectation[quarter_rule.id].schedule_review_required is True
     finally:
         database.close()
 

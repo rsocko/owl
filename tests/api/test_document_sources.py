@@ -1195,7 +1195,7 @@ def test_series_analysis_can_target_a_linked_tyrion_account(
                 "2026-10-19T00:00:00Z",
                 "accountStatementCandidate",
                 1,
-                "Example Bank checking •••• 1234",
+                "Example Bank checking â€¢â€¢â€¢â€¢ 1234",
                 0.9,
                 json.dumps(["account_suffix"]),
                 "Checking",
@@ -1214,7 +1214,7 @@ def test_series_analysis_can_target_a_linked_tyrion_account(
     assert response.status_code == 200, response.text
     payload = response.json()
     assert payload["signal_id"] == "account-1234"
-    assert payload["signal_label"] == "Example Bank checking •••• 1234"
+    assert payload["signal_label"] == "Example Bank checking â€¢â€¢â€¢â€¢ 1234"
     assert [item["id"] for item in payload["documents"]] == [1, 2, 4]
     assert client.get("/api/sources/42/series-analysis?signal_id=account-1234").json() == payload
     selected = client.post(
@@ -1774,3 +1774,99 @@ def test_occurrence_near_matches_are_source_scoped(client, app, mock_paperless, 
         }
     ]
     assert mock_paperless.list_documents.await_args.kwargs["correspondent_id"] == 42
+
+
+def test_cadence_anchor_api_create_patch_and_legacy_review_signal(
+    client, app, mock_paperless, tmp_path
+) -> None:
+    _configure_database(app, tmp_path)
+    mock_paperless.list_correspondents.return_value = [{"id": 42, "name": "Example Bank"}]
+    assert client.post("/api/sources/sync").status_code == 200
+    series = client.post(
+        "/api/series",
+        json={
+            "source_correspondent_id": 42,
+            "name": "Quarterly reports",
+            "kind": "statement",
+            "document_ids": [1],
+        },
+    ).json()
+    create_payload = {
+        "source_correspondent_id": 42,
+        "series_id": series["id"],
+        "name": "Quarterly report",
+        "kind": "statement",
+        "expectation_mode": "recurring",
+        "status": "confirmed",
+        "cadence": {"frequency": "quarterly", "expected_day": 5},
+        "monitoring_mode": "presence",
+        "evidence": {"source": "user", "reason_codes": ["user_confirmed"]},
+    }
+    legacy = client.post("/api/expectations", json=create_payload)
+    assert legacy.status_code == 201
+    assert legacy.json()["schedule_review_required"] is True
+    assert client.get("/api/expectations").json()[0]["schedule_review_required"] is True
+    assert (
+        client.put(
+            "/api/sources/42/disposition",
+            json={"disposition": "expectations_configured"},
+        ).status_code
+        == 200
+    )
+
+    no_current_occurrences = client.post(
+        "/api/coverage/evaluate",
+        json={"as_of": "2026-12-31", "horizon_start": "2027-01-01"},
+    )
+    assert no_current_occurrences.status_code == 200
+    assert no_current_occurrences.json() == []
+    assert client.get("/api/expectations").json()[0]["schedule_review_required"] is True
+
+    anchored = client.patch(
+        f"/api/expectations/{legacy.json()['id']}",
+        json={
+            "cadence": {
+                "frequency": "quarterly",
+                "expected_day": 5,
+                "anchor": {"version": 1, "month": 2},
+            }
+        },
+    )
+    assert anchored.status_code == 200, anchored.text
+    assert anchored.json()["cadence"]["anchor"] == {"version": 1, "month": 2}
+    assert anchored.json()["schedule_review_required"] is False
+    coverage = client.post(
+        "/api/coverage/evaluate",
+        json={"as_of": "2026-12-31", "horizon_start": "2026-01-01"},
+    )
+    assert coverage.status_code == 200
+    assert coverage.json()[0]["due_start"] == "2026-02-05"
+    assert coverage.json()[0]["schedule_review_required"] is False
+
+    invalid_monthly_anchor = client.post(
+        "/api/expectations",
+        json={
+            **create_payload,
+            "name": "Invalid monthly anchor",
+            "cadence": {
+                "frequency": "monthly",
+                "expected_day": 5,
+                "anchor": {"version": 1, "month": 1},
+            },
+        },
+    )
+    assert invalid_monthly_anchor.status_code == 422
+
+    invalid_anchor_month = client.post(
+        "/api/expectations",
+        json={
+            **create_payload,
+            "name": "Invalid anchor month",
+            "cadence": {
+                "frequency": "quarterly",
+                "expected_day": 5,
+                "anchor": {"version": 1, "month": 13},
+            },
+        },
+    )
+    assert invalid_anchor_month.status_code == 422

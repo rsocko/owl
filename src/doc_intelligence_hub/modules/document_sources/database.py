@@ -10,6 +10,8 @@ from pathlib import Path
 from typing import Any
 
 from doc_intelligence_hub.modules.document_sources.models import (
+    Cadence,
+    CalendarRule,
     CoverageOccurrence,
     CoverageOccurrenceDetail,
     DocumentExpectation,
@@ -28,6 +30,7 @@ from doc_intelligence_hub.modules.document_sources.models import (
     SeriesMatchResolution,
     SourceReopenRequest,
     SourceSeriesAnalysisResult,
+    requires_schedule_review,
 )
 from doc_intelligence_hub.modules.statements.correspondent_models import ExpectationPolicySuggestion
 
@@ -1146,6 +1149,12 @@ class SourceDatabase:
 
     @staticmethod
     def _expectation(row: sqlite3.Row) -> DocumentExpectation:
+        cadence = Cadence.model_validate(json.loads(row["cadence_json"])) if row["cadence_json"] else None
+        calendar_rule = (
+            CalendarRule.model_validate(json.loads(row["calendar_rule_json"]))
+            if row["calendar_rule_json"]
+            else None
+        )
         payload = {
             "id": row["id"],
             "source_correspondent_id": row["source_correspondent_id"],
@@ -1154,12 +1163,10 @@ class SourceDatabase:
             "kind": row["kind"],
             "expectation_mode": row["expectation_mode"],
             "status": row["status"],
-            "cadence": json.loads(row["cadence_json"]) if row["cadence_json"] else None,
+            "cadence": cadence,
             "importance": row["importance"],
             "monitoring_mode": row["monitoring_mode"],
-            "calendar_rule": json.loads(row["calendar_rule_json"])
-            if row["calendar_rule_json"]
-            else None,
+            "calendar_rule": calendar_rule,
             "availability_window": json.loads(row["availability_window_json"])
             if row["availability_window_json"]
             else None,
@@ -1175,6 +1182,7 @@ class SourceDatabase:
             "acquisition_notes": row["acquisition_notes"],
             "created_at": row["created_at"],
             "updated_at": row["updated_at"],
+            "schedule_review_required": requires_schedule_review(cadence, calendar_rule),
         }
         return DocumentExpectation.model_validate(payload)
 
@@ -1367,7 +1375,9 @@ class SourceDatabase:
         current = self.get_expectation(expectation_id)
         if current is None:
             raise KeyError("document_expectation_not_found")
-        data = current.model_dump(exclude={"id", "created_at", "updated_at"})
+        data = current.model_dump(
+            exclude={"id", "created_at", "updated_at", "schedule_review_required"}
+        )
         data.update(update.model_dump(exclude_unset=True))
         validated = DocumentExpectationCreate.model_validate(data)
         if validated.source_correspondent_id != current.source_correspondent_id:
@@ -1683,8 +1693,18 @@ class SourceDatabase:
         if cadence is None:
             return []
         periods = []
-        cursor = date(start.year, start.month, 1)
         step = {"monthly": 1, "quarterly": 3, "annual": 12}[cadence.frequency]
+        if cadence.anchor and not (rule and rule.rule_type == "quarter"):
+            start_month_index = start.year * 12 + start.month - 1
+            anchor_month_index = cadence.anchor.month - 1
+            steps_from_anchor = max(
+                0,
+                (start_month_index - anchor_month_index + step - 1) // step,
+            )
+            first_month_index = anchor_month_index + steps_from_anchor * step
+            cursor = date(first_month_index // 12, first_month_index % 12 + 1, 1)
+        else:
+            cursor = date(start.year, start.month, 1)
         while cursor <= end:
             day = min(
                 cadence.expected_day or monthrange(cursor.year, cursor.month)[1],
@@ -2095,6 +2115,10 @@ class SourceDatabase:
             fulfilled_document_id=row["fulfilled_document_id"],
             fulfilled_at=row["fulfilled_at"],
             evaluated_at=row["evaluated_at"],
+            schedule_review_required=requires_schedule_review(
+                expectation.cadence,
+                expectation.calendar_rule,
+            ),
         )
 
     def _upsert_occurrence(
@@ -2155,4 +2179,8 @@ class SourceDatabase:
             fulfilled_document_id=fulfilled_document_id,
             fulfilled_at=fulfilled_at,
             evaluated_at=evaluated_at,
+            schedule_review_required=requires_schedule_review(
+                expectation.cadence,
+                expectation.calendar_rule,
+            ),
         )

@@ -376,6 +376,22 @@ only one field (for example, `cadence.grace_period_days = 0` and the chosen
 value in `grace_period_days`). Distinct windows remain additive, and no stored
 policy values or history are rewritten.
 
+Quarterly and annual cadence anchors use the versioned
+`cadence.anchor = { "version": 1, "month": 1..12 }` contract. The month is the
+first due month; the cadence repeats every three or twelve months, respectively,
+using `expected_day` in each period. Monthly cadences do not take an anchor.
+New anchored schedules retain the same period dates when the evaluation
+horizon changes.
+
+Legacy quarterly and annual cadences without an anchor retain their existing
+horizon-relative evaluation and expose `schedule_review_required: true` on the
+expectation and its coverage occurrences. The expectation signal remains
+available even when no occurrence is in the current horizon. Explicit
+`annual_month` and `tax_year` calendar rules continue to use their existing
+calendar month and are not flagged for review; a `quarter` calendar rule is not
+interpreted as a cadence anchor and remains review-required. The evaluator does
+not infer an anchor or rewrite historical schedules.
+
 ## Source review model
 
 ### Queue modes

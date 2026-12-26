@@ -402,6 +402,19 @@ class DocumentExpectation(DocumentExpectationCreate):
     id: str
     created_at: datetime
     updated_at: datetime
+    schedule_review_required: bool = False
+
+
+def requires_schedule_review(
+    cadence: Cadence | None,
+    calendar_rule: CalendarRule | None,
+) -> bool:
+    if calendar_rule:
+        if calendar_rule.rule_type in {"annual_month", "tax_year"}:
+            return False
+        if calendar_rule.rule_type in {"one_off", "quarter"}:
+            return calendar_rule.rule_type == "quarter"
+    return bool(cadence and cadence.frequency in {"quarterly", "annual"} and cadence.anchor is None)
 
 
 class GuidedSeriesSetup(ContractModel):
@@ -489,6 +502,7 @@ class CoverageOccurrence(ContractModel):
     fulfilled_document_id: int | None = None
     fulfilled_at: datetime | None = None
     evaluated_at: datetime
+    schedule_review_required: bool = False
 
 
 class CoverageEvaluationRequest(ContractModel):
