@@ -1180,10 +1180,11 @@
 .related-help { display: inline-flex; align-items: center; padding: .3rem; border: 0; background: transparent; color: var(--text-muted); cursor: help; }
 .related-more-actions { margin-top: .5rem; font-size: .75rem; }
 .related-more-actions > summary { width: fit-content; padding: .25rem .45rem; color: var(--text-muted); }
-.relationship-operation-notices { display: grid; gap: .5rem; margin-bottom: .8rem; }
-.relationship-operation-notice { display: flex; flex-wrap: wrap; align-items: center; gap: .6rem; border: 1px solid var(--border); border-radius: 8px; padding: .6rem .8rem; background: var(--card); font-size: .8rem; }
+.relationship-operation-notices { position: fixed; z-index: 1100; top: calc(var(--topnav-height) + 16px); right: 24px; display: grid; gap: .5rem; width: min(560px, calc(100vw - 48px)); max-height: calc(100dvh - var(--topnav-height) - 32px); overflow-y: auto; }
+.relationship-operation-notice { display: flex; flex-wrap: wrap; align-items: center; gap: .6rem; border: 1px solid var(--border); border-radius: 8px; padding: .75rem .9rem; background: var(--card); font-size: .8rem; box-shadow: 0 8px 24px rgb(0 0 0 / 15%); }
 .relationship-operation-notice > div { flex: 1 1 20rem; min-width: 0; display: grid; gap: .2rem; overflow-wrap: anywhere; }
-.relationship-operation-notice.is-unknown, .relationship-operation-notice.is-failed, .relationship-operation-notice.is-sync_failed { border-color: var(--warning); }
+.relationship-operation-notice.is-unknown, .relationship-operation-notice.is-failed, .relationship-operation-notice.is-sync_failed, .relationship-operation-notice.is-sync_pending { border: 2px solid var(--danger); }
+.relationship-operation-notice.is-saving { border-color: var(--warning); }
 .related-thumbnail-label { position: absolute; inset: auto 0 0; display: flex; justify-content: center; gap: .25rem; padding: .25rem; background: rgb(20 28 40 / 82%); color: white; font-size: .65rem; }
 @container (max-width: 34rem) { .related-linked-grid { grid-template-columns: minmax(0, 1fr); } }
 @media (prefers-reduced-motion: reduce) {
