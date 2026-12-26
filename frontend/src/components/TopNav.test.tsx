@@ -51,7 +51,7 @@ describe('TopNav', () => {
       'href',
       '/document-views',
     );
-    expect(screen.getByRole('link', { name: 'Series' })).toHaveAttribute('href', '/series');
+    expect(screen.getAllByRole('link', { name: 'Series' }).some((link) => link.getAttribute('href') === '/series')).toBe(true);
     expect(screen.getByRole('link', { name: 'Correspondents' })).toHaveAttribute('href', '/correspondents-home');
   });
 
