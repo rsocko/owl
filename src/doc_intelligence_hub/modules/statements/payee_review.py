@@ -505,6 +505,28 @@ class PayeeReviewService:
             for row in rows
         ]
 
+    def reviewed_payee_refs_for_correspondent(
+        self, connector_ref: str, correspondent_id: int
+    ) -> tuple[list[str], int]:
+        conn = self.database.connect()
+        rows = conn.execute(
+            """SELECT DISTINCT candidate.payee_ref, mapping.account_candidate_id
+               FROM tyrion_payee_candidates AS candidate
+               JOIN tyrion_payee_mappings AS mapping
+                 ON mapping.candidate_id = candidate.id
+               WHERE candidate.deployment_id = ?
+                 AND candidate.connector_ref = ?
+                 AND candidate.active = 1
+                 AND candidate.reviewed_at IS NOT NULL
+                 AND candidate.document_decision != 'unknown'
+                 AND mapping.correspondent_id = ?
+               ORDER BY candidate.payee_ref""",
+            (self.deployment_id, connector_ref, correspondent_id),
+        ).fetchall()
+        refs = sorted({row["payee_ref"] for row in rows if row["account_candidate_id"] is None})
+        scoped_refs = {row["payee_ref"] for row in rows if row["account_candidate_id"] is not None}
+        return refs, len(scoped_refs)
+
     def review(self, candidate_id: str, action: PayeeReviewAction) -> PayeeReviewQueueItem:
         conn = self.database.connect()
         conn.execute("BEGIN IMMEDIATE")

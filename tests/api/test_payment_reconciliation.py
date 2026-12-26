@@ -58,6 +58,9 @@ MC_HEADERS = {"Authorization": "Bearer mc-secret"}
         ("payment_rejection_not_undoable", "This transaction dismissal can no longer be undone."),
         ("payment_candidate_not_confirmable", "This transaction cannot be recorded"),
         ("payment_match_not_confirmable", "This payment match can no longer be recorded."),
+        ("payment_too_many_dismissed_transactions", "at most 100 dismissed transaction exclusions"),
+        ("payment_too_many_reviewed_payees", "at most 50 reviewed payee mappings"),
+        ("payment_v3_request_too_large", "exceeds Tyrion's 32 KiB limit"),
     ],
 )
 def test_candidate_rejections_explain_the_reason(code: str, message: str) -> None:
@@ -789,6 +792,9 @@ def test_active_check_and_confirmation_leave_action_open(client, app) -> None:
     assert checked_payment["candidates"][0] == {
         "id": checked_payment["candidates"][0]["id"],
         "payee": "City Utilities",
+        "payee_ref": None,
+        "reviewed_payee_match": False,
+        "advisory": False,
         "amount": 82.45,
         "currency": "USD",
         "transaction_date": "2026-10-18",

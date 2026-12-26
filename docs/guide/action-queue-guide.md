@@ -330,6 +330,27 @@ authoritative result, source freshness, candidate reasons, and audit history. Ch
 that remain active beyond the connector timeout and finalization grace period are
 recorded as source unavailable so the operator can safely retry.
 
+With Tyrion bill-match v3, OWL can use reviewed payee mappings for the Paperless
+correspondent as additional matching evidence; a correspondent may have multiple
+reviewed payees. Account-specific mappings are not used unless the candidate's account
+can be verified against that mapping. A mapping can improve payee evidence, but does
+not select or record a payment. Tyrion's leading candidate is advisory; the operator
+must review and confirm it, and separately mark the `PAY` action complete.
+
+**Find more** runs a discovery search with a wider date range and more results while
+keeping the bill amount and amount tolerance unchanged by default. **Advanced find
+more** lets the operator set search-only dates, amount, tolerance, and result limit.
+These criteria affect which transactions are retrieved; candidate scoring continues
+to use the original bill amount, tolerance, and date. Transactions previously
+dismissed for the obligation are excluded from later discovery results. If the
+excluded-reference or reviewed-mapping limits are exceeded, OWL reports the
+limitation instead of silently searching with incomplete criteria.
+
+OWL checks Tyrion's authenticated bill-match capabilities before using v3. When v3 is
+not available, ordinary checks can use the legacy v2 contract with a notice that
+reviewed mappings and **Find more** require a Tyrion upgrade. Discovery is not
+silently replaced by an ordinary check.
+
 Documents without a `PAY` action can use **Payment evidence for this document**
 in the document workspace. Enter a payee, amount, currency, document or due date,
 and optional reference to search Tyrion's internal payment records. Confirming a

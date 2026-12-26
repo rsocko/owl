@@ -1021,6 +1021,42 @@
 .payment-evidence-status, .payment-transaction-status { flex: 1; min-width: 9rem; font-size: .72rem; }
 .payment-check-heading > .payment-check-controls { display: grid; justify-items: end; gap: .25rem; }
 .payment-check-controls small { color: var(--text-muted); font-size: .66rem; }
+.payment-find-more {
+  margin-top: .5rem;
+  border-top: 1px solid var(--border);
+}
+.payment-find-more > summary {
+  padding-top: .5rem;
+  color: var(--accent);
+  font-size: .7rem;
+  font-weight: 700;
+  cursor: pointer;
+}
+.payment-find-more > p,
+.payment-find-more form > p,
+.payment-mapping-notice,
+.payment-advisory-note {
+  margin: .45rem 0;
+  color: var(--text-muted);
+  font-size: .68rem;
+}
+.payment-find-more form > button { margin-top: .2rem; }
+.payment-mapping-evidence,
+.payment-advisory-tag {
+  display: inline-flex;
+  margin-left: .35rem;
+  padding: .08rem .3rem;
+  border-radius: .25rem;
+  background: var(--surface-subtle, var(--border));
+  color: var(--text-muted);
+  font-size: .58rem;
+  font-weight: 700;
+  vertical-align: middle;
+}
+.payment-advisory-tag {
+  background: color-mix(in srgb, var(--accent) 12%, transparent);
+  color: var(--accent);
+}
 .payment-document-criteria {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(10rem, 1fr));
