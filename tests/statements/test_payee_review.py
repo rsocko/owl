@@ -132,6 +132,7 @@ def test_review_identity_history_and_no_documents_decision_are_durable(tmp_path)
         assert reconciled.display_hint == "Renamed Utility"
         assert reconciled.document_decision == "no_documents_expected"
         assert reconciled.mappings[0].correspondent_id == 42
+        assert service.list_mapped_payee_hints(42) == [("Renamed Utility", None, None)]
         assert len(history) == 1
         assert history[0].previous_state["document_decision"] == "unknown"
         assert history[0].new_state["document_decision"] == "no_documents_expected"
