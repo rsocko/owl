@@ -104,14 +104,23 @@ describe('DocumentViews', () => {
 
     expect(await screen.findByRole('heading', { name: 'Needs Review' })).toBeInTheDocument();
     expect(screen.getByLabelText('12 documents')).toBeInTheDocument();
-    expect(screen.getByRole('link', { name: 'Open Inbox in Paperless' })).toHaveAttribute(
-      'href',
-      'https://paperless.test/view/7',
-    );
+    expect(screen.queryByRole('link', { name: /Paperless/ })).not.toBeInTheDocument();
     expect(screen.getByRole('link', { name: /Open OWL review/ })).toHaveAttribute('href', '/needs-review');
     expect(screen.queryByRole('heading', { name: 'Inbox' })).not.toBeInTheDocument();
     expect(screen.queryByText('Paperless', { exact: true })).not.toBeInTheDocument();
     expect(screen.getByText('OWL')).toBeInTheDocument();
+  });
+
+  it('formats OWL workflow counts', async () => {
+    vi.mocked(endpoints.documentViews.list).mockResolvedValue({
+      ...catalog,
+      groups: [{
+        ...catalog.groups[0],
+        views: [{ ...catalog.groups[0].views[1], count: 12345 }],
+      }],
+    });
+    render(<MemoryRouter><DocumentViews /></MemoryRouter>);
+    expect(await screen.findByLabelText('12,345 documents')).toHaveTextContent('12,345');
   });
 
   it('keeps OWL workflow groups and omits Paperless shortcut cards', async () => {

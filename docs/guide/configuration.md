@@ -60,7 +60,8 @@ Set `DOCUMENT_VIEWS_CONFIG` to a deployment-managed YAML file. Start from
 `config/document-views.example.yaml`, replace its synthetic Paperless IDs, and
 mount the resulting untracked file into the OWL container. Set
 `PAPERLESS_BROWSER_URL` to the origin users open in a browser; do not use an
-internal Docker service URL such as `http://paperless:8000`.
+internal Docker service URL such as `http://paperless:8000`. When configured,
+each selected saved view includes an **Open in Paperless** link.
 
 ```yaml
 groups:

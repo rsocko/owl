@@ -104,6 +104,7 @@ class BrowseCatalog(BaseModel):
     correspondents: list[BrowseNamedItem]
     document_types: list[BrowseNamedItem]
     tags: list[BrowseTag]
+    paperless_browser_url: str | None = None
 
 
 class BrowseDocuments(BaseModel):
@@ -327,7 +328,10 @@ async def update_browse_view(
 async def browse_catalog(request: Request) -> BrowseCatalog:
     paperless = make_paperless_client(request, timeout=15.0)
     try:
-        return BrowseCatalog.model_validate(await paperless.browse_catalog())
+        catalog = await paperless.browse_catalog()
+        return BrowseCatalog.model_validate(
+            {**catalog, "paperless_browser_url": request.app.state.hub_settings.paperless_browser_url}
+        )
     except (PaperlessError, CircuitOpenError, httpx.HTTPError, ValidationError) as exc:
         raise _browse_error(exc) from exc
     finally:

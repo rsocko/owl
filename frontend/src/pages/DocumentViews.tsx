@@ -147,7 +147,6 @@ export default function DocumentViews() {
             count: view.count,
             availability: view.availability,
             checked_at: checkedTime(view.checked_at),
-            paperlessHref: view.launch === 'paperless' ? view.href : null,
           } satisfies SavedViewNavigationMetadata]),
       )} />
       {loading ? <SkeletonLoader variant="cards" /> : null}
@@ -175,7 +174,7 @@ export default function DocumentViews() {
                     ) : null}
                   </span>
                   <span className="document-view-group-meta">
-                    {owlViews.length} {owlViews.length === 1 ? 'view' : 'views'}
+                    {owlViews.length.toLocaleString('en-US')} {owlViews.length === 1 ? 'view' : 'views'}
                     <span className={`document-view-chevron ${expanded ? 'open' : ''}`} aria-hidden="true">
                       ▾
                     </span>
@@ -186,8 +185,8 @@ export default function DocumentViews() {
                   <div className="document-view-list" id={`document-view-group-${group.id}`}>
                     {owlViews.map((view) => (
                       <article className="document-view-card" key={view.id}>
-                        <div className="document-view-count" aria-label={`${view.count ?? 'Unavailable'} documents`}>
-                          {view.count ?? '—'}
+                        <div className="document-view-count" aria-label={`${view.count?.toLocaleString('en-US') ?? 'Unavailable'} documents`}>
+                          {view.count?.toLocaleString('en-US') ?? '—'}
                         </div>
                         <div className="document-view-content">
                           <div className="document-view-heading">

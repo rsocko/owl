@@ -40,6 +40,7 @@ describe('DocumentBrowser', () => {
     vi.mocked(endpoints.documentViews.browseCatalog).mockResolvedValue({
       views: [{ id: 7, name: 'Invoices' }],
       correspondents: [{ id: 3, name: 'Energy' }], document_types: [], tags: [],
+      paperless_browser_url: 'https://paperless.test',
     });
     vi.mocked(endpoints.documentViews.groups).mockResolvedValue({ groups: [{ id: 'one', name: 'Household', view_ids: [7] }] });
     vi.mocked(endpoints.documentViews.browseIndicators).mockResolvedValue({ needs_attention: [42] });
@@ -117,7 +118,6 @@ describe('DocumentBrowser', () => {
         count: 12,
         availability: 'ready',
         checked_at: 'Count checked 12:04 PM',
-        paperlessHref: 'https://paperless.test/view/7',
       },
     }} /></MemoryRouter>);
     await screen.findByRole('link', { name: 'Bill' });
@@ -129,12 +129,52 @@ describe('DocumentBrowser', () => {
     fireEvent.change(within(picker).getByRole('searchbox', { name: 'Find a view' }), { target: { value: 'Invoice' } });
     expect(within(picker).getByText('Household')).toBeInTheDocument();
     expect(within(picker).getByLabelText('12 documents')).toBeInTheDocument();
-    expect(within(picker).getByRole('link', { name: 'Open Invoices in Paperless' })).toHaveAttribute(
-      'href',
-      'https://paperless.test/view/7',
-    );
+    expect(within(picker).queryByRole('link', { name: /Paperless/ })).not.toBeInTheDocument();
     fireEvent.click(within(picker).getByRole('button', { name: /Invoices/ }));
     await waitFor(() => expect(endpoints.documentViews.browseDocuments).toHaveBeenLastCalledWith('saved_view=7'));
+    expect(screen.getByRole('link', { name: 'Open in Paperless' })).toHaveAttribute('href', 'https://paperless.test/view/7');
+  });
+
+  it('formats document counts in the rail, view picker, and results', async () => {
+    vi.mocked(endpoints.documentViews.browseDocuments).mockResolvedValue({
+      results: [{ id: 42, title: 'Bill' }], count: 10828, next_page: 2,
+    });
+    render(<MemoryRouter><DocumentBrowser viewMetadata={{
+      7: { count: 4984, availability: 'ready', checked_at: '12:04 PM' },
+    }} /></MemoryRouter>);
+
+    await screen.findByText('10,828 documents');
+    const rail = screen.getByRole('complementary', { name: 'Document navigation' });
+    expect(within(rail).getByLabelText('10,828 documents')).toHaveTextContent('10,828');
+    expect(within(rail).getByLabelText('4,984 documents')).toHaveTextContent('4,984');
+
+    fireEvent.click(screen.getByRole('button', { name: 'Choose document view: All documents' }));
+    const picker = screen.getByRole('dialog', { name: 'Choose a saved view' });
+    expect(within(picker).getByLabelText('10,828 documents')).toHaveTextContent('10,828');
+    expect(within(picker).getByLabelText('4,984 documents')).toHaveTextContent('4,984');
+    fireEvent.keyDown(picker, { key: 'Escape' });
+    fireEvent.click(screen.getByRole('button', { name: 'Split view' }));
+    expect(await screen.findByText('Showing 1 of 10,828 documents')).toBeInTheDocument();
+  });
+
+  it('only shows the selected saved view link when the Paperless browser URL is configured', async () => {
+    render(<MemoryRouter><DocumentBrowser /></MemoryRouter>);
+    const rail = await screen.findByRole('complementary', { name: 'Document navigation' });
+    expect(within(rail).queryByRole('link', { name: /Paperless/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: 'Open in Paperless' })).not.toBeInTheDocument();
+    fireEvent.click(await within(rail).findByRole('button', { name: 'Invoices' }));
+    expect(await screen.findByRole('link', { name: 'Open in Paperless' }))
+      .toHaveAttribute('href', 'https://paperless.test/view/7');
+  });
+
+  it('omits the Paperless link when no browser URL is configured', async () => {
+    vi.mocked(endpoints.documentViews.browseCatalog).mockResolvedValue({
+      views: [{ id: 7, name: 'Invoices' }], correspondents: [], document_types: [], tags: [],
+      paperless_browser_url: null,
+    });
+    render(<MemoryRouter initialEntries={['/?saved_view=7']}><DocumentBrowser /></MemoryRouter>);
+    await screen.findByRole('heading', { name: 'Invoices' });
+    expect(screen.queryByRole('link', { name: 'Open in Paperless' })).not.toBeInTheDocument();
   });
 
   it('uses the default currency unless the document specifies another', async () => {
