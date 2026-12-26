@@ -152,6 +152,53 @@ def test_document_source_series_analysis_returns_reviewable_candidates(
     assert client.get("/api/series?correspondent_id=42").json() == []
 
 
+def test_source_series_analysis_groups_metadata_and_prioritizes_statements(
+    client, app, mock_paperless, tmp_path
+) -> None:
+    _configure_database(app, tmp_path)
+    mock_paperless.list_correspondents.return_value = [{"id": 42, "name": "Example Bank"}]
+    mock_paperless.fetch_all_metadata.return_value = (
+        {42: "Example Bank"},
+        {7: "Finance"},
+        {3: "Statement", 4: "Receipt"},
+    )
+    mock_paperless.list_documents.return_value = [
+        {
+            "id": index,
+            "title": title,
+            "correspondent": 42,
+            "document_type": document_type,
+            "tags": [7],
+            "created": f"2026-{month:02d}-03",
+        }
+        for index, title, document_type, month in (
+            (1, "Checking 1234 statement", 3, 1),
+            (2, "Account ending 1234 download", 3, 2),
+            (3, "Checking 9876 statement", 3, 1),
+            (4, "Account ending 9876 portal copy", 3, 2),
+            (5, "Receipt A", 4, 1),
+            (6, "Receipt B", 4, 2),
+        )
+    ]
+    client.post("/api/sources/sync")
+
+    response = client.post("/api/sources/42/series-analysis")
+
+    assert response.status_code == 200, response.text
+    payload = response.json()
+    assert {tuple(item["document_ids"]) for item in payload["suggestions"][:2]} == {(1, 2), (3, 4)}
+    assert [item["kind"] for item in payload["suggestions"]] == [
+        "statement",
+        "statement",
+        "receipt",
+    ]
+    assert payload["suggestions"][2]["document_ids"] == [5, 6]
+    assert [item["title"] for item in payload["documents"]] == [
+        item["title"] for item in mock_paperless.list_documents.return_value
+    ]
+    assert client.get("/api/series?correspondent_id=42").json() == []
+
+
 def test_source_discovery_uses_stored_accounts_and_existing_ocr_without_writeback(
     client, app, mock_paperless, tmp_path
 ) -> None:

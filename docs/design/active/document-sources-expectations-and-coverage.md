@@ -356,8 +356,12 @@ authoritative for the reviewed mapping and document policy.
 Source discovery reads stored account metadata and extracts masked account suffixes
 from existing Paperless OCR text without running individual document analysis,
 invoking an LLM, or writing metadata back to Paperless. Conflicting OCR identifiers
-remain unresolved. Account evidence outranks generic filing-title variants;
-annual summaries and notices remain distinct from regular statements.
+remain unresolved. Discovery groups by document type and available account
+evidence rather than title similarity. A recognizable account suffix in a title
+is evidence, not proof of identity; conflicting suffixes and documents with
+unknown accounts remain separate. Annual summaries and notices remain distinct
+from regular statements. Likely recurring series, especially statements, appear
+before receipts; receipts are still candidates.
 
 The confidence shown on a detected group describes **cadence**, not account
 identity. Inspect the document evidence before confirming a relationship.
