@@ -3,6 +3,7 @@ import { Link, useNavigate, useParams } from 'react-router-dom';
 import { Button } from '../components/ui';
 import { ApiError, endpoints } from '../lib/api';
 import { humanize, type DocumentExpectation, type DocumentSeries } from '../lib/documentSources';
+import { correspondentTarget } from '../lib/routeTargets';
 import './guided-series-setup.css';
 
 export default function StandaloneSeriesReview() {
@@ -101,7 +102,7 @@ export default function StandaloneSeriesReview() {
   };
 
   return <main className="guided-series">
-    <Link className="guided-series-back" to={`/sources/${sourceId}`}>← Back to correspondent</Link>
+    <Link className="guided-series-back" to={correspondentTarget(sourceId)}>← Back to correspondent</Link>
     <h1>Review a schedule as a series</h1>
     {loading ? <p role="status">Loading schedule…</p> : error && !expectation ? <div role="alert"><p>{error}</p><Button onClick={() => setAttempt((value) => value + 1)}>Retry</Button></div> : expectation ? <section className="guided-series-panel">
       {error ? <p className="guided-series-error" role="alert">{error}</p> : null}

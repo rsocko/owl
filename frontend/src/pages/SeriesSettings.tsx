@@ -4,6 +4,7 @@ import { Link, useParams } from 'react-router-dom';
 import { Button } from '../components/ui';
 import CoveredPeriodConventionSelect from '../components/CoveredPeriodConventionSelect';
 import { endpoints } from '../lib/api';
+import { schedulePolicyTarget } from '../lib/routeTargets';
 import { CALENDAR_MONTHS, humanize, type AcquisitionSource, type DocumentExpectation, type DocumentSeries } from '../lib/documentSources';
 import './SeriesSettings.css';
 
@@ -89,7 +90,7 @@ export default function SeriesSettings() {
             <section className="series-settings-state">
               <h2>No schedules configured</h2>
               <p>This series has no schedule yet. You can configure monitoring without changing its documents.</p>
-              <Link to={`/sources/${data.series.source_correspondent_id}/expectations/new?series=${encodeURIComponent(data.series.id)}`}>Configure a schedule</Link>
+              <Link to={schedulePolicyTarget(data.series.source_correspondent_id, `?series=${encodeURIComponent(data.series.id)}`)}>Configure a schedule</Link>
             </section>
           ) : (
             <div className="series-settings-list">
@@ -267,7 +268,7 @@ function ScheduleEditor({ expectation, acquisitionSources, onSaved }: {
         <div className="series-settings-actions">
           <Button type="submit" variant="primary" disabled={!dirty || !draft.name.trim() || needsAnchor}>Save this schedule</Button>
           <Button type="button" disabled={!dirty} onClick={() => { setDraft(expectation); setError(null); setSaved(false); }}>Discard changes</Button>
-          <Link to={`/sources/${expectation.source_correspondent_id}/expectations/new?expectation=${encodeURIComponent(expectation.id)}`}>Open full policy editor</Link>
+          <Link to={schedulePolicyTarget(expectation.source_correspondent_id, `?expectation=${encodeURIComponent(expectation.id)}${expectation.series_id ? `&series=${encodeURIComponent(expectation.series_id)}` : ''}`)}>Open full policy editor</Link>
         </div>
         <p>Save or discard changes here before opening the full policy editor. Review its settings before saving; it may change additional policy fields.</p>
       </fieldset>

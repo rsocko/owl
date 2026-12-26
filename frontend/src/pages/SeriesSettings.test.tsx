@@ -140,7 +140,7 @@ describe('Series settings', () => {
     ]);
     renderPage();
     expect(await screen.findByText('No schedules configured')).toBeInTheDocument();
-    expect(screen.getByRole('link', { name: 'Configure a schedule' })).toHaveAttribute('href', '/sources/41/expectations/new?series=series-1');
+    expect(screen.getByRole('link', { name: 'Configure a schedule' })).toHaveAttribute('href', '/correspondents-home/41/schedule-policy?series=series-1');
   });
 
   it('preserves other calendar rule fields when changing a tax-year schedule', async () => {
@@ -169,9 +169,9 @@ describe('Series settings', () => {
     renderPage();
     const form = (await screen.findByRole('heading', { name: 'Monthly statement' })).closest('form')!;
     expect(within(form).getByText(/stored cadence grace is 9 days; the schedule grace is 7 days/i)).toHaveTextContent(/adds cadence grace.*then adds schedule grace/i);
-    expect(within(form).getByRole('link', { name: 'Open full policy editor' })).toHaveAttribute('href', '/sources/41/expectations/new?expectation=first%2Fwith%3Fspecial');
+    expect(within(form).getByRole('link', { name: 'Open full policy editor' })).toHaveAttribute('href', '/correspondents-home/41/schedule-policy?expectation=first%2Fwith%3Fspecial&series=series-1');
     const secondForm = screen.getByRole('heading', { name: 'Annual statement' }).closest('form')!;
-    expect(within(secondForm).getByRole('link', { name: 'Open full policy editor' })).toHaveAttribute('href', '/sources/41/expectations/new?expectation=second');
+    expect(within(secondForm).getByRole('link', { name: 'Open full policy editor' })).toHaveAttribute('href', '/correspondents-home/41/schedule-policy?expectation=second&series=series-1');
     fireEvent.change(within(form).getByLabelText('Paperless title convention'), { target: { value: '{kind} - {period}' } });
     fireEvent.click(within(form).getByRole('button', { name: 'Save this schedule' }));
     await waitFor(() => expect(endpoints.documentSources.updateExpectation).toHaveBeenCalledWith('first/with?special', {

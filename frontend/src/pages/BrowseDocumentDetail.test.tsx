@@ -74,7 +74,7 @@ describe('BrowseDocumentDetail', () => {
     expect(within(header).getByRole('link', { name: 'Back to documents' })).toBeInTheDocument();
     expect(within(header).getByRole('button', { name: 'Previous document' })).toBeInTheDocument();
     expect(within(header).getByRole('button', { name: 'Next document' })).toBeInTheDocument();
-    expect(screen.getByRole('link', { name: 'Energy' })).toHaveAttribute('href', '/sources/3');
+    expect(screen.getByRole('link', { name: 'Energy' })).toHaveAttribute('href', '/correspondents-home/3');
     fireEvent.click(screen.getByRole('tab', { name: 'Related' }));
     expect(screen.getByText('Related content')).toBeInTheDocument();
     fireEvent.click(screen.getByRole('tab', { name: 'OCR' }));

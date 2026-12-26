@@ -55,7 +55,7 @@ describe('Correspondent workspace', () => {
     await screen.findByRole('heading', { name: 'Harbor Bank' });
 
     const context = screen.getByRole('complementary', { name: 'Correspondent context' });
-    expect(within(context).getByRole('link', { name: 'Open source review' })).toHaveAttribute('href', '/sources/1');
+    expect(within(context).getByRole('link', { name: 'Paperless settings' })).toHaveAttribute('href', '#correspondent-settings');
     expect(within(context).getByRole('region', { name: 'Tyrion relationships' })).toBeInTheDocument();
     expect(within(context).getByRole('region', { name: 'Latest activity' })).toBeInTheDocument();
 
@@ -147,6 +147,7 @@ describe('Correspondent workspace', () => {
     await screen.findByRole('heading', { name: 'Harbor Bank' });
     expect(fireEvent.click(screen.getByRole('link', { name: 'Settings' }))).toBe(false);
     expect(fireEvent.click(screen.getByRole('link', { name: /Needs attention/ }))).toBe(false);
+    expect(fireEvent.click(screen.getByRole('link', { name: 'Review correspondent' }))).toBe(false);
     expect(screen.getByRole('heading', { name: 'Harbor Bank' })).toBeInTheDocument();
   });
 
@@ -266,7 +267,7 @@ describe('Correspondent workspace', () => {
     const relationships = await screen.findByRole('region', { name: 'Tyrion relationships' });
     expect(await within(relationships).findByText(/Harbor checking · Account/)).toBeInTheDocument();
     expect(within(relationships).queryByText(/Other account/)).not.toBeInTheDocument();
-    expect(within(relationships).getByRole('link', { name: /Review this correspondent/ })).toHaveAttribute('href', '/sources/1');
+    expect(within(relationships).getByRole('link', { name: /Review this correspondent/ })).toHaveAttribute('href', '/correspondents-home/1/relationships');
     expect(mocks.signals).toHaveBeenCalledWith(false);
   });
 
@@ -410,7 +411,7 @@ describe('Correspondent workspace', () => {
     });
     mocks.getSeriesAnalysis.mockResolvedValue({
       analyzed_at: '2026-10-30', documents: [],
-      suggestions: [{ suggestion_key: 's', kind: 'statement', document_ids: [101, 102], sample_document_ids: [101], evidence: { reason_codes: ['same_type'], sample_size: 2 } }],
+      suggestions: [{ suggestion_key: 's', series_discriminator: 'default', kind: 'statement', document_ids: [101, 102], sample_document_ids: [101], evidence: { reason_codes: ['same_type'], sample_size: 2 } }],
     });
     renderWorkspace();
     const attention = await screen.findByRole('region', { name: 'Items needing attention' });
@@ -419,7 +420,10 @@ describe('Correspondent workspace', () => {
     expect(within(attention).getByText(/Review notice/)).toBeInTheDocument();
     expect(within(attention).getByRole('link', { name: 'Review payment' })).toHaveAttribute('href', '/document-views/102?reviewPayment=1');
     expect(await within(attention).findByText(/Possible series/)).toBeInTheDocument();
-    expect(within(attention).getByRole('link', { name: 'Review possible series' })).toHaveAttribute('href', '/sources/1');
+    fireEvent.click(within(attention).getByRole('button', { name: 'Review possible series' }));
+    const review = await screen.findByRole('region', { name: 'Review selected proposal' });
+    expect(within(review).getByRole('heading', { name: 'Review: Possible series' })).toBeInTheDocument();
+    expect(within(review).getByLabelText('Select Unassigned notice')).not.toBeChecked();
     fireEvent.click(within(attention).getAllByRole('button', { name: 'View October statement' })[0]);
     expect(screen.getByTitle('Preview of October statement')).toBeInTheDocument();
   });

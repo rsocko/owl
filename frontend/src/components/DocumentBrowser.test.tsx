@@ -102,7 +102,7 @@ describe('DocumentBrowser', () => {
     render(<MemoryRouter><DocumentBrowser /></MemoryRouter>);
     expect(await screen.findByRole('link', { name: 'Bill' })).toHaveAttribute('href', '/document-views/42');
     expect(await screen.findByText('Needs attention · Open OWL action')).toBeInTheDocument();
-    expect(screen.getByRole('link', { name: 'Energy' })).toHaveAttribute('href', '/sources/3');
+    expect(screen.getByRole('link', { name: 'Energy' })).toHaveAttribute('href', '/correspondents-home/3');
     fireEvent.click(await screen.findByRole('button', { name: 'Invoices' }));
     await waitFor(() => expect(endpoints.documentViews.browseDocuments).toHaveBeenLastCalledWith('saved_view=7'));
     fireEvent.change(screen.getByRole('searchbox', { name: 'Search within Invoices' }), { target: { value: 'electric' } });

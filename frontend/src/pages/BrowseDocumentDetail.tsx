@@ -206,7 +206,7 @@ export function BrowseDocument({ documentId, embedded = false, onDirtyChange, na
         title: core.document.title,
         context: <>{!embedded ? <Link className="browser-back" to={`/document-views${location.search}`}>Back to documents</Link> : null}<span>Document #{documentId}</span></>,
         date: core.document.created || 'Not set',
-        correspondent: correspondent ? <Link to={`/sources/${correspondent.id}`}>{correspondent.name}</Link> : 'Not set',
+        correspondent: correspondent ? <Link to={`/correspondents-home/${correspondent.id}`}>{correspondent.name}</Link> : 'Not set',
         documentType: documentType?.name || 'Not set',
       }}
       activeTab={tab}

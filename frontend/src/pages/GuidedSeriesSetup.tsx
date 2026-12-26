@@ -4,6 +4,7 @@ import { SourceDocumentInspector, SourceDocumentList } from '../components/Sourc
 import CoveredPeriodConventionSelect from '../components/CoveredPeriodConventionSelect';
 import { Button } from '../components/ui';
 import { ApiError, endpoints } from '../lib/api';
+import { correspondentTarget } from '../lib/routeTargets';
 import {
   CALENDAR_MONTHS,
   humanize,
@@ -214,11 +215,11 @@ export default function GuidedSeriesSetup() {
   };
 
   if (loading) return <div className="guided-series-state" role="status">Loading source and documents…</div>;
-  if (!source) return <div className="guided-series-state" role="alert"><p>{error}</p><Button onClick={() => setLoadVersion((value) => value + 1)}>Retry</Button> <Link to="/sources">Back to Document Sources</Link></div>;
+  if (!source) return <div className="guided-series-state" role="alert"><p>{error}</p><Button onClick={() => setLoadVersion((value) => value + 1)}>Retry</Button> <Link to={correspondentTarget()}>Back to correspondents</Link></div>;
 
   return (
     <main className="guided-series">
-      <Link to={`/sources/${sourceId}`} className="guided-series-back">← Back to {source.current_name}</Link>
+      <Link to={correspondentTarget(sourceId)} className="guided-series-back">← Back to {source.current_name}</Link>
       <h1>Set up a series</h1>
       <p>Tell OWL what you expect, then review the documents that may belong together.</p>
       <div className="guided-series-layout">

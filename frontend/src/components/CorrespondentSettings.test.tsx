@@ -154,7 +154,7 @@ describe('Correspondent settings', () => {
     fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'Updated Bank' } });
     fireEvent.click(screen.getByRole('button', { name: 'Save settings' }));
     expect(await screen.findByRole('alert')).toHaveTextContent('Paperless settings were saved');
-    expect(screen.getByRole('link', { name: 'Open source review to sync' })).toHaveAttribute('href', '/sources');
+    expect(screen.getByRole('link', { name: 'Open Correspondents to sync' })).toHaveAttribute('href', '/correspondents-home');
     expect(screen.getByRole('button', { name: 'Save settings' })).toBeDisabled();
   });
 

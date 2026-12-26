@@ -1126,7 +1126,7 @@ describe('DocumentWorkspace inbox mode', () => {
     renderPage('/inbox?document=1&tab=related');
     expect(await screen.findByLabelText('Relationship type for Invoice copy')).toHaveValue('');
     fireEvent.click(await screen.findByText('Choose another series'));
-    await screen.findByRole('link', { name: 'Manage series in Sources' });
+    await screen.findByRole('link', { name: 'Open correspondent workspace' });
     expect(screen.queryByText(/Possible series:/)).not.toBeInTheDocument();
     expect(screen.getByLabelText('Relationship type for Invoice copy')).toHaveValue('');
     expect(screen.getByRole('button', { name: 'Add link' })).toBeDisabled();

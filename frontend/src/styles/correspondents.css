@@ -29,7 +29,7 @@
 .correspondents-status.due_soon, .correspondents-status.fulfilled_late { background: var(--warning-bg); color: var(--warning); }
 .correspondents-notice, .correspondents-empty { margin-top: 1rem; padding: 1rem; background: var(--surface-hover); border: 1px solid var(--border); line-height: 1.5; }
 .correspondent-detail-header { margin-top: 1.2rem; }
-.correspondent-detail :is(#correspondent-series, #correspondent-attention, #correspondent-relationships, #correspondent-settings, .correspondent-analysis) { scroll-margin-top: calc(var(--topnav-height) + 16px); }
+.correspondent-detail :is(#correspondent-series, #correspondent-attention, #correspondent-relationships, #correspondent-settings, #correspondent-decision, .correspondent-analysis, .proposal-review) { scroll-margin-top: calc(var(--topnav-height) + 16px); }
 .correspondent-title { display: flex; align-items: center; gap: .55rem; }
 .correspondent-overview { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); margin-top: 1.25rem; border: 1px solid var(--border); border-radius: .65rem; background: var(--card); overflow: hidden; }
 .correspondent-overview a { display: grid; align-content: start; gap: .15rem; min-width: 0; padding: 1rem; color: var(--text); text-decoration: none; }

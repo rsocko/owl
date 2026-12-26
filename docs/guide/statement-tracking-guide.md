@@ -216,6 +216,12 @@ a period in Coverage to inspect evidence and confirm it. Series membership
 alone is not a period confirmation. A series filter cannot be saved as a
 Paperless view because Paperless does not store OWL series membership.
 
+Use **Sync Paperless** in the Correspondents directory. Review correspondent
+decisions and possible series in the workspace, and edit supported schedule
+settings from the series. Relationship editing and the full schedule policy
+editor show an unavailable message instead of opening the old Document Sources
+screen. Existing Tyrion links are still visible in the workspace.
+
 Correspondent settings combine OWL's category, website, and icon with
 Paperless's name and automatic-matching settings. Paperless changes require
 write access and a fresh settings revision; another writer can still change

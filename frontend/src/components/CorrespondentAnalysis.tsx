@@ -13,6 +13,7 @@ type ScopedResult = SeriesAnalysisResult & {
   recent_limit: number | null;
 };
 type Proposal = Pick<SourceSeriesAIProposal, 'name' | 'kind' | 'document_ids'>;
+type Suggestion = SeriesAnalysisResult['suggestions'][number];
 type AnalysisScope = { scope: 'full' } | { scope: 'selected'; document_ids: number[] } | { scope: 'recent'; recent_limit: number };
 type CandidateDismissal = { suggestion_key: string; document_ids: number[]; kind: string; series_discriminator: string; created_at: string };
 type DocumentExclusion = { document_id: number; origin: 'source' | 'legacy'; updated_at: string };
@@ -37,14 +38,13 @@ function readRecovery(key: string, correspondentId: number): { pending: PendingS
       && value.series.document_ids.length > 0 && value.series.document_ids.every((id: unknown) => Number.isInteger(id) && Number(id) > 0)) {
       return { pending: value as PendingSetup, error: null };
     }
-    return { pending: null, error: 'The saved setup recovery record is invalid. Do not retry creation; inspect source review.' };
+    return { pending: null, error: 'The saved setup recovery record is invalid. Do not retry creation; check the reviewed series in this workspace.' };
   } catch {
-    return { pending: null, error: 'The saved setup recovery record could not be read. Do not retry creation; inspect source review.' };
+    return { pending: null, error: 'The saved setup recovery record could not be read. Do not retry creation; check the reviewed series in this workspace.' };
   }
 }
 
-function ProposalReview({ correspondentId, proposal, documents, series, onPreview, onClose, onSaved, onBusyChange, onCreate, pending }: {
-  correspondentId: number;
+function ProposalReview({ proposal, documents, series, onPreview, onClose, onSaved, onBusyChange, onCreate, pending }: {
   proposal: Proposal;
   documents: SourceDocument[];
   series: DocumentSeries[];
@@ -60,9 +60,11 @@ function ProposalReview({ correspondentId, proposal, documents, series, onPrevie
   const [name, setName] = useState(proposal.name);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const reviewRef = useRef<HTMLElement>(null);
   const mounted = useRef(true);
   useEffect(() => {
     mounted.current = true;
+    reviewRef.current?.focus();
     return () => { mounted.current = false; };
   }, []);
   const proposedIds = [...new Set(proposal.document_ids)];
@@ -93,7 +95,7 @@ function ProposalReview({ correspondentId, proposal, documents, series, onPrevie
     }
   }
 
-  return <section className="proposal-review" aria-label="Review selected proposal">
+  return <section ref={reviewRef} tabIndex={-1} className="proposal-review" aria-label="Review selected proposal">
     <div className="proposal-review-heading"><div><h3>Review: {proposal.name}</h3><p>{humanize(proposal.kind)} · Select only documents you have reviewed. A suggestion is not a membership decision or a period match.</p></div><Button disabled={busy} onClick={onClose}>Close review</Button></div>
     {unknown.length ? <p role="alert">Documents {unknown.map((id) => `#${id}`).join(', ')} are unavailable in this source and cannot be selected.</p> : null}
     {alreadyAssigned.length ? <><p>Already in a reviewed series; these cannot be reassigned here.</p><SourceDocumentList documents={alreadyAssigned} onPreview={onPreview} /></> : null}
@@ -107,19 +109,22 @@ function ProposalReview({ correspondentId, proposal, documents, series, onPrevie
     </select></label>
     {targetId === '__new__' ? <label>New series name<input type="text" maxLength={200} value={name} onChange={(event) => setName(event.target.value)} /></label> : null}
     </fieldset>
-    <p>Corrections to existing memberships remain in <Link to={`/sources/${correspondentId}`}>source review</Link>. Creating a series does not create a schedule; existing schedule settings are not changed.</p>
-    {error ? <p role="alert">Could not add documents: {error} Your selection is retained; refresh source review if membership has changed.</p> : null}
+    {alreadyAssigned.length ? <p>To correct membership, open the existing series: {series.filter((item) => alreadyAssigned.some((document) => item.document_ids.includes(document.id))).map((item) =>
+      <span key={item.id}> <Link to={`/coverage/series/${encodeURIComponent(item.id)}`}>{item.name}</Link></span>)}</p> : null}
+    <p>Creating a series does not create a schedule; existing schedule settings are not changed.</p>
+    {error ? <p role="alert">Could not add documents: {error} Your selection is retained. Check the reviewed series if membership has changed.</p> : null}
     <Button variant="primary" disabled={busy || pending || !targetId || !selected.length || (targetId === '__new__' && !name.trim())} onClick={() => void confirm()}>{busy ? 'Adding…' : `Confirm ${selected.length} selected`}</Button>
   </section>;
 }
 
-export default function CorrespondentAnalysis({ correspondentId, documents, series, onPreview, onSaved, onAnalysisUpdated }: {
+export default function CorrespondentAnalysis({ correspondentId, documents, series, onPreview, onSaved, onAnalysisUpdated, suggestionRequest }: {
   correspondentId: number;
   documents: SourceDocument[];
   series: DocumentSeries[];
   onPreview: (document: SourceDocument) => void;
   onSaved: (message: string) => void;
   onAnalysisUpdated?: () => void;
+  suggestionRequest?: { suggestion: Suggestion } | null;
 }) {
   const [scope, setScope] = useState<'full' | 'selected' | 'recent'>('full');
   const [selected, setSelected] = useState<number[]>([]);
@@ -148,6 +153,18 @@ export default function CorrespondentAnalysis({ correspondentId, documents, seri
   const decisionBase = `/api/sources/${correspondentId}/series-analysis`;
   const mounted = useRef(true);
   const seriesAnalysisRef = useRef<HTMLElement>(null);
+  const handledRequest = useRef<typeof suggestionRequest>(null);
+  useEffect(() => {
+    if (!suggestionRequest || suggestionRequest === handledRequest.current || reviewBusy || setupBusy || decisionBusy) return;
+    handledRequest.current = suggestionRequest;
+    const { suggestion } = suggestionRequest;
+    setProposal({
+      name: suggestion.series_discriminator === 'default' ? 'Possible series' : humanize(suggestion.series_discriminator),
+      kind: suggestion.kind,
+      document_ids: suggestion.document_ids,
+    });
+    setReviewKey((key) => key + 1);
+  }, [suggestionRequest, reviewBusy, setupBusy, decisionBusy]);
   useEffect(() => {
     mounted.current = true;
     return () => { mounted.current = false; };
@@ -294,7 +311,7 @@ export default function CorrespondentAnalysis({ correspondentId, documents, seri
   return <div className="correspondent-analysis-content">
     {pending || recoveryError ? <section className="proposal-review" aria-label="Series setup recovery">
       <h3>Series setup {pending ? 'requires confirmation' : 'unavailable'}</h3>
-      {pending ? <p>{pending.series.name} · request {pending.request_id}. Retry uses exactly the same request and cannot create a duplicate. Inspect <Link to={`/sources/${correspondentId}`}>source review</Link> if needed.</p> : null}
+      {pending ? <p>{pending.series.name} · request {pending.request_id}. Retry uses exactly the same request and cannot create a duplicate. Check the reviewed series in this workspace if needed.</p> : null}
       {recoveryError ? <p role="alert">{recoveryError}</p> : null}
       {pending ? <Button disabled={setupBusy} onClick={() => void sendSetup(pending)}>{setupBusy ? 'Saving…' : 'Retry same setup'}</Button> : null}
     </section> : null}
@@ -355,6 +372,6 @@ export default function CorrespondentAnalysis({ correspondentId, documents, seri
       </details>
     </section>
     <fieldset className="analysis-fields" disabled={busy || decisionBusy || reviewBusy || setupBusy}><SourceSeriesAIAnalysis correspondentId={correspondentId} documents={documents} onReviewProposal={review} onResultsCleared={() => setProposal(null)} onBusyChange={setAiBusy} /></fieldset>
-    {proposal ? <ProposalReview key={reviewKey} correspondentId={correspondentId} proposal={proposal} documents={documents} series={series} onPreview={onPreview} onClose={() => setProposal(null)} onSaved={onSaved} onBusyChange={setReviewBusy} onCreate={createSeries} pending={Boolean(pending || recoveryError || setupBusy || decisionBusy)} /> : null}
+    {proposal ? <ProposalReview key={reviewKey} proposal={proposal} documents={documents} series={series} onPreview={onPreview} onClose={() => setProposal(null)} onSaved={onSaved} onBusyChange={setReviewBusy} onCreate={createSeries} pending={Boolean(pending || recoveryError || setupBusy || decisionBusy)} /> : null}
   </div>;
 }
