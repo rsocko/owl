@@ -330,7 +330,10 @@ async def browse_catalog(request: Request) -> BrowseCatalog:
     try:
         catalog = await paperless.browse_catalog()
         return BrowseCatalog.model_validate(
-            {**catalog, "paperless_browser_url": request.app.state.hub_settings.paperless_browser_url}
+            {
+                **catalog,
+                "paperless_browser_url": request.app.state.hub_settings.paperless_browser_url,
+            }
         )
     except (PaperlessError, CircuitOpenError, httpx.HTTPError, ValidationError) as exc:
         raise _browse_error(exc) from exc
