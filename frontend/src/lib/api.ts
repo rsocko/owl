@@ -246,21 +246,21 @@ export const endpoints = {
     startWebsiteLookup: (correspondentId: number) => api.post(`/api/sources/${correspondentId}/website-lookup`),
     applyWebsiteLookup: (correspondentId: number, body: { lookup_id: string; expected_updated_at: string; use_category: boolean; use_icon: boolean }) =>
       api.post<import('./documentSources').DocumentSource>(`/api/sources/${correspondentId}/website-lookup/apply`, body),
-    payeeSuggestions: (correspondentId: number, token: string) =>
+    payeeSuggestions: (correspondentId: number) =>
       request<{ suggestions: import('./documentSources').PayeeSuggestion[]; limited: boolean; source_updated_at: string; dismissed: Array<{ candidate_id: string; basis: 'name_only' | 'linked_account'; display_hint: string }> }>(`/api/sources/${correspondentId}/payee-suggestions`, {
-        headers: { Authorization: `Bearer ${token}` }, cache: 'no-store',
+        cache: 'no-store',
       }),
-    confirmPayeeSuggestion: (correspondentId: number, candidateId: string, token: string, body: { source_as_of: string; reviewed_at: string | null; source_updated_at: string; basis: 'name_only' | 'linked_account'; document_decision: 'documents_expected' | 'no_documents_expected' | null }) =>
+    confirmPayeeSuggestion: (correspondentId: number, candidateId: string, body: { source_as_of: string; reviewed_at: string | null; source_updated_at: string; basis: 'name_only' | 'linked_account'; document_decision: 'documents_expected' | 'no_documents_expected' | null }) =>
       request(`/api/sources/${correspondentId}/payee-suggestions/${encodeURIComponent(candidateId)}/confirm`, {
-        method: 'POST', headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' }, body: JSON.stringify(body), cache: 'no-store',
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body), cache: 'no-store',
       }),
-    dismissPayeeSuggestion: (correspondentId: number, candidateId: string, token: string, basis: 'name_only' | 'linked_account') =>
+    dismissPayeeSuggestion: (correspondentId: number, candidateId: string, basis: 'name_only' | 'linked_account') =>
       request(`/api/sources/${correspondentId}/payee-suggestions/${encodeURIComponent(candidateId)}/dismiss`, {
-        method: 'POST', headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' }, body: JSON.stringify({ basis }), cache: 'no-store',
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ basis }), cache: 'no-store',
       }),
-    restorePayeeSuggestion: (correspondentId: number, candidateId: string, token: string, basis: 'name_only' | 'linked_account') =>
+    restorePayeeSuggestion: (correspondentId: number, candidateId: string, basis: 'name_only' | 'linked_account') =>
       request(`/api/sources/${correspondentId}/payee-suggestions/${encodeURIComponent(candidateId)}/dismiss/${basis}`, {
-        method: 'DELETE', headers: { Authorization: `Bearer ${token}` }, cache: 'no-store',
+        method: 'DELETE', cache: 'no-store',
       }),
     paperlessSettings: (correspondentId: number) =>
       api.get<import('./documentSources').PaperlessCorrespondentSettings>(`/api/sources/${correspondentId}/paperless-settings`),
