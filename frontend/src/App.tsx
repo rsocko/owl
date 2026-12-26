@@ -12,6 +12,7 @@ import Series from './pages/Series';
 import Correspondents from './pages/Correspondents';
 import CorrespondentWorkspace from './pages/CorrespondentWorkspace';
 import CorrespondentRelationships from './pages/CorrespondentRelationships';
+import TyrionRelationships from './pages/TyrionRelationships';
 import CorrespondentWorkflowUnavailable from './pages/CorrespondentWorkflowUnavailable';
 import GuidedSeriesSetup from './pages/GuidedSeriesSetup';
 import SeriesSettings from './pages/SeriesSettings';
@@ -134,7 +135,7 @@ function AppShell() {
             <Route path="/correspondents-home/:correspondentId" element={<CorrespondentWorkspace />} />
             <Route path="/correspondents-home/:correspondentId/relationships" element={<CorrespondentRelationships />} />
             <Route path="/correspondents-home/:correspondentId/schedule-policy" element={<CorrespondentWorkflowUnavailable workflow="schedule" />} />
-            <Route path="/tyrion-relationships" element={<CorrespondentWorkflowUnavailable workflow="relationships" />} />
+            <Route path="/tyrion-relationships" element={<TyrionRelationships />} />
             <Route path="/attention" element={<Correspondents attention />} />
             <Route path="/sources/:correspondentId/series/new" element={<GuidedSeriesSetup />} />
             <Route path="/sources/:correspondentId/series/review/:expectationId" element={<StandaloneSeriesReview />} />

@@ -503,6 +503,23 @@ describe('Correspondent workspace', () => {
     expect(within(panel).queryByRole('link', { name: /Start series/ })).not.toBeInTheDocument();
   });
 
+  it('keeps the scoped correspondent and draft links when changing a relationship decision', async () => {
+    mocks.signals.mockResolvedValue([account('a', 'Harbor checking', 'linked', ['p1'])]);
+    renderWorkspace('/correspondents-home/1/relationships?signal=a');
+    const policy = await screen.findByRole('checkbox', { name: /Monthly statement/ });
+    expect(policy).toBeChecked();
+    fireEvent.click(screen.getByRole('button', { name: /No document relationship/ }));
+    expect(screen.getByText(/Remove expectation link: Monthly statement/)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: /Link document relationship/ }));
+    expect(screen.getByRole('checkbox', { name: /Monthly statement/ })).toBeChecked();
+    const save = screen.getByRole('button', { name: 'Save relationship review' });
+    expect(save).toBeEnabled();
+    fireEvent.click(save);
+    await waitFor(() => expect(saveRelationship).toHaveBeenCalledWith('a', expect.objectContaining({
+      source_correspondent_id: 1, resolution: 'linked', expectation_ids: ['p1'],
+    })));
+  });
+
   it('does not open a different correspondent’s signal through a direct link', async () => {
     mocks.signals.mockResolvedValue([account('b', 'Other account', 'linked', [], 2)]);
     renderWorkspace('/correspondents-home/1/relationships?signal=b');
