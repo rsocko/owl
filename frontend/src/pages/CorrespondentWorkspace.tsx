@@ -1,4 +1,4 @@
-import { CalendarDays, Settings2 } from 'lucide-react';
+import { ArrowRight, CalendarDays, Landmark, ReceiptText, Settings2 } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState, type MouseEvent } from 'react';
 import { Link, useParams, useSearchParams } from 'react-router-dom';
 import { SourceDocumentInspector, SourceDocumentList } from '../components/SourceDocumentEvidence';
@@ -13,7 +13,7 @@ import { Button } from '../components/ui';
 import { endpoints } from '../lib/api';
 import { formatDate, humanize, matchingAlgorithms, type CorrespondentActivity as Activity, type CoverageOccurrence, type DocumentExpectation, type DocumentSeries, type DocumentSource, type ExternalSignal, type PaperlessCorrespondentSettings, type SeriesAnalysisResult, type SourceDocument } from '../lib/documentSources';
 import { isActionable, isActiveSchedule, needsScheduleReview, scheduleLink, scheduleMonitoringEligible, seriesHealth, useCorrespondentData } from '../lib/correspondentWorkspace';
-import { correspondentTarget } from '../lib/routeTargets';
+import { accountSeriesSetupTarget, relationshipContext, relationshipLabel, relationshipTarget } from '../lib/tyrionRelationships';
 import { Status } from './Correspondents';
 import '../styles/correspondents.css';
 
@@ -149,8 +149,8 @@ export default function CorrespondentWorkspace() {
   };
   const section = params.get('section');
   useEffect(() => {
-    if (loading || error || !loadedSourceId || section !== 'decision') return;
-    const frame = window.requestAnimationFrame(() => scrollToSection('correspondent-decision', 'auto'));
+    if (loading || error || !loadedSourceId || (section !== 'decision' && section !== 'relationships')) return;
+    const frame = window.requestAnimationFrame(() => scrollToSection(`correspondent-${section}`, 'auto'));
     return () => window.cancelAnimationFrame(frame);
   }, [error, loadedSourceId, loading, section]);
 
@@ -207,7 +207,7 @@ export default function CorrespondentWorkspace() {
     let active = true;
     setSignalsState({ sourceId: loadedSourceId, signals: null, error: null });
     void endpoints.documentSources.externalSignals(false).then((response) => {
-      if (active) setSignalsState({ sourceId: loadedSourceId, signals: (response as ExternalSignal[]).filter((signal) => signal.relationship?.source_correspondent_id === loadedSourceId), error: null });
+      if (active) setSignalsState({ sourceId: loadedSourceId, signals: (response as ExternalSignal[]).filter((signal) => signal.relationship?.source_correspondent_id === loadedSourceId && signal.relationship.signal_id === signal.id), error: null });
     }).catch((reason: unknown) => {
       if (active) setSignalsState({ sourceId: loadedSourceId, signals: null, error: reason instanceof Error ? reason.message : 'Relationships could not be loaded.' });
     });
@@ -334,7 +334,7 @@ export default function CorrespondentWorkspace() {
     ...reviewPayments.map((item) => paymentItem(item, false)),
     ...unresolvedSignals.map((signal): AttentionItem => ({
       id: `signal:${signal.id}`, type: 'Relationship',
-      content: <div className="correspondent-attention-line"><span><span className="correspondents-status review">Relationship review</span> {signal.relationship?.safe_label || signal.display_hint} · unresolved</span><Link to={`${correspondentTarget(sourceId)}/relationships?signal=${encodeURIComponent(signal.id)}`}>Review relationship</Link></div>,
+      content: <div className="correspondent-attention-line"><span><span className="correspondents-status review">Relationship review</span> {relationshipLabel(signal)} · unresolved</span><Link to={relationshipTarget(sourceId, signal.id)}>Review relationship</Link></div>,
     })),
     ...seriesSuggestions.map((suggestion): AttentionItem => {
       const samples = suggestion.sample_document_ids.map((id) => currentDocuments.find((document) => document.id === id) ?? currentAnalysis?.result?.documents.find((document) => document.id === id)).filter((document): document is SourceDocument => Boolean(document));
@@ -422,10 +422,30 @@ export default function CorrespondentWorkspace() {
           </section>
           <section className="correspondent-activity" aria-label="Tyrion relationships" id="correspondent-relationships">
             <h2>Tyrion relationships</h2>
-            {currentSignals?.error ? <p role="alert">Relationships unavailable: {currentSignals.error} <Button onClick={() => setSignalsRevision((value) => value + 1)}>Retry relationships</Button></p> : !currentSignals?.signals ? <p role="status">Loading associated relationships…</p> : currentSignals.signals.length ? <ul>
-              {currentSignals.signals.map((signal) => <li key={signal.id}>{signal.relationship?.safe_label || signal.display_hint} · {signal.kind === 'accountStatementCandidate' ? 'Account' : 'Obligation'} · {humanize(signal.relationship?.resolution ?? 'unresolved')} · {signal.active ? 'Active evidence' : 'Inactive evidence'}{signal.relationship?.expectation_ids.length ? ` · ${signal.relationship.expectation_ids.length} linked schedules` : ' · Correspondent context'}</li>)}
+            <p className="correspondent-relationship-context">Reviewed links and possible matches</p>
+            {currentSignals?.error ? <p role="alert">Relationships unavailable: {currentSignals.error} <Button onClick={() => setSignalsRevision((value) => value + 1)}>Retry relationships</Button></p> : !currentSignals?.signals ? <p role="status">Loading associated relationships…</p> : currentSignals.signals.length ? <ul className="correspondent-relationships" role="list">
+              {currentSignals.signals.map((signal) => {
+                const { status, tone, context, linkedSeries, standalone, canStart } = relationshipContext(signal, source, series, policies);
+                const label = relationshipLabel(signal);
+                const Icon = signal.kind === 'accountStatementCandidate' ? Landmark : ReceiptText;
+                return <li key={signal.id}>
+                  <span className="correspondent-relationship-icon"><Icon size={16} aria-hidden="true" /></span>
+                  <div className="correspondent-relationship-copy">
+                    <div className="correspondent-relationship-heading">
+                      <Link to={relationshipTarget(sourceId, signal.id)}>{label}</Link>
+                      <span className={`correspondents-status ${tone}`}>{status}</span>
+                    </div>
+                    <small className="correspondent-relationship-context">{context}</small>
+                    {linkedSeries.length || standalone.length || canStart ? <div className="correspondent-relationship-actions">
+                      {linkedSeries.map((item) => <Link key={item.id} to={`/coverage/series/${encodeURIComponent(item.id)}`}>{item.name}</Link>)}
+                      {standalone.map((item) => <Link key={item.id} to={`/sources/${sourceId}/series/review/${encodeURIComponent(item.id)}`}>Review schedule: {item.name}</Link>)}
+                      {canStart ? <Link to={accountSeriesSetupTarget(sourceId, signal.id)} aria-label={`Start series: ${label}`}>Start series</Link> : null}
+                    </div> : null}
+                  </div>
+                </li>;
+              })}
             </ul> : <p>No associated Tyrion account or obligation was returned for this correspondent.</p>}
-            <p>Relationship records are context, not payment confirmation. <Link to={`${correspondentTarget(sourceId)}/relationships`}>Review this correspondent's relationships</Link></p>
+            {currentSignals?.signals?.length ? <p><Link className="correspondent-relationship-review-link" to={relationshipTarget(sourceId)}>Review relationships <ArrowRight size={14} aria-hidden="true" /></Link></p> : null}
             <CorrespondentPayeeSuggestions key={sourceId} correspondentId={sourceId} />
           </section>
           <section className="correspondent-activity" aria-label="Latest activity">

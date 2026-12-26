@@ -10,6 +10,7 @@ import DocumentCoverage from './pages/DocumentCoverage';
 import DocumentSeriesDetail from './pages/DocumentSeriesDetail';
 import Correspondents from './pages/Correspondents';
 import CorrespondentWorkspace from './pages/CorrespondentWorkspace';
+import CorrespondentRelationships from './pages/CorrespondentRelationships';
 import CorrespondentWorkflowUnavailable from './pages/CorrespondentWorkflowUnavailable';
 import GuidedSeriesSetup from './pages/GuidedSeriesSetup';
 import SeriesSettings from './pages/SeriesSettings';
@@ -127,7 +128,7 @@ function AppShell() {
             <Route path="/sources/:correspondentId/expectations/new" element={<LegacyScheduleRedirect />} />
             <Route path="/correspondents-home" element={<Correspondents />} />
             <Route path="/correspondents-home/:correspondentId" element={<CorrespondentWorkspace />} />
-            <Route path="/correspondents-home/:correspondentId/relationships" element={<CorrespondentWorkflowUnavailable workflow="relationships" />} />
+            <Route path="/correspondents-home/:correspondentId/relationships" element={<CorrespondentRelationships />} />
             <Route path="/correspondents-home/:correspondentId/schedule-policy" element={<CorrespondentWorkflowUnavailable workflow="schedule" />} />
             <Route path="/tyrion-relationships" element={<CorrespondentWorkflowUnavailable workflow="relationships" />} />
             <Route path="/attention" element={<Correspondents attention />} />
