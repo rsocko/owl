@@ -524,7 +524,7 @@ describe('DocumentWorkspace actions mode', () => {
 
     const oldestCard = await screen.findByRole('button', { name: /Oldest document/ });
     expect(oldestCard.querySelector('time[title="Created date"]')).toHaveAttribute('datetime', '2026-10-10');
-    expect(oldestCard.querySelector('[title="Due date"]')).toHaveTextContent('Oct 30, 2026');
+    expect(oldestCard.querySelector('[title="Action due date"]')).toHaveTextContent('Oct 30, 2026');
 
     fireEvent.click(screen.getByRole('button', { name: 'Sort: Oldest due first' }));
     fireEvent.click(screen.getByRole('radio', { name: 'Oldest created first' }));
@@ -1896,6 +1896,86 @@ describe('DocumentWorkspace actions mode', () => {
     expect(screen.getByRole('button', { name: /Utility bill/ })).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /Insurance renewal/ })).not.toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Remove Pay filter' })).toBeInTheDocument();
+  });
+
+  it('filters action deadlines by lifecycle and identifies the matching sibling', async () => {
+    const dateAt = (offset: number) => {
+      const date = new Date();
+      date.setDate(date.getDate() + offset);
+      return [
+        date.getFullYear(),
+        String(date.getMonth() + 1).padStart(2, '0'),
+        String(date.getDate()).padStart(2, '0'),
+      ].join('-');
+    };
+    const queue = [
+      { ...actions[0], due_date: dateAt(8) },
+      { ...actions[1], due_date: dateAt(0) },
+      { ...actions[2], due_date: dateAt(-1) },
+      { ...actions[2], id: 4, document_id: 303, document_title: 'Week boundary', due_date: dateAt(7) },
+      { ...actions[2], id: 5, document_id: 404, document_title: 'Later notice', due_date: dateAt(8) },
+      { ...actions[2], id: 6, document_id: 505, document_title: 'Undated notice', due_date: null },
+      { ...actions[2], id: 7, document_id: 606, document_title: 'Snoozed notice', due_date: dateAt(0), status: 'snoozed' },
+    ];
+    actionsMock.mockResolvedValue({ actions: queue, total: queue.length });
+    todoDocumentsMock.mockResolvedValue({ documents: [{ id: 707, title: 'Unclassified TODO', created: null }] });
+    renderWorkspace();
+
+    await screen.findByRole('button', { name: /Utility bill/ });
+    fireEvent.click(screen.getByRole('button', { name: 'Filter actions' }));
+    expect(screen.getByRole('checkbox', { name: 'Overdue 1' })).toBeInTheDocument();
+    expect(screen.getByRole('checkbox', { name: 'Due today 1' })).toBeInTheDocument();
+    expect(screen.getByRole('checkbox', { name: 'Next 7 days 2' })).toBeInTheDocument();
+    expect(screen.getByRole('checkbox', { name: 'Later 2' })).toBeInTheDocument();
+    expect(screen.getByRole('checkbox', { name: 'No due date 1' })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Next 7 days 2' }));
+
+    expect(screen.getByText('2 documents · 2 pending actions')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /Week boundary/ })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Insurance renewal/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Snoozed notice/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Unclassified TODO/ })).not.toBeInTheDocument();
+    const card = screen.getByRole('button', { name: /Utility bill/ });
+    expect(within(card).getByText('Matching action: Sign autopay authorization')).toBeInTheDocument();
+    await waitFor(() => expect(document.querySelector('.action-set-row button.active'))
+      .toHaveTextContent('Sign autopay authorization'));
+
+    fireEvent.click(screen.getByRole('button', { name: 'Remove Next 7 days filter' }));
+    fireEvent.click(screen.getByRole('checkbox', { name: 'No due date 1' }));
+    expect(screen.getByRole('button', { name: /Undated notice/ })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Unclassified TODO/ })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Remove No due date filter' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Action status' }));
+    fireEvent.click(screen.getByRole('radio', { name: 'Remind later 1' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Filter actions' }));
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Due today 1' }));
+    expect(screen.getByRole('button', { name: /Snoozed notice/ })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Utility bill/ })).not.toBeInTheDocument();
+  });
+
+  it('updates deadline filters when the local date changes while the page is open', async () => {
+    const now = new Date();
+    const today = [
+      now.getFullYear(),
+      String(now.getMonth() + 1).padStart(2, '0'),
+      String(now.getDate()).padStart(2, '0'),
+    ].join('-');
+    actionsMock.mockResolvedValue({ actions: [{ ...actions[0], due_date: today }], total: 1 });
+    renderWorkspace();
+    await screen.findByRole('button', { name: /Utility bill/ });
+    fireEvent.click(screen.getByRole('button', { name: 'Filter actions' }));
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Due today 1' }));
+
+    vi.useFakeTimers();
+    try {
+      vi.setSystemTime(new Date(now.getFullYear(), now.getMonth(), now.getDate(), 23, 59, 59));
+      fireEvent.focus(window);
+      act(() => vi.advanceTimersByTime(1050));
+      expect(screen.queryByRole('button', { name: /Utility bill/ })).not.toBeInTheDocument();
+      expect(screen.getByRole('checkbox', { name: 'Overdue 1' })).toBeInTheDocument();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('filters correspondents across action and TODO documents and clears the filter', async () => {

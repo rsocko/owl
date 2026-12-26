@@ -43,6 +43,22 @@ correspondent. The selected sort order applies within each group. Documents with
 no correspondent, or one whose name is unavailable, appear in separate groups.
 TODO documents without actions are included when the active filters allow them.
 
+Use **Filter actions → Action due date** to find overdue actions, actions due
+today, the next 7 days, later actions, or actions with no due date. **Next 7
+days** includes today through seven calendar days from today, matching Mission
+Control's rolling window; **Later** starts the following day. Dates use the
+browser's local calendar date and update at midnight or when the page regains
+focus. The filter uses the action's due date, not the document's Paperless due
+date, created date, or reminder time. Edit an action's due date in its Actions
+panel; edit document metadata separately in Details.
+
+Due-date option counts are actions in the selected lifecycle. The queue header
+shows matching documents and actions separately. A document with several actions
+appears once and displays its earliest matching action's due date; selecting the
+document opens that action. Due-date filters exclude TODO documents without an
+action, because there is no action due date to compare. Pending, Remind later,
+and Resolved remain separate views; a reminder does not change the due date.
+
 :::info Interactive Mockup
 Preview the Needs Review UI: [Unified Review Dashboard](../../mockups/triage-correction/triage-unified.html) — The human-review workflow with keyboard shortcuts and bulk operations.
 :::
