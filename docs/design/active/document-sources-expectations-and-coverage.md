@@ -137,7 +137,13 @@ marked not recurring; each saved decision can be restored. These decisions do
 not alter reviewed membership or coverage, and do not filter AI analysis.
 The workspace provides an explicit, reversible OWL-only category edit.
 The directory can search, group and filter by category, including uncategorized
-correspondents. Payment and notification activity are not yet available there.
+correspondents. Source decisions have an impact preview and reject stale source
+or schedule revisions before confirmation. Waiting for history retains the
+existing monitoring state, including one-time items; it does not restart
+monitoring previously stopped by a no-series decision. Existing waiting records
+retain their previous unmonitored state on migration. Clearing a no-series
+decision reopens review but does not automatically restart monitoring.
+Payment and notification activity are not yet available there.
 
 Tyrion relationship review is exposed alongside the correspondent workspace and
 uses the existing external-signal feed and relationship endpoint. A relationship

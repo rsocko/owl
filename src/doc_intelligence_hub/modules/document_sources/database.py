@@ -57,6 +57,7 @@ CREATE TABLE IF NOT EXISTS document_sources (
     waiting_revisit_date TEXT,
     aliases_json TEXT NOT NULL DEFAULT '[]',
     category TEXT,
+    waiting_monitoring_enabled INTEGER NOT NULL DEFAULT 0,
     notes TEXT,
     last_evidence_at TEXT,
     last_reviewed_at TEXT,
@@ -317,7 +318,7 @@ class SourceDatabase:
                     "PRAGMA table_info(document_sources)"
                 ).fetchall()
             }
-            if "category" not in source_columns:
+            if not {"category", "waiting_monitoring_enabled"}.issubset(source_columns):
                 self._connection.execute("BEGIN IMMEDIATE")
                 source_columns = {
                     row["name"]
@@ -328,6 +329,11 @@ class SourceDatabase:
                 if "category" not in source_columns:
                     self._connection.execute(
                         "ALTER TABLE document_sources ADD COLUMN category TEXT"
+                    )
+                if "waiting_monitoring_enabled" not in source_columns:
+                    self._connection.execute(
+                        "ALTER TABLE document_sources ADD COLUMN "
+                        "waiting_monitoring_enabled INTEGER NOT NULL DEFAULT 0"
                     )
             expectation_columns = {
                 row["name"]
@@ -593,6 +599,7 @@ class SourceDatabase:
             waiting_revisit_date=row["waiting_revisit_date"],
             aliases=json.loads(row["aliases_json"]),
             category=row["category"],
+            waiting_monitoring_enabled=bool(row["waiting_monitoring_enabled"]),
             notes=row["notes"],
             last_evidence_at=row["last_evidence_at"],
             last_reviewed_at=row["last_reviewed_at"],
@@ -747,34 +754,54 @@ class SourceDatabase:
             )
 
     def update_source(self, correspondent_id: int, update: DocumentSourceUpdate) -> DocumentSource:
-        source = self.get_source(correspondent_id)
-        if source is None:
-            raise KeyError("document_source_not_found")
-        if update.disposition == "expectations_configured":
-            count = (
-                self.connect()
-                .execute(
+        conn = self.connect()
+        with conn if not conn.in_transaction else nullcontext(conn):
+            if update.if_unchanged is not None and not conn.in_transaction:
+                conn.execute("BEGIN IMMEDIATE")
+            source = self.get_source(correspondent_id)
+            if source is None:
+                raise KeyError("document_source_not_found")
+            if update.if_unchanged is not None:
+                rows = conn.execute(
+                    """SELECT id, updated_at FROM source_expectations
+                       WHERE deployment_id = ? AND source_correspondent_id = ?""",
+                    (self.deployment_id, correspondent_id),
+                ).fetchall()
+                actual = {row["id"]: datetime.fromisoformat(row["updated_at"]) for row in rows}
+                expected = {item.id: item.updated_at for item in update.if_unchanged.expectations}
+                if (
+                    source.updated_at != update.if_unchanged.source_updated_at
+                    or len(expected) != len(update.if_unchanged.expectations)
+                    or actual != expected
+                ):
+                    raise ValueError("Source or schedules changed since preview. Preview again.")
+            if update.disposition == "expectations_configured":
+                count = conn.execute(
                     """SELECT COUNT(*) FROM source_expectations
                    WHERE deployment_id = ? AND source_correspondent_id = ?
                      AND status = 'confirmed' AND expectation_mode != 'not_expected'""",
                     (self.deployment_id, correspondent_id),
+                ).fetchone()[0]
+                if count == 0:
+                    raise ValueError(
+                        "expectations_configured requires at least one confirmed expectation"
+                    )
+            now = _now()
+            aliases = source.aliases if update.aliases is None else update.aliases
+            notes = source.notes if "notes" not in update.model_fields_set else update.notes
+            waiting_monitoring = update.disposition == "waiting_for_history" and (
+                source.disposition == "expectations_configured"
+                or (
+                    source.disposition == "waiting_for_history"
+                    and source.waiting_monitoring_enabled
                 )
-                .fetchone()[0]
             )
-            if count == 0:
-                raise ValueError(
-                    "expectations_configured requires at least one confirmed expectation"
-                )
-        now = _now()
-        aliases = source.aliases if update.aliases is None else update.aliases
-        notes = source.notes if "notes" not in update.model_fields_set else update.notes
-        conn = self.connect()
-        with conn if not conn.in_transaction else nullcontext(conn):
             conn.execute(
                 """UPDATE document_sources
                    SET disposition = ?, review_state = 'resolved',
                        reopen_reasons_json = '[]', waiting_revisit_date = ?,
-                       aliases_json = ?, notes = ?, last_reviewed_at = ?, updated_at = ?
+                       aliases_json = ?, notes = ?, last_reviewed_at = ?, updated_at = ?,
+                       waiting_monitoring_enabled = ?
                    WHERE deployment_id = ? AND correspondent_id = ?""",
                 (
                     update.disposition,
@@ -785,6 +812,7 @@ class SourceDatabase:
                     notes,
                     now,
                     now,
+                    int(waiting_monitoring),
                     self.deployment_id,
                     correspondent_id,
                 ),
@@ -811,21 +839,27 @@ class SourceDatabase:
         return result
 
     def reopen_source(self, correspondent_id: int, request: SourceReopenRequest) -> DocumentSource:
-        source = self.get_source(correspondent_id)
-        if source is None:
-            raise KeyError("document_source_not_found")
-        reasons = list(dict.fromkeys([*source.reopen_reasons, request.reason]))
-        evidence_at = request.evidence_at.isoformat() if request.evidence_at else _now()
-        with self.connect() as conn:
+        conn = self.connect()
+        with conn if not conn.in_transaction else nullcontext(conn):
+            if not conn.in_transaction:
+                conn.execute("BEGIN IMMEDIATE")
+            source = self.get_source(correspondent_id)
+            if source is None:
+                raise KeyError("document_source_not_found")
+            if request.clear_no_series_expected and source.disposition != "no_series_expected":
+                raise ValueError("The no-series-expected decision has changed; refresh the source.")
+            reasons = list(dict.fromkeys([*source.reopen_reasons, request.reason]))
+            evidence_at = request.evidence_at.isoformat() if request.evidence_at else _now()
             conn.execute(
                 """UPDATE document_sources
                    SET review_state = 'needs_review', reopen_reasons_json = ?,
-                       last_evidence_at = ?, updated_at = ?
+                       last_evidence_at = ?, updated_at = ?, disposition = ?
                    WHERE deployment_id = ? AND correspondent_id = ?""",
                 (
                     json.dumps(reasons),
                     evidence_at,
                     _now(),
+                    None if request.clear_no_series_expected else source.disposition,
                     self.deployment_id,
                     correspondent_id,
                 ),
@@ -1668,7 +1702,13 @@ class SourceDatabase:
         assert source is not None
         if (
             source.lifecycle != "active"
-            or source.disposition != "expectations_configured"
+            or not (
+                source.disposition == "expectations_configured"
+                or (
+                    source.disposition == "waiting_for_history"
+                    and source.waiting_monitoring_enabled
+                )
+            )
             or expectation.status != "confirmed"
             or expectation.monitoring_mode == "none"
         ):

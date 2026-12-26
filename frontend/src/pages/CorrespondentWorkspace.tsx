@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { SourceDocumentInspector, SourceDocumentList } from '../components/SourceDocumentEvidence';
 import CorrespondentAnalysis from '../components/CorrespondentAnalysis';
+import CorrespondentLifecycle from '../components/CorrespondentLifecycle';
 import { Button } from '../components/ui';
 import { endpoints } from '../lib/api';
 import { formatDate, humanize, type CoverageOccurrence, type DocumentExpectation, type DocumentSeries, type DocumentSource, type SourceDocument } from '../lib/documentSources';
@@ -80,6 +81,7 @@ export default function CorrespondentWorkspace() {
   const [view, setView] = useState<'series' | 'timeline' | 'documents'>('series');
   const [search, setSearch] = useState('');
   const [analysisMessage, setAnalysisMessage] = useState<string | null>(null);
+  const [lifecycleMessage, setLifecycleMessage] = useState<string | null>(null);
   const source = data?.sources.find((item) => item.correspondent_id === sourceId);
   const loadedSourceId = source?.correspondent_id;
 
@@ -115,7 +117,9 @@ export default function CorrespondentWorkspace() {
         <div><h1>{source.current_name}</h1><p>{source.review_state === 'needs_review' ? 'Correspondent review needed' : humanize(source.disposition ?? 'Reviewed')} · Paperless #{source.correspondent_id}</p></div>
         <div className="correspondents-links"><Link to="/tyrion-relationships">Tyrion relationships</Link><Link to={`/sources/${sourceId}`}>Open source review</Link><Link to={`/sources/${sourceId}/series/new`}>Set up a series</Link></div>
       </header>
-      <CategoryEditor key={source.correspondent_id} source={source} categories={data?.sources.flatMap((item) => item.category ? [item.category] : []) ?? []} onSaved={replaceSource} />
+      <CategoryEditor key={`category:${source.correspondent_id}`} source={source} categories={data?.sources.flatMap((item) => item.category ? [item.category] : []) ?? []} onSaved={replaceSource} />
+      {lifecycleMessage ? <p role="status" className="correspondents-notice">{lifecycleMessage}</p> : null}
+      <CorrespondentLifecycle key={`lifecycle:${source.correspondent_id}`} source={source} onChanged={(updated, message) => { replaceSource(updated); setLifecycleMessage(message); retry(); }} />
       <section className="correspondent-attention" aria-label="Items needing attention">
         <h2>Needs attention</h2>
         {source.review_state === 'needs_review' ? <div className="correspondent-attention-line"><span>Correspondent review · {source.reopen_reasons.length ? source.reopen_reasons.map(humanize).join(', ') : 'Manual review'}</span><Link to={`/sources/${sourceId}`}>Review source</Link></div> : null}

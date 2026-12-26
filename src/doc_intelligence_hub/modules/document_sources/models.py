@@ -68,11 +68,22 @@ class ContractModel(BaseModel):
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
 
 
+class SourceExpectationRevision(ContractModel):
+    id: str
+    updated_at: datetime
+
+
+class SourceDispositionPrecondition(ContractModel):
+    source_updated_at: datetime
+    expectations: list[SourceExpectationRevision]
+
+
 class DocumentSourceUpdate(ContractModel):
     disposition: SourceDisposition
     waiting_revisit_date: date | None = None
     aliases: list[str] | None = None
     notes: str | None = Field(default=None, max_length=4000)
+    if_unchanged: SourceDispositionPrecondition | None = None
 
     @field_validator("aliases")
     @classmethod
@@ -107,6 +118,7 @@ class DocumentSource(ContractModel):
     waiting_revisit_date: date | None = None
     aliases: list[str] = Field(default_factory=list)
     category: str | None = None
+    waiting_monitoring_enabled: bool = False
     notes: str | None = None
     last_evidence_at: datetime | None = None
     last_reviewed_at: datetime | None = None
@@ -119,6 +131,13 @@ class SourceReopenRequest(ContractModel):
     reason: ReopenReason
     evidence_at: datetime | None = None
     detail: str | None = Field(default=None, max_length=500)
+    clear_no_series_expected: bool = False
+
+    @model_validator(mode="after")
+    def validate_clear_decision(self) -> SourceReopenRequest:
+        if self.clear_no_series_expected and self.reason != "manual":
+            raise ValueError("clearing no_series_expected requires a manual review decision")
+        return self
 
 
 class DocumentSeriesCreate(ContractModel):
@@ -465,7 +484,9 @@ class ExternalSignalRelationshipUpdate(ContractModel):
             raise ValueError("series and expectation links require a source link")
         if self.resolution == "linked" and self.source_correspondent_id is None:
             raise ValueError("linked relationships require a source")
-        if self.resolution in {"not_expected", "unresolved"} and (self.series_ids or self.expectation_ids):
+        if self.resolution in {"not_expected", "unresolved"} and (
+            self.series_ids or self.expectation_ids
+        ):
             raise ValueError(f"{self.resolution} relationships cannot link series or expectations")
         if self.resolution == "deferred" and self.revisit_date is None:
             raise ValueError("deferred relationships require revisit_date")

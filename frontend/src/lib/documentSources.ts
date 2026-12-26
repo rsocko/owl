@@ -44,6 +44,7 @@ export interface DocumentSource {
   waiting_revisit_date?: string | null;
   aliases: string[];
   category?: string | null;
+  waiting_monitoring_enabled?: boolean;
   notes?: string | null;
   last_evidence_at?: string | null;
   last_reviewed_at?: string | null;
@@ -118,6 +119,7 @@ export interface DocumentExpectation {
   expectation_mode: ExpectationMode;
   status: 'suggested' | 'confirmed' | 'dismissed' | 'retired';
   schedule_review_required?: boolean;
+  updated_at?: string;
   cadence?: {
     frequency: 'monthly' | 'quarterly' | 'annual';
     expected_day?: number | null;

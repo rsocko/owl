@@ -33,7 +33,7 @@ export default function Correspondents({ attention = false }: { attention?: bool
       const policies = data.expectations.filter((item) => item.source_correspondent_id === source.correspondent_id);
       if (category === 'uncategorized' && source.category) return false;
       if (category.startsWith('category:') && source.category !== category.slice(9)) return false;
-      if (show !== 'not_expected' && source.disposition === 'no_series_expected') return false;
+      if (show !== 'not_expected' && source.disposition === 'no_series_expected' && source.review_state !== 'needs_review') return false;
       if (show === 'not_expected' && source.disposition !== 'no_series_expected') return false;
       if (show === 'review' && source.review_state !== 'needs_review') return false;
       if (show === 'monitored' && !policies.some((item) => item.series_id && sourceSeries.some((series) => series.id === item.series_id) && item.status === 'confirmed' && item.monitoring_mode !== 'none')) return false;

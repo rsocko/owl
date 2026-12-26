@@ -1,20 +1,20 @@
-import { fireEvent, render, screen, within } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import CorrespondentWorkspace from './CorrespondentWorkspace';
 
-const mocks = vi.hoisted(() => ({ list: vi.fn(), series: vi.fn(), expectations: vi.fn(), documents: vi.fn(), coverage: vi.fn(), get: vi.fn(), post: vi.fn(), setCategory: vi.fn() }));
+const mocks = vi.hoisted(() => ({ list: vi.fn(), series: vi.fn(), expectations: vi.fn(), documents: vi.fn(), coverage: vi.fn(), get: vi.fn(), post: vi.fn(), setCategory: vi.fn(), getSource: vi.fn(), eligibility: vi.fn(), setDisposition: vi.fn(), reopen: vi.fn() }));
 vi.mock('../lib/api', () => ({ endpoints: {
-  documentSources: { list: mocks.list, series: mocks.series, expectations: mocks.expectations, documents: mocks.documents, setCategory: mocks.setCategory },
+  documentSources: { list: mocks.list, series: mocks.series, expectations: mocks.expectations, documents: mocks.documents, setCategory: mocks.setCategory, get: mocks.getSource, coverageEligibility: mocks.eligibility, setDisposition: mocks.setDisposition, reopen: mocks.reopen },
   coverage: { list: mocks.coverage },
   statements: { documentThumb: (id: string) => `/thumb/${id}`, documentPreview: (id: string) => `/preview/${id}` },
 }, api: { get: mocks.get, post: mocks.post } }));
-const source = { correspondent_id: 1, current_name: 'Harbor Bank', review_state: 'needs_review', disposition: null, aliases: [], reopen_reasons: ['new_document'], last_evidence_at: '2026-10-10' };
+const source = { correspondent_id: 1, current_name: 'Harbor Bank', review_state: 'needs_review', disposition: null, aliases: [], reopen_reasons: ['new_document'], last_evidence_at: '2026-10-10', updated_at: '2026-10-10T00:00:00Z' };
 const series = { id: 's1', source_correspondent_id: 1, name: 'Checking', kind: 'statement', discriminator: '4821', document_ids: [101] };
 const policies = [
-  { id: 'p1', source_correspondent_id: 1, series_id: 's1', name: 'Monthly statement', status: 'confirmed', cadence: { frequency: 'monthly' }, monitoring_mode: 'presence', expectation_mode: 'recurring' },
-  { id: 'p2', source_correspondent_id: 1, series_id: 's1', name: 'Annual statement', status: 'suggested', cadence: { frequency: 'annual' }, monitoring_mode: 'none', expectation_mode: 'recurring' },
-  { id: 'p3', source_correspondent_id: 1, series_id: null, name: 'Standalone notice', status: 'confirmed', expectation_mode: 'one_off', monitoring_mode: 'none' },
+  { id: 'p1', source_correspondent_id: 1, series_id: 's1', name: 'Monthly statement', status: 'confirmed', cadence: { frequency: 'monthly' }, monitoring_mode: 'presence', expectation_mode: 'recurring', updated_at: '2026-10-10T00:00:00Z' },
+  { id: 'p2', source_correspondent_id: 1, series_id: 's1', name: 'Annual statement', status: 'suggested', cadence: { frequency: 'annual' }, monitoring_mode: 'none', expectation_mode: 'recurring', updated_at: '2026-10-10T00:00:00Z' },
+  { id: 'p3', source_correspondent_id: 1, series_id: null, name: 'Standalone notice', status: 'confirmed', expectation_mode: 'one_off', monitoring_mode: 'deadline', updated_at: '2026-10-10T00:00:00Z' },
 ];
 const occurrences = [
   { id: 'o1', expectation_id: 'p1', source_correspondent_id: 1, source_name: 'Harbor Bank', expectation_name: 'Monthly statement', state: 'missing', kind: 'statement', importance: 'routine', period_key: '2026-10', due_start: '2026-10-01', due_end: '2026-10-31' },
@@ -30,6 +30,10 @@ beforeEach(() => {
   mocks.coverage.mockReset().mockResolvedValue(occurrences);
   mocks.get.mockReset().mockImplementation((path: string) => Promise.resolve(path.includes('ai-disclosure') ? { disclosure: 'Selected OCR excerpts may be sent to a configured provider.' } : []));
   mocks.setCategory.mockReset();
+  mocks.getSource.mockReset().mockResolvedValue(source);
+  mocks.eligibility.mockReset().mockImplementation((id: string) => Promise.resolve({ eligible: id !== 'p2' }));
+  mocks.setDisposition.mockReset().mockResolvedValue({ ...source, disposition: 'no_series_expected', review_state: 'resolved' });
+  mocks.reopen.mockReset().mockResolvedValue({ ...source, disposition: null });
   mocks.documents.mockReset().mockResolvedValue([
     { id: 101, title: 'October statement', created: '2026-10-31', document_type: 'Statement', tags: [] },
     { id: 102, title: 'Unassigned notice', created: '2026-11-01', document_type: 'Notice', tags: [] },
@@ -37,6 +41,56 @@ beforeEach(() => {
 });
 
 describe('Correspondent workspace', () => {
+  it('previews all monitoring impacts including one-time items before confirming a source decision', async () => {
+    renderWorkspace();
+    await screen.findByRole('heading', { name: 'Harbor Bank' });
+    const lifecycle = screen.getByRole('region', { name: 'Correspondent decision' });
+    fireEvent.click(within(lifecycle).getByRole('button', { name: 'Review source decision' }));
+    fireEvent.change(within(lifecycle).getByLabelText('Decision'), { target: { value: 'no_series_expected' } });
+    fireEvent.change(within(lifecycle).getByLabelText('Review note'), { target: { value: 'No further statements' } });
+    expect(mocks.setDisposition).not.toHaveBeenCalled();
+    fireEvent.click(within(lifecycle).getByRole('button', { name: 'Preview impact' }));
+    const preview = await within(lifecycle).findByLabelText('Decision impact preview');
+    expect(within(preview).getByText(/2 currently eligible schedules will stop monitoring/)).toBeInTheDocument();
+    expect(within(preview).getByText(/Standalone notice/).closest('li')).toHaveTextContent('One Off');
+    expect(mocks.setDisposition).not.toHaveBeenCalled();
+    fireEvent.click(within(preview).getByRole('button', { name: 'Confirm decision' }));
+    await waitFor(() => expect(mocks.setDisposition).toHaveBeenCalledWith(1, {
+      disposition: 'no_series_expected', waiting_revisit_date: null, notes: 'No further statements',
+      if_unchanged: { source_updated_at: source.updated_at, expectations: policies.map((item) => ({ id: item.id, updated_at: item.updated_at })) },
+    }));
+  });
+
+  it('preserves note and revisit input on a stale preview failure and requires a new preview', async () => {
+    mocks.setDisposition.mockRejectedValue(new Error('Source or schedules changed since preview.'));
+    renderWorkspace();
+    await screen.findByRole('heading', { name: 'Harbor Bank' });
+    const lifecycle = screen.getByRole('region', { name: 'Correspondent decision' });
+    fireEvent.click(within(lifecycle).getByRole('button', { name: 'Review source decision' }));
+    fireEvent.change(within(lifecycle).getByLabelText('Decision'), { target: { value: 'waiting_for_history' } });
+    fireEvent.change(within(lifecycle).getByLabelText('Revisit date'), { target: { value: '2027-01-01' } });
+    fireEvent.change(within(lifecycle).getByLabelText('Review note'), { target: { value: 'Review later' } });
+    fireEvent.click(within(lifecycle).getByRole('button', { name: 'Preview impact' }));
+    fireEvent.click(await within(lifecycle).findByRole('button', { name: 'Confirm decision' }));
+    expect(await within(lifecycle).findByRole('alert')).toHaveTextContent(/preview again/i);
+    expect(within(lifecycle).getByLabelText('Revisit date')).toHaveValue('2027-01-01');
+    expect(within(lifecycle).getByLabelText('Review note')).toHaveValue('Review later');
+    expect(within(lifecycle).queryByRole('button', { name: 'Confirm decision' })).not.toBeInTheDocument();
+  });
+
+  it('requires confirmation to clear no-series and explains monitoring remains off', async () => {
+    const stopped = { ...source, disposition: 'no_series_expected', review_state: 'resolved' };
+    mocks.list.mockResolvedValue([stopped]);
+    renderWorkspace();
+    await screen.findByRole('heading', { name: 'Harbor Bank' });
+    const lifecycle = screen.getByRole('region', { name: 'Correspondent decision' });
+    fireEvent.click(within(lifecycle).getByRole('button', { name: 'Clear no-series decision' }));
+    expect(within(lifecycle).getByText(/monitoring stays off/)).toBeInTheDocument();
+    expect(mocks.reopen).not.toHaveBeenCalled();
+    fireEvent.click(within(lifecycle).getByRole('button', { name: 'Confirm reopen' }));
+    await waitFor(() => expect(mocks.reopen).toHaveBeenCalledWith(1, { reason: 'manual', detail: 'Operator reopened source review.', clear_no_series_expected: true }));
+  });
+
   it('edits and clears the OWL-only category explicitly, preserving input on failure', async () => {
     mocks.setCategory.mockRejectedValueOnce(new Error('Offline')).mockResolvedValueOnce({ ...source, category: 'Utilities' }).mockResolvedValueOnce({ ...source, category: null });
     renderWorkspace();

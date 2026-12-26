@@ -84,4 +84,11 @@ describe('Correspondents', () => {
     fireEvent.change(screen.getByLabelText('Evidence recorded on or after'), { target: { value: '2026-11-01' } });
     expect(screen.getByText('No correspondents match these filters.')).toBeInTheDocument();
   });
+
+  it('shows reopened sources in the default directory even when no-series was previously recorded', async () => {
+    mocks.list.mockResolvedValue([...sources, { ...sources[1], correspondent_id: 3, current_name: 'Reopened', review_state: 'needs_review' }]);
+    render(<MemoryRouter><Correspondents /></MemoryRouter>);
+    expect(await screen.findByText('Reopened')).toBeInTheDocument();
+    expect(screen.queryByText('Old Shop')).not.toBeInTheDocument();
+  });
 });

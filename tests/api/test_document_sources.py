@@ -7,7 +7,9 @@ import pytest
 from doc_intelligence_hub.core.paperless.client import PaperlessPage
 from doc_intelligence_hub.modules.document_sources.database import SourceDatabase
 from doc_intelligence_hub.modules.document_sources.models import (
+    DocumentSourceUpdate,
     SourceCategoryUpdate,
+    SourceReopenRequest,
     SourceSeriesAnalysisResult,
 )
 from doc_intelligence_hub.modules.statements.correspondent_models import (
@@ -626,6 +628,226 @@ def test_guided_setup_attachment_failures_leave_no_series(client, app, mock_pape
     body["standalone_expectation_id"] = expectation["id"]
     assert client.post("/api/series/setup", json=body).status_code == 409
     assert [item["id"] for item in client.get("/api/series").json()] == [original["id"]]
+
+
+def test_source_waiting_preserves_monitoring_and_reopen_can_clear_no_series(
+    client, app, mock_paperless, tmp_path
+) -> None:
+    _configure_database(app, tmp_path)
+    mock_paperless.list_correspondents.return_value = [{"id": 42, "name": "Example Bank"}]
+    client.post("/api/sources/sync")
+    recurring = client.post(
+        "/api/expectations",
+        json={
+            "source_correspondent_id": 42,
+            "name": "Monthly",
+            "kind": "statement",
+            "expectation_mode": "recurring",
+            "status": "confirmed",
+            "cadence": {"frequency": "monthly", "expected_day": 5},
+            "monitoring_mode": "presence",
+            "evidence": {"source": "user"},
+            "fulfillment_rule": {"match_series": False},
+        },
+    )
+    one_off = client.post(
+        "/api/expectations",
+        json={
+            "source_correspondent_id": 42,
+            "name": "One-time",
+            "kind": "record",
+            "expectation_mode": "one_off",
+            "status": "confirmed",
+            "monitoring_mode": "deadline",
+            "evidence": {"source": "user"},
+            "fulfillment_rule": {"match_series": False},
+            "calendar_rule": {
+                "rule_type": "one_off",
+                "occurrence_id": "notice",
+                "due_start": "2026-10-01",
+                "due_end": "2026-10-31",
+                "occurrence_status": "pending",
+            },
+        },
+    )
+    assert recurring.status_code == 201, recurring.text
+    assert one_off.status_code == 201, one_off.text
+    ids = [recurring.json()["id"], one_off.json()["id"]]
+
+    def eligible():
+        return [
+            client.get(f"/api/expectations/{item}/coverage-eligibility").json()["eligible"]
+            for item in ids
+        ]
+
+    def coverage_states():
+        response = client.post(
+            "/api/coverage/evaluate",
+            json={"as_of": "2026-10-20", "horizon_start": "2026-10-01"},
+        )
+        assert response.status_code == 200
+        return {item["expectation_id"]: item["state"] for item in response.json()}
+
+    assert (
+        client.put(
+            "/api/sources/42/disposition", json={"disposition": "expectations_configured"}
+        ).status_code
+        == 200
+    )
+    assert eligible() == [True, True]
+    before_waiting = coverage_states()
+    assert set(before_waiting) == set(ids)
+    assert all(state != "unmonitored" for state in before_waiting.values())
+    waiting = client.put(
+        "/api/sources/42/disposition",
+        json={
+            "disposition": "waiting_for_history",
+            "waiting_revisit_date": "2027-01-01",
+            "notes": "Check again",
+        },
+    )
+    assert waiting.status_code == 200
+    assert waiting.json()["waiting_monitoring_enabled"] is True
+    assert eligible() == [True, True]
+    assert coverage_states() == before_waiting
+    assert client.post("/api/sources/42/reopen", json={"reason": "manual"}).status_code == 200
+    assert eligible() == [True, True]
+    assert (
+        client.put(
+            "/api/sources/42/disposition", json={"disposition": "no_series_expected"}
+        ).status_code
+        == 200
+    )
+    assert eligible() == [False, False]
+    assert set(coverage_states().values()) == {"unmonitored"}
+    rejected = client.post(
+        "/api/sources/42/reopen",
+        json={"reason": "new_document", "clear_no_series_expected": True},
+    )
+    assert rejected.status_code == 422
+    assert client.get("/api/sources/42").json()["disposition"] == "no_series_expected"
+    reopened = client.post(
+        "/api/sources/42/reopen",
+        json={
+            "reason": "manual",
+            "clear_no_series_expected": True,
+        },
+    )
+    assert reopened.json()["disposition"] is None
+    assert reopened.json()["review_state"] == "needs_review"
+    assert eligible() == [False, False]
+    schedules = client.get("/api/expectations?correspondent_id=42").json()
+    assert {item["id"]: item["monitoring_mode"] for item in schedules} == {
+        ids[0]: "presence",
+        ids[1]: "deadline",
+    }
+    assert (
+        client.put(
+            "/api/sources/42/disposition",
+            json={
+                "disposition": "waiting_for_history",
+                "waiting_revisit_date": "2027-02-01",
+            },
+        ).json()["waiting_monitoring_enabled"]
+        is False
+    )
+    assert eligible() == [False, False]
+
+
+def test_source_decision_rejects_stale_preview_without_changing_disposition(
+    client, app, mock_paperless, tmp_path
+) -> None:
+    _configure_database(app, tmp_path)
+    mock_paperless.list_correspondents.return_value = [{"id": 42, "name": "Example Bank"}]
+    client.post("/api/sources/sync")
+    expectation = client.post(
+        "/api/expectations",
+        json={
+            "source_correspondent_id": 42,
+            "name": "Monthly",
+            "kind": "statement",
+            "expectation_mode": "recurring",
+            "status": "confirmed",
+            "cadence": {"frequency": "monthly", "expected_day": 5},
+            "monitoring_mode": "presence",
+            "evidence": {"source": "user"},
+            "fulfillment_rule": {"match_series": False},
+        },
+    ).json()
+    configured = client.put(
+        "/api/sources/42/disposition", json={"disposition": "expectations_configured"}
+    ).json()
+    condition = {
+        "source_updated_at": configured["updated_at"],
+        "expectations": [
+            {"id": expectation["id"], "updated_at": expectation["updated_at"]},
+        ],
+    }
+    assert (
+        client.patch(f"/api/expectations/{expectation['id']}", json={"name": "Updated"}).status_code
+        == 200
+    )
+    stale = client.put(
+        "/api/sources/42/disposition",
+        json={
+            "disposition": "no_series_expected",
+            "if_unchanged": condition,
+        },
+    )
+    assert stale.status_code == 409
+    assert client.get("/api/sources/42").json()["disposition"] == "expectations_configured"
+    current = client.get("/api/expectations?correspondent_id=42").json()
+    condition["expectations"] = [
+        {"id": item["id"], "updated_at": item["updated_at"]} for item in current
+    ]
+    assert (
+        client.put(
+            "/api/sources/42/disposition",
+            json={
+                "disposition": "no_series_expected",
+                "if_unchanged": condition,
+            },
+        ).status_code
+        == 200
+    )
+
+
+def test_legacy_waiting_keeps_monitoring_off_during_migration(tmp_path) -> None:
+    path = tmp_path / "legacy-waiting.db"
+    db = SourceDatabase(path, "deployment")
+    db.sync_sources([{"id": 42, "name": "Existing"}])
+    db.close()
+    with sqlite3.connect(path) as connection:
+        connection.execute(
+            "UPDATE document_sources SET disposition = 'waiting_for_history' WHERE correspondent_id = 42"
+        )
+        connection.execute("ALTER TABLE document_sources DROP COLUMN waiting_monitoring_enabled")
+    db = SourceDatabase(path, "deployment")
+    try:
+        source = db.get_source(42)
+        assert source is not None
+        assert source.disposition == "waiting_for_history"
+        assert source.waiting_monitoring_enabled is False
+    finally:
+        db.close()
+
+
+def test_source_decisions_do_not_commit_an_existing_transaction(tmp_path) -> None:
+    db = SourceDatabase(tmp_path / "source-transaction.db", "deployment")
+    try:
+        db.sync_sources([{"id": 42, "name": "Existing"}])
+        connection = db.connect()
+        connection.execute("BEGIN IMMEDIATE")
+        db.update_source(42, DocumentSourceUpdate(disposition="no_series_expected"))
+        db.reopen_source(42, SourceReopenRequest(reason="manual", clear_no_series_expected=True))
+        assert connection.in_transaction
+        connection.rollback()
+        source = db.get_source(42)
+        assert source is not None
+        assert source.disposition is None
+        assert source.reopen_reasons == ["new_source"]
+    finally:
+        db.close()
 
 
 def test_document_source_expectation_and_coverage_api(

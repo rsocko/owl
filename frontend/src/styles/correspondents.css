@@ -32,6 +32,13 @@
 .correspondent-category input { min-height: 2.5rem; padding: .5rem; border: 1px solid var(--border); border-radius: .4rem; color: var(--text); background: var(--card); font: inherit; }
 .correspondent-category p { font-size: .85rem; }
 .correspondent-category-actions { display: flex; gap: .5rem; flex-wrap: wrap; }
+.correspondent-lifecycle { margin-top: 1.25rem; padding: 1rem 1.15rem; border: 1px solid var(--border); border-radius: .65rem; background: var(--card); }
+.correspondent-lifecycle p, .correspondent-lifecycle li { font-size: .85rem; line-height: 1.5; }
+.correspondent-lifecycle-actions { display: flex; flex-wrap: wrap; gap: .5rem; margin-top: .75rem; }
+.lifecycle-form label { display: grid; gap: .35rem; max-width: 35rem; margin-top: .75rem; font-size: .85rem; font-weight: 700; }
+.lifecycle-form select, .lifecycle-form input, .lifecycle-form textarea { padding: .6rem; border: 1px solid var(--border); border-radius: .4rem; color: var(--text); background: var(--card); font: inherit; }
+.lifecycle-preview { margin-top: 1rem; padding-top: .75rem; border-top: 1px solid var(--border); }
+.lifecycle-preview h3 { margin: 0; font-size: .95rem; }
 .correspondent-detail h2 { margin: 0 0 .65rem; font-size: 1rem; }
 .correspondent-detail p { color: var(--text-muted); line-height: 1.5; }
 .correspondent-attention, .correspondent-activity, .correspondent-analysis { margin-top: 1.25rem; padding: 1rem 1.15rem; border: 1px solid var(--border); border-radius: .65rem; background: var(--card); }

@@ -190,6 +190,8 @@ export const endpoints = {
       api.post(`/api/series/${seriesId}/members`, { document_ids: documentIds }),
     expectations: (correspondentId?: number) =>
       api.get(`/api/expectations${correspondentId ? `?correspondent_id=${correspondentId}` : ''}`),
+    coverageEligibility: (expectationId: string) =>
+      api.get<{ eligible: boolean }>(`/api/expectations/${encodeURIComponent(expectationId)}/coverage-eligibility`),
     createExpectation: (body: unknown) => api.post('/api/expectations', body),
     updateExpectation: (expectationId: string, body: unknown) =>
       api.patch(`/api/expectations/${expectationId}`, body),
