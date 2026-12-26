@@ -202,7 +202,7 @@ describe('DocumentCoverage', () => {
     fireEvent.change(screen.getByLabelText('Covered period ends'), { target: { value: '2026-02-11' } });
     expect(screen.getByText('2026-02')).toBeInTheDocument();
     expect(mocks.reassign).not.toHaveBeenCalled();
-    expect(screen.getByText(/not saved with the match/i)).toBeInTheDocument();
+    expect(screen.getByText(/not saved if you leave a proposal unverified/i)).toBeInTheDocument();
   });
 
   it('requires manual period selection for anchored annual schedules', async () => {
@@ -260,6 +260,38 @@ describe('DocumentCoverage', () => {
       'missing-tax', 77, '2026-02-18', conflicts, { conflicts, unverified: ['covered_period'] },
       { confirm_by_user: true, covered_start: '2026-01-01', covered_end: '2026-01-31' },
     ));
+  });
+
+  it('only offers fresh extracted dates as an advisory choice', async () => {
+    mocks.recognition.mockResolvedValue({
+      conflicts: [], unverified: ['covered_period'],
+      evidence: { covered_dates: {
+        input_revision: 'synthetic', freshness: 'fresh', status: 'conclusive',
+        candidates: [{ start_date: '2026-01-01', end_date: '2026-01-31', source: 'ocr', confidence: 'medium', evidence: 'Synthetic period' }],
+      } },
+    });
+    render(<MemoryRouter initialEntries={['/coverage?occurrence=missing-tax']}><DocumentCoverage /></MemoryRouter>);
+    fireEvent.click(await screen.findByRole('button', { name: 'Inspect near matches' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Review document' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Use these dates' }));
+    expect(screen.getByLabelText('Covered period starts')).toHaveValue('2026-01-01');
+    expect(screen.getByLabelText('Covered period ends')).toHaveValue('2026-01-31');
+    expect(mocks.reassign).not.toHaveBeenCalled();
+  });
+
+  it('does not offer stale extracted dates for selection', async () => {
+    mocks.recognition.mockResolvedValue({
+      conflicts: [], unverified: ['covered_period'],
+      evidence: { covered_dates: {
+        input_revision: 'stale', freshness: 'stale', status: 'conclusive',
+        candidates: [{ start_date: '2026-01-01', end_date: '2026-01-31', source: 'ocr', confidence: 'medium', evidence: 'Synthetic period' }],
+      } },
+    });
+    render(<MemoryRouter initialEntries={['/coverage?occurrence=missing-tax']}><DocumentCoverage /></MemoryRouter>);
+    fireEvent.click(await screen.findByRole('button', { name: 'Inspect near matches' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Review document' }));
+    expect(await screen.findByText(/Extracted dates are stale or unavailable/)).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Use these dates' })).not.toBeInTheDocument();
   });
 
   it('lets a pending proposal be reviewed again or discarded', async () => {

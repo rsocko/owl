@@ -1184,7 +1184,15 @@ def test_series_correction_api_requires_current_preview(client, app, mock_paperl
 
 
 def test_series_correction_api_resolves_schedule_matches(client, app, mock_paperless, tmp_path):
-    _configure_database(app, tmp_path)
+    from datetime import UTC, datetime
+
+    from doc_intelligence_hub.modules.document_sources.covered_dates import CoveredDateResult
+    from doc_intelligence_hub.modules.document_sources.covered_dates_store import (
+        CoveredDatesStore,
+        source_revision,
+    )
+
+    path = _configure_database(app, tmp_path)
     mock_paperless.list_correspondents.return_value = [{"id": 42, "name": "Example Bank"}]
     client.post("/api/sources/sync")
     series = client.post(
@@ -1227,12 +1235,47 @@ def test_series_correction_api_resolves_schedule_matches(client, app, mock_paper
         "created_date": "2026-01-05",
         "correspondent": 42,
         "document_type": None,
+        "content": "Synthetic covered period.",
     }
+    mock_paperless.list_custom_fields.return_value = []
     review = client.get(
         f"/api/coverage/occurrences/{occurrence['id']}/recognition/1",
         params={"document_date": "2026-01-05"},
     ).json()
     assert review["conflicts"] == [] and review["unverified"] == []
+    assert review["evidence"]["covered_dates"]["freshness"] == "not_analyzed"
+    store = CoveredDatesStore(path, paperless_deployment_identity("http://paperless.test"))
+    result = CoveredDateResult(
+        document_id=1,
+        status="conclusive",
+        candidates=[{
+            "start_date": "2025-12-01",
+            "end_date": "2025-12-31",
+            "source": "ocr",
+            "confidence": "medium",
+            "evidence": "Synthetic covered period.",
+        }],
+        analyzed_at=datetime.now(UTC),
+        input_revision="initial",
+        source_revision=source_revision(mock_paperless.get_document.return_value, []),
+        ai_status="not_needed",
+    )
+    store.save(result)
+    stale_review = client.post(
+        f"/api/coverage/occurrences/{occurrence['id']}/reassign",
+        json={
+            "document_id": 1,
+            "document_date": "2026-01-05",
+            "reviewed_recognition": review,
+            "confirm_by_user": True,
+        },
+    )
+    assert stale_review.status_code == 409
+    review = client.get(
+        f"/api/coverage/occurrences/{occurrence['id']}/recognition/1",
+        params={"document_date": "2026-01-05"},
+    ).json()
+    assert review["evidence"]["covered_dates"]["freshness"] == "fresh"
     assert (
         client.post(
             f"/api/coverage/occurrences/{occurrence['id']}/reassign",
@@ -1247,7 +1290,9 @@ def test_series_correction_api_resolves_schedule_matches(client, app, mock_paper
         ).status_code
         == 200
     )
-    mock_paperless.get_document.return_value["tags"] = [5]
+    result.status = "ambiguous"
+    store.save(result)
+    store.close()
     changed = client.get(
         "/api/coverage", params={"as_of": "2026-01-31", "horizon_start": "2026-01-01"}
     ).json()[0]
@@ -1255,6 +1300,7 @@ def test_series_correction_api_resolves_schedule_matches(client, app, mock_paper
     assert changed["fulfilled_document_id"] == 1
     detail = client.get(f"/api/coverage/occurrences/{occurrence['id']}").json()
     assert detail["human_confirmation"]["covered_start"] == "2025-12-01"
+    assert detail["human_confirmation"]["evidence"]["review"]["evidence"]["covered_dates"]["status"] == "conclusive"
     correction = {"operation": "remove", "document_ids": [1]}
     preview = client.post(f"/api/series/{series['id']}/correction/preview", json=correction).json()
     assert preview["affected_schedule_matches"][0]["expectation_id"] == expectation["id"]
@@ -1289,6 +1335,11 @@ def test_series_correction_api_resolves_schedule_matches(client, app, mock_paper
     )
     detail = client.get(f"/api/coverage/occurrences/{occurrence['id']}").json()
     assert detail["occurrence"]["fulfilled_document_id"] is None
+    with sqlite3.connect(path) as connection:
+        journal = json.loads(connection.execute(
+            "SELECT preview_json FROM document_series_corrections"
+        ).fetchone()[0])
+    assert journal["affected_schedule_matches"][0]["human_evidence_json"]
 
 
 def test_series_move_rechecks_source_at_apply(client, app, mock_paperless, tmp_path):

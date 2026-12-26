@@ -277,7 +277,20 @@ export interface RecognitionConflict {
 export interface RecognitionReview {
   conflicts: RecognitionConflict[];
   unverified: string[];
-  evidence?: Record<string, unknown>;
+  evidence?: {
+    covered_dates?: {
+      input_revision: string | null;
+      freshness: 'not_analyzed' | 'fresh' | 'stale' | 'unavailable';
+      status?: 'conclusive' | 'ambiguous' | 'unavailable' | 'error';
+      candidates: {
+        start_date: string | null;
+        end_date: string | null;
+        source: 'structured' | 'ocr' | 'llm';
+        confidence: 'high' | 'medium' | 'low';
+        evidence: string;
+      }[];
+    };
+  };
 }
 
 export interface CoverageNearMatch {

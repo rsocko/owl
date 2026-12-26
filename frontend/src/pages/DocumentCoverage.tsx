@@ -333,6 +333,16 @@ function OccurrenceDrawer({
             ) : null}
             {recognition && selectedMatch ? <div aria-live="polite">
               <h4>Review Paperless #{selectedMatch.document_id}</h4>
+              {recognition.evidence?.covered_dates?.freshness === 'fresh' ? <div>
+                <p>Extracted dates are suggestions, not verified evidence. Check the document before using them.</p>
+                {recognition.evidence.covered_dates.candidates.map((candidate, index) => <div key={`${candidate.source}-${index}`}>
+                  <p>{candidate.start_date ?? 'Unknown start'} to {candidate.end_date ?? 'unknown end'} · {candidate.source.toUpperCase()} · {candidate.confidence} confidence: {candidate.evidence}</p>
+                  <Button size="sm" onClick={() => {
+                    setCoveredStart(candidate.start_date ?? '');
+                    setCoveredEnd(candidate.end_date ?? '');
+                  }}>Use these dates</Button>
+                </div>)}
+              </div> : recognition.evidence?.covered_dates?.freshness === 'stale' || recognition.evidence?.covered_dates?.freshness === 'unavailable' ? <p>Extracted dates are stale or unavailable and cannot be used without a fresh review.</p> : null}
               <p>Enter the document’s covered dates if known. The Paperless document date is not evidence of coverage.</p>
               <div className="coverage-grace-control">
                 <label>Covered period starts<input type="date" value={coveredStart} onChange={(event) => setCoveredStart(event.target.value)} /></label>

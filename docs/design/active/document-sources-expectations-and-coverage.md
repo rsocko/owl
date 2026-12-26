@@ -455,9 +455,12 @@ evidence is unavailable. This is labeled "Confirmed by you", not verified.
 Optional covered dates and the recognition evidence are saved with the
 decision; they are not inferred from the Paperless document date. Known
 conflicts still require acknowledgment. On a subsequent coverage refresh,
-changes or unavailability in the captured Paperless metadata or rule flag
-the confirmation for review without removing it. Existing confirmations are
-not reinterpreted. Schema version 4 adds human-confirmation storage.
+changes or unavailability in the captured Paperless metadata, rule, or
+covered-date extraction snapshot flag the confirmation for review without
+removing it. Extraction candidates are advisory, not verified; stale or
+unavailable results cannot be selected. A changed extraction revision requires
+a fresh review before confirmation. Existing confirmations are not
+reinterpreted. Schema version 4 adds human-confirmation storage.
 
 Recurring policies may carry grace in both the cadence window and the
 expectation-level field. Existing policies keep their additive evaluation,

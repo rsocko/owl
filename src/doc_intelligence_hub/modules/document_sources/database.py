@@ -2280,6 +2280,7 @@ class SourceDatabase:
 
     def observe_confirmation_evidence(
         self, occurrence_id: str, expected: dict[str, Any], document: dict[str, Any] | None,
+        covered_dates: dict[str, Any] | None = None,
     ) -> None:
         conn = self.connect()
         with conn:
@@ -2296,8 +2297,11 @@ class SourceDatabase:
                 date.fromisoformat(match["document_date"])
                 if match and match["document_date"] else None
             )
-            latest = review_recognition(expectation, document, document_date)
             saved = json.loads(current["evidence_json"])
+            latest = review_recognition(
+                expectation, document, document_date,
+                covered_dates=covered_dates if "covered_dates" in saved["review"]["evidence"] else None,
+            )
             if latest.evidence == saved["review"]["evidence"]:
                 return
             now = _now()
@@ -2370,6 +2374,7 @@ class SourceDatabase:
         confirm_by_user: bool = False,
         covered_start: date | None = None,
         covered_end: date | None = None,
+        covered_dates: dict[str, Any] | None = None,
     ) -> CoverageOccurrence:
         if confirm_by_user and reviewed_recognition is None:
             raise ValueError("Human confirmation requires a recognition review.")
@@ -2409,7 +2414,21 @@ class SourceDatabase:
                         "coverage_document_not_eligible",
                         "The selected Paperless document belongs to a different source.",
                     )
-            review = review_recognition(expectation, document, document_date)
+            if covered_dates is not None:
+                cached = conn.execute(
+                    """SELECT result_json FROM covered_date_evidence
+                       WHERE deployment_id = ? AND document_id = ?""",
+                    (self.deployment_id, document_id),
+                ).fetchone()
+                current_revision = json.loads(cached["result_json"])["input_revision"] if cached else None
+                if current_revision != covered_dates.get("input_revision"):
+                    raise CoverageAssignmentConflict(
+                        "recognition_review_changed",
+                        "Covered-date evidence changed. Review the document again.",
+                    )
+            review = review_recognition(
+                expectation, document, document_date, covered_dates=covered_dates,
+            )
             if reviewed_recognition is not None and review != reviewed_recognition:
                 raise CoverageAssignmentConflict(
                     "recognition_review_changed",

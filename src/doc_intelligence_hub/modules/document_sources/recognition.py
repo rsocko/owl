@@ -14,6 +14,8 @@ def review_recognition(
     expectation: DocumentExpectation,
     document: dict[str, Any] | None,
     document_date: date | None,
+    *,
+    covered_dates: dict[str, Any] | None = None,
 ) -> RecognitionReview:
     rule = expectation.fulfillment_rule
     conflicts: list[RecognitionConflict] = []
@@ -69,4 +71,6 @@ def review_recognition(
             if document is not None else None
         ),
     }
+    if covered_dates is not None:
+        evidence["covered_dates"] = covered_dates
     return RecognitionReview(conflicts=conflicts, unverified=unverified, evidence=evidence)
