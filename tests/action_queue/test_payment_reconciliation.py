@@ -940,6 +940,108 @@ def test_orphaned_check_expires_with_audit_and_allows_retry(db) -> None:
     assert replay is False
 
 
+@pytest.mark.parametrize("use_v3,mode", [(False, "check"), (True, "check"), (True, "discovery")])
+@pytest.mark.parametrize(
+    "error_code",
+    ["tyrion_bill_match_query_too_broad", "tyrion_bill_match_search_limit_exceeded"],
+)
+def test_search_limit_recovery_survives_failed_checks(db, use_v3, mode, error_code) -> None:
+    obligation = _obligation(db)
+    action = _pay_action(db, obligation)
+    service = PaymentReconciliationService(db)
+    revision = "v1:1:1"
+    for attempt in range(2):
+        run, _request, _replay = service.start_check(
+            action.id,
+            PaymentCheckRequest(
+                revision=revision,
+                idempotency_key=f"search-limit-{attempt}",
+                search=PaymentSearchOptions(mode=mode),
+            ),
+            use_v3=use_v3,
+            payee_connector_ref="payee-connector" if use_v3 else None,
+            mapping_notice=None if use_v3 else "Find more requires a Tyrion upgrade.",
+        )
+        projection = service.fail_check(
+            run.id, connector_ref="bill-connector", error_code=error_code
+        )
+        db.expire_all()
+        reloaded = service.payment_projection(action.id)
+        for key in ("discovery_available", "search_error_code", "message", "mapping_notice"):
+            assert reloaded[key] == projection[key]
+        assert projection["state"] == "source_unavailable"
+        assert projection["search_context"] is None
+        assert projection["discovery_available"] is use_v3
+        assert projection["search_error_code"] == error_code
+        assert projection["candidates"] == []
+        assert "could not search this wide a date range" not in projection["message"]
+        if use_v3:
+            assert "Refine transaction search" in projection["message"]
+        else:
+            assert "Advanced search requires Tyrion v3" in projection["message"]
+            assert projection["mapping_notice"] == "Find more requires a Tyrion upgrade."
+        db.refresh(action)
+        db.refresh(obligation)
+        assert action.status == "pending"
+        assert obligation.expected_amount_minor == 10_000
+        revision = projection["revision"]
+
+
+def test_search_failure_preserves_recorded_payments_and_dismissals(db) -> None:
+    obligation = _obligation(db)
+    action = _pay_action(db, obligation)
+    service = PaymentReconciliationService(db, bill_matching_connector_ref="bill-connector")
+    run, _request, _replay = service.start_check(
+        action.id,
+        PaymentCheckRequest(revision="v1:1:1", idempotency_key="preserve-evidence-check"),
+    )
+    projection = service.finish_check(
+        run.id,
+        _matched_response_with_alternatives(run.id, action.document_id),
+        connector_ref="bill-connector",
+    )
+    service.review_candidate(
+        action.id,
+        PaymentCandidateDecisionRequest(
+            action="confirm", revision=projection["revision"],
+            idempotency_key="preserve-evidence-confirm",
+            evidence_id=projection["candidates"][0]["id"],
+        ),
+        actor="owl",
+    )
+    projection = service.payment_projection(action.id)
+    service.review_candidate(
+        action.id,
+        PaymentCandidateDecisionRequest(
+            action="reject", revision=projection["revision"],
+            idempotency_key="preserve-evidence-reject",
+            evidence_id=projection["candidates"][1]["id"],
+        ),
+        actor="owl",
+    )
+    before = service.payment_projection(action.id)
+    dismissed = service.dismissed_transaction_refs(obligation.id)
+    run, request, _replay = service.start_check(
+        action.id,
+        PaymentCheckRequest(
+            revision=before["revision"], idempotency_key="preserve-evidence-failure",
+            search=PaymentSearchOptions(mode="discovery"),
+        ),
+        use_v3=True, payee_connector_ref="payee-connector",
+    )
+    assert request.search.excluded_transaction_refs == dismissed
+    service.fail_check(
+        run.id, connector_ref="bill-connector",
+        error_code="tyrion_bill_match_search_limit_exceeded",
+    )
+    after = service.payment_projection(action.id)
+    assert after["coverage"] == before["coverage"]
+    assert after["linked_evidence"] == before["linked_evidence"]
+    assert service.dismissed_transaction_refs(obligation.id) == dismissed
+    db.refresh(action)
+    assert action.status == "pending"
+
+
 def test_repeated_source_failures_do_not_become_payment_candidates(db) -> None:
     obligation = _obligation(db)
     action = _pay_action(db, obligation)

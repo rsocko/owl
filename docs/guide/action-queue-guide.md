@@ -351,6 +351,18 @@ not available, ordinary checks can use the legacy v2 contract with a notice that
 reviewed mappings and **Find more** require a Tyrion upgrade. Discovery is not
 silently replaced by an ordinary check.
 
+When Tyrion cannot finish within its search limits, OWL shows **Payment search
+incomplete**, not a diagnosis of a date-range or source outage. On a negotiated v3
+search, **Refine transaction search** opens the search-only criteria even if no
+search results were returned. Try a shorter period or a more specific amount and
+tolerance; a smaller result limit does not necessarily reduce source retrieval.
+If the search still fails, check Tyrion logs. Older Tyrion versions can conflate
+search bounds and incomplete source results under the same error code; use the
+version/configuration notice and **Check again** rather than unsupported discovery.
+Every retry negotiates capabilities again, so an upgrade or downgrade is not
+silently bypassed. Failed searches do not establish absence of payment or clear
+recorded evidence.
+
 Documents without a `PAY` action can use **Payment evidence for this document**
 in the document workspace. Enter a payee, amount, currency, document or due date,
 and optional reference to search Tyrion's internal payment records. Confirming a

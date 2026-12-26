@@ -115,6 +115,8 @@ interface PaymentCheck {
   coverage?: { recorded_amount: number; expected_amount: number; currency: string; covers_total: boolean } | null;
   checked_at?: string | null;
   search_context?: PaymentSearchContext | null;
+  discovery_available?: boolean;
+  search_error_code?: string | null;
   mapping_notice?: string | null;
 }
 
@@ -1205,7 +1207,13 @@ function PaymentCheckPanel({
   const postedResults = paymentCheck?.state === 'posted_match';
   const pendingResults = paymentCheck?.state === 'pending_match';
   const rankedPostedResults = postedResults && candidates.length > 1 && !advisoryCandidate;
-  const canFindMore = allowChecks && Boolean(searchContext?.mode) && !checking;
+  const canFindMore = allowChecks && (
+    paymentCheck?.discovery_available ?? Boolean(searchContext?.mode)
+  ) && !checking;
+  const searchLimitFailure = paymentCheck?.state === 'source_unavailable' && (
+    paymentCheck.search_error_code === 'tyrion_bill_match_query_too_broad'
+    || paymentCheck.search_error_code === 'tyrion_bill_match_search_limit_exceeded'
+  );
   const rejectableCount = candidates.filter((item) => item.can_reject ?? (
     closestResults || postedResults || paymentCheck?.state === 'multiple_matches'
   )).length;
@@ -1226,7 +1234,7 @@ function PaymentCheckPanel({
     multiple_matches: 'Multiple possible payments',
     no_match: 'No payment found',
     partial_payment: paymentCheck && hasRecordedPartialPayment(paymentCheck) ? 'Partial payment recorded' : 'Transactions need review',
-    source_unavailable: 'Payment source unavailable',
+    source_unavailable: searchLimitFailure ? 'Payment search incomplete' : 'Payment source unavailable',
     stale: 'Payment result is stale',
     conflict: 'Conflicting payment evidence',
     possible_double_payment: 'Possible double payment',
@@ -1284,7 +1292,7 @@ function PaymentCheckPanel({
           {allowChecks ? <Button size="sm" disabled={!eligible || loading || checking} onClick={onCheck}>
             <RefreshCw size={15} className={checking ? 'spin' : ''} /> {checking ? 'Checking…' : unavailable ? 'Retry check' : paymentCheck?.state === 'unchecked' ? 'Check for payment' : 'Check again'}
           </Button> : null}
-          {canFindMore ? <Button
+          {canFindMore && !searchLimitFailure ? <Button
             size="sm"
             variant="ghost"
             disabled={!eligible || loading}
@@ -1302,10 +1310,10 @@ function PaymentCheckPanel({
         <p className="payment-mapping-notice" role="note">{paymentCheck.mapping_notice}</p>
       ) : null}
       {canFindMore ? (
-        <details className="payment-find-more">
-          <summary>Advanced find more</summary>
+        <details className="payment-find-more" open={searchLimitFailure || undefined}>
+          <summary>{searchLimitFailure ? 'Refine transaction search' : 'Advanced find more'}</summary>
           <p>
-            Searches a wider transaction window. Search amount changes affect retrieval only;
+            Set a transaction search period, amount, and tolerance. Search amount changes affect retrieval only;
             scoring remains based on the bill amount and date.
           </p>
           <form onSubmit={submitAdvancedSearch}>
