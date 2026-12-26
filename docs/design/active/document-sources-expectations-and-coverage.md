@@ -16,22 +16,37 @@ related:
 
 ## Current prototype direction
 
+The [Series and coverage timeline mockup](../../../mockups/sources-expectations/series-coverage-direction.html)
+explores a global series inventory, a timeline within each series, and source
+and coverage work alongside the existing document review queue. Its data is
+synthetic. The `/series` inventory and series timeline use series-owned
+schedules and coverage. `/needs-review` combines document triage
+with derived correspondent, schedule and coverage reviews; each derived item
+opens its existing workflow rather than creating a second triage task. Coverage
+reviews there are limited to the last 12 months. The earlier
+`/needs-review/series` route redirects to the unified queue. Timeline filters hide periods
+without changing their decisions, and period links open the existing review
+drawer.
+
+Member-period reviews in the series inventory, series detail and global queue
+require the assignment-history APIs from the in-progress schedule cutover.
+They distinguish stored associations needing renewed evidence review from
+suggestions and membership hints, and report unavailable history rather than
+calling a member unassigned. Occurrence-linked decisions already shown as
+coverage reviews are not repeated as member-review tasks.
+
 The connected mockups now present **one series** with documents and optional
 series settings: schedule, alerts, recognition and where to obtain documents.
 A series can start empty, and a one-time expected document uses the same
 setup. Membership and matching a document to a period remain separate
 decisions. Users do not create or edit a separate expectation.
 
-The underlying production implementation still has distinct series and
-expectation records, including source-level expectations without a series.
-The older decision and technical model below describe that implementation and
-must not be read as the new user-facing design. Migration needs an explicit,
-lossless plan for existing standalone expectations and multiple policies;
-do not silently discard or merge them.
-
-Existing standalone schedules appear as series needing review. Multiple
-existing schedules remain separately reviewable within their current series;
-neither case is automatically merged or deleted.
+The older decision and technical model below describe the previous
+expectation-based implementation and must not be read as the new user-facing
+design. The series-owned API is a breaking cutover. Migration creates separate
+reviewable series for standalone schedules and ambiguous multiple-policy
+series; it does not guess membership or matches. Coverage monitoring is paused
+until migration review is complete.
 
 A missing period becomes skipped only through an explicit, reversible user
 decision. A skipped period remains visible, is not counted as received, and

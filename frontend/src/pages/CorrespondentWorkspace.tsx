@@ -11,8 +11,8 @@ import CorrespondentPayeeSuggestions from '../components/CorrespondentPayeeSugge
 import CorrespondentAttentionList, { type AttentionItem } from '../components/CorrespondentAttentionList';
 import { Button } from '../components/ui';
 import { endpoints } from '../lib/api';
-import { formatDate, humanize, matchingAlgorithms, type CorrespondentActivity as Activity, type CoverageOccurrence, type DocumentExpectation, type DocumentSeries, type DocumentSource, type ExternalSignal, type PaperlessCorrespondentSettings, type SeriesAnalysisResult, type SourceDocument } from '../lib/documentSources';
-import { isActionable, isActiveSchedule, needsScheduleReview, scheduleLink, scheduleMonitoringEligible, seriesHealth, useCorrespondentData } from '../lib/correspondentWorkspace';
+import { formatDate, humanize, matchingAlgorithms, type CorrespondentActivity as Activity, type CoverageOccurrence, type DocumentSeries, type DocumentSource, type ExternalSignal, type PaperlessCorrespondentSettings, type SeriesAnalysisResult, type SourceDocument } from '../lib/documentSources';
+import { isActionable, needsScheduleReview, scheduleLink, scheduleMonitoringEligible, seriesHealth, useCorrespondentData } from '../lib/correspondentWorkspace';
 import { correspondentTarget } from '../lib/routeTargets';
 import { Status } from './Correspondents';
 import '../styles/correspondents.css';
@@ -21,10 +21,9 @@ function occurrenceLink(item: CoverageOccurrence) {
   return `/coverage?occurrence=${encodeURIComponent(item.id)}`;
 }
 
-function SeriesBlock({ source, series, policies, occurrences, coverageError, documents, onPreview }: {
+function SeriesBlock({ source, series, occurrences, coverageError, documents, onPreview }: {
   source: DocumentSource;
   series: DocumentSeries;
-  policies: DocumentExpectation[];
   occurrences: CoverageOccurrence[];
   coverageError: string | null;
   documents: SourceDocument[];
@@ -35,9 +34,9 @@ function SeriesBlock({ source, series, policies, occurrences, coverageError, doc
     <div className="correspondent-series-heading">
       <div><h3><Link to={`/coverage/series/${encodeURIComponent(series.id)}`}>{series.name}</Link></h3><p>{humanize(series.kind)} · {series.document_ids.length} reviewed members{series.discriminator ? ` · ${series.discriminator}` : ''}</p></div>
     </div>
-    <div className="correspondents-series-health">{seriesHealth(source, policies, occurrences, coverageError).map((label) => <span key={label.text} className={`correspondents-status ${label.tone}`}>{label.text}</span>)}</div>
+    <div className="correspondents-series-health">{seriesHealth(source, series, occurrences, coverageError).map((label) => <span key={label.text} className={`correspondents-status ${label.tone}`}>{label.text}</span>)}</div>
     {latest ? <p>Latest: <button type="button" className="activity-document-link" aria-label={`Preview ${latest.title}, ${formatDate(latest.created)}`} onClick={() => onPreview(latest)}>{formatDate(latest.created)}</button></p> : null}
-    <p><Link to={`/coverage/series/${encodeURIComponent(series.id)}`}>Coverage periods</Link> · <Link to={`/coverage/series/${encodeURIComponent(series.id)}/settings`}>{policies.length ? 'Review schedules' : 'Configure schedule'}</Link></p>
+    <p><Link to={`/coverage/series/${encodeURIComponent(series.id)}`}>Coverage periods</Link> · <Link to={scheduleLink(series.id)}>{series.schedule ? 'Review series settings' : 'Configure schedule'}</Link></p>
   </article>;
 }
 
@@ -228,16 +227,15 @@ export default function CorrespondentWorkspace() {
 
   const orderedDocuments = useMemo(() => [...documents].sort((a, b) => (b.created ?? '').localeCompare(a.created ?? '') || b.id - a.id), [documents]);
   const series = data?.series.filter((item) => item.source_correspondent_id === sourceId) ?? [];
-  const policies = data?.expectations.filter((item) => item.source_correspondent_id === sourceId) ?? [];
-  const occurrences = data?.occurrences.filter((item) => item.source_correspondent_id === sourceId) ?? [];
-  const standalone = policies.filter((policy) => !policy.series_id || !series.some((item) => item.id === policy.series_id));
+  const occurrences = (data?.occurrences.filter((item) => item.source_correspondent_id === sourceId) ?? [])
+    .map((item) => series.some((candidate) => candidate.id === item.series_id && candidate.migration_review_required)
+      ? { ...item, state: 'unmonitored' as const } : item);
   const actionItems = [...new Map(occurrences.filter(isActionable).map((item) => [item.id, item])).values()];
   const urgentItems = actionItems.filter((item) => item.state === 'missing' || item.state === 'due_soon')
     .sort((a, b) => a.due_end.localeCompare(b.due_end) || a.id.localeCompare(b.id));
   const otherCoverageItems = actionItems.filter((item) => item.state !== 'missing' && item.state !== 'due_soon');
-  const reviewSchedules = policies.filter((policy) => needsScheduleReview(policy, series));
-  const unscheduledSeries = series.filter((item) => !policies.some((policy) => policy.series_id === item.id && isActiveSchedule(policy)));
-  const monitoredSeries = source ? series.filter((item) => policies.some((policy) => policy.series_id === item.id && scheduleMonitoringEligible(source, policy))).length : 0;
+  const reviewSchedules = series.filter(needsScheduleReview);
+  const monitoredSeries = source ? series.filter((item) => scheduleMonitoringEligible(source, item)).length : 0;
   const currentDocuments = documentsSourceId === sourceId ? orderedDocuments : [];
   const dateRange = documentDateRange(currentDocuments);
   const possiblePayment = activityState?.sourceId === sourceId ? activityState.activity?.possible_payment : null;
@@ -266,11 +264,10 @@ export default function CorrespondentWorkspace() {
     <SourceDocumentList documents={samples} onPreview={setPreview} getStatus={() => status} />
   </details> : null;
   const renderOccurrence = (item: CoverageOccurrence) => {
-    const policy = policies.find((candidate) => candidate.id === item.expectation_id);
-    const linked = series.find((candidate) => candidate.id === policy?.series_id);
+    const linked = series.find((candidate) => candidate.id === item.series_id);
     const proposedDocument = currentDocuments.find((document) => document.id === item.pending_document_id);
-    const title = linked?.name ?? item.expectation_name;
-    const context = [linked && linked.name !== item.expectation_name ? item.expectation_name : null, item.period_key, item.pending_document_id != null ? `Pending proposal: Paperless #${item.pending_document_id}` : null].filter(Boolean).join(' · ');
+    const title = linked?.name ?? item.schedule_name;
+    const context = [linked && linked.name !== item.schedule_name ? item.schedule_name : null, item.period_key, item.pending_document_id != null ? `Pending proposal: Paperless #${item.pending_document_id}` : null].filter(Boolean).join(' · ');
     return <div key={item.id}><div className="correspondent-attention-line correspondent-attention-compact">
       <div className="correspondent-attention-copy"><strong>{title}</strong><small>{context}</small></div>
       <div className="correspondent-attention-end"><span className={`correspondents-status ${item.state}`}>{humanize(item.state)}</span><Link to={occurrenceLink(item)} aria-label={`Inspect coverage: ${title} · ${context}`}>Inspect coverage</Link></div>
@@ -310,25 +307,16 @@ export default function CorrespondentWorkspace() {
       id: 'correspondent', type: 'Correspondent',
       content: <div className="correspondent-attention-line"><span>Correspondent review · {source.reopen_reasons.length ? source.reopen_reasons.map(humanize).join(', ') : 'Manual review'}</span><a href="#correspondent-decision" onClick={(event) => jumpTo(event, 'correspondent-decision')}>Review correspondent</a></div>,
     }] : []),
-    ...reviewSchedules.map((policy): AttentionItem => {
-      const linked = series.find((item) => item.id === policy.series_id);
-      const title = linked?.name ?? policy.name;
-      const context = [linked && linked.name !== policy.name ? policy.name : null, !linked ? (policy.series_id ? 'Linked series unavailable' : 'No reviewed series') : null, policy.schedule_review_required ? 'Needs schedule review' : policy.status === 'suggested' ? 'Suggested schedule' : 'Needs reviewed series'].filter(Boolean).join(' · ');
+    ...reviewSchedules.map((item): AttentionItem => {
+      const context = [item.migration_review_required ? 'Migration needs review' : null, item.schedule_review_required ? 'Needs schedule review' : null, item.schedule?.status === 'suggested' ? 'Suggested schedule' : null].filter(Boolean).join(' · ');
       return {
-        id: `schedule:${policy.id}`, type: 'Schedule',
+        id: `schedule:${item.id}`, type: 'Schedule',
         content: <div className="correspondent-attention-line correspondent-attention-compact">
-          <div className="correspondent-attention-copy"><strong>{title}</strong><small>{context}</small></div>
-          <div className="correspondent-attention-end"><span className="correspondents-status review">Needs review</span><Link to={scheduleLink(sourceId, policy, Boolean(linked))} aria-label={`Review schedule: ${title}${linked && linked.name !== policy.name ? ` · ${policy.name}` : ''}`}>Review schedule</Link></div>
+          <div className="correspondent-attention-copy"><strong>{item.name}</strong><small>{context}</small></div>
+          <div className="correspondent-attention-end"><span className="correspondents-status review">Needs review</span><Link to={scheduleLink(item.id)} aria-label={`Review series settings: ${item.name}`}>Review series settings</Link></div>
         </div>,
       };
     }),
-    ...unscheduledSeries.map((item): AttentionItem => ({
-      id: `series:${item.id}`, type: 'Schedule',
-      content: <div className="correspondent-attention-line correspondent-attention-compact">
-        <div className="correspondent-attention-copy"><strong>{item.name}</strong></div>
-        <div className="correspondent-attention-end"><span className="correspondents-status review">No active schedule</span><Link to={`/coverage/series/${encodeURIComponent(item.id)}/settings`} aria-label={`${policies.some((policy) => policy.series_id === item.id) ? 'Review schedules' : 'Configure schedule'}: ${item.name}`}>{policies.some((policy) => policy.series_id === item.id) ? 'Review schedules' : 'Configure schedule'}</Link></div>
-      </div>,
-    })),
     ...otherCoverageItems.map((item) => coverageItem(item, false)),
     ...reviewActions.map((item) => actionItem(item, false)),
     ...reviewPayments.map((item) => paymentItem(item, false)),
@@ -378,11 +366,7 @@ export default function CorrespondentWorkspace() {
           <div className="correspondent-detail-grid">
           <section className="correspondent-series-panel" id="correspondent-series" aria-label="Series">
             <div className="correspondent-recent-heading"><div><h2>Series <span className="correspondent-subcount">{series.length}</span></h2><p>Coverage and recent evidence</p></div><Link to={`/sources/${sourceId}/series/new`}>Set up a series</Link></div>
-            {series.length ? series.map((item) => {
-              const itemPolicies = policies.filter((policy) => policy.series_id === item.id);
-              return <SeriesBlock key={item.id} source={source} series={item} policies={itemPolicies} coverageError={coverageError} documents={currentDocuments} onPreview={setPreview} occurrences={occurrences.filter((occurrence) => itemPolicies.some((policy) => policy.id === occurrence.expectation_id))} />;
-            }) : <p className="correspondents-empty">No reviewed series yet. Analyze documents or set up a series to get started.</p>}
-            {standalone.length ? <section className="correspondents-group"><h2>Series needing review</h2>{standalone.map((policy) => <article className="correspondents-row" key={policy.id}><div><strong>{policy.name}</strong><p>{policy.series_id ? 'Linked series unavailable' : 'Schedule without a reviewed series'} · {humanize(policy.status)}</p></div><Link to={scheduleLink(sourceId, policy, false)}>Review schedule</Link></article>)}</section> : null}
+            {series.length ? series.map((item) => <SeriesBlock key={item.id} source={source} series={item} coverageError={coverageError} documents={currentDocuments} onPreview={setPreview} occurrences={occurrences.filter((occurrence) => occurrence.series_id === item.id)} />) : <p className="correspondents-empty">No reviewed series yet. Analyze documents or set up a series to get started.</p>}
             <details className="correspondent-assignment" open={unassignedOpen} onToggle={(event) => setUnassignedOpen(event.currentTarget.open)}>
               <summary>Documents not assigned to a series</summary>
               {unassignedOpen ? documentsLoading || documentsSourceId !== sourceId ? <p role="status">Loading documents…</p> : documentsError ? <p>Documents are unavailable; retry in Recent documents.</p> :
@@ -423,7 +407,7 @@ export default function CorrespondentWorkspace() {
           <section className="correspondent-activity" aria-label="Tyrion relationships" id="correspondent-relationships">
             <h2>Tyrion relationships</h2>
             {currentSignals?.error ? <p role="alert">Relationships unavailable: {currentSignals.error} <Button onClick={() => setSignalsRevision((value) => value + 1)}>Retry relationships</Button></p> : !currentSignals?.signals ? <p role="status">Loading associated relationships…</p> : currentSignals.signals.length ? <ul>
-              {currentSignals.signals.map((signal) => <li key={signal.id}>{signal.relationship?.safe_label || signal.display_hint} · {signal.kind === 'accountStatementCandidate' ? 'Account' : 'Obligation'} · {humanize(signal.relationship?.resolution ?? 'unresolved')} · {signal.active ? 'Active evidence' : 'Inactive evidence'}{signal.relationship?.expectation_ids.length ? ` · ${signal.relationship.expectation_ids.length} linked schedules` : ' · Correspondent context'}</li>)}
+              {currentSignals.signals.map((signal) => <li key={signal.id}>{signal.relationship?.safe_label || signal.display_hint} · {signal.kind === 'accountStatementCandidate' ? 'Account' : 'Obligation'} · {humanize(signal.relationship?.resolution ?? 'unresolved')} · {signal.active ? 'Active evidence' : 'Inactive evidence'}{signal.relationship?.series_ids.length ? ` · ${signal.relationship.series_ids.length} linked series` : ' · Correspondent context'}</li>)}
             </ul> : <p>No associated Tyrion account or obligation was returned for this correspondent.</p>}
             <p>Relationship records are context, not payment confirmation. <Link to={`${correspondentTarget(sourceId)}/relationships`}>Review this correspondent's relationships</Link></p>
             <CorrespondentPayeeSuggestions key={sourceId} correspondentId={sourceId} />

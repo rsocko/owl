@@ -26,6 +26,7 @@ const NAV_ENTRIES: NavEntry[] = [
     items: [
       { to: '/document-views', label: 'Document Views' },
       { to: '/correspondents-home', label: 'Correspondents' },
+      { to: '/series', label: 'Series' },
       { to: '/attention', label: 'All attention' },
       { to: '/tyrion-relationships', label: 'Tyrion relationships' },
       { to: '/coverage', label: 'Document Coverage' },

@@ -77,8 +77,35 @@ export interface DocumentSeries {
   expected_payment_mode?: 'autopay' | 'manual' | null;
   document_ids: number[];
   membership_revision: number;
+  schedule?: SeriesSchedule | null;
+  schedule_review_required?: boolean;
+  migration_review_required?: boolean;
   created_at: string;
   updated_at: string;
+}
+
+export interface SeriesDocumentAssignment {
+  document_id: number;
+  is_member: boolean;
+  legacy_period: { period_key: string; document_date: string | null } | null;
+  confirmed: SeriesPeriodMatch[];
+  candidates: SeriesPeriodMatch[];
+  pending: { occurrence_id: string; period_key: string; document_date: string | null; schedule_status: DocumentExpectation['status'] }[];
+}
+
+export interface SeriesAssignmentHistory {
+  series_id: string;
+  assignments: SeriesDocumentAssignment[];
+}
+
+export interface SeriesPeriodMatch {
+  occurrence_id: string | null;
+  period_key: string;
+  document_date: string | null;
+  schedule_status: DocumentExpectation['status'];
+  is_primary: boolean;
+  provenance: string | null;
+  review_required: boolean;
 }
 
 export interface SeriesSuggestion {
@@ -242,11 +269,13 @@ export interface DocumentExpectation {
   };
 }
 
+export type SeriesSchedule = Omit<DocumentExpectation,
+  'id' | 'source_correspondent_id' | 'series_id' | 'kind' | 'schedule_review_required' | 'updated_at'>;
+
 export interface ExternalSignalRelationship {
   signal_id: string;
   source_correspondent_id?: number | null;
   series_ids: string[];
-  expectation_ids: string[];
   resolution: 'unresolved' | 'linked' | 'not_expected' | 'deferred';
   safe_label?: string | null;
   revisit_date?: string | null;
@@ -278,10 +307,10 @@ export interface AcquisitionSource {
 
 export interface CoverageOccurrence {
   id: string;
-  expectation_id: string;
+  series_id: string;
   source_correspondent_id: number;
   source_name: string;
-  expectation_name: string;
+  schedule_name: string;
   kind: DocumentKind;
   period_key: string;
   due_start: string;
@@ -305,8 +334,7 @@ export interface CoveragePeriodReview extends CoverageOccurrence {
 
 export interface CoverageOccurrenceDetail {
   occurrence: CoverageOccurrence;
-  expectation: DocumentExpectation;
-  series?: DocumentSeries | null;
+  series: DocumentSeries;
   recent_document_ids: number[];
   human_confirmation?: {
     document_id: number;

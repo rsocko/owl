@@ -8,6 +8,7 @@ import DashboardView from './pages/DashboardView';
 import CorrectionHistory from './pages/CorrectionHistory';
 import DocumentCoverage from './pages/DocumentCoverage';
 import DocumentSeriesDetail from './pages/DocumentSeriesDetail';
+import SeriesList from './pages/SeriesList';
 import Correspondents from './pages/Correspondents';
 import CorrespondentWorkspace from './pages/CorrespondentWorkspace';
 import CorrespondentWorkflowUnavailable from './pages/CorrespondentWorkflowUnavailable';
@@ -118,6 +119,7 @@ function AppShell() {
             <Route path="/document-views/:documentId" element={<BrowseDocumentDetail />} />
             <Route path="/corrections" element={<CorrectionHistory />} />
             <Route path="/coverage" element={<DocumentCoverage />} />
+            <Route path="/series" element={<SeriesList />} />
             <Route path="/coverage/series/:seriesId" element={<DocumentSeriesDetail />} />
             <Route path="/coverage/series/:seriesId/settings" element={<SeriesSettings />} />
             <Route path="/statements" element={<LegacyStatementsRedirect />} />
@@ -147,6 +149,7 @@ function AppShell() {
             <Route path="/actions/operations" element={<ActionQueueOperations />} />
             <Route path="/actions/:actionId" element={<CanonicalActionRedirect />} />
             <Route path="/needs-review" element={<DocumentWorkspace mode="review" />} />
+            <Route path="/needs-review/series" element={<Navigate to="/needs-review?type=source_coverage" replace />} />
             <Route path="/mobile-triage" element={<MobileTriage />} />
             <Route path="/inbox-review" element={<LegacyRouteRedirect to="/inbox" />} />
             <Route path="/inbox-review/:documentId" element={<LegacyInboxRedirect />} />

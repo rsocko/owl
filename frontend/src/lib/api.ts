@@ -280,6 +280,10 @@ export const endpoints = {
       api.post(`/api/sources/${correspondentId}/series-analysis/dismiss`, { document_ids: documentIds }),
     series: (correspondentId?: number) =>
       api.get(`/api/series${correspondentId ? `?correspondent_id=${correspondentId}` : ''}`),
+    seriesAssignments: (seriesId: string) =>
+      api.get<import('./documentSources').SeriesDocumentAssignment[]>(`/api/series/${encodeURIComponent(seriesId)}/assignments`),
+    allSeriesAssignments: () =>
+      api.get<import('./documentSources').SeriesAssignmentHistory[]>('/api/series/assignments'),
     setupSeries: (body: unknown) => api.post('/api/series/setup', body),
     getSeriesSetup: (requestId: string) => api.get(`/api/series/setup-requests/${encodeURIComponent(requestId)}`),
     createSeries: (body: unknown) => api.post('/api/series', body),
@@ -288,6 +292,8 @@ export const endpoints = {
     applySeriesCorrection: (seriesId: string, body: unknown) => api.post(`/api/series/${seriesId}/correction/apply`, body),
     addSeriesMembers: (seriesId: string, documentIds: number[]) =>
       api.post(`/api/series/${seriesId}/members`, { document_ids: documentIds }),
+    updateSeriesSchedule: (seriesId: string, body: unknown) =>
+      api.patch(`/api/series/${encodeURIComponent(seriesId)}/schedule`, body),
     expectations: (correspondentId?: number) =>
       api.get(`/api/expectations${correspondentId ? `?correspondent_id=${correspondentId}` : ''}`),
     coverageEligibility: (expectationId: string) =>

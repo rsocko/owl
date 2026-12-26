@@ -10,15 +10,15 @@ vi.mock('../lib/api', () => ({ endpoints: {
   statements: { documentThumb: (id: string) => `/thumb/${id}`, documentPreview: (id: string) => `/preview/${id}` },
 }, api: { get: mocks.get, post: mocks.post } }));
 const source = { correspondent_id: 1, current_name: 'Harbor Bank', review_state: 'needs_review', disposition: null, aliases: [], reopen_reasons: ['new_document'], last_evidence_at: '2026-10-10', updated_at: '2026-10-10T00:00:00Z' };
-const series = { id: 's1', source_correspondent_id: 1, name: 'Checking', kind: 'statement', discriminator: '4821', document_ids: [101] };
 const policies = [
   { id: 'p1', source_correspondent_id: 1, series_id: 's1', name: 'Monthly statement', status: 'confirmed', cadence: { frequency: 'monthly' }, monitoring_mode: 'presence', expectation_mode: 'recurring', updated_at: '2026-10-10T00:00:00Z' },
   { id: 'p2', source_correspondent_id: 1, series_id: 's1', name: 'Annual statement', status: 'suggested', cadence: { frequency: 'annual' }, monitoring_mode: 'none', expectation_mode: 'recurring', updated_at: '2026-10-10T00:00:00Z' },
   { id: 'p3', source_correspondent_id: 1, series_id: null, name: 'Standalone notice', status: 'confirmed', expectation_mode: 'one_off', monitoring_mode: 'deadline', updated_at: '2026-10-10T00:00:00Z' },
 ];
+const series = { id: 's1', source_correspondent_id: 1, name: 'Checking', kind: 'statement', discriminator: '4821', document_ids: [101], schedule: policies[0] };
 const occurrences = [
-  { id: 'o1', expectation_id: 'p1', source_correspondent_id: 1, source_name: 'Harbor Bank', expectation_name: 'Monthly statement', state: 'missing', kind: 'statement', importance: 'routine', period_key: '2026-10', due_start: '2026-10-01', due_end: '2026-10-31' },
-  { id: 'o2', expectation_id: 'p1', source_correspondent_id: 1, source_name: 'Harbor Bank', expectation_name: 'Monthly statement', state: 'fulfilled', kind: 'statement', importance: 'routine', period_key: '2026-09', due_start: '2026-09-01', due_end: '2026-09-30' },
+  { id: 'o1', series_id: 's1', source_correspondent_id: 1, source_name: 'Harbor Bank', schedule_name: 'Monthly statement', state: 'missing', kind: 'statement', importance: 'routine', period_key: '2026-10', due_start: '2026-10-01', due_end: '2026-10-31' },
+  { id: 'o2', series_id: 's1', source_correspondent_id: 1, source_name: 'Harbor Bank', schedule_name: 'Monthly statement', state: 'fulfilled', kind: 'statement', importance: 'routine', period_key: '2026-09', due_start: '2026-09-01', due_end: '2026-09-30' },
 ];
 function renderWorkspace(path = '/correspondents-home/1') {
   return render(<MemoryRouter initialEntries={[path]}><Routes><Route path="/correspondents-home/:correspondentId" element={<CorrespondentWorkspace />} /></Routes></MemoryRouter>);
@@ -194,7 +194,7 @@ describe('Correspondent workspace', () => {
     expect(screen.getByRole('dialog', { name: 'Correspondent settings' })).toBeInTheDocument();
     finish({ ...source, category: 'Utilities' });
     await within(dialog).findByText('Correspondent settings saved.');
-    expect(within(dialog).getByRole('button', { name: 'Close' })).toBeEnabled();
+    await waitFor(() => expect(within(dialog).getByRole('button', { name: 'Close' })).toBeEnabled());
   });
 
   it('shows matching as unavailable without hiding the other settings', async () => {
@@ -207,26 +207,25 @@ describe('Correspondent workspace', () => {
     expect(await within(screen.getByRole('dialog', { name: 'Correspondent settings' })).findByRole('alert')).toHaveTextContent('Paperless offline');
   });
 
-  it('shows source and series attention and preserves each schedule separately', async () => {
+  it('shows source and series coverage attention without inventing schedules', async () => {
     renderWorkspace();
     expect(await screen.findByRole('heading', { name: 'Harbor Bank' })).toBeInTheDocument();
     const attention = screen.getByRole('region', { name: 'Items needing attention' });
     expect(within(attention).getByText('Monthly statement · 2026-10')).toBeInTheDocument();
     expect(within(attention).getByRole('link', { name: 'Inspect coverage: Checking · Monthly statement · 2026-10' })).toHaveAttribute('href', '/coverage?occurrence=o1');
-    expect(within(attention).getByRole('link', { name: 'Review schedule: Checking · Annual statement' })).toHaveAttribute('href', '/coverage/series/s1/settings');
-    expect(within(attention).getByRole('link', { name: 'Review schedule: Standalone notice' })).toHaveAttribute('href', '/sources/1/series/review/p3');
+    expect(within(attention).queryByRole('link', { name: /Review series settings:/ })).not.toBeInTheDocument();
     expect(await screen.findByRole('button', { name: 'View Unassigned notice' })).toBeInTheDocument();
   });
 
   it('shows matching series and schedule names once in each attention row', async () => {
-    mocks.expectations.mockResolvedValue([{ ...policies[0], name: 'Checking', schedule_review_required: true }]);
-    mocks.coverage.mockResolvedValue([{ ...occurrences[0], expectation_name: 'Checking' }]);
+    mocks.series.mockResolvedValue([{ ...series, schedule: { ...policies[0], name: 'Checking' }, schedule_review_required: true }]);
+    mocks.coverage.mockResolvedValue([{ ...occurrences[0], schedule_name: 'Checking' }]);
     renderWorkspace();
     const attention = await screen.findByRole('region', { name: 'Items needing attention' });
     const coverage = within(attention).getByRole('link', { name: 'Inspect coverage: Checking · 2026-10' });
-    const schedule = within(attention).getByRole('link', { name: 'Review schedule: Checking' });
+    const schedule = within(attention).getByRole('link', { name: 'Review series settings: Checking' });
     expect(coverage.closest('.correspondent-attention-line')).toHaveTextContent(/^Checking2026-10MissingInspect coverage$/);
-    expect(schedule.closest('.correspondent-attention-line')).toHaveTextContent(/^CheckingNeeds schedule reviewNeeds reviewReview schedule$/);
+    expect(schedule.closest('.correspondent-attention-line')).toHaveTextContent(/^CheckingNeeds schedule reviewNeeds reviewReview series settings$/);
     expect(coverage).toHaveAttribute('href', '/coverage?occurrence=o1');
     expect(schedule).toHaveAttribute('href', '/coverage/series/s1/settings');
   });
@@ -241,17 +240,17 @@ describe('Correspondent workspace', () => {
     renderWorkspace();
     const attention = await screen.findByRole('region', { name: 'Items needing attention' });
     const pages = within(attention).getByRole('navigation', { name: 'Attention pages' });
-    await within(pages).findByText('1–5 of 9');
+    await within(pages).findByText('1–5 of 7');
     expect(within(attention).getAllByRole('link', { name: /Inspect coverage: Checking · Monthly statement/ })).toHaveLength(5);
     expect(within(attention).queryByRole('link', { name: 'Review correspondent' })).not.toBeInTheDocument();
 
     fireEvent.click(within(pages).getByRole('button', { name: 'Next' }));
-    expect(within(pages).getByText('6–9 of 9')).toBeInTheDocument();
+    expect(within(pages).getByText('6–7 of 7')).toBeInTheDocument();
     expect(within(pages).getByRole('button', { name: 'Next' })).toBeDisabled();
     expect(within(attention).getByRole('link', { name: 'Review correspondent' })).toBeInTheDocument();
 
     fireEvent.change(within(attention).getByLabelText('Sort attention'), { target: { value: 'due' } });
-    expect(within(pages).getByText('1–5 of 9')).toBeInTheDocument();
+    expect(within(pages).getByText('1–5 of 7')).toBeInTheDocument();
     expect(within(attention).getAllByRole('link')[0]).toHaveAttribute('href', '/actions/9');
   });
 
@@ -305,8 +304,8 @@ describe('Correspondent workspace', () => {
   it('groups due coverage ahead of review items and includes unresolved linked signals once', async () => {
     mocks.coverage.mockResolvedValue([occurrences[0], occurrences[0]]);
     mocks.signals.mockResolvedValue([
-      { id: 'a', kind: 'accountStatementCandidate', active: true, display_hint: 'Checking', relationship: { source_correspondent_id: 1, resolution: 'unresolved', expectation_ids: [] } },
-      { id: 'b', kind: 'accountStatementCandidate', active: true, display_hint: 'Linked', relationship: { source_correspondent_id: 1, resolution: 'linked', expectation_ids: [] } },
+      { id: 'a', kind: 'accountStatementCandidate', active: true, display_hint: 'Checking', relationship: { source_correspondent_id: 1, resolution: 'unresolved', series_ids: [] } },
+      { id: 'b', kind: 'accountStatementCandidate', active: true, display_hint: 'Linked', relationship: { source_correspondent_id: 1, resolution: 'linked', series_ids: [] } },
     ]);
     renderWorkspace();
     const urgent = await screen.findByRole('region', { name: 'Due or missing' });
@@ -316,15 +315,14 @@ describe('Correspondent workspace', () => {
     expect(within(review).queryByText(/Linked · unresolved/)).not.toBeInTheDocument();
   });
 
-  it('surfaces anchor reviews, unscheduled series and pending period proposals locally', async () => {
-    mocks.series.mockResolvedValue([series, { ...series, id: 's2', name: 'Savings' }]);
-    mocks.expectations.mockResolvedValue([{ ...policies[0], schedule_review_required: true }]);
+  it('surfaces anchor reviews and pending proposals without flagging an unscheduled series', async () => {
+    mocks.series.mockResolvedValue([{ ...series, schedule_review_required: true }, { ...series, id: 's2', name: 'Savings', schedule: null }]);
     mocks.coverage.mockResolvedValue([{ ...occurrences[0], pending_document_id: 102 }]);
     renderWorkspace();
     const attention = await screen.findByRole('region', { name: 'Items needing attention' });
     expect(within(attention).getByText(/Needs schedule review/)).toBeInTheDocument();
-    expect(within(attention).getByRole('link', { name: 'Review schedule: Checking · Monthly statement' })).toHaveAttribute('href', '/coverage/series/s1/settings');
-    expect(within(attention).getByRole('link', { name: 'Configure schedule: Savings' })).toHaveAttribute('href', '/coverage/series/s2/settings');
+    expect(within(attention).getByRole('link', { name: 'Review series settings: Checking' })).toHaveAttribute('href', '/coverage/series/s1/settings');
+    expect(within(attention).queryByText('Savings')).not.toBeInTheDocument();
     expect(within(attention).getByText(/Pending proposal: Paperless #102/)).toBeInTheDocument();
     fireEvent.click(await within(attention).findByText('Preview evidence (1)'));
     expect(await within(attention).findByText('Proposed evidence · not confirmed for this period')).toBeInTheDocument();
@@ -337,7 +335,7 @@ describe('Correspondent workspace', () => {
     await screen.findByRole('heading', { name: 'Harbor Bank' });
     const seriesView = screen.getByRole('region', { name: 'Series' });
     expect(within(seriesView).getByRole('link', { name: 'Coverage periods' })).toHaveAttribute('href', '/coverage/series/s1');
-    expect(within(seriesView).getByRole('link', { name: 'Review schedules' })).toHaveAttribute('href', '/coverage/series/s1/settings');
+    expect(within(seriesView).getByRole('link', { name: 'Review series settings' })).toHaveAttribute('href', '/coverage/series/s1/settings');
     expect(screen.queryByRole('button', { name: 'Timeline' })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'All documents' })).not.toBeInTheDocument();
     fireEvent.click(await within(seriesView).findByRole('button', { name: /Preview October statement/ }));
@@ -394,8 +392,8 @@ describe('Correspondent workspace', () => {
 
   it('shows only this correspondent’s linked Tyrion context and provides a scoped review link', async () => {
     mocks.signals.mockResolvedValue([
-      { id: 'a', kind: 'accountStatementCandidate', active: true, display_hint: 'Checking', relationship: { source_correspondent_id: 1, safe_label: 'Harbor checking', expectation_ids: ['p1'] } },
-      { id: 'b', kind: 'recurringDocumentCandidate', active: true, display_hint: 'Other account', relationship: { source_correspondent_id: 2, expectation_ids: [] } },
+      { id: 'a', kind: 'accountStatementCandidate', active: true, display_hint: 'Checking', relationship: { source_correspondent_id: 1, safe_label: 'Harbor checking', series_ids: ['s1'] } },
+      { id: 'b', kind: 'recurringDocumentCandidate', active: true, display_hint: 'Other account', relationship: { source_correspondent_id: 2, series_ids: [] } },
     ]);
     renderWorkspace();
     const relationships = await screen.findByRole('region', { name: 'Tyrion relationships' });
@@ -554,9 +552,9 @@ describe('Correspondent workspace', () => {
     const attention = await screen.findByRole('region', { name: 'Items needing attention' });
     expect(await within(attention).findByText(/2 matches/)).toBeInTheDocument();
     expect(within(within(attention).getByRole('region', { name: 'Due or missing' })).getByRole('link', { name: 'Review payment action' })).toHaveAttribute('href', '/actions/7');
-    fireEvent.click(within(attention).getByRole('button', { name: 'Next' }));
     expect(within(attention).getByText(/Review notice/)).toBeInTheDocument();
     expect(within(attention).getByRole('link', { name: 'Review payment' })).toHaveAttribute('href', '/document-views/102?reviewPayment=1');
+    fireEvent.click(within(attention).getByRole('button', { name: 'Next' }));
     expect(await within(attention).findByText(/Possible series/)).toBeInTheDocument();
     fireEvent.click(within(attention).getByRole('button', { name: 'Review possible series' }));
     const review = await screen.findByRole('region', { name: 'Review selected proposal' });

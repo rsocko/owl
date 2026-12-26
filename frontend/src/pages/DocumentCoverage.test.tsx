@@ -5,7 +5,8 @@ import DocumentCoverage from './DocumentCoverage';
 
 const mocks = vi.hoisted(() => ({
   list: vi.fn(),
-  expectations: vi.fn(),
+  series: vi.fn(),
+  updateSeriesSchedule: vi.fn(),
   detail: vi.fn(),
   nearMatches: vi.fn(),
   extendGrace: vi.fn(),
@@ -20,8 +21,8 @@ vi.mock('../lib/api', () => ({
   endpoints: {
     coverage: mocks,
     documentSources: {
-      expectations: mocks.expectations,
-      updateExpectation: vi.fn(),
+      series: mocks.series,
+      updateSeriesSchedule: mocks.updateSeriesSchedule,
     },
   },
 }));
@@ -34,10 +35,10 @@ vi.mock('../components/DocumentViewerModal', () => ({
 const rows = [
   {
     id: 'missing-tax',
-    expectation_id: 'tax-policy',
+    series_id: 'tax-series',
     source_correspondent_id: 1,
     source_name: 'County Tax Office',
-    expectation_name: 'Annual assessment',
+    schedule_name: 'Annual assessment',
     kind: 'tax_document',
     period_key: '2026',
     due_start: '2026-02-01',
@@ -53,10 +54,10 @@ const rows = [
   },
   {
     id: 'statement',
-    expectation_id: 'statement-policy',
+    series_id: 'statement-series',
     source_correspondent_id: 2,
     source_name: 'Harbor Bank',
-    expectation_name: 'Monthly checking',
+    schedule_name: 'Monthly checking',
     kind: 'statement',
     period_key: '2026-10',
     due_start: '2026-10-20',
@@ -72,10 +73,10 @@ const rows = [
   },
   {
     id: 'renewal',
-    expectation_id: 'renewal-policy',
+    series_id: 'renewal-series',
     source_correspondent_id: 3,
     source_name: 'Pine Mutual',
-    expectation_name: 'Homeowners renewal',
+    schedule_name: 'Homeowners renewal',
     kind: 'renewal',
     period_key: '2026',
     due_start: '2026-10-01',
@@ -91,10 +92,10 @@ const rows = [
   },
   {
     id: 'invoice',
-    expectation_id: 'invoice-policy',
+    series_id: 'invoice-series',
     source_correspondent_id: 4,
     source_name: 'Cedar Dental',
-    expectation_name: 'Patient invoice',
+    schedule_name: 'Patient invoice',
     kind: 'invoice',
     period_key: 'arrival',
     due_start: '2026-10-01',
@@ -113,35 +114,29 @@ const rows = [
 describe('DocumentCoverage', () => {
   beforeEach(() => {
     mocks.list.mockReset().mockResolvedValue(rows);
-    mocks.expectations.mockReset().mockResolvedValue([]);
+    mocks.series.mockReset().mockResolvedValue([]);
+    mocks.updateSeriesSchedule.mockReset().mockResolvedValue({});
     mocks.detail.mockReset().mockResolvedValue({
       occurrence: rows[0],
-      expectation: {
-        id: 'tax-policy',
-        source_correspondent_id: 1,
-        series_id: 'tax-series',
-        name: 'Annual assessment',
-        kind: 'tax_document',
-        expectation_mode: 'recurring',
-        status: 'confirmed',
-        importance: 'critical',
-        monitoring_mode: 'presence',
-        grace_period_days: 3,
-        acquisition_notes: 'Download the assessment from the county portal.',
-        evidence: { source: 'user', reason_codes: ['user_confirmed'], sample_size: 1 },
-      },
       series: {
         id: 'tax-series',
         source_correspondent_id: 1,
         name: 'Property assessment',
         kind: 'tax_document',
         document_ids: [10],
+        schedule: {
+          name: 'Annual assessment', expectation_mode: 'recurring', status: 'confirmed',
+          importance: 'critical', monitoring_mode: 'presence', grace_period_days: 3,
+          acquisition_notes: 'Download the assessment from the county portal.',
+          evidence: { source: 'user', reason_codes: ['user_confirmed'], sample_size: 1 },
+        },
         membership_revision: 1,
         created_at: '2026-01-01',
         updated_at: '2026-01-01',
       },
       recent_document_ids: [10],
     });
+
     mocks.nearMatches.mockReset().mockResolvedValue([
       {
         document_id: 77,
@@ -157,6 +152,40 @@ describe('DocumentCoverage', () => {
     mocks.restore.mockReset().mockResolvedValue({});
     mocks.recognition.mockReset().mockResolvedValue({ conflicts: [], unverified: [] });
     mocks.discardRecognition.mockReset().mockResolvedValue({});
+  });
+
+  it('opens a linked occurrence outside the current ledger window', async () => {
+    const detail = await mocks.detail();
+    const future = { ...rows[0], id: 'future', state: 'upcoming', period_key: '2027', due_start: '2027-01-01', due_end: '2027-01-15' };
+    mocks.detail.mockResolvedValue({ ...detail, occurrence: future });
+    render(<MemoryRouter initialEntries={['/coverage?occurrence=future']}><DocumentCoverage /></MemoryRouter>);
+    expect(await screen.findByRole('complementary', { name: 'Coverage detail for Annual assessment' })).toBeInTheDocument();
+    expect(screen.queryByText(/could not be loaded/)).not.toBeInTheDocument();
+    expect(mocks.detail).toHaveBeenCalledWith('future');
+  });
+
+  it('labels historical coverage as paused during series migration review', async () => {
+    const detail = await mocks.detail();
+    const historical = { ...rows[0], id: 'historical', state: 'missing' };
+    mocks.detail.mockResolvedValue({ ...detail, occurrence: historical, series: { ...detail.series, id: 'series-a', migration_review_required: true } });
+    render(<MemoryRouter initialEntries={['/coverage?occurrence=historical']}><DocumentCoverage /></MemoryRouter>);
+    expect(await screen.findByText('Monitoring paused for migration review')).toBeInTheDocument();
+    expect(screen.getByText('Last recorded state: Missing. It may predate the pause.')).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Review series settings' })).toHaveAttribute('href', '/coverage/series/series-a/settings');
+    expect(screen.queryByRole('button', { name: 'Skip this period' })).not.toBeInTheDocument();
+  });
+
+  it('reports an unavailable linked occurrence rather than silently hiding it', async () => {
+    mocks.detail.mockRejectedValue(new Error('Period unavailable'));
+    render(<MemoryRouter initialEntries={['/coverage?occurrence=future']}><DocumentCoverage /></MemoryRouter>);
+    expect(await screen.findByRole('alert')).toHaveTextContent('Period unavailable');
+  });
+
+  it('still opens a linked occurrence when the ledger evaluation is unavailable', async () => {
+    mocks.list.mockRejectedValue(new Error('Evaluation offline'));
+    render(<MemoryRouter initialEntries={['/coverage?occurrence=missing-tax']}><DocumentCoverage /></MemoryRouter>);
+    expect(await screen.findByRole('alert')).toHaveTextContent('Evaluation offline');
+    expect(await screen.findByRole('complementary', { name: 'Coverage detail for Annual assessment' })).toBeInTheDocument();
   });
 
   it('filters coverage across document kinds and states', async () => {
@@ -177,7 +206,7 @@ describe('DocumentCoverage', () => {
   it('supports occurrence recovery without claiming connector fulfillment', async () => {
     render(<MemoryRouter><DocumentCoverage /></MemoryRouter>);
     fireEvent.click((await screen.findAllByText('County Tax Office')).find((element) => element.tagName === 'STRONG')!);
-    expect(await screen.findByText('Expectation and evidence')).toBeInTheDocument();
+    expect(await screen.findByText('Schedule and evidence')).toBeInTheDocument();
     expect(screen.getByText('Download the assessment from the county portal.')).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole('button', { name: 'Inspect near matches' }));
@@ -188,15 +217,21 @@ describe('DocumentCoverage', () => {
     await waitFor(() => expect(mocks.reassign).toHaveBeenCalledWith('missing-tax', 77, '2026-02-18', [], { conflicts: [], unverified: [] }, { confirm_by_user: true, covered_start: null, covered_end: null }));
   });
 
+  it('retires the owning series schedule rather than an expectation', async () => {
+    render(<MemoryRouter initialEntries={['/coverage?occurrence=missing-tax']}><DocumentCoverage /></MemoryRouter>);
+    fireEvent.click(await screen.findByRole('button', { name: 'Retire schedule' }));
+    await waitFor(() => expect(mocks.updateSeriesSchedule).toHaveBeenCalledWith('tax-series', { status: 'retired' }));
+  });
+
   it('shows advisory covered-date suggestions without changing the selected match', async () => {
     const detail = await mocks.detail();
     mocks.detail.mockResolvedValue({
       ...detail,
-      expectation: {
-        ...detail.expectation,
+      series: { ...detail.series, schedule: {
+        ...detail.series.schedule,
         cadence: { frequency: 'monthly', availability_delay_days: 0, grace_period_days: 0 },
         covered_period_convention: 'end_date',
-      },
+      } },
     });
     render(<MemoryRouter initialEntries={['/coverage?occurrence=missing-tax']}><DocumentCoverage /></MemoryRouter>);
     fireEvent.click(await screen.findByRole('button', { name: 'Inspect near matches' }));
@@ -214,12 +249,12 @@ describe('DocumentCoverage', () => {
     const detail = await mocks.detail();
     mocks.detail.mockResolvedValue({
       ...detail,
-      expectation: {
-        ...detail.expectation,
+      series: { ...detail.series, schedule: {
+        ...detail.series.schedule,
         cadence: {
           frequency: 'annual', anchor: { version: 1, month: 1 },
           availability_delay_days: 0, grace_period_days: 0,
-        },
+        } },
         covered_period_convention: 'end_date',
       },
     });
@@ -385,7 +420,7 @@ describe('DocumentCoverage', () => {
     render(<MemoryRouter><DocumentCoverage /></MemoryRouter>);
 
     fireEvent.click((await screen.findAllByText('Pine Mutual')).find((element) => element.tagName === 'STRONG')!);
-    expect(await screen.findByText('Expectation and evidence')).toBeInTheDocument();
+    expect(await screen.findByText('Schedule and evidence')).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /Skip this period|Restore missing warning/ })).not.toBeInTheDocument();
     fireEvent.click(screen.getAllByRole('button', { name: 'Close coverage detail' })[0]);
 
@@ -415,20 +450,18 @@ describe('DocumentCoverage', () => {
   });
 
   it('shows schedule-review links even when the schedule has no coverage occurrence', async () => {
-    mocks.expectations.mockResolvedValue([
+    mocks.series.mockResolvedValue([
       {
-        id: 'quarterly-policy',
+        id: 'quarterly-series',
         source_correspondent_id: 12,
-        series_id: 'quarterly-series',
         name: 'Quarterly employer statement',
         kind: 'statement',
         status: 'confirmed',
         schedule_review_required: true,
       },
       {
-        id: 'annual-policy',
+        id: 'annual-series',
         source_correspondent_id: 13,
-        series_id: null,
         name: 'Annual county assessment',
         kind: 'tax_document',
         status: 'confirmed',
@@ -446,7 +479,7 @@ describe('DocumentCoverage', () => {
     );
     expect(screen.getByRole('link', { name: 'Review schedule for Annual county assessment' })).toHaveAttribute(
       'href',
-      '/sources/13/series/review/annual-policy',
+      '/coverage/series/annual-series/settings',
     );
   });
 
@@ -461,9 +494,9 @@ describe('DocumentCoverage', () => {
   });
 
   it('shows when schedule-review status cannot be loaded', async () => {
-    mocks.expectations.mockRejectedValueOnce(new Error('Expectation service is unavailable'));
+    mocks.series.mockRejectedValueOnce(new Error('Series service is unavailable'));
     render(<MemoryRouter><DocumentCoverage /></MemoryRouter>);
-    expect(await screen.findByRole('alert')).toHaveTextContent('Expectation service is unavailable');
+    expect(await screen.findByRole('alert')).toHaveTextContent('Series service is unavailable');
     expect(screen.getByRole('button', { name: 'Retry' })).toBeEnabled();
   });
 
@@ -476,8 +509,8 @@ describe('DocumentCoverage', () => {
 
   it('opens the requested occurrence and closes it without reopening', async () => {
     render(<MemoryRouter initialEntries={['/coverage?occurrence=missing-tax']}><DocumentCoverage /></MemoryRouter>);
-    expect(await screen.findByText('Expectation and evidence')).toBeInTheDocument();
+    expect(await screen.findByText('Schedule and evidence')).toBeInTheDocument();
     fireEvent.click(screen.getAllByRole('button', { name: 'Close coverage detail' })[0]);
-    await waitFor(() => expect(screen.queryByText('Expectation and evidence')).not.toBeInTheDocument());
+    await waitFor(() => expect(screen.queryByText('Schedule and evidence')).not.toBeInTheDocument());
   });
 });
