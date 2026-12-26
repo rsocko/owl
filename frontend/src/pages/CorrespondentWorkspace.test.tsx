@@ -261,17 +261,14 @@ describe('Correspondent workspace', () => {
     expect(screen.getByRole('heading', { name: 'Harbor Bank' })).toBeInTheDocument();
   });
 
-  it('switches back to series and scrolls to the workspace tabs', async () => {
+  it('scrolls to the series panel from the overview', async () => {
     renderWorkspace();
     await screen.findByRole('heading', { name: 'Harbor Bank' });
-    fireEvent.click(screen.getByRole('button', { name: 'Timeline' }));
-    const tabs = screen.getByRole('group', { name: 'Correspondent workspace' });
+    const panel = screen.getByRole('region', { name: 'Series' });
     const scroll = vi.fn();
-    Object.defineProperty(tabs, 'scrollIntoView', { value: scroll, configurable: true });
+    Object.defineProperty(panel, 'scrollIntoView', { value: scroll, configurable: true });
     expect(fireEvent.click(screen.getByRole('link', { name: /Reviewed series/ }))).toBe(false);
     await waitFor(() => expect(scroll).toHaveBeenCalledWith({ behavior: 'smooth', block: 'start' }));
-    expect(screen.getByRole('button', { name: 'Series' })).toHaveAttribute('aria-pressed', 'true');
-    expect(screen.getByRole('region', { name: 'Series' })).toBeInTheDocument();
   });
 
   it('groups due coverage ahead of review items and includes unresolved linked signals once', async () => {
@@ -304,21 +301,16 @@ describe('Correspondent workspace', () => {
     expect(screen.getByTitle('Preview of Unassigned notice')).toHaveAttribute('src', '/preview/102');
   });
 
-  it('shows actual periods and allows real document previews', async () => {
+  it('links each series to its coverage and settings and previews the latest document', async () => {
     renderWorkspace();
     await screen.findByRole('heading', { name: 'Harbor Bank' });
     const seriesView = screen.getByRole('region', { name: 'Series' });
-    fireEvent.click(within(seriesView).getByText('Schedules and coverage'));
-    expect(within(seriesView).getByRole('link', { name: /2026-10.*Missing/ })).toHaveAttribute('href', '/coverage?occurrence=o1');
-    expect(within(seriesView).getByRole('link', { name: /2026-09.*Fulfilled/ })).toHaveAttribute('href', '/coverage?occurrence=o2');
-    fireEvent.click(screen.getByRole('button', { name: 'Timeline' }));
-    const timeline = screen.getByRole('region', { name: 'Coverage timeline' });
-    expect(within(timeline).getByText('2026-09')).toBeInTheDocument();
-    expect(within(timeline).getByText('2026-10')).toBeInTheDocument();
-    expect(within(timeline).getAllByText('No evaluated periods returned for this schedule.')).toHaveLength(2);
-    fireEvent.click(screen.getByRole('button', { name: 'All documents' }));
-    fireEvent.click(await within(screen.getByRole('region', { name: 'All documents' })).findByRole('button', { name: 'View document: Unassigned notice' }));
-    expect(screen.getByTitle('Preview of Unassigned notice')).toHaveAttribute('src', '/preview/102');
+    expect(within(seriesView).getByRole('link', { name: 'Coverage periods' })).toHaveAttribute('href', '/coverage/series/s1');
+    expect(within(seriesView).getByRole('link', { name: 'Review schedules' })).toHaveAttribute('href', '/coverage/series/s1/settings');
+    expect(screen.queryByRole('button', { name: 'Timeline' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'All documents' })).not.toBeInTheDocument();
+    fireEvent.click(await within(seriesView).findByRole('button', { name: /Preview October statement/ }));
+    expect(screen.getByTitle('Preview of October statement')).toHaveAttribute('src', '/preview/101');
   });
 
   it('exposes selected-document analysis from the real document list', async () => {
@@ -395,9 +387,7 @@ describe('Correspondent workspace', () => {
     renderWorkspace();
     expect(await screen.findByText(/Coverage offline/)).toBeInTheDocument();
     expect(await screen.findByText(/Paperless offline/)).toBeInTheDocument();
-    expect(screen.getByText('Coverage unavailable.')).toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: 'Timeline' }));
-    expect(screen.getByText('Coverage timeline unavailable.')).toBeInTheDocument();
+    expect(within(screen.getByRole('region', { name: 'Series' })).getByRole('link', { name: 'Coverage periods' })).toHaveAttribute('href', '/coverage/series/s1');
   });
 
   it('distinguishes candidate and recorded payment evidence from completed actions', async () => {
@@ -426,6 +416,10 @@ describe('Correspondent workspace', () => {
     expect(within(activity).getByText(/recorded matches do not complete an action/)).toBeVisible();
     expect(within(activity).getByText(/Document date is not necessarily the arrival date/)).toBeVisible();
     expect(within(activity).getByRole('link', { name: 'Review action' })).toHaveAttribute('href', '/actions/7');
+    const recent = screen.getByRole('region', { name: 'Recent documents' });
+    expect(within(recent).getByRole('link', { name: 'Possible payment · unconfirmed' })).toHaveAttribute('href', '/actions/7');
+    expect(within(recent).getByRole('link', { name: 'Recorded payment match' })).toHaveAttribute('href', '/document-views/102?reviewPayment=1');
+    expect(within(recent).queryByText('PAID')).not.toBeInTheDocument();
     fireEvent.click(within(activity).getByRole('button', { name: 'View document #102 for recorded match' }));
     expect(screen.getByTitle('Preview of Unassigned notice')).toHaveAttribute('src', '/preview/102');
   });
@@ -470,9 +464,11 @@ describe('Correspondent workspace', () => {
     const overview = screen.getByRole('navigation', { name: 'Correspondent overview' });
     expect(within(overview).getByRole('link', { name: /Documents/ })).toHaveAttribute('href', '/document-views?correspondent=1');
     expect(within(overview).getByText(/Oct 2026.*Nov 2026/)).toBeInTheDocument();
-    expect(within(screen.getByRole('region', { name: 'Recent documents' })).getByRole('link', { name: 'View all documents' })).toHaveAttribute('href', '/document-views?correspondent=1');
+    const recent = screen.getByRole('region', { name: 'Recent documents' });
+    expect(within(recent).getByRole('link', { name: 'View all documents' })).toHaveAttribute('href', '/document-views?correspondent=1');
+    expect(within(recent).getByText(/Statement/)).toBeInTheDocument();
+    expect(within(recent).getByRole('link', { name: 'Checking' })).toHaveAttribute('href', '/coverage/series/s1');
     expect(screen.getByText(/1 of 1 series monitored/)).toBeInTheDocument();
-    expect(screen.getByRole('link', { name: 'View all documents in this series' })).toHaveAttribute('href', '/document-views?correspondent=1&series=s1');
   });
 
   it('surfaces a possible payment without claiming it is confirmed or completing an action', async () => {
@@ -487,9 +483,8 @@ describe('Correspondent workspace', () => {
     expect(await within(attention).findByText('Possible payment')).toBeInTheDocument();
     expect(within(attention).getByText(/Unconfirmed/)).toBeInTheDocument();
     expect(within(attention).getByRole('link', { name: 'Review payment action' })).toHaveAttribute('href', '/actions/7');
-    const seriesView = screen.getByRole('region', { name: 'Series' });
-    expect(await within(seriesView).findByText(/Possible payment \(unconfirmed\)/)).toBeInTheDocument();
-    expect(within(seriesView).getByRole('link', { name: 'Review action' })).toHaveAttribute('href', '/actions/7');
+    const recent = screen.getByRole('region', { name: 'Recent documents' });
+    expect(await within(recent).findByRole('link', { name: 'Possible payment · unconfirmed' })).toHaveAttribute('href', '/actions/7');
     expect(mocks.post).not.toHaveBeenCalled();
   });
 

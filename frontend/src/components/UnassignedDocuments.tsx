@@ -84,7 +84,7 @@ export default function UnassignedDocuments({ correspondentId, documents, series
   const [busy, setBusy] = useState(false);
   const [selected, setSelected] = useState<number[]>([]);
   const [target, setTarget] = useState('');
-  const [filter, setFilter] = useState<Filter>('all');
+  const [filter, setFilter] = useState<Filter>('review');
   const [reviewedId, setReviewedId] = useState<number | null>(null);
   const [revision, setRevision] = useState(0);
   const [createRule, setCreateRule] = useState(false);
@@ -204,7 +204,7 @@ export default function UnassignedDocuments({ correspondentId, documents, series
     {!exclusions && !error ? <p role="status">Loading saved decisions…</p> : null}
     {exclusions ? <>
       <div className="unassigned-filters" role="group" aria-label="Unassigned document filter">
-        {([['all', 'All'], ['review', 'To review'], ['excluded', 'Not recurring']] as const).map(([value, label]) =>
+        {([['review', 'Unassigned'], ['excluded', 'Marked not recurring'], ['all', 'All']] as const).map(([value, label]) =>
           <button type="button" key={value} disabled={busy} aria-pressed={filter === value} onClick={() => changeFilter(value)}>{label}</button>)}
       </div>
       {visible.length ? <SourceDocumentList documents={visible} selected={selected} disabled={busy}

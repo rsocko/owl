@@ -188,8 +188,9 @@ This also applies to an excluded document in a confirmed series: unlike
 deterministic analysis, AI cannot constrain proposals to its existing series.
 Neither rejection nor restoration changes confirmed membership.
 
-On a correspondent's overview, **Documents not assigned to a series** lets
-you preview documents, add selected documents to an existing series, or mark
+At the end of **Series** on a correspondent's overview, **Documents not
+assigned to a series** lets you filter separately for **Unassigned** and
+**Marked not recurring**, preview documents, add selected documents to an existing series, or mark
 them not recurring. You can undo each saved decision, including earlier
 source-review decisions, from the same panel. A not-recurring decision is
 specific to the document; it does not automatically exclude similar future
@@ -208,7 +209,14 @@ open each document's related-workflow view; period confirmation remains
 optional and separate.
 
 The correspondent workspace puts **Needs attention**, **Series**, and
-**Recent documents** in the main column. On wide screens, Paperless source
+**Recent documents** in the main column. Series and recent documents appear
+side by side when the available column is wide enough and stack otherwise.
+Recent tiles show their reviewed series and document type when available.
+Payment indicators link to review and distinguish possible matches from
+recorded matches; the activity feed is limited and may be stale, so no indicator
+does not establish that no payment exists. **View all documents** opens the
+correspondent-filtered document browser, including its paging and filters.
+On wide screens, Paperless source
 details, Tyrion relationships, and recent activity sit beside them; on narrow
 screens, that context follows the main column. A series page shows
 the past year's evaluated periods and their associated document counts; open
