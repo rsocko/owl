@@ -110,6 +110,24 @@
 .correspondent-detail p { color: var(--text-muted); line-height: 1.5; }
 .correspondent-attention, .correspondent-activity, .correspondent-analysis { margin-top: 1.25rem; padding: 1rem 1.15rem; border: 1px solid var(--border); border-radius: .65rem; background: var(--card); }
 .correspondent-attention > p, .correspondent-activity p, .correspondent-analysis p { margin: .45rem 0 0; font-size: .85rem; }
+.correspondent-workspace-context .correspondent-relationships { list-style: none; margin: .65rem 0; padding: 0; border-bottom: 1px solid var(--border); }
+.correspondent-relationships > li { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: .65rem; padding: .65rem 0; }
+.correspondent-relationships > li + li { border-top: 1px solid var(--border); }
+.correspondent-relationship-icon { display: grid; place-items: center; width: 1.75rem; height: 1.75rem; border-radius: .4rem; background: var(--accent-bg); color: var(--accent); }
+.correspondent-relationship-heading { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: start; gap: .4rem; font-size: .875rem; font-weight: 700; }
+.correspondent-relationship-heading a { color: var(--text); text-underline-offset: .15em; }
+.correspondent-relationship-heading .correspondents-status { max-width: 8rem; padding: .15rem .45rem; color: color-mix(in srgb, var(--text) 55%, var(--accent)); font-size: .72rem; }
+.correspondent-relationship-heading .linked { background: var(--success-bg); color: color-mix(in srgb, var(--text) 70%, var(--success)); }
+.correspondent-relationship-heading :is(.inactive, .not_expected, .deferred) { background: var(--bg); color: var(--text-muted); }
+.correspondent-relationship-copy { overflow-wrap: anywhere; }
+.correspondent-relationship-context { display: block; margin-top: .2rem; color: var(--text-muted); font-size: .8rem; }
+.correspondent-relationship-actions { display: flex; flex-wrap: wrap; gap: .2rem .65rem; margin-top: .2rem; font-size: .8rem; }
+.correspondent-relationship-actions a { display: inline-flex; align-items: center; min-height: 1.5rem; }
+.correspondent-relationship-review-link { display: flex; align-items: center; justify-content: space-between; gap: .5rem; min-height: 1.5rem; font-weight: 600; }
+.correspondent-relationship-actions a, a.correspondent-relationship-review-link { color: color-mix(in srgb, var(--text) 45%, var(--accent)); }
+.correspondent-relationships a:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.correspondent-relationship-review > nav { display: flex; flex-wrap: wrap; gap: .5rem 1rem; }
+.correspondent-relationship-review > nav a[aria-current] { font-weight: 700; }
 .activity-header { display: flex; align-items: baseline; justify-content: space-between; gap: .25rem 1.5rem; flex-wrap: wrap; margin-bottom: .8rem; }
 .correspondent-detail .activity-header h2 { margin: 0; }
 .activity-header > span { color: var(--text-muted); font-size: .78rem; line-height: 1.45; }

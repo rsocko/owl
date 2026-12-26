@@ -2,18 +2,20 @@ import { act, fireEvent, render, screen, waitFor, within } from '@testing-librar
 import { Link, MemoryRouter, Route, Routes } from 'react-router-dom';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import CorrespondentWorkspace from './CorrespondentWorkspace';
+import CorrespondentRelationships from './CorrespondentRelationships';
 
 const mocks = vi.hoisted(() => ({ list: vi.fn(), series: vi.fn(), suggestions: vi.fn(), addMembers: vi.fn(), expectations: vi.fn(), documents: vi.fn(), activity: vi.fn(), signals: vi.fn(), coverage: vi.fn(), get: vi.fn(), post: vi.fn(), setMetadata: vi.fn(), paperlessSettings: vi.fn(), updatePaperlessSettings: vi.fn(), getSource: vi.fn(), eligibility: vi.fn(), setDisposition: vi.fn(), reopen: vi.fn(), websiteSettings: vi.fn(), website: vi.fn(), getSeriesAnalysis: vi.fn() }));
+const saveRelationship = vi.hoisted(() => vi.fn());
 vi.mock('../lib/api', () => ({ endpoints: {
   documents: { previewUrl: (id: number) => `/preview/${id}`, downloadUrl: (id: number) => `/download/${id}`, metadata: () => new Promise(() => {}) },
-  documentSources: { list: mocks.list, series: mocks.series, seriesSuggestions: mocks.suggestions, addSeriesMembers: mocks.addMembers, expectations: mocks.expectations, documents: mocks.documents, activity: mocks.activity, externalSignals: mocks.signals, setMetadata: mocks.setMetadata, paperlessSettings: mocks.paperlessSettings, updatePaperlessSettings: mocks.updatePaperlessSettings, get: mocks.getSource, coverageEligibility: mocks.eligibility, setDisposition: mocks.setDisposition, reopen: mocks.reopen, websiteLookupSettings: mocks.websiteSettings, websiteLookup: mocks.website, getSeriesAnalysis: mocks.getSeriesAnalysis },
+  documentSources: { list: mocks.list, series: mocks.series, seriesSuggestions: mocks.suggestions, addSeriesMembers: mocks.addMembers, expectations: mocks.expectations, documents: mocks.documents, activity: mocks.activity, externalSignals: mocks.signals, setExternalSignalRelationship: saveRelationship, setMetadata: mocks.setMetadata, paperlessSettings: mocks.paperlessSettings, updatePaperlessSettings: mocks.updatePaperlessSettings, get: mocks.getSource, coverageEligibility: mocks.eligibility, setDisposition: mocks.setDisposition, reopen: mocks.reopen, websiteLookupSettings: mocks.websiteSettings, websiteLookup: mocks.website, getSeriesAnalysis: mocks.getSeriesAnalysis },
   coverage: { list: mocks.coverage },
   statements: { documentThumb: (id: string) => `/thumb/${id}`, documentPreview: (id: string) => `/preview/${id}` },
 }, api: { get: mocks.get, post: mocks.post } }));
 vi.mock('../components/document-workspace/DocumentPreviewPane', () => ({
   default: ({ title, previewUrl }: { title: string; previewUrl: string }) => <iframe title={`Preview of ${title}`} src={previewUrl.split('#')[0]} />,
 }));
-const source = { correspondent_id: 1, current_name: 'Harbor Bank', review_state: 'needs_review', disposition: null, aliases: [], reopen_reasons: ['new_document'], last_evidence_at: '2026-10-10', updated_at: '2026-10-10T00:00:00Z' };
+const source = { correspondent_id: 1, current_name: 'Harbor Bank', review_state: 'needs_review', disposition: null, lifecycle: 'active', aliases: [], reopen_reasons: ['new_document'], last_evidence_at: '2026-10-10', updated_at: '2026-10-10T00:00:00Z' };
 const series = { id: 's1', source_correspondent_id: 1, name: 'Checking', kind: 'statement', discriminator: '4821', document_ids: [101] };
 const policies = [
   { id: 'p1', source_correspondent_id: 1, series_id: 's1', name: 'Monthly statement', status: 'confirmed', cadence: { frequency: 'monthly' }, monitoring_mode: 'presence', expectation_mode: 'recurring', updated_at: '2026-10-10T00:00:00Z' },
@@ -25,9 +27,18 @@ const occurrences = [
   { id: 'o2', expectation_id: 'p1', source_correspondent_id: 1, source_name: 'Harbor Bank', expectation_name: 'Monthly statement', state: 'fulfilled', kind: 'statement', importance: 'routine', period_key: '2026-09', due_start: '2026-09-01', due_end: '2026-09-30' },
 ];
 function renderWorkspace(path = '/correspondents-home/1') {
-  return render(<MemoryRouter initialEntries={[path]}><Routes><Route path="/correspondents-home/:correspondentId" element={<CorrespondentWorkspace />} /></Routes></MemoryRouter>);
+  return render(<MemoryRouter initialEntries={[path]}><Routes>
+    <Route path="/correspondents-home/:correspondentId" element={<CorrespondentWorkspace />} />
+    <Route path="/correspondents-home/:correspondentId/relationships" element={<CorrespondentRelationships />} />
+  </Routes></MemoryRouter>);
+}
+function account(id: string, display_hint: string, resolution = 'linked', expectation_ids: string[] = [], sourceId = 1) {
+  return { id, kind: 'accountStatementCandidate', active: true, display_hint, account_last_four: '4821',
+    basis: ['account_type'], confidence: .8, source_as_of: '2026-11-01',
+    relationship: { signal_id: id, source_correspondent_id: sourceId, resolution, series_ids: [], expectation_ids } };
 }
 beforeEach(() => {
+  saveRelationship.mockReset().mockImplementation(async (id, body) => ({ ...body, signal_id: id }));
   mocks.list.mockReset().mockResolvedValue([source]);
   mocks.series.mockReset().mockResolvedValue([series]);
   mocks.suggestions.mockReset().mockResolvedValue({ candidates: [], limited: false });
@@ -69,7 +80,7 @@ describe('Correspondent workspace', () => {
     await act(async () => { finishDocuments([]); });
     expect(documents).toHaveAccessibleName('0 Documents');
     expect(relationships).toHaveAccessibleName('Tyrion relationships Loading…');
-    await act(async () => { finishSignals([{ id: 'a', kind: 'accountStatementCandidate', active: true, display_hint: 'Checking', relationship: { source_correspondent_id: 1, expectation_ids: [] } }]); });
+    await act(async () => { finishSignals([account('a', 'Checking')]); });
     expect(relationships).toHaveAccessibleName('1 Tyrion relationships Associated signals');
     const number = documents.querySelector('number-flow-react');
     fireEvent.click(screen.getByRole('button', { name: 'Settings' }));
@@ -235,7 +246,7 @@ describe('Correspondent workspace', () => {
     expect(screen.getByRole('dialog', { name: 'Correspondent settings' })).toBeInTheDocument();
     finish({ ...source, category: 'Utilities' });
     await within(dialog).findByText('Correspondent settings saved.');
-    expect(within(dialog).getByRole('button', { name: 'Close' })).toBeEnabled();
+    await waitFor(() => expect(within(dialog).getByRole('button', { name: 'Close' })).toBeEnabled());
   });
 
   it('shows matching as unavailable without hiding the other settings', async () => {
@@ -346,14 +357,14 @@ describe('Correspondent workspace', () => {
   it('groups due coverage ahead of review items and includes unresolved linked signals once', async () => {
     mocks.coverage.mockResolvedValue([occurrences[0], occurrences[0]]);
     mocks.signals.mockResolvedValue([
-      { id: 'a', kind: 'accountStatementCandidate', active: true, display_hint: 'Checking', relationship: { source_correspondent_id: 1, resolution: 'unresolved', expectation_ids: [] } },
-      { id: 'b', kind: 'accountStatementCandidate', active: true, display_hint: 'Linked', relationship: { source_correspondent_id: 1, resolution: 'linked', expectation_ids: [] } },
+      account('a', 'Checking', 'unresolved'),
+      account('b', 'Linked'),
     ]);
     renderWorkspace();
     const urgent = await screen.findByRole('region', { name: 'Due or missing' });
     expect(within(urgent).getAllByRole('link', { name: 'Inspect coverage: Checking · Monthly statement · 2026-10' })).toHaveLength(1);
     const review = screen.getByRole('region', { name: 'Review' });
-    expect(await within(review).findByText(/Checking · unresolved/)).toBeInTheDocument();
+    expect(await within(review).findByText(/Checking · ending 4821 · unresolved/)).toBeInTheDocument();
     expect(within(review).queryByText(/Linked · unresolved/)).not.toBeInTheDocument();
   });
 
@@ -433,17 +444,71 @@ describe('Correspondent workspace', () => {
     expect(screen.getByLabelText('Preview navigation')).toHaveTextContent('3 of 3');
   });
 
-  it('shows only this correspondent’s linked Tyrion context and provides a scoped review link', async () => {
+  it('shows verified series and setup links only for the applicable Tyrion relationships', async () => {
+    mocks.expectations.mockResolvedValue([...policies,
+      { ...policies[2], id: 'opt-out', expectation_mode: 'not_expected' },
+      { ...policies[0], id: 'foreign', source_correspondent_id: 2 },
+    ]);
     mocks.signals.mockResolvedValue([
-      { id: 'a', kind: 'accountStatementCandidate', active: true, display_hint: 'Checking', relationship: { source_correspondent_id: 1, safe_label: 'Harbor checking', expectation_ids: ['p1'] } },
-      { id: 'b', kind: 'recurringDocumentCandidate', active: true, display_hint: 'Other account', relationship: { source_correspondent_id: 2, expectation_ids: [] } },
+      account('a', 'Harbor checking', 'linked', ['p1']),
+      account('setup', 'Harbor savings'),
+      account('suggestion', 'Possible account', 'unresolved'),
+      { ...account('inactive', 'Closed account'), active: false },
+      { ...account('obligation', 'Annual fee'), kind: 'recurringDocumentCandidate', account_last_four: undefined },
+      account('declined', 'Cash account', 'not_expected'),
+      account('schedule', 'Standalone account', 'linked', ['p3']),
+      account('optout', 'Schedule opt-out account', 'linked', ['opt-out']),
+      account('stale', 'Unknown link account', 'linked', ['foreign']),
+      account('b', 'Other account', 'linked', [], 2),
     ]);
     renderWorkspace();
     const relationships = await screen.findByRole('region', { name: 'Tyrion relationships' });
-    expect(await within(relationships).findByText(/Harbor checking · Account/)).toBeInTheDocument();
+    const detail = await within(relationships).findByRole('link', { name: 'Harbor checking · ending 4821' });
+    expect(detail).toHaveAttribute('href', '/correspondents-home/1/relationships?signal=a');
+    expect(within(detail.closest('li')!).getByRole('link', { name: series.name })).toHaveAttribute('href', '/coverage/series/s1');
+    const starts = within(relationships).getAllByRole('link', { name: /^Start series/ });
+    expect(starts).toHaveLength(1);
+    expect(starts[0]).toHaveAttribute('href', '/sources/1/series/new?signal=setup');
+    expect(within(relationships).getByRole('link', { name: 'Review schedule: Standalone notice' })).toHaveAttribute('href', '/sources/1/series/review/p3');
+    expect(within(relationships).getByText('Suggested')).toBeInTheDocument();
+    expect(within(relationships).getByText('Inactive')).toBeInTheDocument();
+    expect(within(relationships).getByText('No documents expected')).toBeInTheDocument();
     expect(within(relationships).queryByText(/Other account/)).not.toBeInTheDocument();
-    expect(within(relationships).getByRole('link', { name: /Review this correspondent/ })).toHaveAttribute('href', '/correspondents-home/1/relationships');
+    expect(within(relationships).getByRole('link', { name: 'Review relationships' })).toHaveAttribute('href', '/correspondents-home/1/relationships');
     expect(mocks.signals).toHaveBeenCalledWith(false);
+    fireEvent.click(detail);
+    expect(await screen.findByRole('heading', { name: 'Harbor checking · ending 4821' })).toBeInTheDocument();
+    expect(saveRelationship).not.toHaveBeenCalled();
+  });
+
+  it('saves a scoped no-document decision only after explicit review and keeps it visible on return', async () => {
+    mocks.signals.mockResolvedValue([account('a', 'Harbor checking'), account('b', 'Other account', 'linked', [], 2)]);
+    renderWorkspace('/correspondents-home/1/relationships?signal=a');
+    expect(await screen.findByRole('link', { name: 'Start series for this account' })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: /No document relationship/ }));
+    expect(saveRelationship).not.toHaveBeenCalled();
+    saveRelationship.mockImplementationOnce(async (id, body) => {
+      mocks.signals.mockResolvedValue([{
+        ...account('a', 'Harbor checking'), relationship: { ...body, signal_id: id },
+      }]);
+      return { ...body, signal_id: id };
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Save relationship review' }));
+    await screen.findByText(/Relationship review saved/);
+    expect(saveRelationship).toHaveBeenCalledWith('a', expect.objectContaining({ source_correspondent_id: 1, resolution: 'not_expected', series_ids: [], expectation_ids: [] }));
+    expect(screen.queryByRole('link', { name: 'Start series for this account' })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('link', { name: 'Back to Harbor Bank' }));
+    const panel = await screen.findByRole('region', { name: 'Tyrion relationships' });
+    expect(await within(panel).findByText('No documents expected')).toBeInTheDocument();
+    expect(within(panel).queryByRole('link', { name: /Start series/ })).not.toBeInTheDocument();
+  });
+
+  it('does not open a different correspondent’s signal through a direct link', async () => {
+    mocks.signals.mockResolvedValue([account('b', 'Other account', 'linked', [], 2)]);
+    renderWorkspace('/correspondents-home/1/relationships?signal=b');
+    expect(await screen.findByText('This signal is not associated with this correspondent.')).toBeInTheDocument();
+    expect(screen.queryByText(/Other account/)).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Save relationship review' })).not.toBeInTheDocument();
   });
 
   it('reports unavailable Tyrion relationships rather than an empty result', async () => {
