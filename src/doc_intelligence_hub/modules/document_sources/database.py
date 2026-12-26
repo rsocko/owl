@@ -2146,6 +2146,19 @@ class SourceDatabase:
             updated_at=row["updated_at"],
         )
 
+    def list_linked_external_signal_ids(self, correspondent_id: int) -> set[str]:
+        rows = (
+            self.connect()
+            .execute(
+                """SELECT signal_id FROM external_signal_relationships
+               WHERE deployment_id = ? AND source_correspondent_id = ?
+                 AND resolution = 'linked'""",
+                (self.deployment_id, correspondent_id),
+            )
+            .fetchall()
+        )
+        return {row["signal_id"] for row in rows}
+
     def evaluate_coverage(
         self,
         as_of: date,

@@ -413,6 +413,10 @@ their weights depend on the deployed Tyrion version. A high score alone does not
 within five score points can still be ambiguous. Exact payees show a check mark;
 non-exact strong or partial payee similarities show a `~` icon, with the strength
 explained in the score details. Unmatched payees have no match icon.
+A reviewed Tyrion payee-to-correspondent mapping appears as an additional match
+reason when the transaction payee matches the mapped payee. Account-scoped mappings
+also require the transaction account to match. This corroboration does not change
+Tyrion's numeric score or confirm the candidate.
 Transaction dates show their distance before or after the due date used in the
 check, or the document date when no due date was supplied. Distances of 8–30 days
 are highlighted in amber and those over 30 days in a stronger warning color, in
