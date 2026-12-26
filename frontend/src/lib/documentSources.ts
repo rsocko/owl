@@ -241,6 +241,8 @@ export interface CoverageOccurrence {
   fulfilled_document_id?: number | null;
   fulfilled_at?: string | null;
   pending_document_id?: number | null;
+  confirmed_by_user?: boolean;
+  confirmation_review_required?: boolean;
   evaluated_at: string;
   schedule_review_required?: boolean;
 }
@@ -250,6 +252,14 @@ export interface CoverageOccurrenceDetail {
   expectation: DocumentExpectation;
   series?: DocumentSeries | null;
   recent_document_ids: number[];
+  human_confirmation?: {
+    document_id: number;
+    covered_start: string | null;
+    covered_end: string | null;
+    evidence: Record<string, unknown>;
+    review_required: boolean;
+    updated_at: string;
+  } | null;
   pending_match?: {
     document_id: number;
     document_date: string | null;
@@ -267,6 +277,7 @@ export interface RecognitionConflict {
 export interface RecognitionReview {
   conflicts: RecognitionConflict[];
   unverified: string[];
+  evidence?: Record<string, unknown>;
 }
 
 export interface CoverageNearMatch {

@@ -225,12 +225,13 @@ export const endpoints = {
       api.get(`/api/coverage/occurrences/${occurrenceId}/recognition/${documentId}${documentDate ? `?document_date=${encodeURIComponent(documentDate)}` : ''}`),
     discardRecognition: (occurrenceId: string) =>
       api.delete(`/api/coverage/occurrences/${occurrenceId}/recognition`),
-    reassign: (occurrenceId: string, documentId: number, documentDate: string | null, acknowledgedConflicts: RecognitionConflict[], reviewedRecognition: RecognitionReview) =>
+    reassign: (occurrenceId: string, documentId: number, documentDate: string | null, acknowledgedConflicts: RecognitionConflict[], reviewedRecognition: RecognitionReview, confirmation?: { confirm_by_user: boolean; covered_start: string | null; covered_end: string | null }) =>
       api.post(`/api/coverage/occurrences/${occurrenceId}/reassign`, {
         document_id: documentId,
         document_date: documentDate,
         acknowledged_conflicts: acknowledgedConflicts,
         reviewed_recognition: reviewedRecognition,
+        ...confirmation,
       }),
     skip: (occurrenceId: string) =>
       api.post(`/api/coverage/occurrences/${occurrenceId}/skip`),

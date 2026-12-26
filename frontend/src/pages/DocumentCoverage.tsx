@@ -108,6 +108,7 @@ function OccurrenceDrawer({
   const [selectedMatch, setSelectedMatch] = useState<CoverageNearMatch | null>(null);
   const [recognition, setRecognition] = useState<RecognitionReview | null>(null);
   const [override, setOverride] = useState(false);
+  const [confirmByUser, setConfirmByUser] = useState(false);
   const [coveredStart, setCoveredStart] = useState('');
   const [coveredEnd, setCoveredEnd] = useState('');
 
@@ -174,8 +175,9 @@ function OccurrenceDrawer({
     setRecognition(null);
     setSelectedMatch(match);
     setOverride(false);
-    setCoveredStart('');
-    setCoveredEnd('');
+    setConfirmByUser(false);
+    setCoveredStart(detail?.human_confirmation?.document_id === match.document_id ? detail.human_confirmation.covered_start ?? '' : '');
+    setCoveredEnd(detail?.human_confirmation?.document_id === match.document_id ? detail.human_confirmation.covered_end ?? '' : '');
     try {
       setRecognition(await endpoints.coverage.recognition(
         occurrence.id, match.document_id, match.document_date?.slice(0, 10) ?? null,
@@ -195,10 +197,11 @@ function OccurrenceDrawer({
       const result = await endpoints.coverage.reassign(
         occurrence.id, selectedMatch.document_id, selectedMatch.document_date?.slice(0, 10) ?? null,
         recognition.conflicts, recognition,
+        confirmByUser ? { confirm_by_user: true, covered_start: coveredStart || null, covered_end: coveredEnd || null } : undefined,
       ) as CoverageOccurrence;
       onChanged(result.pending_document_id
         ? 'Proposal saved as unverified. It remains open for review.'
-        : 'The Paperless document now fulfills this occurrence.');
+        : result.confirmed_by_user ? 'The period was confirmed by you.' : 'The Paperless document now fulfills this occurrence.');
     } catch (requestError) {
       setRecognition(null);
       setError(`${errorMessage(requestError)} Review the document again.`);
@@ -255,7 +258,7 @@ function OccurrenceDrawer({
             <StateIcon state={occurrence.state} />
             <div>
               <strong>{stateLabel(occurrence.state)}</strong>
-              <p>Expected {formatDate(occurrence.due_start)} through {formatDate(occurrence.due_end)}. A qualifying Paperless document is the only event that marks this occurrence fulfilled.</p>
+              <p>Expected {formatDate(occurrence.due_start)} through {formatDate(occurrence.due_end)}. {detail.occurrence.confirmed_by_user ? 'You confirmed receipt for this period; this is not automatic verification.' : 'Period confirmation is separate from document membership.'}</p>
             </div>
           </section>
           {occurrence.state === 'missing' || occurrence.state === 'skipped' ? (
@@ -291,6 +294,15 @@ function OccurrenceDrawer({
           <section>
             <h3>Recover this occurrence</h3>
             <p className="coverage-help">Use a near match only when the Paperless document belongs to this source and expected period. Membership changes do not rewrite expectation policy.</p>
+            {detail.occurrence.confirmed_by_user ? <p>Confirmed by you.{detail.occurrence.confirmation_review_required ? ' Evidence has changed or is unavailable; review this confirmation.' : ' This is your confirmation, not automatic verification.'}</p> : null}
+            {detail.human_confirmation ? <details><summary>Evidence recorded with your confirmation</summary>
+              <p>Covered period: {detail.human_confirmation.covered_start || 'not entered'} to {detail.human_confirmation.covered_end || 'not entered'}.</p>
+              <pre>{JSON.stringify(detail.human_confirmation.evidence, null, 2)}</pre>
+            </details> : null}
+            {detail.occurrence.confirmed_by_user && detail.occurrence.fulfilled_document_id ? <Button disabled={busy} onClick={() => void reviewMatch({
+              document_id: detail.occurrence.fulfilled_document_id!, document_date: detail.occurrence.fulfilled_at?.slice(0, 10) ?? null,
+              title: `Paperless #${detail.occurrence.fulfilled_document_id}`, already_assigned: false,
+            })}>Review your confirmation</Button> : null}
             {detail.pending_match ? <div role="status">
               <p>Unverified proposal: Paperless #{detail.pending_match.document_id}. It does not confirm this schedule. Any existing confirmation remains unchanged.</p>
               <Button disabled={busy} onClick={() => void reviewMatch({
@@ -338,9 +350,17 @@ function OccurrenceDrawer({
                 </li>)}</ul>
                 <label><input type="checkbox" checked={override} onChange={(event) => setOverride(event.target.checked)} /> Override these specific conflicts for this document and period</label>
               </> : <p>No known recognition conflicts.</p>}
-              {recognition.unverified.length ? <p>Cannot verify: {recognition.unverified.map(humanize).join(', ')}. This proposal will remain open and will not mark the period fulfilled or missing.</p> : null}
-              <Button disabled={busy || (recognition.conflicts.length > 0 && !override)} onClick={() => void reassign()}>
-                {recognition.unverified.length ? 'Save unverified proposal' : 'Confirm period match'}
+              {recognition.unverified.length ? <>
+                <p>Cannot verify: {recognition.unverified.map(humanize).join(', ')}. You can leave this proposal open or explicitly confirm receipt yourself.</p>
+              </> : null}
+              <label><input type="checkbox" checked={confirmByUser} onChange={(event) => setConfirmByUser(event.target.checked)} /> I confirm this document was received for this schedule and period</label>
+              {confirmByUser ? <div className="coverage-grace-control">
+                <label>Covered period starts (optional)<input type="date" value={coveredStart} max={coveredEnd || undefined} onChange={(event) => setCoveredStart(event.target.value)} /></label>
+                <label>Covered period ends (optional)<input type="date" value={coveredEnd} min={coveredStart || undefined} onChange={(event) => setCoveredEnd(event.target.value)} /></label>
+              </div> : null}
+              {coveredStart && coveredEnd && coveredStart > coveredEnd ? <p role="alert">Covered period start must not be after its end.</p> : null}
+              <Button disabled={busy || (recognition.conflicts.length > 0 && !override) || (!recognition.unverified.length && !confirmByUser) || Boolean(coveredStart && coveredEnd && coveredStart > coveredEnd)} onClick={() => void reassign()}>
+                {recognition.unverified.length && !confirmByUser ? 'Save unverified proposal' : 'Confirm received by you'}
               </Button>
             </div> : null}
           </section>
@@ -556,7 +576,7 @@ export default function DocumentCoverage() {
             <span className="coverage-row-title"><strong>{item.source_name}</strong><span>{item.expectation_name} · {humanize(item.kind)} · {humanize(item.importance)}</span></span>
             <span><strong>{formatDate(item.due_start)} – {formatDate(item.due_end)}</strong><small>{item.period_key}{item.grace_extended_until ? ` · extended to ${formatDate(item.grace_extended_until)}` : ''}</small></span>
             <span className={`coverage-status ${item.state}`}><StateIcon state={item.state} />{stateLabel(item.state)}</span>
-            <span><strong>{item.fulfilled_document_id ? `Paperless #${item.fulfilled_document_id}` : item.pending_document_id ? `Unverified: Paperless #${item.pending_document_id}` : 'No qualifying document'}</strong><small>{item.fulfilled_document_id && item.pending_document_id ? `Unverified proposal: Paperless #${item.pending_document_id}` : item.fulfilled_at ? formatDate(item.fulfilled_at) : 'Inspect evidence and recovery options'}</small></span>
+            <span><strong>{item.fulfilled_document_id ? `Paperless #${item.fulfilled_document_id}` : item.pending_document_id ? `Unverified: Paperless #${item.pending_document_id}` : 'No qualifying document'}</strong><small>{item.confirmed_by_user ? `Confirmed by you${item.confirmation_review_required ? ' · Evidence changed; review needed' : ''}` : item.fulfilled_document_id && item.pending_document_id ? `Unverified proposal: Paperless #${item.pending_document_id}` : item.fulfilled_at ? formatDate(item.fulfilled_at) : 'Inspect evidence and recovery options'}</small>{item.confirmed_by_user && item.pending_document_id ? <small>Unverified proposal: Paperless #{item.pending_document_id}</small> : null}</span>
           </button>
         )) : null}
       </main>

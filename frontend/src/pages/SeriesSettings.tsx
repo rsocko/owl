@@ -234,7 +234,7 @@ function ScheduleEditor({ expectation, acquisitionSources, onSaved }: {
             <label><input type="checkbox" checked={rule.match_kind} onChange={(event) => update({ fulfillment_rule: { ...rule, match_kind: event.target.checked } })} /> Require matching document kind</label>
             <label><input type="checkbox" checked={rule.match_calendar_period} onChange={(event) => update({ fulfillment_rule: { ...rule, match_calendar_period: event.target.checked } })} /> Require matching covered period</label>
           </div> : <p>No recognition rule is recorded.</p>}
-          {rule && (rule.match_kind || rule.match_calendar_period) ? <p>OWL cannot currently verify {rule.match_kind && rule.match_calendar_period ? 'document kind or covered period' : rule.match_kind ? 'document kind' : 'covered period'} from authoritative metadata. Proposed period matches remain unverified and open for review; they are not counted as fulfilled or missing.</p> : null}
+          {rule && (rule.match_kind || rule.match_calendar_period) ? <p>OWL cannot currently verify {rule.match_kind && rule.match_calendar_period ? 'document kind or covered period' : rule.match_kind ? 'document kind' : 'covered period'} from authoritative metadata. Proposed period matches remain unverified and open for review, not fulfilled or missing, unless you explicitly confirm receipt.</p> : null}
           <p>Other recognition and filing rules remain unchanged. Saving does not rewrite Paperless documents.</p>
         </section>
         <section>

@@ -1901,6 +1901,92 @@ def test_unverified_pending_preserves_confirmations_and_guards_membership(tmp_pa
         database.close()
 
 
+def test_human_confirmation_preserves_missing_evidence_and_flags_changes(tmp_path):
+    database = _database(tmp_path)
+    try:
+        _sync_bank(database)
+        series = _series(database)
+        expectation = _expectation(database, series.id)
+        database.update_source(42, DocumentSourceUpdate(disposition="expectations_configured"))
+        occurrence = database.evaluate_coverage(date(2026, 1, 31), date(2026, 1, 1))[0]
+        review = review_recognition(expectation, None, None)
+        database.reassign_occurrence_document(occurrence.id, 101, None)
+        with pytest.raises(ValueError, match="requires a recognition review"):
+            database.reassign_occurrence_document(occurrence.id, 101, None, confirm_by_user=True)
+        confirmed = database.reassign_occurrence_document(
+            occurrence.id, 101, None, confirm_by_user=True, reviewed_recognition=review,
+            covered_start=date(2025, 12, 1), covered_end=date(2025, 12, 31),
+            as_of=date(2026, 1, 31),
+        )
+        assert confirmed.fulfilled_document_id == 101
+        assert confirmed.confirmed_by_user and not confirmed.confirmation_review_required
+        assert confirmed.state == "fulfilled" and confirmed.fulfilled_at is None
+        assert database.get_occurrence_detail(occurrence.id).pending_match is None
+        stored = database.confirmation_evidence(occurrence.id)
+        assert stored["covered_start"] == "2025-12-01"
+        assert stored["covered_end"] == "2025-12-31"
+        assert json.loads(stored["evidence_json"])["review"]["unverified"]
+        document = {"id": 101, "correspondent": 42, "created": "2026-01-05"}
+        database.observe_confirmation_evidence(occurrence.id, stored, document)
+        result = database.evaluate_coverage(date(2026, 1, 31), date(2026, 1, 1))[0]
+        assert result.fulfilled_document_id == 101 and result.confirmation_review_required
+        assert result.state == "fulfilled"
+        assert database.confirmation_evidence(occurrence.id)["review_required"] == 1
+        correction = database.preview_series_correction(
+            series.id, SeriesCorrection(operation="remove", document_ids=[101])
+        )
+        assert correction["affected_schedule_matches"][0]["human_evidence_json"]
+    finally:
+        database.close()
+
+
+def test_human_confirmation_requires_current_review_and_acknowledges_conflicts(tmp_path):
+    database = _database(tmp_path)
+    try:
+        _sync_bank(database)
+        series = _series(database)
+        first = _expectation(database, series.id)
+        second = _expectation(database, series.id)
+        first = database.update_expectation(
+            first.id,
+            DocumentExpectationUpdate(fulfillment_rule=FulfillmentRule(
+                match_kind=True, match_calendar_period=True, required_document_type_id=7,
+            )),
+        )
+        database.update_source(42, DocumentSourceUpdate(disposition="expectations_configured"))
+        periods = database.evaluate_coverage(date(2026, 1, 31), date(2026, 1, 1))
+        occurrence = next(row for row in periods if row.expectation_id == first.id)
+        document = {"id": 101, "correspondent": 42, "created": "2026-01-05", "document_type": 8}
+        review = review_recognition(first, document, date(2026, 1, 5))
+        with pytest.raises(ValueError, match="explicitly overridden"):
+            database.reassign_occurrence_document(
+                occurrence.id, 101, date(2026, 1, 5), document=document,
+                confirm_by_user=True, reviewed_recognition=review,
+            )
+        with pytest.raises(ValueError, match="evidence changed"):
+            database.reassign_occurrence_document(
+                occurrence.id, 101, date(2026, 1, 5),
+                document={**document, "document_type": 9}, confirm_by_user=True,
+                reviewed_recognition=review, acknowledged_conflicts=review.conflicts,
+            )
+        confirmed = database.reassign_occurrence_document(
+            occurrence.id, 101, date(2026, 1, 5), document=document,
+            confirm_by_user=True, reviewed_recognition=review,
+            acknowledged_conflicts=review.conflicts, as_of=date(2026, 1, 31),
+        )
+        assert confirmed.confirmed_by_user and confirmed.fulfilled_document_id == 101
+        other = next(row for row in database.evaluate_coverage(date(2026, 1, 31), date(2026, 1, 1))
+                     if row.expectation_id == second.id)
+        assert other.fulfilled_document_id is None and other.state == "missing"
+        decision = json.loads(database.connect().execute(
+            "SELECT decision_json FROM coverage_recognition_events WHERE event_type = 'human_confirmed'"
+        ).fetchone()[0])
+        assert decision["acknowledged_conflicts"] == [item.model_dump() for item in review.conflicts]
+        assert set(decision["review"]["unverified"]) == {"document_kind", "covered_period"}
+    finally:
+        database.close()
+
+
 def test_recognition_schema_migration_is_transactional(tmp_path, monkeypatch):
     from doc_intelligence_hub.modules.document_sources import database as database_module
 
@@ -1913,6 +1999,7 @@ def test_recognition_schema_migration_is_transactional(tmp_path, monkeypatch):
     _confirm(database, occurrence.id, 101, date(2026, 1, 5))
     database.close()
     with sqlite3.connect(tmp_path / "sources.db") as conn:
+        conn.execute("DROP TABLE coverage_human_confirmations")
         conn.execute("DROP TABLE coverage_recognition_events")
         conn.execute("DROP TABLE coverage_recognition_pending")
         conn.execute("UPDATE document_source_schema_version SET version = 2")
@@ -1936,7 +2023,7 @@ def test_recognition_schema_migration_is_transactional(tmp_path, monkeypatch):
             database.connect()
             .execute("SELECT version FROM document_source_schema_version")
             .fetchone()[0]
-            == 3
+            == 4
         )
         assert database._schedule_fulfillment(expectation.id, "2026-01")["document_id"] == 101
     finally:

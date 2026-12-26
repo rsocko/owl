@@ -143,7 +143,7 @@ export default function Correspondents({ attention = false }: { attention?: bool
         return <article key={item.id} className="correspondents-row">
           <div><strong>{item.expectation_name}</strong><p>{!policy ? 'Schedule details unavailable' : policy.series_id && !linked ? 'Linked series unavailable · Needs review' : !policy.series_id ? 'Schedule without a reviewed series · Needs review' : 'Schedule'}</p>
             <p>{item.period_key} · {formatDate(item.due_start)} – {formatDate(item.due_end)} · {humanize(item.kind)} · {humanize(item.importance)}</p></div>
-          <div><span className={`correspondents-status ${item.state}`}>{humanize(item.state)}</span>{item.pending_document_id && item.state !== 'unverified' ? <p>Unverified proposal: Paperless #{item.pending_document_id}</p> : null}<p><Link to={`/coverage?occurrence=${encodeURIComponent(item.id)}`}>Inspect coverage</Link></p></div>
+          <div><span className={`correspondents-status ${item.state}`}>{humanize(item.state)}</span>{item.confirmed_by_user ? <p>Confirmed by you{item.confirmation_review_required ? ' · Evidence changed; review needed' : ''}</p> : null}{item.pending_document_id && item.state !== 'unverified' ? <p>Unverified proposal: Paperless #{item.pending_document_id}</p> : null}<p><Link to={`/coverage?occurrence=${encodeURIComponent(item.id)}`}>Inspect coverage</Link></p></div>
         </article>;
       })}</section>)}
       {!coverageError && !attentionGroups.length && (show !== '' || kind || importance || !reviews.length) ? <p className="correspondents-empty">No items match these filters.</p> : null}

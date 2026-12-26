@@ -1232,7 +1232,7 @@ def test_series_correction_api_resolves_schedule_matches(client, app, mock_paper
         f"/api/coverage/occurrences/{occurrence['id']}/recognition/1",
         params={"document_date": "2026-01-05"},
     ).json()
-    assert review == {"conflicts": [], "unverified": []}
+    assert review["conflicts"] == [] and review["unverified"] == []
     assert (
         client.post(
             f"/api/coverage/occurrences/{occurrence['id']}/reassign",
@@ -1240,13 +1240,25 @@ def test_series_correction_api_resolves_schedule_matches(client, app, mock_paper
                 "document_id": 1,
                 "document_date": "2026-01-05",
                 "reviewed_recognition": review,
+                "confirm_by_user": True,
+                "covered_start": "2025-12-01",
+                "covered_end": "2025-12-31",
             },
         ).status_code
         == 200
     )
+    mock_paperless.get_document.return_value["tags"] = [5]
+    changed = client.get(
+        "/api/coverage", params={"as_of": "2026-01-31", "horizon_start": "2026-01-01"}
+    ).json()[0]
+    assert changed["confirmed_by_user"] and changed["confirmation_review_required"]
+    assert changed["fulfilled_document_id"] == 1
+    detail = client.get(f"/api/coverage/occurrences/{occurrence['id']}").json()
+    assert detail["human_confirmation"]["covered_start"] == "2025-12-01"
     correction = {"operation": "remove", "document_ids": [1]}
     preview = client.post(f"/api/series/{series['id']}/correction/preview", json=correction).json()
     assert preview["affected_schedule_matches"][0]["expectation_id"] == expectation["id"]
+    assert preview["affected_schedule_matches"][0]["human_evidence_json"]
     assert (
         client.post(
             f"/api/series/{series['id']}/correction/apply",

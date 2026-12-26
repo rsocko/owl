@@ -60,4 +60,13 @@ def review_recognition(
                         actual=actual_type,
                     )
                 )
-    return RecognitionReview(conflicts=conflicts, unverified=unverified)
+    evidence = {
+        "rule": rule.model_dump(mode="json"),
+        "paperless": (
+            {key: document[key] for key in (
+                "id", "correspondent", "created_date", "created", "tags", "document_type"
+            ) if key in document}
+            if document is not None else None
+        ),
+    }
+    return RecognitionReview(conflicts=conflicts, unverified=unverified, evidence=evidence)

@@ -1335,7 +1335,10 @@ async def evaluate_document_coverage(
 ) -> list[CoverageOccurrence]:
     database = _database(request)
     try:
-        return database.evaluate_coverage(body.as_of, body.horizon_start)
+        occurrences = database.evaluate_coverage(body.as_of, body.horizon_start)
+        if await _refresh_confirmation_evidence(request, database, occurrences):
+            return database.evaluate_coverage(body.as_of, body.horizon_start)
+        return occurrences
     finally:
         database.close()
 
@@ -1348,7 +1351,10 @@ async def list_document_coverage(
 ) -> list[CoverageOccurrence]:
     database = _database(request)
     try:
-        return database.evaluate_coverage(as_of, horizon_start)
+        occurrences = database.evaluate_coverage(as_of, horizon_start)
+        if await _refresh_confirmation_evidence(request, database, occurrences):
+            return database.evaluate_coverage(as_of, horizon_start)
+        return occurrences
     finally:
         database.close()
 
@@ -1361,6 +1367,8 @@ async def get_coverage_occurrence(request: Request, occurrence_id: str) -> Cover
     database = _database(request)
     try:
         try:
+            detail = database.get_occurrence_detail(occurrence_id)
+            await _refresh_confirmation_evidence(request, database, [detail.occurrence])
             return database.get_occurrence_detail(occurrence_id)
         except (KeyError, ValueError) as exc:
             _domain_error(exc)
@@ -1485,6 +1493,52 @@ async def _recognition_document(
     return document
 
 
+async def _refresh_confirmation_evidence(
+    request: Request, database: SourceDatabase, occurrences: list[CoverageOccurrence]
+) -> bool:
+    checks = [
+        (occurrence, confirmation)
+        for occurrence in occurrences
+        if occurrence.confirmed_by_user
+        and (confirmation := database.confirmation_evidence(occurrence.id))
+        and not confirmation["review_required"]
+    ]
+    if not checks:
+        return False
+    client = make_paperless_client(request, timeout=30.0)
+    semaphore = asyncio.Semaphore(8)
+
+    async def fetch(confirmation: dict) -> dict | None:
+        async with semaphore:
+            try:
+                document = await client.get_document(confirmation["document_id"])
+            except (httpx.HTTPError, PaperlessError, CircuitOpenError, ValueError) as exc:
+                logger.warning("Paperless confirmation recheck unavailable: %s", type(exc).__name__)
+                return None
+            if not isinstance(document, dict) or document.get("id") != confirmation["document_id"]:
+                logger.warning("Paperless confirmation recheck returned invalid metadata")
+                return None
+            return document
+
+    try:
+        unique = {confirmation["document_id"]: confirmation for _, confirmation in checks}
+        try:
+            results = await asyncio.wait_for(
+                asyncio.gather(*(fetch(confirmation) for confirmation in unique.values())),
+                timeout=15,
+            )
+        except TimeoutError:
+            logger.warning("Paperless confirmation recheck timed out")
+            results = [None] * len(unique)
+        documents = dict(zip(unique, results, strict=True))
+        for occurrence, confirmation in checks:
+            document = documents[confirmation["document_id"]]
+            database.observe_confirmation_evidence(occurrence.id, confirmation, document)
+    finally:
+        await client.aclose()
+    return True
+
+
 @router.get(
     "/coverage/occurrences/{occurrence_id}/recognition/{document_id}",
     response_model=RecognitionReview,
@@ -1538,6 +1592,9 @@ async def reassign_coverage_occurrence_document(
                 document=document,
                 acknowledged_conflicts=body.acknowledged_conflicts,
                 reviewed_recognition=body.reviewed_recognition,
+                confirm_by_user=body.confirm_by_user,
+                covered_start=body.covered_start,
+                covered_end=body.covered_end,
             )
         except CoverageAssignmentConflict as exc:
             raise_api_error(409, exc.code, str(exc))

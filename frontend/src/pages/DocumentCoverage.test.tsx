@@ -178,8 +178,9 @@ describe('DocumentCoverage', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Inspect near matches' }));
     expect(await screen.findByText('2026 property assessment')).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Review document' }));
-    fireEvent.click(await screen.findByRole('button', { name: 'Confirm period match' }));
-    await waitFor(() => expect(mocks.reassign).toHaveBeenCalledWith('missing-tax', 77, '2026-02-18', [], { conflicts: [], unverified: [] }));
+    fireEvent.click(await screen.findByRole('checkbox', { name: /I confirm this document was received/ }));
+    fireEvent.click(screen.getByRole('button', { name: 'Confirm received by you' }));
+    await waitFor(() => expect(mocks.reassign).toHaveBeenCalledWith('missing-tax', 77, '2026-02-18', [], { conflicts: [], unverified: [] }, { confirm_by_user: true, covered_start: null, covered_end: null }));
   });
 
   it('shows advisory covered-date suggestions without changing the selected match', async () => {
@@ -239,7 +240,26 @@ describe('DocumentCoverage', () => {
     expect(screen.getByText(/Cannot verify: covered period/i)).toBeInTheDocument();
     fireEvent.click(screen.getByRole('checkbox', { name: /Override these specific conflicts/ }));
     fireEvent.click(save);
-    await waitFor(() => expect(mocks.reassign).toHaveBeenCalledWith('missing-tax', 77, '2026-02-18', conflicts, { conflicts, unverified: ['covered_period'] }));
+    await waitFor(() => expect(mocks.reassign).toHaveBeenCalledWith('missing-tax', 77, '2026-02-18', conflicts, { conflicts, unverified: ['covered_period'] }, undefined));
+  });
+
+  it('records an explicit human confirmation with covered dates', async () => {
+    const conflicts = [{ code: 'document_type', expected: 4, actual: 9 }];
+    mocks.recognition.mockResolvedValue({ conflicts, unverified: ['covered_period'] });
+    mocks.reassign.mockResolvedValue({ confirmed_by_user: true });
+    render(<MemoryRouter initialEntries={['/coverage?occurrence=missing-tax']}><DocumentCoverage /></MemoryRouter>);
+    fireEvent.click(await screen.findByRole('button', { name: 'Inspect near matches' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Review document' }));
+    fireEvent.click(await screen.findByRole('checkbox', { name: /I confirm this document was received/ }));
+    fireEvent.change(screen.getByLabelText('Covered period starts (optional)'), { target: { value: '2026-01-01' } });
+    fireEvent.change(screen.getByLabelText('Covered period ends (optional)'), { target: { value: '2026-01-31' } });
+    expect(screen.getByRole('button', { name: 'Confirm received by you' })).toBeDisabled();
+    fireEvent.click(screen.getByRole('checkbox', { name: /Override these specific conflicts/ }));
+    fireEvent.click(screen.getByRole('button', { name: 'Confirm received by you' }));
+    await waitFor(() => expect(mocks.reassign).toHaveBeenCalledWith(
+      'missing-tax', 77, '2026-02-18', conflicts, { conflicts, unverified: ['covered_period'] },
+      { confirm_by_user: true, covered_start: '2026-01-01', covered_end: '2026-01-31' },
+    ));
   });
 
   it('lets a pending proposal be reviewed again or discarded', async () => {

@@ -53,7 +53,7 @@ export function useCorrespondentData() {
 
 export function isActionable(item: CoverageOccurrence) {
   return item.state === 'missing' || item.state === 'due_soon'
-    || item.state === 'unverified' || item.pending_document_id != null;
+    || item.state === 'unverified' || item.pending_document_id != null || Boolean(item.confirmation_review_required);
 }
 
 export function isActiveSchedule(item: DocumentExpectation) {
@@ -103,6 +103,8 @@ export function seriesHealth(source: DocumentSource, schedules: DocumentExpectat
     }
     const proposals = occurrences.filter((item) => item.pending_document_id != null && item.state !== 'unverified').length;
     if (proposals) labels.push({ text: `${proposals} pending ${proposals === 1 ? 'proposal' : 'proposals'}`, tone: 'unverified' });
+    const changed = occurrences.filter((item) => item.confirmation_review_required).length;
+    if (changed) labels.push({ text: `${changed} confirmation ${changed === 1 ? 'needs' : 'need'} review`, tone: 'review' });
     const withoutPeriods = active.filter((item) => item.expectation_mode !== 'not_expected' && !occurrences.some((period) => period.expectation_id === item.id)).length;
     if (withoutPeriods) labels.push({ text: `${withoutPeriods} ${withoutPeriods === 1 ? 'schedule' : 'schedules'} without evaluated periods`, tone: 'unmonitored' });
     if (!labels.length) labels.push({ text: 'No actionable periods shown', tone: 'neutral' });

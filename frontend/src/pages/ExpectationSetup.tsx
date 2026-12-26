@@ -407,7 +407,7 @@ export default function ExpectationSetup() {
               <label>Paperless title convention<input value={titleTemplate} onChange={(event) => setTitleTemplate(event.target.value)} /></label>
               <div className="expectation-note">Allowed fields include <code>{'{correspondent}'}</code>, <code>{'{period}'}</code>, and <code>{'{kind}'}</code>. Tag and document-type IDs remain optional. {selectedSeries ? 'The document must already belong to the reviewed series before a period is confirmed.' : 'The document’s Paperless correspondent is checked when reviewing a period match.'}</div>
               <div className="expectation-evidence"><FileCheck2 /><span><strong>Recognition policy</strong><small>{existingExpectation ? 'Existing recognition requirements are preserved when you save this editor.' : `This schedule requires document kind${monitored || deadlineMonitored ? ' and covered-period' : ''} recognition.`}</small></span></div>
-              <div className="expectation-note">OWL cannot currently verify document kind or covered period from authoritative metadata. If either is required, a proposed period match remains unverified and open for review, not fulfilled or missing. Known tag or document-type conflicts require an explicit override.</div>
+              <div className="expectation-note">OWL cannot currently verify document kind or covered period from authoritative metadata. If either is required, a proposed period match remains unverified and open for review, not fulfilled or missing, unless you explicitly confirm it was received. Known tag or document-type conflicts require an explicit override.</div>
             </>
           ) : null}
           {step === 4 ? (
@@ -449,7 +449,7 @@ export default function ExpectationSetup() {
             <div><dt>Tyrion context</dt><dd>{tyrionSignalId ? signals.find((item) => item.id === tyrionSignalId)?.display_hint : 'No expectation-scoped relationship'}</dd></div>
           </dl>
         </article>
-        {!existingExpectation ? <p className="expectation-summary-warning">OWL cannot currently verify the required document kind{monitored || deadlineMonitored ? ' or covered period' : ''}. Proposed period matches remain unverified and open for review, not fulfilled or missing.</p> : null}
+        {!existingExpectation ? <p className="expectation-summary-warning">OWL cannot currently verify the required document kind{monitored || deadlineMonitored ? ' or covered period' : ''}. Proposed period matches remain unverified and open for review, not fulfilled or missing, unless you explicitly confirm receipt.</p> : null}
         <div className="expectation-summary-warning"><strong>Not active until confirmed.</strong> Coverage evaluates only confirmed monitored expectations on an active source disposed as expectations configured. {existingExpectation ? 'Saving an existing expectation does not change the source disposition.' : null}</div>
       </aside>
     </div>

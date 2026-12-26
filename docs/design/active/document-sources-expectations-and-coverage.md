@@ -449,8 +449,15 @@ their matching flags are enabled because no authoritative mapping exists.
 Unverified proposals are retained for review, not counted as fulfilled or
 missing. A prior confirmation remains intact while a replacement is pending.
 Rechecking or discarding a proposal is explicit, and membership changes
-cannot silently remove a document with a pending proposal. Schema version 3
-adds this review storage without reinterpreting earlier confirmations.
+cannot silently remove a document with a pending proposal. An operator may
+instead explicitly confirm receipt for one schedule and period even when
+evidence is unavailable. This is labeled "Confirmed by you", not verified.
+Optional covered dates and the recognition evidence are saved with the
+decision; they are not inferred from the Paperless document date. Known
+conflicts still require acknowledgment. On a subsequent coverage refresh,
+changes or unavailability in the captured Paperless metadata or rule flag
+the confirmation for review without removing it. Existing confirmations are
+not reinterpreted. Schema version 4 adds human-confirmation storage.
 
 Recurring policies may carry grace in both the cadence window and the
 expectation-level field. Existing policies keep their additive evaluation,

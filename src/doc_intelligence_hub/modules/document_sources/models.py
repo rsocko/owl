@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from datetime import date, datetime
-from typing import Literal
+from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
@@ -535,6 +535,8 @@ class CoverageOccurrence(ContractModel):
     fulfilled_document_id: int | None = None
     fulfilled_at: datetime | None = None
     pending_document_id: int | None = None
+    confirmed_by_user: bool = False
+    confirmation_review_required: bool = False
     evaluated_at: datetime
     schedule_review_required: bool = False
 
@@ -557,12 +559,22 @@ class RecognitionConflict(ContractModel):
 class RecognitionReview(ContractModel):
     conflicts: list[RecognitionConflict] = Field(default_factory=list)
     unverified: list[str] = Field(default_factory=list)
+    evidence: dict[str, Any] = Field(default_factory=dict)
 
 
 class CoveragePendingMatch(ContractModel):
     document_id: int = Field(gt=0)
     document_date: date | None
     recognition: RecognitionReview
+    updated_at: datetime
+
+
+class CoverageHumanConfirmation(ContractModel):
+    document_id: int
+    covered_start: date | None
+    covered_end: date | None
+    evidence: dict[str, Any]
+    review_required: bool
     updated_at: datetime
 
 
@@ -581,6 +593,7 @@ class CoverageOccurrenceDetail(ContractModel):
     series: DocumentSeries | None = None
     recent_document_ids: list[int] = Field(default_factory=list)
     pending_match: CoveragePendingMatch | None = None
+    human_confirmation: CoverageHumanConfirmation | None = None
 
 
 class CoverageReassignment(ContractModel):
@@ -589,3 +602,16 @@ class CoverageReassignment(ContractModel):
     replace_existing: bool = False
     acknowledged_conflicts: list[RecognitionConflict] = Field(default_factory=list)
     reviewed_recognition: RecognitionReview | None = None
+    confirm_by_user: bool = False
+    covered_start: date | None = None
+    covered_end: date | None = None
+
+    @model_validator(mode="after")
+    def validate_covered_dates(self):
+        if self.covered_start and self.covered_end and self.covered_start > self.covered_end:
+            raise ValueError("covered start must not be after covered end")
+        if not self.confirm_by_user and (self.covered_start or self.covered_end):
+            raise ValueError("covered dates require explicit human confirmation")
+        if self.confirm_by_user and self.reviewed_recognition is None:
+            raise ValueError("human confirmation requires a recognition review")
+        return self
