@@ -38,12 +38,13 @@
 .correspondent-overview strong { font-size: 1.5rem; line-height: 1.15; }
 .correspondent-overview span { font-size: .85rem; font-weight: 700; }
 .correspondent-overview small { display: flex; align-items: center; gap: .3rem; color: var(--text-muted); font-size: .75rem; white-space: nowrap; }
+.correspondent-workspace-primary, .correspondent-workspace-context { min-width: 0; overflow-wrap: anywhere; }
+.correspondent-workspace-context ul { padding-inline-start: 1.2rem; }
 .correspondent-recent { margin-top: 1.25rem; padding: 1rem 1.15rem; border: 1px solid var(--border); border-radius: .65rem; background: var(--card); }
-.correspondent-recent-heading { display: flex; align-items: start; justify-content: space-between; gap: 1rem; }
+.correspondent-recent-heading { display: flex; flex-wrap: wrap; align-items: start; justify-content: space-between; gap: .25rem 1rem; }
 .correspondent-recent-heading p { margin: 0 0 .75rem; font-size: .85rem; }
 .correspondent-series-block > details { margin-top: .75rem; font-size: .85rem; }
 .correspondent-series-block > details summary { color: var(--accent); cursor: pointer; }
-.correspondent-context-links { display: flex; gap: .5rem; flex-wrap: wrap; font-size: .85rem; }
 .correspondent-category { margin-top: 1rem; overflow-wrap: anywhere; }
 .correspondent-category > div { display: flex; align-items: center; gap: .55rem; flex-wrap: wrap; }
 .correspondent-category form { max-width: 40rem; margin-top: .75rem; }
@@ -140,6 +141,10 @@
 .timeline-schedule li small { color: var(--text-muted); }
 .correspondent-documents label { display: grid; gap: .35rem; max-width: 30rem; margin: 1rem 0; font-weight: 700; }
 .correspondent-documents input { padding: .65rem; border: 1px solid var(--border); border-radius: .4rem; background: var(--card); color: var(--text); font: inherit; }
+@media (min-width: 60rem) {
+  .correspondent-workspace { display: grid; grid-template-columns: minmax(0, 2fr) minmax(18rem, 1fr); align-items: start; gap: 1.25rem; }
+  .correspondent-workspace-context .activity-grid { grid-template-columns: 1fr; gap: 1rem; }
+}
 @media (max-width: 650px) {
   .correspondent-overview { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .correspondent-overview a:nth-child(3) { border-left: 0; }
