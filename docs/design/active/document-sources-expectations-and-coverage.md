@@ -368,10 +368,21 @@ extensions remain independent and unchanged.
 Period matching does not add, move, or remove series membership. A coverage
 match requires the document to already be a member of the expectation's
 series; cross-series membership conflicts require separate membership review.
-An existing period assignment cannot be replaced through coverage matching.
-Replacing a confirmed assignment requires `replace_existing: true` on the
-coverage reassignment or series-period request, after the operator has reviewed
-and confirmed the change.
+Each schedule requires its own period confirmation. Schema version 2 snapshots
+the legacy shared series-period matches for schedules that existed at migration,
+without changing their membership, occurrence history, or policy. Schedules added
+later do not inherit those matches. Stop all older OWL instances before upgrading;
+an already-running older instance does not understand the new match storage.
+Replacing a schedule's confirmed document
+requires `replace_existing: true` on coverage reassignment; the confirmation
+history remains recorded. The series-period endpoint cannot confirm a schedule,
+and membership corrections involving confirmed schedule matches are blocked
+until schedule-aware correction is available. Moving a document between periods
+of the same schedule is also blocked pending that workflow.
+
+This storage foundation does not enforce recognition rules or verify Paperless
+metadata. Existing and new confirmations retain the pre-existing behavior until
+recognition review is implemented.
 
 Recurring policies may carry grace in both the cadence window and the
 expectation-level field. Existing policies keep their additive evaluation,

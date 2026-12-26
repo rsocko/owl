@@ -1414,6 +1414,9 @@ async def list_coverage_near_matches(
             limit=50,
         )
         assigned = database.occurrence_assigned_document_ids()
+        if detail.series is not None:
+            assigned.difference_update(detail.series.document_ids)
+            assigned.update(database.other_series_document_ids(detail.series.id))
         return [
             CoverageNearMatch(
                 document_id=int(item["id"]),

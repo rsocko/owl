@@ -452,9 +452,11 @@ def test_guided_setup_persists_explicit_quarterly_and_annual_anchors(
         assert expectation["schedule_review_required"] is False
         assert client.post("/api/series/setup", json=body).json() == response.json()
         stored = client.get("/api/expectations?correspondent_id=42").json()
-        assert any(item["id"] == expectation["id"] and item["cadence"]["anchor"] == {
-            "version": 1, "month": month
-        } for item in stored)
+        assert any(
+            item["id"] == expectation["id"]
+            and item["cadence"]["anchor"] == {"version": 1, "month": month}
+            for item in stored
+        )
 
 
 def test_guided_attachment_accepts_existing_unmonitored_cadence(
@@ -685,7 +687,8 @@ def test_document_source_expectation_and_coverage_api(
         f"/api/series/{series.json()['id']}/members/1/period",
         json={"document_date": "2026-09-04", "period_key": "2026-09"},
     )
-    assert recorded_period.status_code == 204
+    assert recorded_period.status_code == 409
+    assert recorded_period.json()["error"]["code"] == "schedule_confirmation_required"
 
     relationship = client.put(
         "/api/external-signals/signal-1/relationship",
@@ -1771,7 +1774,7 @@ def test_occurrence_recovery_is_scoped_idempotent_and_preserves_policy(
         json={"document_date": "2026-09-30", "period_key": "2026-10"},
     )
     assert unconfirmed_period_change.status_code == 409
-    assert unconfirmed_period_change.json()["error"]["code"] == "series_period_conflict"
+    assert unconfirmed_period_change.json()["error"]["code"] == "schedule_confirmation_required"
 
     explicit_period_change = client.put(
         f"/api/series/{series['id']}/members/99/period",
@@ -1781,7 +1784,8 @@ def test_occurrence_recovery_is_scoped_idempotent_and_preserves_policy(
             "replace_existing": True,
         },
     )
-    assert explicit_period_change.status_code == 204
+    assert explicit_period_change.status_code == 409
+    assert explicit_period_change.json()["error"]["code"] == "schedule_confirmation_required"
 
     refreshed = client.post(
         "/api/coverage/evaluate",
@@ -1789,9 +1793,8 @@ def test_occurrence_recovery_is_scoped_idempotent_and_preserves_policy(
     ).json()
     refreshed_september = next(item for item in refreshed if item["id"] == september["id"])
     refreshed_october = next(item for item in refreshed if item["id"] == october["id"])
-    assert refreshed_september["state"] == "due_soon"
-    assert refreshed_september["fulfilled_document_id"] is None
-    assert refreshed_october["fulfilled_document_id"] == 99
+    assert refreshed_september["fulfilled_document_id"] == 99
+    assert refreshed_october["fulfilled_document_id"] is None
     assert client.get("/api/expectations").json()[0] == original_policy
     assert (
         client.get(f"/api/coverage/occurrences/{september['id']}").json()["expectation"]["id"]
@@ -1895,7 +1898,7 @@ def test_occurrence_near_matches_are_source_scoped(client, app, mock_paperless, 
             "source_correspondent_id": 42,
             "name": "Annual tax form",
             "kind": "tax_document",
-            "document_ids": [],
+            "document_ids": [77],
         },
     ).json()
     client.post(

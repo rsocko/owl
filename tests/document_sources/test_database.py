@@ -358,9 +358,9 @@ def test_merge_keeps_source_policy_and_unaffected_destination_matches(tmp_path):
                 document_ids=[103],
             )
         )
-        policy = _expectation(database, source.id)
         database.record_series_member_period(source.id, 101, date(2026, 1, 31), "2026-01")
         database.record_series_member_period(target.id, 103, date(2026, 2, 28), "2026-02")
+        policy = _expectation(database, source.id)
         correction = SeriesCorrection(
             operation="merge", document_ids=[101, 102], target_series_id=target.id
         )
@@ -893,17 +893,19 @@ def test_cross_kind_coverage_evaluates_missing_fulfilled_and_unmonitored(tmp_pat
             42,
             DocumentSourceUpdate(disposition="expectations_configured"),
         )
-        database.record_series_member_period(
-            statement_series.id,
-            101,
-            date(2026, 9, 4),
-            "2026-09",
-        )
-
         coverage = database.evaluate_coverage(
             date(2026, 10, 20),
             horizon_start=date(2026, 9, 1),
         )
+        september = next(
+            item
+            for item in coverage
+            if item.expectation_id == statement.id and item.period_key == "2026-09"
+        )
+        database.reassign_occurrence_document(
+            september.id, 101, date(2026, 9, 4), as_of=date(2026, 10, 20)
+        )
+        coverage = database.evaluate_coverage(date(2026, 10, 20), date(2026, 9, 1))
         by_key = {(item.expectation_id, item.period_key): item for item in coverage}
 
         assert by_key[(statement.id, "2026-09")].state == "fulfilled"
@@ -1351,9 +1353,10 @@ def test_attach_standalone_preserves_policy_links_and_coverage_history(tmp_path)
             "SELECT period_key, document_date FROM document_series_members_v2 WHERE series_id = ?",
             (series.id,),
         ).fetchall()[0][:] == (None, None)
-        database.record_series_member_period(
-            series.id, 101, date(2026, 1, 16), fulfilled.period_key
-        )
+        with pytest.raises(ValueError, match="separately for each schedule"):
+            database.record_series_member_period(
+                series.id, 101, date(2026, 1, 16), fulfilled.period_key
+            )
         reevaluated = database.evaluate_coverage(
             as_of=date(2026, 12, 1), horizon_start=date(2026, 1, 1)
         )
@@ -1388,5 +1391,293 @@ def test_attach_standalone_preserves_policy_links_and_coverage_history(tmp_path)
             database.attach_standalone_expectation(series.id, other.id)
         assert database.get_expectation(other.id) == other
         assert len(database.list_expectations(42)) == 2
+    finally:
+        database.close()
+
+
+def test_legacy_period_snapshot_is_per_schedule_and_does_not_inherit_new_matches(tmp_path):
+    database = _database(tmp_path)
+    _sync_bank(database)
+    series = _series(database)
+    database.record_series_member_period(series.id, 101, date(2026, 1, 5), "2026-01")
+    first = _expectation(database, series.id)
+    second = _expectation(database, series.id)
+    database.update_source(42, DocumentSourceUpdate(disposition="expectations_configured"))
+    database.close()
+
+    with sqlite3.connect(tmp_path / "sources.db") as conn:
+        conn.execute("UPDATE document_source_schema_version SET version = 1")
+        conn.execute("DROP TABLE coverage_schedule_match_events")
+        conn.execute("DROP TABLE coverage_schedule_matches")
+
+    database = _database(tmp_path)
+    try:
+        coverage = database.evaluate_coverage(date(2026, 1, 31), date(2026, 1, 1))
+        assert {item.expectation_id: item.fulfilled_document_id for item in coverage} == {
+            first.id: 101,
+            second.id: 101,
+        }
+        added = _expectation(database, series.id)
+        coverage = database.evaluate_coverage(date(2026, 1, 31), date(2026, 1, 1))
+        new_occurrence = next(item for item in coverage if item.expectation_id == added.id)
+        assert new_occurrence.state == "missing"
+        assert new_occurrence.fulfilled_document_id is None
+
+        with pytest.raises(ValueError, match="separately for each schedule"):
+            database.record_series_member_period(series.id, 102, date(2026, 1, 5), "2026-01")
+        with pytest.raises(ValueError, match="confirmed schedule match"):
+            database.preview_series_correction(
+                series.id, SeriesCorrection(operation="remove", document_ids=[101])
+            )
+        with pytest.raises(ValueError, match="confirmed schedule match"):
+            database.update_series(series.id, DocumentSeriesUpdate(document_ids=[102]))
+
+        database.reassign_occurrence_document(new_occurrence.id, 102, date(2026, 1, 5))
+        coverage = database.evaluate_coverage(date(2026, 1, 31), date(2026, 1, 1))
+        assert {item.expectation_id: item.fulfilled_document_id for item in coverage} == {
+            first.id: 101,
+            second.id: 101,
+            added.id: 102,
+        }
+        assert database._member_periods(series.id)["2026-01"]["document_id"] == 101
+        events = (
+            database.connect()
+            .execute("SELECT event_type FROM coverage_schedule_match_events ORDER BY event_type")
+            .fetchall()
+        )
+        assert [row["event_type"] for row in events] == [
+            "confirmed",
+            "legacy_series",
+            "legacy_series",
+        ]
+        with pytest.raises(ValueError, match="confirmed document"):
+            database.reassign_occurrence_document(new_occurrence.id, 101, date(2026, 1, 5))
+        database.reassign_occurrence_document(
+            new_occurrence.id, 101, date(2026, 1, 5), replace_existing=True
+        )
+        history = (
+            database.connect()
+            .execute(
+                """SELECT document_id FROM coverage_schedule_match_events
+               WHERE expectation_id = ? ORDER BY rowid""",
+                (added.id,),
+            )
+            .fetchall()
+        )
+        assert [row["document_id"] for row in history] == [102, 101]
+    finally:
+        database.close()
+    database = _database(tmp_path)
+    try:
+        assert (
+            database.connect()
+            .execute("SELECT COUNT(*) FROM coverage_schedule_match_events")
+            .fetchone()[0]
+            == 4
+        )
+    finally:
+        database.close()
+
+
+def test_legacy_snapshot_rolls_back_and_retries_after_failure(tmp_path, monkeypatch):
+    database = _database(tmp_path)
+    _sync_bank(database)
+    series = _series(database)
+    database.record_series_member_period(series.id, 101, date(2026, 1, 5), "2026-01")
+    expectation = _expectation(database, series.id)
+    database.close()
+    with sqlite3.connect(tmp_path / "sources.db") as conn:
+        conn.execute("UPDATE document_source_schema_version SET version = 1")
+        conn.execute("DROP TABLE coverage_schedule_match_events")
+        conn.execute("DROP TABLE coverage_schedule_matches")
+
+    original = SourceDatabase._snapshot_legacy_matches
+
+    def fail_after_snapshot(conn):
+        original(conn)
+        raise RuntimeError("simulated interruption")
+
+    database = _database(tmp_path)
+    with monkeypatch.context() as patch:
+        patch.setattr(SourceDatabase, "_snapshot_legacy_matches", staticmethod(fail_after_snapshot))
+        with pytest.raises(RuntimeError, match="simulated interruption"):
+            database.connect()
+    with sqlite3.connect(tmp_path / "sources.db") as conn:
+        assert conn.execute("SELECT version FROM document_source_schema_version").fetchone()[0] == 1
+        assert (
+            conn.execute(
+                """SELECT COUNT(*) FROM sqlite_master WHERE type = 'table'
+               AND name IN ('coverage_schedule_matches', 'coverage_schedule_match_events')"""
+            ).fetchone()[0]
+            == 0
+        )
+    try:
+        assert (
+            database.connect()
+            .execute(
+                "SELECT document_id FROM coverage_schedule_matches WHERE expectation_id = ?",
+                (expectation.id,),
+            )
+            .fetchone()[0]
+            == 101
+        )
+    finally:
+        database.close()
+
+
+def test_legacy_snapshot_preserves_existing_duplicate_period_selection(tmp_path):
+    database = _database(tmp_path)
+    _sync_bank(database)
+    series = _series(database)
+    with database.connect() as conn:
+        conn.execute(
+            """UPDATE document_series_members_v2 SET period_key = '2026-01',
+               document_date = '2026-01-05' WHERE series_id = ?""",
+            (series.id,),
+        )
+    expectation = _expectation(database, series.id)
+    selected = database._member_periods(series.id)["2026-01"]["document_id"]
+    database.close()
+    with sqlite3.connect(tmp_path / "sources.db") as conn:
+        conn.execute("UPDATE document_source_schema_version SET version = 1")
+    database = _database(tmp_path)
+    try:
+        assert database._schedule_fulfillment(expectation.id, "2026-01")["document_id"] == selected
+        assert len(database._member_periods(series.id)) == 1
+        assert len(database.get_series(series.id).document_ids) == 2
+    finally:
+        database.close()
+
+
+def test_legacy_snapshot_preserves_standalone_and_attached_occurrence_precedence(tmp_path):
+    database = _database(tmp_path)
+    _sync_bank(database)
+    series = _series(database)
+    database.record_series_member_period(series.id, 101, date(2026, 1, 5), "2026-01")
+
+    def standalone(name):
+        return database.create_expectation(
+            DocumentExpectationCreate(
+                source_correspondent_id=42,
+                name=name,
+                kind="statement",
+                expectation_mode="recurring",
+                status="confirmed",
+                cadence=Cadence(frequency="monthly", expected_day=5),
+                monitoring_mode="presence",
+                fulfillment_rule=FulfillmentRule(match_series=False),
+                evidence=ExpectationEvidence(source="user"),
+            )
+        )
+
+    attached = standalone("Attached")
+    separate = standalone("Separate")
+    database.update_source(42, DocumentSourceUpdate(disposition="expectations_configured"))
+    occurrences = database.evaluate_coverage(date(2026, 1, 31), date(2026, 1, 1))
+    with database.connect() as conn:
+        for occurrence in occurrences:
+            conn.execute(
+                """UPDATE coverage_occurrences SET fulfilled_document_id = ?, fulfilled_at = ?,
+                   state = 'fulfilled' WHERE id = ?""",
+                (
+                    201 if occurrence.expectation_id == attached.id else 202,
+                    "2026-01-05",
+                    occurrence.id,
+                ),
+            )
+    database.attach_standalone_expectation(series.id, attached.id)
+    database.close()
+    with sqlite3.connect(tmp_path / "sources.db") as conn:
+        conn.execute("UPDATE document_source_schema_version SET version = 1")
+    database = _database(tmp_path)
+    try:
+        coverage = database.evaluate_coverage(date(2026, 1, 31), date(2026, 1, 1))
+        assert {item.expectation_id: item.fulfilled_document_id for item in coverage} == {
+            attached.id: 201,
+            separate.id: 202,
+        }
+        assert database._member_periods(series.id)["2026-01"]["document_id"] == 101
+        assert {
+            row["provenance"]
+            for row in database.connect().execute(
+                "SELECT provenance FROM coverage_schedule_matches"
+            )
+        } == {"legacy_occurrence"}
+    finally:
+        database.close()
+
+
+def test_schedule_confirmation_and_occurrence_update_rollback_together(tmp_path, monkeypatch):
+    database = _database(tmp_path)
+    try:
+        _sync_bank(database)
+        series = _series(database)
+        expectation = _expectation(database, series.id)
+        database.update_source(42, DocumentSourceUpdate(disposition="expectations_configured"))
+        occurrence = next(
+            item
+            for item in database.evaluate_coverage(date(2026, 1, 31), date(2026, 1, 1))
+            if item.expectation_id == expectation.id
+        )
+
+        def fail_recalculation(*_args):
+            raise RuntimeError("simulated failure")
+
+        with monkeypatch.context() as patch:
+            patch.setattr(database, "_recalculate_occurrence_locked", fail_recalculation)
+            with pytest.raises(RuntimeError, match="simulated failure"):
+                database.reassign_occurrence_document(occurrence.id, 101, date(2026, 1, 5))
+        assert database._schedule_fulfillment(expectation.id, "2026-01") is None
+        assert database.get_occurrence_detail(occurrence.id).occurrence == occurrence
+        assert (
+            database.connect()
+            .execute("SELECT COUNT(*) FROM coverage_schedule_match_events")
+            .fetchone()[0]
+            == 0
+        )
+    finally:
+        database.close()
+
+
+def test_concurrent_schedule_confirmations_do_not_overwrite_each_other(tmp_path):
+    database = _database(tmp_path)
+    _sync_bank(database)
+    series = _series(database)
+    _expectation(database, series.id)
+    database.update_source(42, DocumentSourceUpdate(disposition="expectations_configured"))
+    occurrence = database.evaluate_coverage(date(2026, 1, 31), date(2026, 1, 1))[0]
+    database.close()
+    barrier = Barrier(2)
+
+    def confirm(document_id):
+        worker = _database(tmp_path)
+        try:
+            worker.connect()
+            barrier.wait(timeout=10)
+            try:
+                worker.reassign_occurrence_document(
+                    occurrence.id, document_id, date(2026, 1, 5), as_of=date(2026, 1, 31)
+                )
+                return "confirmed"
+            except ValueError:
+                return "conflict"
+        finally:
+            worker.close()
+
+    with ThreadPoolExecutor(max_workers=2) as executor:
+        results = list(executor.map(confirm, [101, 102]))
+    assert sorted(results) == ["confirmed", "conflict"]
+    database = _database(tmp_path)
+    try:
+        assert (
+            database.connect()
+            .execute("SELECT COUNT(*) FROM coverage_schedule_match_events")
+            .fetchone()[0]
+            == 1
+        )
+        assert database.get_occurrence_detail(occurrence.id).occurrence.fulfilled_document_id in {
+            101,
+            102,
+        }
     finally:
         database.close()
