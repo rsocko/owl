@@ -417,6 +417,35 @@ async def recent_series_documents(request: Request, series_id: str) -> list[dict
         await client.aclose()
 
 
+def _reject_excluded_ai_documents(
+    request: Request, database: SourceDatabase, correspondent_id: int, document_ids: list[int]
+) -> None:
+    legacy_database, deployment_id = _legacy_database(request)
+    try:
+        selected = set(document_ids)
+        exclusions = [
+            {"document_id": item["document_id"], "origin": "source"}
+            for item in database.list_source_document_exclusions(correspondent_id)
+            if item["document_id"] in selected
+        ]
+        exclusions.extend(
+            {"document_id": item.document_id, "origin": "legacy"}
+            for item in legacy_database.list_candidate_overrides(deployment_id, correspondent_id)
+            if item.excluded and item.document_id in selected
+        )
+    finally:
+        legacy_database.close()
+    if exclusions:
+        raise_api_error(
+            409,
+            "series_analysis_documents_excluded",
+            "Selected documents were marked not recurring or not in a series. "
+            "Restore all exclusions for those documents before AI analysis, "
+            "or remove them from the selection.",
+            {"exclusions": exclusions},
+        )
+
+
 @router.post(
     "/sources/{correspondent_id}/series-analysis/ai",
     response_model=SourceSeriesAIResult,
@@ -429,6 +458,7 @@ async def analyze_source_series_with_ai(
     try:
         if database.get_source(correspondent_id) is None:
             raise_api_error(404, "document_source_not_found", "Document source not found.")
+        _reject_excluded_ai_documents(request, database, correspondent_id, body.document_ids)
         raw_documents = []
         for document_id in body.document_ids:
             document = await client.get_document(document_id)
@@ -466,6 +496,7 @@ async def analyze_source_series_with_ai(
                     "ocr_excerpt": content[:EXCERPT_LENGTH],
                 }
             )
+        _reject_excluded_ai_documents(request, database, correspondent_id, body.document_ids)
         try:
             groups = await propose_series(documents)
         except InvalidAIProposal:

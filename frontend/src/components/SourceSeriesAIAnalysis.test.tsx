@@ -107,6 +107,31 @@ describe('SourceSeriesAIAnalysis', () => {
     expect(screen.queryByText('Proposals for review')).not.toBeInTheDocument();
   });
 
+  it('explains excluded selections and how to restore or deselect them', async () => {
+    const error = Object.assign(new Error('Excluded'), {
+      details: { error: {
+        code: 'series_analysis_documents_excluded',
+        details: { exclusions: [
+          { document_id: 1, origin: 'source' },
+          { document_id: 1, origin: 'legacy' },
+        ] },
+      } },
+    });
+    mocks.post.mockRejectedValue(error);
+    render(<SourceSeriesAIAnalysis correspondentId={42} documents={documents} initialSelectedDocumentIds={[1, 2]} />);
+    await screen.findByText(/Selected OCR excerpts/);
+    fireEvent.click(screen.getByRole('checkbox', { name: /I agree to send/ }));
+    fireEvent.click(screen.getByRole('button', { name: 'Analyze selected documents' }));
+    const alert = await screen.findByRole('alert');
+    expect(alert).toHaveTextContent('No documents were sent');
+    expect(alert).toHaveTextContent('Restore all exclusions');
+    expect(alert).toHaveTextContent('Existing series membership is unchanged');
+    expect(within(alert).getAllByText('Synthetic statement (#1)')).toHaveLength(1);
+    fireEvent.click(screen.getByRole('checkbox', { name: /Select Synthetic statement/ }));
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    expect(screen.getByRole('checkbox', { name: /I agree to send/ })).not.toBeChecked();
+  });
+
   it('blocks sending if disclosure fails and allows it to be reloaded', async () => {
     mocks.get.mockRejectedValueOnce(new Error('Unavailable'));
     render(<SourceSeriesAIAnalysis correspondentId={42} documents={documents} initialSelectedDocumentIds={[1]} />);

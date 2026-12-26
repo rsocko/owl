@@ -143,6 +143,12 @@ change membership, accounts, periods, or Paperless metadata. Review each
 proposal; a shared account suffix is not proof of identity. An unavailable
 gateway returns 503 (`ai_analysis_unavailable`); an invalid model proposal
 returns 502 (`invalid_ai_proposal`). The deterministic path remains available.
+If any selected document is marked not recurring or not in a series, AI analysis
+returns 409 (`series_analysis_documents_excluded`) with the affected IDs and
+exclusion origins. Restore all exclusions for that document or deselect it.
+This also applies to an excluded document in a confirmed series: unlike
+deterministic analysis, AI cannot constrain proposals to its existing series.
+Neither rejection nor restoration changes confirmed membership.
 
 ## Configuration
 

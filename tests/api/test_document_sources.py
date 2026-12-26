@@ -165,6 +165,121 @@ def test_ai_series_analysis_rejects_unavailable_content(client, mock_paperless, 
     ai_source.assert_not_awaited()
 
 
+@pytest.mark.parametrize("origins", [("source",), ("legacy",), ("source", "legacy")])
+def test_ai_series_analysis_rejects_exclusions_until_restored(
+    client, tmp_path, mock_paperless, ai_source, origins
+):
+    deployment = paperless_deployment_identity("http://paperless.test")
+    path = str(tmp_path / "document-sources.db")
+    source_db = SourceDatabase(path, deployment)
+    legacy_db = Database(path)
+    try:
+        series = client.post(
+            "/api/series",
+            json={
+                "source_correspondent_id": 42,
+                "name": "Reviewed series",
+                "kind": "statement",
+                "document_ids": [1],
+            },
+        ).json()
+        if "source" in origins:
+            source_db.set_source_document_exclusions(42, [1])
+        if "legacy" in origins:
+            legacy_db.set_candidate_overrides(
+                deployment, 42, [1], group_key="reviewed", excluded=True
+            )
+        response = client.post(
+            "/api/sources/42/series-analysis/ai",
+            json={"document_ids": [2, 1], "consent_to_send": True},
+        )
+        assert response.status_code == 409
+        error = response.json()["error"]
+        assert error["code"] == "series_analysis_documents_excluded"
+        assert "Restore all exclusions" in error["message"]
+        assert error["details"]["exclusions"] == [
+            {"document_id": 1, "origin": origin} for origin in origins
+        ]
+        mock_paperless.get_document.assert_not_awaited()
+        mock_paperless.get_document_content.assert_not_awaited()
+        mock_paperless.update_document.assert_not_awaited()
+        ai_source.assert_not_awaited()
+        assert client.get("/api/series?correspondent_id=42").json()[0]["document_ids"] == [1]
+        assert client.get("/api/series?correspondent_id=42").json()[0]["id"] == series["id"]
+        if "source" in origins:
+            assert source_db.list_source_document_exclusions(42)[0]["document_id"] == 1
+            source_db.restore_source_document_exclusions(42, [1])
+        if "legacy" in origins:
+            assert legacy_db.list_candidate_overrides(deployment, 42)[0].excluded
+            if "source" in origins:
+                still_excluded = client.post(
+                    "/api/sources/42/series-analysis/ai",
+                    json={"document_ids": [1], "consent_to_send": True},
+                )
+                assert still_excluded.status_code == 409
+                assert still_excluded.json()["error"]["details"]["exclusions"] == [
+                    {"document_id": 1, "origin": "legacy"}
+                ]
+                ai_source.assert_not_awaited()
+            source_db.restore_legacy_document_exclusions(42, [1])
+            assert not legacy_db.list_candidate_overrides(deployment, 42)[0].excluded
+        ai_source.return_value = {"groups": []}
+        response = client.post(
+            "/api/sources/42/series-analysis/ai",
+            json={"document_ids": [1], "consent_to_send": True},
+        )
+        assert response.status_code == 200
+        assert client.get("/api/series?correspondent_id=42").json()[0]["document_ids"] == [1]
+    finally:
+        source_db.close()
+        legacy_db.close()
+
+
+def test_ai_series_analysis_ignores_unselected_or_other_source_exclusions(
+    client, tmp_path, ai_source
+):
+    deployment = paperless_deployment_identity("http://paperless.test")
+    path = str(tmp_path / "document-sources.db")
+    source_db = SourceDatabase(path, deployment)
+    legacy_db = Database(path)
+    try:
+        source_db.set_source_document_exclusions(42, [2])
+        legacy_db.set_candidate_overrides(deployment, 43, [1], group_key=None, excluded=True)
+        ai_source.return_value = {"groups": []}
+        response = client.post(
+            "/api/sources/42/series-analysis/ai",
+            json={"document_ids": [1], "consent_to_send": True},
+        )
+        assert response.status_code == 200
+        ai_source.assert_awaited_once()
+    finally:
+        source_db.close()
+        legacy_db.close()
+
+
+def test_ai_series_analysis_rechecks_exclusions_before_gateway(
+    client, tmp_path, mock_paperless, ai_source
+):
+    deployment = paperless_deployment_identity("http://paperless.test")
+    source_db = SourceDatabase(str(tmp_path / "document-sources.db"), deployment)
+
+    def exclude_while_reading(document_id):
+        source_db.set_source_document_exclusions(42, [document_id])
+        return "Synthetic text"
+
+    try:
+        mock_paperless.get_document_content.side_effect = exclude_while_reading
+        response = client.post(
+            "/api/sources/42/series-analysis/ai",
+            json={"document_ids": [1], "consent_to_send": True},
+        )
+        assert response.status_code == 409
+        assert response.json()["error"]["code"] == "series_analysis_documents_excluded"
+        ai_source.assert_not_awaited()
+    finally:
+        source_db.close()
+
+
 def _configure_database(app, tmp_path) -> str:
     database_path = str(tmp_path / "document-sources.db")
     config_path = tmp_path / "statements.yaml"

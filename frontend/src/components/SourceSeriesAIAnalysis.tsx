@@ -33,6 +33,21 @@ export interface SourceSeriesAIAnalysisProps {
 
 const MAX_DOCUMENTS = 20;
 
+function excludedDocumentIds(reason: unknown): number[] | null {
+  if (!(reason instanceof Error) || !('details' in reason)) return null;
+  const details = reason.details;
+  if (!details || typeof details !== 'object' || !('error' in details)) return null;
+  const error = details.error;
+  if (!error || typeof error !== 'object' || !('code' in error)
+    || error.code !== 'series_analysis_documents_excluded') return null;
+  if (!('details' in error) || !error.details || typeof error.details !== 'object'
+    || !('exclusions' in error.details) || !Array.isArray(error.details.exclusions)) return [];
+  return [...new Set(error.details.exclusions.flatMap((item: unknown) => (
+    item && typeof item === 'object' && 'document_id' in item && typeof item.document_id === 'number'
+      ? [item.document_id] : []
+  )))];
+}
+
 export function SourceSeriesAIAnalysis(props: SourceSeriesAIAnalysisProps) {
   const documentKey = props.documents.map((document) => document.id).sort((a, b) => a - b).join(',');
   const initialKey = [...(props.initialSelectedDocumentIds ?? [])].sort((a, b) => a - b).join(',');
@@ -52,6 +67,7 @@ function AnalysisPanel({
   const [consent, setConsent] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [excludedIds, setExcludedIds] = useState<number[] | null>(null);
   const [result, setResult] = useState<SourceSeriesAIResult | null>(null);
   const [search, setSearch] = useState('');
   const [visibleLimit, setVisibleLimit] = useState(30);
@@ -82,6 +98,7 @@ function AnalysisPanel({
     setConsent(false);
     setResult(null);
     setError(null);
+    setExcludedIds(null);
   }
 
   async function analyze() {
@@ -91,6 +108,7 @@ function AnalysisPanel({
     onBusyChange?.(true);
     setConsent(false);
     setError(null);
+    setExcludedIds(null);
     setResult(null);
     try {
       const response = await api.post<SourceSeriesAIResult>(
@@ -103,7 +121,9 @@ function AnalysisPanel({
       if (mounted.current) setResult(response);
     } catch (reason) {
       if (mounted.current) {
-        setError(reason instanceof Error ? reason.message : 'The AI analysis could not be completed.');
+        const excluded = excludedDocumentIds(reason);
+        if (excluded !== null) setExcludedIds(excluded);
+        else setError(reason instanceof Error ? reason.message : 'The AI analysis could not be completed.');
       }
     } finally {
       if (mounted.current) { setLoading(false); onBusyChange?.(false); }
@@ -173,6 +193,13 @@ function AnalysisPanel({
         {loading ? <span role="status">Waiting for the configured gateway…</span> : null}
       </div>
       {error ? <p className="source-ai-error" role="alert">AI analysis failed: {error} Review your selection and consent before trying again.</p> : null}
+      {excludedIds !== null ? (
+        <div className="source-ai-error" role="alert">
+          <p>These selected documents were marked not recurring or not in a series. No documents were sent for AI analysis.</p>
+          {excludedIds.length ? <ul>{excludedIds.map((id) => <li key={id}>{documentLabel(id)}</li>)}</ul> : null}
+          <p>Restore all exclusions for these documents in the source review before analyzing them, or deselect them. Existing series membership is unchanged.</p>
+        </div>
+      ) : null}
 
       {result ? (
         <div className="source-ai-results">
