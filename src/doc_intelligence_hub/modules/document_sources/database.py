@@ -14,6 +14,7 @@ from doc_intelligence_hub.modules.document_sources.models import (
     CalendarRule,
     CoverageOccurrence,
     CoverageOccurrenceDetail,
+    CoveragePendingMatch,
     DocumentExpectation,
     DocumentExpectationCreate,
     DocumentExpectationUpdate,
@@ -26,6 +27,8 @@ from doc_intelligence_hub.modules.document_sources.models import (
     ExternalSignalRelationshipUpdate,
     GuidedSeriesSetup,
     GuidedSeriesSetupResult,
+    RecognitionConflict,
+    RecognitionReview,
     SeriesCorrection,
     SeriesMatchResolution,
     SourceCategoryUpdate,
@@ -33,9 +36,10 @@ from doc_intelligence_hub.modules.document_sources.models import (
     SourceSeriesAnalysisResult,
     requires_schedule_review,
 )
+from doc_intelligence_hub.modules.document_sources.recognition import review_recognition
 from doc_intelligence_hub.modules.statements.correspondent_models import ExpectationPolicySuggestion
 
-SOURCE_SCHEMA_VERSION = 2
+SOURCE_SCHEMA_VERSION = 3
 
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS document_source_schema_version (
@@ -271,6 +275,25 @@ _MATCH_SCHEMA = (
        )""",
 )
 
+_RECOGNITION_SCHEMA = (
+    """CREATE TABLE IF NOT EXISTS coverage_recognition_pending (
+           occurrence_id TEXT PRIMARY KEY REFERENCES coverage_occurrences(id) ON DELETE RESTRICT,
+           document_id INTEGER NOT NULL,
+           document_date TEXT,
+           review_json TEXT NOT NULL,
+           created_at TEXT NOT NULL,
+           updated_at TEXT NOT NULL
+       )""",
+    """CREATE TABLE IF NOT EXISTS coverage_recognition_events (
+           id TEXT PRIMARY KEY,
+           occurrence_id TEXT NOT NULL REFERENCES coverage_occurrences(id) ON DELETE RESTRICT,
+           document_id INTEGER NOT NULL,
+           event_type TEXT NOT NULL,
+           decision_json TEXT NOT NULL,
+           created_at TEXT NOT NULL
+       )""",
+)
+
 
 def _now() -> str:
     return datetime.now(UTC).isoformat()
@@ -352,11 +375,11 @@ class SourceDatabase:
                     row = self._connection.execute(
                         "SELECT version FROM document_source_schema_version LIMIT 1"
                     ).fetchone()
-                    if row is not None and row["version"] not in {1, SOURCE_SCHEMA_VERSION}:
+                    if row is not None and row["version"] not in {1, 2, SOURCE_SCHEMA_VERSION}:
                         raise RuntimeError(
                             f"Document source schema {row['version']} is not supported"
                         )
-                    for statement in _MATCH_SCHEMA:
+                    for statement in (*_MATCH_SCHEMA, *_RECOGNITION_SCHEMA):
                         self._connection.execute(statement)
                     if row is None:
                         self._connection.execute(
@@ -365,6 +388,11 @@ class SourceDatabase:
                         )
                     elif row["version"] == 1:
                         self._snapshot_legacy_matches(self._connection)
+                        self._connection.execute(
+                            "UPDATE document_source_schema_version SET version = ?",
+                            (SOURCE_SCHEMA_VERSION,),
+                        )
+                    elif row["version"] == 2:
                         self._connection.execute(
                             "UPDATE document_source_schema_version SET version = ?",
                             (SOURCE_SCHEMA_VERSION,),
@@ -1345,12 +1373,7 @@ class SourceDatabase:
     def _guard_pending_recognition(
         conn: sqlite3.Connection, series_id: str, document_ids: set[int]
     ) -> None:
-        if (
-            not document_ids
-            or not conn.execute(
-                "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'coverage_recognition_pending'"
-            ).fetchone()
-        ):
+        if not document_ids:
             return
         placeholders = ",".join("?" for _ in document_ids)
         if conn.execute(
@@ -1630,6 +1653,15 @@ class SourceDatabase:
             if expectation.kind != series.kind:
                 raise ValueError("expectation kind must match its reviewed series")
             if conn.execute(
+                """SELECT 1 FROM coverage_recognition_pending p
+                   JOIN coverage_occurrences o ON o.id = p.occurrence_id
+                   WHERE o.expectation_id = ? LIMIT 1""",
+                (expectation_id,),
+            ).fetchone():
+                raise ValueError(
+                    "Resolve the pending recognition review before attaching this schedule."
+                )
+            if conn.execute(
                 "SELECT 1 FROM source_expectations WHERE deployment_id = ? AND series_id = ?",
                 (self.deployment_id, series_id),
             ).fetchone():
@@ -1699,6 +1731,12 @@ class SourceDatabase:
             conn.execute("BEGIN IMMEDIATE")
             if self.get_expectation(expectation_id) != current:
                 raise ValueError("The schedule changed. Refresh and try again.")
+            changes_periods = (
+                validated.series_id != current.series_id
+                or validated.expectation_mode != current.expectation_mode
+                or validated.cadence != current.cadence
+                or validated.calendar_rule != current.calendar_rule
+            )
             if (
                 validated.series_id != current.series_id
                 and conn.execute(
@@ -1709,6 +1747,18 @@ class SourceDatabase:
                 raise ValueError(
                     "A schedule with confirmed matches cannot change series until "
                     "schedule-match correction is available."
+                )
+            if (
+                changes_periods
+                and conn.execute(
+                    """SELECT 1 FROM coverage_recognition_pending p
+                   JOIN coverage_occurrences o ON o.id = p.occurrence_id
+                   WHERE o.expectation_id = ? LIMIT 1""",
+                    (expectation_id,),
+                ).fetchone()
+            ):
+                raise ValueError(
+                    "Resolve the pending recognition review before changing the schedule periods."
                 )
             conn.execute(
                 """UPDATE source_expectations SET
@@ -1933,6 +1983,7 @@ class SourceDatabase:
             for period_key, due_start, due_end in periods:
                 fulfilled = self._schedule_fulfillment(expectation.id, period_key)
                 occurrence_id = self._occurrence_id(expectation.id, period_key)
+                pending = self._pending_match(occurrence_id)
                 grace_extended_until = self._grace_extended_until(occurrence_id)
                 effective_due_end = max(
                     due_end + timedelta(days=expectation.grace_period_days),
@@ -1949,6 +2000,8 @@ class SourceDatabase:
                         state = "fulfilled_late" if document_date > due_end else "fulfilled"
                     elif status == "fulfilled":
                         state = "fulfilled"
+                    elif pending:
+                        state = "unverified"
                     elif self._occurrence_is_skipped(occurrence_id):
                         state = "skipped"
                     elif as_of > effective_due_end:
@@ -1960,6 +2013,8 @@ class SourceDatabase:
                 elif fulfilled:
                     document_date = date.fromisoformat(fulfilled["document_date"])
                     state = "fulfilled_late" if document_date > due_end else "fulfilled"
+                elif pending:
+                    state = "unverified"
                 elif self._occurrence_is_skipped(occurrence_id):
                     state = "skipped"
                 elif as_of > effective_due_end:
@@ -2143,6 +2198,25 @@ class SourceDatabase:
                 if occurrence.fulfilled_document_id
                 else []
             ),
+            pending_match=self._pending_match(occurrence_id),
+        )
+
+    def _pending_match(self, occurrence_id: str) -> CoveragePendingMatch | None:
+        row = (
+            self.connect()
+            .execute(
+                "SELECT * FROM coverage_recognition_pending WHERE occurrence_id = ?",
+                (occurrence_id,),
+            )
+            .fetchone()
+        )
+        if row is None:
+            return None
+        return CoveragePendingMatch(
+            document_id=row["document_id"],
+            document_date=row["document_date"],
+            recognition=RecognitionReview.model_validate_json(row["review_json"]),
+            updated_at=row["updated_at"],
         )
 
     def extend_occurrence_grace(self, occurrence_id: str, extend_until: date) -> CoverageOccurrence:
@@ -2191,10 +2265,13 @@ class SourceDatabase:
         self,
         occurrence_id: str,
         document_id: int,
-        document_date: date,
+        document_date: date | None,
         *,
         as_of: date | None = None,
         replace_existing: bool = False,
+        document: dict[str, Any] | None = None,
+        acknowledged_conflicts: list[RecognitionConflict] | None = None,
+        reviewed_recognition: RecognitionReview | None = None,
     ) -> CoverageOccurrence:
         row = self._occurrence_row(occurrence_id)
         expectation = self.get_expectation(row["expectation_id"])
@@ -2207,6 +2284,38 @@ class SourceDatabase:
             expectation = self.get_expectation(row["expectation_id"])
             if expectation is None:
                 raise KeyError("document_expectation_not_found")
+            pending = self._pending_match(occurrence_id)
+            if pending is not None and pending.document_id != document_id:
+                raise CoverageAssignmentConflict(
+                    "recognition_pending",
+                    "Discard the existing unverified proposal before reviewing another document.",
+                )
+            if document is not None:
+                if document.get("id") != document_id:
+                    raise CoverageAssignmentConflict(
+                        "recognition_document_changed",
+                        "Paperless returned a different document. Refresh and retry.",
+                    )
+                correspondent = document.get("correspondent")
+                if (
+                    type(correspondent) is int
+                    and correspondent != expectation.source_correspondent_id
+                ):
+                    raise CoverageAssignmentConflict(
+                        "coverage_document_not_eligible",
+                        "The selected Paperless document belongs to a different source.",
+                    )
+            review = review_recognition(expectation, document, document_date)
+            if reviewed_recognition is not None and review != reviewed_recognition:
+                raise CoverageAssignmentConflict(
+                    "recognition_review_changed",
+                    "Recognition evidence changed. Review the document again.",
+                )
+            if review.conflicts != (acknowledged_conflicts or []):
+                raise CoverageAssignmentConflict(
+                    "recognition_review_required",
+                    "Recognition conflicts changed or were not explicitly overridden. Review again.",
+                )
             current = conn.execute(
                 """SELECT document_id, document_date FROM coverage_schedule_matches
                    WHERE expectation_id = ? AND period_key = ?""",
@@ -2216,7 +2325,8 @@ class SourceDatabase:
                 current is not None
                 and (
                     current["document_id"] != document_id
-                    or current["document_date"] != document_date.isoformat()
+                    or current["document_date"]
+                    != (document_date.isoformat() if document_date else None)
                 )
                 and not replace_existing
             ):
@@ -2257,11 +2367,74 @@ class SourceDatabase:
                     "series_period_conflict",
                     "This document already has a confirmed period for this schedule.",
                 )
+            now = _now()
+            evidence = {
+                "rule": expectation.fulfillment_rule.model_dump(mode="json"),
+                "review": review.model_dump(mode="json"),
+                "acknowledged_conflicts": [
+                    item.model_dump(mode="json") for item in (acknowledged_conflicts or [])
+                ],
+                "paperless": (
+                    {
+                        key: document[key]
+                        for key in (
+                            "id",
+                            "correspondent",
+                            "created_date",
+                            "created",
+                            "tags",
+                            "document_type",
+                        )
+                        if key in document
+                    }
+                    if document is not None
+                    else None
+                ),
+            }
+            if review.unverified:
+                conn.execute(
+                    """INSERT INTO coverage_recognition_pending
+                           (occurrence_id, document_id, document_date, review_json, created_at, updated_at)
+                       VALUES (?, ?, ?, ?, ?, ?)
+                       ON CONFLICT(occurrence_id) DO UPDATE SET
+                           document_id = excluded.document_id, document_date = excluded.document_date,
+                           review_json = excluded.review_json, updated_at = excluded.updated_at""",
+                    (
+                        occurrence_id,
+                        document_id,
+                        document_date.isoformat() if document_date else None,
+                        review.model_dump_json(),
+                        now,
+                        now,
+                    ),
+                )
+                event_type = "pending"
+            else:
+                conn.execute(
+                    "DELETE FROM coverage_recognition_pending WHERE occurrence_id = ?",
+                    (occurrence_id,),
+                )
+                event_type = "confirmed"
+            conn.execute(
+                """INSERT INTO coverage_recognition_events
+                       (id, occurrence_id, document_id, event_type, decision_json, created_at)
+                   VALUES (?, ?, ?, ?, ?, ?)""",
+                (
+                    uuid.uuid4().hex,
+                    occurrence_id,
+                    document_id,
+                    event_type,
+                    json.dumps(evidence),
+                    now,
+                ),
+            )
+            if review.unverified:
+                return self._recalculate_occurrence(occurrence_id, as_of or date.today())
+            assert document_date is not None
             if current is None or (
                 current["document_id"] != document_id
                 or current["document_date"] != document_date.isoformat()
             ):
-                now = _now()
                 conn.execute(
                     """INSERT INTO coverage_schedule_matches
                            (expectation_id, period_key, document_id, document_date, provenance, updated_at)
@@ -2291,6 +2464,31 @@ class SourceDatabase:
                     ),
                 )
             return self._recalculate_occurrence(occurrence_id, as_of or date.today())
+
+    def discard_pending_recognition(self, occurrence_id: str) -> CoverageOccurrence:
+        conn = self.connect()
+        with conn:
+            conn.execute("BEGIN IMMEDIATE")
+            self._occurrence_row(occurrence_id)
+            pending = self._pending_match(occurrence_id)
+            if pending is not None:
+                conn.execute(
+                    "DELETE FROM coverage_recognition_pending WHERE occurrence_id = ?",
+                    (occurrence_id,),
+                )
+                conn.execute(
+                    """INSERT INTO coverage_recognition_events
+                           (id, occurrence_id, document_id, event_type, decision_json, created_at)
+                       VALUES (?, ?, ?, 'discarded', ?, ?)""",
+                    (
+                        uuid.uuid4().hex,
+                        occurrence_id,
+                        pending.document_id,
+                        pending.recognition.model_dump_json(),
+                        _now(),
+                    ),
+                )
+            return self._recalculate_occurrence(occurrence_id, date.today())
 
     def occurrence_assigned_document_ids(self) -> set[int]:
         conn = self.connect()
@@ -2356,6 +2554,7 @@ class SourceDatabase:
         source = self.get_source(expectation.source_correspondent_id)
         assert source is not None
         fulfilled = self._schedule_fulfillment(expectation.id, row["period_key"])
+        pending = self._pending_match(occurrence_id)
         due_start = date.fromisoformat(row["due_start"])
         due_end = date.fromisoformat(row["due_end"])
         grace_extended_until = self._grace_extended_until(occurrence_id)
@@ -2380,6 +2579,8 @@ class SourceDatabase:
             and expectation.calendar_rule.occurrence_status == "fulfilled"
         ):
             state = "fulfilled"
+        elif pending:
+            state = "unverified"
         elif self._occurrence_is_skipped(occurrence_id):
             state = "skipped"
         elif as_of > effective_due_end:
@@ -2449,6 +2650,9 @@ class SourceDatabase:
             state=row["state"],
             fulfilled_document_id=row["fulfilled_document_id"],
             fulfilled_at=row["fulfilled_at"],
+            pending_document_id=(
+                pending.document_id if (pending := self._pending_match(row["id"])) else None
+            ),
             evaluated_at=row["evaluated_at"],
             schedule_review_required=requires_schedule_review(
                 expectation.cadence,
@@ -2513,6 +2717,9 @@ class SourceDatabase:
             state=state,
             fulfilled_document_id=fulfilled_document_id,
             fulfilled_at=fulfilled_at,
+            pending_document_id=(
+                pending.document_id if (pending := self._pending_match(occurrence_id)) else None
+            ),
             evaluated_at=evaluated_at,
             schedule_review_required=requires_schedule_review(
                 expectation.cadence,

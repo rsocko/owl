@@ -52,7 +52,8 @@ export function useCorrespondentData() {
 }
 
 export function isActionable(item: CoverageOccurrence) {
-  return item.state === 'missing' || item.state === 'due_soon';
+  return item.state === 'missing' || item.state === 'due_soon'
+    || item.state === 'unverified' || item.pending_document_id != null;
 }
 
 export function scheduleLink(sourceId: number, expectation: DocumentExpectation) {

@@ -5,6 +5,8 @@
  * paths just work.
  */
 
+import type { RecognitionConflict, RecognitionReview } from './documentSources';
+
 export class ApiError extends Error {
   status: number;
   details?: unknown;
@@ -218,10 +220,16 @@ export const endpoints = {
       api.post(`/api/coverage/occurrences/${occurrenceId}/extend-grace`, {
         extend_until: extendUntil,
       }),
-    reassign: (occurrenceId: string, documentId: number, documentDate: string) =>
+    recognition: (occurrenceId: string, documentId: number, documentDate: string | null) =>
+      api.get(`/api/coverage/occurrences/${occurrenceId}/recognition/${documentId}${documentDate ? `?document_date=${encodeURIComponent(documentDate)}` : ''}`),
+    discardRecognition: (occurrenceId: string) =>
+      api.delete(`/api/coverage/occurrences/${occurrenceId}/recognition`),
+    reassign: (occurrenceId: string, documentId: number, documentDate: string | null, acknowledgedConflicts: RecognitionConflict[], reviewedRecognition: RecognitionReview) =>
       api.post(`/api/coverage/occurrences/${occurrenceId}/reassign`, {
         document_id: documentId,
         document_date: documentDate,
+        acknowledged_conflicts: acknowledgedConflicts,
+        reviewed_recognition: reviewedRecognition,
       }),
     skip: (occurrenceId: string) =>
       api.post(`/api/coverage/occurrences/${occurrenceId}/skip`),

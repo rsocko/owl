@@ -12,6 +12,8 @@ const mocks = vi.hoisted(() => ({
   reassign: vi.fn(),
   skip: vi.fn(),
   restore: vi.fn(),
+  recognition: vi.fn(),
+  discardRecognition: vi.fn(),
 }));
 
 vi.mock('../lib/api', () => ({
@@ -148,6 +150,8 @@ describe('DocumentCoverage', () => {
     mocks.reassign.mockReset().mockResolvedValue({});
     mocks.skip.mockReset().mockResolvedValue({});
     mocks.restore.mockReset().mockResolvedValue({});
+    mocks.recognition.mockReset().mockResolvedValue({ conflicts: [], unverified: [] });
+    mocks.discardRecognition.mockReset().mockResolvedValue({});
   });
 
   it('filters coverage across document kinds and states', async () => {
@@ -173,8 +177,42 @@ describe('DocumentCoverage', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'Inspect near matches' }));
     expect(await screen.findByText('2026 property assessment')).toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: 'Use document' }));
-    await waitFor(() => expect(mocks.reassign).toHaveBeenCalledWith('missing-tax', 77, '2026-02-18'));
+    fireEvent.click(screen.getByRole('button', { name: 'Review document' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Confirm period match' }));
+    await waitFor(() => expect(mocks.reassign).toHaveBeenCalledWith('missing-tax', 77, '2026-02-18', [], { conflicts: [], unverified: [] }));
+  });
+
+  it('requires an explicit conflict override and keeps unavailable evidence unverified', async () => {
+    const conflicts = [{ code: 'document_type', expected: 4, actual: 9 }];
+    mocks.recognition.mockResolvedValue({ conflicts, unverified: ['covered_period'] });
+    mocks.reassign.mockResolvedValue({ pending_document_id: 77 });
+    render(<MemoryRouter initialEntries={['/coverage?occurrence=missing-tax']}><DocumentCoverage /></MemoryRouter>);
+    fireEvent.click(await screen.findByRole('button', { name: 'Inspect near matches' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Review document' }));
+    const save = await screen.findByRole('button', { name: 'Save unverified proposal' });
+    expect(save).toBeDisabled();
+    expect(screen.getByText(/Cannot verify: covered period/i)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('checkbox', { name: /Override these specific conflicts/ }));
+    fireEvent.click(save);
+    await waitFor(() => expect(mocks.reassign).toHaveBeenCalledWith('missing-tax', 77, '2026-02-18', conflicts, { conflicts, unverified: ['covered_period'] }));
+  });
+
+  it('lets a pending proposal be reviewed again or discarded', async () => {
+    const detail = await mocks.detail();
+    mocks.detail.mockResolvedValue({
+      ...detail,
+      pending_match: {
+        document_id: 77, document_date: '2026-02-18',
+        recognition: { conflicts: [], unverified: ['covered_period'] },
+      },
+    });
+    mocks.recognition.mockResolvedValue({ conflicts: [], unverified: ['covered_period'] });
+    render(<MemoryRouter initialEntries={['/coverage?occurrence=missing-tax']}><DocumentCoverage /></MemoryRouter>);
+    expect(await screen.findByText(/Unverified proposal: Paperless #77/)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Review proposal again' }));
+    expect(await screen.findByRole('button', { name: 'Save unverified proposal' })).toBeEnabled();
+    fireEvent.click(screen.getByRole('button', { name: 'Discard proposal' }));
+    await waitFor(() => expect(mocks.discardRecognition).toHaveBeenCalledWith('missing-tax'));
   });
 
   it('skips only a missing period and keeps it out of missing and fulfilled counts', async () => {

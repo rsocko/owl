@@ -2,6 +2,7 @@ import json
 import sqlite3
 from unittest.mock import AsyncMock
 
+import httpx
 import pytest
 
 from doc_intelligence_hub.core.paperless.client import PaperlessPage
@@ -1014,6 +1015,7 @@ def test_series_correction_api_resolves_schedule_matches(client, app, mock_paper
             "cadence": {"frequency": "monthly", "expected_day": 5},
             "monitoring_mode": "presence",
             "importance": "important",
+            "fulfillment_rule": {"match_kind": False, "match_calendar_period": False},
             "evidence": {"source": "user"},
         },
     ).json()
@@ -1026,21 +1028,25 @@ def test_series_correction_api_resolves_schedule_matches(client, app, mock_paper
         ).json()
         if item["expectation_id"] == expectation["id"]
     )
-    mock_paperless.list_documents.return_value = [
-        {
-            "id": 1,
-            "title": "Synthetic",
-            "created_date": "2026-01-05",
-            "correspondent": 42,
-            "document_type": None,
-        }
-    ]
+    mock_paperless.get_document.return_value = {
+        "id": 1,
+        "title": "Synthetic",
+        "created_date": "2026-01-05",
+        "correspondent": 42,
+        "document_type": None,
+    }
+    review = client.get(
+        f"/api/coverage/occurrences/{occurrence['id']}/recognition/1",
+        params={"document_date": "2026-01-05"},
+    ).json()
+    assert review == {"conflicts": [], "unverified": []}
     assert (
         client.post(
             f"/api/coverage/occurrences/{occurrence['id']}/reassign",
             json={
                 "document_id": 1,
                 "document_date": "2026-01-05",
+                "reviewed_recognition": review,
             },
         ).status_code
         == 200
@@ -2024,6 +2030,7 @@ def test_occurrence_recovery_is_scoped_idempotent_and_preserves_policy(
             "monitoring_mode": "presence",
             "importance": "critical",
             "grace_period_days": 2,
+            "fulfillment_rule": {"match_kind": False, "match_calendar_period": False},
             "evidence": {"source": "user", "reason_codes": ["user_confirmed"]},
         },
     ).json()
@@ -2058,6 +2065,7 @@ def test_occurrence_recovery_is_scoped_idempotent_and_preserves_policy(
             "document_type": None,
         }
     ]
+    mock_paperless.get_document.return_value = mock_paperless.list_documents.return_value[0]
     membership = client.post(
         f"/api/series/{series['id']}/members",
         json={"document_ids": [99]},
@@ -2099,6 +2107,26 @@ def test_occurrence_recovery_is_scoped_idempotent_and_preserves_policy(
     )
     assert explicit_period_change.status_code == 409
     assert explicit_period_change.json()["error"]["code"] == "schedule_confirmation_required"
+
+    mock_paperless.get_document.side_effect = httpx.ConnectError("offline")
+    preview = client.get(
+        f"/api/coverage/occurrences/{october['id']}/recognition/1",
+        params={"document_date": "2026-10-05"},
+    )
+    assert preview.status_code == 200
+    assert "paperless_document" in preview.json()["unverified"]
+    pending = client.post(
+        f"/api/coverage/occurrences/{october['id']}/reassign",
+        json={"document_id": 1, "document_date": "2026-10-05"},
+    )
+    assert pending.status_code == 200
+    assert pending.json()["state"] == "unverified"
+    assert pending.json()["fulfilled_document_id"] is None
+    detail = client.get(f"/api/coverage/occurrences/{october['id']}").json()
+    assert detail["pending_match"]["document_id"] == 1
+    discarded = client.delete(f"/api/coverage/occurrences/{october['id']}/recognition")
+    assert discarded.status_code == 200
+    assert discarded.json()["pending_document_id"] is None
 
     refreshed = client.post(
         "/api/coverage/evaluate",
@@ -2142,6 +2170,7 @@ def test_coverage_skip_api_is_reversible_and_rejects_nonmissing_occurrences(
             "cadence": {"frequency": "monthly", "expected_day": 5},
             "monitoring_mode": "presence",
             "importance": "critical",
+            "fulfillment_rule": {"match_kind": False, "match_calendar_period": False},
             "evidence": {"source": "user"},
         },
     ).json()
@@ -2185,6 +2214,7 @@ def test_coverage_skip_api_is_reversible_and_rejects_nonmissing_occurrences(
             "document_type": None,
         }
     ]
+    mock_paperless.get_document.return_value = mock_paperless.list_documents.return_value[0]
     membership = client.post(
         f"/api/series/{series['id']}/members",
         json={"document_ids": [99]},

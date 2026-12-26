@@ -396,9 +396,18 @@ and membership correction requires explicit resolution of each affected schedule
 match. Moving a document between periods of the same schedule is also blocked
 pending that workflow.
 
-This storage foundation does not enforce recognition rules or verify Paperless
-metadata. Existing and new confirmations retain the pre-existing behavior until
-recognition review is implemented.
+New period confirmations review current Paperless metadata. Required tag and
+document type IDs are compared directly; known conflicts require explicit
+acknowledgment of the specific observed conflicts. A changed conflict must be
+reviewed again. The decision and available evidence are recorded in an audit
+event. A missing or invalid document, correspondent, date, required tag or
+type is unverified. Document kind and covered period remain unverified when
+their matching flags are enabled because no authoritative mapping exists.
+Unverified proposals are retained for review, not counted as fulfilled or
+missing. A prior confirmation remains intact while a replacement is pending.
+Rechecking or discarding a proposal is explicit, and membership changes
+cannot silently remove a document with a pending proposal. Schema version 3
+adds this review storage without reinterpreting earlier confirmations.
 
 Recurring policies may carry grace in both the cadence window and the
 expectation-level field. Existing policies keep their additive evaluation,

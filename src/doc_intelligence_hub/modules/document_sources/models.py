@@ -56,6 +56,7 @@ CoverageState = Literal[
     "due_soon",
     "missing",
     "skipped",
+    "unverified",
     "fulfilled",
     "fulfilled_late",
     "unmonitored",
@@ -531,6 +532,7 @@ class CoverageOccurrence(ContractModel):
     state: CoverageState
     fulfilled_document_id: int | None = None
     fulfilled_at: datetime | None = None
+    pending_document_id: int | None = None
     evaluated_at: datetime
     schedule_review_required: bool = False
 
@@ -542,6 +544,24 @@ class CoverageEvaluationRequest(ContractModel):
 
 class CoverageGraceExtension(ContractModel):
     extend_until: date
+
+
+class RecognitionConflict(ContractModel):
+    code: Literal["required_tags", "document_type"]
+    expected: int | list[int]
+    actual: int | list[int] | None
+
+
+class RecognitionReview(ContractModel):
+    conflicts: list[RecognitionConflict] = Field(default_factory=list)
+    unverified: list[str] = Field(default_factory=list)
+
+
+class CoveragePendingMatch(ContractModel):
+    document_id: int = Field(gt=0)
+    document_date: date | None
+    recognition: RecognitionReview
+    updated_at: datetime
 
 
 class CoverageNearMatch(ContractModel):
@@ -558,9 +578,12 @@ class CoverageOccurrenceDetail(ContractModel):
     expectation: DocumentExpectation
     series: DocumentSeries | None = None
     recent_document_ids: list[int] = Field(default_factory=list)
+    pending_match: CoveragePendingMatch | None = None
 
 
 class CoverageReassignment(ContractModel):
     document_id: int = Field(gt=0)
-    document_date: date
+    document_date: date | None = None
     replace_existing: bool = False
+    acknowledged_conflicts: list[RecognitionConflict] = Field(default_factory=list)
+    reviewed_recognition: RecognitionReview | None = None

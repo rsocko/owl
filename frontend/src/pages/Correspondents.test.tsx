@@ -49,7 +49,7 @@ describe('Correspondents', () => {
   it('keeps every schedule reviewable and hides no-series-expected sources by default', async () => {
     render(<MemoryRouter><Correspondents /></MemoryRouter>);
     expect(await screen.findByText('Checking')).toBeInTheDocument();
-    expect(screen.getByText('2 schedules · 1 due or missing')).toBeInTheDocument();
+    expect(screen.getByText('2 schedules · 1 needing attention')).toBeInTheDocument();
     expect(screen.getByRole('link', { name: /Review Monthly statement/ })).toHaveAttribute('href', '/coverage/series/s1/settings');
     expect(screen.getByRole('link', { name: /Review Annual statement/ })).toHaveAttribute('href', '/coverage/series/s1/settings');
     expect(screen.getByRole('link', { name: 'Standalone notice' })).toHaveAttribute('href', '/sources/1/series/review/p3');

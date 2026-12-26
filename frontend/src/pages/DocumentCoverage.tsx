@@ -25,11 +25,13 @@ import {
   type CoverageState,
   type DocumentExpectation,
   type DocumentKind,
+  type RecognitionReview,
 } from '../lib/documentSources';
 import { getToastDuration } from '../lib/toast';
 import '../styles/document-coverage.css';
 
 const STATE_ORDER: CoverageState[] = [
+  'unverified',
   'missing',
   'skipped',
   'due_soon',
@@ -102,6 +104,9 @@ function OccurrenceDrawer({
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [extendUntil, setExtendUntil] = useState(occurrence.grace_extended_until ?? occurrence.due_end);
+  const [selectedMatch, setSelectedMatch] = useState<CoverageNearMatch | null>(null);
+  const [recognition, setRecognition] = useState<RecognitionReview | null>(null);
+  const [override, setOverride] = useState(false);
 
   useEffect(() => {
     setError(null);
@@ -155,16 +160,49 @@ function OccurrenceDrawer({
     }
   };
 
-  const reassign = async (match: CoverageNearMatch) => {
-    if (!match.document_date) {
-      setError('This Paperless document has no usable document date.');
-      return;
+  const reviewMatch = async (match: CoverageNearMatch) => {
+    setBusy(true);
+    setError(null);
+    setRecognition(null);
+    setSelectedMatch(match);
+    setOverride(false);
+    try {
+      setRecognition(await endpoints.coverage.recognition(
+        occurrence.id, match.document_id, match.document_date?.slice(0, 10) ?? null,
+      ) as RecognitionReview);
+    } catch (requestError) {
+      setError(errorMessage(requestError));
+    } finally {
+      setBusy(false);
     }
+  };
+
+  const reassign = async () => {
+    if (!selectedMatch || !recognition || (recognition.conflicts.length > 0 && !override)) return;
     setBusy(true);
     setError(null);
     try {
-      await endpoints.coverage.reassign(occurrence.id, match.document_id, match.document_date.slice(0, 10));
-      onChanged('The Paperless document now fulfills this occurrence.');
+      const result = await endpoints.coverage.reassign(
+        occurrence.id, selectedMatch.document_id, selectedMatch.document_date?.slice(0, 10) ?? null,
+        recognition.conflicts, recognition,
+      ) as CoverageOccurrence;
+      onChanged(result.pending_document_id
+        ? 'Proposal saved as unverified. It remains open for review.'
+        : 'The Paperless document now fulfills this occurrence.');
+    } catch (requestError) {
+      setRecognition(null);
+      setError(`${errorMessage(requestError)} Review the document again.`);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const discardPending = async () => {
+    setBusy(true);
+    setError(null);
+    try {
+      await endpoints.coverage.discardRecognition(occurrence.id);
+      onChanged('The unverified proposal was discarded.');
     } catch (requestError) {
       setError(errorMessage(requestError));
     } finally {
@@ -241,6 +279,16 @@ function OccurrenceDrawer({
           <section>
             <h3>Recover this occurrence</h3>
             <p className="coverage-help">Use a near match only when the Paperless document belongs to this source and expected period. Membership changes do not rewrite expectation policy.</p>
+            {detail.pending_match ? <div role="status">
+              <p>Unverified proposal: Paperless #{detail.pending_match.document_id}. It does not confirm this schedule. Any existing confirmation remains unchanged.</p>
+              <Button disabled={busy} onClick={() => void reviewMatch({
+                document_id: detail.pending_match!.document_id,
+                document_date: detail.pending_match!.document_date,
+                title: `Paperless #${detail.pending_match!.document_id}`,
+                already_assigned: false,
+              })}>Review proposal again</Button>{' '}
+              <Button disabled={busy} onClick={() => void discardPending()}>Discard proposal</Button>
+            </div> : null}
             <Button onClick={() => void loadMatches()} disabled={busy}>
               <FileSearch /> {matches ? 'Refresh near matches' : 'Inspect near matches'}
             </Button>
@@ -252,13 +300,27 @@ function OccurrenceDrawer({
                       <strong>{match.title}</strong>
                       <span>Paperless #{match.document_id} · {formatDate(match.document_date)}{match.document_type ? ` · ${match.document_type}` : ''}</span>
                     </div>
-                    <Button size="sm" variant="primary" disabled={busy || match.already_assigned} onClick={() => void reassign(match)}>
-                      {match.already_assigned ? 'Already assigned' : 'Use document'}
+                    <Button size="sm" variant="primary" disabled={busy || match.already_assigned || Boolean(detail.pending_match && detail.pending_match.document_id !== match.document_id)} onClick={() => void reviewMatch(match)}>
+                      {match.already_assigned ? 'Already assigned' : 'Review document'}
                     </Button>
                   </article>
                 ))}
               </div>
             ) : null}
+            {recognition && selectedMatch ? <div aria-live="polite">
+              <h4>Review Paperless #{selectedMatch.document_id}</h4>
+              {recognition.conflicts.length ? <>
+                <p>Recognition conflicts with this schedule:</p>
+                <ul>{recognition.conflicts.map((conflict) => <li key={conflict.code}>
+                  {humanize(conflict.code)}: required {JSON.stringify(conflict.expected)}, found {JSON.stringify(conflict.actual)}.
+                </li>)}</ul>
+                <label><input type="checkbox" checked={override} onChange={(event) => setOverride(event.target.checked)} /> Override these specific conflicts for this document and period</label>
+              </> : <p>No known recognition conflicts.</p>}
+              {recognition.unverified.length ? <p>Cannot verify: {recognition.unverified.map(humanize).join(', ')}. This proposal will remain open and will not mark the period fulfilled or missing.</p> : null}
+              <Button disabled={busy || (recognition.conflicts.length > 0 && !override)} onClick={() => void reassign()}>
+                {recognition.unverified.length ? 'Save unverified proposal' : 'Confirm period match'}
+              </Button>
+            </div> : null}
           </section>
           <section>
             <h3>Wait for a known delay</h3>
@@ -472,7 +534,7 @@ export default function DocumentCoverage() {
             <span className="coverage-row-title"><strong>{item.source_name}</strong><span>{item.expectation_name} · {humanize(item.kind)} · {humanize(item.importance)}</span></span>
             <span><strong>{formatDate(item.due_start)} – {formatDate(item.due_end)}</strong><small>{item.period_key}{item.grace_extended_until ? ` · extended to ${formatDate(item.grace_extended_until)}` : ''}</small></span>
             <span className={`coverage-status ${item.state}`}><StateIcon state={item.state} />{stateLabel(item.state)}</span>
-            <span><strong>{item.fulfilled_document_id ? `Paperless #${item.fulfilled_document_id}` : 'No qualifying document'}</strong><small>{item.fulfilled_at ? formatDate(item.fulfilled_at) : 'Inspect evidence and recovery options'}</small></span>
+            <span><strong>{item.fulfilled_document_id ? `Paperless #${item.fulfilled_document_id}` : item.pending_document_id ? `Unverified: Paperless #${item.pending_document_id}` : 'No qualifying document'}</strong><small>{item.fulfilled_document_id && item.pending_document_id ? `Unverified proposal: Paperless #${item.pending_document_id}` : item.fulfilled_at ? formatDate(item.fulfilled_at) : 'Inspect evidence and recovery options'}</small></span>
           </button>
         )) : null}
       </main>

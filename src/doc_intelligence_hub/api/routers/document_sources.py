@@ -1,9 +1,11 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 from datetime import date
 from typing import Annotated, Literal
 
+import httpx
 from fastapi import APIRouter, Query, Request, Response
 
 from doc_intelligence_hub.api.routers import (
@@ -21,6 +23,7 @@ from doc_intelligence_hub.core.paperless import (
     PaperlessMetadataResolver,
     ResolvedMetadataSchema,
 )
+from doc_intelligence_hub.core.resilience import CircuitOpenError, PaperlessError
 from doc_intelligence_hub.modules.document_sources.database import (
     CoverageAssignmentConflict,
     SourceDatabase,
@@ -46,6 +49,7 @@ from doc_intelligence_hub.modules.document_sources.models import (
     ExternalSignalRelationshipUpdate,
     GuidedSeriesSetup,
     GuidedSeriesSetupResult,
+    RecognitionReview,
     SeriesAnalysisDismiss,
     SeriesCorrection,
     SeriesCorrectionApply,
@@ -64,6 +68,7 @@ from doc_intelligence_hub.modules.document_sources.models import (
     SourceSeriesAnalysisRequest,
     SourceSeriesAnalysisResult,
 )
+from doc_intelligence_hub.modules.document_sources.recognition import review_recognition
 from doc_intelligence_hub.modules.statements.correspondent_ai import (
     AI_DISCLOSURE,
     EXCERPT_LENGTH,
@@ -93,6 +98,7 @@ from doc_intelligence_hub.modules.statements.policy_corrections import apply_pol
 from doc_intelligence_hub.modules.statements.policy_evaluation import evaluate_expectation_policy
 
 router = APIRouter(prefix="/api", tags=["document-sources"])
+logger = logging.getLogger(__name__)
 
 
 async def _source_documents(
@@ -1433,6 +1439,58 @@ async def list_coverage_near_matches(
         await client.aclose()
 
 
+async def _recognition_document(
+    client: PaperlessClient, document_id: int, source_id: int
+) -> dict | None:
+    try:
+        document = await client.get_document(document_id)
+    except (httpx.HTTPError, PaperlessError, CircuitOpenError, ValueError) as exc:
+        logger.warning(
+            "Paperless metadata unavailable for document %s: %s", document_id, type(exc).__name__
+        )
+        return None
+    if (
+        not isinstance(document, dict)
+        or type(document.get("id")) is not int
+        or document["id"] != document_id
+    ):
+        logger.warning("Paperless returned invalid metadata for document %s", document_id)
+        return None
+    correspondent = document.get("correspondent")
+    if type(correspondent) is int and correspondent != source_id:
+        raise_api_error(
+            409,
+            "coverage_document_not_eligible",
+            "The selected Paperless document belongs to a different source.",
+        )
+    return document
+
+
+@router.get(
+    "/coverage/occurrences/{occurrence_id}/recognition/{document_id}",
+    response_model=RecognitionReview,
+)
+async def preview_coverage_recognition(
+    request: Request, occurrence_id: str, document_id: int, document_date: date | None = None
+) -> RecognitionReview:
+    if document_id <= 0:
+        raise_api_error(422, "invalid_document_id", "Document ID must be positive.")
+    database = _database(request)
+    client = make_paperless_client(request, timeout=30.0)
+    try:
+        try:
+            detail = database.get_occurrence_detail(occurrence_id)
+        except (KeyError, ValueError) as exc:
+            _domain_error(exc)
+        document = await _recognition_document(
+            client, document_id, detail.occurrence.source_correspondent_id
+        )
+        return review_recognition(detail.expectation, document, document_date)
+    finally:
+        database.close()
+        await client.aclose()
+
+
 @router.post(
     "/coverage/occurrences/{occurrence_id}/reassign",
     response_model=CoverageOccurrence,
@@ -1449,22 +1507,18 @@ async def reassign_coverage_occurrence_document(
             detail = database.get_occurrence_detail(occurrence_id)
         except (KeyError, ValueError) as exc:
             _domain_error(exc)
-        candidates = await client.list_documents(
-            correspondent_id=detail.occurrence.source_correspondent_id,
-            limit=200,
+        document = await _recognition_document(
+            client, body.document_id, detail.occurrence.source_correspondent_id
         )
-        if body.document_id not in {int(item["id"]) for item in candidates}:
-            raise_api_error(
-                409,
-                "coverage_document_not_eligible",
-                "The selected Paperless document does not belong to this occurrence source.",
-            )
         try:
             return database.reassign_occurrence_document(
                 occurrence_id,
                 body.document_id,
                 body.document_date,
                 replace_existing=body.replace_existing,
+                document=document,
+                acknowledged_conflicts=body.acknowledged_conflicts,
+                reviewed_recognition=body.reviewed_recognition,
             )
         except CoverageAssignmentConflict as exc:
             raise_api_error(409, exc.code, str(exc))
@@ -1473,6 +1527,21 @@ async def reassign_coverage_occurrence_document(
     finally:
         database.close()
         await client.aclose()
+
+
+@router.delete(
+    "/coverage/occurrences/{occurrence_id}/recognition",
+    response_model=CoverageOccurrence,
+)
+async def discard_coverage_recognition(request: Request, occurrence_id: str) -> CoverageOccurrence:
+    database = _database(request)
+    try:
+        try:
+            return database.discard_pending_recognition(occurrence_id)
+        except (KeyError, ValueError) as exc:
+            _domain_error(exc)
+    finally:
+        database.close()
 
 
 @router.delete("/sources/legacy-contract", include_in_schema=False)

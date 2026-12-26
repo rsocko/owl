@@ -9,16 +9,19 @@ import pytest
 from doc_intelligence_hub.modules.document_sources.database import SourceDatabase
 from doc_intelligence_hub.modules.document_sources.models import (
     DocumentExpectationCreate,
+    DocumentExpectationUpdate,
     DocumentSeriesCreate,
     DocumentSeriesUpdate,
     DocumentSourceUpdate,
     ExternalSignalRelationshipUpdate,
     GuidedSeriesSetup,
     GuidedSeriesSetupResult,
+    RecognitionConflict,
     SeriesCorrection,
     SeriesMatchResolution,
     SourceReopenRequest,
 )
+from doc_intelligence_hub.modules.document_sources.recognition import review_recognition
 from doc_intelligence_hub.modules.statements.correspondent_models import (
     Cadence,
     CadenceAnchor,
@@ -32,6 +35,22 @@ DEPLOYMENT_ID = "paperless:test"
 
 def _database(tmp_path) -> SourceDatabase:
     return SourceDatabase(tmp_path / "sources.db", DEPLOYMENT_ID)
+
+
+def _confirm(database, occurrence_id, document_id, document_date, **kwargs):
+    return database.reassign_occurrence_document(
+        occurrence_id,
+        document_id,
+        document_date,
+        document={
+            "id": document_id,
+            "correspondent": 42,
+            "created": document_date.isoformat(),
+            "tags": [],
+            "document_type": None,
+        },
+        **kwargs,
+    )
 
 
 def _sync_bank(database: SourceDatabase) -> None:
@@ -81,6 +100,7 @@ def _expectation(
             calendar_rule=calendar_rule,
             monitoring_mode="presence",
             grace_period_days=grace_period_days,
+            fulfillment_rule=FulfillmentRule(match_kind=False, match_calendar_period=False),
             evidence=ExpectationEvidence(source="user"),
         )
     )
@@ -159,7 +179,10 @@ def test_source_and_expectation_external_links_are_independent(tmp_path) -> None
         )
         assert set(linked.series_ids) == {series.id, second_series.id}
         assert linked.expectation_ids == [expectation.id]
-        assert set(database.get_external_relationship("signal-1").series_ids) == {series.id, second_series.id}
+        assert set(database.get_external_relationship("signal-1").series_ids) == {
+            series.id,
+            second_series.id,
+        }
 
         database.sync_sources([{"id": 42, "name": "Example Bank"}, {"id": 84, "name": "Other"}])
         other_series = database.create_series(
@@ -642,12 +665,10 @@ def test_pending_recognition_blocks_correction_and_direct_removal(tmp_path, stan
         )
         correction = SeriesCorrection(operation="remove", document_ids=[101])
         preview = database.preview_series_correction(series.id, correction)
-        conn = database.connect()
-        conn.execute("""CREATE TABLE coverage_recognition_pending (
-            occurrence_id TEXT PRIMARY KEY, document_id INTEGER NOT NULL
-        )""")
-        conn.execute("INSERT INTO coverage_recognition_pending VALUES (?, ?)", (occurrence.id, 101))
-        conn.commit()
+        pending = database.reassign_occurrence_document(
+            occurrence.id, 101, date(2026, 1, 5), document=None
+        )
+        assert pending.pending_document_id == 101
         with pytest.raises(ValueError, match="pending schedule recognition"):
             database.preview_series_correction(series.id, correction)
         with pytest.raises(ValueError, match="pending schedule recognition"):
@@ -709,7 +730,9 @@ def test_source_defined_expectation_can_monitor_and_be_fulfilled_without_series(
                 cadence=Cadence(frequency="annual", expected_day=15),
                 monitoring_mode="presence",
                 importance="important",
-                fulfillment_rule=FulfillmentRule(match_series=False),
+                fulfillment_rule=FulfillmentRule(
+                    match_series=False, match_kind=False, match_calendar_period=False
+                ),
                 evidence=ExpectationEvidence(
                     source="user",
                     reason_codes=["user_defined_without_series"],
@@ -737,7 +760,8 @@ def test_source_defined_expectation_can_monitor_and_be_fulfilled_without_series(
         )
         assert occurrence.state == "missing"
 
-        fulfilled = database.reassign_occurrence_document(
+        fulfilled = _confirm(
+            database,
             occurrence.id,
             501,
             date(2026, 1, 14),
@@ -747,14 +771,16 @@ def test_source_defined_expectation_can_monitor_and_be_fulfilled_without_series(
         assert fulfilled.fulfilled_document_id == 501
         assert 501 in database.occurrence_assigned_document_ids()
         with pytest.raises(ValueError, match="confirmed document"):
-            database.reassign_occurrence_document(
+            _confirm(
+                database,
                 occurrence.id,
                 502,
                 date(2026, 1, 14),
                 as_of=date(2026, 10, 20),
             )
         assert database.get_occurrence_detail(occurrence.id).occurrence.fulfilled_document_id == 501
-        replaced = database.reassign_occurrence_document(
+        replaced = _confirm(
+            database,
             occurrence.id,
             502,
             date(2026, 1, 14),
@@ -821,7 +847,8 @@ def test_skipping_coverage_is_explicit_reversible_and_never_fulfills(tmp_path) -
         assert database.set_occurrence_skipped(occurrence.id, False).state == "missing"
 
         database.add_series_members(series.id, [501])
-        fulfilled = database.reassign_occurrence_document(
+        fulfilled = _confirm(
+            database,
             occurrence.id,
             501,
             date(2026, 9, 30),
@@ -869,7 +896,8 @@ def test_coverage_reassignment_preserves_membership_in_other_series(tmp_path) ->
         )
 
         with pytest.raises(ValueError, match="belongs to another series"):
-            database.reassign_occurrence_document(
+            _confirm(
+                database,
                 occurrence.id,
                 501,
                 date(2026, 9, 30),
@@ -1092,9 +1120,7 @@ def test_cross_kind_coverage_evaluates_missing_fulfilled_and_unmonitored(tmp_pat
             for item in coverage
             if item.expectation_id == statement.id and item.period_key == "2026-09"
         )
-        database.reassign_occurrence_document(
-            september.id, 101, date(2026, 9, 4), as_of=date(2026, 10, 20)
-        )
+        _confirm(database, september.id, 101, date(2026, 9, 4), as_of=date(2026, 10, 20))
         coverage = database.evaluate_coverage(date(2026, 10, 20), date(2026, 9, 1))
         by_key = {(item.expectation_id, item.period_key): item for item in coverage}
 
@@ -1286,7 +1312,9 @@ def test_guided_setup_attachment_rollback_and_history(tmp_path, monkeypatch) -> 
                 status="confirmed",
                 cadence=Cadence(frequency="monthly"),
                 monitoring_mode="presence",
-                fulfillment_rule=FulfillmentRule(match_series=False),
+                fulfillment_rule=FulfillmentRule(
+                    match_series=False, match_kind=False, match_calendar_period=False
+                ),
                 evidence=ExpectationEvidence(source="user"),
             )
         )
@@ -1300,8 +1328,8 @@ def test_guided_setup_attachment_rollback_and_history(tmp_path, monkeypatch) -> 
         )
         database.update_source(42, DocumentSourceUpdate(disposition="expectations_configured"))
         occurrence = database.evaluate_coverage(date(2026, 1, 31), date(2026, 1, 1))[0]
-        fulfilled = database.reassign_occurrence_document(
-            occurrence.id, 501, date(2026, 1, 15), as_of=date(2026, 1, 31)
+        fulfilled = _confirm(
+            database, occurrence.id, 501, date(2026, 1, 15), as_of=date(2026, 1, 31)
         )
         conn = database.connect()
         conn.execute("BEGIN IMMEDIATE")
@@ -1372,7 +1400,9 @@ def test_guided_attachment_preserves_existing_cadence_and_evaluated_history(
                 status="confirmed",
                 cadence=Cadence(frequency=frequency, expected_day=15),
                 monitoring_mode=monitoring_mode,
-                fulfillment_rule=FulfillmentRule(match_series=False),
+                fulfillment_rule=FulfillmentRule(
+                    match_series=False, match_kind=False, match_calendar_period=False
+                ),
                 evidence=ExpectationEvidence(source="user"),
                 acquisition_notes="Preserve these settings",
             )
@@ -1389,9 +1419,7 @@ def test_guided_attachment_preserves_existing_cadence_and_evaluated_history(
         start, as_of = date(2025, 1, 1), date(2026, 12, 1)
         occurrences = database.evaluate_coverage(as_of, start)
         assert len(occurrences) >= 2
-        database.reassign_occurrence_document(
-            occurrences[0].id, 501, date(2025, 1, 15), as_of=as_of
-        )
+        _confirm(database, occurrences[0].id, 501, date(2025, 1, 15), as_of=as_of)
         before = database.evaluate_coverage(as_of, start)
         setup = GuidedSeriesSetup.model_validate(
             {
@@ -1502,7 +1530,9 @@ def test_attach_standalone_preserves_policy_links_and_coverage_history(tmp_path)
                 status="confirmed",
                 cadence=Cadence(frequency="annual", expected_day=15),
                 monitoring_mode="presence",
-                fulfillment_rule=FulfillmentRule(match_series=False),
+                fulfillment_rule=FulfillmentRule(
+                    match_series=False, match_kind=False, match_calendar_period=False
+                ),
                 evidence=ExpectationEvidence(source="user"),
                 acquisition_notes="Keep this note",
             )
@@ -1520,8 +1550,8 @@ def test_attach_standalone_preserves_policy_links_and_coverage_history(tmp_path)
             as_of=date(2026, 12, 1), horizon_start=date(2026, 1, 1)
         )
         assert occurrences
-        fulfilled = database.reassign_occurrence_document(
-            occurrences[0].id, 501, date(2026, 1, 15), as_of=date(2026, 12, 1)
+        fulfilled = _confirm(
+            database, occurrences[0].id, 501, date(2026, 1, 15), as_of=date(2026, 12, 1)
         )
         series = _series(database, kind="tax_document")
         attached = database.attach_standalone_expectation(series.id, standalone.id)
@@ -1555,10 +1585,9 @@ def test_attach_standalone_preserves_policy_links_and_coverage_history(tmp_path)
             == 501
         )
         with pytest.raises(ValueError, match="confirmed document"):
-            database.reassign_occurrence_document(
-                fulfilled.id, 102, date(2026, 1, 17), as_of=date(2026, 12, 1)
-            )
-        reassigned = database.reassign_occurrence_document(
+            _confirm(database, fulfilled.id, 102, date(2026, 1, 17), as_of=date(2026, 12, 1))
+        reassigned = _confirm(
+            database,
             fulfilled.id,
             102,
             date(2026, 1, 17),
@@ -1573,7 +1602,9 @@ def test_attach_standalone_preserves_policy_links_and_coverage_history(tmp_path)
                 name="Second policy",
                 kind="tax_document",
                 expectation_mode="irregular",
-                fulfillment_rule=FulfillmentRule(match_series=False),
+                fulfillment_rule=FulfillmentRule(
+                    match_series=False, match_kind=False, match_calendar_period=False
+                ),
                 evidence=ExpectationEvidence(source="user"),
             )
         )
@@ -1581,6 +1612,257 @@ def test_attach_standalone_preserves_policy_links_and_coverage_history(tmp_path)
             database.attach_standalone_expectation(series.id, other.id)
         assert database.get_expectation(other.id) == other
         assert len(database.list_expectations(42)) == 2
+    finally:
+        database.close()
+
+
+@pytest.mark.parametrize(
+    ("document", "document_date", "unverified"),
+    [
+        (
+            None,
+            date(2026, 1, 5),
+            {"paperless_document", "document_date", "required_tags", "document_type"},
+        ),
+        (
+            {
+                "id": 101,
+                "correspondent": 42,
+                "created": "invalid",
+                "tags": [True],
+                "document_type": "7",
+            },
+            date(2026, 1, 5),
+            {"document_date", "required_tags", "document_type"},
+        ),
+        (
+            {
+                "id": 101,
+                "correspondent": 42,
+                "created": "2026-01-05",
+                "tags": [3],
+                "document_type": 7,
+            },
+            date(2026, 1, 6),
+            {"document_date"},
+        ),
+        (
+            {
+                "id": 101,
+                "correspondent": 42,
+                "created": "2026-01-05",
+                "tags": [3],
+                "document_type": 7,
+            },
+            date(2026, 1, 5),
+            set(),
+        ),
+    ],
+)
+def test_recognition_requires_authoritative_metadata(tmp_path, document, document_date, unverified):
+    database = _database(tmp_path)
+    try:
+        _sync_bank(database)
+        series = _series(database)
+        expectation = _expectation(database, series.id)
+        expectation = database.update_expectation(
+            expectation.id,
+            DocumentExpectationUpdate(
+                fulfillment_rule=FulfillmentRule(
+                    match_kind=False,
+                    match_calendar_period=False,
+                    required_tag_ids=[3],
+                    required_document_type_id=7,
+                )
+            ),
+        )
+        review = review_recognition(expectation, document, document_date)
+        assert set(review.unverified) == unverified
+        assert not review.conflicts
+        expectation = database.update_expectation(
+            expectation.id,
+            DocumentExpectationUpdate(
+                fulfillment_rule=FulfillmentRule(match_kind=True, match_calendar_period=True)
+            ),
+        )
+        assert {"document_kind", "covered_period"}.issubset(
+            review_recognition(expectation, document, document_date).unverified
+        )
+    finally:
+        database.close()
+
+
+def test_recognition_conflicts_require_fresh_explicit_override_and_are_audited(tmp_path):
+    database = _database(tmp_path)
+    try:
+        _sync_bank(database)
+        series = _series(database)
+        expectation = _expectation(database, series.id)
+        database.update_expectation(
+            expectation.id,
+            DocumentExpectationUpdate(
+                fulfillment_rule=FulfillmentRule(
+                    match_kind=False,
+                    match_calendar_period=False,
+                    required_tag_ids=[3],
+                    required_document_type_id=7,
+                )
+            ),
+        )
+        database.update_source(42, DocumentSourceUpdate(disposition="expectations_configured"))
+        occurrence = database.evaluate_coverage(date(2026, 1, 31), date(2026, 1, 1))[0]
+        document = {
+            "id": 101,
+            "correspondent": 42,
+            "created": "2026-01-05",
+            "tags": [4],
+            "document_type": 8,
+        }
+        conflicts = [
+            RecognitionConflict(code="required_tags", expected=[3], actual=[4]),
+            RecognitionConflict(code="document_type", expected=7, actual=8),
+        ]
+        with pytest.raises(ValueError, match="explicitly overridden"):
+            database.reassign_occurrence_document(
+                occurrence.id, 101, date(2026, 1, 5), document=document
+            )
+        with pytest.raises(ValueError, match="explicitly overridden"):
+            database.reassign_occurrence_document(
+                occurrence.id,
+                101,
+                date(2026, 1, 5),
+                document={**document, "document_type": 9},
+                acknowledged_conflicts=conflicts,
+            )
+        result = database.reassign_occurrence_document(
+            occurrence.id,
+            101,
+            date(2026, 1, 5),
+            document=document,
+            acknowledged_conflicts=conflicts,
+            as_of=date(2026, 1, 31),
+        )
+        assert result.fulfilled_document_id == 101
+        event = (
+            database.connect()
+            .execute(
+                "SELECT decision_json FROM coverage_recognition_events WHERE event_type = 'confirmed'"
+            )
+            .fetchone()
+        )
+        decision = json.loads(event["decision_json"])
+        assert decision["acknowledged_conflicts"] == [item.model_dump() for item in conflicts]
+        assert decision["paperless"]["created"] == "2026-01-05"
+    finally:
+        database.close()
+
+
+def test_unverified_pending_preserves_confirmations_and_guards_membership(tmp_path):
+    database = _database(tmp_path)
+    try:
+        _sync_bank(database)
+        series = _series(database)
+        expectation = _expectation(database, series.id)
+        database.update_source(42, DocumentSourceUpdate(disposition="expectations_configured"))
+        occurrence = database.evaluate_coverage(date(2026, 1, 31), date(2026, 1, 1))[0]
+        pending = database.reassign_occurrence_document(
+            occurrence.id, 101, date(2026, 1, 5), as_of=date(2026, 1, 31)
+        )
+        assert pending.state == "unverified"
+        assert pending.fulfilled_document_id is None
+        assert (
+            database.evaluate_coverage(date(2026, 1, 31), date(2026, 1, 1))[0].state == "unverified"
+        )
+        assert database.get_occurrence_detail(occurrence.id).pending_match.document_id == 101
+        with pytest.raises(ValueError, match="pending.*recognition"):
+            database.preview_series_correction(
+                series.id, SeriesCorrection(operation="remove", document_ids=[101])
+            )
+        with pytest.raises(ValueError, match="pending.*recognition"):
+            database.update_series(series.id, DocumentSeriesUpdate(document_ids=[102]))
+        with pytest.raises(ValueError, match="pending recognition"):
+            database.update_expectation(
+                expectation.id,
+                DocumentExpectationUpdate(cadence=Cadence(frequency="annual")),
+            )
+        stale_review = database.get_occurrence_detail(occurrence.id).pending_match.recognition
+        with pytest.raises(ValueError, match="evidence changed"):
+            _confirm(
+                database,
+                occurrence.id,
+                101,
+                date(2026, 1, 5),
+                reviewed_recognition=stale_review,
+            )
+        assert database.get_occurrence_detail(occurrence.id).pending_match is not None
+        assert database._schedule_fulfillment(expectation.id, "2026-01") is None
+        database.close()
+        database = _database(tmp_path)
+        assert database.get_occurrence_detail(occurrence.id).pending_match.document_id == 101
+        confirmed = _confirm(database, occurrence.id, 101, date(2026, 1, 5))
+        assert confirmed.fulfilled_document_id == 101
+        assert database.get_occurrence_detail(occurrence.id).pending_match is None
+        proposed = database.reassign_occurrence_document(
+            occurrence.id, 102, date(2026, 1, 6), replace_existing=True
+        )
+        assert proposed.fulfilled_document_id == 101
+        assert proposed.pending_document_id == 102
+        discarded = database.discard_pending_recognition(occurrence.id)
+        assert discarded.fulfilled_document_id == 101
+        assert discarded.pending_document_id is None
+        events = (
+            database.connect()
+            .execute("SELECT event_type FROM coverage_recognition_events ORDER BY rowid")
+            .fetchall()
+        )
+        assert [event["event_type"] for event in events] == [
+            "pending",
+            "confirmed",
+            "pending",
+            "discarded",
+        ]
+    finally:
+        database.close()
+
+
+def test_recognition_schema_migration_is_transactional(tmp_path, monkeypatch):
+    from doc_intelligence_hub.modules.document_sources import database as database_module
+
+    database = _database(tmp_path)
+    _sync_bank(database)
+    series = _series(database)
+    expectation = _expectation(database, series.id)
+    database.update_source(42, DocumentSourceUpdate(disposition="expectations_configured"))
+    occurrence = database.evaluate_coverage(date(2026, 1, 31), date(2026, 1, 1))[0]
+    _confirm(database, occurrence.id, 101, date(2026, 1, 5))
+    database.close()
+    with sqlite3.connect(tmp_path / "sources.db") as conn:
+        conn.execute("DROP TABLE coverage_recognition_events")
+        conn.execute("DROP TABLE coverage_recognition_pending")
+        conn.execute("UPDATE document_source_schema_version SET version = 2")
+
+    original_schema = database_module._RECOGNITION_SCHEMA
+    with monkeypatch.context() as patch:
+        patch.setattr(database_module, "_RECOGNITION_SCHEMA", (*original_schema, "INVALID SQL"))
+        with pytest.raises(sqlite3.OperationalError):
+            _database(tmp_path).connect()
+    with sqlite3.connect(tmp_path / "sources.db") as conn:
+        assert conn.execute("SELECT version FROM document_source_schema_version").fetchone()[0] == 2
+        assert (
+            conn.execute(
+                "SELECT count(*) FROM sqlite_master WHERE name LIKE 'coverage_recognition_%'"
+            ).fetchone()[0]
+            == 0
+        )
+    database = _database(tmp_path)
+    try:
+        assert (
+            database.connect()
+            .execute("SELECT version FROM document_source_schema_version")
+            .fetchone()[0]
+            == 3
+        )
+        assert database._schedule_fulfillment(expectation.id, "2026-01")["document_id"] == 101
     finally:
         database.close()
 
@@ -1627,7 +1909,7 @@ def test_legacy_period_snapshot_is_per_schedule_and_does_not_inherit_new_matches
         with pytest.raises(ValueError, match="confirmed schedule match"):
             database.update_series(series.id, DocumentSeriesUpdate(document_ids=[102]))
 
-        database.reassign_occurrence_document(new_occurrence.id, 102, date(2026, 1, 5))
+        _confirm(database, new_occurrence.id, 102, date(2026, 1, 5))
         coverage = database.evaluate_coverage(date(2026, 1, 31), date(2026, 1, 1))
         assert {item.expectation_id: item.fulfilled_document_id for item in coverage} == {
             first.id: 101,
@@ -1646,10 +1928,8 @@ def test_legacy_period_snapshot_is_per_schedule_and_does_not_inherit_new_matches
             "legacy_series",
         ]
         with pytest.raises(ValueError, match="confirmed document"):
-            database.reassign_occurrence_document(new_occurrence.id, 101, date(2026, 1, 5))
-        database.reassign_occurrence_document(
-            new_occurrence.id, 101, date(2026, 1, 5), replace_existing=True
-        )
+            _confirm(database, new_occurrence.id, 101, date(2026, 1, 5))
+        _confirm(database, new_occurrence.id, 101, date(2026, 1, 5), replace_existing=True)
         history = (
             database.connect()
             .execute(
@@ -1760,7 +2040,9 @@ def test_legacy_snapshot_preserves_standalone_and_attached_occurrence_precedence
                 status="confirmed",
                 cadence=Cadence(frequency="monthly", expected_day=5),
                 monitoring_mode="presence",
-                fulfillment_rule=FulfillmentRule(match_series=False),
+                fulfillment_rule=FulfillmentRule(
+                    match_series=False, match_kind=False, match_calendar_period=False
+                ),
                 evidence=ExpectationEvidence(source="user"),
             )
         )
@@ -1821,7 +2103,7 @@ def test_schedule_confirmation_and_occurrence_update_rollback_together(tmp_path,
         with monkeypatch.context() as patch:
             patch.setattr(database, "_recalculate_occurrence_locked", fail_recalculation)
             with pytest.raises(RuntimeError, match="simulated failure"):
-                database.reassign_occurrence_document(occurrence.id, 101, date(2026, 1, 5))
+                _confirm(database, occurrence.id, 101, date(2026, 1, 5))
         assert database._schedule_fulfillment(expectation.id, "2026-01") is None
         assert database.get_occurrence_detail(occurrence.id).occurrence == occurrence
         assert (
@@ -1850,8 +2132,8 @@ def test_concurrent_schedule_confirmations_do_not_overwrite_each_other(tmp_path)
             worker.connect()
             barrier.wait(timeout=10)
             try:
-                worker.reassign_occurrence_document(
-                    occurrence.id, document_id, date(2026, 1, 5), as_of=date(2026, 1, 31)
+                _confirm(
+                    worker, occurrence.id, document_id, date(2026, 1, 5), as_of=date(2026, 1, 31)
                 )
                 return "confirmed"
             except ValueError:

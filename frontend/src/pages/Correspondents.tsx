@@ -100,7 +100,7 @@ export default function Correspondents({ attention = false }: { attention?: bool
     <Status data={data} loading={loading} error={error} coverageError={coverageError} retry={retry} />
     {!loading && !error && data ? attention ? <>
       <div className="correspondents-toolbar">
-        <label>Show<select value={show} onChange={(event) => setShow(event.target.value)}><option value="">Actionable coverage and source reviews</option><option value="all">All coverage periods</option>{['missing', 'due_soon', 'fulfilled', 'fulfilled_late', 'upcoming', 'unmonitored', 'cancelled'].map((state) => <option key={state} value={state}>{humanize(state)}</option>)}</select></label>
+        <label>Show<select value={show} onChange={(event) => setShow(event.target.value)}><option value="">Actionable coverage and source reviews</option><option value="all">All coverage periods</option>{['unverified', 'missing', 'due_soon', 'fulfilled', 'fulfilled_late', 'upcoming', 'unmonitored', 'cancelled'].map((state) => <option key={state} value={state}>{humanize(state)}</option>)}</select></label>
         <label>Correspondent<select value={sourceId} onChange={(event) => setSourceId(event.target.value)}><option value="">All correspondents</option>{data.sources.map((source) => <option key={source.correspondent_id} value={source.correspondent_id}>{source.current_name}</option>)}</select></label>
         <label>Document kind<select value={kind} onChange={(event) => setKind(event.target.value)}><option value="">All kinds</option>{Array.from(new Set(data.occurrences.map((item) => item.kind))).sort().map((value) => <option key={value} value={value}>{humanize(value)}</option>)}</select></label>
         <label>Importance<select value={importance} onChange={(event) => setImportance(event.target.value)}><option value="">All importance</option><option value="critical">Critical</option><option value="important">Important</option><option value="routine">Routine</option></select></label>
@@ -113,7 +113,7 @@ export default function Correspondents({ attention = false }: { attention?: bool
         return <article key={item.id} className="correspondents-row">
           <div><strong>{item.expectation_name}</strong><p>{!policy?.series_id ? 'Schedule without a reviewed series · Needs review' : 'Schedule'}</p>
             <p>{item.period_key} · {formatDate(item.due_start)} – {formatDate(item.due_end)} · {humanize(item.kind)} · {humanize(item.importance)}</p></div>
-          <div><span className={`correspondents-status ${item.state}`}>{humanize(item.state)}</span><p><Link to={`/coverage?occurrence=${encodeURIComponent(item.id)}`}>Inspect coverage</Link></p></div>
+          <div><span className={`correspondents-status ${item.state}`}>{humanize(item.state)}</span>{item.pending_document_id && item.state !== 'unverified' ? <p>Unverified proposal: Paperless #{item.pending_document_id}</p> : null}<p><Link to={`/coverage?occurrence=${encodeURIComponent(item.id)}`}>Inspect coverage</Link></p></div>
         </article>;
       })}</section>)}
       {!coverageError && !visibleOccurrences.length && (show !== '' || !setupReviews.length) && (show !== '' || kind || importance || !reviews.length) ? <p className="correspondents-empty">No items match these filters.</p> : null}
@@ -138,7 +138,7 @@ export default function Correspondents({ attention = false }: { attention?: bool
                 const schedules = policies.filter((policy) => policy.series_id === series.id);
                 const issues = data.occurrences.filter((item) => schedules.some((policy) => policy.id === item.expectation_id) && isActionable(item));
                 return <div className="correspondents-series" key={series.id}><Link to={`/coverage/series/${series.id}`}>{series.name}</Link>
-                  <span>{schedules.length ? `${schedules.length} ${schedules.length === 1 ? 'schedule' : 'schedules'}` : 'No schedule'}{coverageError ? ' · Coverage unavailable' : issues.length ? ` · ${issues.length} due or missing` : ' · No actionable coverage shown'}</span>
+                  <span>{schedules.length ? `${schedules.length} ${schedules.length === 1 ? 'schedule' : 'schedules'}` : 'No schedule'}{coverageError ? ' · Coverage unavailable' : issues.length ? ` · ${issues.length} needing attention` : ' · No actionable coverage shown'}</span>
                   {schedules.map((policy) => <Link key={policy.id} to={scheduleLink(source.correspondent_id, policy)}>Review {policy.name} ({humanize(policy.status)})</Link>)}</div>;
               })}
               {policies.filter((policy) => !policy.series_id).map((policy) => <div className="correspondents-series" key={policy.id}><Link to={scheduleLink(source.correspondent_id, policy)}>{policy.name}</Link><span>Schedule without a reviewed series · {humanize(policy.status)} · Needs review</span></div>)}

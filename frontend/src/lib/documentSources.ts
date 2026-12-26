@@ -29,6 +29,7 @@ export type CoverageState =
   | 'upcoming'
   | 'due_soon'
   | 'missing'
+  | 'unverified'
   | 'fulfilled'
   | 'fulfilled_late'
   | 'skipped'
@@ -212,6 +213,7 @@ export interface CoverageOccurrence {
   state: CoverageState;
   fulfilled_document_id?: number | null;
   fulfilled_at?: string | null;
+  pending_document_id?: number | null;
   evaluated_at: string;
   schedule_review_required?: boolean;
 }
@@ -221,6 +223,23 @@ export interface CoverageOccurrenceDetail {
   expectation: DocumentExpectation;
   series?: DocumentSeries | null;
   recent_document_ids: number[];
+  pending_match?: {
+    document_id: number;
+    document_date: string | null;
+    recognition: RecognitionReview;
+    updated_at: string;
+  } | null;
+}
+
+export interface RecognitionConflict {
+  code: 'required_tags' | 'document_type';
+  expected: number | number[];
+  actual: number | number[] | null;
+}
+
+export interface RecognitionReview {
+  conflicts: RecognitionConflict[];
+  unverified: string[];
 }
 
 export interface CoverageNearMatch {
