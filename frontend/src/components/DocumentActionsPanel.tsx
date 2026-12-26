@@ -18,6 +18,7 @@ import {
   type RelatedPaymentEvidence,
 } from '../lib/documentActions';
 import CurrencyInput from './CurrencyInput';
+import CheckWritebackPanel from './CheckWritebackPanel';
 import ActionTypeBadge from './ActionTypeBadge';
 import DocumentPaymentEvidencePanel, { type DocumentPaymentSeed } from './DocumentPaymentEvidencePanel';
 import PaymentTransactionDate from './PaymentTransactionDate';
@@ -34,6 +35,7 @@ import { formatDocumentCurrency } from '../lib/currency';
 interface PaymentCandidate {
   id: string;
   payee?: string | null;
+  check_number_indicator?: string | null;
   payee_ref?: string | null;
   reviewed_payee_match?: boolean;
   advisory?: boolean;
@@ -56,6 +58,18 @@ interface PaymentCandidate {
   confirm_warning?: string | null;
   confirm_block_reason?: string | null;
   allocated_actions?: { action_id: number; document_id: number; document_title?: string | null; action_title?: string | null; edge_state?: 'active' | 'proposed' }[];
+}
+
+function checkNumberFromText(value: string | null | undefined): string | null {
+  const numbers = new Set(
+    [...(value || '').matchAll(/\b(?:check|cheque)\s*(?:number|no\.?|#)?\s*(\d{1,12})(?![a-z0-9])/gi)]
+      .map((match) => match[1]),
+  );
+  return numbers.size === 1 ? [...numbers][0] : null;
+}
+
+function transactionCheckNumber(candidate: PaymentCandidate): string | null {
+  return candidate.check_number_indicator || checkNumberFromText(candidate.payee);
 }
 
 interface LinkedPaymentEvidence {
@@ -118,6 +132,7 @@ interface PaymentCheck {
   discovery_available?: boolean;
   search_error_code?: string | null;
   mapping_notice?: string | null;
+  dismissed_edits_notice?: string | null;
   last_search?: PaymentDiscoverySearch | null;
 }
 
@@ -884,8 +899,8 @@ export default function DocumentActionsPanel({
                         paymentActionId={selectedAction.id}
                         checkNumbers={(paymentCheck?.candidates || []).flatMap((candidate) => {
                           if (candidate.status !== 'posted' && candidate.status !== 'pending') return [];
-                          const match = candidate.payee?.match(/\b(?:check|cheque)\s*(?:number|no\.?|#)?\s*(\d+)\b/i);
-                          return match ? [match[1]] : [];
+                          const number = transactionCheckNumber(candidate);
+                          return number ? [number] : [];
                         })}
                         document={{ id: (documentId ?? selectedAction.document_id)!, title: (documentTitle === undefined ? selectedAction.document_title : documentTitle) || 'Document' }}
                         additionalEvidence={relatedDocuments}
@@ -912,6 +927,7 @@ export default function DocumentActionsPanel({
                 && (selectedAction.due_date || selectedAction.document_date),
               )}
               obligationAmount={selectedAction.amount}
+              relatedDocuments={relatedDocuments || []}
               allowChecks={allowChecks}
               onCheck={() => void checkForPayment()}
               onRetry={() => {
@@ -933,6 +949,9 @@ export default function DocumentActionsPanel({
               }}
             />
                 ) : <div className="payment-evidence-source"><span className="payment-evidence-label"><CircleDollarSign size={16} /> Transactions</span><span>No linked payment obligation.</span></div>}
+                {selectedAction.obligation_id && allowChecks ? (
+                  <CheckWritebackPanel key={selectedAction.id} actionId={selectedAction.id} />
+                ) : null}
                 {!triageMode && paymentUndo?.actionId === selectedAction.id ? (
                   <div role="status">
                     {paymentUndo.all ? 'Transaction suggestions dismissed.' : 'Transaction dismissed.'}{' '}
@@ -1183,6 +1202,7 @@ function PaymentCheckPanel({
   busy,
   eligible,
   obligationAmount,
+  relatedDocuments,
   allowChecks,
   onCheck,
   onRetry,
@@ -1196,6 +1216,7 @@ function PaymentCheckPanel({
   busy: boolean;
   eligible: boolean;
   obligationAmount?: number | null;
+  relatedDocuments: RelatedDocument[];
   allowChecks: boolean;
   onCheck: () => void;
   onRetry: () => void;
@@ -1213,6 +1234,17 @@ function PaymentCheckPanel({
   const candidates = paymentCheck && !['unchecked', 'checking', 'source_unavailable'].includes(paymentCheck.state)
     ? paymentCheck.candidates
     : [];
+  const linkedCheckNumbers = new Set(relatedDocuments.flatMap((document) => {
+    if (document.document_type?.trim().toLowerCase() !== 'check - paid'
+      || document.payment_evidence_state !== 'active'
+      || !document.payment_evidence_manual_precedence) return [];
+    const number = checkNumberFromText(document.title || document.document_summary?.title);
+    return number ? [number] : [];
+  }));
+  const hasLinkedPaidCheck = (item: PaymentCandidate) => {
+    const number = transactionCheckNumber(item);
+    return number !== null && linkedCheckNumbers.has(number);
+  };
   const candidate = candidates[0];
   const advisoryCandidate = candidates.find((item) => item.advisory);
   const searchContext = paymentCheck?.search_context;
@@ -1329,6 +1361,9 @@ function PaymentCheckPanel({
       ) : null}
       {paymentCheck?.mapping_notice ? (
         <p className="payment-mapping-notice" role="note">{paymentCheck.mapping_notice}</p>
+      ) : null}
+      {paymentCheck?.dismissed_edits_notice ? (
+        <p className="payment-mapping-notice" role="note">{paymentCheck.dismissed_edits_notice}</p>
       ) : null}
       {canFindMore ? (
         <details className="payment-find-more" open={searchLimitFailure || undefined}>
@@ -1520,6 +1555,9 @@ function PaymentCheckPanel({
                     </ul>
                   </details>
                 </div>
+                {hasLinkedPaidCheck(item) ? (
+                  <p>Same check number as a linked paid check · verify the account, amount, and date.</p>
+                ) : null}
                 {item.can_reject || item.can_confirm || closestResults || postedResults || paymentCheck?.state === 'multiple_matches' ? (
                   <div className="payment-candidate-actions">
                     {(item.can_reject ?? (closestResults || postedResults || paymentCheck?.state === 'multiple_matches')) ? (

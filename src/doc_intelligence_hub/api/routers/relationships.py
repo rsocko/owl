@@ -284,9 +284,12 @@ async def create_payment_evidence_relationship(
             raise HTTPException(
                 status_code=409, detail="A user-confirmed document link is required."
             )
-        if not re.search(r"\breceipts?\b", str(right.get("document_type_name") or ""), re.I):
+        right_type = str(right.get("document_type_name") or "").strip()
+        if right_type.casefold() != "check - paid" and not re.search(
+            r"\breceipts?\b", right_type, re.I
+        ):
             raise HTTPException(
-                status_code=409, detail="The linked document is not a receipt type."
+                status_code=409, detail="The linked document is not a receipt or paid check type."
             )
         low, high = sorted((body.left_document_id, body.right_document_id))
         with get_triage_session() as triage:
@@ -298,11 +301,19 @@ async def create_payment_evidence_relationship(
                     "projection": None,
                 }
         receipt, invoice = right, left
+    elif str(
+        left.get("document_type_name") or ""
+    ).strip().casefold() == "check - paid" and right_role not in {"receipt", "received_check"}:
+        receipt, invoice = left, right
+    elif str(
+        right.get("document_type_name") or ""
+    ).strip().casefold() == "check - paid" and left_role not in {"receipt", "received_check"}:
+        receipt, invoice = right, left
     elif {left_role, right_role} != {"invoice", "receipt"}:
         raise HTTPException(
             status_code=409,
             detail=(
-                "Choose one invoice or bill and one receipt or payment confirmation "
+                "Choose one invoice or bill and one receipt, paid check, or payment confirmation "
                 "to record payment evidence."
             ),
         )

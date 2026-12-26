@@ -7,7 +7,7 @@ type Decision = 'documents_expected' | 'no_documents_expected';
 
 export default function CorrespondentPayeeSuggestions({ correspondentId, onCountChange }: {
   correspondentId: number;
-  onCountChange: (count: number | null) => void;
+  onCountChange?: (count: number | null) => void;
 }) {
   const [suggestions, setSuggestions] = useState<PayeeSuggestion[] | null>(null);
   const [dismissed, setDismissed] = useState<Array<{ candidate_id: string; basis: 'name_only' | 'linked_account'; display_hint: string }>>([]);
@@ -24,7 +24,7 @@ export default function CorrespondentPayeeSuggestions({ correspondentId, onCount
   function clear() {
     generation.current += 1;
     setSuggestions(null); setDismissed([]); setLimited(false); setSourceUpdatedAt(''); setDecisions({}); setError(''); setNotice('');
-    setBusy(false); onCountChange(null);
+    setBusy(false); onCountChange?.(null);
   }
 
   async function load() {
@@ -35,10 +35,10 @@ export default function CorrespondentPayeeSuggestions({ correspondentId, onCount
       const result = await endpoints.documentSources.payeeSuggestions(correspondentId);
       if (request !== generation.current) return;
       setSuggestions(result.suggestions); setDismissed(result.dismissed); setSourceUpdatedAt(result.source_updated_at);
-      setLimited(result.limited); onCountChange(result.suggestions.length);
+      setLimited(result.limited); onCountChange?.(result.suggestions.length);
     } catch (reason) {
       if (request !== generation.current) return;
-      setSuggestions(null); setDismissed([]); setLimited(false); onCountChange(null);
+      setSuggestions(null); setDismissed([]); setLimited(false); onCountChange?.(null);
       setError(reason instanceof Error ? reason.message : 'Payee suggestions could not be loaded.');
     } finally { if (request === generation.current) setBusy(false); }
   }
@@ -54,11 +54,11 @@ export default function CorrespondentPayeeSuggestions({ correspondentId, onCount
         basis: item.basis, document_decision: decision || null,
       });
       if (request !== generation.current) return;
-      setSuggestions(null); setDismissed([]); setLimited(false); onCountChange(null);
+      setSuggestions(null); setDismissed([]); setLimited(false); onCountChange?.(null);
       setNotice('Payee linked. Reload suggestions to review any others.');
     } catch (reason) {
       if (request !== generation.current) return;
-      setSuggestions(null); setDismissed([]); setLimited(false); onCountChange(null);
+      setSuggestions(null); setDismissed([]); setLimited(false); onCountChange?.(null);
       setError(`${reason instanceof Error ? reason.message : 'Confirmation could not be checked.'} Reload suggestions before trying again.`);
     } finally { if (request === generation.current) setBusy(false); }
   }
@@ -74,10 +74,10 @@ export default function CorrespondentPayeeSuggestions({ correspondentId, onCount
       const result = await endpoints.documentSources.payeeSuggestions(correspondentId);
       if (request !== generation.current) return;
       setSuggestions(result.suggestions); setDismissed(result.dismissed); setSourceUpdatedAt(result.source_updated_at);
-      setLimited(result.limited); onCountChange(result.suggestions.length);
+      setLimited(result.limited); onCountChange?.(result.suggestions.length);
     } catch (reason) {
       if (request !== generation.current) return;
-      setSuggestions(null); setDismissed([]); setLimited(false); onCountChange(null);
+      setSuggestions(null); setDismissed([]); setLimited(false); onCountChange?.(null);
       setError(`${reason instanceof Error ? reason.message : 'Payee review could not be updated.'} Reload suggestions before trying again.`);
     } finally { if (request === generation.current) setBusy(false); }
   }

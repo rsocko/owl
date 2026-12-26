@@ -222,6 +222,11 @@ settings from the series. Relationship editing and the full schedule policy
 editor show an unavailable message instead of opening the old Document Sources
 screen. Existing Tyrion links are still visible in the workspace.
 
+**Needs attention** shows five items at a time, with due or missing items before
+other reviews. Sort by due date or type within each group, and expand **Preview
+evidence** on an item to inspect its documents. On-demand payee suggestions are
+under **Tyrion relationships**, separate from the attention count.
+
 Correspondent settings combine OWL's category, website, and icon with
 Paperless's name and automatic-matching settings. Paperless changes require
 write access and a fresh settings revision; another writer can still change

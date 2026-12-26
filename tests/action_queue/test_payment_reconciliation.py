@@ -40,10 +40,12 @@ from doc_intelligence_hub.modules.action_queue.payment_reconciliation import (
     RevisionConflictError,
     TyrionBillCheckRequestV2,
     TyrionBillCheckRequestV3,
+    TyrionBillCheckRequestV4,
     TyrionBillMatchingClient,
     TyrionBillMatchIngestRequest,
     TyrionBillMatchResponseV2,
     TyrionBillMatchResponseV3,
+    TyrionBillMatchResponseV4,
     TyrionInvalidResponseError,
     TyrionReceiptEvidenceIngestRequest,
 )
@@ -92,6 +94,21 @@ def _pay_action(db, obligation: Obligation, *, action_id: int = 1) -> Action:
     db.add(action)
     db.commit()
     return action
+
+
+def test_existing_payment_review_database_adds_background_suppression_column(db) -> None:
+    engine = db.get_bind()
+    db.close()
+    with engine.begin() as connection:
+        connection.exec_driver_sql(
+            "ALTER TABLE payment_reconciliation_cases DROP COLUMN background_suppressed"
+        )
+    init_db()
+    with engine.connect() as connection:
+        columns = connection.exec_driver_sql(
+            "PRAGMA table_info(payment_reconciliation_cases)"
+        ).fetchall()
+    assert any(column[1] == "background_suppressed" for column in columns)
 
 
 def _snapshot(
@@ -497,7 +514,10 @@ async def test_tyrion_capability_negotiation_only_accepts_exact_legacy_405() -> 
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("mapped", [False, True])
-async def test_v3_discovery_uses_mapping_as_evidence_without_asserting_payment(db, mapped) -> None:
+@pytest.mark.parametrize("use_v4", [False, True])
+async def test_v3_discovery_uses_mapping_as_evidence_without_asserting_payment(
+    db, mapped, use_v4
+) -> None:
     obligation = _obligation(db)
     action = _pay_action(db, obligation)
     service = PaymentReconciliationService(db)
@@ -514,12 +534,14 @@ async def test_v3_discovery_uses_mapping_as_evidence_without_asserting_payment(d
             ),
         ),
         use_v3=True,
+        use_v4=use_v4,
         payee_connector_ref="payee-v1_pattern_namespace" if mapped else None,
         reviewed_payee_refs=["payee-v1_reviewed_identity"] if mapped else [],
     )
 
     assert not replay
     assert isinstance(tyrion_request, TyrionBillCheckRequestV3)
+    assert isinstance(tyrion_request, TyrionBillCheckRequestV4) is use_v4
     payload = tyrion_request.model_dump(by_alias=True, mode="json", exclude_none=True)
     assert payload["expectedAmountMinor"] == 10_000
     if mapped:
@@ -535,9 +557,10 @@ async def test_v3_discovery_uses_mapping_as_evidence_without_asserting_payment(d
         "amountToleranceMinor": 300,
     }
 
-    response = TyrionBillMatchResponseV3.model_validate(
+    response_type = TyrionBillMatchResponseV4 if use_v4 else TyrionBillMatchResponseV3
+    response = response_type.model_validate(
         {
-            "contractVersion": "3.0",
+            "contractVersion": "4.0" if use_v4 else "3.0",
             "requestRef": run.id,
             "billRef": f"paperless:{action.document_id}",
             "disposition": "suggested",
@@ -549,6 +572,7 @@ async def test_v3_discovery_uses_mapping_as_evidence_without_asserting_payment(d
                     "transactionDate": "2026-10-18",
                     "transactionState": "posted",
                     "payee": "City Utilities",
+                    **({"checkNumberIndicator": "001978"} if use_v4 else {}),
                     "payeeRef": "payee-v1_reviewed_identity" if mapped else None,
                     "reviewedPayeeMatch": mapped,
                     "amountMinor": 12_500,
@@ -583,13 +607,23 @@ async def test_v3_discovery_uses_mapping_as_evidence_without_asserting_payment(d
             },
         }
     )
+    if use_v4:
+        malformed = response.model_dump(by_alias=True, mode="json")
+        del malformed["candidates"][0]["checkNumberIndicator"]
+        with pytest.raises(ValidationError):
+            TyrionBillMatchResponseV4.model_validate(malformed)
+        malformed["candidates"][0]["checkNumberIndicator"] = "1234567890123"
+        with pytest.raises(ValidationError):
+            TyrionBillMatchResponseV4.model_validate(malformed)
 
     response_payload = response.model_dump(by_alias=True, mode="json")
     client = TyrionBillMatchingClient(
         url="https://tyrion.test/api/connector/v1/bill-matches",
         transport=httpx.MockTransport(lambda _request: httpx.Response(200, json=response_payload)),
     )
-    response = await client.check_v3(tyrion_request)
+    response = (
+        await client.check_v4(tyrion_request) if use_v4 else await client.check_v3(tyrion_request)
+    )
     projection = service.finish_check(
         run.id,
         response,
@@ -601,6 +635,9 @@ async def test_v3_discovery_uses_mapping_as_evidence_without_asserting_payment(d
     db.refresh(action)
 
     assert candidate["advisory"] is True
+    if use_v4:
+        assert candidate["check_number_indicator"] == "001978"
+        assert projection["discovery_available"] is True
     assert candidate["reviewed_payee_match"] is mapped
     assert ("reviewed_payee_match" in candidate["match_reasons"]) is mapped
     assert candidate["recorded"] is False
@@ -610,8 +647,16 @@ async def test_v3_discovery_uses_mapping_as_evidence_without_asserting_payment(d
     assert action.status == "pending"
 
     response_payload["candidates"][0]["payeeRef"] = None if mapped else "invented-namespace"
-    with pytest.raises(TyrionInvalidResponseError, match="tyrion_v3_response_invalid"):
-        await client.check_v3(tyrion_request)
+    response_payload["candidates"][0]["reviewedPayeeMatch"] = False
+    response_type.model_validate(response_payload)
+    with pytest.raises(
+        TyrionInvalidResponseError,
+        match="tyrion_v4_response_invalid" if use_v4 else "tyrion_v3_response_invalid",
+    ):
+        if use_v4:
+            await client.check_v4(tyrion_request)
+        else:
+            await client.check_v3(tyrion_request)
 
 
 def test_v3_reviewed_payees_require_connector_namespace(db) -> None:
@@ -1110,6 +1155,7 @@ def test_search_failure_preserves_recorded_payments_and_dismissals(db) -> None:
         actor="owl",
     )
     before = service.payment_projection(action.id)
+    assert "cannot automatically detect changes" in before["dismissed_edits_notice"]
     dismissed = service.dismissed_transaction_refs(obligation.id)
     run, request, _replay = service.start_check(
         action.id,
@@ -1128,9 +1174,80 @@ def test_search_failure_preserves_recorded_payments_and_dismissals(db) -> None:
         error_code="tyrion_bill_match_search_limit_exceeded",
     )
     after = service.payment_projection(action.id)
+    assert after["dismissed_edits_notice"] == before["dismissed_edits_notice"]
     assert after["coverage"] == before["coverage"]
     assert after["linked_evidence"] == before["linked_evidence"]
     assert service.dismissed_transaction_refs(obligation.id) == dismissed
+    db.refresh(action)
+    assert action.status == "pending"
+
+
+def test_background_check_after_manual_decisions_finds_new_candidates(db) -> None:
+    obligation = _obligation(db)
+    action = _pay_action(db, obligation)
+    service = PaymentReconciliationService(db, bill_matching_connector_ref="bill-connector")
+    run, _, _ = service.start_check(
+        action.id,
+        PaymentCheckRequest(revision="v1:1:1", idempotency_key="initial-check-decisions"),
+    )
+    projection = service.finish_check(
+        run.id,
+        _matched_response_with_alternatives(run.id, action.document_id),
+        connector_ref="bill-connector",
+    )
+    service.review_candidate(
+        action.id,
+        PaymentCandidateDecisionRequest(
+            action="confirm",
+            revision=projection["revision"],
+            idempotency_key="confirm-first-payment",
+            evidence_id=projection["candidates"][0]["id"],
+        ),
+        actor="owl",
+    )
+    projection = service.payment_projection(action.id)
+    service.review_candidate(
+        action.id,
+        PaymentCandidateDecisionRequest(
+            action="reject",
+            revision=projection["revision"],
+            idempotency_key="dismiss-alternative-payment",
+            evidence_id=projection["candidates"][1]["id"],
+        ),
+        actor="owl",
+    )
+    before = service.payment_projection(action.id)
+    run.updated_at = datetime.now(UTC).replace(tzinfo=None) - timedelta(days=2)
+    db.commit()
+    run, _, _ = service.start_check(
+        action.id,
+        PaymentCheckRequest(
+            revision=before["revision"],
+            idempotency_key="background-after-decisions",
+        ),
+        actor="system",
+    )
+    response = _matched_response_with_alternatives(run.id, action.document_id).model_dump(
+        by_alias=True, mode="json"
+    )
+    response["candidates"].append(
+        {**response["candidates"][1], "rank": 3, "transactionRef": "transaction-new"}
+    )
+    after = service.finish_check(
+        run.id,
+        TyrionBillMatchResponseV2.model_validate(response),
+        connector_ref="bill-connector",
+    )
+    candidate_ids = {candidate["id"] for candidate in after["candidates"]}
+    assert {
+        evidence.transaction_ref
+        for evidence in db.query(PaymentEvidence).filter(PaymentEvidence.id.in_(candidate_ids))
+    } == {
+        "transaction-selected",
+        "transaction-new",
+    }
+    assert after["coverage"] == before["coverage"]
+    assert service.dismissed_transaction_refs(obligation.id) == ["transaction-alternative"]
     db.refresh(action)
     assert action.status == "pending"
 
@@ -2264,6 +2381,36 @@ def test_manual_rejection_survives_newer_generation(db) -> None:
 
     assert edge.state == "rejected"
     assert edge.manual_precedence is True
+
+
+@pytest.mark.parametrize("decision", ["reject", "defer"])
+def test_manual_decision_overrides_suppressed_background_review(db, decision: str) -> None:
+    obligation = _obligation(db)
+    service = PaymentReconciliationService(db)
+    service.ingest_snapshot(
+        _snapshot(match_state="ambiguous", payment_status="ambiguous", confidence=None)
+    )
+    case = db.query(PaymentReconciliationCase).filter_by(case_kind="ambiguous").one()
+    evidence = db.query(PaymentEvidence).one()
+    case.active = False
+    case.background_suppressed = True
+    db.commit()
+    service.act(
+        case.id,
+        PaymentReviewAction(
+            action=decision,
+            expected_revision=case.revision,
+            idempotency_key=f"manual-{decision}-suppressed",
+            evidence_id=evidence.id if decision == "reject" else None,
+            defer_until=datetime.now(UTC) + timedelta(days=1) if decision == "defer" else None,
+        ),
+        actor="user",
+    )
+    service.resume_background_reviews(obligation.id)
+    db.refresh(case)
+    assert not case.background_suppressed
+    assert case.state == ("resolved" if decision == "reject" else "deferred")
+    assert case.active is (decision == "defer")
 
 
 def test_partial_many_payment_and_double_payment_review(db) -> None:
