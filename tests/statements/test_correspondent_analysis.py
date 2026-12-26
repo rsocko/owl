@@ -135,6 +135,42 @@ def test_separates_numeric_account_candidates_without_exposing_identifiers() -> 
     assert "5678" not in serialized
 
 
+def test_confirmed_account_correspondent_link_supports_only_matching_account_groups() -> None:
+    documents = [
+        _document(1, "Checking 1234 statement", date(2026, 1, 3)).model_copy(
+            update={"account_identifier": "ending 1234"}
+        ),
+        _document(2, "Checking 1234 statement", date(2026, 2, 3)).model_copy(
+            update={"account_identifier": "ending 1234"}
+        ),
+        _document(3, "Savings 9876 statement", date(2026, 1, 3)).model_copy(
+            update={"account_identifier": "ending 9876"}
+        ),
+        _document(4, "Savings 9876 statement", date(2026, 2, 3)).model_copy(
+            update={"account_identifier": "ending 9876"}
+        ),
+    ]
+
+    result = analyze_correspondent_policy(
+        42,
+        "Example Bank",
+        documents,
+        [],
+        metadata_first=True,
+        confirmed_account_suffixes={"1234"},
+    )
+
+    mapped = next(
+        item for item in result.suggestions if "confirmed_account_correspondent_match" in item.evidence.reason_codes
+    )
+    unmapped = next(
+        item for item in result.suggestions if "confirmed_account_correspondent_match" not in item.evidence.reason_codes
+    )
+    assert mapped.document_ids == [1, 2]
+    assert unmapped.document_ids == [3, 4]
+    assert mapped.evidence.confidence == unmapped.evidence.confidence
+
+
 def test_prefers_existing_masked_identifiers_over_title_grouping() -> None:
     documents = [
         _document(

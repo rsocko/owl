@@ -214,6 +214,9 @@ function urgencyTone(urgency?: string | null): 'err' | 'warn' | 'muted' {
 }
 
 function formatMatchReason(reason: string) {
+  if (reason === 'correspondent_payee_mapping') {
+    return 'Correspondent: confirmed payee mapping';
+  }
   const [kind, ...strengthParts] = reason.split('_');
   const labels: Record<string, string> = {
     amount: 'Amount',

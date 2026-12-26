@@ -12,6 +12,7 @@ from pydantic import SecretStr
 
 from doc_intelligence_hub.api.routers.payment_reconciliation import (
     _check_payment,
+    _confirmed_payee_hints_for_action,
     _effective_bill_matching_credentials,
     _raise_service_error,
 )
@@ -34,6 +35,15 @@ from doc_intelligence_hub.modules.action_queue.payment_reconciliation import (
     PaymentRelationshipEvent,
     TyrionBillMatchResponseV2,
     TyrionInvalidResponseError,
+)
+from doc_intelligence_hub.modules.statements.correspondent_models import (
+    paperless_deployment_identity,
+)
+from doc_intelligence_hub.modules.statements.database import Database as StatementsDatabase
+from doc_intelligence_hub.modules.statements.payee_review import (
+    PayeePatternProjectionV1,
+    PayeeReviewAction,
+    PayeeReviewService,
 )
 
 RECEIPT_HEADERS = {"Authorization": "Bearer receipt-intake-test-token"}
@@ -103,6 +113,91 @@ def test_bill_matching_uses_ui_saved_tyrion_connection() -> None:
         "verify_ssl": False,
         "timeout_seconds": 30.0,
     }
+
+
+def test_payment_check_uses_confirmed_payee_mapping_for_action_correspondent(
+    tmp_path,
+) -> None:
+    database_path = str(tmp_path / "statements.db")
+    deployment_id = paperless_deployment_identity("http://paperless.test")
+    review = PayeeReviewService(StatementsDatabase(database_path), deployment_id)
+    try:
+        review.database.reconcile_correspondents(
+            deployment_id, [{"id": 42, "name": "Example Utility"}]
+        )
+        snapshot = PayeePatternProjectionV1.model_validate(
+            {
+                "contractVersion": "1",
+                "connectorRef": "opaque-connector",
+                "sourceGeneration": "generation-1",
+                "sourceAsOf": "2026-10-08T12:00:00Z",
+                "completeness": "complete",
+                "payees": [
+                    {
+                        "payeeRef": "opaque-payee",
+                        "displayName": "Example Utility",
+                        "activity": "active",
+                        "classification": "recurring-variable",
+                        "observationCount": 8,
+                        "observationWindow": {
+                            "firstObservedOn": "2026-01-01",
+                            "lastObservedOn": "2026-09-30",
+                        },
+                        "intervalEvidence": {
+                            "sampleCount": 7,
+                            "medianDays": 30,
+                            "minimumDays": 27,
+                            "maximumDays": 34,
+                        },
+                        "confidence": 0.85,
+                        "basis": ["interval_pattern"],
+                        "provenance": {
+                            "transactionHistory": True,
+                            "monarchRecurring": True,
+                        },
+                        "monarchConfirmedRecurring": {
+                            "active": True,
+                            "cadence": "monthly",
+                        },
+                    }
+                ],
+            }
+        )
+        review.replace_snapshot(snapshot)
+        candidate = review.list_queue()[0]
+        review.review(
+            candidate.id,
+            PayeeReviewAction(
+                document_decision="documents_expected",
+                mappings=[{"correspondent_id": 42}],
+            ),
+        )
+    finally:
+        review.close()
+
+    app = SimpleNamespace(
+        state=SimpleNamespace(
+            hub_settings=SimpleNamespace(paperless_url="http://paperless.test")
+        )
+    )
+    request = Request({"type": "http", "app": app})
+    config = SimpleNamespace(
+        runtime=SimpleNamespace(database_path=database_path),
+        source=SimpleNamespace(paperless_url=None),
+    )
+    action = SimpleNamespace(correspondent="Example Utility")
+    with patch(
+        "doc_intelligence_hub.api.routers.payment_reconciliation."
+        "load_statement_config_from_request",
+        return_value=config,
+    ):
+        hints = _confirmed_payee_hints_for_action(
+            request,
+            SimpleNamespace(get=lambda _model, _action_id: action),
+            1,
+        )
+
+    assert hints == [("Example Utility", None, None)]
 
 
 def _seed_obligation() -> None:

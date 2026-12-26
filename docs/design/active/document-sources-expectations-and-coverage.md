@@ -183,7 +183,10 @@ expectations independently. `series_ids` and `expectation_ids` are optional
 lists; every selected record must belong to the selected correspondent.
 Saving or removing a link does not create, modify, or enable its series or
 expectation policy. The preview names additions and removals before saving.
-Tyrion account suffixes remain display evidence, not correspondent identity;
+For a linked Tyrion account, an exact masked account-suffix match adds
+correspondent-relationship evidence to matching source-series suggestions and
+prioritizes those suggestions for review. The suffix alone is not correspondent
+identity, and the relationship does not change cadence confidence or membership.
 payment and completed-action summaries are not supplied by this signal feed.
 
 The design interview selected:
@@ -235,9 +238,11 @@ simulates an optional preview of that operation. A category does not establish
 a payment/payee relationship.
 
 Starting from a Tyrion financial account proposes an account-to-Paperless
-correspondent relationship for review before expectation setup. It is not a
-Tyrion or Monarch payee-to-correspondent mapping; that would be a separate,
-not-yet-modeled relationship.
+correspondent relationship for review before expectation setup. A separately
+reviewed Tyrion payee-to-correspondent mapping can corroborate a payment
+candidate when its payee matches and, for account-scoped mappings, its account
+also matches. This relationship is supporting evidence only: it does not change
+Tyrion's transaction score or make a candidate confirmed.
 
 Production gates remain: preserve period metadata on membership edits, validate
 calendar evaluation and single-counted grace, define durable rule and

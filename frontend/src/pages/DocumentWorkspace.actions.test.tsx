@@ -1150,6 +1150,7 @@ describe('DocumentWorkspace actions mode', () => {
     ['payee_partial', 'Similar payee (partial)', 'Vendor: similar (partial)'],
     ['payee_none', null, 'Vendor: no match'],
     ['payee_notprovided', null, 'Vendor: not used'],
+    ['correspondent_payee_mapping', null, 'Correspondent: confirmed payee mapping'],
   ])('distinguishes %s payees from exact matches', async (reason, iconLabel, explanation) => {
     actionsMock.mockResolvedValue({ actions: actions.map((action) => action.id === 1 ? { ...action, obligation_id: 'obligation-1' } : action), total: actions.length });
     paymentCheckMock.mockResolvedValue({ payment_check: {

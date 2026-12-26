@@ -53,6 +53,7 @@ from doc_intelligence_hub.modules.statements.correspondent_models import (
     paperless_deployment_identity,
 )
 from doc_intelligence_hub.modules.statements.database import Database as StatementsDatabase
+from doc_intelligence_hub.modules.statements.payee_review import PayeeReviewService
 
 router = APIRouter(tags=["payment-reconciliation"])
 logger = logging.getLogger(__name__)
@@ -105,6 +106,44 @@ def _effective_bill_matching_credentials(request: Request) -> dict:
         "verify_ssl": True,
         "timeout_seconds": TYRION_BILL_MATCH_TIMEOUT_SECONDS,
     }
+
+
+def _confirmed_payee_hints_for_action(
+    request: Request, db, action_id: int
+) -> list[tuple[str, str | None, str | None]]:
+    action = db.get(Action, action_id)
+    correspondent_name = (action.correspondent or "").strip() if action else ""
+    if not correspondent_name:
+        return []
+    config = load_statement_config_from_request(request)
+    settings = request.app.state.hub_settings
+    paperless_url = settings.paperless_url or config.source.paperless_url
+    if not paperless_url:
+        return []
+    deployment_id = paperless_deployment_identity(paperless_url)
+    review_service = PayeeReviewService(
+        StatementsDatabase(config.runtime.database_path),
+        deployment_id,
+    )
+    try:
+        profiles = review_service.database.list_correspondent_profiles(deployment_id)
+        normalized_name = " ".join(correspondent_name.casefold().split())
+        matching_profiles = [
+            profile
+            for profile in profiles
+            if normalized_name
+            in {
+                " ".join(name.casefold().split())
+                for name in [profile.current_name, *profile.aliases]
+            }
+        ]
+        if len(matching_profiles) != 1:
+            return []
+        return review_service.list_mapped_payee_hints(
+            matching_profiles[0].correspondent_id
+        )
+    finally:
+        review_service.close()
 
 
 def _finalize_interrupted_check(
@@ -785,10 +824,14 @@ async def _check_payment(
                 )
                 raise
             try:
+                mapped_payee_hints = _confirmed_payee_hints_for_action(
+                    request, db, action_id
+                )
                 projection = service.finish_check(
                     run.id,
                     response,
                     connector_ref=connector_ref,
+                    mapped_payee_hints=mapped_payee_hints,
                 )
             except ValueError as exc:
                 if str(exc) not in {

@@ -1486,10 +1486,23 @@ class PaymentReconciliationService:
                     ),
                     "rank": candidate.get("rank"),
                     "score_gap_basis_points": candidate.get("scoreGapBasisPoints"),
-                    "match_reasons": [
-                        f"{signal['kind']}_{signal['strength']}".lower()
-                        for signal in candidate.get("signals", [])
-                    ],
+                    "match_reasons": list(
+                        dict.fromkeys(
+                            [
+                                *[
+                                    f"{signal['kind']}_{signal['strength']}".lower()
+                                    for signal in candidate.get("signals", [])
+                                ],
+                                *(
+                                    evidence_by_transaction[
+                                        candidate["transactionRef"]
+                                    ].reason_codes
+                                    if candidate["transactionRef"] in evidence_by_transaction
+                                    else []
+                                ),
+                            ]
+                        )
+                    ),
                     "receipt_association": candidate.get("receiptAssociation"),
                 }
                 for candidate in visible_raw_candidates
@@ -2084,6 +2097,7 @@ class PaymentReconciliationService:
         response: TyrionBillMatchResponseV2,
         *,
         connector_ref: str,
+        mapped_payee_hints: list[tuple[str, str | None, str | None]] | None = None,
     ) -> dict:
         run = self.db.query(PaymentCheckRun).filter_by(id=run_id).one()
         action = self.db.query(Action).filter_by(id=run.action_id).one()
@@ -2096,6 +2110,7 @@ class PaymentReconciliationService:
             action,
             response,
             connector_ref=connector_ref,
+            mapped_payee_hints=mapped_payee_hints or [],
         )
         run.status = "completed"
         run.response_payload = response.model_dump(by_alias=True, mode="json")
@@ -2114,6 +2129,7 @@ class PaymentReconciliationService:
         response: TyrionBillMatchResponseV2,
         *,
         connector_ref: str,
+        mapped_payee_hints: list[tuple[str, str | None, str | None]] | None = None,
     ) -> PaymentEvidenceSnapshot:
         match_state: MatchState = {
             "matched": "matched",
@@ -2161,6 +2177,21 @@ class PaymentReconciliationService:
                 if candidate
                 else [f"bill_match_{candidate_match_state}"]
             )
+            if candidate and any(
+                " ".join(candidate.payee.casefold().split()) == " ".join(hint.casefold().split())
+                and (
+                    account_last_four is None
+                    or candidate.account_last_four == account_last_four
+                )
+                and (
+                    account_last_four is not None
+                    or account_name is None
+                    or " ".join(candidate.account_display_name.casefold().split())
+                    == " ".join(account_name.casefold().split())
+                )
+                for hint, account_name, account_last_four in (mapped_payee_hints or [])
+            ):
+                reason_codes.append("correspondent_payee_mapping")
             evidence.append(
                 NormalizedPaymentEvidence(
                     evidence_ref=(
