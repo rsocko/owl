@@ -93,6 +93,62 @@ def test_related_document_receipt_metadata(title, fields, expected_invoice, expe
     assert payload["amount"] == expected_amount
 
 
+@pytest.mark.parametrize("name", ["Document Amount", "Action Amount"])
+def test_related_document_amount_uses_paperless_document_amount(name):
+    payload = intake_review._relationship_document_payload(
+        _document(custom_fields=[{"field": 11, "value": 0}]),
+        {
+            "correspondents": [],
+            "document_types": [],
+            "tags": [],
+            "custom_fields": [{"id": 11, "name": name}],
+        },
+    )
+    assert payload["amount"] == 0
+
+
+def test_related_document_currency_resolves_selected_option():
+    payload = intake_review._relationship_document_payload(
+        _document(custom_fields=[{"field": 13, "value": 2}]),
+        {
+            "correspondents": [],
+            "document_types": [],
+            "tags": [],
+            "custom_fields": [
+                {
+                    "id": 13,
+                    "name": "Currency",
+                    "data_type": "select",
+                    "extra_data": {"select_options": [{"id": 2, "label": "EUR"}]},
+                }
+            ],
+        },
+    )
+    assert payload["currency"] == "EUR"
+
+
+@pytest.mark.parametrize("value", [None, 0, "25.50"])
+def test_related_document_canonical_amount_takes_precedence(value):
+    payload = intake_review._relationship_document_payload(
+        _document(
+            custom_fields=[
+                {"field": 11, "value": value},
+                {"field": 12, "value": "99.00"},
+            ]
+        ),
+        {
+            "correspondents": [],
+            "document_types": [],
+            "tags": [],
+            "custom_fields": [
+                {"id": 11, "name": "Document Amount"},
+                {"id": 12, "name": "Action Amount"},
+            ],
+        },
+    )
+    assert payload["amount"] == value
+
+
 @pytest.mark.parametrize("invoice_number", ["INV-42", 2048])
 def test_related_document_payload_exposes_structured_fields_without_title_inference(invoice_number):
     taxonomies = {
@@ -152,6 +208,29 @@ def test_related_documents_endpoint_returns_current_inbox_status(
         (43, True),
         (44, False),
     ]
+
+
+def test_related_documents_endpoint_refreshes_paperless_document_amount(
+    client, mock_paperless, monkeypatch
+):
+    monkeypatch.setattr(intake_review, "_taxonomy_cache", None)
+    monkeypatch.setattr(
+        intake_review,
+        "list_document_relationships",
+        lambda _document_id: [{"source_document_id": 42, "target_document_id": 43}],
+    )
+    mock_paperless.list_custom_fields.return_value = [{"id": 11, "name": "Document Amount"}]
+    mock_paperless.get_document.return_value = _document(
+        id=43, custom_fields=[{"field": 11, "value": "24.50"}]
+    )
+    first = client.get("/api/intake/documents/42/relationships")
+    mock_paperless.get_document.return_value = _document(
+        id=43, custom_fields=[{"field": 11, "value": "30.00"}]
+    )
+    refreshed = client.get("/api/intake/documents/42/relationships")
+    assert first.status_code == refreshed.status_code == 200
+    assert first.json()["relationships"][0]["related_document"]["amount"] == "24.50"
+    assert refreshed.json()["relationships"][0]["related_document"]["amount"] == "30.00"
 
 
 @pytest.mark.parametrize("status", [404, 403, 500])

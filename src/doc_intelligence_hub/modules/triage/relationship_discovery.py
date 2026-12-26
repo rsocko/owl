@@ -88,7 +88,13 @@ def normalize_paperless_document(
         "invoice_number": _first_value(custom, _FIELD_ALIASES["invoice_number"]),
         "claim_number": _first_value(custom, _FIELD_ALIASES["claim_number"]),
         "account_identifier": _first_value(custom, _FIELD_ALIASES["account_identifier"]),
-        "amount": _first_value(custom, _FIELD_ALIASES["amount"]),
+        "amount": (
+            custom["document amount"]
+            if "document amount" in custom
+            else custom["action amount"]
+            if "action amount" in custom
+            else _first_value(custom, _FIELD_ALIASES["amount"])
+        ),
         "date_of_service": _first_value(custom, _FIELD_ALIASES["date_of_service"]),
         "document_date": (
             _first_value(custom, _FIELD_ALIASES["document_date"])

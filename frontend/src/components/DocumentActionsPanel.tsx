@@ -27,6 +27,9 @@ import DocumentViewerModal from './DocumentViewerModal';
 import type { RelatedDocument } from './document-workspace/tabs/DocumentRelatedTab';
 import { notifyPaymentReviewChanged } from './document-workspace/paymentReview';
 import { Badge, Button, EmptyState, ErrorState } from './ui';
+import CurrentDocumentAmount from './CurrentDocumentAmount';
+import { useCurrencySettings } from './CurrencySettings';
+import { formatDocumentCurrency } from '../lib/currency';
 
 interface PaymentCandidate {
   id: string;
@@ -901,7 +904,7 @@ export default function DocumentActionsPanel({
                     <div className="payment-receipts">
                       {relatedPaymentEvidence.map((item) => {
                         return (
-                          <RelatedPaymentDocument key={item.document_id} item={item} documentId={item.document_id}
+                          <RelatedPaymentDocument key={item.document_id} item={item} documentId={item.document_id} refreshKey={tagRequest.current}
                             inInbox={inboxDocuments.some((document) => document.id === item.document_id)}
                             disabled={busy || dirty || newActionDirty || tagLoading}
                             onPreview={(title) => setRelatedPreview({ documentId: item.document_id, title })}
@@ -909,7 +912,7 @@ export default function DocumentActionsPanel({
                         );
                       })}
                       {inboxOnlyDocuments.map((document) => (
-                        <RelatedPaymentDocument key={document.id} documentId={document.id} inboxDocument={document} inInbox
+                        <RelatedPaymentDocument key={document.id} documentId={document.id} inboxDocument={document} inInbox refreshKey={tagRequest.current}
                           disabled={busy || dirty || newActionDirty || tagLoading}
                           onPreview={(title) => setRelatedPreview({ documentId: document.id, title })}
                           onComplete={() => void onStatus(selectedAction, 'completed')} />
@@ -974,6 +977,7 @@ function RelatedPaymentDocument({
   disabled,
   onPreview,
   onComplete,
+  refreshKey,
 }: {
   item?: RelatedPaymentEvidence;
   documentId: number;
@@ -982,7 +986,9 @@ function RelatedPaymentDocument({
   disabled: boolean;
   onPreview: (title: string) => void;
   onComplete: () => void;
+  refreshKey?: number;
 }) {
+  const { defaultCurrency } = useCurrencySettings();
   const [lookup, setLookup] = useState<{ title: string | null; failed: boolean } | null>(null);
   useEffect(() => {
     if (item?.title || inboxDocument?.title) return;
@@ -1007,14 +1013,15 @@ function RelatedPaymentDocument({
       </button>
       <div>
         <strong>{title}</strong>
-        {item?.amount != null ? <span> · {formatCurrency(item.amount)}</span> : null}
+        <CurrentDocumentAmount documentId={documentId} prefix=" · " refreshKey={refreshKey} />
         {lookup?.failed && !item?.title && !inboxDocument?.title ? <p role="status">Document title unavailable.</p> : null}
         <div className="payment-related-signals">
           {inInbox ? <span className="payment-evidence-badge review">In Inbox · review metadata</span> : null}
           {item && (item.completed_actions.length ? item.completed_actions.map((completed) => (
             <a className="payment-evidence-badge present" key={completed.id} href={`/actions/${completed.id}`}>
               PAY action done{completed.completed_at ? ` · ${formatDate(completed.completed_at)}` : ''}
-              {item.completed_actions.length > 1 && completed.amount != null ? ` · ${formatCurrency(completed.amount)}` : ''}
+              {item.completed_actions.length > 1 && completed.amount != null && defaultCurrency
+                ? ` · ${formatDocumentCurrency(completed.amount, null, defaultCurrency)}` : ''}
             </a>
           )) : <>
             {item.open_action ? <span className="payment-evidence-badge neutral">PAY action open</span> : null}
@@ -1047,6 +1054,7 @@ function ActionForm({
   footer: ReactNode;
   compact?: boolean;
 }) {
+  const { defaultCurrency } = useCurrencySettings();
   const [editing, setEditing] = useState<keyof DocumentActionDraft | null>(null);
   const schema = documentActionFieldSchema(draft.action_type);
   const types: string[] = DOCUMENT_ACTION_TYPES.some((type) => type === draft.action_type)
@@ -1062,7 +1070,7 @@ function ActionForm({
         <button type="button" aria-label={`Edit ${label}`} onClick={() => setEditing(key)}>
           {key === 'action_type' ? <ActionTypeBadge type={draft.action_type} />
             : key === 'amount' && draft.amount && Number.isFinite(Number(draft.amount))
-              ? formatCurrency(Number(draft.amount))
+              ? formatDocumentCurrency(Number(draft.amount), null, defaultCurrency) || draft.amount
               : draft[key] || 'Not set'}
         </button>
       </div>
@@ -1150,6 +1158,7 @@ function PaymentCheckPanel({
   onPreviewDocument: (documentId: number, title: string) => void;
   onReviewCandidate: (action: PaymentCandidateDecision, candidate?: PaymentCandidate) => void;
 }) {
+  const { defaultCurrency } = useCurrencySettings();
   const candidates = paymentCheck && !['unchecked', 'checking', 'source_unavailable'].includes(paymentCheck.state)
     ? paymentCheck.candidates
     : [];
@@ -1215,7 +1224,10 @@ function PaymentCheckPanel({
               const documentId = item.document_id;
               const documentTitle = item.document_title || (documentId != null ? `Document #${documentId}` : null);
               const origin = { user: 'User-linked', automatic: 'Automatically linked', imported: 'Imported link' }[item.link_origin];
-              const formatAmount = (amount: number) => item.currency ? formatCurrency(amount, item.currency) : `${amount.toLocaleString()} (currency unknown)`;
+              const formatAmount = (amount: number) => {
+                const formatted = formatDocumentCurrency(amount, item.currency, defaultCurrency);
+                return formatted ? `${formatted}${item.currency ? '' : ' (assumed)'}` : `${amount.toLocaleString()} (currency unknown)`;
+              };
               return (
                 <li key={item.id}>
                   <div>
@@ -1225,9 +1237,9 @@ function PaymentCheckPanel({
                     ) : item.payee ? <> · {item.payee}</> : null}
                   </div>
                   <div>
-                    {item.amount != null ? formatAmount(item.amount) : 'Amount not provided'}
-                    {item.allocated_amount != null && item.allocated_amount !== item.amount ? ` · Linked amount: ${formatAmount(item.allocated_amount)}` : ''}
-                    {' · '}{origin}
+                    {item.amount != null ? `${formatAmount(item.amount)} · ` : ''}
+                    {item.allocated_amount != null && item.allocated_amount !== item.amount ? `Linked amount: ${formatAmount(item.allocated_amount)} · ` : ''}
+                    {origin}
                     {item.status ? ` · Source status: ${item.status}` : ''}
                     {item.date ? ` · ${formatTransactionDate(item.date)}` : ''}
                     {item.account_display_name ? ` · ${item.account_display_name}` : ''}
@@ -1255,7 +1267,7 @@ function PaymentCheckPanel({
               <div><dt>Search period</dt><dd>{formatDate(searchContext.window_start)}–{formatDate(searchContext.window_end)}</dd></div>
             ) : null}
             {searchContext.amount_tolerance != null ? (
-              <div><dt>Amount tolerance</dt><dd>{formatCurrency(searchContext.amount_tolerance, candidate?.currency || 'USD')}</dd></div>
+              <div><dt>Amount tolerance</dt><dd>{formatDocumentCurrency(searchContext.amount_tolerance, candidate?.currency, defaultCurrency) || 'Currency unavailable'}</dd></div>
             ) : null}
           </dl>
         </details>
@@ -1277,7 +1289,7 @@ function PaymentCheckPanel({
                 <div className="payment-candidate-heading">
                 <dl className="payment-candidate">
                   <div><dt>Payee</dt><dd>{item.payee || 'Payee not provided'}{item.match_reasons?.includes('payee_exact') ? <Check className="payment-exact" size={14} aria-label="Exact payee" /> : item.match_reasons?.some((reason) => reason === 'payee_strong' || reason === 'payee_partial') ? <Icon iconNode={[['path', { d: 'M4 14c4-8 12 8 16-4', key: 'similar' }]]} className="payment-similar" size={14} role="img" aria-label={item.match_reasons.includes('payee_strong') ? 'Similar payee (strong)' : 'Similar payee (partial)'} /> : null}{item.recorded ? <span className="payment-recorded">Recorded</span> : null}</dd></div>
-                  <div><dt>Amount</dt><dd>{item.amount == null ? 'Not provided' : formatCurrency(item.amount, item.currency || 'USD')}{item.match_reasons?.includes('amount_exact') ? <Check className="payment-exact" size={14} aria-label="Exact amount" /> : null}</dd></div>
+                  <div><dt>Amount</dt><dd>{item.amount == null ? 'Not provided' : formatDocumentCurrency(item.amount, item.currency, defaultCurrency) || 'Currency unavailable'}{item.match_reasons?.includes('amount_exact') ? <Check className="payment-exact" size={14} aria-label="Exact amount" /> : null}</dd></div>
                   <div><dt>Date</dt><dd><PaymentTransactionDate value={item.transaction_date} dueDate={searchContext?.due_date} documentDate={searchContext?.bill_date}>{item.match_reasons?.includes('date_exact') ? <Check className="payment-exact" size={14} aria-label="Exact date" /> : null}{item.status !== 'posted' ? <><br />{item.status || 'unknown'}</> : null}</PaymentTransactionDate></dd></div>
                   <div><dt>Account</dt><dd>
                     {item.account_display_name && item.account_display_name.length > 22 ? (

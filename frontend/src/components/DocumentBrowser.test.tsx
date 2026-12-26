@@ -3,6 +3,7 @@ import { MemoryRouter } from 'react-router-dom';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { ApiError, endpoints } from '../lib/api';
 import DocumentBrowser from './DocumentBrowser';
+import { CurrencySettingsProvider } from './CurrencySettings';
 import ViewGroupSettings from './ViewGroupSettings';
 
 vi.mock('../pages/BrowseDocumentDetail', () => ({
@@ -25,6 +26,7 @@ vi.mock('../lib/api', () => ({
     }
   },
   endpoints: {
+    currencySettings: { get: vi.fn(), update: vi.fn() },
     documentViews: { browseCatalog: vi.fn(), browseDocuments: vi.fn(), browseIndicators: vi.fn(), browseGroupingValues: vi.fn(), groups: vi.fn(), saveGroups: vi.fn(), previewView: vi.fn(), createView: vi.fn(), updateView: vi.fn() },
     ocrQuality: { indicators: vi.fn() },
     documentSources: { series: vi.fn() },
@@ -107,6 +109,19 @@ describe('DocumentBrowser', () => {
     await waitFor(() => expect(endpoints.documentViews.browseDocuments).toHaveBeenLastCalledWith('saved_view=7&search=electric'));
     fireEvent.click(screen.getByRole('button', { name: 'Next' }));
     await waitFor(() => expect(endpoints.documentViews.browseDocuments).toHaveBeenLastCalledWith('saved_view=7&search=electric&page=2'));
+  });
+
+  it('uses the default currency unless the document specifies another', async () => {
+    vi.mocked(endpoints.currencySettings.get).mockResolvedValue({ default_currency: 'EUR' });
+    vi.mocked(endpoints.documentViews.browseDocuments).mockResolvedValue({
+      results: [
+        { id: 42, title: 'Bill', display_fields: [{ label: 'Amount', value: 10 }] },
+        { id: 43, title: 'US receipt', currency: 'USD', display_fields: [{ label: 'Amount', value: 12 }] },
+      ], count: 2, next_page: null,
+    });
+    render(<MemoryRouter><CurrencySettingsProvider><DocumentBrowser /></CurrencySettingsProvider></MemoryRouter>);
+    expect(await screen.findByText('Amount: €10.00')).toBeInTheDocument();
+    expect(screen.getByText('Amount: $12.00')).toBeInTheDocument();
   });
 
   it('reports unsupported refinements instead of displaying stale results', async () => {

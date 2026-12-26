@@ -11,6 +11,7 @@ Endpoints:
 from __future__ import annotations
 
 import logging
+from decimal import Decimal, InvalidOperation
 from typing import Any
 
 from fastapi import APIRouter, HTTPException, Query, Request
@@ -70,6 +71,41 @@ FIELD_TO_PAPERLESS: dict[str, str] = {
     for api_name, key in _API_FIELD_KEYS.items()
 }
 VALID_FIELD_NAMES = set(_API_FIELD_KEYS)
+
+
+def _same_document_amount(left: Any, right: Any) -> bool:
+    if left in (None, "") or right in (None, ""):
+        return left in (None, "") and right in (None, "")
+    try:
+        return Decimal(str(left).replace(",", "").replace("$", "")) == Decimal(
+            str(right).replace(",", "").replace("$", "")
+        )
+    except InvalidOperation:
+        return False
+
+
+def _update_action_amount_cache(document_id: int, amount: Decimal | None) -> None:
+    from doc_intelligence_hub.modules.action_queue.database import Action, get_session, init_db
+    from doc_intelligence_hub.modules.action_queue.lifecycle import (
+        mark_human_corrections,
+        recalculate_action_risk,
+        refresh_recommended_cta,
+    )
+
+    init_db()
+    db = get_session()
+    try:
+        for action in db.query(Action).filter_by(document_id=document_id).all():
+            action.document_amount = float(amount) if amount is not None else None
+            action.amount = action.document_amount
+            action.document_amount_overridden = True
+            mark_human_corrections(action, {"amount"})
+            recalculate_action_risk(action)
+            refresh_recommended_cta(action)
+            action.version = (action.version or 1) + 1
+        db.commit()
+    finally:
+        db.close()
 
 
 # ------------------------------------------------------------------
@@ -232,6 +268,28 @@ async def get_document_metadata(
         if fn not in latest_corrections:
             latest_corrections[fn] = c
 
+    amount_correction = latest_corrections.get("document_amount")
+    if amount_correction is not None:
+        paperless_amount = next(
+            (
+                field["value"]
+                for field in extracted_fields
+                if field["field_name"] == "document_amount"
+            ),
+            None,
+        )
+        corrected_amount = amount_correction.get("corrected_value")
+        try:
+            same_amount = (paperless_amount in (None, "") and corrected_amount in (None, "")) or (
+                paperless_amount not in (None, "")
+                and corrected_amount not in (None, "")
+                and Decimal(str(paperless_amount)) == Decimal(str(corrected_amount))
+            )
+        except InvalidOperation:
+            same_amount = False
+        if not same_amount:
+            latest_corrections.pop("document_amount")
+
     return {
         "document_id": doc_id,
         "title": doc.get("title", ""),
@@ -324,10 +382,157 @@ async def _resolve_correction_context(
 async def correct_field(doc_id: int, body: CorrectFieldRequest, request: Request) -> dict[str, Any]:
     """Submit a field correction."""
     _validate_field_name(body.field_name)
+    if (
+        body.field_name == MetadataFieldKey.DOCUMENT_AMOUNT.value
+        and not request.app.state.hub_settings.write_to_paperless
+    ):
+        raise HTTPException(
+            status_code=409,
+            detail="Paperless writes are disabled; the document amount was not changed.",
+        )
     client = make_paperless_client(request)
     correspondent, label_anchor = await _resolve_correction_context(
         client, doc_id, body.corrected_value
     )
+    if body.field_name == MetadataFieldKey.DOCUMENT_AMOUNT.value:
+        if not body.expected_modified:
+            raise HTTPException(
+                status_code=422, detail="expected_modified is required for amount corrections"
+            )
+        try:
+            raw_amount = body.corrected_value.strip().replace(",", "").replace("$", "")
+            amount = None if not raw_amount else Decimal(raw_amount)
+            if amount is not None and not amount.is_finite():
+                raise ValueError("Amount must be a finite number")
+        except (InvalidOperation, ValueError) as exc:
+            raise HTTPException(status_code=422, detail="Amount must be a finite number") from exc
+
+        key = MetadataFieldKey.DOCUMENT_AMOUNT
+        initiator = sanitize_initiator(body.initiated_by, fallback="owl-metadata-correction")
+        try:
+            current = await client.get_document(doc_id)
+            schema = await PaperlessMetadataResolver(client).resolve((key,))
+            current_value = resolve_metadata_value(
+                key, current.get("custom_fields", []), schema
+            ).value
+            update = build_metadata_update(key, amount, schema)
+            replayed = _same_document_amount(current_value, update["value"])
+            if current.get("modified") != body.expected_modified and not replayed:
+                raise HTTPException(
+                    status_code=409,
+                    detail={
+                        "code": "source_revision_conflict",
+                        "message": "This field changed in Paperless. Resolve it before saving.",
+                        "expected_modified": body.expected_modified,
+                        "current_modified": current.get("modified"),
+                        "conflicts": build_write_conflicts(
+                            loaded={body.field_name: body.original_value},
+                            current={body.field_name: current_value},
+                            proposed={body.field_name: update["value"]},
+                            labels={body.field_name: "Document Amount"},
+                        ),
+                    },
+                )
+            if not replayed:
+                await client.update_custom_fields_verified(
+                    doc_id,
+                    [update],
+                    numeric_field_ids={update["field"]},
+                    expected_modified=current.get("modified"),
+                )
+        except (MetadataSchemaError, MetadataValueError) as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+        except PaperlessRevisionConflict as exc:
+            race_value = resolve_metadata_value(
+                key, exc.current_document.get("custom_fields", []), schema
+            ).value
+            raise HTTPException(
+                status_code=409,
+                detail={
+                    "code": "source_revision_conflict",
+                    "message": "This field changed in Paperless. Resolve it before saving.",
+                    "expected_modified": current.get("modified"),
+                    "current_modified": exc.current_document.get("modified"),
+                    "conflicts": build_write_conflicts(
+                        loaded={body.field_name: current_value},
+                        current={body.field_name: race_value},
+                        proposed={body.field_name: update["value"]},
+                        labels={body.field_name: "Document Amount"},
+                    ),
+                },
+            ) from exc
+        except HTTPException:
+            raise
+        except Exception as exc:
+            audit_paperless_write(
+                logger,
+                initiator=initiator,
+                surface="metadata-correction-amount",
+                fields=[body.field_name],
+                outcome="failed",
+            )
+            raise HTTPException(
+                status_code=502,
+                detail="Paperless did not confirm the Document Amount update. Reload before retrying.",
+            ) from exc
+        audit_paperless_write(
+            logger,
+            initiator=initiator,
+            surface="metadata-correction-amount",
+            fields=[body.field_name],
+            outcome="replayed" if replayed else "succeeded",
+        )
+        try:
+            correction = None
+            if replayed:
+                latest = next(
+                    (
+                        item
+                        for item in get_corrections_for_document(doc_id)
+                        if item["field_name"] == body.field_name
+                    ),
+                    None,
+                )
+                if (
+                    latest is not None
+                    and latest.get("correction_type") == "corrected"
+                    and _same_document_amount(latest.get("corrected_value"), amount)
+                    and _same_document_amount(latest.get("original_value"), body.original_value)
+                ):
+                    correction = latest
+            if correction is None:
+                correction = create_extraction_correction(
+                    document_id=doc_id,
+                    field_name=body.field_name,
+                    original_value=body.original_value,
+                    corrected_value=None if amount is None else str(amount),
+                    confidence=body.confidence,
+                    correction_type="corrected",
+                    source_region=body.source_region,
+                    correspondent=correspondent,
+                    label_anchor=label_anchor,
+                    notes=body.notes,
+                )
+        except Exception as exc:
+            logger.exception("Paperless amount saved but correction history could not be recorded")
+            raise HTTPException(
+                status_code=503,
+                detail="Amount was saved in Paperless, but OWL correction history could not be recorded. Retry to finish saving.",
+            ) from exc
+        try:
+            _update_action_amount_cache(doc_id, amount)
+        except Exception as exc:
+            logger.exception("Paperless amount saved but action metadata refresh failed")
+            raise HTTPException(
+                status_code=503,
+                detail="Amount was saved in Paperless, but OWL action metadata could not be refreshed. Retry to finish saving.",
+            ) from exc
+        return {
+            "correction": correction,
+            "written_to_paperless": True,
+            "idempotent_replay": replayed,
+        }
+
     if body.field_name == MetadataFieldKey.ACCOUNT_IDENTIFIER.value:
         if body.identifier_class is None:
             raise HTTPException(
@@ -533,6 +738,8 @@ async def writeback_to_paperless(
     latest_per_field: dict[str, str] = {}
     for c in corrections:
         fn = c["field_name"]
+        if fn == MetadataFieldKey.DOCUMENT_AMOUNT.value:
+            continue
         if fn not in latest_per_field and c.get("corrected_value") is not None:
             latest_per_field[fn] = c["corrected_value"]
 

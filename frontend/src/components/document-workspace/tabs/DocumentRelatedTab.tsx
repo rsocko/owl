@@ -3,6 +3,7 @@ import { useState, type ReactNode } from 'react';
 import { endpoints, type DocumentSummaryModel } from '../../../lib/api';
 import DocumentViewerModal from '../../DocumentViewerModal';
 import { EmptyState } from '../../ui';
+import CurrentDocumentAmount from '../../CurrentDocumentAmount';
 
 export interface RelatedDocument {
   document_id: number;
@@ -25,10 +26,12 @@ export interface RelatedDocument {
 
 export default function DocumentRelatedTab({
   documents,
+  refreshKey,
   emptyDescription = 'No other documents are linked to this action.',
   children,
 }: {
   documents?: RelatedDocument[];
+  refreshKey?: number | string;
   emptyDescription?: string;
   children?: ReactNode;
 }) {
@@ -66,6 +69,7 @@ export default function DocumentRelatedTab({
                   .filter(Boolean)
                   .join(' · ')}
               </small>
+              <small><CurrentDocumentAmount documentId={document.document_id} refreshKey={refreshKey} /></small>
             </span>
             <span className="workspace-related-preview"><Eye size={16} aria-hidden="true" /> View</span>
           </button>
