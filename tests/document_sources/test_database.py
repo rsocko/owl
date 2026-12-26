@@ -2139,7 +2139,7 @@ def test_recognition_schema_migration_is_transactional(tmp_path, monkeypatch, ve
             database.connect()
             .execute("SELECT version FROM document_source_schema_version")
             .fetchone()[0]
-            == 5
+            == 6
         )
         assert database._schedule_fulfillment(expectation.id, "2026-01")["document_id"] == 101
     finally:
