@@ -2,7 +2,10 @@ import sqlite3
 
 import pytest
 
-from doc_intelligence_hub.modules.document_sources.database import SOURCE_SCHEMA_VERSION, SourceDatabase
+from doc_intelligence_hub.modules.document_sources.database import (
+    SOURCE_SCHEMA_VERSION,
+    SourceDatabase,
+)
 
 
 @pytest.fixture
