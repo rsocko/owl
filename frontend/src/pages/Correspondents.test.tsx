@@ -87,8 +87,10 @@ describe('Correspondents', () => {
     expect(await screen.findByText('Checking')).toBeInTheDocument();
     expect(screen.getByText('1 missing')).toBeInTheDocument();
     expect(screen.getByText('Setup needs review')).toBeInTheDocument();
-    expect(screen.getByRole('link', { name: /Review Monthly statement/ })).toHaveAttribute('href', '/coverage/series/s1/settings');
-    expect(screen.getByRole('link', { name: /Review Annual statement/ })).toHaveAttribute('href', '/coverage/series/s1/settings');
+    expect(screen.getByRole('link', { name: 'Review schedules for Checking' })).toHaveAttribute('href', '/coverage/series/s1/settings');
+    expect(screen.getAllByRole('link', { name: /Review schedules for Checking/ })).toHaveLength(1);
+    expect(screen.getByRole('list', { name: 'Schedules for Checking' })).toHaveTextContent('Monthly statement · Confirmed');
+    expect(screen.getByRole('list', { name: 'Schedules for Checking' })).toHaveTextContent('Annual statement · Suggested');
     expect(screen.getByRole('link', { name: 'Standalone notice' })).toHaveAttribute('href', '/sources/1/series/review/p3');
     expect(screen.getByText(/Schedule without a reviewed series/)).toBeInTheDocument();
     expect(screen.queryByText('Old Shop')).not.toBeInTheDocument();
@@ -213,7 +215,7 @@ describe('Correspondents', () => {
     expect(within(savings).getByText('1 schedule without evaluated periods')).toBeInTheDocument();
     const tax = screen.getByText('Tax').closest('.correspondents-series') as HTMLElement;
     expect(within(tax).getByText('No active schedule')).toBeInTheDocument();
-    expect(within(tax).getByRole('link', { name: 'Configure schedule' })).toHaveAttribute('href', '/coverage/series/s3/settings');
+    expect(within(tax).getByRole('link', { name: 'Configure schedule for Tax' })).toHaveAttribute('href', '/coverage/series/s3/settings');
     fireEvent.change(screen.getByLabelText('Show correspondents'), { target: { value: 'monitored' } });
     expect(screen.queryByText('Harbor Bank')).not.toBeInTheDocument();
   });
@@ -266,5 +268,41 @@ describe('Correspondents', () => {
     const notExpected = screen.getByText('No statements').closest('.correspondents-series') as HTMLElement;
     expect(within(notExpected).getByText('Not expected')).toBeInTheDocument();
     expect(within(notExpected).queryByText(/without evaluated periods/)).not.toBeInTheDocument();
+  });
+
+  it('keeps source evidence separate from series activity and removes duplicate correspondent links', async () => {
+    mocks.list.mockResolvedValue([sources[0], { ...sources[0], correspondent_id: 3, current_name: 'No evidence', last_evidence_at: null }]);
+    render(<MemoryRouter><Correspondents /></MemoryRouter>);
+    const bank = await screen.findByRole('article', { name: 'Harbor Bank' });
+    expect(within(bank).getAllByRole('link', { name: 'Harbor Bank' })).toHaveLength(1);
+    expect(within(bank).queryByRole('link', { name: 'Open workspace' })).not.toBeInTheDocument();
+    expect(bank.querySelector('.correspondents-evidence time')).toHaveAttribute('datetime', '2026-10-01');
+    expect(bank.querySelector('.correspondents-series time')).toBeNull();
+    expect(screen.getByText(/Latest document and payment events are not available/)).toBeInTheDocument();
+    expect(screen.getByRole('option', { name: 'Latest evidence recorded' })).toBeInTheDocument();
+    expect(within(screen.getByRole('article', { name: 'No evidence' })).getByText('Not recorded')).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText('Evidence recorded on or after'), { target: { value: '2026-10-01' } });
+    expect(screen.getByRole('article', { name: 'Harbor Bank' })).toBeInTheDocument();
+    expect(screen.queryByRole('article', { name: 'No evidence' })).not.toBeInTheDocument();
+    expect(mocks.list).toHaveBeenCalledTimes(1);
+    expect(mocks.series).toHaveBeenCalledTimes(1);
+    expect(mocks.expectations).toHaveBeenCalledTimes(1);
+    expect(mocks.coverage).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps unavailable-series schedules separate and encodes series navigation', async () => {
+    mocks.series.mockResolvedValue([{ ...series[0], id: 'checking/a' }]);
+    mocks.expectations.mockResolvedValue([
+      { ...expectations[0], series_id: 'checking/a', name: 'Checking' },
+      { ...expectations[1], series_id: 'missing-series' },
+      expectations[2],
+    ]);
+    render(<MemoryRouter><Correspondents /></MemoryRouter>);
+    expect(await screen.findByRole('link', { name: 'Checking' })).toHaveAttribute('href', '/coverage/series/checking%2Fa');
+    expect(screen.getByRole('link', { name: 'Review schedules for Checking' })).toHaveAttribute('href', '/coverage/series/checking%2Fa/settings');
+    expect(screen.getByRole('list', { name: 'Schedules for Checking' })).toHaveTextContent(/^Confirmed$/);
+    expect(screen.getByRole('link', { name: 'Annual statement' })).toHaveAttribute('href', '/correspondents-home/1/schedule-policy?expectation=p2&missingSeries=1');
+    expect(screen.getByText(/Linked series unavailable/)).toBeInTheDocument();
+    expect(screen.getByText('Standalone schedules / unavailable series')).toBeInTheDocument();
   });
 });

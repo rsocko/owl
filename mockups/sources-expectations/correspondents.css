@@ -20,6 +20,7 @@ input { caret-color:var(--blue); }
 .nav>strong { font-size:21px; }
 .nav nav { display:flex; flex:1; gap:10px; flex-wrap:wrap; }
 .nav nav button { gap:7px; }
+.nav nav>a { display:inline-flex; align-items:center; padding:8px 13px; min-height:42px; font-weight:650; }
 .nav button { border-color:transparent; }
 .nav button[aria-current="page"] { background:var(--pale); color:var(--blue); }
 main { max-width:1320px; margin:auto; padding:30px 28px 65px; }
@@ -51,7 +52,18 @@ td strong,td small { display:block; }
 td small { font-size:13px; color:var(--muted); margin-top:5px; }
 tbody tr:last-child td { border-bottom:0; }
 .directory-table { min-width:780px; }
-.directory-table th:nth-child(2) { width:43%; }
+.directory-table th:first-child { width:23%; }
+.directory-table td { overflow-wrap:anywhere; }
+.directory-name { font-weight:750; }
+.series-column-headings,.directory-series li { display:grid; grid-template-columns:minmax(0,1.15fr) minmax(0,1fr); gap:24px; }
+.series-column-headings { color:var(--muted); font-size:12px; font-weight:650; margin-bottom:12px; }
+.directory-series a { font-weight:650; }
+.mobile-label { display:none; }
+.correspondent-activity { margin-top:16px; padding-top:12px; border-top:1px solid var(--line); }
+.correspondent-activity h3 { font-size:14px; }
+.correspondent-activity p { margin:0; }
+.assignment,.event-match { font-size:12px; color:var(--muted); }
+.event-match { color:#176948; font-weight:650; }
 .directory-series { list-style:none; margin:0; padding:0; }
 .directory-series li { padding:8px 0; border-top:1px solid var(--line); }
 .directory-series li:first-child { padding-top:0; border-top:0; }
@@ -142,6 +154,7 @@ tbody tr:last-child td { border-bottom:0; }
 @media(max-width:600px) {
   .nav { align-items:start; }
   .toolbar .show-filter { flex-basis:100%; }
+  .toolbar label:has(#search),.toolbar label:has(#sort-by) { flex-basis:100%; }
   .nav nav { flex-basis:100%; order:3; gap:6px; }
   .nav>button { margin-left:auto; }
   .nav nav button { padding:8px; font-size:13px; }
@@ -153,4 +166,7 @@ tbody tr:last-child td { border-bottom:0; }
   .directory-table tr:not(.group-row) { padding:12px 0; border-bottom:1px solid var(--line); }
   .directory-table td:last-child button { width:100%; }
   .directory-table .group-row th { border:0; }
+  .series-column-headings { display:none; }
+  .directory-series li { grid-template-columns:minmax(0,1fr); gap:8px; padding:12px 0; }
+  .mobile-label { display:block; color:var(--muted); font-size:12px; }
 }

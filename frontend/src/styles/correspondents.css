@@ -27,6 +27,34 @@
 .correspondents-status { display: inline-block; padding: .3rem .6rem; border-radius: 999px; background: var(--accent-bg); color: var(--accent); font-size: .78rem; font-weight: 700; }
 .correspondents-status.missing { background: var(--danger-bg); color: var(--danger); }
 .correspondents-status.due_soon, .correspondents-status.fulfilled_late { background: var(--warning-bg); color: var(--warning); }
+.correspondents-directory-heading, .correspondents-directory-row { display: grid; grid-template-columns: minmax(10rem, 1fr) minmax(0, 2.5fr) minmax(10rem, .85fr); gap: 1.25rem; }
+.correspondents-directory-heading { padding: .75rem 1rem; border: 1px solid var(--border); background: var(--surface-hover); color: var(--text-muted); font-size: .78rem; font-weight: 700; }
+.correspondents-directory h2 + .correspondents-directory-heading { border-top: 0; }
+.correspondents-directory-row { overflow-wrap: anywhere; }
+.correspondents-directory a { color: color-mix(in srgb, var(--accent) 65%, var(--text)); }
+.correspondents-directory .correspondents-status { color: color-mix(in srgb, var(--accent) 65%, var(--text)); }
+.correspondents-directory .correspondents-status.missing { color: color-mix(in srgb, var(--danger) 65%, var(--text)); }
+.correspondents-directory .correspondents-status:is(.review, .unverified, .due_soon) { background: var(--warning-bg); color: color-mix(in srgb, var(--warning) 45%, var(--text)); }
+.correspondents-directory-series .correspondents-series { display: grid; gap: .35rem; margin: 0; padding: .8rem 0; border-top: 1px solid var(--border); }
+.correspondents-directory-series .correspondents-series:first-child { padding-top: 0; border-top: 0; }
+.correspondents-directory-series .correspondents-series:last-child { padding-bottom: 0; }
+.correspondents-series-name { font-weight: 700; font-size: .9rem; }
+.correspondents-directory-series .correspondents-series-health { margin: 0; }
+.correspondents-schedule-summary { list-style: none; padding: 0; margin: .15rem 0; color: var(--text-muted); line-height: 1.5; }
+.correspondents-schedule-link { justify-self: start; padding: .3rem 0; }
+.correspondents-directory-series .correspondents-standalone-label { margin: .8rem 0 .35rem; font-weight: 700; }
+.correspondents-evidence { font-size: .82rem; }
+.correspondents-evidence > span { display: none; font-weight: 700; }
+.correspondents-evidence time { color: var(--text); font-variant-numeric: tabular-nums; }
+.correspondents-evidence small { color: var(--text-muted); line-height: 1.5; }
+@media (max-width: 800px) {
+  .correspondents-directory-heading { display: none; }
+  .correspondents-directory-row { grid-template-columns: minmax(0, 1fr); gap: .9rem; border-top: 1px solid var(--border); }
+  .correspondents-directory-row + .correspondents-directory-row { border-top: 0; }
+  .correspondents-evidence { padding-top: .75rem; border-top: 1px solid var(--border); }
+  .correspondents-evidence > span { display: block; }
+  .correspondents-toolbar label { min-width: min(12rem, 100%); max-width: 100%; }
+}
 .correspondents-notice, .correspondents-empty { margin-top: 1rem; padding: 1rem; background: var(--surface-hover); border: 1px solid var(--border); line-height: 1.5; }
 .correspondent-detail-header { margin-top: 1.2rem; }
 .correspondent-detail :is(#correspondent-series, #correspondent-attention, #correspondent-relationships, #correspondent-settings, #correspondent-decision, .correspondent-analysis, .proposal-review) { scroll-margin-top: calc(var(--topnav-height) + 16px); }

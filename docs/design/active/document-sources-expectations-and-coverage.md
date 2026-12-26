@@ -80,7 +80,7 @@ multiple series links, deferral and no-relationship decisions.
 Waiting for more history leaves existing monitored schedules active; an explicit
 no-series-expected decision stops their monitoring after impact confirmation.
 
-All attention defaults to actionable items; its Show filter also exposes the
+The legacy All attention example defaults to actionable items; its Show filter also exposes the
 illustrative coverage states, including matched, late, upcoming, unmonitored
 and cancelled. Correspondent, kind and importance filters combine with Show.
 Recovery shows where to obtain the document. Membership
@@ -147,7 +147,10 @@ recovery remain separate workspaces.
 The [Correspondents and Series mockup](../../../mockups/sources-expectations/correspondents.html)
 extends that same wizard rather than introducing a competing setup pattern.
 Correspondents is the landing view. Each correspondent shows its own actionable
-attention items; **All attention** aggregates those same items, grouped by series.
+attention items; the directory prototype links **Needs Review** to the unified
+`series-coverage-direction.html#needs-review` destination. The legacy local
+attention scenario remains reachable through older prototype links, not as a
+second navigation entry. The live `/attention` route remains until queue parity.
 Timelines appear only inside a correspondent, with monthly, quarterly, annual and one-time
 scales. The previous Sources and Coverage mockups remain available for comparison.
 Production also offers a real-data directory at `/correspondents-home` and an
@@ -156,6 +159,35 @@ and Coverage routes remain available; the new views do not yet replace them or
 implement all prototype interactions. `/correspondents-home/:correspondentId`
 provides a source workspace with series, individually reviewable schedules,
 actual evaluated coverage periods, document previews and source evidence dates.
+
+The live directory groups each correspondent's linked series into distinct subrows.
+Series settings have one navigation link per series; multiple schedule names and
+statuses remain visible, and standalone schedules or unavailable linked series
+are separate. Search, category, grouping, current/older selection, status filters,
+sync and navigation retain their existing scope. **Latest evidence recorded**
+sorts by `last_evidence_at`; **Evidence recorded on or after** filters that same
+correspondent-wide review/evidence timestamp inclusively. Neither describes the
+latest document, payment event or activity within an individual series.
+
+The live directory retains the four aggregate source, series, expectation and
+coverage requests. The existing activity endpoint is per-correspondent, fetches
+its Paperless documents and returns selected action/payment observations rather
+than a comprehensive document/event feed with series linkage. Calling it for every
+row would add N+1 remote document reads. A bounded aggregate event feed with
+explicit event identities, occurrence dates, series IDs and assignment/freshness
+states is a follow-up requirement, not implemented here. The directory explicitly
+states this gap and shows source evidence separately rather than inventing activity.
+
+The synthetic directory demonstrates that richer feed: only explicitly linked
+events align beside a series. **Correspondent activity** separates an explicitly
+unassigned receipt from unknown/incomplete historical or document linkage. Names,
+dates and account signals never assign an event to a series. Latest activity is
+the newest fixture event for that series; proposed event filters select
+correspondents when the same event matches type and inclusive date range, and
+retain surrounding context while labeling all matching events. These filters are
+separate from the source evidence date filter and do not change sorting.
+Payment evidence never automatically completes a PAY action.
+
 Evidence-based analysis supports all, selected, or recent documents when the
 scoped-analysis backend is installed. Optional AI analysis requires disclosure
 and explicit consent. Both expose suggestions for review; selected unassigned
