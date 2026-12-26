@@ -9,6 +9,7 @@ import UnassignedDocuments from '../components/UnassignedDocuments';
 import CorrespondentSettings, { CorrespondentIcon } from '../components/CorrespondentSettings';
 import CorrespondentPayeeSuggestions from '../components/CorrespondentPayeeSuggestions';
 import CorrespondentAttentionList, { type AttentionItem } from '../components/CorrespondentAttentionList';
+import AsyncKpiValue from '../components/AsyncKpiValue';
 import { Button } from '../components/ui';
 import { endpoints } from '../lib/api';
 import { formatDate, humanize, matchingAlgorithms, type CorrespondentActivity as Activity, type CoverageOccurrence, type DocumentExpectation, type DocumentSeries, type DocumentSource, type ExternalSignal, type PaperlessCorrespondentSettings, type SeriesAnalysisResult, type SourceDocument } from '../lib/documentSources';
@@ -350,10 +351,10 @@ export default function CorrespondentWorkspace() {
         <div className="correspondents-links"><Link to={`/sources/${sourceId}/series/new`}>Set up a series</Link><Button variant="primary" onClick={() => openAnalysis()}>Analyze documents</Button></div>
       </header>
       <nav className="correspondent-overview" aria-label="Correspondent overview">
-        <Link to={`/document-views?correspondent=${sourceId}`}><strong>{documentsLoading || documentsSourceId !== sourceId ? '—' : documentsError ? 'Unavailable' : currentDocuments.length}</strong><span>Documents</span>{dateRange && !documentsError ? <small><CalendarDays size={14} aria-hidden="true" /> {dateRange}</small> : null}</Link>
+        <Link to={`/document-views?correspondent=${sourceId}`}><AsyncKpiValue key={sourceId} value={documentsLoading || documentsSourceId !== sourceId || documentsError ? null : currentDocuments.length} fallback={documentsError && !documentsLoading && documentsSourceId === sourceId ? 'Unavailable' : '—'} fallbackLabel={documentsError && !documentsLoading && documentsSourceId === sourceId ? 'Unavailable' : 'Loading'} />{' '}<span>Documents</span>{dateRange && !documentsError ? <small><CalendarDays size={14} aria-hidden="true" /> {dateRange}</small> : null}</Link>
         <a href="#correspondent-series" onClick={(event) => jumpTo(event, 'correspondent-series')}><strong>{series.length}</strong><span>Reviewed series</span></a>
         <a href="#correspondent-attention" onClick={(event) => jumpTo(event, 'correspondent-attention')}><strong>{attentionItems.length}</strong><span>Needs attention</span><small>{coverageError ? 'Partial · coverage unavailable' : 'Partial count · see details'}</small></a>
-        <a href="#correspondent-relationships" onClick={(event) => jumpTo(event, 'correspondent-relationships')}><strong>{currentSignals?.signals ? currentSignals.signals.length : '—'}</strong><span>Tyrion relationships</span><small>{currentSignals?.error ? 'Unavailable' : currentSignals?.signals ? 'Associated signals' : 'Loading…'}</small></a>
+        <a href="#correspondent-relationships" onClick={(event) => jumpTo(event, 'correspondent-relationships')}><AsyncKpiValue key={sourceId} value={currentSignals?.signals ? currentSignals.signals.length : null} fallback="—" fallbackLabel="" />{' '}<span>Tyrion relationships</span>{' '}<small>{currentSignals?.error ? 'Unavailable' : currentSignals?.signals ? 'Associated signals' : 'Loading…'}</small></a>
       </nav>
       <div className="correspondent-workspace">
         <div className="correspondent-workspace-primary">

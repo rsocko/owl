@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { Link, MemoryRouter, Route, Routes } from 'react-router-dom';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import CorrespondentWorkspace from './CorrespondentWorkspace';
@@ -50,6 +50,43 @@ beforeEach(() => {
 });
 
 describe('Correspondent workspace', () => {
+  it('distinguishes delayed KPI results, including a real zero, from loading and errors', async () => {
+    let finishDocuments!: (value: unknown[]) => void;
+    let finishSignals!: (value: unknown[]) => void;
+    mocks.documents.mockReturnValue(new Promise((resolve) => { finishDocuments = resolve; }));
+    mocks.signals.mockReturnValue(new Promise((resolve) => { finishSignals = resolve; }));
+    renderWorkspace();
+    const overview = await screen.findByRole('navigation', { name: 'Correspondent overview' });
+    const documents = within(overview).getByRole('link', { name: 'Loading Documents' });
+    const relationships = within(overview).getByRole('link', { name: 'Tyrion relationships Loading…' });
+    expect(documents.querySelector('number-flow-react')).toBeNull();
+    expect(relationships.querySelector('number-flow-react')).toBeNull();
+
+    await act(async () => { finishDocuments([]); });
+    expect(documents).toHaveAccessibleName('0 Documents');
+    expect(relationships).toHaveAccessibleName('Tyrion relationships Loading…');
+    await act(async () => { finishSignals([{ id: 'a', kind: 'accountStatementCandidate', active: true, display_hint: 'Checking', relationship: { source_correspondent_id: 1, expectation_ids: [] } }]); });
+    expect(relationships).toHaveAccessibleName('1 Tyrion relationships Associated signals');
+    const number = documents.querySelector('number-flow-react');
+    fireEvent.click(screen.getByRole('button', { name: 'Settings' }));
+    expect(documents.querySelector('number-flow-react')).toBe(number);
+  });
+
+  it('shows failed KPIs as unavailable and can recover to a real zero', async () => {
+    mocks.documents.mockRejectedValueOnce(new Error('Offline')).mockResolvedValueOnce([]);
+    mocks.signals.mockRejectedValueOnce(new Error('Offline')).mockResolvedValueOnce([]);
+    renderWorkspace();
+    const overview = await screen.findByRole('navigation', { name: 'Correspondent overview' });
+    await screen.findByText(/Documents unavailable: Offline/);
+    await screen.findByText(/Relationships unavailable: Offline/);
+    expect(within(overview).getByRole('link', { name: 'Unavailable Documents' })).toBeInTheDocument();
+    expect(within(overview).getByRole('link', { name: 'Tyrion relationships Unavailable' })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Retry documents' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Retry relationships' }));
+    await waitFor(() => expect(within(overview).getByRole('link', { name: '0 Documents' })).toBeInTheDocument());
+    await waitFor(() => expect(within(overview).getByRole('link', { name: '0 Tyrion relationships Associated signals' })).toBeInTheDocument());
+  });
+
   it('groups supporting context after the primary review sections in reading order', async () => {
     renderWorkspace();
     await screen.findByRole('heading', { name: 'Harbor Bank' });
@@ -450,6 +487,8 @@ describe('Correspondent workspace', () => {
     await screen.findByRole('link', { name: 'First source action' });
     fireEvent.click(screen.getByRole('link', { name: 'Other correspondent' }));
     await screen.findByRole('heading', { name: 'Other Bank' });
+    const overview = screen.getByRole('navigation', { name: 'Correspondent overview' });
+    expect(within(overview).getByRole('link', { name: 'Loading Documents' })).toBeInTheDocument();
     const activity = screen.getByRole('region', { name: 'Latest activity' });
     expect(within(screen.getByRole('region', { name: 'Recent documents' })).getByText('Loading recent documents…')).toBeInTheDocument();
     expect(within(activity).getByText('Loading action and payment evidence…')).toBeInTheDocument();
