@@ -31,6 +31,7 @@ export type CoverageState =
   | 'missing'
   | 'fulfilled'
   | 'fulfilled_late'
+  | 'skipped'
   | 'unmonitored'
   | 'cancelled';
 
@@ -151,6 +152,7 @@ export interface DocumentExpectation {
   } | null;
   acquisition_source_id?: string | null;
   acquisition_notes?: string | null;
+  schedule_review_required?: boolean;
   evidence: {
     source: string;
     reason_codes: string[];
@@ -212,6 +214,7 @@ export interface CoverageOccurrence {
   fulfilled_document_id?: number | null;
   fulfilled_at?: string | null;
   evaluated_at: string;
+  schedule_review_required?: boolean;
 }
 
 export interface CoverageOccurrenceDetail {

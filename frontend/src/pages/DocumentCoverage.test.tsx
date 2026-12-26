@@ -1,20 +1,26 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import DocumentCoverage from './DocumentCoverage';
 
 const mocks = vi.hoisted(() => ({
   list: vi.fn(),
+  expectations: vi.fn(),
   detail: vi.fn(),
   nearMatches: vi.fn(),
   extendGrace: vi.fn(),
   reassign: vi.fn(),
+  skip: vi.fn(),
+  restore: vi.fn(),
 }));
 
 vi.mock('../lib/api', () => ({
   endpoints: {
     coverage: mocks,
-    documentSources: { updateExpectation: vi.fn() },
+    documentSources: {
+      expectations: mocks.expectations,
+      updateExpectation: vi.fn(),
+    },
   },
 }));
 
@@ -36,6 +42,7 @@ const rows = [
     fulfilled_document_id: null,
     fulfilled_at: null,
     evaluated_at: '2026-10-18T12:00:00Z',
+    schedule_review_required: false,
   },
   {
     id: 'statement',
@@ -54,6 +61,7 @@ const rows = [
     fulfilled_document_id: null,
     fulfilled_at: null,
     evaluated_at: '2026-10-18T12:00:00Z',
+    schedule_review_required: false,
   },
   {
     id: 'renewal',
@@ -72,6 +80,7 @@ const rows = [
     fulfilled_document_id: 55,
     fulfilled_at: '2026-10-08',
     evaluated_at: '2026-10-18T12:00:00Z',
+    schedule_review_required: false,
   },
   {
     id: 'invoice',
@@ -90,12 +99,14 @@ const rows = [
     fulfilled_document_id: null,
     fulfilled_at: null,
     evaluated_at: '2026-10-18T12:00:00Z',
+    schedule_review_required: false,
   },
 ];
 
 describe('DocumentCoverage', () => {
   beforeEach(() => {
     mocks.list.mockReset().mockResolvedValue(rows);
+    mocks.expectations.mockReset().mockResolvedValue([]);
     mocks.detail.mockReset().mockResolvedValue({
       occurrence: rows[0],
       expectation: {
@@ -135,6 +146,8 @@ describe('DocumentCoverage', () => {
     ]);
     mocks.extendGrace.mockReset().mockResolvedValue({});
     mocks.reassign.mockReset().mockResolvedValue({});
+    mocks.skip.mockReset().mockResolvedValue({});
+    mocks.restore.mockReset().mockResolvedValue({});
   });
 
   it('filters coverage across document kinds and states', async () => {
@@ -162,6 +175,94 @@ describe('DocumentCoverage', () => {
     expect(await screen.findByText('2026 property assessment')).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Use document' }));
     await waitFor(() => expect(mocks.reassign).toHaveBeenCalledWith('missing-tax', 77, '2026-02-18'));
+  });
+
+  it('skips only a missing period and keeps it out of missing and fulfilled counts', async () => {
+    const skippedRows = [{ ...rows[0], state: 'skipped' }, ...rows.slice(1)];
+    mocks.list.mockReset().mockResolvedValueOnce(rows).mockResolvedValueOnce(skippedRows);
+    render(<MemoryRouter><DocumentCoverage /></MemoryRouter>);
+
+    fireEvent.click((await screen.findAllByText('Pine Mutual')).find((element) => element.tagName === 'STRONG')!);
+    expect(await screen.findByText('Expectation and evidence')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Skip this period|Restore missing warning/ })).not.toBeInTheDocument();
+    fireEvent.click(screen.getAllByRole('button', { name: 'Close coverage detail' })[0]);
+
+    fireEvent.click((await screen.findAllByText('County Tax Office')).find((element) => element.tagName === 'STRONG')!);
+    fireEvent.click(await screen.findByRole('button', { name: /Skip this period/ }));
+    await waitFor(() => expect(mocks.skip).toHaveBeenCalledWith('missing-tax'));
+    const summary = screen.getByRole('region', { name: 'Coverage summary' });
+    expect(within(summary).getByRole('button', { name: /Skipped by operator\s*1/ })).toBeInTheDocument();
+    expect(within(summary).getByRole('button', { name: /Missing\s*0/ })).toBeInTheDocument();
+    expect(within(summary).getByRole('button', { name: /Fulfilled\s*1/ })).toBeInTheDocument();
+
+    fireEvent.click(within(summary).getByRole('button', { name: /Missing\s*0/ }));
+    expect(await screen.findByText('No occurrences match these filters')).toBeInTheDocument();
+    expect(within(screen.getByRole('main')).queryByText('County Tax Office')).not.toBeInTheDocument();
+  });
+
+  it('restores a skipped period to the missing queue', async () => {
+    const skippedRows = [{ ...rows[0], state: 'skipped' }, ...rows.slice(1)];
+    mocks.list.mockReset().mockResolvedValueOnce(skippedRows).mockResolvedValueOnce(rows);
+    render(<MemoryRouter><DocumentCoverage /></MemoryRouter>);
+
+    fireEvent.click((await screen.findAllByText('County Tax Office')).find((element) => element.tagName === 'STRONG')!);
+    fireEvent.click(await screen.findByRole('button', { name: /Restore missing warning/ }));
+    await waitFor(() => expect(mocks.restore).toHaveBeenCalledWith('missing-tax'));
+    const summary = screen.getByRole('region', { name: 'Coverage summary' });
+    await waitFor(() => expect(within(summary).getByRole('button', { name: /Missing\s*1/ })).toBeInTheDocument());
+  });
+
+  it('shows schedule-review links even when the schedule has no coverage occurrence', async () => {
+    mocks.expectations.mockResolvedValue([
+      {
+        id: 'quarterly-policy',
+        source_correspondent_id: 12,
+        series_id: 'quarterly-series',
+        name: 'Quarterly employer statement',
+        kind: 'statement',
+        status: 'confirmed',
+        schedule_review_required: true,
+      },
+      {
+        id: 'annual-policy',
+        source_correspondent_id: 13,
+        series_id: null,
+        name: 'Annual county assessment',
+        kind: 'tax_document',
+        status: 'confirmed',
+        schedule_review_required: true,
+      },
+    ]);
+    render(<MemoryRouter><DocumentCoverage /></MemoryRouter>);
+
+    expect(await screen.findByText('Schedules needing review')).toBeInTheDocument();
+    expect(screen.getByText('Quarterly employer statement')).toBeInTheDocument();
+    expect(screen.getByText('Annual county assessment')).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Review schedule for Quarterly employer statement' })).toHaveAttribute(
+      'href',
+      '/coverage/series/quarterly-series/settings',
+    );
+    expect(screen.getByRole('link', { name: 'Review schedule for Annual county assessment' })).toHaveAttribute(
+      'href',
+      '/sources/13/series/review/annual-policy',
+    );
+  });
+
+  it('keeps skip failures visible and recoverable', async () => {
+    mocks.skip.mockRejectedValueOnce(new Error('Skip request was rejected'));
+    render(<MemoryRouter><DocumentCoverage /></MemoryRouter>);
+
+    fireEvent.click((await screen.findAllByText('County Tax Office')).find((element) => element.tagName === 'STRONG')!);
+    fireEvent.click(await screen.findByRole('button', { name: /Skip this period/ }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('Skip request was rejected');
+    expect(screen.getByRole('button', { name: /Skip this period/ })).toBeEnabled();
+  });
+
+  it('shows when schedule-review status cannot be loaded', async () => {
+    mocks.expectations.mockRejectedValueOnce(new Error('Expectation service is unavailable'));
+    render(<MemoryRouter><DocumentCoverage /></MemoryRouter>);
+    expect(await screen.findByRole('alert')).toHaveTextContent('Expectation service is unavailable');
+    expect(screen.getByRole('button', { name: 'Retry' })).toBeEnabled();
   });
 
   it('shows a recoverable error state when coverage fails', async () => {

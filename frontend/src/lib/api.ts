@@ -223,6 +223,10 @@ export const endpoints = {
         document_id: documentId,
         document_date: documentDate,
       }),
+    skip: (occurrenceId: string) =>
+      api.post(`/api/coverage/occurrences/${occurrenceId}/skip`),
+    restore: (occurrenceId: string) =>
+      api.delete(`/api/coverage/occurrences/${occurrenceId}/skip`),
   },
   eob: {
     check: () => api.get('/api/eob/check'),

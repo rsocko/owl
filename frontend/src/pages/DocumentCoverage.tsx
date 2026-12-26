@@ -6,8 +6,10 @@ import {
   ExternalLink,
   FileSearch,
   RefreshCw,
+  RotateCcw,
   Search,
   ShieldAlert,
+  SkipForward,
   X,
 } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useState } from 'react';
@@ -21,6 +23,7 @@ import {
   type CoverageOccurrence,
   type CoverageOccurrenceDetail,
   type CoverageState,
+  type DocumentExpectation,
   type DocumentKind,
 } from '../lib/documentSources';
 import { getToastDuration } from '../lib/toast';
@@ -28,6 +31,7 @@ import '../styles/document-coverage.css';
 
 const STATE_ORDER: CoverageState[] = [
   'missing',
+  'skipped',
   'due_soon',
   'fulfilled_late',
   'fulfilled',
@@ -62,14 +66,22 @@ function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : 'Document Coverage could not complete the request.';
 }
 
+function scheduleReviewHref(expectation: DocumentExpectation): string {
+  return expectation.series_id
+    ? `/coverage/series/${encodeURIComponent(expectation.series_id)}/settings`
+    : `/sources/${expectation.source_correspondent_id}/series/review/${encodeURIComponent(expectation.id)}`;
+}
+
 function stateLabel(state: CoverageState): string {
   if (state === 'fulfilled_late') return 'Fulfilled late';
+  if (state === 'skipped') return 'Skipped by operator';
   if (state === 'unmonitored') return 'Intentionally unmonitored';
   return humanize(state);
 }
 
 function StateIcon({ state }: { state: CoverageState }) {
   if (state === 'missing') return <ShieldAlert aria-hidden="true" />;
+  if (state === 'skipped') return <SkipForward aria-hidden="true" />;
   if (state === 'due_soon') return <CalendarClock aria-hidden="true" />;
   if (state === 'fulfilled' || state === 'fulfilled_late') return <CheckCircle2 aria-hidden="true" />;
   if (state === 'unmonitored' || state === 'cancelled') return <CircleDashed aria-hidden="true" />;
@@ -118,6 +130,24 @@ function OccurrenceDrawer({
     try {
       await endpoints.coverage.extendGrace(occurrence.id, extendUntil);
       onChanged('Grace was extended for this occurrence only.');
+    } catch (requestError) {
+      setError(errorMessage(requestError));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const setSkipped = async (skipped: boolean) => {
+    setBusy(true);
+    setError(null);
+    try {
+      if (skipped) await endpoints.coverage.skip(occurrence.id);
+      else await endpoints.coverage.restore(occurrence.id);
+      onChanged(
+        skipped
+          ? 'This period was skipped. It is not counted as a received document.'
+          : 'This period is active again and may show as missing.',
+      );
     } catch (requestError) {
       setError(errorMessage(requestError));
     } finally {
@@ -178,6 +208,26 @@ function OccurrenceDrawer({
               <p>Expected {formatDate(occurrence.due_start)} through {formatDate(occurrence.due_end)}. A qualifying Paperless document is the only event that marks this occurrence fulfilled.</p>
             </div>
           </section>
+          {occurrence.state === 'missing' || occurrence.state === 'skipped' ? (
+            <section className="coverage-skip-section">
+              <h3>Period decision</h3>
+              <p className="coverage-help">
+                Skipping suppresses this period’s missing warning only. It never counts as a received document.
+              </p>
+              {occurrence.state === 'missing' ? (
+                <Button disabled={busy} onClick={() => void setSkipped(true)}>
+                  <SkipForward /> Skip this period
+                </Button>
+              ) : (
+                <div className="coverage-restore-row">
+                  <span className="coverage-status skipped"><SkipForward />Skipped by operator</span>
+                  <Button disabled={busy} onClick={() => void setSkipped(false)}>
+                    <RotateCcw /> Restore missing warning
+                  </Button>
+                </div>
+              )}
+            </section>
+          ) : null}
           <section>
             <h3>Expectation and evidence</h3>
             <dl className="coverage-detail-list">
@@ -239,9 +289,12 @@ function OccurrenceDrawer({
 export default function DocumentCoverage() {
   const [searchParams, setSearchParams] = useSearchParams();
   const [occurrences, setOccurrences] = useState<CoverageOccurrence[]>([]);
+  const [expectations, setExpectations] = useState<DocumentExpectation[]>([]);
   const [loading, setLoading] = useState(true);
+  const [scheduleReviewLoading, setScheduleReviewLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [scheduleReviewError, setScheduleReviewError] = useState<string | null>(null);
   const [selected, setSelected] = useState<CoverageOccurrence | null>(null);
   const [toast, setToast] = useState<{ message: string; tone: 'success' | 'error' } | null>(null);
   const [search, setSearch] = useState('');
@@ -255,12 +308,29 @@ export default function DocumentCoverage() {
     if (isRefresh) setRefreshing(true);
     else setLoading(true);
     setError(null);
+    setScheduleReviewError(null);
+    setScheduleReviewLoading(true);
     try {
-      setOccurrences(await endpoints.coverage.list(today(), horizonStart()) as CoverageOccurrence[]);
+      const [coverageResult, expectationsResult] = await Promise.allSettled([
+        endpoints.coverage.list(today(), horizonStart()) as Promise<CoverageOccurrence[]>,
+        endpoints.documentSources.expectations() as Promise<DocumentExpectation[]>,
+      ]);
+      if (coverageResult.status === 'fulfilled') {
+        setOccurrences(coverageResult.value);
+      } else {
+        setError(errorMessage(coverageResult.reason));
+      }
+      if (expectationsResult.status === 'fulfilled') {
+        setExpectations(expectationsResult.value);
+      } else {
+        setScheduleReviewError(errorMessage(expectationsResult.reason));
+      }
     } catch (requestError) {
       setError(errorMessage(requestError));
+      setScheduleReviewError(errorMessage(requestError));
     } finally {
       setLoading(false);
+      setScheduleReviewLoading(false);
       setRefreshing(false);
     }
   }, []);
@@ -296,6 +366,12 @@ export default function DocumentCoverage() {
       return state || left.due_end.localeCompare(right.due_end);
     }), [importanceFilter, kindFilter, occurrences, search, sourceFilter, stateFilter]);
   const counts = useMemo(() => Object.fromEntries(STATE_ORDER.map((state) => [state, occurrences.filter((item) => item.state === state).length])), [occurrences]);
+  const schedulesNeedingReview = useMemo(
+    () => expectations
+      .filter((item) => item.schedule_review_required && !['dismissed', 'retired'].includes(item.status))
+      .sort((left, right) => left.name.localeCompare(right.name)),
+    [expectations],
+  );
 
   const changed = async (message: string) => {
     setToast({ message, tone: 'success' });
@@ -325,12 +401,50 @@ export default function DocumentCoverage() {
         </div>
       </header>
       <section className="coverage-summary" aria-label="Coverage summary">
-        {(['missing', 'due_soon', 'fulfilled', 'unmonitored'] as CoverageState[]).map((state) => (
+        {(['missing', 'skipped', 'due_soon', 'fulfilled', 'unmonitored'] as CoverageState[]).map((state) => (
           <button key={state} type="button" className={stateFilter === state ? 'active' : ''} onClick={() => setFilter('state', stateFilter === state ? '' : state)}>
             <StateIcon state={state} /><span>{stateLabel(state)}</span><strong>{counts[state]}</strong>
           </button>
         ))}
       </section>
+      {scheduleReviewLoading ? (
+        <div className="coverage-review-state" role="status">Checking schedules that need review…</div>
+      ) : null}
+      {scheduleReviewError ? (
+        <div className="coverage-state-panel error coverage-review-error" role="alert">
+          <strong>Schedule review status is unavailable</strong>
+          <span>{scheduleReviewError}</span>
+          <Button onClick={() => void load()}>Retry</Button>
+        </div>
+      ) : null}
+      {!scheduleReviewLoading && !scheduleReviewError && schedulesNeedingReview.length > 0 ? (
+        <section className="coverage-review-panel" aria-labelledby="coverage-review-heading">
+          <header>
+            <div>
+              <h2 id="coverage-review-heading">Schedules needing review</h2>
+              <p>Confirm these schedule anchors. Existing coverage dates remain unchanged until reviewed.</p>
+            </div>
+            <strong>{schedulesNeedingReview.length}</strong>
+          </header>
+          <ul>
+            {schedulesNeedingReview.map((expectation) => (
+              <li key={expectation.id}>
+                <div>
+                  <strong>{expectation.name}</strong>
+                  <span>{humanize(expectation.kind)} · Source #{expectation.source_correspondent_id}</span>
+                </div>
+                <Link
+                  aria-label={`Review schedule for ${expectation.name}`}
+                  className="coverage-text-link"
+                  to={scheduleReviewHref(expectation)}
+                >
+                  Review schedule <ExternalLink />
+                </Link>
+              </li>
+            ))}
+          </ul>
+        </section>
+      ) : null}
       <section className="coverage-toolbar" aria-label="Coverage filters">
         <label className="coverage-search"><Search /><input type="search" value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Find source, expectation, period, or kind" /></label>
         <select aria-label="Coverage state" value={stateFilter} onChange={(event) => setFilter('state', event.target.value)}>
