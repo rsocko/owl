@@ -13,7 +13,6 @@ import CorrespondentWorkspace from './pages/CorrespondentWorkspace';
 import CorrespondentWorkflowUnavailable from './pages/CorrespondentWorkflowUnavailable';
 import GuidedSeriesSetup from './pages/GuidedSeriesSetup';
 import SeriesSettings from './pages/SeriesSettings';
-import StandaloneSeriesReview from './pages/StandaloneSeriesReview';
 import EobWorkspace from './pages/EobWorkspace';
 import DocumentWorkspace from './pages/DocumentWorkspace';
 import MobileTriage from './pages/MobileTriage';
@@ -132,7 +131,7 @@ function AppShell() {
             <Route path="/tyrion-relationships" element={<CorrespondentWorkflowUnavailable workflow="relationships" />} />
             <Route path="/attention" element={<Correspondents attention />} />
             <Route path="/sources/:correspondentId/series/new" element={<GuidedSeriesSetup />} />
-            <Route path="/sources/:correspondentId/series/review/:expectationId" element={<StandaloneSeriesReview />} />
+            <Route path="/sources/:correspondentId/series/review/:expectationId" element={<LegacySourceRedirect />} />
             <Route path="/correspondents" element={<LegacySourceRedirect />} />
             <Route path="/correspondents/:correspondentId" element={<LegacySourceRedirect />} />
             <Route path="/eob" element={<EobWorkspace />} />

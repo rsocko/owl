@@ -36,7 +36,7 @@ function SeriesBlock({ source, series, policies, occurrences, coverageError, doc
     <div className="correspondent-series-heading">
       <div><h3><Link to={`/coverage/series/${encodeURIComponent(series.id)}`}>{series.name}</Link></h3><p>{humanize(series.kind)} · {series.document_ids.length} reviewed members{series.discriminator ? ` · ${series.discriminator}` : ''}</p></div>
     </div>
-    <div className="correspondents-series-health">{seriesHealth(source, policies, occurrences, coverageError).map((label) => <span key={label.text} className={`correspondents-status ${label.tone}`}>{label.text}</span>)}</div>
+    <div className="correspondents-series-health">{seriesHealth(source, policies, occurrences, coverageError, series.migration_review_required).map((label) => <span key={label.text} className={`correspondents-status ${label.tone}`}>{label.text}</span>)}</div>
     {latest ? <p>Latest: <button type="button" className="activity-document-link" aria-label={`Preview ${latest.title}, ${formatDate(latest.created)}`} onClick={() => onPreview(latest)}>{formatDate(latest.created)}</button></p> : null}
     <p><Link to={`/coverage/series/${encodeURIComponent(series.id)}`}>Coverage periods</Link> · <Link to={`/coverage/series/${encodeURIComponent(series.id)}/settings`}>{policies.length ? 'Review schedules' : 'Configure schedule'}</Link></p>
   </article>;
@@ -238,7 +238,7 @@ export default function CorrespondentWorkspace() {
   const otherCoverageItems = actionItems.filter((item) => item.state !== 'missing' && item.state !== 'due_soon');
   const reviewSchedules = policies.filter((policy) => needsScheduleReview(policy, series));
   const unscheduledSeries = series.filter((item) => !policies.some((policy) => policy.series_id === item.id && isActiveSchedule(policy)));
-  const monitoredSeries = source ? series.filter((item) => policies.some((policy) => policy.series_id === item.id && scheduleMonitoringEligible(source, policy))).length : 0;
+  const monitoredSeries = source ? series.filter((item) => policies.some((policy) => policy.series_id === item.id && scheduleMonitoringEligible(source, policy, item.migration_review_required))).length : 0;
   const currentDocuments = documentsSourceId === sourceId ? orderedDocuments : [];
   const dateRange = documentDateRange(currentDocuments);
   const possiblePayment = activityState?.sourceId === sourceId ? activityState.activity?.possible_payment : null;
@@ -314,7 +314,7 @@ export default function CorrespondentWorkspace() {
     ...reviewSchedules.map((policy): AttentionItem => {
       const linked = series.find((item) => item.id === policy.series_id);
       const title = linked?.name ?? policy.name;
-      const context = [linked && linked.name !== policy.name ? policy.name : null, !linked ? (policy.series_id ? 'Linked series unavailable' : 'No reviewed series') : null, policy.schedule_review_required ? 'Needs schedule review' : policy.status === 'suggested' ? 'Suggested schedule' : 'Needs reviewed series'].filter(Boolean).join(' · ');
+      const context = [linked && linked.name !== policy.name ? policy.name : null, !linked ? (policy.series_id ? 'Linked series unavailable' : 'No reviewed series') : null, linked?.migration_review_required ? 'Migration review required; monitoring paused' : policy.schedule_review_required ? 'Needs schedule review' : policy.status === 'suggested' ? 'Suggested schedule' : 'Needs reviewed series'].filter(Boolean).join(' · ');
       return {
         id: `schedule:${policy.id}`, type: 'Schedule',
         content: <div className="correspondent-attention-line correspondent-attention-compact">
@@ -424,7 +424,7 @@ export default function CorrespondentWorkspace() {
           <section className="correspondent-activity" aria-label="Tyrion relationships" id="correspondent-relationships">
             <h2>Tyrion relationships</h2>
             {currentSignals?.error ? <p role="alert">Relationships unavailable: {currentSignals.error} <Button onClick={() => setSignalsRevision((value) => value + 1)}>Retry relationships</Button></p> : !currentSignals?.signals ? <p role="status">Loading associated relationships…</p> : currentSignals.signals.length ? <ul>
-              {currentSignals.signals.map((signal) => <li key={signal.id}>{signal.relationship?.safe_label || signal.display_hint} · {signal.kind === 'accountStatementCandidate' ? 'Account' : 'Obligation'} · {humanize(signal.relationship?.resolution ?? 'unresolved')} · {signal.active ? 'Active evidence' : 'Inactive evidence'}{signal.relationship?.expectation_ids.length ? ` · ${signal.relationship.expectation_ids.length} linked schedules` : ' · Correspondent context'}</li>)}
+              {currentSignals.signals.map((signal) => <li key={signal.id}>{signal.relationship?.safe_label || signal.display_hint} · {signal.kind === 'accountStatementCandidate' ? 'Account' : 'Obligation'} · {humanize(signal.relationship?.resolution ?? 'unresolved')} · {signal.active ? 'Active evidence' : 'Inactive evidence'}{signal.relationship?.series_ids.length ? ` · ${signal.relationship.series_ids.length} linked series` : ' · Correspondent context'}</li>)}
             </ul> : <p>No associated Tyrion account or obligation was returned for this correspondent.</p>}
             <p>Relationship records are context, not payment confirmation. <Link to={`${correspondentTarget(sourceId)}/relationships`}>Review this correspondent's relationships</Link></p>
             <CorrespondentPayeeSuggestions key={sourceId} correspondentId={sourceId} />

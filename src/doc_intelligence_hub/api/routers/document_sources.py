@@ -39,17 +39,15 @@ from doc_intelligence_hub.modules.document_sources.database import (
 )
 from doc_intelligence_hub.modules.document_sources.icons import normalize_uploaded_icon
 from doc_intelligence_hub.modules.document_sources.models import (
-    AttachStandaloneExpectation,
     CoverageEvaluationRequest,
     CoverageGraceExtension,
     CoverageNearMatch,
     CoverageOccurrence,
-    CoverageOccurrenceDetail,
     CoveragePeriodConfirmation,
     CoveragePeriodReview,
     CoverageReassignment,
-    DocumentExpectation,
     DocumentExpectationCreate,
+    DocumentExpectationPolicy,
     DocumentExpectationUpdate,
     DocumentSeries,
     DocumentSeriesCreate,
@@ -60,16 +58,26 @@ from doc_intelligence_hub.modules.document_sources.models import (
     ExternalSignalRelationship,
     ExternalSignalRelationshipUpdate,
     GuidedSeriesSetup,
-    GuidedSeriesSetupResult,
     PaperlessCorrespondentFields,
     PaperlessCorrespondentSettings,
     PaperlessCorrespondentUpdate,
     RecognitionReview,
     SeriesAnalysisDismiss,
+    SeriesAssignmentGroup,
     SeriesCorrection,
     SeriesCorrectionApply,
+    SeriesCoverageOccurrence,
+    SeriesCoverageOccurrenceDetail,
+    SeriesCoveragePeriodReview,
+    SeriesDocumentAssignment,
+    SeriesMatchResolution,
     SeriesMemberPeriod,
     SeriesMembersAdd,
+    SeriesPolicyApply,
+    SeriesPolicyApplyResponse,
+    SeriesPolicyPreview,
+    SeriesSetupRequest,
+    SeriesSetupResult,
     SeriesSuggestionDismiss,
     SourceCandidateDismissal,
     SourceCandidateDismissRequest,
@@ -1104,7 +1112,7 @@ async def source_series_ai_disclosure() -> dict[str, str]:
     return {"disclosure": AI_DISCLOSURE}
 
 
-@router.get("/series/{series_id}/coverage-periods", response_model=list[CoveragePeriodReview])
+@router.get("/series/{series_id}/coverage-periods", response_model=list[SeriesCoveragePeriodReview])
 async def series_coverage_periods(
     request: Request,
     series_id: str,
@@ -1635,16 +1643,20 @@ async def dismiss_source_series_candidate(
         legacy_database.close()
 
 
-@router.post("/series/setup", response_model=GuidedSeriesSetupResult, status_code=201)
+@router.post("/series/setup", response_model=SeriesSetupResult, status_code=201)
 async def setup_document_series(
-    request: Request, body: GuidedSeriesSetup
-) -> GuidedSeriesSetupResult:
+    request: Request, body: SeriesSetupRequest
+) -> SeriesSetupResult:
+    setup = GuidedSeriesSetup(
+        request_id=body.request_id, series=body.series,
+        expectation=body.schedule, disposition=body.disposition,
+    )
     database = _database(request)
     try:
         try:
-            existing = database.find_guided_setup(body)
+            existing = database.find_guided_setup(setup)
             if existing is not None:
-                return existing
+                return SeriesSetupResult(series=existing.series)
             if body.series.document_ids:
                 client = make_paperless_client(request, timeout=60.0)
                 try:
@@ -1655,35 +1667,21 @@ async def setup_document_series(
                     await client.aclose()
                 if not set(body.series.document_ids).issubset({item["id"] for item in documents}):
                     raise ValueError("selected documents no longer belong to this source")
-            return database.create_guided_setup(body)
+            return SeriesSetupResult(series=database.create_guided_setup(setup).series)
         except (KeyError, ValueError) as exc:
             _domain_error(exc)
     finally:
         database.close()
 
 
-@router.get("/series/setup-requests/{request_id}", response_model=GuidedSeriesSetupResult)
-async def get_series_setup_request(request: Request, request_id: str) -> GuidedSeriesSetupResult:
+@router.get("/series/setup-requests/{request_id}", response_model=SeriesSetupResult)
+async def get_series_setup_request(request: Request, request_id: str) -> SeriesSetupResult:
     database = _database(request)
     try:
         result = database.get_guided_setup(request_id)
         if result is None:
             raise_api_error(404, "series_setup_not_found", "Series setup request not found.")
-        return result
-    finally:
-        database.close()
-
-
-@router.post("/series/{series_id}/attach-expectation", response_model=DocumentExpectation)
-async def attach_standalone_expectation(
-    request: Request, series_id: str, body: AttachStandaloneExpectation
-) -> DocumentExpectation:
-    database = _database(request)
-    try:
-        try:
-            return database.attach_standalone_expectation(series_id, body.expectation_id)
-        except (KeyError, ValueError) as exc:
-            _domain_error(exc)
+        return SeriesSetupResult(series=result.series)
     finally:
         database.close()
 
@@ -1694,6 +1692,103 @@ async def create_document_series(request: Request, body: DocumentSeriesCreate) -
     try:
         try:
             return database.create_series(body)
+        except (KeyError, ValueError) as exc:
+            _domain_error(exc)
+    finally:
+        database.close()
+
+
+@router.post("/series/{series_id}/schedule", response_model=DocumentSeries, status_code=201)
+async def create_series_schedule(
+    request: Request, series_id: str, body: DocumentExpectationPolicy
+) -> DocumentSeries:
+    database = _database(request)
+    try:
+        try:
+            series = database.get_series(series_id)
+            if series is None:
+                raise KeyError("document_series_not_found")
+            database.create_expectation(
+                DocumentExpectationCreate(
+                    **body.model_dump(),
+                    source_correspondent_id=series.source_correspondent_id,
+                    series_id=series.id,
+                    kind=series.kind,
+                )
+            )
+            result = database.get_series(series_id)
+            assert result is not None
+            return result
+        except (KeyError, ValueError) as exc:
+            _domain_error(exc)
+    finally:
+        database.close()
+
+
+@router.get("/series/assignments", response_model=list[SeriesAssignmentGroup])
+async def list_all_series_assignments(request: Request) -> list[dict]:
+    database = _database(request)
+    try:
+        return database.all_series_assignments()
+    finally:
+        database.close()
+
+
+@router.get("/series/{series_id}/assignments", response_model=list[SeriesDocumentAssignment])
+async def list_series_assignments(request: Request, series_id: str) -> list[dict]:
+    database = _database(request)
+    try:
+        try:
+            return database.series_assignments(series_id)
+        except KeyError as exc:
+            _domain_error(exc)
+    finally:
+        database.close()
+
+
+@router.post("/series/{series_id}/migration-review", response_model=DocumentSeries)
+async def complete_series_migration_review(request: Request, series_id: str) -> DocumentSeries:
+    database = _database(request)
+    try:
+        try:
+            return database.complete_series_migration_review(series_id)
+        except (KeyError, ValueError) as exc:
+            _domain_error(exc)
+    finally:
+        database.close()
+
+
+@router.delete("/series/{series_id}/migration-review", status_code=204)
+async def discard_migrated_series(request: Request, series_id: str) -> Response:
+    database = _database(request)
+    try:
+        try:
+            database.discard_migrated_series(series_id)
+            return Response(status_code=204)
+        except (KeyError, ValueError) as exc:
+            _domain_error(exc)
+    finally:
+        database.close()
+
+
+@router.patch("/series/{series_id}/schedule", response_model=DocumentSeries)
+async def update_series_schedule(
+    request: Request, series_id: str, body: DocumentExpectationUpdate
+) -> DocumentSeries:
+    database = _database(request)
+    try:
+        try:
+            if "series_id" in body.model_fields_set:
+                raise ValueError("A series schedule cannot be moved to another series.")
+            if database.get_series(series_id) is None:
+                raise KeyError("document_series_not_found")
+            schedule = database.get_series_expectation(series_id)
+            if schedule is None:
+                raise KeyError("document_expectation_not_found")
+            database.update_expectation(schedule.id, body)
+            result = database.get_series(series_id)
+            assert result is not None
+            return result
         except (KeyError, ValueError) as exc:
             _domain_error(exc)
     finally:
@@ -1727,6 +1822,27 @@ async def update_document_series(
         database.close()
 
 
+def _public_series_correction_preview(preview: dict) -> dict:
+    schedules = preview["expectations"]
+    schedule_series = {item["id"]: item["series_id"] for item in schedules}
+    return {
+        **{key: value for key, value in preview.items()
+           if key not in {"expectations", "affected_schedule_matches"}},
+        "schedules": [{key: value for key, value in item.items() if key != "id"}
+                      for item in schedules],
+        "affected_schedule_matches": [
+            {
+                **{key: value for key, value in match.items()
+                   if key not in {"expectation_id", "expectation_name", "expectation_status"}},
+                "series_id": schedule_series[match["expectation_id"]],
+                "schedule_name": match["expectation_name"],
+                "schedule_status": match["expectation_status"],
+            }
+            for match in preview["affected_schedule_matches"]
+        ],
+    }
+
+
 @router.post("/series/{series_id}/correction/preview")
 async def preview_series_correction(
     request: Request, series_id: str, body: SeriesCorrection
@@ -1735,7 +1851,7 @@ async def preview_series_correction(
     try:
         try:
             await _validate_correction_source(request, database, series_id, body)
-            return database.preview_series_correction(series_id, body)
+            return _public_series_correction_preview(database.preview_series_correction(series_id, body))
         except (KeyError, ValueError) as exc:
             _domain_error(exc)
     finally:
@@ -1750,8 +1866,24 @@ async def apply_series_correction(
     try:
         try:
             await _validate_correction_source(request, database, series_id, body.correction)
+            preview = database.preview_series_correction(series_id, body.correction)
+            if _public_series_correction_preview(preview) != body.preview:
+                raise ValueError(
+                    "The series or its period matches changed. Preview the correction again."
+                )
+            schedule_ids = {item["series_id"]: item["id"] for item in preview["expectations"]}
+            resolutions = []
+            for item in body.resolutions:
+                if item.series_id is not None and item.series_id not in schedule_ids:
+                    raise ValueError("The selected series has no schedule in this preview.")
+                resolutions.append(SeriesMatchResolution(
+                    document_id=item.document_id,
+                    action=item.action,
+                    expectation_id=schedule_ids[item.series_id] if item.series_id else None,
+                    period_key=item.period_key,
+                ))
             return database.apply_series_correction(
-                series_id, body.correction, body.preview, body.resolutions
+                series_id, body.correction, preview, resolutions
             )
         except (KeyError, ValueError) as exc:
             _domain_error(exc)
@@ -1831,63 +1963,20 @@ async def add_series_members(
         await client.aclose()
 
 
-@router.get("/expectations", response_model=list[DocumentExpectation])
-async def list_document_expectations(
-    request: Request, correspondent_id: int | None = None
-) -> list[DocumentExpectation]:
-    database = _database(request)
-    try:
-        return database.list_expectations(correspondent_id)
-    finally:
-        database.close()
-
-
-@router.post("/expectations", response_model=DocumentExpectation, status_code=201)
-async def create_document_expectation(
-    request: Request, body: DocumentExpectationCreate
-) -> DocumentExpectation:
-    database = _database(request)
-    try:
-        try:
-            return database.create_expectation(body)
-        except (KeyError, ValueError) as exc:
-            _domain_error(exc)
-    finally:
-        database.close()
-
-
-@router.patch("/expectations/{expectation_id}", response_model=DocumentExpectation)
-async def update_document_expectation(
-    request: Request, expectation_id: str, body: DocumentExpectationUpdate
-) -> DocumentExpectation:
-    database = _database(request)
-    try:
-        try:
-            return database.update_expectation(expectation_id, body)
-        except (KeyError, ValueError) as exc:
-            _domain_error(exc)
-    finally:
-        database.close()
-
-
-@router.get("/expectations/{expectation_id}/coverage-eligibility")
-async def get_expectation_coverage_eligibility(
-    request: Request, expectation_id: str
+@router.get("/series/{series_id}/schedule/coverage-eligibility")
+async def get_series_schedule_coverage_eligibility(
+    request: Request, series_id: str
 ) -> dict[str, bool]:
     database = _database(request)
     try:
-        try:
-            return {"eligible": database.expectation_is_coverage_eligible(expectation_id)}
-        except (KeyError, ValueError) as exc:
-            _domain_error(exc)
+        expectation = database.get_series_expectation(series_id)
+        if expectation is None:
+            raise_api_error(404, "series_schedule_not_found", "Series schedule not found.")
+        return {"eligible": database.expectation_is_coverage_eligible(expectation.id)}
     finally:
         database.close()
 
 
-@router.post(
-    "/expectations/{expectation_id}/policy-preview",
-    response_model=ExpectationPolicyPreview,
-)
 async def preview_expectation_policy(
     request: Request, expectation_id: str
 ) -> ExpectationPolicyPreview:
@@ -1965,10 +2054,6 @@ async def preview_expectation_policy(
         await client.aclose()
 
 
-@router.post(
-    "/expectations/{expectation_id}/policy-apply",
-    response_model=PolicyApplyResponse,
-)
 async def apply_expectation_policy(
     request: Request,
     expectation_id: str,
@@ -2000,6 +2085,58 @@ async def apply_expectation_policy(
     finally:
         database.close()
         await client.aclose()
+
+
+@router.post("/series/{series_id}/schedule/policy-preview", response_model=SeriesPolicyPreview)
+async def preview_series_schedule_policy(request: Request, series_id: str) -> SeriesPolicyPreview:
+    database = _database(request)
+    try:
+        expectation = database.get_series_expectation(series_id)
+        if expectation is None:
+            raise_api_error(404, "series_schedule_not_found", "Series schedule not found.")
+    finally:
+        database.close()
+    preview = await preview_expectation_policy(request, expectation.id)
+    findings = []
+    for finding in preview.findings:
+        data = finding.model_dump(mode="json")
+        data["operation"].pop("expectation_id")
+        data["operation"]["series_id"] = series_id
+        findings.append(data)
+    return SeriesPolicyPreview(
+        series_id=series_id,
+        correspondent_id=preview.correspondent_id,
+        matched_document_count=preview.matched_document_count,
+        compliant_document_count=preview.compliant_document_count,
+        findings=findings,
+    )
+
+
+@router.post("/series/{series_id}/schedule/policy-apply", response_model=SeriesPolicyApplyResponse)
+async def apply_series_schedule_policy(
+    request: Request, series_id: str, body: SeriesPolicyApply
+) -> SeriesPolicyApplyResponse:
+    database = _database(request)
+    try:
+        expectation = database.get_series_expectation(series_id)
+        if expectation is None:
+            raise_api_error(404, "series_schedule_not_found", "Series schedule not found.")
+    finally:
+        database.close()
+    operations = []
+    for selected in body.operations:
+        if selected.operation.series_id != series_id:
+            raise_api_error(409, "policy_series_mismatch", "Policy operation belongs to another series.")
+        data = selected.model_dump(mode="json")
+        data["operation"].pop("series_id")
+        data["operation"]["expectation_id"] = expectation.id
+        operations.append(data)
+    result = await apply_expectation_policy(
+        request,
+        expectation.id,
+        PolicyApplyRequest(actor=body.actor, reason=body.reason, operations=operations),
+    )
+    return SeriesPolicyApplyResponse(series_id=series_id, results=result.results)
 
 
 @router.post("/acquisition-sources", response_model=AcquisitionSource, status_code=201)
@@ -2214,7 +2351,7 @@ async def confirm_source_payee_suggestion(
         service.close()
 
 
-@router.post("/coverage/evaluate", response_model=list[CoverageOccurrence])
+@router.post("/coverage/evaluate", response_model=list[SeriesCoverageOccurrence])
 async def evaluate_document_coverage(
     request: Request, body: CoverageEvaluationRequest
 ) -> list[CoverageOccurrence]:
@@ -2228,7 +2365,7 @@ async def evaluate_document_coverage(
         database.close()
 
 
-@router.get("/coverage", response_model=list[CoverageOccurrence])
+@router.get("/coverage", response_model=list[SeriesCoverageOccurrence])
 async def list_document_coverage(
     request: Request,
     as_of: Annotated[date, Query()],
@@ -2246,15 +2383,26 @@ async def list_document_coverage(
 
 @router.get(
     "/coverage/occurrences/{occurrence_id}",
-    response_model=CoverageOccurrenceDetail,
+    response_model=SeriesCoverageOccurrenceDetail,
 )
-async def get_coverage_occurrence(request: Request, occurrence_id: str) -> CoverageOccurrenceDetail:
+async def get_coverage_occurrence(
+    request: Request, occurrence_id: str
+) -> SeriesCoverageOccurrenceDetail:
     database = _database(request)
     try:
         try:
             detail = database.get_occurrence_detail(occurrence_id)
             await _refresh_confirmation_evidence(request, database, [detail.occurrence])
-            return database.get_occurrence_detail(occurrence_id)
+            detail = database.get_occurrence_detail(occurrence_id)
+            if detail.series is None:
+                raise ValueError("Coverage schedule has no series")
+            return SeriesCoverageOccurrenceDetail(
+                occurrence=detail.occurrence,
+                series=detail.series,
+                recent_document_ids=detail.recent_document_ids,
+                pending_match=detail.pending_match,
+                human_confirmation=detail.human_confirmation,
+            )
         except (KeyError, ValueError) as exc:
             _domain_error(exc)
     finally:
@@ -2263,7 +2411,7 @@ async def get_coverage_occurrence(request: Request, occurrence_id: str) -> Cover
 
 @router.post(
     "/coverage/occurrences/{occurrence_id}/extend-grace",
-    response_model=CoverageOccurrence,
+    response_model=SeriesCoverageOccurrence,
 )
 async def extend_coverage_occurrence_grace(
     request: Request,
@@ -2282,7 +2430,7 @@ async def extend_coverage_occurrence_grace(
 
 @router.post(
     "/coverage/occurrences/{occurrence_id}/skip",
-    response_model=CoverageOccurrence,
+    response_model=SeriesCoverageOccurrence,
 )
 async def skip_coverage_occurrence(request: Request, occurrence_id: str) -> CoverageOccurrence:
     database = _database(request)
@@ -2297,7 +2445,7 @@ async def skip_coverage_occurrence(request: Request, occurrence_id: str) -> Cove
 
 @router.delete(
     "/coverage/occurrences/{occurrence_id}/skip",
-    response_model=CoverageOccurrence,
+    response_model=SeriesCoverageOccurrence,
 )
 async def restore_coverage_occurrence(request: Request, occurrence_id: str) -> CoverageOccurrence:
     database = _database(request)
@@ -2534,7 +2682,7 @@ async def preview_coverage_recognition(
 
 @router.post(
     "/coverage/occurrences/{occurrence_id}/confirm-period",
-    response_model=CoverageOccurrence,
+    response_model=SeriesCoverageOccurrence,
 )
 async def confirm_coverage_occurrence_document(
     request: Request,
@@ -2584,7 +2732,7 @@ async def confirm_coverage_occurrence_document(
 
 @router.post(
     "/coverage/occurrences/{occurrence_id}/reassign",
-    response_model=CoverageOccurrence,
+    response_model=SeriesCoverageOccurrence,
 )
 async def reassign_coverage_occurrence_document(
     request: Request,
@@ -2629,7 +2777,7 @@ async def reassign_coverage_occurrence_document(
 
 @router.delete(
     "/coverage/occurrences/{occurrence_id}/recognition",
-    response_model=CoverageOccurrence,
+    response_model=SeriesCoverageOccurrence,
 )
 async def discard_coverage_recognition(request: Request, occurrence_id: str) -> CoverageOccurrence:
     database = _database(request)

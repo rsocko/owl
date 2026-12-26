@@ -225,7 +225,7 @@ export default function GuidedSeriesSetup() {
     const body = {
       request_id: requestId,
       series: { source_correspondent_id: sourceId, name: targetName, kind: targetKind, document_ids: targetDocuments },
-      expectation: mode === 'none' ? null : policy,
+      schedule: mode === 'none' ? null : policy,
       disposition: needsSourceConfirmation && enableSource ? 'expectations_configured' : null,
     };
     await submit(requestId, body, currentProposal && proposals ? { groups: proposals, groupId: currentProposal.id, selected, sourceActivated: Boolean(needsSourceConfirmation && enableSource) } : undefined);

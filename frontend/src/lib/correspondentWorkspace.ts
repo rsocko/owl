@@ -62,7 +62,8 @@ export function isActiveSchedule(item: DocumentExpectation) {
 }
 
 export function needsScheduleReview(item: DocumentExpectation, series: DocumentSeries[]) {
-  return isActiveSchedule(item) && (
+  return series.some((candidate) => candidate.id === item.series_id && candidate.migration_review_required)
+    || isActiveSchedule(item) && (
     item.status === 'suggested' || Boolean(item.schedule_review_required)
     || !item.series_id || !series.some((candidate) => candidate.id === item.series_id)
   );
@@ -73,17 +74,18 @@ export function sourceMonitoringEnabled(source: DocumentSource) {
     || (source.disposition === 'waiting_for_history' && Boolean(source.waiting_monitoring_enabled)));
 }
 
-export function scheduleMonitoringEligible(source: DocumentSource, item: DocumentExpectation) {
-  if (!sourceMonitoringEnabled(source) || item.status !== 'confirmed' || item.monitoring_mode === 'none') return false;
+export function scheduleMonitoringEligible(source: DocumentSource, item: DocumentExpectation, migrationReviewRequired = false) {
+  if (migrationReviewRequired || !sourceMonitoringEnabled(source) || item.status !== 'confirmed' || item.monitoring_mode === 'none') return false;
   if (item.expectation_mode === 'recurring' || item.expectation_mode === 'periodic') return Boolean(item.cadence);
   return item.expectation_mode === 'one_off' && item.monitoring_mode === 'deadline'
     && item.calendar_rule?.rule_type === 'one_off'
     && (item.calendar_rule.occurrence_status === 'pending' || item.calendar_rule.occurrence_status === 'overdue');
 }
 
-export function seriesHealth(source: DocumentSource, schedules: DocumentExpectation[], occurrences: CoverageOccurrence[], coverageError: string | null) {
+export function seriesHealth(source: DocumentSource, schedules: DocumentExpectation[], occurrences: CoverageOccurrence[], coverageError: string | null, migrationReviewRequired = false) {
   const active = schedules.filter(isActiveSchedule);
   const labels: { text: string; tone: string }[] = [];
+  if (migrationReviewRequired) labels.push({ text: 'Migration review required', tone: 'review' });
   if (!active.length) labels.push({ text: 'No active schedule', tone: 'review' });
   if (active.some((item) => item.status === 'suggested')) labels.push({ text: 'Setup needs review', tone: 'review' });
   if (active.some((item) => item.schedule_review_required)) labels.push({ text: 'Needs schedule review', tone: 'review' });
@@ -92,13 +94,14 @@ export function seriesHealth(source: DocumentSource, schedules: DocumentExpectat
   if (!sourceMonitoringEnabled(source) && active.some((item) => item.status === 'confirmed' && item.expectation_mode !== 'not_expected' && item.monitoring_mode !== 'none')) {
     labels.push({ text: 'Source monitoring off', tone: 'unmonitored' });
   }
-  if (sourceMonitoringEnabled(source) && active.some((item) => item.status === 'confirmed' && item.expectation_mode !== 'not_expected' && item.monitoring_mode !== 'none' && !scheduleMonitoringEligible(source, item))) {
+  if (sourceMonitoringEnabled(source) && active.some((item) => item.status === 'confirmed' && item.expectation_mode !== 'not_expected' && item.monitoring_mode !== 'none' && !scheduleMonitoringEligible(source, item, migrationReviewRequired))) {
     labels.push({ text: 'Monitoring not eligible', tone: 'unmonitored' });
   }
   if (coverageError) {
     labels.push({ text: 'Coverage unavailable', tone: 'review' });
   } else {
     for (const [state, label] of [['missing', 'missing'], ['due_soon', 'due soon'], ['unverified', 'unverified']] as const) {
+      if (migrationReviewRequired && (state === 'missing' || state === 'due_soon')) continue;
       const count = occurrences.filter((item) => item.state === state).length;
       if (count) labels.push({ text: `${count} ${label}`, tone: state });
     }

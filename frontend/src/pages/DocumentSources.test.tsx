@@ -133,7 +133,9 @@ function mockLoadedData({
   signals?: ExternalSignal[];
 } = {}) {
   vi.mocked(endpoints.documentSources.list).mockResolvedValue(sources);
-  vi.mocked(endpoints.documentSources.series).mockResolvedValue(sourceSeries);
+  vi.mocked(endpoints.documentSources.series).mockResolvedValue(sourceSeries.map((item) => ({
+    ...item, schedule: expectations.find((policy) => policy.series_id === item.id) ?? item.schedule,
+  })));
   vi.mocked(endpoints.documentSources.expectations).mockResolvedValue(expectations);
   vi.mocked(endpoints.documentSources.externalSignals).mockResolvedValue(signals);
 }
@@ -161,8 +163,11 @@ beforeEach(() => {
 });
 
 describe('Document Sources', () => {
-  it('keeps multiple schedules on one series independently reviewable', async () => {
-    mockLoadedData({ expectations: [expectation, { ...expectation, id: 'expectation-2', name: 'Annual statement', status: 'suggested' }] });
+  it('keeps schedules on separate series independently reviewable', async () => {
+    mockLoadedData({
+      sourceSeries: [...series, { ...series[0], id: 'series-2', name: 'Savings' }],
+      expectations: [expectation, { ...expectation, id: 'expectation-2', series_id: 'series-2', name: 'Annual statement', status: 'suggested' }],
+    });
     renderPage('/sources/41');
     expect(await screen.findByRole('button', { name: /Review Checking statement \(Confirmed\)/ })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: /Review Annual statement \(Suggested\)/ })).toBeInTheDocument();
@@ -386,7 +391,6 @@ describe('Document Sources', () => {
           signal_id: signal.id,
           source_correspondent_id: 41,
           series_ids: [],
-          expectation_ids: [],
           resolution: 'linked',
           safe_label: signal.display_hint,
           revisit_date: null,
@@ -415,7 +419,7 @@ describe('Document Sources', () => {
     expect(await screen.findByText(/Analyzed 0 Paperless documents for Harbor Bank checking/)).toBeInTheDocument();
   });
 
-  it('shows source-defined expectations that do not have a reviewed series', async () => {
+  it('does not show an independent schedule when no series exists', async () => {
     mockLoadedData({
       sourceSeries: [],
       expectations: [{
@@ -429,9 +433,7 @@ describe('Document Sources', () => {
     renderPage();
     await screen.findByRole('heading', { name: 'Harbor Bank' });
 
-    expect(screen.getByText('Annual account tax form')).toBeInTheDocument();
-    expect(screen.getByText(/active source-defined policy/i)).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: /review expectation/i })).toBeEnabled();
+    expect(screen.queryByText('Annual account tax form')).not.toBeInTheDocument();
   });
 
   it('dismisses a candidate series and keeps it out of the current analysis', async () => {
@@ -495,7 +497,6 @@ describe('Document Sources', () => {
       signal_id: 'signal-1',
       source_correspondent_id: 41,
       series_ids: [],
-      expectation_ids: [],
       resolution: 'linked',
       safe_label: signal.display_hint,
       revisit_date: null,
@@ -516,7 +517,6 @@ describe('Document Sources', () => {
     await waitFor(() => expect(endpoints.documentSources.setExternalSignalRelationship).toHaveBeenCalledWith('signal-1', {
       source_correspondent_id: 41,
       series_ids: [],
-      expectation_ids: [],
       resolution: 'linked',
       safe_label: signal.display_hint,
       revisit_date: null,
@@ -540,7 +540,6 @@ describe('Document Sources', () => {
           signal_id: signal.id,
           source_correspondent_id: 41,
           series_ids: ['series-1'],
-          expectation_ids: ['expectation-1'],
           resolution: 'linked',
           updated_at: '2026-10-18T00:00:00Z',
         },
@@ -550,7 +549,6 @@ describe('Document Sources', () => {
       signal_id: signal.id,
       source_correspondent_id: 41,
       series_ids: ['series-1', 'series-2'],
-      expectation_ids: ['expectation-1'],
       resolution: 'linked',
       safe_label: signal.display_hint,
       revisit_date: null,
@@ -565,7 +563,6 @@ describe('Document Sources', () => {
     await waitFor(() => expect(endpoints.documentSources.setExternalSignalRelationship).toHaveBeenCalledWith(signal.id, {
       source_correspondent_id: 41,
       series_ids: ['series-1', 'series-2'],
-      expectation_ids: ['expectation-1'],
       resolution: 'linked',
       safe_label: signal.display_hint,
       revisit_date: null,
@@ -574,7 +571,6 @@ describe('Document Sources', () => {
 
     fireEvent.click(screen.getByRole('button', { name: /no document relationship/i }));
     expect(screen.getByText(/Remove series link: Checking ending 4821/)).toBeInTheDocument();
-    expect(screen.getByText(/Remove expectation link: Checking statement/)).toBeInTheDocument();
   });
 
   it('filters active reconciliation items separately from resolved relationship history', async () => {
@@ -589,7 +585,6 @@ describe('Document Sources', () => {
             signal_id: 'linked-signal',
             source_correspondent_id: 41,
             series_ids: [],
-            expectation_ids: [],
             resolution: 'linked',
             updated_at: '2026-10-18T00:00:00Z',
           },
@@ -602,7 +597,6 @@ describe('Document Sources', () => {
             signal_id: 'unrelated-signal',
             source_correspondent_id: null,
             series_ids: [],
-            expectation_ids: [],
             resolution: 'not_expected',
             updated_at: '2026-10-18T00:00:00Z',
           },

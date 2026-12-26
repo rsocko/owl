@@ -6,7 +6,7 @@ import CorrespondentWorkspace from './CorrespondentWorkspace';
 const mocks = vi.hoisted(() => ({ list: vi.fn(), series: vi.fn(), suggestions: vi.fn(), addMembers: vi.fn(), expectations: vi.fn(), documents: vi.fn(), activity: vi.fn(), signals: vi.fn(), coverage: vi.fn(), get: vi.fn(), post: vi.fn(), setMetadata: vi.fn(), paperlessSettings: vi.fn(), updatePaperlessSettings: vi.fn(), getSource: vi.fn(), eligibility: vi.fn(), setDisposition: vi.fn(), reopen: vi.fn(), websiteSettings: vi.fn(), website: vi.fn(), getSeriesAnalysis: vi.fn() }));
 vi.mock('../lib/api', () => ({ endpoints: {
   documents: { previewUrl: (id: number) => `/preview/${id}`, downloadUrl: (id: number) => `/download/${id}`, metadata: () => new Promise(() => {}) },
-  documentSources: { list: mocks.list, series: mocks.series, seriesSuggestions: mocks.suggestions, addSeriesMembers: mocks.addMembers, expectations: mocks.expectations, documents: mocks.documents, activity: mocks.activity, externalSignals: mocks.signals, setMetadata: mocks.setMetadata, paperlessSettings: mocks.paperlessSettings, updatePaperlessSettings: mocks.updatePaperlessSettings, get: mocks.getSource, coverageEligibility: mocks.eligibility, setDisposition: mocks.setDisposition, reopen: mocks.reopen, websiteLookupSettings: mocks.websiteSettings, websiteLookup: mocks.website, getSeriesAnalysis: mocks.getSeriesAnalysis },
+  documentSources: { list: mocks.list, series: mocks.series, seriesSuggestions: mocks.suggestions, addSeriesMembers: mocks.addMembers, expectations: mocks.expectations, documents: mocks.documents, activity: mocks.activity, externalSignals: mocks.signals, setMetadata: mocks.setMetadata, paperlessSettings: mocks.paperlessSettings, updatePaperlessSettings: mocks.updatePaperlessSettings, get: mocks.getSource, coverageEligibility: mocks.eligibility, seriesScheduleCoverageEligibility: mocks.eligibility, setDisposition: mocks.setDisposition, reopen: mocks.reopen, websiteLookupSettings: mocks.websiteSettings, websiteLookup: mocks.website, getSeriesAnalysis: mocks.getSeriesAnalysis },
   coverage: { list: mocks.coverage },
   statements: { documentThumb: (id: string) => `/thumb/${id}`, documentPreview: (id: string) => `/preview/${id}` },
 }, api: { get: mocks.get, post: mocks.post } }));
@@ -69,7 +69,7 @@ describe('Correspondent workspace', () => {
     await act(async () => { finishDocuments([]); });
     expect(documents).toHaveAccessibleName('0 Documents');
     expect(relationships).toHaveAccessibleName('Tyrion relationships Loading…');
-    await act(async () => { finishSignals([{ id: 'a', kind: 'accountStatementCandidate', active: true, display_hint: 'Checking', relationship: { source_correspondent_id: 1, expectation_ids: [] } }]); });
+    await act(async () => { finishSignals([{ id: 'a', kind: 'accountStatementCandidate', active: true, display_hint: 'Checking', relationship: { source_correspondent_id: 1, series_ids: [] } }]); });
     expect(relationships).toHaveAccessibleName('1 Tyrion relationships Associated signals');
     const number = documents.querySelector('number-flow-react');
     fireEvent.click(screen.getByRole('button', { name: 'Settings' }));
@@ -115,6 +115,11 @@ describe('Correspondent workspace', () => {
   });
 
   it('previews all monitoring impacts including one-time items before confirming a source decision', async () => {
+    const schedules = [
+      { ...series, schedule: policies[0], schedule_updated_at: policies[0].updated_at },
+      { ...series, id: 's3', schedule: policies[2], schedule_updated_at: policies[2].updated_at },
+    ];
+    mocks.series.mockResolvedValueOnce([series]).mockResolvedValue(schedules);
     renderWorkspace();
     await screen.findByRole('heading', { name: 'Harbor Bank' });
     const lifecycle = screen.getByRole('region', { name: 'Correspondent decision' });
@@ -130,7 +135,7 @@ describe('Correspondent workspace', () => {
     fireEvent.click(within(preview).getByRole('button', { name: 'Confirm decision' }));
     await waitFor(() => expect(mocks.setDisposition).toHaveBeenCalledWith(1, {
       disposition: 'no_series_expected', waiting_revisit_date: null, notes: 'No further statements',
-      if_unchanged: { source_updated_at: source.updated_at, expectations: policies.map((item) => ({ id: item.id, updated_at: item.updated_at })) },
+      if_unchanged: { source_updated_at: source.updated_at, schedules: schedules.map((item) => ({ series_id: item.id, updated_at: item.schedule_updated_at })) },
     }));
   });
 
@@ -346,8 +351,8 @@ describe('Correspondent workspace', () => {
   it('groups due coverage ahead of review items and includes unresolved linked signals once', async () => {
     mocks.coverage.mockResolvedValue([occurrences[0], occurrences[0]]);
     mocks.signals.mockResolvedValue([
-      { id: 'a', kind: 'accountStatementCandidate', active: true, display_hint: 'Checking', relationship: { source_correspondent_id: 1, resolution: 'unresolved', expectation_ids: [] } },
-      { id: 'b', kind: 'accountStatementCandidate', active: true, display_hint: 'Linked', relationship: { source_correspondent_id: 1, resolution: 'linked', expectation_ids: [] } },
+      { id: 'a', kind: 'accountStatementCandidate', active: true, display_hint: 'Checking', relationship: { source_correspondent_id: 1, resolution: 'unresolved', series_ids: [] } },
+      { id: 'b', kind: 'accountStatementCandidate', active: true, display_hint: 'Linked', relationship: { source_correspondent_id: 1, resolution: 'linked', series_ids: [] } },
     ]);
     renderWorkspace();
     const urgent = await screen.findByRole('region', { name: 'Due or missing' });
@@ -435,8 +440,8 @@ describe('Correspondent workspace', () => {
 
   it('shows only this correspondent’s linked Tyrion context and provides a scoped review link', async () => {
     mocks.signals.mockResolvedValue([
-      { id: 'a', kind: 'accountStatementCandidate', active: true, display_hint: 'Checking', relationship: { source_correspondent_id: 1, safe_label: 'Harbor checking', expectation_ids: ['p1'] } },
-      { id: 'b', kind: 'recurringDocumentCandidate', active: true, display_hint: 'Other account', relationship: { source_correspondent_id: 2, expectation_ids: [] } },
+      { id: 'a', kind: 'accountStatementCandidate', active: true, display_hint: 'Checking', relationship: { source_correspondent_id: 1, safe_label: 'Harbor checking', series_ids: ['s1'] } },
+      { id: 'b', kind: 'recurringDocumentCandidate', active: true, display_hint: 'Other account', relationship: { source_correspondent_id: 2, series_ids: [] } },
     ]);
     renderWorkspace();
     const relationships = await screen.findByRole('region', { name: 'Tyrion relationships' });

@@ -96,6 +96,15 @@ describe('Correspondents', () => {
     expect(screen.getByText('Old Shop')).toBeInTheDocument();
   });
 
+  it('does not present stale missing periods as active while migration review pauses monitoring', async () => {
+    mocks.series.mockResolvedValue([{ ...series[0], migration_review_required: true }]);
+    mocks.expectations.mockResolvedValue([expectations[0]]);
+    render(<MemoryRouter><Correspondents /></MemoryRouter>);
+    const row = (await screen.findByText('Checking')).closest<HTMLElement>('.correspondents-series')!;
+    expect(within(row).getByText('Migration review required')).toBeInTheDocument();
+    expect(within(row).queryByText('1 missing')).not.toBeInTheDocument();
+  });
+
   it('shows actionable coverage by default and exposes other states through filters', async () => {
     render(<MemoryRouter><Correspondents attention /></MemoryRouter>);
     const group = await screen.findByRole('heading', { name: 'Checking · Harbor Bank' });

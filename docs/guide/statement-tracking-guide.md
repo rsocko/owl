@@ -118,8 +118,8 @@ Adding a document to a series does not assign it to a period. In the document
 workspace, choose a period for the relevant schedule, select a primary if the
 period already has other documents, and review and confirm the selected
 documents. Acknowledge any conflicts for each document separately. Other
-documents remain attached to that period; it counts only once. Each schedule
-requires its own confirmation.
+documents remain attached to that period; it counts only once. A series has
+at most one schedule, and membership alone never confirms a period.
 
 If older records contain several documents without a recorded primary, choose
 one after review. Removing a primary match does not automatically promote

@@ -56,7 +56,7 @@ export default function Correspondents({ attention = false }: { attention?: bool
       if (show !== 'not_expected' && source.disposition === 'no_series_expected' && source.review_state !== 'needs_review') return false;
       if (show === 'not_expected' && source.disposition !== 'no_series_expected') return false;
       if (show === 'review' && source.review_state !== 'needs_review') return false;
-      if (show === 'monitored' && !policies.some((item) => item.series_id && sourceSeries.some((series) => series.id === item.series_id) && scheduleMonitoringEligible(source, item))) return false;
+      if (show === 'monitored' && !policies.some((item) => item.series_id && sourceSeries.some((series) => series.id === item.series_id && scheduleMonitoringEligible(source, item, series.migration_review_required)))) return false;
       const needsSetup = policies.some((item) => needsScheduleReview(item, sourceSeries))
         || sourceSeries.some((item) => !policies.some((policy) => policy.series_id === item.id && isActiveSchedule(policy)));
       if (show === 'attention' && source.review_state !== 'needs_review' && !needsSetup && !data.occurrences.some((item) => item.source_correspondent_id === source.correspondent_id && isActionable(item))) return false;
@@ -193,7 +193,7 @@ export default function Correspondents({ attention = false }: { attention?: bool
                 const schedules = policies.filter((policy) => policy.series_id === series.id);
                 const periods = data.occurrences.filter((item) => schedules.some((policy) => policy.id === item.expectation_id));
                 return <div className="correspondents-series" key={series.id}><Link to={`/coverage/series/${series.id}`}>{series.name}</Link>
-                  <div className="correspondents-series-health">{seriesHealth(source, schedules, periods, coverageError).map((label) => <span className={`correspondents-status ${label.tone}`} key={label.text}>{label.text}</span>)}</div>
+                  <div className="correspondents-series-health">{seriesHealth(source, schedules, periods, coverageError, series.migration_review_required).map((label) => <span className={`correspondents-status ${label.tone}`} key={label.text}>{label.text}</span>)}</div>
                   {!schedules.some(isActiveSchedule) ? <Link to={`/coverage/series/${encodeURIComponent(series.id)}/settings`}>{schedules.length ? 'Review schedules' : 'Configure schedule'}</Link> : null}
                   {schedules.map((policy) => <Link key={policy.id} to={scheduleLink(source.correspondent_id, policy)}>Review {policy.name} ({humanize(policy.status)})</Link>)}</div>;
               })}
