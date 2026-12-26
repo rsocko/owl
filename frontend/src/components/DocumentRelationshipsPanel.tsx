@@ -20,6 +20,9 @@ import type { DocumentSeries } from '../lib/documentSources';
 import { relationshipOperations, trackRelationshipOperation, type RelationshipOperationResponse } from '../lib/relationshipOperations';
 import { DocumentTypeBadge, RelatedDocumentDetails, RelationshipConfidence, RelationshipSwatch, SuggestionHelp } from './RelatedDocumentDetails';
 import { documentAmount, documentDay, relationshipTone } from '../lib/relatedDocuments';
+import { formatDocumentCurrency } from '../lib/currency';
+import { useCurrencySettings } from './CurrencySettings';
+import CurrentDocumentAmount from './CurrentDocumentAmount';
 import DocumentViewerModal from './DocumentViewerModal';
 import DocumentRelatedTab, { type RelatedDocument as LinkedEvidence } from './document-workspace/tabs/DocumentRelatedTab';
 import { SeriesReviewContext, useSeriesReview } from './document-workspace/seriesReview';
@@ -160,14 +163,16 @@ function reasonLabel(reason: string): string {
   return reason.replaceAll('_', ' ');
 }
 
-function ReceiptMetadata({ document }: { document: Pick<RelatedDocument, 'invoice_number' | 'amount' | 'document_date' | 'created'> }) {
+function ReceiptMetadata({ document }: { document: Pick<RelatedDocument, 'invoice_number' | 'amount' | 'currency' | 'document_date' | 'created'> }) {
   const date = document.document_date || document.created;
+  const { defaultCurrency } = useCurrencySettings();
+  const amount = formatDocumentCurrency(document.amount, document.currency, defaultCurrency);
   if ((document.invoice_number == null || document.invoice_number === '')
-    && (document.amount == null || document.amount === '') && !date) return null;
+    && amount === null && !date) return null;
   return (
     <div className="payment-receipt-meta">
       {document.invoice_number != null && document.invoice_number !== '' ? <span>Invoice: {document.invoice_number}</span> : null}
-      {document.amount != null && document.amount !== '' ? <span>Amount: {document.amount}</span> : null}
+      {amount !== null ? <span>Amount: {amount}</span> : null}
       {date ? <span>Date: {formatDate(date)}</span> : null}
     </div>
   );
@@ -1360,6 +1365,7 @@ export default function DocumentRelationshipsPanel({
                   <span className="related-thumbnail-label"><Eye size={14} /> View</span>
                 </button>
                 <div className="payment-receipt-content"><div className="payment-receipt-heading"><strong>{title}</strong><span className="payment-receipt-status linked"><CheckCircle2 size={13} aria-hidden="true" /> Linked</span></div>
+                  <div className="payment-receipt-meta"><CurrentDocumentAmount documentId={item.document_id} refreshKey={`${refreshKey}:${receiptRefresh}`} /></div>
                   {inboxDocuments.some((document) => document.id === item.document_id) ? <div className="payment-related-signals"><span className="payment-evidence-badge review">In Inbox · review metadata</span></div> : null}
                 </div>
               </article>
@@ -1390,7 +1396,8 @@ export default function DocumentRelationshipsPanel({
                     <strong>{title}</strong>
                     <span className="payment-receipt-status">Automatic suggestion · review required</span>
                   </div>
-                  <ReceiptMetadata document={related} />
+                  <ReceiptMetadata document={{ ...related, amount: null }} />
+                  <div className="payment-receipt-meta"><CurrentDocumentAmount documentId={item.document_id} refreshKey={`${refreshKey}:${receiptRefresh}`} /></div>
                   <p>This existing receipt association is preserved but is not confirmed payment evidence.</p>
                   <div className="payment-receipt-actions">
                     <Button
@@ -1688,7 +1695,7 @@ export default function DocumentRelationshipsPanel({
         )}
       </section>
 
-      {otherEvidence.length ? <DocumentRelatedTab documents={otherEvidence} /> : null}
+      {otherEvidence.length ? <DocumentRelatedTab documents={otherEvidence} refreshKey={refreshKey} /> : null}
 
       <section className="intake-relationship-section intake-suggestions-section">
         <details

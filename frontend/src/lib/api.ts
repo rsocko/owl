@@ -131,6 +131,12 @@ export const endpoints = {
     get: () => api.get('/api/settings'),
     update: (body: unknown) => api.put('/api/settings', body),
   },
+  currencySettings: {
+    get: () => api.get<{ default_currency: string }>('/api/currency-settings'),
+    update: (defaultCurrency: string) => api.put<{ default_currency: string }>(
+      '/api/currency-settings', { default_currency: defaultCurrency },
+    ),
+  },
   llm: {
     test: (body: unknown) => api.post('/api/llm/test', body),
     models: () => api.get('/api/llm/models'),
@@ -362,7 +368,18 @@ export const endpoints = {
       }>(`/api/queue/actions/${id}/payment-tag/refresh`),
     dismissPaymentTag: (id: string) =>
       api.post<{ payment_tag: import('./documentActions').PaymentTagEvidence }>(`/api/queue/actions/${id}/payment-tag/dismiss`),
-    checkPayment: (id: string, body: { revision: string; idempotency_key: string }) =>
+    checkPayment: (id: string, body: {
+      revision: string;
+      idempotency_key: string;
+      search?: {
+        mode: 'discovery';
+        start_date?: string;
+        end_date?: string;
+        amount_minor?: number;
+        amount_tolerance_minor?: number;
+        candidate_limit?: number;
+      };
+    }) =>
       api.post(`/api/payment-reconciliation/v2/actions/${id}/check-payment`, body),
     checkDocumentPayment: (
       documentId: number,
@@ -428,6 +445,15 @@ export const endpoints = {
     metadataDocumentTypes: () => api.get('/api/queue/metadata/document-types'),
   },
   intake: {
+    relationshipMetadata: (documentId: number) => api.get<{
+      id: number;
+      title: string;
+      amount?: string | number | null;
+      currency?: string | null;
+      invoice_number?: string | null;
+      document_date?: string | null;
+      created?: string | null;
+    }>(`/api/intake/documents/${documentId}/relationship-metadata`),
     mobileTriage: (signal?: AbortSignal) =>
       api.get<import('./mobileTriage').MobileTriageResponse>('/api/intake/mobile-triage', signal),
     documents: (params?: {

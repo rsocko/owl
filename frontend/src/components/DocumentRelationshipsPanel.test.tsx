@@ -4,12 +4,12 @@ import DocumentRelationshipsPanel from './DocumentRelationshipsPanel';
 import RelationshipOperationNotices from './RelationshipOperationNotices';
 import { relationshipOperations } from '../lib/relationshipOperations';
 
-const { linked, candidates, create, reviewLegacyReceipt, duplicateSuggestions } = vi.hoisted(() => ({
-  linked: vi.fn(), candidates: vi.fn(), create: vi.fn(), reviewLegacyReceipt: vi.fn(), duplicateSuggestions: vi.fn(),
+const { linked, candidates, create, reviewLegacyReceipt, relationshipMetadata, duplicateSuggestions } = vi.hoisted(() => ({
+  linked: vi.fn(), candidates: vi.fn(), create: vi.fn(), reviewLegacyReceipt: vi.fn(), relationshipMetadata: vi.fn(), duplicateSuggestions: vi.fn(),
 }));
 vi.mock('../lib/api', () => ({ endpoints: {
   intake: { documentRelationships: linked, relationshipCandidates: candidates,
-    relationshipDismissals: vi.fn().mockResolvedValue({ document_ids: [] }), duplicateSuggestions },
+    relationshipMetadata, relationshipDismissals: vi.fn().mockResolvedValue({ document_ids: [] }), duplicateSuggestions },
   documentSources: { seriesContext: vi.fn().mockResolvedValue({ correspondent_id: null, series: [] }) },
   relationships: { create },
   actionQueue: { reviewLegacyReceipt },
@@ -28,6 +28,7 @@ const relationship = (id: number, type = 'Receipt') => ({ id: `r${id}`, source_d
 beforeEach(() => {
   linked.mockResolvedValue({ relationships: [] });
   candidates.mockResolvedValue({ candidates: [] });
+  relationshipMetadata.mockResolvedValue({ amount: null });
   duplicateSuggestions.mockResolvedValue({ matches: null, fetched_at: null, stale: false, limited: false });
   create.mockResolvedValue({ relationship: { id: 'saved' }, projection: { synced: true } });
 });
@@ -37,6 +38,21 @@ afterEach(() => {
 });
 
 describe('document relationship UX', () => {
+  it('uses the refreshed Paperless amount for linked receipt evidence', async () => {
+    relationshipMetadata.mockResolvedValueOnce({ amount: 0 }).mockResolvedValueOnce({ amount: 30, currency: 'EUR' });
+    const receipt = {
+      document_id: 202, role: 'receipt', source: 'user_link', title: 'Linked receipt',
+      amount: 99, thumbnail_url: '/thumbnail', preview_url: '/preview',
+    };
+    render(<DocumentRelationshipsPanel document={current} onToast={vi.fn()} paymentEvidenceOnly
+      additionalEvidence={[receipt]} />);
+    fireEvent.click(await screen.findByText('Review documents (1 linked, 0 suggested)'));
+    expect(await screen.findByText('Amount: $0.00')).toBeInTheDocument();
+    expect(screen.queryByText('Amount: $99.00')).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Refresh receipts' }));
+    expect(await screen.findByText('Amount: €30.00')).toBeInTheDocument();
+  });
+
   it('shows cached duplicate suggestions with their reasons and limitations', async () => {
     duplicateSuggestions.mockResolvedValue({
       matches: [{ document_id: 301, title: 'Copy', document_date: '2026-01-01', reasons: ['Same document content'], actions: [] }],

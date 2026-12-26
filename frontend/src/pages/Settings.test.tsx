@@ -2,6 +2,7 @@ import { fireEvent, render, screen, waitFor, within } from '@testing-library/rea
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { endpoints } from '../lib/api';
 import Settings from './Settings';
+import { CurrencySettingsProvider } from '../components/CurrencySettings';
 
 const {
   getTyrionMock,
@@ -24,6 +25,10 @@ vi.mock('../lib/api', () => ({
   endpoints: {
     settings: {
       get: vi.fn().mockResolvedValue({ write_to_paperless: true }),
+      update: vi.fn(),
+    },
+    currencySettings: {
+      get: vi.fn().mockResolvedValue({ default_currency: 'USD' }),
       update: vi.fn(),
     },
     admin: {
@@ -108,6 +113,23 @@ beforeEach(() => {
 });
 
 describe('Action Queue settings', () => {
+  it('saves the default currency and loads it again', async () => {
+    vi.mocked(endpoints.currencySettings.get).mockResolvedValue({ default_currency: 'USD' });
+    vi.mocked(endpoints.currencySettings.update).mockResolvedValue({ default_currency: 'EUR' });
+    const { unmount } = render(<CurrencySettingsProvider><Settings /></CurrencySettingsProvider>);
+    const input = await screen.findByLabelText('Default currency');
+    await waitFor(() => expect(input).toHaveValue('USD'));
+    fireEvent.change(input, { target: { value: 'eur' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save currency' }));
+    await waitFor(() => expect(endpoints.currencySettings.update).toHaveBeenCalledWith('EUR'));
+    await screen.findByText('Default currency saved.');
+    unmount();
+
+    vi.mocked(endpoints.currencySettings.get).mockResolvedValue({ default_currency: 'EUR' });
+    render(<CurrencySettingsProvider><Settings /></CurrencySettingsProvider>);
+    await waitFor(() => expect(screen.getByLabelText('Default currency')).toHaveValue('EUR'));
+  });
+
   it('can disable scheduled relationship prefetch', async () => {
     render(<Settings />);
     const heading = await screen.findByText('Related-document suggestions');

@@ -2319,6 +2319,19 @@ def test_series_analysis_can_target_a_linked_tyrion_account(
     assert payload["signal_id"] == "account-1234"
     assert payload["signal_label"] == "Example Bank checking Ã¢â‚¬Â¢Ã¢â‚¬Â¢Ã¢â‚¬Â¢Ã¢â‚¬Â¢ 1234"
     assert [item["id"] for item in payload["documents"]] == [1, 2, 4]
+    relationship = client.put(
+        "/api/external-signals/account-1234/relationship",
+        json={"source_correspondent_id": 42, "resolution": "linked"},
+    )
+    assert relationship.status_code == 200
+    related = client.post("/api/sources/42/series-analysis")
+    assert related.status_code == 200, related.text
+    linked_suggestion = next(
+        item
+        for item in related.json()["suggestions"]
+        if "confirmed_account_correspondent_match" in item["evidence"]["reason_codes"]
+    )
+    assert set(linked_suggestion["document_ids"]) == {1, 2, 4}
     assert client.get("/api/sources/42/series-analysis?signal_id=account-1234").json() == payload
     selected = client.post(
         "/api/sources/42/series-analysis",

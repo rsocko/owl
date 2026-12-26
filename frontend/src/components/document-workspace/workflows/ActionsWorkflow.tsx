@@ -39,6 +39,8 @@ import { useOcrSummary } from '../../../hooks/useOcrSummary';
 import { ocrTab } from '../OcrTabLabel';
 import { endpoints, type DocumentSummaryModel } from '../../../lib/api';
 import { getToastDuration } from '../../../lib/toast';
+import { formatDocumentCurrency } from '../../../lib/currency';
+import { useCurrencySettings } from '../../CurrencySettings';
 import '../../../styles/document-workspace.css';
 
 type LifecycleFilter = 'pending' | 'snoozed' | 'resolved';
@@ -79,6 +81,7 @@ interface ActionItem {
   reference?: string | null;
   due_date?: string | null;
   amount?: number | null;
+  document_amount?: number | null;
   urgency?: string | null;
   confidence?: number | null;
   status?: string | null;
@@ -194,12 +197,6 @@ function formatDate(value?: string | null) {
   return parsed.toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' });
 }
 
-function formatCurrency(value?: number | null, currency = 'USD') {
-  return value == null
-    ? '—'
-    : value.toLocaleString(undefined, { style: 'currency', currency });
-}
-
 function isOverdue(action: ActionItem) {
   if (!action.due_date) return false;
   const due = new Date(`${action.due_date.slice(0, 10)}T00:00:00`);
@@ -273,7 +270,10 @@ function compareDocumentDates(left?: string | null, right?: string | null, direc
 }
 
 function groupAmount(group: DocumentGroup) {
-  return group.matchingActions.reduce((sum, action) => sum + (action.amount ?? 0), 0);
+  const documentAmount = group.matchingActions.find((action) => action.document_amount != null)?.document_amount;
+  if (documentAmount != null) return documentAmount;
+  const amounts = group.matchingActions.flatMap((action) => action.amount == null ? [] : [action.amount]);
+  return amounts.length ? amounts.reduce((sum, amount) => sum + amount, 0) : null;
 }
 
 function groupCreatedAt(group: DocumentGroup) {
@@ -287,7 +287,7 @@ function sortDocumentGroups(
 ) {
   return [...groups].sort((left, right) => {
     if (sort === 'amount_desc') {
-      return groupAmount(right) - groupAmount(left) || left.documentId - right.documentId;
+      return (groupAmount(right) ?? 0) - (groupAmount(left) ?? 0) || left.documentId - right.documentId;
     }
     if (sort === 'recent') {
       return groupCreatedAt(right) - groupCreatedAt(left) || left.documentId - right.documentId;
@@ -323,6 +323,7 @@ function nextMondayAtNine() {
 }
 
 export default function ActionsWorkflow() {
+  const { defaultCurrency } = useCurrencySettings();
   const [searchParams, setSearchParams] = useSearchParams();
   const linkedActionId = Number(searchParams.get('action')) || null;
   const ocrFocus = searchParams.get('inspect') === 'ocr';
@@ -1041,7 +1042,7 @@ export default function ActionsWorkflow() {
                 const pending = group.actions.filter((action) => statusMatches(action, 'pending')).length;
                 const snoozed = group.actions.filter((action) => statusMatches(action, 'snoozed')).length;
                 const resolved = group.actions.filter((action) => statusMatches(action, 'resolved')).length;
-                const amount = group.matchingActions.reduce((sum, action) => sum + (action.amount || 0), 0);
+                const amount = groupAmount(group);
                 const currentDocument = refreshedDocuments[group.documentId];
                 const createdDate = currentDocument ? currentDocument.created : groupDocumentDate(group);
                 const lifecycle = [
@@ -1094,7 +1095,7 @@ export default function ActionsWorkflow() {
                         >
                           {createdDate ? formatDate(createdDate) : 'No created date'}
                         </time>
-                        <strong>{amount ? formatCurrency(amount) : '—'}</strong>
+                        <strong>{amount == null ? '—' : formatDocumentCurrency(amount, null, defaultCurrency) || String(amount)}</strong>
                       </span>
                     </span>
                     <ChevronRight size={17} aria-hidden="true" />

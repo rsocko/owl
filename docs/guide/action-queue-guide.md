@@ -165,6 +165,19 @@ require review; they do not become confirmed evidence or change payment coverage
 until confirmed. Existing automatic document relationships remain available for
 review, and reviewing them records the decision in OWL without changing Paperless
 fields.
+
+Related documents and receipts show their current Paperless Document Amount when
+available; missing amounts are omitted. Use **Refresh** to reload receipt amounts.
+OWL uses the document's structured Currency or Currency Code when present; otherwise
+it displays amounts using **Settings → Currency**, initially USD. This display
+assumption does not establish a missing transaction currency or change payment
+coverage. OWL does not extract a new amount or currency just to display these cards.
+
+Correcting Document Amount in OWL writes it to Paperless before saving the
+correction. The current Paperless value is authoritative; a later direct Paperless
+edit takes precedence after refresh, while correction records remain historical.
+Automated enrichment does not overwrite a recorded user correction.
+
 When payment evidence is opened, a user-linked document whose Paperless document
 type is Receipt is also recorded as payment evidence. Previously excluded or
 payment-dismissed documents are not automatically re-linked.
@@ -317,6 +330,27 @@ authoritative result, source freshness, candidate reasons, and audit history. Ch
 that remain active beyond the connector timeout and finalization grace period are
 recorded as source unavailable so the operator can safely retry.
 
+With Tyrion bill-match v3, OWL can use reviewed payee mappings for the Paperless
+correspondent as additional matching evidence; a correspondent may have multiple
+reviewed payees. Account-specific mappings are not used unless the candidate's account
+can be verified against that mapping. A mapping can improve payee evidence, but does
+not select or record a payment. Tyrion's leading candidate is advisory; the operator
+must review and confirm it, and separately mark the `PAY` action complete.
+
+**Find more** runs a discovery search with a wider date range and more results while
+keeping the bill amount and amount tolerance unchanged by default. **Advanced find
+more** lets the operator set search-only dates, amount, tolerance, and result limit.
+These criteria affect which transactions are retrieved; candidate scoring continues
+to use the original bill amount, tolerance, and date. Transactions previously
+dismissed for the obligation are excluded from later discovery results. If the
+excluded-reference or reviewed-mapping limits are exceeded, OWL reports the
+limitation instead of silently searching with incomplete criteria.
+
+OWL checks Tyrion's authenticated bill-match capabilities before using v3. When v3 is
+not available, ordinary checks can use the legacy v2 contract with a notice that
+reviewed mappings and **Find more** require a Tyrion upgrade. Discovery is not
+silently replaced by an ordinary check.
+
 Documents without a `PAY` action can use **Payment evidence for this document**
 in the document workspace. Enter a payee, amount, currency, document or due date,
 and optional reference to search Tyrion's internal payment records. Confirming a
@@ -374,11 +408,21 @@ the document, or link or dismiss a suggestion. The Related tab remains available
 for broader search and restoring dismissed suggestions. The score on a transaction
 is a matching score, not a calibrated probability; open it for the signals.
 Transaction confidence is **Low** below 70%, **Medium** from 70% to below 90%,
-and **High** at 90% or above. Tyrion weights amount at 55%, date at 25%, payee at
-15%, and account at 5%. A high score alone does not prove payment; candidates
+and **High** at 90% or above. Tyrion uses amount, payee, date, and account signals;
+their weights depend on the deployed Tyrion version. A high score alone does not prove payment; candidates
 within five score points can still be ambiguous. Exact payees show a check mark;
 non-exact strong or partial payee similarities show a `~` icon, with the strength
 explained in the score details. Unmatched payees have no match icon.
+A reviewed Tyrion payee-to-correspondent mapping appears as an additional match
+reason when the transaction payee matches the mapped payee. Account-scoped mappings
+also require the transaction account to match. This corroboration does not change
+Tyrion's numeric score or confirm the candidate.
+Transaction dates show their distance before or after the due date used in the
+check, or the document date when no due date was supplied. Distances of 8–30 days
+are highlighted in amber and those over 30 days in a stronger warning color, in
+either direction. The indicator is advisory: other evidence can still support a
+match, and it does not change the search, score, or action status. If the check's
+reference date or transaction date is unavailable, proximity is unavailable.
 When a transaction payee identifies a check number, OWL also looks for matching
 Paperless check titles and check-number custom fields. These are suggestions to
 review and link, not proof of settlement. Related search uses Paperless full text

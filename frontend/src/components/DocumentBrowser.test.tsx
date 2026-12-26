@@ -3,6 +3,7 @@ import { MemoryRouter } from 'react-router-dom';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { ApiError, endpoints } from '../lib/api';
 import DocumentBrowser from './DocumentBrowser';
+import { CurrencySettingsProvider } from './CurrencySettings';
 import ViewGroupSettings from './ViewGroupSettings';
 
 vi.mock('../pages/BrowseDocumentDetail', () => ({
@@ -25,6 +26,7 @@ vi.mock('../lib/api', () => ({
     }
   },
   endpoints: {
+    currencySettings: { get: vi.fn(), update: vi.fn() },
     documentViews: { browseCatalog: vi.fn(), browseDocuments: vi.fn(), browseIndicators: vi.fn(), browseGroupingValues: vi.fn(), groups: vi.fn(), saveGroups: vi.fn(), previewView: vi.fn(), createView: vi.fn(), updateView: vi.fn() },
     ocrQuality: { indicators: vi.fn() },
     documentSources: { series: vi.fn() },
@@ -128,6 +130,45 @@ describe('DocumentBrowser', () => {
     fireEvent.change(screen.getByLabelText('Correspondent'), { target: { value: '' } });
     await waitFor(() => expect(endpoints.documentViews.browseDocuments).toHaveBeenLastCalledWith(''));
     expect(screen.queryByRole('button', { name: 'Clear series: Checking' })).not.toBeInTheDocument();
+  });
+
+  it('switches views from the breadcrumb picker when the navigation rail is collapsed', async () => {
+    render(<MemoryRouter><DocumentBrowser viewMetadata={{
+      7: {
+        count: 12,
+        availability: 'ready',
+        checked_at: 'Count checked 12:04 PM',
+        paperlessHref: 'https://paperless.test/view/7',
+      },
+    }} /></MemoryRouter>);
+    await screen.findByRole('link', { name: 'Bill' });
+    expect(screen.getByLabelText('12 documents')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Collapse saved views' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Choose document view: All documents' }));
+
+    const picker = screen.getByRole('dialog', { name: 'Choose a saved view' });
+    fireEvent.change(within(picker).getByRole('searchbox', { name: 'Find a view' }), { target: { value: 'Invoice' } });
+    expect(within(picker).getByText('Household')).toBeInTheDocument();
+    expect(within(picker).getByLabelText('12 documents')).toBeInTheDocument();
+    expect(within(picker).getByRole('link', { name: 'Open Invoices in Paperless' })).toHaveAttribute(
+      'href',
+      'https://paperless.test/view/7',
+    );
+    fireEvent.click(within(picker).getByRole('button', { name: /Invoices/ }));
+    await waitFor(() => expect(endpoints.documentViews.browseDocuments).toHaveBeenLastCalledWith('saved_view=7'));
+  });
+
+  it('uses the default currency unless the document specifies another', async () => {
+    vi.mocked(endpoints.currencySettings.get).mockResolvedValue({ default_currency: 'EUR' });
+    vi.mocked(endpoints.documentViews.browseDocuments).mockResolvedValue({
+      results: [
+        { id: 42, title: 'Bill', display_fields: [{ label: 'Amount', value: 10 }] },
+        { id: 43, title: 'US receipt', currency: 'USD', display_fields: [{ label: 'Amount', value: 12 }] },
+      ], count: 2, next_page: null,
+    });
+    render(<MemoryRouter><CurrencySettingsProvider><DocumentBrowser /></CurrencySettingsProvider></MemoryRouter>);
+    expect(await screen.findByText('Amount: €10.00')).toBeInTheDocument();
+    expect(screen.getByText('Amount: $12.00')).toBeInTheDocument();
   });
 
   it('reports unsupported refinements instead of displaying stale results', async () => {
@@ -499,13 +540,14 @@ describe('DocumentBrowser', () => {
   it('uses the Actions-style controls to refine and sort the split list', async () => {
     render(<MemoryRouter><DocumentBrowser /></MemoryRouter>);
     await screen.findByRole('link', { name: 'Bill' });
+    expect(screen.getByRole('option', { name: 'Created · newest (Default)' })).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Split view' }));
     fireEvent.click(screen.getByRole('button', { name: /Filter documents/ }));
     fireEvent.click(screen.getByRole('radio', { name: 'Energy' }));
     await waitFor(() => expect(endpoints.documentViews.browseDocuments).toHaveBeenLastCalledWith('correspondent=3'));
     expect(screen.getByRole('button', { name: 'Remove Correspondent: Energy filter' })).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: /Filter documents/ }));
-    fireEvent.click(screen.getByRole('button', { name: 'Sort: Default' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Sort: Created · newest (Default)' }));
     fireEvent.click(screen.getByRole('radio', { name: 'Created · newest' }));
     await waitFor(() => expect(endpoints.documentViews.browseDocuments).toHaveBeenLastCalledWith('correspondent=3&ordering=-created'));
   });

@@ -523,10 +523,8 @@ def _serialize_action(a: Action) -> dict[str, Any]:
     document_due_date = a.document_due_date.isoformat() if a.document_due_date else None
     corrected_fields: dict[str, bool] = {}
 
-    # Corrections made via the Metadata Correction API (including the OCR
-    # region viewer) are authoritative — surface the corrected value here too
-    # so there is a single canonical value across the Action Queue and the
-    # Metadata Correction UI, rather than a possibly-stale extracted value.
+    # Document amounts use the latest Paperless snapshot; correction records
+    # are historical and must not override a later Paperless edit.
     if a.document_id is not None:
         latest_by_field: dict[str, str | None] = {}
         seen_fields: set[str] = set()
@@ -539,14 +537,11 @@ def _serialize_action(a: Action) -> dict[str, Any]:
 
         if "document_amount" in latest_by_field:
             raw_amount = latest_by_field["document_amount"]
-            if raw_amount in (None, ""):
-                # Explicitly cleared via a correction (real None sentinel, or
-                # a legacy empty-string clear recorded before that fix).
-                document_amount = None
+            if raw_amount in (None, "") and document_amount is None:
                 corrected_fields["document_amount"] = True
-            else:
+            elif raw_amount not in (None, ""):
                 try:
-                    document_amount = float(raw_amount)
+                    corrected_amount = float(raw_amount)
                 except (TypeError, ValueError):
                     logging.getLogger(__name__).warning(
                         "Ignoring non-numeric document_amount correction for document_id=%s: %r",
@@ -554,7 +549,8 @@ def _serialize_action(a: Action) -> dict[str, Any]:
                         raw_amount,
                     )
                 else:
-                    corrected_fields["document_amount"] = True
+                    if corrected_amount == document_amount:
+                        corrected_fields["document_amount"] = True
         if "document_due_date" in latest_by_field:
             raw_due_date = latest_by_field["document_due_date"]
             document_due_date = raw_due_date or None
@@ -1676,9 +1672,19 @@ async def update_action(
         if "amount" in supplied_fields:
             siblings = db.query(Action).filter_by(document_id=action.document_id).all()
             for sibling in siblings:
+                changed = (
+                    sibling.document_amount != body.amount
+                    or sibling.amount != body.amount
+                    or not sibling.document_amount_overridden
+                )
                 sibling.document_amount = body.amount
                 sibling.amount = body.amount
                 sibling.document_amount_overridden = True
+                if sibling.id != action.id and changed:
+                    recalculate_action_risk(sibling)
+                    refresh_recommended_cta(sibling)
+                    sibling.version = (sibling.version or 1) + 1
+                    sibling.updated_at = datetime.utcnow()
             risk_inputs_changed = True
         if "document_due_date" in supplied_fields:
             siblings = db.query(Action).filter_by(document_id=action.document_id).all()
@@ -2945,8 +2951,13 @@ def _replace_action_metadata(
                 document_custom_fields,
                 metadata_schema,
             ).value
-            values["document_amount"] = float(amount) if amount is not None else None
-            values["document_amount_overridden"] = True
+            current_amount = float(amount) if amount is not None else None
+            values["document_amount"] = current_amount
+            if current_amount is not None or action.document_amount is not None:
+                values["amount"] = current_amount
+            values["document_amount_overridden"] = (
+                action.document_amount_overridden or current_amount != action.document_amount
+            )
         if metadata_schema.field(MetadataFieldKey.DOCUMENT_DUE_DATE).canonical_id is not None:
             due_date = resolve_metadata_value(
                 MetadataFieldKey.DOCUMENT_DUE_DATE,
@@ -2961,6 +2972,9 @@ def _replace_action_metadata(
         return False
     for field, value in values.items():
         setattr(action, field, value)
+    if "amount" in values:
+        recalculate_action_risk(action)
+        refresh_recommended_cta(action)
     action.updated_at = datetime.utcnow()
     action.version = (action.version or 1) + 1
     return True

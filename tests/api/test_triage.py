@@ -11,6 +11,17 @@ from doc_intelligence_hub.modules.triage.database import (
     create_queue_item,
 )
 
+
+def test_default_currency_setting_is_persistent_and_validated(client):
+    assert client.get("/api/currency-settings").json()["default_currency"] == "USD"
+    assert client.put("/api/currency-settings", json={"default_currency": "EUR"}).json() == {
+        "default_currency": "EUR"
+    }
+    assert client.get("/api/currency-settings").json()["default_currency"] == "EUR"
+    assert client.put("/api/currency-settings", json={"default_currency": "EU"}).status_code == 422
+    assert client.get("/api/currency-settings").json()["default_currency"] == "EUR"
+
+
 # ---------------------------------------------------------------------------
 # Seeding helper
 # ---------------------------------------------------------------------------

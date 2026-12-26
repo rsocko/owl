@@ -1,9 +1,25 @@
 import { render, screen } from '@testing-library/react';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { RelatedDocumentDetails } from './RelatedDocumentDetails';
 import { documentGap } from '../lib/relatedDocuments';
+import { CurrencySettingsProvider } from './CurrencySettings';
+import { endpoints } from '../lib/api';
 
 describe('related document fields', () => {
+  it('uses the saved default unless a document specifies a different currency', async () => {
+    const get = vi.spyOn(endpoints.currencySettings, 'get').mockResolvedValue({ default_currency: 'EUR' });
+    const { unmount } = render(<CurrencySettingsProvider>
+      <RelatedDocumentDetails document={{ title: 'Receipt', amount: 0 }}
+        current={{ title: 'Invoice', amount: 0 }} />
+      <RelatedDocumentDetails document={{ title: 'US receipt', amount: 12, currency: 'USD' }}
+        current={{ title: 'Invoice', amount: 0 }} />
+    </CurrencySettingsProvider>);
+    expect(await screen.findByText('€0.00')).toBeInTheDocument();
+    expect(screen.getByText('$12.00')).toBeInTheDocument();
+    unmount();
+    get.mockRestore();
+  });
+
   it.each([
     ['2026-01-01', '2026-03-01', 'normal', -59],
     ['2026-01-01', '2026-03-02', 'before', -60],
@@ -48,7 +64,14 @@ describe('related document fields', () => {
   it('does not mark equal numeric amounts as exact when supplied currencies differ', () => {
     render(<RelatedDocumentDetails document={{ title: 'Receipt', amount: 50, currency: 'EUR' }}
       current={{ title: 'Invoice', amount: 50, currency: 'USD' }} reasons={['amount_match']} />);
-    expect(screen.getByText('50 EUR')).toBeInTheDocument();
+    expect(screen.getByText('€50.00')).toBeInTheDocument();
     expect(screen.queryByLabelText('Amount matches current document')).not.toBeInTheDocument();
+  });
+
+  it('omits blank amounts rather than displaying zero', () => {
+    render(<RelatedDocumentDetails document={{ title: 'Receipt', amount: '  ' }}
+      current={{ title: 'Invoice' }} />);
+    expect(screen.queryByText('Amount')).not.toBeInTheDocument();
+    expect(screen.queryByText('$0.00')).not.toBeInTheDocument();
   });
 });
