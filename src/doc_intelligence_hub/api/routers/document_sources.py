@@ -863,6 +863,15 @@ async def _analyze_source_series(
             }
             for item in database.list_series(correspondent_id)
         ]
+        linked_signal_ids = database.list_linked_external_signal_ids(correspondent_id)
+        confirmed_account_suffixes = {
+            item.account_last_four
+            for item in legacy_database.list_external_candidates(deployment_id)
+            if item.active
+            and item.kind == "accountStatementCandidate"
+            and item.account_last_four
+            and item.id in linked_signal_ids
+        }
         overrides = {
             override.document_id: override
             for override in legacy_database.list_candidate_overrides(
@@ -885,6 +894,7 @@ async def _analyze_source_series(
             account_identifier_extraction_requested=True,
             metadata_first=True,
             candidate_overrides=overrides,
+            confirmed_account_suffixes=confirmed_account_suffixes,
         )
         dismissed_keys = (
             set()
