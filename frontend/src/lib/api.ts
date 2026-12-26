@@ -179,6 +179,8 @@ export const endpoints = {
       api.get(`/api/series${correspondentId ? `?correspondent_id=${correspondentId}` : ''}`),
     createSeries: (body: unknown) => api.post('/api/series', body),
     updateSeries: (seriesId: string, body: unknown) => api.patch(`/api/series/${seriesId}`, body),
+    previewSeriesCorrection: (seriesId: string, body: unknown) => api.post(`/api/series/${seriesId}/correction/preview`, body),
+    applySeriesCorrection: (seriesId: string, body: unknown) => api.post(`/api/series/${seriesId}/correction/apply`, body),
     addSeriesMembers: (seriesId: string, documentIds: number[]) =>
       api.post(`/api/series/${seriesId}/members`, { document_ids: documentIds }),
     expectations: (correspondentId?: number) =>

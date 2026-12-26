@@ -11,6 +11,8 @@ const mocks = vi.hoisted(() => ({
   updateExpectation: vi.fn(),
   documents: vi.fn(),
   addSeriesMembers: vi.fn(),
+  previewSeriesCorrection: vi.fn(),
+  applySeriesCorrection: vi.fn(),
 }));
 
 vi.mock('../lib/api', () => ({
@@ -42,18 +44,55 @@ describe('DocumentSeriesDetail', () => {
       { id: 4, title: 'March checking statement', created: '2026-03-31', document_type: 'Statement', tags: ['Finance'], account_identifier_display: 'ending 1234', account_identifier_source: 'extracted' },
     ]);
     mocks.addSeriesMembers.mockReset().mockResolvedValue({});
+    mocks.previewSeriesCorrection.mockReset().mockImplementation(async (_id, correction) => ({
+      correction,
+      source: { id: 'series-a', name: 'Checking' },
+      target: null,
+      source_members: [{ document_id: 1, period_key: null }, { document_id: 2, period_key: null }],
+      target_members: [],
+      expectations: [],
+      affected_matches: [],
+      can_apply: true,
+    }));
+    mocks.applySeriesCorrection.mockReset().mockResolvedValue({});
   });
 
-  it('removes membership without rewriting expectation policy', async () => {
+  it('previews removal before applying it without rewriting expectation policy', async () => {
     render(
       <MemoryRouter initialEntries={['/coverage/series/series-a']}>
         <Routes><Route path="/coverage/series/:seriesId" element={<DocumentSeriesDetail />} /></Routes>
       </MemoryRouter>,
     );
-    fireEvent.click((await screen.findAllByRole('button', { name: 'Remove' }))[0]);
-    await waitFor(() => expect(mocks.updateSeries).toHaveBeenCalledWith('series-a', { document_ids: [2] }));
+    fireEvent.click((await screen.findAllByRole('button', { name: 'Preview removal' }))[0]);
+    expect(await screen.findByText('Review membership change')).toBeInTheDocument();
+    expect(mocks.applySeriesCorrection).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: 'Apply reviewed change' }));
+    await waitFor(() => expect(mocks.applySeriesCorrection).toHaveBeenCalledOnce());
     expect(mocks.updateExpectation).not.toHaveBeenCalled();
     expect(screen.getByText(/Membership and policy are separate/)).toBeInTheDocument();
+  });
+
+  it('requires an explicit resolution for each affected period match', async () => {
+    mocks.previewSeriesCorrection.mockResolvedValue({
+      correction: { operation: 'remove', document_ids: [1] },
+      source: { id: 'series-a', name: 'Checking' }, target: null,
+      source_members: [{ document_id: 1, period_key: '2026-01' }, { document_id: 2, period_key: null }],
+      target_members: [], expectations: [],
+      affected_matches: [{ document_id: 1, document_date: '2026-01-31', period_key: '2026-01' }],
+      can_apply: true,
+    });
+    render(<MemoryRouter initialEntries={['/coverage/series/series-a']}><Routes>
+      <Route path="/coverage/series/:seriesId" element={<DocumentSeriesDetail />} />
+    </Routes></MemoryRouter>);
+    fireEvent.click((await screen.findAllByRole('button', { name: 'Preview removal' }))[0]);
+    expect(await screen.findByText(/Resolve each affected period match/)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Apply reviewed change' })).toBeDisabled();
+    expect(screen.getByText(/2026-01 · 2026-01-31/)).toBeInTheDocument();
+    fireEvent.change(screen.getByRole('combobox', { name: /January checking statement · 2026-01/ }), { target: { value: 'unmatch' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Apply reviewed change' }));
+    await waitFor(() => expect(mocks.applySeriesCorrection).toHaveBeenCalledWith(
+      'series-a', expect.objectContaining({ resolutions: [{ document_id: 1, action: 'unmatch' }] }),
+    ));
   });
 
   it('finds and previews unassigned documents by evidence before appending membership', async () => {

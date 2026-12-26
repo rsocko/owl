@@ -40,6 +40,8 @@ from doc_intelligence_hub.modules.document_sources.models import (
     ExternalSignalRelationship,
     ExternalSignalRelationshipUpdate,
     SeriesAnalysisDismiss,
+    SeriesCorrection,
+    SeriesCorrectionApply,
     SeriesMemberPeriod,
     SeriesMembersAdd,
     SourceReopenRequest,
@@ -585,6 +587,58 @@ async def update_document_series(
             _domain_error(exc)
     finally:
         database.close()
+
+
+@router.post("/series/{series_id}/correction/preview")
+async def preview_series_correction(
+    request: Request, series_id: str, body: SeriesCorrection
+) -> dict:
+    database = _database(request)
+    try:
+        try:
+            await _validate_correction_source(request, database, series_id, body)
+            return database.preview_series_correction(series_id, body)
+        except (KeyError, ValueError) as exc:
+            _domain_error(exc)
+    finally:
+        database.close()
+
+
+@router.post("/series/{series_id}/correction/apply")
+async def apply_series_correction(
+    request: Request, series_id: str, body: SeriesCorrectionApply
+) -> dict:
+    database = _database(request)
+    try:
+        try:
+            await _validate_correction_source(request, database, series_id, body.correction)
+            return database.apply_series_correction(
+                series_id, body.correction, body.preview, body.resolutions
+            )
+        except (KeyError, ValueError) as exc:
+            _domain_error(exc)
+    finally:
+        database.close()
+
+
+async def _validate_correction_source(
+    request: Request, database: SourceDatabase, series_id: str, correction: SeriesCorrection
+) -> None:
+    if correction.operation == "remove":
+        return
+    series = database.get_series(series_id)
+    if series is None:
+        raise KeyError("document_series_not_found")
+    client = make_paperless_client(request, timeout=60.0)
+    try:
+        documents = await client.list_documents(correspondent_id=series.source_correspondent_id)
+        if not set(correction.document_ids).issubset({document["id"] for document in documents}):
+            raise ValueError(
+                "A selected document is unavailable or no longer belongs to this source. "
+                "Refresh and check Paperless before moving it."
+            )
+    finally:
+        await client.aclose()
 
 
 @router.put("/series/{series_id}/members/{document_id}/period", status_code=204)

@@ -407,6 +407,14 @@ replace the ID-only add field. Appending is transactional and idempotent, preser
 existing members, rejects documents from another source or reviewed series,
 invalidates cached detection, and does not change expectation policy.
 
+Membership corrections preview the selected documents and any affected period
+matches. For each affected match, explicitly clear it or move it with its document
+to an unoccupied destination period. Remove, move, split, and membership merge
+apply atomically; a stale preview is rejected. Original match details and chosen
+resolutions are retained in correction history, and matches on other documents
+are preserved. A membership merge leaves the source series and its expectation
+policy in place.
+
 ### Reconcile an external signal
 
 1. Open **External signals** and inspect Tyrion provenance.

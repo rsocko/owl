@@ -1,3 +1,5 @@
+import json
+import sqlite3
 from datetime import date
 
 import pytest
@@ -9,6 +11,8 @@ from doc_intelligence_hub.modules.document_sources.models import (
     DocumentSeriesUpdate,
     DocumentSourceUpdate,
     ExternalSignalRelationshipUpdate,
+    SeriesCorrection,
+    SeriesMatchResolution,
     SourceReopenRequest,
 )
 from doc_intelligence_hub.modules.statements.correspondent_models import (
@@ -174,6 +178,266 @@ def test_series_membership_changes_do_not_rewrite_expectation_policy(tmp_path) -
         assert persisted.cadence == expectation.cadence
         assert persisted.monitoring_mode == "presence"
         assert database.get_source(42).reopen_reasons == ["series_membership_changed"]
+    finally:
+        database.close()
+
+
+def test_membership_replacement_preserves_periods_and_rejects_removing_matches(tmp_path) -> None:
+    database = _database(tmp_path)
+    try:
+        _sync_bank(database)
+        series = _series(database)
+        database.record_series_member_period(series.id, 101, date(2026, 1, 31), "2026-01")
+        database.update_series(series.id, DocumentSeriesUpdate(document_ids=[101, 103]))
+        row = (
+            database.connect()
+            .execute(
+                "SELECT document_date, period_key FROM document_series_members_v2 WHERE series_id = ? AND document_id = 101",
+                (series.id,),
+            )
+            .fetchone()
+        )
+        assert tuple(row) == ("2026-01-31", "2026-01")
+        with pytest.raises(ValueError, match="period match"):
+            database.update_series(series.id, DocumentSeriesUpdate(document_ids=[103]))
+        assert database.get_series(series.id).document_ids == [101, 103]
+    finally:
+        database.close()
+
+
+def test_correction_previews_matches_and_rejects_stale_or_matched_changes(tmp_path) -> None:
+    database = _database(tmp_path)
+    try:
+        _sync_bank(database)
+        series = _series(database)
+        correction = SeriesCorrection(operation="remove", document_ids=[101])
+        preview = database.preview_series_correction(series.id, correction)
+        database.record_series_member_period(series.id, 101, date(2026, 1, 31), "2026-01")
+        with pytest.raises(ValueError, match="changed"):
+            database.apply_series_correction(series.id, correction, preview)
+        preview = database.preview_series_correction(series.id, correction)
+        assert preview["affected_matches"][0]["period_key"] == "2026-01"
+        assert preview["can_apply"]
+        with pytest.raises(ValueError, match="resolution"):
+            database.apply_series_correction(series.id, correction, preview)
+        assert database.get_series(series.id).document_ids == [101, 102]
+        database.apply_series_correction(
+            series.id,
+            correction,
+            preview,
+            [SeriesMatchResolution(document_id=101, action="unmatch")],
+        )
+        assert database.get_series(series.id).document_ids == [102]
+        journal = (
+            database.connect()
+            .execute("SELECT preview_json, resolutions_json FROM document_series_corrections")
+            .fetchone()
+        )
+        assert json.loads(journal["preview_json"])["affected_matches"][0]["period_key"] == "2026-01"
+        assert json.loads(journal["resolutions_json"]) == [
+            {"document_id": 101, "action": "unmatch"}
+        ]
+    finally:
+        database.close()
+
+
+def test_move_matched_document_requires_explicit_resolution_and_rejects_occupied_period(tmp_path):
+    database = _database(tmp_path)
+    try:
+        _sync_bank(database)
+        source = _series(database)
+        target = database.create_series(
+            DocumentSeriesCreate(
+                source_correspondent_id=42,
+                name="Savings",
+                kind="statement",
+                document_ids=[103],
+            )
+        )
+        database.record_series_member_period(source.id, 101, date(2026, 1, 31), "2026-01")
+        database.record_series_member_period(target.id, 103, date(2026, 1, 30), "2026-01")
+        correction = SeriesCorrection(
+            operation="move", document_ids=[101], target_series_id=target.id
+        )
+        preview = database.preview_series_correction(source.id, correction)
+        with pytest.raises(ValueError, match="destination period"):
+            database.apply_series_correction(
+                source.id,
+                correction,
+                preview,
+                [
+                    SeriesMatchResolution(document_id=101, action="move"),
+                ],
+            )
+        assert database.get_series(source.id).document_ids == [101, 102]
+        assert database.get_series(target.id).document_ids == [103]
+        database.apply_series_correction(
+            source.id,
+            correction,
+            preview,
+            [
+                SeriesMatchResolution(document_id=101, action="unmatch"),
+            ],
+        )
+        assert database.get_series(target.id).document_ids == [101, 103]
+        assert database._member_periods(target.id)["2026-01"]["document_id"] == 103
+    finally:
+        database.close()
+
+
+def test_move_period_match_to_free_target_preserves_match(tmp_path):
+    database = _database(tmp_path)
+    try:
+        _sync_bank(database)
+        source = _series(database)
+        target = database.create_series(
+            DocumentSeriesCreate(
+                source_correspondent_id=42,
+                name="Savings",
+                kind="statement",
+                document_ids=[103],
+            )
+        )
+        database.record_series_member_period(source.id, 101, date(2026, 1, 31), "2026-01")
+        correction = SeriesCorrection(
+            operation="move", document_ids=[101], target_series_id=target.id
+        )
+        preview = database.preview_series_correction(source.id, correction)
+        database.apply_series_correction(
+            source.id,
+            correction,
+            preview,
+            [
+                SeriesMatchResolution(document_id=101, action="move"),
+            ],
+        )
+        matched = database._member_periods(target.id)["2026-01"]
+        assert matched["document_id"] == 101
+        assert matched["document_date"] == "2026-01-31"
+    finally:
+        database.close()
+
+
+def test_merge_keeps_source_policy_and_unaffected_destination_matches(tmp_path):
+    database = _database(tmp_path)
+    try:
+        _sync_bank(database)
+        source = _series(database)
+        target = database.create_series(
+            DocumentSeriesCreate(
+                source_correspondent_id=42,
+                name="Savings",
+                kind="statement",
+                document_ids=[103],
+            )
+        )
+        policy = _expectation(database, source.id)
+        database.record_series_member_period(source.id, 101, date(2026, 1, 31), "2026-01")
+        database.record_series_member_period(target.id, 103, date(2026, 2, 28), "2026-02")
+        correction = SeriesCorrection(
+            operation="merge", document_ids=[101, 102], target_series_id=target.id
+        )
+        preview = database.preview_series_correction(source.id, correction)
+        assert preview["expectations"][0]["id"] == policy.id
+        database.apply_series_correction(
+            source.id,
+            correction,
+            preview,
+            [SeriesMatchResolution(document_id=101, action="move")],
+        )
+        assert database.get_series(source.id).document_ids == []
+        assert database.get_expectation(policy.id).series_id == source.id
+        assert set(database._member_periods(target.id)) == {"2026-01", "2026-02"}
+    finally:
+        database.close()
+
+
+def test_correction_moves_unmatched_members_atomically_and_preserves_other_matches(
+    tmp_path,
+) -> None:
+    database = _database(tmp_path)
+    try:
+        _sync_bank(database)
+        source = _series(database)
+        target = database.create_series(
+            DocumentSeriesCreate(
+                source_correspondent_id=42,
+                name="Savings",
+                kind="statement",
+                document_ids=[103],
+            )
+        )
+        database.record_series_member_period(source.id, 101, date(2026, 1, 31), "2026-01")
+        database.record_series_member_period(target.id, 103, date(2026, 2, 28), "2026-02")
+        correction = SeriesCorrection(
+            operation="move", document_ids=[102], target_series_id=target.id
+        )
+        preview = database.preview_series_correction(source.id, correction)
+        database.apply_series_correction(source.id, correction, preview)
+        assert database.get_series(source.id).document_ids == [101]
+        assert database.get_series(target.id).document_ids == [102, 103]
+        assert database._member_periods(source.id)["2026-01"]["document_id"] == 101
+        assert database._member_periods(target.id)["2026-02"]["document_id"] == 103
+        with pytest.raises(ValueError):
+            database.apply_series_correction(source.id, correction, preview)
+    finally:
+        database.close()
+
+
+def test_split_rolls_back_on_failure_and_can_be_retried(tmp_path) -> None:
+    database = _database(tmp_path)
+    try:
+        _sync_bank(database)
+        source = _series(database)
+        correction = SeriesCorrection(operation="split", document_ids=[102], new_series_name="New")
+        preview = database.preview_series_correction(source.id, correction)
+        conn = database.connect()
+        conn.execute(
+            """CREATE TRIGGER fail_member_move BEFORE UPDATE OF series_id ON document_series_members_v2
+               BEGIN SELECT RAISE(ABORT, 'injected failure'); END"""
+        )
+        conn.commit()
+        with pytest.raises(sqlite3.IntegrityError, match="injected failure"):
+            database.apply_series_correction(source.id, correction, preview)
+        assert len(database.list_series()) == 1
+        assert database.get_series(source.id).document_ids == [101, 102]
+        conn.execute("DROP TRIGGER fail_member_move")
+        conn.commit()
+        result = database.apply_series_correction(source.id, correction, preview)
+        assert database.get_series(source.id).document_ids == [101]
+        assert database.get_series(result["target_series_id"]).document_ids == [102]
+    finally:
+        database.close()
+
+
+def test_correction_rejects_overlaps_and_cross_source_moves(tmp_path) -> None:
+    database = _database(tmp_path)
+    try:
+        _sync_bank(database)
+        source = _series(database)
+        with pytest.raises(ValueError, match="already belongs"):
+            database.create_series(
+                DocumentSeriesCreate(
+                    source_correspondent_id=42,
+                    name="Overlap",
+                    kind="statement",
+                    document_ids=[101],
+                )
+            )
+        database.sync_sources([{"id": 42, "name": "Example Bank"}, {"id": 84, "name": "Other"}])
+        target = database.create_series(
+            DocumentSeriesCreate(
+                source_correspondent_id=84,
+                name="Other",
+                kind="statement",
+            )
+        )
+        with pytest.raises(ValueError, match="different document sources"):
+            database.preview_series_correction(
+                source.id,
+                SeriesCorrection(operation="move", document_ids=[101], target_series_id=target.id),
+            )
+        assert database.get_series(source.id).document_ids == [101, 102]
     finally:
         database.close()
 

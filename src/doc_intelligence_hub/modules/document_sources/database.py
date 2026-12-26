@@ -21,6 +21,8 @@ from doc_intelligence_hub.modules.document_sources.models import (
     DocumentSourceUpdate,
     ExternalSignalRelationship,
     ExternalSignalRelationshipUpdate,
+    SeriesCorrection,
+    SeriesMatchResolution,
     SourceReopenRequest,
     SourceSeriesAnalysisResult,
 )
@@ -89,6 +91,16 @@ CREATE TABLE IF NOT EXISTS document_series_members_v2 (
     period_key TEXT,
     created_at TEXT NOT NULL,
     PRIMARY KEY (series_id, document_id)
+);
+
+CREATE TABLE IF NOT EXISTS document_series_corrections (
+    id TEXT PRIMARY KEY,
+    deployment_id TEXT NOT NULL,
+    source_series_id TEXT NOT NULL,
+    target_series_id TEXT,
+    preview_json TEXT NOT NULL,
+    resolutions_json TEXT NOT NULL,
+    created_at TEXT NOT NULL
 );
 
 CREATE TABLE IF NOT EXISTS source_expectations (
@@ -678,15 +690,248 @@ class SourceDatabase:
         assert result is not None
         return result
 
+    def preview_series_correction(self, series_id: str, correction: SeriesCorrection) -> dict:
+        """Describe a correction using the same snapshot checked at apply time."""
+        conn = self.connect()
+        source = self.get_series(series_id)
+        if source is None:
+            raise KeyError("document_series_not_found")
+        selected = set(correction.document_ids)
+        if not selected or not selected.issubset(source.document_ids):
+            raise ValueError("Selected documents are no longer members of this series.")
+        if correction.operation == "merge" and selected != set(source.document_ids):
+            raise ValueError("A merge must include every source member.")
+        target = None
+        if correction.operation in {"move", "merge"}:
+            target = self.get_series(correction.target_series_id or "")
+            if target is None or target.id == source.id:
+                raise ValueError("Choose a different target series.")
+            if target.source_correspondent_id != source.source_correspondent_id:
+                raise ValueError("Series from different document sources cannot be combined.")
+            if target.kind != source.kind:
+                raise ValueError("Series of different document kinds cannot be combined.")
+            if (
+                source.discriminator
+                and target.discriminator
+                and source.discriminator != target.discriminator
+            ):
+                raise ValueError(
+                    "The series have conflicting discriminators; resolve them before combining membership."
+                )
+        elif correction.target_series_id:
+            raise ValueError("This operation does not accept a target series.")
+        if correction.operation == "split":
+            if not correction.new_series_name or not correction.new_series_name.strip():
+                raise ValueError("Enter a name for the new series.")
+            if selected == set(source.document_ids):
+                raise ValueError("A split must leave at least one member in the original series.")
+        elif correction.new_series_name is not None:
+            raise ValueError("This operation does not accept a new series name.")
+
+        def members(id: str) -> list[dict]:
+            return [
+                dict(row)
+                for row in conn.execute(
+                    """SELECT document_id, document_date, period_key, created_at
+                   FROM document_series_members_v2 WHERE series_id = ? ORDER BY document_id""",
+                    (id,),
+                )
+            ]
+
+        source_members = members(source.id)
+        target_members = members(target.id) if target else []
+        expectations = [
+            dict(row)
+            for row in conn.execute(
+                """SELECT id, series_id, name, status, updated_at FROM source_expectations
+                   WHERE deployment_id = ? AND series_id IN (?, ?)
+                   ORDER BY id""",
+                (self.deployment_id, source.id, target.id if target else ""),
+            )
+        ]
+        overlapping = conn.execute(
+            """SELECT m.series_id, m.document_id FROM document_series_members_v2 m
+               JOIN document_series_v2 s ON s.id = m.series_id
+               WHERE s.deployment_id = ? AND m.series_id != ?""",
+            (self.deployment_id, source.id),
+        ).fetchall()
+        if any(row["document_id"] in selected for row in overlapping):
+            raise ValueError(
+                "A selected document also belongs to another series; resolve the overlap first."
+            )
+        affected = [
+            row for row in source_members if row["document_id"] in selected and row["period_key"]
+        ]
+        return {
+            "correction": correction.model_dump(mode="json"),
+            "source": source.model_dump(mode="json"),
+            "target": target.model_dump(mode="json") if target else None,
+            "source_members": source_members,
+            "target_members": target_members,
+            "expectations": expectations,
+            "affected_matches": affected,
+            "can_apply": True,
+        }
+
+    def apply_series_correction(
+        self,
+        series_id: str,
+        correction: SeriesCorrection,
+        preview: dict,
+        resolutions: list[SeriesMatchResolution] | None = None,
+    ) -> dict:
+        conn = self.connect()
+        with conn:
+            conn.execute("BEGIN IMMEDIATE")
+            current = self.preview_series_correction(series_id, correction)
+            if current != preview:
+                raise ValueError(
+                    "The series or its period matches changed. Preview the correction again."
+                )
+            resolutions = resolutions or []
+            choices = {item.document_id: item.action for item in resolutions}
+            affected = {item["document_id"]: item for item in current["affected_matches"]}
+            if len(choices) != len(resolutions) or set(choices) != set(affected):
+                raise ValueError("Choose a resolution for every affected period match.")
+            moving_periods = [
+                affected[document_id]["period_key"]
+                for document_id, action in choices.items()
+                if action == "move"
+            ]
+            if moving_periods and correction.operation == "remove":
+                raise ValueError("A removed document cannot retain a series period match.")
+            occupied_periods = {
+                member["period_key"] for member in current["target_members"] if member["period_key"]
+            }
+            if len(moving_periods) != len(set(moving_periods)) or occupied_periods.intersection(
+                moving_periods
+            ):
+                raise ValueError(
+                    "A destination period already has a match. Choose another resolution."
+                )
+            source = self.get_series(series_id)
+            assert source is not None
+            target_id = correction.target_series_id
+            now = _now()
+            if correction.operation == "split":
+                target_id = uuid.uuid4().hex
+                conn.execute(
+                    """INSERT INTO document_series_v2
+                       (id, deployment_id, source_correspondent_id, name, kind, created_at, updated_at)
+                       VALUES (?, ?, ?, ?, ?, ?, ?)""",
+                    (
+                        target_id,
+                        self.deployment_id,
+                        source.source_correspondent_id,
+                        correction.new_series_name.strip(),
+                        source.kind,
+                        now,
+                        now,
+                    ),
+                )
+            for document_id in correction.document_ids:
+                if target_id:
+                    conn.execute(
+                        """UPDATE document_series_members_v2 SET series_id = ?,
+                           period_key = CASE WHEN ? = 'unmatch' THEN NULL ELSE period_key END
+                           WHERE series_id = ? AND document_id = ?""",
+                        (target_id, choices.get(document_id), series_id, document_id),
+                    )
+                else:
+                    conn.execute(
+                        "DELETE FROM document_series_members_v2 WHERE series_id = ? AND document_id = ?",
+                        (series_id, document_id),
+                    )
+            for changed_id in [
+                series_id,
+                *([target_id] if target_id and correction.operation != "split" else []),
+            ]:
+                conn.execute(
+                    """UPDATE document_series_v2 SET membership_revision = membership_revision + 1,
+                       updated_at = ? WHERE deployment_id = ? AND id = ?""",
+                    (now, self.deployment_id, changed_id),
+                )
+            conn.execute(
+                "DELETE FROM source_series_analysis WHERE deployment_id = ? AND correspondent_id = ?",
+                (self.deployment_id, source.source_correspondent_id),
+            )
+            source_row = self.get_source(source.source_correspondent_id)
+            assert source_row is not None
+            reasons = list(dict.fromkeys([*source_row.reopen_reasons, "series_membership_changed"]))
+            conn.execute(
+                """UPDATE document_sources SET review_state = 'needs_review', reopen_reasons_json = ?,
+                   last_evidence_at = ?, updated_at = ? WHERE deployment_id = ? AND correspondent_id = ?""",
+                (json.dumps(reasons), now, now, self.deployment_id, source.source_correspondent_id),
+            )
+            self._event(
+                conn,
+                source.source_correspondent_id,
+                "series_membership_changed",
+                "series_membership_changed",
+                f"{correction.operation}: {series_id}",
+            )
+            conn.execute(
+                """INSERT INTO document_series_corrections
+                   (id, deployment_id, source_series_id, target_series_id, preview_json,
+                    resolutions_json, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)""",
+                (
+                    uuid.uuid4().hex,
+                    self.deployment_id,
+                    series_id,
+                    target_id,
+                    json.dumps(current),
+                    json.dumps([item.model_dump(mode="json") for item in resolutions]),
+                    now,
+                ),
+            )
+        return {"source_series_id": series_id, "target_series_id": target_id}
+
     @staticmethod
     def _replace_members(conn: sqlite3.Connection, series_id: str, document_ids: list[int]) -> None:
-        conn.execute("DELETE FROM document_series_members_v2 WHERE series_id = ?", (series_id,))
+        existing = {
+            row["document_id"]: row
+            for row in conn.execute(
+                "SELECT * FROM document_series_members_v2 WHERE series_id = ?", (series_id,)
+            )
+        }
+        added = set(document_ids) - set(existing)
+        if added:
+            owner = conn.execute(
+                "SELECT deployment_id FROM document_series_v2 WHERE id = ?", (series_id,)
+            ).fetchone()
+            placeholders = ",".join("?" for _ in added)
+            overlap = conn.execute(
+                f"""SELECT 1 FROM document_series_members_v2 m
+                    JOIN document_series_v2 s ON s.id = m.series_id
+                    WHERE s.deployment_id = ? AND m.series_id != ?
+                      AND m.document_id IN ({placeholders}) LIMIT 1""",
+                (owner["deployment_id"], series_id, *sorted(added)),
+            ).fetchone()
+            if overlap:
+                raise ValueError(
+                    "A selected document already belongs to another reviewed series. "
+                    "Preview a membership correction instead."
+                )
+        removed = set(existing) - set(document_ids)
+        if any(existing[document_id]["period_key"] is not None for document_id in removed):
+            raise ValueError(
+                "A removed document has a period match. Review and resolve that match before "
+                "changing its membership."
+            )
+        conn.executemany(
+            "DELETE FROM document_series_members_v2 WHERE series_id = ? AND document_id = ?",
+            [(series_id, document_id) for document_id in removed],
+        )
         now = _now()
         conn.executemany(
             """INSERT INTO document_series_members_v2 (
                    series_id, document_id, created_at
                ) VALUES (?, ?, ?)""",
-            [(series_id, document_id, now) for document_id in document_ids],
+            [
+                (series_id, document_id, now)
+                for document_id in document_ids
+                if document_id not in existing
+            ],
         )
 
     @staticmethod

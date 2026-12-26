@@ -153,6 +153,29 @@ class DocumentSeries(ContractModel):
     updated_at: datetime
 
 
+class SeriesCorrection(ContractModel):
+    operation: Literal["remove", "move", "split", "merge"]
+    document_ids: list[int] = Field(min_length=1, max_length=5000)
+    target_series_id: str | None = None
+    new_series_name: str | None = Field(default=None, min_length=1, max_length=200)
+
+    @field_validator("document_ids")
+    @classmethod
+    def normalize_document_ids(cls, value: list[int]) -> list[int]:
+        return DocumentSeriesCreate.normalize_document_ids(value)
+
+
+class SeriesMatchResolution(ContractModel):
+    document_id: int = Field(gt=0)
+    action: Literal["unmatch", "move"]
+
+
+class SeriesCorrectionApply(ContractModel):
+    correction: SeriesCorrection
+    preview: dict
+    resolutions: list[SeriesMatchResolution] = Field(default_factory=list, max_length=5000)
+
+
 class SeriesMemberPeriod(ContractModel):
     document_date: date
     period_key: str = Field(min_length=1, max_length=100)

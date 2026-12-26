@@ -72,6 +72,12 @@
 .series-policy-boundary strong { font-size: .78rem; }
 .series-policy-boundary p { margin: .25rem 0; color: var(--text-muted); font-size: .68rem; line-height: 1.5; }
 .series-policy-boundary span { color: var(--accent); font-size: .62rem; font-weight: 800; }
+.series-correction-preview { display: grid; gap: .75rem; }
+.series-correction-preview p, .series-correction-preview li, .series-correction-preview label { font-size: .875rem; line-height: 1.5; }
+.series-correction-preview ul { margin: .25rem 0; padding-inline-start: 1.25rem; overflow-wrap: anywhere; }
+.series-correction-preview label { margin-top: .75rem; color: var(--text); overflow-wrap: anywhere; }
+.series-correction-preview select { width: 100%; max-width: 36rem; }
+.series-correction-actions { display: flex; flex-wrap: wrap; gap: .5rem; }
 .series-editor-grid { margin-top: 1rem; display: grid; grid-template-columns: minmax(0, 1.5fr) minmax(17rem, .7fr); gap: 1rem; align-items: start; }
 .series-editor-grid > section, .series-editor-grid aside section { padding: 1rem; border: 1px solid var(--border); border-radius: .75rem; background: var(--card); }
 .series-editor h2 { margin: 0 0 .7rem; display: flex; align-items: center; gap: .4rem; font-size: .88rem; }

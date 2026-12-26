@@ -264,6 +264,100 @@ def test_document_source_expectation_and_coverage_api(
     assert coverage.json()[0]["state"] == "missing"
 
 
+def test_series_correction_api_requires_current_preview(client, app, mock_paperless, tmp_path):
+    _configure_database(app, tmp_path)
+    mock_paperless.list_correspondents.return_value = [{"id": 42, "name": "Example Bank"}]
+    client.post("/api/sources/sync")
+    series = client.post(
+        "/api/series",
+        json={
+            "source_correspondent_id": 42,
+            "name": "Checking",
+            "kind": "statement",
+            "document_ids": [1, 2],
+        },
+    ).json()
+    correction = {"operation": "remove", "document_ids": [1]}
+    preview = client.post(f"/api/series/{series['id']}/correction/preview", json=correction)
+    assert preview.status_code == 200
+    assert preview.json()["can_apply"]
+    client.put(
+        f"/api/series/{series['id']}/members/1/period",
+        json={
+            "document_date": "2026-01-31",
+            "period_key": "2026-01",
+        },
+    )
+    stale = client.post(
+        f"/api/series/{series['id']}/correction/apply",
+        json={
+            "correction": correction,
+            "preview": preview.json(),
+        },
+    )
+    assert stale.status_code == 409
+    refreshed = client.post(f"/api/series/{series['id']}/correction/preview", json=correction)
+    assert refreshed.json()["affected_matches"][0]["period_key"] == "2026-01"
+    assert refreshed.json()["can_apply"]
+    without_resolution = client.post(
+        f"/api/series/{series['id']}/correction/apply",
+        json={"correction": correction, "preview": refreshed.json()},
+    )
+    assert without_resolution.status_code == 409
+    assert client.get("/api/series").json()[0]["document_ids"] == [1, 2]
+    applied = client.post(
+        f"/api/series/{series['id']}/correction/apply",
+        json={
+            "correction": correction,
+            "preview": refreshed.json(),
+            "resolutions": [{"document_id": 1, "action": "unmatch"}],
+        },
+    )
+    assert applied.status_code == 200
+    assert client.get("/api/series").json()[0]["document_ids"] == [2]
+
+
+def test_series_move_rechecks_source_at_apply(client, app, mock_paperless, tmp_path):
+    _configure_database(app, tmp_path)
+    mock_paperless.list_correspondents.return_value = [{"id": 42, "name": "Example Bank"}]
+    client.post("/api/sources/sync")
+    source = client.post(
+        "/api/series",
+        json={
+            "source_correspondent_id": 42,
+            "name": "Checking",
+            "kind": "statement",
+            "document_ids": [1, 2],
+        },
+    ).json()
+    target = client.post(
+        "/api/series",
+        json={
+            "source_correspondent_id": 42,
+            "name": "Savings",
+            "kind": "statement",
+            "document_ids": [3],
+        },
+    ).json()
+    correction = {"operation": "move", "document_ids": [1], "target_series_id": target["id"]}
+    mock_paperless.list_documents.return_value = [{"id": 1}, {"id": 2}, {"id": 3}]
+    preview = client.post(f"/api/series/{source['id']}/correction/preview", json=correction)
+    assert preview.status_code == 200
+    mock_paperless.list_documents.return_value = [{"id": 2}, {"id": 3}]
+    rejected = client.post(
+        f"/api/series/{source['id']}/correction/apply",
+        json={
+            "correction": correction,
+            "preview": preview.json(),
+        },
+    )
+    assert rejected.status_code == 409
+    assert "no longer belongs" in rejected.text
+    assert next(item for item in client.get("/api/series").json() if item["id"] == source["id"])[
+        "document_ids"
+    ] == [1, 2]
+
+
 def test_document_source_series_analysis_returns_reviewable_candidates(
     client, app, mock_paperless, tmp_path
 ) -> None:
