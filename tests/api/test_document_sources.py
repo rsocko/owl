@@ -6,7 +6,10 @@ import pytest
 
 from doc_intelligence_hub.core.paperless.client import PaperlessPage
 from doc_intelligence_hub.modules.document_sources.database import SourceDatabase
-from doc_intelligence_hub.modules.document_sources.models import SourceCategoryUpdate, SourceSeriesAnalysisResult
+from doc_intelligence_hub.modules.document_sources.models import (
+    SourceCategoryUpdate,
+    SourceSeriesAnalysisResult,
+)
 from doc_intelligence_hub.modules.statements.correspondent_models import (
     paperless_deployment_identity,
 )
