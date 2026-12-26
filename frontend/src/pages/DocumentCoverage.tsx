@@ -351,7 +351,7 @@ function OccurrenceDrawer({
                 <label>Covered period starts<input type="date" value={coveredStart} onChange={(event) => setCoveredStart(event.target.value)} /></label>
                 <label>Covered period ends<input type="date" value={coveredEnd} onChange={(event) => setCoveredEnd(event.target.value)} /></label>
               </div>
-              <p>These dates inform the suggestion and are saved when you confirm receipt.</p>
+              <p>These optional dates inform the suggestion and are saved when you confirm receipt. They are not saved if you leave a proposal unverified.</p>
               {periodSuggestion ? <p>
                 Suggested period: <strong>{periodSuggestion}</strong>. This is advisory; verify the document and choose the correct period yourself.
                 {periodSuggestion !== occurrence.period_key ? ` This differs from the selected period ${occurrence.period_key}; return to Coverage to choose another period if needed.` : null}

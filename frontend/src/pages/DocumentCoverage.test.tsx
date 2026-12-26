@@ -251,8 +251,8 @@ describe('DocumentCoverage', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'Inspect near matches' }));
     fireEvent.click(await screen.findByRole('button', { name: 'Review document' }));
     fireEvent.click(await screen.findByRole('checkbox', { name: /I confirm this document was received/ }));
-    fireEvent.change(screen.getByLabelText('Covered period starts (optional)'), { target: { value: '2026-01-01' } });
-    fireEvent.change(screen.getByLabelText('Covered period ends (optional)'), { target: { value: '2026-01-31' } });
+    fireEvent.change(screen.getByLabelText('Covered period starts'), { target: { value: '2026-01-01' } });
+    fireEvent.change(screen.getByLabelText('Covered period ends'), { target: { value: '2026-01-31' } });
     expect(screen.getByRole('button', { name: 'Confirm received by you' })).toBeDisabled();
     fireEvent.click(screen.getByRole('checkbox', { name: /Override these specific conflicts/ }));
     fireEvent.click(screen.getByRole('button', { name: 'Confirm received by you' }));
