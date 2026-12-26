@@ -281,6 +281,58 @@ An expectation may refer to a reviewed series, but series membership does not
 imply monitoring. Irregular series can remain useful for classification and
 filing without generating missing-document findings.
 
+#### Guided setup API
+
+`POST /api/series/setup` accepts `request_id`, `series` (the existing series
+create shape), optional `expectation` (expectation policy fields without
+`source_correspondent_id`, `kind`, or `series_id`), optional
+`standalone_expectation_id`, and optional `disposition` (`expectations_configured`
+or null). `expectation` and `standalone_expectation_id` are mutually exclusive.
+When the ID is supplied, the existing standalone expectation is attached to the
+new series in the same transaction, with source and kind checked. It returns 201
+with `{series, expectation}`, including the attached expectation when applicable.
+The source and kind are inherited from the series. Series, policy, and any
+requested disposition commit together; source disposition is otherwise unchanged.
+Document membership does not confirm a coverage period.
+
+Use a unique, stable request ID for each submission. Repeating the normalized
+request returns the original response; reusing the ID for different data returns
+409. `GET /api/series/setup-requests/{request_id}` recovers the original response,
+or returns 404 if no submission committed. IDs are scoped to a Paperless
+deployment. Selected documents must still belong to the source and cannot
+already belong to another reviewed series.
+
+`POST /api/series/{series_id}/attach-expectation` accepts
+`{expectation_id}` and returns the attached expectation. It accepts a standalone
+expectation only when the target has no policies and source and kind match.
+Repeating the same attachment is safe. Policy fields, external links, and
+existing coverage fulfillment remain intact; attachment does not assign members
+or periods. Other schedules are never merged or deleted.
+
+Guided setup currently rejects new quarterly or annual cadence policies (409)
+and monitored cadence policies with both cadence and expectation grace set (422).
+Existing standalone policies, including quarterly and annual schedules, can be
+attached unchanged. Previously completed setup requests remain retryable and
+recoverable.
+Existing endpoints and policies are unchanged: the evaluator lacks a stable
+quarterly/annual anchor and currently applies both grace fields. These
+restrictions avoid silently creating misleading monitored policies.
+
+The guided UI is available alongside the existing editor at
+`/sources/:correspondentId/series/new`. A standalone schedule can be reviewed
+at `/sources/:correspondentId/series/review/:expectationId`, and individual
+series settings at `/coverage/series/:seriesId/settings`. The submitted request
+is retained in the browser tab only while its result is uncertain; unsubmitted
+wizard choices are not saved. Source activation is explicit because it may
+enable other existing schedules. Recognition choices are stored, but the
+current coverage evaluator does not enforce their flags.
+
+The guided transaction checks for existing same-source document membership at
+save time. It does not impose global exclusivity: legacy split and merge
+currently depend on temporary overlap across separate calls, and other legacy
+membership mutations can introduce later conflicts. Replacing those operations
+requires a separate atomic correction workflow that preserves period history.
+
 ### Coverage
 
 Coverage is the evaluated state of expected occurrences. It answers whether a

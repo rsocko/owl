@@ -4,6 +4,7 @@ import json
 import sqlite3
 import uuid
 from calendar import monthrange
+from contextlib import contextmanager, nullcontext
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -21,6 +22,8 @@ from doc_intelligence_hub.modules.document_sources.models import (
     DocumentSourceUpdate,
     ExternalSignalRelationship,
     ExternalSignalRelationshipUpdate,
+    GuidedSeriesSetup,
+    GuidedSeriesSetupResult,
     SeriesCorrection,
     SeriesMatchResolution,
     SourceReopenRequest,
@@ -135,6 +138,19 @@ CREATE TABLE IF NOT EXISTS source_expectations (
 CREATE INDEX IF NOT EXISTS idx_source_expectations_source
     ON source_expectations(deployment_id, source_correspondent_id, status);
 
+CREATE TABLE IF NOT EXISTS guided_series_setup_requests (
+    deployment_id TEXT NOT NULL,
+    request_id TEXT NOT NULL,
+    request_json TEXT NOT NULL,
+    result_json TEXT NOT NULL,
+    PRIMARY KEY (deployment_id, request_id)
+);
+
+CREATE TABLE IF NOT EXISTS standalone_occurrence_attachments (
+    occurrence_id TEXT PRIMARY KEY REFERENCES coverage_occurrences(id) ON DELETE CASCADE,
+    series_id TEXT NOT NULL REFERENCES document_series_v2(id) ON DELETE RESTRICT
+);
+
 CREATE TABLE IF NOT EXISTS external_signal_relationships (
     deployment_id TEXT NOT NULL,
     signal_id TEXT NOT NULL,
@@ -204,6 +220,24 @@ class CoverageAssignmentConflict(ValueError):
     def __init__(self, code: str, message: str) -> None:
         self.code = code
         super().__init__(message)
+
+
+@contextmanager
+def _attachment_transaction(conn: sqlite3.Connection):
+    if not conn.in_transaction:
+        with conn:
+            conn.execute("BEGIN IMMEDIATE")
+            yield
+    else:
+        conn.execute("SAVEPOINT attach_standalone")
+        try:
+            yield
+        except BaseException:
+            conn.execute("ROLLBACK TO SAVEPOINT attach_standalone")
+            conn.execute("RELEASE SAVEPOINT attach_standalone")
+            raise
+        else:
+            conn.execute("RELEASE SAVEPOINT attach_standalone")
 
 
 class SourceDatabase:
@@ -435,7 +469,8 @@ class SourceDatabase:
         now = _now()
         aliases = source.aliases if update.aliases is None else update.aliases
         notes = source.notes if "notes" not in update.model_fields_set else update.notes
-        with self.connect() as conn:
+        conn = self.connect()
+        with conn if not conn.in_transaction else nullcontext(conn):
             conn.execute(
                 """UPDATE document_sources
                    SET disposition = ?, review_state = 'resolved',
@@ -553,7 +588,7 @@ class SourceDatabase:
         conn = self.connect()
         series_id = uuid.uuid4().hex
         now = _now()
-        with conn:
+        with conn if not conn.in_transaction else nullcontext(conn):
             conn.execute(
                 """INSERT INTO document_series_v2 (
                        id, deployment_id, source_correspondent_id, name, kind,
@@ -997,7 +1032,8 @@ class SourceDatabase:
             raise KeyError("acquisition_source_not_found")
         expectation_id = uuid.uuid4().hex
         now = _now()
-        with self.connect() as conn:
+        conn = self.connect()
+        with conn if not conn.in_transaction else nullcontext(conn):
             conn.execute(
                 """INSERT INTO source_expectations (
                        id, deployment_id, source_correspondent_id, series_id, name, kind,
@@ -1037,6 +1073,108 @@ class SourceDatabase:
             )
         result = self.get_expectation(expectation_id)
         assert result is not None
+        return result
+
+    def get_guided_setup(self, request_id: str) -> GuidedSeriesSetupResult | None:
+        row = self.connect().execute(
+            """SELECT result_json FROM guided_series_setup_requests
+               WHERE deployment_id = ? AND request_id = ?""",
+            (self.deployment_id, request_id),
+        ).fetchone()
+        return GuidedSeriesSetupResult.model_validate_json(row["result_json"]) if row else None
+
+    def find_guided_setup(self, setup: GuidedSeriesSetup) -> GuidedSeriesSetupResult | None:
+        row = self.connect().execute(
+            """SELECT request_json, result_json FROM guided_series_setup_requests
+               WHERE deployment_id = ? AND request_id = ?""",
+            (self.deployment_id, setup.request_id),
+        ).fetchone()
+        if row is None:
+            return None
+        if GuidedSeriesSetup.model_validate_json(row["request_json"]) != setup:
+            raise ValueError("request_id was already used for a different setup")
+        return GuidedSeriesSetupResult.model_validate_json(row["result_json"])
+
+    def create_guided_setup(self, setup: GuidedSeriesSetup) -> GuidedSeriesSetupResult:
+        conn = self.connect()
+        with conn:
+            conn.execute("BEGIN IMMEDIATE")
+            existing = self.find_guided_setup(setup)
+            if existing is not None:
+                return existing
+            policy = setup.expectation
+            if policy and policy.cadence and policy.cadence.frequency in {"quarterly", "annual"}:
+                raise ValueError("guided setup does not yet support quarterly or annual cadence")
+            selected = set(setup.series.document_ids)
+            for other in self.list_series(setup.series.source_correspondent_id):
+                if selected.intersection(other.document_ids):
+                    raise ValueError("selected document already belongs to another reviewed series")
+            series = self.create_series(setup.series)
+            expectation = None
+            if setup.expectation is not None:
+                policy = DocumentExpectationCreate(
+                    **setup.expectation.model_dump(),
+                    source_correspondent_id=series.source_correspondent_id,
+                    series_id=series.id,
+                    kind=series.kind,
+                )
+                expectation = self.create_expectation(policy)
+            elif setup.standalone_expectation_id is not None:
+                expectation = self.attach_standalone_expectation(
+                    series.id, setup.standalone_expectation_id
+                )
+            if setup.disposition is not None:
+                self.update_source(
+                    series.source_correspondent_id,
+                    DocumentSourceUpdate(disposition=setup.disposition),
+                )
+            result = GuidedSeriesSetupResult(series=series, expectation=expectation)
+            conn.execute(
+                """INSERT INTO guided_series_setup_requests
+                   (deployment_id, request_id, request_json, result_json) VALUES (?, ?, ?, ?)""",
+                (self.deployment_id, setup.request_id, setup.model_dump_json(), result.model_dump_json()),
+            )
+        return result
+
+    def attach_standalone_expectation(
+        self, series_id: str, expectation_id: str
+    ) -> DocumentExpectation:
+        conn = self.connect()
+        with _attachment_transaction(conn):
+            series = self.get_series(series_id)
+            if series is None:
+                raise KeyError("document_series_not_found")
+            expectation = self.get_expectation(expectation_id)
+            if expectation is None:
+                raise KeyError("document_expectation_not_found")
+            if expectation.series_id == series_id:
+                return expectation
+            if expectation.series_id is not None:
+                raise ValueError("expectation already belongs to a series")
+            if expectation.source_correspondent_id != series.source_correspondent_id:
+                raise ValueError("series belongs to a different document source")
+            if expectation.kind != series.kind:
+                raise ValueError("expectation kind must match its reviewed series")
+            if conn.execute(
+                "SELECT 1 FROM source_expectations WHERE deployment_id = ? AND series_id = ?",
+                (self.deployment_id, series_id),
+            ).fetchone():
+                raise ValueError("series already has an expectation")
+            conn.execute(
+                """UPDATE source_expectations SET series_id = ?, updated_at = ?
+                   WHERE deployment_id = ? AND id = ?""",
+                (series_id, _now(), self.deployment_id, expectation_id),
+            )
+            conn.execute(
+                """INSERT INTO standalone_occurrence_attachments (occurrence_id, series_id)
+                   SELECT id, ? FROM coverage_occurrences
+                   WHERE deployment_id = ? AND expectation_id = ?
+                     AND fulfilled_document_id IS NOT NULL AND fulfilled_at IS NOT NULL
+                   ON CONFLICT(occurrence_id) DO UPDATE SET series_id = excluded.series_id""",
+                (series_id, self.deployment_id, expectation_id),
+            )
+            result = self.get_expectation(expectation_id)
+            assert result is not None
         return result
 
     def get_expectation(self, expectation_id: str) -> DocumentExpectation | None:
@@ -1263,9 +1401,11 @@ class SourceDatabase:
             eligible = self.expectation_is_coverage_eligible(expectation.id)
             member_periods = self._member_periods(expectation.series_id)
             for period_key, due_start, due_end in periods:
-                fulfilled = member_periods.get(period_key)
-                if fulfilled is None and expectation.series_id is None:
-                    fulfilled = self._stored_occurrence_fulfillment(expectation.id, period_key)
+                fulfilled = (
+                    self._stored_occurrence_fulfillment(expectation.id, period_key)
+                    if self._uses_stored_fulfillment(expectation, period_key)
+                    else None
+                ) or member_periods.get(period_key)
                 occurrence_id = self._occurrence_id(expectation.id, period_key)
                 grace_extended_until = self._grace_extended_until(occurrence_id)
                 effective_due_end = max(
@@ -1344,6 +1484,19 @@ class SourceDatabase:
             )
             .fetchone()
         )
+
+    def _uses_stored_fulfillment(
+        self, expectation: DocumentExpectation, period_key: str
+    ) -> bool:
+        if expectation.series_id is None:
+            return True
+        return self.connect().execute(
+            """SELECT 1 FROM standalone_occurrence_attachments a
+               JOIN coverage_occurrences o ON o.id = a.occurrence_id
+               WHERE o.deployment_id = ? AND o.expectation_id = ?
+                 AND o.period_key = ? AND a.series_id = ?""",
+            (self.deployment_id, expectation.id, period_key, expectation.series_id),
+        ).fetchone() is not None
 
     @staticmethod
     def _periods(
@@ -1613,6 +1766,10 @@ class SourceDatabase:
                     "coverage_occurrence_fulfilled",
                     "This occurrence already has a confirmed document; resolve it before replacing it.",
                 )
+            conn.execute(
+                "DELETE FROM standalone_occurrence_attachments WHERE occurrence_id = ?",
+                (occurrence_id,),
+            )
             if replace_existing and competing:
                 conn.execute(
                     """UPDATE document_series_members_v2 SET period_key = NULL
@@ -1675,9 +1832,11 @@ class SourceDatabase:
             raise KeyError("document_expectation_not_found")
         source = self.get_source(expectation.source_correspondent_id)
         assert source is not None
-        fulfilled = self._member_periods(expectation.series_id).get(row["period_key"])
-        if fulfilled is None and expectation.series_id is None:
-            fulfilled = self._stored_occurrence_fulfillment(expectation.id, row["period_key"])
+        fulfilled = (
+            self._stored_occurrence_fulfillment(expectation.id, row["period_key"])
+            if self._uses_stored_fulfillment(expectation, row["period_key"])
+            else None
+        ) or self._member_periods(expectation.series_id).get(row["period_key"])
         due_start = date.fromisoformat(row["due_start"])
         due_end = date.fromisoformat(row["due_end"])
         grace_extended_until = self._grace_extended_until(occurrence_id)

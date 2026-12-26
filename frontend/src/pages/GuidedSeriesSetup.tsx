@@ -1,0 +1,284 @@
+import { useEffect, useMemo, useState } from 'react';
+import { Link, useNavigate, useParams } from 'react-router-dom';
+import { SourceDocumentInspector, SourceDocumentList } from '../components/SourceDocumentEvidence';
+import { Button } from '../components/ui';
+import { ApiError, endpoints } from '../lib/api';
+import {
+  humanize,
+  type AcquisitionSource,
+  type DocumentKind,
+  type DocumentSeries,
+  type DocumentSource,
+  type SourceDocument,
+} from '../lib/documentSources';
+import './guided-series-setup.css';
+
+type Mode = 'recurring' | 'one_off' | 'irregular' | 'none';
+type Frequency = 'monthly' | 'quarterly' | 'annual';
+
+function errorMessage(error: unknown) {
+  return error instanceof Error ? error.message : 'The request could not be completed. Please try again.';
+}
+
+export default function GuidedSeriesSetup() {
+  const { correspondentId = '' } = useParams();
+  const sourceId = Number(correspondentId);
+  const navigate = useNavigate();
+  const [source, setSource] = useState<DocumentSource | null>(null);
+  const [series, setSeries] = useState<DocumentSeries[]>([]);
+  const [documents, setDocuments] = useState<SourceDocument[]>([]);
+  const [acquisitionSources, setAcquisitionSources] = useState<AcquisitionSource[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [loadVersion, setLoadVersion] = useState(0);
+  const [error, setError] = useState<string | null>(null);
+  const [step, setStep] = useState(0);
+  const [name, setName] = useState('');
+  const [kind, setKind] = useState<DocumentKind>('statement');
+  const [mode, setMode] = useState<Mode>('recurring');
+  const [frequency, setFrequency] = useState<Frequency>('monthly');
+  const [selected, setSelected] = useState<number[]>([]);
+  const [reviewed, setReviewed] = useState(false);
+  const [search, setSearch] = useState('');
+  const [limit, setLimit] = useState(20);
+  const [preview, setPreview] = useState<SourceDocument | null>(null);
+  const [monitor, setMonitor] = useState(true);
+  const [day, setDay] = useState('28');
+  const [grace, setGrace] = useState('7');
+  const [dueStart, setDueStart] = useState('');
+  const [dueEnd, setDueEnd] = useState('');
+  const [importance, setImportance] = useState<'routine' | 'important' | 'critical'>('routine');
+  const [titleTemplate, setTitleTemplate] = useState('{correspondent} - {period}');
+  const [acquisitionId, setAcquisitionId] = useState('');
+  const [acquisitionNotes, setAcquisitionNotes] = useState('');
+  const [saving, setSaving] = useState(false);
+  const [enableSource, setEnableSource] = useState(false);
+  const [pending, setPending] = useState<{ requestId: string; body?: object } | null>(null);
+  const recoveryKey = `guided-series-request:${sourceId}`;
+
+  useEffect(() => {
+    const stored = sessionStorage.getItem(recoveryKey);
+    if (!stored) return;
+    try {
+      const request = JSON.parse(stored) as { requestId: string; body?: object };
+      if (typeof request.requestId === 'string') setPending(request);
+    } catch {
+      setPending({ requestId: stored });
+    }
+  }, [recoveryKey]);
+
+  useEffect(() => {
+    let active = true;
+    setLoading(true);
+    setError(null);
+    if (!Number.isInteger(sourceId) || sourceId <= 0) {
+      setError('The source route is invalid.');
+      setLoading(false);
+      return;
+    }
+    void Promise.all([
+      endpoints.documentSources.get(sourceId) as Promise<DocumentSource>,
+      endpoints.documentSources.series(sourceId) as Promise<DocumentSeries[]>,
+      endpoints.documentSources.documents(sourceId) as Promise<SourceDocument[]>,
+      endpoints.documentSources.acquisitionSources() as Promise<AcquisitionSource[]>,
+    ]).then(([nextSource, nextSeries, nextDocuments, nextAcquisition]) => {
+      if (!active) return;
+      setSource(nextSource);
+      setSeries(nextSeries);
+      setDocuments(nextDocuments);
+      setAcquisitionSources(nextAcquisition);
+    }).catch((loadError: unknown) => {
+      if (active) setError(errorMessage(loadError));
+    }).finally(() => {
+      if (active) setLoading(false);
+    });
+    return () => { active = false; };
+  }, [sourceId, loadVersion]);
+
+  const assigned = useMemo(() => new Set(series.flatMap((item) => item.document_ids)), [series]);
+  const matches = useMemo(() => documents
+    .filter((document) => !assigned.has(document.id))
+    .filter((document) => [document.title, document.created, document.document_type, document.account_identifier_display, ...document.tags, String(document.id)]
+      .filter(Boolean).join(' ').toLowerCase().includes(search.trim().toLowerCase()))
+    .sort((a, b) => {
+      const priority = (document: SourceDocument) => {
+        const type = document.document_type?.toLowerCase() ?? '';
+        if (type.includes(humanize(kind).toLowerCase())) return 0;
+        return type.includes('receipt') && kind !== 'receipt' ? 2 : 1;
+      };
+      return priority(a) - priority(b) || b.created.localeCompare(a.created);
+    }), [assigned, documents, kind, search]);
+  const visible = matches.slice(0, limit);
+  const selectedDocuments = documents.filter((document) => selected.includes(document.id));
+  const accountEvidence = new Set(selectedDocuments.map((document) => document.account_identifier_display).filter(Boolean));
+  const schedule = mode === 'none' ? 'No schedule yet'
+    : mode === 'irregular' ? 'Irregular, without missing-document alerts'
+      : mode === 'one_off' ? `One document${dueEnd ? ` due by ${dueEnd}` : ''}`
+        : `Every ${frequency === 'monthly' ? 'month' : frequency === 'quarterly' ? 'quarter' : 'year'}`;
+  const validTiming = mode === 'none' || mode === 'irregular' || (
+    Number.isInteger(Number(grace)) && grace.trim() !== '' && Number(grace) >= 0 && Number(grace) <= 90
+    && (mode === 'one_off' ? Boolean(dueStart && dueEnd && dueStart <= dueEnd)
+      : day.trim() !== '' && Number.isInteger(Number(day)) && Number(day) >= 1 && Number(day) <= 31)
+  );
+  const monitoring = monitor && mode !== 'none' && mode !== 'irregular';
+  const unsupportedCadence = mode === 'recurring' && frequency !== 'monthly';
+  const needsSourceConfirmation = monitoring && source?.disposition !== 'expectations_configured';
+
+  const complete = (result: { series: DocumentSeries }) => {
+    sessionStorage.removeItem(recoveryKey);
+    setPending(null);
+    navigate(`/coverage/series/${result.series.id}`, { replace: true });
+  };
+
+  const checkRecovery = async () => {
+    if (!pending) return;
+    setSaving(true);
+    setError(null);
+    try {
+      complete(await endpoints.documentSources.getSeriesSetup(pending.requestId) as { series: DocumentSeries });
+    } catch (recoveryError) {
+      setError(recoveryError instanceof ApiError && recoveryError.status === 404
+        ? 'No completed setup was found yet. Check again before starting another setup; the original request may still be processing.'
+        : `Could not check the saved result: ${errorMessage(recoveryError)}`);
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const submit = async (requestId: string, body: object) => {
+    setSaving(true);
+    setError(null);
+    try {
+      sessionStorage.setItem(recoveryKey, JSON.stringify({ requestId, body }));
+    } catch {
+      setError('Browser session storage is unavailable. Enable it before saving so OWL can safely recover an interrupted request.');
+      setSaving(false);
+      return;
+    }
+    setPending({ requestId, body });
+    try {
+      complete(await endpoints.documentSources.setupSeries(body) as { series: DocumentSeries });
+    } catch (saveError) {
+      if (saveError instanceof ApiError && saveError.status >= 400 && saveError.status < 500 && saveError.status !== 408 && saveError.status !== 409) {
+        sessionStorage.removeItem(recoveryKey);
+        setPending(null);
+        setError(errorMessage(saveError));
+      } else {
+        setError(`The save result is unknown: ${errorMessage(saveError)}. Retry the same request or check its result before starting another setup.`);
+      }
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const save = async () => {
+    if (!source || !name.trim() || !validTiming || saving || unsupportedCadence
+      || (needsSourceConfirmation && !enableSource) || (monitoring && source.lifecycle !== 'active')) return;
+    if (typeof crypto.randomUUID !== 'function') {
+      setError('A secure browser connection is required to save this series safely.');
+      return;
+    }
+    const policy = {
+      name: name.trim(),
+      expectation_mode: mode,
+      status: 'confirmed',
+      cadence: mode === 'recurring' ? {
+        frequency, expected_day: Number(day), availability_delay_days: 0, grace_period_days: 0,
+      } : null,
+      monitoring_mode: monitoring ? (mode === 'one_off' ? 'deadline' : 'presence') : 'none',
+      calendar_rule: mode === 'one_off' ? {
+        rule_type: 'one_off', occurrence_id: `source-${sourceId}-${dueEnd}`, due_start: dueStart, due_end: dueEnd, occurrence_status: 'pending',
+      } : null,
+      grace_period_days: monitoring ? Number(grace) : 0,
+      importance,
+      fulfillment_rule: { match_series: true, match_kind: true, match_calendar_period: monitoring, required_tag_ids: [], required_document_type_id: null },
+      evidence: { source: 'user', reason_codes: ['user_confirmed_series'], confidence: null, sample_size: selected.length, observed_from: null, observed_to: null },
+      title_convention: titleTemplate.trim() ? { template: titleTemplate.trim(), date_basis: 'period', example: null } : null,
+      acquisition_source_id: acquisitionId || null,
+      acquisition_notes: acquisitionNotes.trim() || null,
+    };
+    const requestId = crypto.randomUUID();
+    const body = {
+      request_id: requestId,
+      series: { source_correspondent_id: sourceId, name: name.trim(), kind, document_ids: selected },
+      expectation: mode === 'none' ? null : policy,
+      disposition: needsSourceConfirmation && enableSource ? 'expectations_configured' : null,
+    };
+    await submit(requestId, body);
+  };
+
+  if (loading) return <div className="guided-series-state" role="status">Loading source and documents…</div>;
+  if (!source) return <div className="guided-series-state" role="alert"><p>{error}</p><Button onClick={() => setLoadVersion((value) => value + 1)}>Retry</Button> <Link to="/sources">Back to Document Sources</Link></div>;
+
+  return (
+    <main className="guided-series">
+      <Link to={`/sources/${sourceId}`} className="guided-series-back">← Back to {source.current_name}</Link>
+      <h1>Set up a series</h1>
+      <p>Tell OWL what you expect, then review the documents that may belong together.</p>
+      <div className="guided-series-layout">
+        <nav aria-label="Setup progress"><ol>{['Describe', 'Review matches', 'Confirm'].map((label, index) => (
+          <li key={label} aria-current={step === index ? 'step' : undefined}><span>{index + 1}</span> {label}</li>
+        ))}</ol></nav>
+        <section className="guided-series-panel">
+          {error ? <div className="guided-series-error" role="alert">{error}</div> : null}
+          {pending ? <>
+            <h2>Check the setup result</h2>
+            <p>The save may have completed. Check its result before creating another series.</p>
+            <p>The submitted request is retained in this browser tab for safe retry until its result is known.</p>
+            <div className="guided-series-actions"><Button disabled={saving} onClick={() => void checkRecovery()}>Check saved result</Button>{pending.body ? <Button variant="primary" disabled={saving} onClick={() => void submit(pending.requestId, pending.body!)}>Retry the same request</Button> : null}</div>
+          </> : step === 0 ? <>
+            <h2>What are you looking for?</h2>
+            <p>Start with the context you already have. A linked account does not determine what to expect.</p>
+            <div className="guided-series-context">Paperless correspondent: <strong>{source.current_name}</strong></div>
+            <label>What document do you expect?<input maxLength={200} value={name} onChange={(event) => setName(event.target.value)} /></label>
+            <p className="guided-series-hint">Use your own words. OWL does not search by meaning.</p>
+            <div className="guided-series-fields">
+              <label>Document kind<select value={kind} onChange={(event) => setKind(event.target.value as DocumentKind)}>{['statement', 'tax_document', 'renewal', 'invoice', 'bill', 'record', 'receipt', 'other'].map((value) => <option key={value} value={value}>{humanize(value)}</option>)}</select></label>
+              <label>What should happen?<select value={mode} onChange={(event) => setMode(event.target.value as Mode)}><option value="recurring">Expect a recurring document</option><option value="one_off">Expect one document by a deadline</option><option value="irregular">Keep an irregular series, without alerts</option><option value="none">Create a series without a schedule</option></select></label>
+            </div>
+            {mode === 'recurring' ? <label>How often?<select value={frequency} onChange={(event) => setFrequency(event.target.value as Frequency)}><option value="monthly">Every month</option><option value="quarterly">Every quarter</option><option value="annual">Every year</option></select></label> : null}
+            <div className="guided-series-actions"><Button disabled={!name.trim()} onClick={() => { setSelected([]); setReviewed(false); setStep(2); }}>Continue without history</Button><Button variant="primary" disabled={!name.trim()} onClick={() => setStep(1)}>Find possible matches</Button></div>
+          </> : null}
+          {!pending && step === 1 ? <>
+            <h2>Review possible matches</h2>
+            <p>Select only documents that belong to this particular series. Nothing is added until you confirm.</p>
+            <label>Find documents<input type="search" value={search} onChange={(event) => { setSearch(event.target.value); setLimit(20); }} placeholder="Title, date, kind, tag, account or ID" /></label>
+            <p className="guided-series-hint">Showing unassigned documents by document type, newest first within each group. Account suffixes are evidence, not proof of identity. Documents already in a series can be managed in its membership editor.</p>
+            <p className="guided-series-hint">OWL checks these assignments again when you save. Later membership changes may affect them.</p>
+            {series.length ? <details><summary>Existing series</summary>{series.map((item) => <p key={item.id}><Link to={`/coverage/series/${item.id}`}>{item.name}</Link> · {item.document_ids.length} documents</p>)}</details> : null}
+            <SourceDocumentList documents={visible} selected={selected} onToggle={(id) => { setReviewed(false); setSelected((current) => current.includes(id) ? current.filter((item) => item !== id) : [...current, id]); }} onPreview={setPreview} />
+            {!matches.length ? <p>No unassigned documents match. You can create an empty series and add documents later.</p> : null}
+            {visible.length < matches.length ? <Button onClick={() => setLimit((value) => value + 20)}>Show more documents</Button> : null}
+            <p>{selected.length} selected · {matches.length} matching documents</p>
+            {accountEvidence.size > 1 ? <p className="guided-series-warning">Different account identifiers are selected. Only group them if you have verified they belong together.</p> : null}
+            <p className="guided-series-hint">Membership does not confirm which period a document fulfills. Review period matches separately in coverage.</p>
+            {selected.length ? <label className="guided-series-check"><input type="checkbox" checked={reviewed} onChange={(event) => setReviewed(event.target.checked)} /> I reviewed the selected documents and their account evidence.</label> : null}
+            <div className="guided-series-actions"><Button onClick={() => setStep(0)}>Back</Button><Button variant="primary" disabled={selected.length > 0 && !reviewed} onClick={() => setStep(2)}>Continue to settings</Button></div>
+          </> : null}
+          {!pending && step === 2 ? <>
+            <h2>Confirm what OWL should watch for</h2>
+            <p>Your document grouping and missing-document alert are separate decisions.</p>
+            <div className="guided-series-context"><strong>{name}</strong> · {schedule}. {selected.length} selected {selected.length === 1 ? 'document' : 'documents'}.</div>
+            {mode !== 'irregular' && mode !== 'none' ? <label className="guided-series-check"><input type="checkbox" checked={monitor} onChange={(event) => setMonitor(event.target.checked)} /> Monitor for a missing document</label> : <p>No missing-document alerts will be created.</p>}
+            {mode === 'recurring' ? <div className="guided-series-fields"><label>Expected near day of the month<input type="number" min="1" max="31" value={day} onChange={(event) => setDay(event.target.value)} /></label><label>Extra days before alert<input type="number" min="0" max="90" value={grace} onChange={(event) => setGrace(event.target.value)} /></label></div> : null}
+            {mode === 'one_off' ? <div className="guided-series-fields"><label>Due window starts<input type="date" value={dueStart} onChange={(event) => setDueStart(event.target.value)} /></label><label>Due by<input type="date" value={dueEnd} onChange={(event) => setDueEnd(event.target.value)} /></label><label>Extra days before alert<input type="number" min="0" max="90" value={grace} onChange={(event) => setGrace(event.target.value)} /></label></div> : null}
+            {unsupportedCadence ? <p className="guided-series-warning">Quarterly and annual schedules are not available in guided setup yet because their calendar timing needs review. Choose monthly, an irregular series, or no schedule for now.</p> : null}
+            {monitoring && source.lifecycle !== 'active' ? <p className="guided-series-warning">This correspondent is not active. Monitoring cannot be enabled until it is active.</p> : null}
+            {needsSourceConfirmation && source.lifecycle === 'active' ? <label className="guided-series-check"><input type="checkbox" checked={enableSource} onChange={(event) => setEnableSource(event.target.checked)} /> Enable expectations for this correspondent. This may also enable its other confirmed schedules.</label> : null}
+            {mode !== 'none' ? <details><summary>More options: filing and retrieval</summary>
+              <label>Importance<select value={importance} onChange={(event) => setImportance(event.target.value as typeof importance)}><option value="routine">Routine</option><option value="important">Important</option><option value="critical">Critical</option></select></label>
+              <label>Paperless title convention<input value={titleTemplate} onChange={(event) => setTitleTemplate(event.target.value)} /></label>
+              <p className="guided-series-hint">Saving settings does not change Paperless documents.</p>
+              <label>Acquisition source<select value={acquisitionId} onChange={(event) => setAcquisitionId(event.target.value)}><option value="">Not configured</option>{acquisitionSources.map((item) => <option key={item.id} value={item.id}>{humanize(item.channel)} · {humanize(item.delivery_mode)}</option>)}</select></label>
+              <label>Retrieval guidance<textarea rows={3} value={acquisitionNotes} onChange={(event) => setAcquisitionNotes(event.target.value)} /></label>
+            </details> : null}
+            {!validTiming ? <p className="guided-series-warning">Enter a valid due window or a day from 1 to 31 and grace period from 0 to 90 days.</p> : null}
+            <div className="guided-series-actions"><Button disabled={saving} onClick={() => setStep(1)}>Back</Button><Button variant="primary" disabled={saving || !validTiming || unsupportedCadence || (needsSourceConfirmation && !enableSource) || (monitoring && source.lifecycle !== 'active')} onClick={() => void save()}>{saving ? 'Saving…' : 'Create series'}</Button></div>
+            <p className="guided-series-hint">Choices stay while this setup is open. Leaving discards unfinished choices.</p>
+          </> : null}
+        </section>
+        <aside className="guided-series-summary" aria-label="Current choices"><h2>Your choices</h2><p>Updated as you explore.</p><dl><dt>Source</dt><dd>{source.current_name}</dd><dt>Expected document</dt><dd>{name || 'Not described yet'}</dd><dt>Schedule</dt><dd>{schedule}</dd><dt>Selected documents</dt><dd>{selected.length}</dd></dl><p>A series holds documents and settings together. It can start empty; monitoring is optional.</p></aside>
+      </div>
+      {preview ? <SourceDocumentInspector document={preview} documents={visible} onChange={setPreview} onClose={() => setPreview(null)} /> : null}
+    </main>
+  );
+}

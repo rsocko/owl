@@ -222,6 +222,158 @@ describe('Expectation Setup', () => {
     expect(screen.getByLabelText('Document kind')).toBeDisabled();
   });
 
+  it('does not replace unedited policy, nulls, or relationships on confirmation', async () => {
+    const existing = {
+      id: 'existing', source_correspondent_id: 41, series_id: 'series-1', name: 'Monthly statement',
+      kind: 'statement', expectation_mode: 'recurring', status: 'confirmed',
+      cadence: { frequency: 'monthly', expected_day: null, availability_delay_days: 9, grace_period_days: 12 },
+      importance: 'important', monitoring_mode: 'none', grace_period_days: 3,
+      fulfillment_rule: { match_series: true, match_kind: false, match_calendar_period: false, required_tag_ids: [9], required_document_type_id: 42 },
+      title_convention: null, acquisition_source_id: null, acquisition_notes: null,
+      metadata_policy: { all_of: [9] }, escalation_policy: { max_overdue_reminders: 8 },
+      evidence: { source: 'user', reason_codes: ['reviewed'], sample_size: 3 },
+    } as DocumentExpectation;
+    vi.mocked(endpoints.documentSources.expectations).mockResolvedValue([existing]);
+    vi.mocked(endpoints.documentSources.externalSignals).mockResolvedValue([{ id: 'signal-1', display_hint: 'Account', relationship: { source_correspondent_id: 41, expectation_ids: ['existing'] } }]);
+    vi.mocked(endpoints.documentSources.updateExpectation).mockResolvedValue(existing);
+    renderSetup('/sources/41/expectations/new?expectation=existing');
+    await screen.findByRole('heading', { name: 'Edit expectation' });
+    fireEvent.click(screen.getByRole('button', { name: /record acquisition/i }));
+    fireEvent.click(screen.getByRole('button', { name: /confirm policy/i }));
+    expect(await screen.findByText('Source saved')).toBeInTheDocument();
+    expect(endpoints.documentSources.updateExpectation).not.toHaveBeenCalled();
+    expect(endpoints.documentSources.setExternalSignalRelationship).not.toHaveBeenCalled();
+    expect(endpoints.documentSources.setDisposition).not.toHaveBeenCalled();
+  });
+
+  it('updates a name without altering untouched fields even when their displayed defaults differ', async () => {
+    const existing: DocumentExpectation = {
+      id: 'existing', source_correspondent_id: 41, series_id: null, name: 'Notice',
+      kind: 'statement', expectation_mode: 'recurring', status: 'confirmed',
+      cadence: { frequency: 'annual', expected_day: null, availability_delay_days: 4, grace_period_days: 9 },
+      importance: 'important', monitoring_mode: 'none', grace_period_days: 2,
+      title_convention: null, acquisition_notes: null,
+      evidence: { source: 'user', reason_codes: ['reviewed'], sample_size: 1 },
+    };
+    vi.mocked(endpoints.documentSources.expectations).mockResolvedValue([existing]);
+    vi.mocked(endpoints.documentSources.updateExpectation).mockResolvedValue({ ...existing, name: 'New notice' });
+    renderSetup('/sources/41/expectations/new?expectation=existing');
+    await screen.findByRole('heading', { name: 'Edit expectation' });
+    fireEvent.change(screen.getByLabelText('Expectation name'), { target: { value: 'New notice' } });
+    fireEvent.click(screen.getByRole('button', { name: /record acquisition/i }));
+    fireEvent.click(screen.getByRole('button', { name: /confirm policy/i }));
+    await waitFor(() => expect(endpoints.documentSources.updateExpectation).toHaveBeenCalledWith('existing', { name: 'New notice' }));
+    expect(endpoints.documentSources.setDisposition).not.toHaveBeenCalled();
+  });
+
+  it('blocks incompatible mode changes without changing policy or source disposition', async () => {
+    const existing: DocumentExpectation = {
+      id: 'existing', source_correspondent_id: 41, series_id: 'series-1', name: 'Monthly statement',
+      kind: 'statement', expectation_mode: 'recurring', status: 'confirmed',
+      cadence: { frequency: 'monthly', expected_day: 15, availability_delay_days: 4, grace_period_days: 9 },
+      importance: 'routine', monitoring_mode: 'presence', grace_period_days: 2,
+      evidence: { source: 'user', reason_codes: ['reviewed'], sample_size: 1 },
+    };
+    vi.mocked(endpoints.documentSources.expectations).mockResolvedValue([existing]);
+    renderSetup('/sources/41/expectations/new?expectation=existing');
+    await screen.findByRole('heading', { name: 'Edit expectation' });
+    fireEvent.click(screen.getByRole('button', { name: /decide whether it returns/i }));
+    fireEvent.click(screen.getByRole('button', { name: /^Irregular/i }));
+    fireEvent.click(screen.getByRole('button', { name: /record acquisition/i }));
+    fireEvent.click(screen.getByRole('button', { name: /confirm policy/i }));
+    expect(await screen.findByRole('alert')).toHaveTextContent(/would require clearing or replacing existing cadence, calendar, or monitoring settings/i);
+    expect(endpoints.documentSources.updateExpectation).not.toHaveBeenCalled();
+    expect(endpoints.documentSources.setDisposition).not.toHaveBeenCalled();
+  });
+
+  it('allows a lossless mode change without changing other policy or source disposition', async () => {
+    const existing: DocumentExpectation = {
+      id: 'existing', source_correspondent_id: 41, series_id: 'series-1', name: 'Statement',
+      kind: 'statement', expectation_mode: 'recurring', status: 'confirmed',
+      cadence: { frequency: 'monthly', expected_day: 15, availability_delay_days: 4, grace_period_days: 9 },
+      importance: 'routine', monitoring_mode: 'presence', grace_period_days: 2,
+      evidence: { source: 'user', reason_codes: [], sample_size: 1 },
+    };
+    vi.mocked(endpoints.documentSources.expectations).mockResolvedValue([existing]);
+    vi.mocked(endpoints.documentSources.updateExpectation).mockResolvedValue({ ...existing, expectation_mode: 'periodic' });
+    renderSetup('/sources/41/expectations/new?expectation=existing');
+    await screen.findByRole('heading', { name: 'Edit expectation' });
+    fireEvent.click(screen.getByRole('button', { name: /decide whether it returns/i }));
+    fireEvent.click(screen.getByRole('button', { name: /^Periodic/i }));
+    fireEvent.click(screen.getByRole('button', { name: /record acquisition/i }));
+    fireEvent.click(screen.getByRole('button', { name: /confirm policy/i }));
+    await waitFor(() => expect(endpoints.documentSources.updateExpectation).toHaveBeenCalledWith('existing', { expectation_mode: 'periodic' }));
+    expect(endpoints.documentSources.setDisposition).not.toHaveBeenCalled();
+  });
+
+  it('updates only deliberately edited cadence, grace, and title fields while preserving nested data', async () => {
+    const existing: DocumentExpectation = {
+      id: 'existing', source_correspondent_id: 41, series_id: 'series-1', name: 'Monthly statement',
+      kind: 'statement', expectation_mode: 'recurring', status: 'confirmed',
+      cadence: { frequency: 'monthly', expected_day: null, availability_delay_days: 9, grace_period_days: 12 },
+      importance: 'important', monitoring_mode: 'presence', grace_period_days: 3,
+      title_convention: { template: '{correspondent} - {period}', date_basis: 'document_date', example: 'Old example' },
+      evidence: { source: 'user', reason_codes: ['reviewed'], sample_size: 3 },
+    };
+    vi.mocked(endpoints.documentSources.expectations).mockResolvedValue([existing]);
+    vi.mocked(endpoints.documentSources.updateExpectation).mockResolvedValue(existing);
+    renderSetup('/sources/41/expectations/new?series=series-1');
+    await screen.findByRole('heading', { name: 'Edit expectation' });
+    fireEvent.click(screen.getByRole('button', { name: /define when it is missing/i }));
+    fireEvent.click(screen.getByRole('button', { name: 'Annual' }));
+    fireEvent.change(screen.getByLabelText('Grace period'), { target: { value: '6' } });
+    fireEvent.click(screen.getByRole('button', { name: /set filing policy/i }));
+    fireEvent.change(screen.getByLabelText('Paperless title convention'), { target: { value: '{kind} - {period}' } });
+    fireEvent.click(screen.getByRole('button', { name: /record acquisition/i }));
+    fireEvent.click(screen.getByRole('button', { name: /confirm policy/i }));
+    await waitFor(() => expect(endpoints.documentSources.updateExpectation).toHaveBeenCalledWith('existing', {
+      cadence: { frequency: 'annual', expected_day: null, availability_delay_days: 9, grace_period_days: 12 },
+      grace_period_days: 6,
+      title_convention: { template: '{kind} - {period}', date_basis: 'document_date', example: 'Old example' },
+    }));
+  });
+
+  it('preserves one-off occurrence identity and status when editing its due window', async () => {
+    const existing: DocumentExpectation = {
+      id: 'one-off', source_correspondent_id: 41, series_id: 'series-1', name: 'Renewal',
+      kind: 'statement', expectation_mode: 'one_off', status: 'confirmed',
+      calendar_rule: { rule_type: 'one_off', occurrence_id: 'original', due_start: '2026-01-01', due_end: '2026-01-31', occurrence_status: 'cancelled' },
+      importance: 'routine', monitoring_mode: 'deadline', grace_period_days: 5,
+      evidence: { source: 'user', reason_codes: [], sample_size: 0 },
+    };
+    vi.mocked(endpoints.documentSources.expectations).mockResolvedValue([existing]);
+    vi.mocked(endpoints.documentSources.updateExpectation).mockResolvedValue(existing);
+    renderSetup('/sources/41/expectations/new?expectation=one-off');
+    await screen.findByRole('heading', { name: 'Edit expectation' });
+    fireEvent.click(screen.getByRole('button', { name: /define when it is missing/i }));
+    fireEvent.change(screen.getByLabelText('Due window ends'), { target: { value: '2026-02-28' } });
+    fireEvent.click(screen.getByRole('button', { name: /record acquisition/i }));
+    fireEvent.click(screen.getByRole('button', { name: /confirm policy/i }));
+    await waitFor(() => expect(endpoints.documentSources.updateExpectation).toHaveBeenCalledWith('one-off', {
+      calendar_rule: { rule_type: 'one_off', occurrence_id: 'original', due_start: '2026-01-01', due_end: '2026-02-28', occurrence_status: 'cancelled' },
+    }));
+  });
+
+  it('does not replace a one-off calendar when changing to recurring mode', async () => {
+    const existing: DocumentExpectation = {
+      id: 'one-off', source_correspondent_id: 41, series_id: 'series-1', name: 'Renewal',
+      kind: 'statement', expectation_mode: 'one_off', status: 'confirmed',
+      calendar_rule: { rule_type: 'one_off', occurrence_id: 'original', due_start: '2026-01-01', due_end: '2026-01-31', occurrence_status: 'cancelled' },
+      importance: 'routine', monitoring_mode: 'deadline', grace_period_days: 5,
+      evidence: { source: 'user', reason_codes: [], sample_size: 0 },
+    };
+    vi.mocked(endpoints.documentSources.expectations).mockResolvedValue([existing]);
+    renderSetup('/sources/41/expectations/new?expectation=one-off');
+    await screen.findByRole('heading', { name: 'Edit expectation' });
+    fireEvent.click(screen.getByRole('button', { name: /decide whether it returns/i }));
+    fireEvent.click(screen.getByRole('button', { name: /^Recurring/i }));
+    fireEvent.click(screen.getByRole('button', { name: /record acquisition/i }));
+    fireEvent.click(screen.getByRole('button', { name: /confirm policy/i }));
+    expect(await screen.findByRole('alert')).toHaveTextContent(/no changes were saved/i);
+    expect(endpoints.documentSources.updateExpectation).not.toHaveBeenCalled();
+    expect(endpoints.documentSources.setDisposition).not.toHaveBeenCalled();
+  });
+
   it('saves a source-defined draft without completing the source disposition', async () => {
     vi.mocked(endpoints.documentSources.series).mockResolvedValue([]);
     vi.mocked(endpoints.documentSources.createExpectation).mockResolvedValue({

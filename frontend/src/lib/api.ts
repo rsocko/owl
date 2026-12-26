@@ -177,6 +177,8 @@ export const endpoints = {
       api.post(`/api/sources/${correspondentId}/series-analysis/dismiss`, { document_ids: documentIds }),
     series: (correspondentId?: number) =>
       api.get(`/api/series${correspondentId ? `?correspondent_id=${correspondentId}` : ''}`),
+    setupSeries: (body: unknown) => api.post('/api/series/setup', body),
+    getSeriesSetup: (requestId: string) => api.get(`/api/series/setup-requests/${encodeURIComponent(requestId)}`),
     createSeries: (body: unknown) => api.post('/api/series', body),
     updateSeries: (seriesId: string, body: unknown) => api.patch(`/api/series/${seriesId}`, body),
     previewSeriesCorrection: (seriesId: string, body: unknown) => api.post(`/api/series/${seriesId}/correction/preview`, body),

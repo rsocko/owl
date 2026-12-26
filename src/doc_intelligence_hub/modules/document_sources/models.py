@@ -286,11 +286,8 @@ class SourceSeriesAnalysisResult(CorrespondentAnalysisResult):
     recent_limit: int | None = None
 
 
-class DocumentExpectationCreate(ContractModel):
-    source_correspondent_id: int = Field(gt=0)
-    series_id: str | None = Field(default=None, min_length=1, max_length=64)
+class DocumentExpectationPolicy(ContractModel):
     name: str = Field(min_length=1, max_length=200)
-    kind: DocumentKind
     expectation_mode: ExpectationMode
     status: ExpectationStatus = "suggested"
     cadence: Cadence | None = None
@@ -308,7 +305,7 @@ class DocumentExpectationCreate(ContractModel):
     acquisition_notes: str | None = Field(default=None, max_length=4000)
 
     @model_validator(mode="after")
-    def validate_policy(self) -> DocumentExpectationCreate:
+    def validate_policy(self) -> DocumentExpectationPolicy:
         if self.expectation_mode in {"irregular", "not_expected"}:
             if self.monitoring_mode != "none":
                 raise ValueError(f"{self.expectation_mode} expectations cannot enable monitoring")
@@ -328,6 +325,16 @@ class DocumentExpectationCreate(ContractModel):
             raise ValueError("only one_off expectations can use a one_off calendar rule")
         if self.monitoring_mode == "deadline" and self.calendar_rule is None:
             raise ValueError("deadline monitoring requires a calendar rule")
+        return self
+
+
+class DocumentExpectationCreate(DocumentExpectationPolicy):
+    source_correspondent_id: int = Field(gt=0)
+    series_id: str | None = Field(default=None, min_length=1, max_length=64)
+    kind: DocumentKind
+
+    @model_validator(mode="after")
+    def validate_series_matching(self) -> DocumentExpectationCreate:
         if self.series_id is None and self.fulfillment_rule.match_series:
             raise ValueError(
                 "expectations without a reviewed series cannot require series matching"
@@ -359,6 +366,33 @@ class DocumentExpectation(DocumentExpectationCreate):
     id: str
     created_at: datetime
     updated_at: datetime
+
+
+class GuidedSeriesSetup(ContractModel):
+    request_id: str = Field(min_length=1, max_length=128)
+    series: DocumentSeriesCreate
+    expectation: DocumentExpectationPolicy | None = None
+    standalone_expectation_id: str | None = Field(default=None, min_length=1, max_length=64)
+    disposition: Literal["expectations_configured"] | None = None
+
+    @model_validator(mode="after")
+    def validate_supported_monitoring(self) -> GuidedSeriesSetup:
+        if self.expectation is not None and self.standalone_expectation_id is not None:
+            raise ValueError("expectation and standalone_expectation_id are mutually exclusive")
+        policy = self.expectation
+        if policy and policy.monitoring_mode != "none" and policy.cadence:
+            if policy.cadence.grace_period_days and policy.grace_period_days:
+                raise ValueError("guided monitoring requires grace in only one policy field")
+        return self
+
+
+class GuidedSeriesSetupResult(ContractModel):
+    series: DocumentSeries
+    expectation: DocumentExpectation | None = None
+
+
+class AttachStandaloneExpectation(ContractModel):
+    expectation_id: str = Field(min_length=1, max_length=64)
 
 
 class ExternalSignalRelationshipUpdate(ContractModel):

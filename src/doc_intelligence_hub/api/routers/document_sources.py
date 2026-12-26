@@ -26,6 +26,7 @@ from doc_intelligence_hub.modules.document_sources.database import (
     SourceDatabase,
 )
 from doc_intelligence_hub.modules.document_sources.models import (
+    AttachStandaloneExpectation,
     CoverageEvaluationRequest,
     CoverageGraceExtension,
     CoverageNearMatch,
@@ -43,6 +44,8 @@ from doc_intelligence_hub.modules.document_sources.models import (
     ExternalSignalQueueItem,
     ExternalSignalRelationship,
     ExternalSignalRelationshipUpdate,
+    GuidedSeriesSetup,
+    GuidedSeriesSetupResult,
     SeriesAnalysisDismiss,
     SeriesCorrection,
     SeriesCorrectionApply,
@@ -633,6 +636,59 @@ async def dismiss_source_series_candidate(
     finally:
         database.close()
         legacy_database.close()
+
+
+@router.post("/series/setup", response_model=GuidedSeriesSetupResult, status_code=201)
+async def setup_document_series(request: Request, body: GuidedSeriesSetup) -> GuidedSeriesSetupResult:
+    database = _database(request)
+    try:
+        try:
+            existing = database.find_guided_setup(body)
+            if existing is not None:
+                return existing
+            if body.series.document_ids:
+                client = make_paperless_client(request, timeout=60.0)
+                try:
+                    documents = await client.list_documents(
+                        correspondent_id=body.series.source_correspondent_id
+                    )
+                finally:
+                    await client.aclose()
+                if not set(body.series.document_ids).issubset({item["id"] for item in documents}):
+                    raise ValueError("selected documents no longer belong to this source")
+            return database.create_guided_setup(body)
+        except (KeyError, ValueError) as exc:
+            _domain_error(exc)
+    finally:
+        database.close()
+
+
+@router.get("/series/setup-requests/{request_id}", response_model=GuidedSeriesSetupResult)
+async def get_series_setup_request(request: Request, request_id: str) -> GuidedSeriesSetupResult:
+    database = _database(request)
+    try:
+        result = database.get_guided_setup(request_id)
+        if result is None:
+            raise_api_error(404, "series_setup_not_found", "Series setup request not found.")
+        return result
+    finally:
+        database.close()
+
+
+@router.post(
+    "/series/{series_id}/attach-expectation", response_model=DocumentExpectation
+)
+async def attach_standalone_expectation(
+    request: Request, series_id: str, body: AttachStandaloneExpectation
+) -> DocumentExpectation:
+    database = _database(request)
+    try:
+        try:
+            return database.attach_standalone_expectation(series_id, body.expectation_id)
+        except (KeyError, ValueError) as exc:
+            _domain_error(exc)
+    finally:
+        database.close()
 
 
 @router.post("/series", response_model=DocumentSeries, status_code=201)

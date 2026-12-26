@@ -1,5 +1,6 @@
 import json
 import sqlite3
+from concurrent.futures import ThreadPoolExecutor
 from datetime import date
 
 import pytest
@@ -11,6 +12,8 @@ from doc_intelligence_hub.modules.document_sources.models import (
     DocumentSeriesUpdate,
     DocumentSourceUpdate,
     ExternalSignalRelationshipUpdate,
+    GuidedSeriesSetup,
+    GuidedSeriesSetupResult,
     SeriesCorrection,
     SeriesMatchResolution,
     SourceReopenRequest,
@@ -831,5 +834,358 @@ def test_new_policy_uses_one_grace_field_without_double_counting(tmp_path) -> No
         stored = database.get_expectation(expectation.id)
         assert stored.cadence.grace_period_days == 0
         assert stored.grace_period_days == 7
+    finally:
+        database.close()
+
+
+def test_guided_setup_rolls_back_after_disposition_failure(tmp_path, monkeypatch) -> None:
+    database = _database(tmp_path)
+    try:
+        _sync_bank(database)
+        setup = GuidedSeriesSetup.model_validate(
+            {
+                "request_id": "atomic",
+                "series": {"source_correspondent_id": 42, "name": "New", "kind": "record"},
+                "expectation": {
+                    "name": "Policy",
+                    "expectation_mode": "irregular",
+                    "status": "confirmed",
+                    "evidence": {"source": "user"},
+                },
+                "disposition": "expectations_configured",
+            }
+        )
+        original_event = database._event
+
+        def fail_event(*args, **kwargs):
+            raise RuntimeError("event write failed")
+
+        monkeypatch.setattr(database, "_event", fail_event)
+        with pytest.raises(RuntimeError, match="event write failed"):
+            database.create_guided_setup(setup)
+        assert database.list_series() == []
+        assert database.list_expectations() == []
+        assert database.get_source(42).review_state == "needs_review"
+        assert database.get_guided_setup("atomic") is None
+        monkeypatch.setattr(database, "_event", original_event)
+        assert database.create_guided_setup(setup).expectation is not None
+    finally:
+        database.close()
+
+
+def test_concurrent_guided_setup_retries_create_one_result(tmp_path) -> None:
+    database = _database(tmp_path)
+    _sync_bank(database)
+    database.close()
+    setup = GuidedSeriesSetup.model_validate(
+        {
+            "request_id": "concurrent",
+            "series": {"source_correspondent_id": 42, "name": "New", "kind": "record"},
+        }
+    )
+    barrier = Barrier(2)
+
+    def create():
+        db = _database(tmp_path)
+        try:
+            db.connect()
+            barrier.wait(timeout=10)
+            return db.create_guided_setup(setup)
+        finally:
+            db.close()
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        results = list(pool.map(lambda _: create(), range(2)))
+    assert results[0] == results[1]
+    database = _database(tmp_path)
+    try:
+        assert len(database.list_series()) == 1
+    finally:
+        database.close()
+
+
+def test_guided_setup_attachment_rollback_and_history(tmp_path, monkeypatch) -> None:
+    database = _database(tmp_path)
+    try:
+        _sync_bank(database)
+        standalone = database.create_expectation(
+            DocumentExpectationCreate(
+                source_correspondent_id=42,
+                name="Monthly",
+                kind="statement",
+                expectation_mode="recurring",
+                status="confirmed",
+                cadence=Cadence(frequency="monthly"),
+                monitoring_mode="presence",
+                fulfillment_rule=FulfillmentRule(match_series=False),
+                evidence=ExpectationEvidence(source="user"),
+            )
+        )
+        database.set_external_relationship(
+            "signal",
+            ExternalSignalRelationshipUpdate(
+                source_correspondent_id=42,
+                expectation_ids=[standalone.id],
+                resolution="linked",
+            ),
+        )
+        database.update_source(42, DocumentSourceUpdate(disposition="expectations_configured"))
+        occurrence = database.evaluate_coverage(date(2026, 1, 31), date(2026, 1, 1))[0]
+        fulfilled = database.reassign_occurrence_document(
+            occurrence.id, 501, date(2026, 1, 15), as_of=date(2026, 1, 31)
+        )
+        conn = database.connect()
+        conn.execute("BEGIN IMMEDIATE")
+        series = database.create_series(
+            DocumentSeriesCreate(source_correspondent_id=42, name="Temporary", kind="statement")
+        )
+        conn.execute(
+            """CREATE TEMP TRIGGER fail_attachment BEFORE INSERT ON standalone_occurrence_attachments
+               BEGIN SELECT RAISE(ABORT, 'attachment write failed'); END"""
+        )
+        with pytest.raises(sqlite3.IntegrityError, match="attachment write failed"):
+            database.attach_standalone_expectation(series.id, standalone.id)
+        assert database.get_expectation(standalone.id) == standalone
+        conn.rollback()
+        setup = GuidedSeriesSetup.model_validate(
+            {
+                "request_id": "attach-atomic",
+                "series": {"source_correspondent_id": 42, "name": "New", "kind": "statement"},
+                "standalone_expectation_id": standalone.id,
+                "disposition": "expectations_configured",
+            }
+        )
+        original_event = database._event
+
+        def fail_event(*args, **kwargs):
+            raise RuntimeError("event write failed")
+
+        monkeypatch.setattr(database, "_event", fail_event)
+        with pytest.raises(RuntimeError, match="event write failed"):
+            database.create_guided_setup(setup)
+        assert database.list_series() == []
+        assert database.get_expectation(standalone.id) == standalone
+        assert database.get_occurrence_detail(fulfilled.id).occurrence == fulfilled
+        assert database.get_guided_setup(setup.request_id) is None
+        assert database.connect().execute(
+            "SELECT COUNT(*) FROM standalone_occurrence_attachments"
+        ).fetchone()[0] == 0
+
+        monkeypatch.setattr(database, "_event", original_event)
+        result = database.create_guided_setup(setup)
+        assert result.expectation.id == standalone.id
+        assert result.expectation.series_id == result.series.id
+        assert database.create_guided_setup(setup) == result
+        assert database.get_external_relationship("signal").expectation_ids == [standalone.id]
+        evaluated = database.evaluate_coverage(date(2026, 1, 31), date(2026, 1, 1))
+        assert evaluated[0].fulfilled_document_id == 501
+    finally:
+        database.close()
+
+
+def test_guided_attachment_preserves_existing_cadence_and_evaluated_history(
+    tmp_path, frequency, monitoring_mode
+) -> None:
+    database = _database(tmp_path)
+    try:
+        _sync_bank(database)
+        standalone = database.create_expectation(
+            DocumentExpectationCreate(
+                source_correspondent_id=42,
+                name="Existing schedule",
+                kind="statement",
+                expectation_mode="recurring",
+                status="confirmed",
+                cadence=Cadence(frequency=frequency, expected_day=15),
+                monitoring_mode=monitoring_mode,
+                fulfillment_rule=FulfillmentRule(match_series=False),
+                evidence=ExpectationEvidence(source="user"),
+                acquisition_notes="Preserve these settings",
+            )
+        )
+        database.set_external_relationship(
+            "signal",
+            ExternalSignalRelationshipUpdate(
+                source_correspondent_id=42,
+                expectation_ids=[standalone.id],
+                resolution="linked",
+            ),
+        )
+        database.update_source(42, DocumentSourceUpdate(disposition="expectations_configured"))
+        start, as_of = date(2025, 1, 1), date(2026, 12, 1)
+        occurrences = database.evaluate_coverage(as_of, start)
+        assert len(occurrences) >= 2
+        database.reassign_occurrence_document(
+            occurrences[0].id, 501, date(2025, 1, 15), as_of=as_of
+        )
+        before = database.evaluate_coverage(as_of, start)
+        setup = GuidedSeriesSetup.model_validate(
+            {
+                "request_id": "attach-existing",
+                "series": {
+                    "source_correspondent_id": 42,
+                    "name": "Reviewed series",
+                    "kind": "statement",
+                    "document_ids": [101],
+                },
+                "standalone_expectation_id": standalone.id,
+            }
+        )
+        result = database.create_guided_setup(setup)
+        assert result.expectation.model_dump(exclude={"series_id", "updated_at"}) == (
+            standalone.model_dump(exclude={"series_id", "updated_at"})
+        )
+        assert result.expectation.series_id == result.series.id
+        assert database.create_guided_setup(setup) == result
+        assert database.get_external_relationship("signal").expectation_ids == [standalone.id]
+        after = database.evaluate_coverage(as_of, start)
+        assert [item.model_dump(exclude={"evaluated_at"}) for item in after] == [
+            item.model_dump(exclude={"evaluated_at"}) for item in before
+        ]
+    finally:
+        database.close()
+
+
+def test_guided_setup_retry_accepts_request_saved_before_attachment_field(tmp_path) -> None:
+    database = _database(tmp_path)
+    try:
+        _sync_bank(database)
+        setup = GuidedSeriesSetup.model_validate(
+            {
+                "request_id": "old-request",
+                "series": {"source_correspondent_id": 42, "name": "New", "kind": "record"},
+            }
+        )
+        result = database.create_guided_setup(setup)
+        old_request = setup.model_dump(mode="json", exclude={"standalone_expectation_id"})
+        with database.connect() as conn:
+            conn.execute(
+                "UPDATE guided_series_setup_requests SET request_json = ? WHERE request_id = ?",
+                (json.dumps(old_request), setup.request_id),
+            )
+        assert database.create_guided_setup(setup) == result
+        assert len(database.list_series()) == 1
+    finally:
+        database.close()
+
+
+def test_guided_setup_replays_previously_committed_unmonitored_annual_policy(tmp_path) -> None:
+    database = _database(tmp_path)
+    try:
+        _sync_bank(database)
+        setup = GuidedSeriesSetup.model_validate(
+            {
+                "request_id": "previous-annual",
+                "series": {"source_correspondent_id": 42, "name": "Annual", "kind": "record"},
+                "expectation": {
+                    "name": "Annual",
+                    "expectation_mode": "recurring",
+                    "status": "confirmed",
+                    "cadence": {"frequency": "annual"},
+                    "monitoring_mode": "none",
+                    "evidence": {"source": "user"},
+                },
+            }
+        )
+        series = database.create_series(setup.series)
+        expectation = database.create_expectation(
+            DocumentExpectationCreate(
+                **setup.expectation.model_dump(),
+                source_correspondent_id=42,
+                series_id=series.id,
+                kind="record",
+            )
+        )
+        result = GuidedSeriesSetupResult(series=series, expectation=expectation)
+        with database.connect() as conn:
+            conn.execute(
+                """INSERT INTO guided_series_setup_requests
+                   (deployment_id, request_id, request_json, result_json) VALUES (?, ?, ?, ?)""",
+                (DEPLOYMENT_ID, setup.request_id, setup.model_dump_json(), result.model_dump_json()),
+            )
+        assert database.create_guided_setup(setup) == result
+        assert database.get_guided_setup(setup.request_id) == result
+        assert len(database.list_series()) == 1
+    finally:
+        database.close()
+
+
+def test_attach_standalone_preserves_policy_links_and_coverage_history(tmp_path) -> None:
+    database = _database(tmp_path)
+    try:
+        _sync_bank(database)
+        standalone = database.create_expectation(
+            DocumentExpectationCreate(
+                source_correspondent_id=42,
+                name="Tax form",
+                kind="tax_document",
+                expectation_mode="periodic",
+                status="confirmed",
+                cadence=Cadence(frequency="annual", expected_day=15),
+                monitoring_mode="presence",
+                fulfillment_rule=FulfillmentRule(match_series=False),
+                evidence=ExpectationEvidence(source="user"),
+                acquisition_notes="Keep this note",
+            )
+        )
+        database.set_external_relationship(
+            "signal",
+            ExternalSignalRelationshipUpdate(
+                source_correspondent_id=42,
+                expectation_ids=[standalone.id],
+                resolution="linked",
+            ),
+        )
+        database.update_source(42, DocumentSourceUpdate(disposition="expectations_configured"))
+        occurrences = database.evaluate_coverage(
+            as_of=date(2026, 12, 1), horizon_start=date(2026, 1, 1)
+        )
+        assert occurrences
+        fulfilled = database.reassign_occurrence_document(
+            occurrences[0].id, 501, date(2026, 1, 15), as_of=date(2026, 12, 1)
+        )
+        series = _series(database, kind="tax_document")
+        attached = database.attach_standalone_expectation(series.id, standalone.id)
+        assert attached.model_dump(exclude={"series_id", "updated_at"}) == standalone.model_dump(
+            exclude={"series_id", "updated_at"}
+        )
+        assert attached.series_id == series.id
+        assert database.attach_standalone_expectation(series.id, standalone.id) == attached
+        assert database.get_external_relationship("signal").expectation_ids == [standalone.id]
+        assert database.get_occurrence_detail(fulfilled.id).occurrence == fulfilled
+        reevaluated = database.evaluate_coverage(
+            as_of=date(2026, 12, 1), horizon_start=date(2026, 1, 1)
+        )
+        assert next(item for item in reevaluated if item.id == fulfilled.id).fulfilled_document_id == 501
+        assert database.connect().execute(
+            "SELECT period_key, document_date FROM document_series_members_v2 WHERE series_id = ?",
+            (series.id,),
+        ).fetchall()[0][:] == (None, None)
+        database.record_series_member_period(
+            series.id, 101, date(2026, 1, 16), fulfilled.period_key
+        )
+        reevaluated = database.evaluate_coverage(
+            as_of=date(2026, 12, 1), horizon_start=date(2026, 1, 1)
+        )
+        assert next(item for item in reevaluated if item.id == fulfilled.id).fulfilled_document_id == 501
+        reassigned = database.reassign_occurrence_document(
+            fulfilled.id, 102, date(2026, 1, 17), as_of=date(2026, 12, 1)
+        )
+        assert reassigned.fulfilled_document_id == 102
+
+        other = database.create_expectation(
+            DocumentExpectationCreate(
+                source_correspondent_id=42,
+                name="Second policy",
+                kind="tax_document",
+                expectation_mode="irregular",
+                fulfillment_rule=FulfillmentRule(match_series=False),
+                evidence=ExpectationEvidence(source="user"),
+            )
+        )
+        with pytest.raises(ValueError, match="already has"):
+            database.attach_standalone_expectation(series.id, other.id)
+        assert database.get_expectation(other.id) == other
+        assert len(database.list_expectations(42)) == 2
     finally:
         database.close()

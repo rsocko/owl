@@ -182,6 +182,284 @@ def _configure_database(app, tmp_path) -> str:
     return database_path
 
 
+def test_guided_series_setup_is_atomic_idempotent_and_recoverable(
+    client, app, mock_paperless, tmp_path
+) -> None:
+    _configure_database(app, tmp_path)
+    mock_paperless.list_correspondents.return_value = [{"id": 42, "name": "Example Bank"}]
+    mock_paperless.list_documents.return_value = [{"id": 1}, {"id": 2}]
+    client.post("/api/sources/sync")
+    body = {
+        "request_id": "setup-1",
+        "series": {
+            "source_correspondent_id": 42,
+            "name": "Tax forms",
+            "kind": "tax_document",
+            "document_ids": [2, 1],
+        },
+        "expectation": {
+            "name": "2026 tax form",
+            "expectation_mode": "one_off",
+            "status": "confirmed",
+            "monitoring_mode": "deadline",
+            "calendar_rule": {
+                "rule_type": "one_off",
+                "occurrence_id": "tax-2026",
+                "due_start": "2026-03-01",
+                "due_end": "2026-03-31",
+                "occurrence_status": "pending",
+            },
+            "evidence": {"source": "user"},
+        },
+        "disposition": "expectations_configured",
+    }
+    created = client.post("/api/series/setup", json=body)
+    assert created.status_code == 201, created.text
+    result = created.json()
+    assert result["series"]["document_ids"] == [1, 2]
+    assert result["expectation"]["series_id"] == result["series"]["id"]
+    assert client.get("/api/sources/42").json()["disposition"] == "expectations_configured"
+    mock_paperless.list_documents.side_effect = RuntimeError("offline")
+    assert client.post("/api/series/setup", json=body).json() == result
+    assert client.get("/api/series/setup-requests/setup-1").json() == result
+    assert client.post("/api/series/setup", json={**body, "disposition": None}).status_code == 409
+    assert len(client.get("/api/series?correspondent_id=42").json()) == 1
+    assert len(client.get("/api/expectations?correspondent_id=42").json()) == 1
+    mock_paperless.list_documents.side_effect = None
+
+    failed = client.post(
+        "/api/series/setup",
+        json={
+            "request_id": "failed",
+            "series": {"source_correspondent_id": 42, "name": "Empty", "kind": "record"},
+            "expectation": {
+                "name": "Invalid acquisition",
+                "expectation_mode": "irregular",
+                "evidence": {"source": "user"},
+                "acquisition_source_id": "missing",
+            },
+        },
+    )
+    assert failed.status_code == 404
+    assert client.get("/api/series/setup-requests/failed").status_code == 404
+    assert len(client.get("/api/series?correspondent_id=42").json()) == 1
+    empty = client.post(
+        "/api/series/setup",
+        json={
+            "request_id": "empty",
+            "series": {"source_correspondent_id": 42, "name": "Empty", "kind": "record"},
+        },
+    )
+    assert empty.status_code == 201
+    assert empty.json()["expectation"] is None
+    assert empty.json()["series"]["document_ids"] == []
+
+
+def test_guided_setup_rolls_back_when_disposition_is_invalid(
+    client, app, mock_paperless, tmp_path
+) -> None:
+    _configure_database(app, tmp_path)
+    mock_paperless.list_correspondents.return_value = [{"id": 42, "name": "Bank"}]
+    client.post("/api/sources/sync")
+    response = client.post(
+        "/api/series/setup",
+        json={
+            "request_id": "invalid-disposition",
+            "series": {"source_correspondent_id": 42, "name": "Empty", "kind": "record"},
+            "disposition": "expectations_configured",
+        },
+    )
+    assert response.status_code == 409
+    assert client.get("/api/series?correspondent_id=42").json() == []
+    assert client.get("/api/sources/42").json()["review_state"] == "needs_review"
+
+
+def test_guided_setup_rejects_unreliable_cadence(client, app, mock_paperless, tmp_path):
+    _configure_database(app, tmp_path)
+    mock_paperless.list_correspondents.return_value = [{"id": 42, "name": "Bank"}]
+    client.post("/api/sources/sync")
+    body = {
+        "request_id": "unsafe",
+        "series": {"source_correspondent_id": 42, "name": "Policy", "kind": "record"},
+        "expectation": {
+            "name": "Policy",
+            "expectation_mode": "recurring",
+            "status": "confirmed",
+            "monitoring_mode": "presence",
+            "cadence": {"frequency": "quarterly"},
+            "evidence": {"source": "user"},
+        },
+    }
+    assert client.post("/api/series/setup", json=body).status_code == 409
+    body["expectation"]["cadence"] = {"frequency": "annual"}
+    assert client.post("/api/series/setup", json=body).status_code == 409
+    body["expectation"]["monitoring_mode"] = "none"
+    assert client.post("/api/series/setup", json=body).status_code == 409
+    body["expectation"]["cadence"] = {"frequency": "quarterly"}
+    assert client.post("/api/series/setup", json=body).status_code == 409
+    body["expectation"]["monitoring_mode"] = "presence"
+    body["expectation"]["cadence"] = {"frequency": "monthly", "grace_period_days": 5}
+    body["expectation"]["grace_period_days"] = 5
+    assert client.post("/api/series/setup", json=body).status_code == 422
+    assert client.get("/api/series?correspondent_id=42").json() == []
+
+
+def test_guided_attachment_accepts_existing_unmonitored_cadence(
+    client, app, mock_paperless, tmp_path
+):
+    _configure_database(app, tmp_path)
+    mock_paperless.list_correspondents.return_value = [{"id": 42, "name": "Bank"}]
+    client.post("/api/sources/sync")
+    for frequency in ("quarterly", "annual"):
+        expectation = client.post(
+            "/api/expectations",
+            json={
+                "source_correspondent_id": 42,
+                "name": frequency,
+                "kind": "record",
+                "expectation_mode": "recurring",
+                "status": "confirmed",
+                "cadence": {"frequency": frequency},
+                "monitoring_mode": "none",
+                "fulfillment_rule": {"match_series": False},
+                "evidence": {"source": "user"},
+            },
+        )
+        assert expectation.status_code == 201
+        body = {
+            "request_id": frequency,
+            "series": {"source_correspondent_id": 42, "name": frequency, "kind": "record"},
+            "standalone_expectation_id": expectation.json()["id"],
+        }
+        response = client.post("/api/series/setup", json=body)
+        assert response.status_code == 201
+        attached = response.json()["expectation"]
+        assert attached["id"] == expectation.json()["id"]
+        assert attached["cadence"] == expectation.json()["cadence"]
+        assert client.post("/api/series/setup", json=body).json() == response.json()
+    assert len(client.get("/api/series").json()) == 2
+    assert len(client.get("/api/expectations").json()) == 2
+
+
+def test_attach_standalone_expectation_api(client, app, mock_paperless, tmp_path):
+    _configure_database(app, tmp_path)
+    mock_paperless.list_correspondents.return_value = [{"id": 42, "name": "Bank"}]
+    client.post("/api/sources/sync")
+    series = client.post(
+        "/api/series",
+        json={"source_correspondent_id": 42, "name": "Series", "kind": "record"},
+    ).json()
+    expectation = client.post(
+        "/api/expectations",
+        json={
+            "source_correspondent_id": 42,
+            "name": "Existing",
+            "kind": "record",
+            "expectation_mode": "irregular",
+            "fulfillment_rule": {"match_series": False},
+            "evidence": {"source": "user"},
+        },
+    ).json()
+    url = f"/api/series/{series['id']}/attach-expectation"
+    attached = client.post(url, json={"expectation_id": expectation["id"]})
+    assert attached.status_code == 200
+    assert attached.json()["series_id"] == series["id"]
+    assert client.post(url, json={"expectation_id": expectation["id"]}).json() == attached.json()
+
+
+def test_guided_setup_attaches_standalone_and_retry_is_idempotent(
+    client, app, mock_paperless, tmp_path
+):
+    _configure_database(app, tmp_path)
+    mock_paperless.list_correspondents.return_value = [{"id": 42, "name": "Bank"}]
+    client.post("/api/sources/sync")
+    expectation = client.post(
+        "/api/expectations",
+        json={
+            "source_correspondent_id": 42,
+            "name": "Existing",
+            "kind": "record",
+            "expectation_mode": "irregular",
+            "status": "confirmed",
+            "fulfillment_rule": {"match_series": False},
+            "evidence": {"source": "user"},
+            "acquisition_notes": "Preserve this",
+        },
+    ).json()
+    body = {
+        "request_id": "attach-existing",
+        "series": {"source_correspondent_id": 42, "name": "Series", "kind": "record"},
+        "standalone_expectation_id": expectation["id"],
+        "disposition": "expectations_configured",
+    }
+    response = client.post("/api/series/setup", json=body)
+    assert response.status_code == 201, response.text
+    result = response.json()
+    assert result["expectation"]["id"] == expectation["id"]
+    assert result["expectation"]["series_id"] == result["series"]["id"]
+    assert result["expectation"]["acquisition_notes"] == "Preserve this"
+    assert client.get("/api/sources/42").json()["disposition"] == "expectations_configured"
+    assert client.post("/api/series/setup", json=body).json() == result
+    assert client.get("/api/series/setup-requests/attach-existing").json() == result
+    assert len(client.get("/api/series?correspondent_id=42").json()) == 1
+    assert len(client.get("/api/expectations?correspondent_id=42").json()) == 1
+    assert client.post(
+        "/api/series/setup", json={**body, "standalone_expectation_id": "other"}
+    ).status_code == 409
+    assert client.post(
+        "/api/series/setup",
+        json={**body, "expectation": {
+            "name": "Extra",
+            "expectation_mode": "irregular",
+            "evidence": {"source": "user"},
+        }},
+    ).status_code == 422
+
+
+def test_guided_setup_attachment_failures_leave_no_series(client, app, mock_paperless, tmp_path):
+    _configure_database(app, tmp_path)
+    mock_paperless.list_correspondents.return_value = [
+        {"id": 42, "name": "Bank"}, {"id": 84, "name": "Other"}
+    ]
+    client.post("/api/sources/sync")
+    expectation = client.post(
+        "/api/expectations",
+        json={
+            "source_correspondent_id": 42,
+            "name": "Existing",
+            "kind": "record",
+            "expectation_mode": "irregular",
+            "fulfillment_rule": {"match_series": False},
+            "evidence": {"source": "user"},
+        },
+    ).json()
+    body = {
+        "request_id": "bad-attachment",
+        "series": {"source_correspondent_id": 84, "name": "Series", "kind": "record"},
+        "standalone_expectation_id": expectation["id"],
+    }
+    assert client.post("/api/series/setup", json=body).status_code == 409
+    body["series"] = {"source_correspondent_id": 42, "name": "Series", "kind": "statement"}
+    assert client.post("/api/series/setup", json=body).status_code == 409
+    body["series"]["kind"] = "record"
+    body["standalone_expectation_id"] = "missing"
+    assert client.post("/api/series/setup", json=body).status_code == 404
+    assert client.get("/api/series").json() == []
+    assert client.get("/api/series/setup-requests/bad-attachment").status_code == 404
+    assert client.get("/api/expectations").json() == [expectation]
+    original = client.post(
+        "/api/series",
+        json={"source_correspondent_id": 42, "name": "Original", "kind": "record"},
+    ).json()
+    assert client.post(
+        f"/api/series/{original['id']}/attach-expectation",
+        json={"expectation_id": expectation["id"]},
+    ).status_code == 200
+    body["standalone_expectation_id"] = expectation["id"]
+    assert client.post("/api/series/setup", json=body).status_code == 409
+    assert [item["id"] for item in client.get("/api/series").json()] == [original["id"]]
+
+
 def test_document_source_expectation_and_coverage_api(
     client, app, mock_paperless, tmp_path
 ) -> None:

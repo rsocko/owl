@@ -151,7 +151,7 @@ export default function DocumentSeriesDetail() {
       <Link to="/coverage" className="coverage-text-link"><ArrowLeft /> Back to Document Coverage</Link>
       <header>
         <div><h1>{series.name}</h1><p>{humanize(series.kind)} series · membership revision {series.membership_revision}</p></div>
-        <Link className="coverage-primary-link" to={`/sources/${series.source_correspondent_id}/expectations/new`}>Configure monitoring policy</Link>
+        <Link className="coverage-primary-link" to={`/coverage/series/${series.id}/settings`}>Series settings</Link>
       </header>
       <section className="series-policy-boundary">
         <strong>Membership and policy are separate</strong>
