@@ -119,8 +119,12 @@ and Coverage routes remain available; the new views do not yet replace them or
 implement all prototype interactions. `/correspondents-home/:correspondentId`
 provides a source workspace with series, individually reviewable schedules,
 actual evaluated coverage periods, document previews and source evidence dates.
-Selected/recent-only deterministic analysis, category, payment and notification
-activity, and AI analysis integration are not yet available there.
+Evidence-based analysis supports all, selected, or recent documents when the
+scoped-analysis backend is installed. Optional AI analysis requires disclosure
+and explicit consent. Both expose suggestions for review; selected unassigned
+documents can be explicitly added to an existing same-kind series or used to
+create a series through the idempotent setup endpoint, without a schedule.
+Category, payment and notification activity are not yet available there.
 
 The design interview selected:
 

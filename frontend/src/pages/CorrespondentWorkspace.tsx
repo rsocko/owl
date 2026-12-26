@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { SourceDocumentInspector, SourceDocumentList } from '../components/SourceDocumentEvidence';
+import CorrespondentAnalysis from '../components/CorrespondentAnalysis';
 import { Button } from '../components/ui';
 import { endpoints } from '../lib/api';
 import { formatDate, humanize, type CoverageOccurrence, type DocumentExpectation, type DocumentSeries, type SourceDocument } from '../lib/documentSources';
@@ -46,6 +47,7 @@ export default function CorrespondentWorkspace() {
   const [preview, setPreview] = useState<SourceDocument | null>(null);
   const [view, setView] = useState<'series' | 'timeline' | 'documents'>('series');
   const [search, setSearch] = useState('');
+  const [analysisMessage, setAnalysisMessage] = useState<string | null>(null);
   const source = data?.sources.find((item) => item.correspondent_id === sourceId);
   const loadedSourceId = source?.correspondent_id;
 
@@ -94,10 +96,14 @@ export default function CorrespondentWorkspace() {
         {documentsLoading ? <p role="status">Loading documents…</p> : documentsError ? <div role="alert">Documents unavailable: {documentsError} <Button onClick={() => setDocumentRevision((value) => value + 1)}>Retry documents</Button></div> : orderedDocuments.length ? <p>Latest document by document date: <strong>{orderedDocuments[0].title}</strong> · {formatDate(orderedDocuments[0].created)}</p> : <p>No documents returned for this correspondent.</p>}
         <p>Document date is not necessarily the arrival date. Payment and notification activity are unavailable.</p>
       </section>
-      <section className="correspondent-analysis">
-        <div><h2>Analyze documents</h2><p>The current analysis reviews all correspondent history. Selected or recent-only scopes and optional AI analysis are not yet integrated here. Suggestions require review.</p></div>
-        <Link to={`/sources/${sourceId}`}>Open analysis and source review</Link>
-      </section>
+      <details className="correspondent-analysis">
+        <summary><strong>Analyze documents</strong> <span>Evidence-based or optional AI analysis</span></summary>
+        <p>Every suggestion requires review. <Link to={`/sources/${sourceId}`}>Open existing source review</Link></p>
+        {documentsLoading ? <p role="status">Loading documents for analysis…</p> : documentsError ? <p>Documents are unavailable; retry in Latest activity.</p> :
+          <CorrespondentAnalysis key={sourceId} correspondentId={sourceId} documents={orderedDocuments} series={series} onPreview={setPreview}
+            onSaved={(message) => { setAnalysisMessage(message); retry(); }} />}
+      </details>
+      {analysisMessage ? <p className="correspondents-notice" role="status">{analysisMessage}</p> : null}
       <div className="correspondent-tabs" role="group" aria-label="Correspondent workspace">
         {(['series', 'timeline', 'documents'] as const).map((tab) => <button key={tab} type="button" aria-pressed={view === tab} onClick={() => setView(tab)}>{tab === 'documents' ? 'All documents' : humanize(tab)}</button>)}
       </div>
@@ -124,7 +130,7 @@ export default function CorrespondentWorkspace() {
         <label>Find documents<input type="search" value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Title, ID, type or account" /></label>
         {documentsLoading ? <p role="status">Loading documents…</p> : documentsError ? <p>Documents are unavailable; retry in Latest activity.</p> : visibleDocuments.length ? <SourceDocumentList documents={visibleDocuments} onPreview={setPreview} /> : <p>No documents match.</p>}
       </section> : null}
-      {preview ? <SourceDocumentInspector document={preview} documents={visibleDocuments} onChange={setPreview} onClose={() => setPreview(null)} /> : null}
+      {preview ? <SourceDocumentInspector document={preview} documents={orderedDocuments} onChange={setPreview} onClose={() => setPreview(null)} /> : null}
     </> : null}
   </div>;
 }

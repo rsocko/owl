@@ -3,12 +3,12 @@ import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import CorrespondentWorkspace from './CorrespondentWorkspace';
 
-const mocks = vi.hoisted(() => ({ list: vi.fn(), series: vi.fn(), expectations: vi.fn(), documents: vi.fn(), coverage: vi.fn() }));
+const mocks = vi.hoisted(() => ({ list: vi.fn(), series: vi.fn(), expectations: vi.fn(), documents: vi.fn(), coverage: vi.fn(), get: vi.fn(), post: vi.fn() }));
 vi.mock('../lib/api', () => ({ endpoints: {
   documentSources: { list: mocks.list, series: mocks.series, expectations: mocks.expectations, documents: mocks.documents },
   coverage: { list: mocks.coverage },
   statements: { documentThumb: (id: string) => `/thumb/${id}`, documentPreview: (id: string) => `/preview/${id}` },
-} }));
+}, api: { get: mocks.get, post: mocks.post } }));
 const source = { correspondent_id: 1, current_name: 'Harbor Bank', review_state: 'needs_review', disposition: null, aliases: [], reopen_reasons: ['new_document'], last_evidence_at: '2026-10-10' };
 const series = { id: 's1', source_correspondent_id: 1, name: 'Checking', kind: 'statement', discriminator: '4821', document_ids: [101] };
 const policies = [
@@ -28,6 +28,7 @@ beforeEach(() => {
   mocks.series.mockReset().mockResolvedValue([series]);
   mocks.expectations.mockReset().mockResolvedValue(policies);
   mocks.coverage.mockReset().mockResolvedValue(occurrences);
+  mocks.get.mockReset().mockResolvedValue({ disclosure: 'Selected OCR excerpts may be sent to a configured provider.' });
   mocks.documents.mockReset().mockResolvedValue([
     { id: 101, title: 'October statement', created: '2026-10-31', document_type: 'Statement', tags: [] },
     { id: 102, title: 'Unassigned notice', created: '2026-11-01', document_type: 'Notice', tags: [] },
@@ -57,6 +58,14 @@ describe('Correspondent workspace', () => {
     fireEvent.click(screen.getByRole('button', { name: 'All documents' }));
     fireEvent.click(await screen.findByRole('button', { name: 'View document: Unassigned notice' }));
     expect(screen.getByTitle('Preview of Unassigned notice')).toHaveAttribute('src', '/preview/102');
+  });
+
+  it('exposes selected-document analysis from the real document list', async () => {
+    renderWorkspace();
+    await screen.findByText(/Latest document by document date/);
+    fireEvent.click(screen.getByText('Analyze documents'));
+    expect(await screen.findByText('Selected OCR excerpts may be sent to a configured provider.')).toBeInTheDocument();
+    expect(screen.getByRole('checkbox', { name: /Select Unassigned notice \(#102\)/ })).toBeInTheDocument();
   });
 
   it('reports unavailable coverage and document evidence instead of an empty success', async () => {

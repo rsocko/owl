@@ -26,6 +26,9 @@ export interface SourceSeriesAIAnalysisProps {
   initialSelectedDocumentIds?: number[];
   /** Opens a host-owned review flow; this component does not apply or save the proposal. */
   onReviewProposal?: (proposal: SourceSeriesAIProposal) => void;
+  /** Discards any host review when a new selection or analysis supersedes it. */
+  onResultsCleared?: () => void;
+  onBusyChange?: (busy: boolean) => void;
 }
 
 const MAX_DOCUMENTS = 20;
@@ -37,7 +40,7 @@ export function SourceSeriesAIAnalysis(props: SourceSeriesAIAnalysisProps) {
 }
 
 function AnalysisPanel({
-  correspondentId, documents, initialSelectedDocumentIds = [], onReviewProposal,
+  correspondentId, documents, initialSelectedDocumentIds = [], onReviewProposal, onResultsCleared, onBusyChange,
 }: SourceSeriesAIAnalysisProps) {
   const [selected, setSelected] = useState<number[]>(() => {
     const available = new Set(documents.map((document) => document.id));
@@ -50,6 +53,8 @@ function AnalysisPanel({
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [result, setResult] = useState<SourceSeriesAIResult | null>(null);
+  const [search, setSearch] = useState('');
+  const [visibleLimit, setVisibleLimit] = useState(30);
   const mounted = useRef(false);
 
   useEffect(() => {
@@ -70,6 +75,7 @@ function AnalysisPanel({
   }, [disclosureAttempt]);
 
   function toggleDocument(id: number) {
+    onResultsCleared?.();
     setSelected((current) => (
       current.includes(id) ? current.filter((item) => item !== id) : [...current, id]
     ));
@@ -80,7 +86,9 @@ function AnalysisPanel({
 
   async function analyze() {
     if (!disclosure || !consent || loading || selected.length < 1 || selected.length > MAX_DOCUMENTS) return;
+    onResultsCleared?.();
     setLoading(true);
+    onBusyChange?.(true);
     setConsent(false);
     setError(null);
     setResult(null);
@@ -89,13 +97,16 @@ function AnalysisPanel({
         `/api/sources/${correspondentId}/series-analysis/ai`,
         { document_ids: selected, consent_to_send: true },
       );
+      if (response.groups.some((group) => group.document_ids.some((id) => !selected.includes(id)))) {
+        throw new Error('The response included documents outside the selected scope.');
+      }
       if (mounted.current) setResult(response);
     } catch (reason) {
       if (mounted.current) {
         setError(reason instanceof Error ? reason.message : 'The AI analysis could not be completed.');
       }
     } finally {
-      if (mounted.current) setLoading(false);
+      if (mounted.current) { setLoading(false); onBusyChange?.(false); }
     }
   }
 
@@ -103,6 +114,7 @@ function AnalysisPanel({
     const document = documents.find((item) => item.id === id);
     return document ? `${document.title} (#${id})` : `Document #${id}`;
   }
+  const matchingDocuments = documents.filter((document) => [document.title, String(document.id), document.document_type ?? '', document.account_identifier_display ?? ''].some((value) => value.toLowerCase().includes(search.trim().toLowerCase())));
 
   return (
     <section className="source-ai" aria-labelledby="source-ai-heading">
@@ -113,9 +125,10 @@ function AnalysisPanel({
       <fieldset className="source-ai-selection" disabled={loading}>
         <legend>Choose documents to analyze</legend>
         <p>Selected: {selected.length} of {MAX_DOCUMENTS} maximum</p>
+        <label>Find documents<input type="search" value={search} onChange={(event) => { setSearch(event.target.value); setVisibleLimit(30); }} /></label>
         {documents.length === 0 ? <p>No documents are available to select.</p> : (
           <div className="source-ai-document-list">
-            {documents.map((document) => (
+            {matchingDocuments.slice(0, visibleLimit).map((document) => (
               <label className="source-ai-document" key={document.id}>
                 <input type="checkbox" checked={selected.includes(document.id)}
                   onChange={() => toggleDocument(document.id)}
@@ -127,6 +140,8 @@ function AnalysisPanel({
             ))}
           </div>
         )}
+        {documents.length > 0 && matchingDocuments.length === 0 ? <p>No documents match this search. Hidden selections are retained.</p> : null}
+        {matchingDocuments.length > visibleLimit ? <Button size="sm" onClick={() => setVisibleLimit((limit) => limit + 30)}>Show more documents</Button> : null}
         {selected.length > MAX_DOCUMENTS ? <p role="alert">Select at most {MAX_DOCUMENTS} documents.</p> : null}
       </fieldset>
 
@@ -169,7 +184,7 @@ function AnalysisPanel({
           {result.groups.length === 0 ? <p>No groups were proposed. You can review these documents manually.</p> : null}
           {result.groups.map((group, index) => (
             <details className="source-ai-proposal" key={`${index}:${group.document_ids.join(',')}`}>
-              <summary><strong>{group.name}</strong> <span>{humanize(group.kind)} · {group.document_ids.length} documents</span></summary>
+              <summary><strong>{group.name}</strong> <span>{humanize(group.kind)} · {group.document_ids.length} {group.document_ids.length === 1 ? 'document' : 'documents'}</span></summary>
               <div className="source-ai-proposal-body">
                 <h4>Proposed documents</h4>
                 <ul>{group.document_ids.map((id) => <li key={id}>{documentLabel(id)}</li>)}</ul>
