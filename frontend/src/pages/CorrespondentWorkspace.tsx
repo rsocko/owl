@@ -7,7 +7,7 @@ import CorrespondentActivity from '../components/CorrespondentActivity';
 import { Button } from '../components/ui';
 import { endpoints } from '../lib/api';
 import { formatDate, humanize, type CoverageOccurrence, type DocumentExpectation, type DocumentSeries, type DocumentSource, type SourceDocument } from '../lib/documentSources';
-import { isActionable, scheduleLink, useCorrespondentData } from '../lib/correspondentWorkspace';
+import { isActionable, isActiveSchedule, needsScheduleReview, scheduleLink, seriesHealth, useCorrespondentData } from '../lib/correspondentWorkspace';
 import { Status } from './Correspondents';
 import '../styles/correspondents.css';
 
@@ -47,7 +47,8 @@ function CategoryEditor({ source, categories, onSaved }: { source: DocumentSourc
   </section>;
 }
 
-function SeriesBlock({ series, policies, occurrences, coverageError }: {
+function SeriesBlock({ source, series, policies, occurrences, coverageError }: {
+  source: DocumentSource;
   series: DocumentSeries;
   policies: DocumentExpectation[];
   occurrences: CoverageOccurrence[];
@@ -59,6 +60,7 @@ function SeriesBlock({ series, policies, occurrences, coverageError }: {
       <div><h3>{series.name}</h3><p>{humanize(series.kind)} · {series.document_ids.length} reviewed members{series.discriminator ? ` · ${series.discriminator}` : ''}</p></div>
       <Link to={`/coverage/series/${encodeURIComponent(series.id)}`}>Edit membership</Link>
     </div>
+    <div className="correspondents-series-health">{seriesHealth(source, policies, occurrences, coverageError).map((label) => <span key={label.text} className={`correspondents-status ${label.tone}`}>{label.text}</span>)}</div>
     {policies.length ? <ul className="correspondent-schedules">{policies.map((policy) => <li key={policy.id}>
       <div><strong>{policy.name}</strong><span>{humanize(policy.status)} · {policy.cadence ? humanize(policy.cadence.frequency) : humanize(policy.expectation_mode)} · {policy.monitoring_mode === 'none' ? 'Monitoring off' : `${humanize(policy.monitoring_mode)} monitoring`}</span></div>
       <Link to={scheduleLink(series.source_correspondent_id, policy)}>Review schedule</Link>
@@ -66,7 +68,7 @@ function SeriesBlock({ series, policies, occurrences, coverageError }: {
     {coverageError ? <p>Coverage unavailable.</p> : issues.length ? <ul className="correspondent-issues">{issues.map((item) => <li key={item.id}>
       <span className={`correspondents-status ${item.state}`}>{humanize(item.state)}</span>
       <span>{item.expectation_name} · {item.period_key}</span><Link to={occurrenceLink(item)}>Inspect</Link>
-    </li>)}</ul> : <p>No actionable coverage shown in the current evaluation.</p>}
+    </li>)}</ul> : <p>{occurrences.length ? 'No actionable coverage shown in the current evaluation.' : 'No evaluated periods returned for this series.'}</p>}
   </article>;
 }
 
@@ -115,6 +117,8 @@ export default function CorrespondentWorkspace() {
   const occurrences = data?.occurrences.filter((item) => item.source_correspondent_id === sourceId) ?? [];
   const standalone = policies.filter((policy) => !policy.series_id || !series.some((item) => item.id === policy.series_id));
   const actionItems = occurrences.filter(isActionable);
+  const reviewSchedules = policies.filter((policy) => needsScheduleReview(policy, series));
+  const unscheduledSeries = series.filter((item) => !policies.some((policy) => policy.series_id === item.id && isActiveSchedule(policy)));
 
   return <div className="correspondents-page correspondent-detail">
     <Link to="/correspondents-home">Back to correspondents</Link>
@@ -131,9 +135,15 @@ export default function CorrespondentWorkspace() {
       <section className="correspondent-attention" aria-label="Items needing attention">
         <h2>Needs attention</h2>
         {source.review_state === 'needs_review' ? <div className="correspondent-attention-line"><span>Correspondent review · {source.reopen_reasons.length ? source.reopen_reasons.map(humanize).join(', ') : 'Manual review'}</span><Link to={`/sources/${sourceId}`}>Review source</Link></div> : null}
-        {actionItems.map((item) => <div className="correspondent-attention-line" key={item.id}><span><span className={`correspondents-status ${item.state}`}>{humanize(item.state)}</span> {item.expectation_name} · {item.period_key}</span><Link to={occurrenceLink(item)}>Inspect</Link></div>)}
-        {!coverageError && !actionItems.length && source.review_state !== 'needs_review' ? <p>No actionable coverage or correspondent review shown.</p> : null}
-        <p>Suggested matches and overlaps are not included here. Use source review for suggestions and Coverage to inspect evidence. Membership does not fulfill a period.</p>
+        {reviewSchedules.map((policy) => <div className="correspondent-attention-line" key={`schedule:${policy.id}`}><span><span className="correspondents-status review">Review schedule</span> {series.find((item) => item.id === policy.series_id)?.name ?? (policy.series_id ? 'Linked series unavailable' : 'No reviewed series')} · {policy.name} · {policy.schedule_review_required ? 'Needs schedule review' : policy.status === 'suggested' ? 'Suggested schedule' : 'Needs reviewed series'}</span><Link to={policy.series_id && !series.some((item) => item.id === policy.series_id) ? `/sources/${sourceId}` : scheduleLink(sourceId, policy)}>Review {policy.name}</Link></div>)}
+        {unscheduledSeries.map((item) => <div className="correspondent-attention-line" key={`series:${item.id}`}><span><span className="correspondents-status review">No active schedule</span> {item.name}</span><Link to={`/coverage/series/${encodeURIComponent(item.id)}/settings`}>{policies.some((policy) => policy.series_id === item.id) ? 'Review schedules for' : 'Configure'} {item.name}</Link></div>)}
+        {actionItems.map((item) => {
+          const policy = policies.find((candidate) => candidate.id === item.expectation_id);
+          const linked = series.find((candidate) => candidate.id === policy?.series_id);
+          return <div className="correspondent-attention-line" key={item.id}><span><span className={`correspondents-status ${item.state}`}>{humanize(item.state)}</span> {linked ? `${linked.name} · ` : ''}{item.expectation_name} · {item.period_key}{item.pending_document_id != null && item.state !== 'unverified' ? ` · Pending proposal: Paperless #${item.pending_document_id}` : ''}</span><Link to={occurrenceLink(item)}>Inspect {item.expectation_name} · {item.period_key}</Link></div>;
+        })}
+        {!coverageError && !actionItems.length && !reviewSchedules.length && !unscheduledSeries.length && source.review_state !== 'needs_review' ? <p>No actionable coverage or correspondent review shown.</p> : null}
+        <p>Period proposals returned by Coverage appear here; other suggested matches and overlaps are not included. Use source review for suggestions and Coverage to inspect evidence. Membership does not fulfill a period.</p>
       </section>
       <section className="correspondent-activity" aria-label="Latest activity">
         <CorrespondentActivity key={sourceId} correspondentId={sourceId} sourceEvidenceAt={source.last_evidence_at}
@@ -156,9 +166,9 @@ export default function CorrespondentWorkspace() {
       {view === 'series' ? <section aria-label="Series">
         {series.length ? series.map((item) => {
           const itemPolicies = policies.filter((policy) => policy.series_id === item.id);
-          return <SeriesBlock key={item.id} series={item} policies={itemPolicies} coverageError={coverageError} occurrences={occurrences.filter((occurrence) => itemPolicies.some((policy) => policy.id === occurrence.expectation_id))} />;
+          return <SeriesBlock key={item.id} source={source} series={item} policies={itemPolicies} coverageError={coverageError} occurrences={occurrences.filter((occurrence) => itemPolicies.some((policy) => policy.id === occurrence.expectation_id))} />;
         }) : <p className="correspondents-empty">No reviewed series yet. Use source review to analyze evidence or set up a schedule.</p>}
-        {standalone.length ? <section className="correspondents-group"><h2>Series needing review</h2>{standalone.map((policy) => <article className="correspondents-row" key={policy.id}><div><strong>{policy.name}</strong><p>{policy.series_id ? 'Linked series unavailable' : 'Schedule without a reviewed series'} · {humanize(policy.status)}</p></div><Link to={scheduleLink(sourceId, policy)}>Review schedule</Link></article>)}</section> : null}
+        {standalone.length ? <section className="correspondents-group"><h2>Series needing review</h2>{standalone.map((policy) => <article className="correspondents-row" key={policy.id}><div><strong>{policy.name}</strong><p>{policy.series_id ? 'Linked series unavailable' : 'Schedule without a reviewed series'} · {humanize(policy.status)}</p></div><Link to={policy.series_id ? `/sources/${sourceId}` : scheduleLink(sourceId, policy)}>Review schedule</Link></article>)}</section> : null}
       </section> : null}
       {view === 'timeline' ? <section className="correspondent-timeline" aria-label="Coverage timeline">
         <h2>Coverage timeline</h2><p>Only evaluated periods are shown for the past 12 months. A missing cell is not a missing-document finding; membership and period fulfillment are separate.</p>

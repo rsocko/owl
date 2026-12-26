@@ -119,11 +119,23 @@ describe('Correspondent workspace', () => {
     renderWorkspace();
     expect(await screen.findByRole('heading', { name: 'Harbor Bank' })).toBeInTheDocument();
     const attention = screen.getByRole('region', { name: 'Items needing attention' });
-    expect(within(attention).getByText(/Monthly statement · 2026-10/)).toBeInTheDocument();
-    expect(within(attention).getByRole('link', { name: 'Inspect' })).toHaveAttribute('href', '/coverage?occurrence=o1');
-    expect(screen.getByText('Annual statement')).toBeInTheDocument();
-    expect(screen.getByText('Standalone notice')).toBeInTheDocument();
+    expect(within(attention).getByText(/Checking · Monthly statement · 2026-10/)).toBeInTheDocument();
+    expect(within(attention).getByRole('link', { name: 'Inspect Monthly statement · 2026-10' })).toHaveAttribute('href', '/coverage?occurrence=o1');
+    expect(within(attention).getByRole('link', { name: 'Review Annual statement' })).toHaveAttribute('href', '/coverage/series/s1/settings');
+    expect(within(attention).getByRole('link', { name: 'Review Standalone notice' })).toHaveAttribute('href', '/sources/1/series/review/p3');
     expect(await screen.findByRole('button', { name: 'View Unassigned notice' })).toBeInTheDocument();
+  });
+
+  it('surfaces anchor reviews, unscheduled series and pending period proposals locally', async () => {
+    mocks.series.mockResolvedValue([series, { ...series, id: 's2', name: 'Savings' }]);
+    mocks.expectations.mockResolvedValue([{ ...policies[0], schedule_review_required: true }]);
+    mocks.coverage.mockResolvedValue([{ ...occurrences[0], pending_document_id: 102 }]);
+    renderWorkspace();
+    const attention = await screen.findByRole('region', { name: 'Items needing attention' });
+    expect(within(attention).getByText(/Needs schedule review/)).toBeInTheDocument();
+    expect(within(attention).getByRole('link', { name: 'Review Monthly statement' })).toHaveAttribute('href', '/coverage/series/s1/settings');
+    expect(within(attention).getByRole('link', { name: 'Configure Savings' })).toHaveAttribute('href', '/coverage/series/s2/settings');
+    expect(within(attention).getByText(/Pending proposal: Paperless #102/)).toBeInTheDocument();
   });
 
   it('shows actual periods and allows real document previews', async () => {

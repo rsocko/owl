@@ -10,7 +10,7 @@ vi.mock('../lib/api', () => ({ endpoints: {
 } }));
 
 const sources = [
-  { correspondent_id: 1, current_name: 'Harbor Bank', category: 'Financial', review_state: 'needs_review', disposition: null, aliases: [], reopen_reasons: ['new_document'], last_evidence_at: '2026-10-01' },
+  { correspondent_id: 1, current_name: 'Harbor Bank', category: 'Financial', lifecycle: 'active', review_state: 'needs_review', disposition: 'expectations_configured', aliases: [], reopen_reasons: ['new_document'], last_evidence_at: '2026-10-01' },
   { correspondent_id: 2, current_name: 'Old Shop', review_state: 'resolved', disposition: 'no_series_expected', aliases: [], reopen_reasons: [], last_evidence_at: null },
 ];
 const series = [{ id: 's1', source_correspondent_id: 1, name: 'Checking', discriminator: '4821' }];
@@ -49,7 +49,8 @@ describe('Correspondents', () => {
   it('keeps every schedule reviewable and hides no-series-expected sources by default', async () => {
     render(<MemoryRouter><Correspondents /></MemoryRouter>);
     expect(await screen.findByText('Checking')).toBeInTheDocument();
-    expect(screen.getByText('2 schedules · 1 needing attention')).toBeInTheDocument();
+    expect(screen.getByText('1 missing')).toBeInTheDocument();
+    expect(screen.getByText('Setup needs review')).toBeInTheDocument();
     expect(screen.getByRole('link', { name: /Review Monthly statement/ })).toHaveAttribute('href', '/coverage/series/s1/settings');
     expect(screen.getByRole('link', { name: /Review Annual statement/ })).toHaveAttribute('href', '/coverage/series/s1/settings');
     expect(screen.getByRole('link', { name: 'Standalone notice' })).toHaveAttribute('href', '/sources/1/series/review/p3');
@@ -74,8 +75,10 @@ describe('Correspondents', () => {
     mocks.coverage.mockRejectedValue(new Error('Evaluation unavailable'));
     render(<MemoryRouter><Correspondents /></MemoryRouter>);
     expect(await screen.findByRole('alert')).toHaveTextContent('Evaluation unavailable');
-    expect(screen.getByText('2 schedules · Coverage unavailable')).toBeInTheDocument();
-    expect(screen.getByRole('option', { name: 'With warnings or review' })).toBeDisabled();
+    expect(screen.getByText('Coverage unavailable')).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText('Show correspondents'), { target: { value: 'attention' } });
+    expect(screen.getByText('Harbor Bank')).toBeInTheDocument();
+    expect(screen.getByText(/Coverage warnings are unavailable/)).toBeInTheDocument();
   });
 
   it('filters by recorded evidence date without claiming document arrival', async () => {
@@ -90,5 +93,80 @@ describe('Correspondents', () => {
     render(<MemoryRouter><Correspondents /></MemoryRouter>);
     expect(await screen.findByText('Reopened')).toBeInTheDocument();
     expect(screen.queryByText('Old Shop')).not.toBeInTheDocument();
+  });
+
+  it('distinguishes per-series coverage, setup, source monitoring, and missing evaluations', async () => {
+    mocks.list.mockResolvedValue([{ ...sources[0], disposition: 'no_series_expected', review_state: 'needs_review' }]);
+    mocks.series.mockResolvedValue([...series, { id: 's2', source_correspondent_id: 1, name: 'Savings' }, { id: 's3', source_correspondent_id: 1, name: 'Tax' }]);
+    mocks.expectations.mockResolvedValue([
+      { ...expectations[0], expectation_mode: 'recurring', schedule_review_required: true },
+      { ...expectations[0], id: 'p4', series_id: 's2', name: 'Savings schedule', expectation_mode: 'recurring', monitoring_mode: 'none' },
+    ]);
+    mocks.coverage.mockResolvedValue([...occurrences, { ...occurrences[0], id: 'o3', expectation_id: 'p1', state: 'due_soon', pending_document_id: 101 }]);
+    render(<MemoryRouter><Correspondents /></MemoryRouter>);
+    const checking = (await screen.findByText('Checking')).closest('.correspondents-series') as HTMLElement;
+    expect(within(checking).getByText('1 missing')).toBeInTheDocument();
+    expect(within(checking).getByText('1 due soon')).toBeInTheDocument();
+    expect(within(checking).getByText('1 pending proposal')).toBeInTheDocument();
+    expect(within(checking).getByText('Needs schedule review')).toBeInTheDocument();
+    expect(within(checking).getByText('Source monitoring off')).toBeInTheDocument();
+    const savings = screen.getByText('Savings').closest('.correspondents-series') as HTMLElement;
+    expect(within(savings).getByText('Monitoring off')).toBeInTheDocument();
+    expect(within(savings).getByText('1 schedule without evaluated periods')).toBeInTheDocument();
+    const tax = screen.getByText('Tax').closest('.correspondents-series') as HTMLElement;
+    expect(within(tax).getByText('No active schedule')).toBeInTheDocument();
+    expect(within(tax).getByRole('link', { name: 'Configure schedule' })).toHaveAttribute('href', '/coverage/series/s3/settings');
+    fireEvent.change(screen.getByLabelText('Show correspondents'), { target: { value: 'monitored' } });
+    expect(screen.queryByText('Harbor Bank')).not.toBeInTheDocument();
+  });
+
+  it('includes anchor review in the attention filter', async () => {
+    mocks.list.mockResolvedValue([{ ...sources[0], review_state: 'resolved' }]);
+    mocks.expectations.mockResolvedValue([{ ...expectations[0], schedule_review_required: true }]);
+    mocks.coverage.mockResolvedValue([]);
+    render(<MemoryRouter><Correspondents /></MemoryRouter>);
+    await screen.findByText('Checking');
+    fireEvent.change(screen.getByLabelText('Show correspondents'), { target: { value: 'attention' } });
+    expect(screen.getByText('Harbor Bank')).toBeInTheDocument();
+    expect(screen.getByText('Needs schedule review')).toBeInTheDocument();
+  });
+
+  it('only filters a waiting source as monitored when monitoring was preserved', async () => {
+    mocks.list.mockResolvedValue([
+      { ...sources[0], disposition: 'waiting_for_history', waiting_monitoring_enabled: true },
+      { ...sources[0], correspondent_id: 3, current_name: 'Stopped source', disposition: 'waiting_for_history', waiting_monitoring_enabled: false },
+    ]);
+    mocks.expectations.mockResolvedValue([{ ...expectations[0], expectation_mode: 'recurring', cadence: { frequency: 'monthly' } }, { ...expectations[0], id: 'p4', source_correspondent_id: 3, series_id: 's3', expectation_mode: 'recurring', cadence: { frequency: 'monthly' } }]);
+    mocks.series.mockResolvedValue([...series, { id: 's3', source_correspondent_id: 3, name: 'Stopped series' }]);
+    render(<MemoryRouter><Correspondents /></MemoryRouter>);
+    await screen.findByText('Stopped source');
+    fireEvent.change(screen.getByLabelText('Show correspondents'), { target: { value: 'monitored' } });
+    expect(screen.getByText('Harbor Bank')).toBeInTheDocument();
+    expect(screen.queryByText('Stopped source')).not.toBeInTheDocument();
+  });
+
+  it('does not call an incomplete schedule monitored', async () => {
+    mocks.expectations.mockResolvedValue([{ ...expectations[0], expectation_mode: 'recurring', cadence: null }]);
+    mocks.coverage.mockResolvedValue([]);
+    render(<MemoryRouter><Correspondents /></MemoryRouter>);
+    expect(await screen.findByText('Monitoring not eligible')).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText('Show correspondents'), { target: { value: 'monitored' } });
+    expect(screen.queryByText('Harbor Bank')).not.toBeInTheDocument();
+  });
+
+  it('distinguishes unverified coverage and an explicit not-expected schedule', async () => {
+    mocks.series.mockResolvedValue([...series, { id: 's2', source_correspondent_id: 1, name: 'No statements' }]);
+    mocks.expectations.mockResolvedValue([
+      { ...expectations[0], expectation_mode: 'recurring', cadence: { frequency: 'monthly' } },
+      { ...expectations[0], id: 'p4', series_id: 's2', expectation_mode: 'not_expected', monitoring_mode: 'none' },
+    ]);
+    mocks.coverage.mockResolvedValue([{ ...occurrences[0], state: 'unverified', pending_document_id: 102 }]);
+    render(<MemoryRouter><Correspondents /></MemoryRouter>);
+    const checking = (await screen.findByText('Checking')).closest('.correspondents-series') as HTMLElement;
+    expect(within(checking).getByText('1 unverified')).toBeInTheDocument();
+    expect(within(checking).queryByText(/pending proposal/)).not.toBeInTheDocument();
+    const notExpected = screen.getByText('No statements').closest('.correspondents-series') as HTMLElement;
+    expect(within(notExpected).getByText('Not expected')).toBeInTheDocument();
+    expect(within(notExpected).queryByText(/without evaluated periods/)).not.toBeInTheDocument();
   });
 });
