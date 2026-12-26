@@ -127,6 +127,15 @@ statements and related records unless receipts are explicitly requested.
 Account suffixes remain evidence, not unique identities; separate-series
 proposals require individual review.
 
+The guided setup also offers separate **new** series proposals for selected,
+unassigned documents. Exact available account and document-type evidence can
+suggest groups; incomplete or unrecognized evidence stays unassigned. Operators
+can create and adjust groups manually, review each group, and confirm its
+settings before creating it. Each save is independent: already created series
+remain saved if another fails, and an uncertain save must be recovered or
+retried with the same request before proceeding. Leaving setup discards any
+unfinished proposals. Existing series membership changes remain in Series Detail.
+
 Replacing the current setup navigation remains conditional on feature parity
 and reliable period preservation, calendar evaluation, single-counted grace,
 and recoverable series/policy/link mutations. The prototype does not repair or
