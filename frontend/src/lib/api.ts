@@ -7,6 +7,14 @@
 
 import { streamCheckExtraction, type CheckExtractionProgress } from './checkExtraction';
 
+export interface DuplicateMatch {
+  document_id: number;
+  title: string | null;
+  document_date: string | null;
+  reasons: string[];
+  actions: Array<{ action_id: number; action_type: string; title: string; status: string }>;
+}
+
 export class ApiError extends Error {
   status: number;
   details?: unknown;
@@ -412,6 +420,14 @@ export const endpoints = {
     ),
     documentRelationships: (id: string | number, signal?: AbortSignal) =>
       api.get(`/api/intake/documents/${id}/relationships`, signal),
+    duplicateSuggestions: (id: string | number, signal?: AbortSignal) =>
+      api.get<{
+        matches: DuplicateMatch[] | null;
+        fetched_at: string | null;
+        stale: boolean;
+        limited: boolean;
+        last_check_failed: boolean;
+      }>(`/api/intake/documents/${id}/duplicate-suggestions`, signal),
     relationshipDismissals: (id: string | number, signal?: AbortSignal) =>
       api.get(`/api/intake/documents/${id}/relationship-dismissals`, signal),
     dismissRelationship: (id: string | number, otherId: number, scope: 'related' | 'payment' = 'related') =>
@@ -577,13 +593,7 @@ export const endpoints = {
     checkSingle: (body: { document_id: number }) =>
       api.post<{
         document_id: number;
-        matches: Array<{
-          document_id: number;
-          title: string | null;
-          document_date: string | null;
-          reasons: string[];
-          actions: Array<{ action_id: number; action_type: string; title: string; status: string }>;
-        }>;
+        matches: DuplicateMatch[];
       }>('/api/duplicates/check-single', body),
   },
   relationships: {
