@@ -65,6 +65,7 @@ describe('DocumentSeriesDetail', () => {
     );
     fireEvent.click((await screen.findAllByRole('button', { name: 'Preview removal' }))[0]);
     expect(await screen.findByText('Review membership change')).toBeInTheDocument();
+    expect(screen.getByRole('region', { name: 'Membership correction preview' })).toHaveFocus();
     expect(mocks.applySeriesCorrection).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole('button', { name: 'Apply reviewed change' }));
     await waitFor(() => expect(mocks.applySeriesCorrection).toHaveBeenCalledOnce());
@@ -93,6 +94,7 @@ describe('DocumentSeriesDetail', () => {
     await waitFor(() => expect(mocks.applySeriesCorrection).toHaveBeenCalledWith(
       'series-a', expect.objectContaining({ resolutions: [{ document_id: 1, action: 'unmatch' }] }),
     ));
+    expect(await screen.findByText('Membership updated. Unaffected period matches and monitoring policies were preserved.')).toBeInTheDocument();
   });
 
   it('finds and previews unassigned documents by evidence before appending membership', async () => {

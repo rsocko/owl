@@ -1,5 +1,5 @@
 import { ArrowLeft, Merge, Scissors, Trash2 } from 'lucide-react';
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { Button, Toast } from '../components/ui';
 import { SourceDocumentInspector, SourceDocumentList } from '../components/SourceDocumentEvidence';
@@ -42,6 +42,7 @@ export default function DocumentSeriesDetail() {
   const [visibleLimit, setVisibleLimit] = useState(20);
   const [preview, setPreview] = useState<SourceDocument | null>(null);
   const [correctionPreview, setCorrectionPreview] = useState<CorrectionPreview | null>(null);
+  const correctionPreviewRef = useRef<HTMLElement>(null);
   const [resolutions, setResolutions] = useState<Record<number, 'unmatch' | 'move'>>({});
   const [documentsLoading, setDocumentsLoading] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -73,6 +74,7 @@ export default function DocumentSeriesDetail() {
     }
   }, [seriesId]);
   useEffect(() => { void load(); }, [load]);
+  useEffect(() => { if (correctionPreview) correctionPreviewRef.current?.focus(); }, [correctionPreview]);
 
   const attached = useMemo(() => expectations.filter((item) => item.series_id === seriesId), [expectations, seriesId]);
   const otherSeries = useMemo(() => allSeries.filter((item) => item.id !== seriesId && item.source_correspondent_id === series?.source_correspondent_id), [allSeries, series, seriesId]);
@@ -132,7 +134,7 @@ export default function DocumentSeriesDetail() {
       setCorrectionPreview(null);
       setNewName('');
       setSelected([]);
-      setToast('Membership updated. Existing period matches and expectation policy were preserved.');
+      setToast('Membership updated. Unaffected period matches and monitoring policies were preserved.');
       await load();
     } catch (requestError) {
       setError(message(requestError));
@@ -158,11 +160,11 @@ export default function DocumentSeriesDetail() {
       </section>
       {error ? <div className="coverage-inline-error" role="alert">{error}</div> : null}
       {correctionPreview ? (
-        <section className="series-policy-boundary series-correction-preview" aria-label="Membership correction preview">
+        <section ref={correctionPreviewRef} tabIndex={-1} className="series-policy-boundary series-correction-preview" aria-label="Membership correction preview">
           <h2>Review membership change</h2>
-          <p>{humanize(correctionPreview.correction.operation)} {correctionPreview.correction.document_ids.length} document(s)
+          <p>{humanize(correctionPreview.correction.operation)} {correctionPreview.correction.document_ids.length} document{correctionPreview.correction.document_ids.length === 1 ? '' : 's'}
             {correctionPreview.target ? ` to ${correctionPreview.target.name}` : correctionPreview.correction.new_series_name ? ` to new series ${correctionPreview.correction.new_series_name}` : ''}.
-            {' '}{correctionPreview.source_members.length - correctionPreview.correction.document_ids.length} members remain in {correctionPreview.source.name}.</p>
+            {' '}{correctionPreview.source_members.length - correctionPreview.correction.document_ids.length} {correctionPreview.source_members.length - correctionPreview.correction.document_ids.length === 1 ? 'member remains' : 'members remain'} in {correctionPreview.source.name}.</p>
           <ul>{correctionPreview.correction.document_ids.map((id) => <li key={id}>{documents.find((document) => document.id === id)?.title ?? `Document #${id}`}</li>)}</ul>
           {correctionPreview.expectations.length ? <div><p>Monitoring policies stay attached to their current series. Their coverage may change when a match is cleared or moved.</p>
             <ul>{correctionPreview.expectations.map((item) => <li key={item.id}>{item.name} ({item.status}) — {item.series_id === correctionPreview.source.id ? correctionPreview.source.name : correctionPreview.target?.name}</li>)}</ul>
