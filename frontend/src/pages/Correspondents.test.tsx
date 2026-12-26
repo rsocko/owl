@@ -3,9 +3,9 @@ import { MemoryRouter } from 'react-router-dom';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import Correspondents from './Correspondents';
 
-const mocks = vi.hoisted(() => ({ list: vi.fn(), series: vi.fn(), expectations: vi.fn(), coverage: vi.fn() }));
+const mocks = vi.hoisted(() => ({ list: vi.fn(), series: vi.fn(), expectations: vi.fn(), coverage: vi.fn(), sync: vi.fn() }));
 vi.mock('../lib/api', () => ({ endpoints: {
-  documentSources: { list: mocks.list, series: mocks.series, expectations: mocks.expectations },
+  documentSources: { list: mocks.list, series: mocks.series, expectations: mocks.expectations, sync: mocks.sync },
   coverage: { list: mocks.coverage },
 } }));
 
@@ -28,9 +28,22 @@ beforeEach(() => {
   mocks.series.mockReset().mockResolvedValue(series);
   mocks.expectations.mockReset().mockResolvedValue(expectations);
   mocks.coverage.mockReset().mockResolvedValue(occurrences);
+  mocks.sync.mockReset().mockResolvedValue({});
 });
 
 describe('Correspondents', () => {
+  it('refreshes the directory after syncing Paperless', async () => {
+    render(<MemoryRouter><Correspondents /></MemoryRouter>);
+    await screen.findByRole('link', { name: 'Harbor Bank' });
+    mocks.list.mockResolvedValue([...sources, { ...sources[0], correspondent_id: 3, current_name: 'New Utility' }]);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Sync Paperless' }));
+
+    expect(await screen.findByRole('link', { name: 'New Utility' })).toBeInTheDocument();
+    expect(mocks.sync).toHaveBeenCalledTimes(1);
+    expect(screen.getByRole('status')).toHaveTextContent('Paperless sync finished.');
+  });
+
   it('sorts by latest activity or name without grouping correspondents by activity', async () => {
     mocks.list.mockResolvedValue([
       { ...sources[0], correspondent_id: 3, current_name: 'Beta', last_evidence_at: '2026-09-01' },
@@ -87,7 +100,7 @@ describe('Correspondents', () => {
     const group = await screen.findByRole('heading', { name: 'Checking · Harbor Bank' });
     expect(within(group.parentElement!).getByText('2026-10', { exact: false })).toBeInTheDocument();
     expect(screen.queryByText('2026-09', { exact: false })).not.toBeInTheDocument();
-    expect(screen.getByRole('link', { name: 'Review correspondent' })).toHaveAttribute('href', '/correspondents-home/1');
+    expect(screen.getByRole('link', { name: 'Review correspondent' })).toHaveAttribute('href', '/correspondents-home/1?section=decision');
     expect(within(group.parentElement!).getByRole('link', { name: 'Review Annual statement' })).toHaveAttribute('href', '/coverage/series/s1/settings');
     expect(screen.getByRole('link', { name: 'Review Standalone notice' })).toHaveAttribute('href', '/sources/1/series/review/p3');
     fireEvent.change(screen.getByLabelText('Show'), { target: { value: 'all' } });
@@ -119,7 +132,7 @@ describe('Correspondents', () => {
     expect(within(tax).getByText('No active schedule')).toBeInTheDocument();
     expect(within(tax).getByRole('link', { name: 'Configure schedule' })).toHaveAttribute('href', '/coverage/series/s2/settings');
     expect(within(screen.getByRole('heading', { name: 'Old series · Harbor Bank' }).parentElement!).getByRole('link', { name: 'Review schedules' })).toHaveAttribute('href', '/coverage/series/s4/settings');
-    expect(within(screen.getByRole('heading', { name: 'Orphan policy · Harbor Bank' }).parentElement!).getByRole('link', { name: 'Review Orphan policy' })).toHaveAttribute('href', '/sources/1');
+    expect(within(screen.getByRole('heading', { name: 'Orphan policy · Harbor Bank' }).parentElement!).getByRole('link', { name: 'Review Orphan policy' })).toHaveAttribute('href', '/correspondents-home/1/schedule-policy?expectation=p6&missingSeries=1');
     expect(screen.getByRole('heading', { name: 'Checking · Other Bank' })).toBeInTheDocument();
 
     fireEvent.change(screen.getByLabelText('Correspondent'), { target: { value: '1' } });

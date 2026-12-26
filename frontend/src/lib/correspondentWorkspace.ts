@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import { endpoints } from './api';
+import { schedulePolicyTarget } from './routeTargets';
 import type { CoverageOccurrence, DocumentExpectation, DocumentSeries, DocumentSource } from './documentSources';
 
 export type CorrespondentData = {
@@ -112,9 +113,11 @@ export function seriesHealth(source: DocumentSource, schedules: DocumentExpectat
   return labels;
 }
 
-export function scheduleLink(sourceId: number, expectation: DocumentExpectation) {
+export function scheduleLink(sourceId: number, expectation: DocumentExpectation, linkedSeriesAvailable = true) {
   if (expectation.series_id) {
-    return `/coverage/series/${encodeURIComponent(expectation.series_id)}/settings`;
+    return linkedSeriesAvailable
+      ? `/coverage/series/${encodeURIComponent(expectation.series_id)}/settings`
+      : schedulePolicyTarget(sourceId, `?expectation=${encodeURIComponent(expectation.id)}&missingSeries=1`);
   }
   return `/sources/${sourceId}/series/review/${encodeURIComponent(expectation.id)}`;
 }
