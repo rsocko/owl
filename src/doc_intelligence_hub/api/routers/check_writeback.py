@@ -233,7 +233,9 @@ def options(request: Request, action_id: int) -> dict:
             .join(
                 PaymentEvidence,
                 PaymentEvidence.evidence_ref
-                == ("legacy-receipt-" + ObligationDocument.document_id.cast(PaymentEvidence.id.type)),
+                == (
+                    "legacy-receipt-" + ObligationDocument.document_id.cast(PaymentEvidence.id.type)
+                ),
             )
             .join(ObligationPaymentEdge, ObligationPaymentEdge.evidence_id == PaymentEvidence.id)
             .filter(
@@ -326,7 +328,10 @@ async def preview(request: Request, action_id: int, evidence_id: str, document_i
     init_db()
     with get_session() as db:
         evidence, _ = _context(
-            db, action_id, evidence_id, document_id,
+            db,
+            action_id,
+            evidence_id,
+            document_id,
             request.app.state.hub_settings.tyrion_bill_matching_connector_ref,
         )
         client, base = _tyrion(request)
@@ -395,15 +400,22 @@ def _read_result(payload: object, operation: CheckWritebackOperation) -> dict | 
     ):
         return None
     outcome, basis = payload.get("reconciliationOutcome"), payload.get("reconciliationBasis")
-    allowed = {"attached", "not_attached"} if operation.kind == "attachment" else {
-        "applied", "not_applied",
-    }
-    if not ((outcome is None and basis is None) or (
-        isinstance(outcome, str) and outcome in allowed and basis == "operator_asserted"
-    )):
+    allowed = (
+        {"attached", "not_attached"}
+        if operation.kind == "attachment"
+        else {
+            "applied",
+            "not_applied",
+        }
+    )
+    if not (
+        (outcome is None and basis is None)
+        or (isinstance(outcome, str) and outcome in allowed and basis == "operator_asserted")
+    ):
         return None
     if payload["status"] in {"succeeded", "unchanged"} and outcome in {
-        "not_attached", "not_applied",
+        "not_attached",
+        "not_applied",
     }:
         return None
     return payload
@@ -412,7 +424,10 @@ def _read_result(payload: object, operation: CheckWritebackOperation) -> dict | 
 def _apply_result(db: Session, operation: CheckWritebackOperation, result: dict) -> None:
     outcome, basis = result.get("reconciliationOutcome"), result.get("reconciliationBasis")
     if basis == "operator_asserted" and outcome in {
-        "attached", "not_attached", "applied", "not_applied",
+        "attached",
+        "not_attached",
+        "applied",
+        "not_applied",
     }:
         state = f"asserted_{outcome}"
     elif result["status"] in {"succeeded", "unchanged"}:
@@ -459,7 +474,10 @@ def prepare(request: Request, action_id: int, operation_id: str, body: SubmitReq
                 raise HTTPException(409, detail="This operation ID belongs to another request.")
             return _operation(existing)
         evidence, _ = _context(
-            db, action_id, body.evidence_id, body.document_id,
+            db,
+            action_id,
+            body.evidence_id,
+            body.document_id,
             request.app.state.hub_settings.tyrion_bill_matching_connector_ref,
         )
         _, base = _connection(request)
@@ -518,7 +536,10 @@ async def submit(request: Request, action_id: int, operation_id: str, body: Subm
         client = None
         try:
             evidence, _ = _context(
-                db, action_id, body.evidence_id, body.document_id,
+                db,
+                action_id,
+                body.evidence_id,
+                body.document_id,
                 request.app.state.hub_settings.tyrion_bill_matching_connector_ref,
             )
             client, base = _tyrion(request)
@@ -530,14 +551,20 @@ async def submit(request: Request, action_id: int, operation_id: str, body: Subm
             if body.kind == "attachment":
                 content_type, content = await _content(request, body.document_id)
                 action = {
-                    "type": "attachment", "confirmed": True,
-                    "contentType": content_type, "contentBase64": content,
+                    "type": "attachment",
+                    "confirmed": True,
+                    "contentType": content_type,
+                    "contentBase64": content,
                 }
             else:
                 action = {"type": "payee", "confirmed": True, "merchantName": body.merchant_name}
             db.expire_all()
             current, _ = _context(
-                db, action_id, body.evidence_id, body.document_id, operation.connector_ref,
+                db,
+                action_id,
+                body.evidence_id,
+                body.document_id,
+                operation.connector_ref,
             )
             if (
                 current.transaction_ref != operation.transaction_ref
@@ -560,8 +587,10 @@ async def submit(request: Request, action_id: int, operation_id: str, body: Subm
                 response = await client.post(
                     f"{base}/operations/{operation.id}",
                     json={
-                        "contractVersion": "1.0", "transactionRef": operation.transaction_ref,
-                        "snapshotToken": body.snapshot_token, "action": action,
+                        "contractVersion": "1.0",
+                        "transactionRef": operation.transaction_ref,
+                        "snapshotToken": body.snapshot_token,
+                        "action": action,
                     },
                 )
                 payload = response.json()
@@ -685,9 +714,14 @@ async def reconcile(
             raise HTTPException(404, detail="Check write-back operation not found.")
         if operation.state not in _BLOCKING:
             raise HTTPException(409, detail="This operation is no longer unresolved.")
-        allowed = {"attached", "not_attached"} if operation.kind == "attachment" else {
-            "applied", "not_applied",
-        }
+        allowed = (
+            {"attached", "not_attached"}
+            if operation.kind == "attachment"
+            else {
+                "applied",
+                "not_applied",
+            }
+        )
         if body.outcome not in allowed:
             raise HTTPException(422, detail="That outcome does not apply to this operation.")
         client, base = _tyrion(request)

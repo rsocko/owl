@@ -36,37 +36,63 @@ def setup_writeback(client, app, monkeypatch):
         db.add(obligation)
         db.add(
             Action(
-                id=707, document_id=700, document_title="Bill", action_type="PAY",
-                title="Pay", status="pending", obligation_id=obligation.id,
+                id=707,
+                document_id=700,
+                document_title="Bill",
+                action_type="PAY",
+                title="Pay",
+                status="pending",
+                obligation_id=obligation.id,
             )
         )
         db.add(
             ObligationDocument(
-                obligation_id=obligation.id, document_id=701, role="receipt",
-                title="Paid check", document_type="Check - Paid", source="user_link",
+                obligation_id=obligation.id,
+                document_id=701,
+                role="receipt",
+                title="Paid check",
+                document_type="Check - Paid",
+                source="user_link",
             )
         )
         db.add(
             PaymentEvidence(
-                id="transaction-evidence", source_system="tyrion_bill_match",
-                connector_ref=connector, evidence_ref="opaque-transaction",
-                transaction_ref="opaque-transaction", kind="posted_transaction",
-                payee_hint="CHECK # 123", amount_minor=10000, currency="USD",
-                evidence_date=date(2026, 10, 18), source_state="posted", match_state="matched",
-                payment_status="paid", source_generation="generation",
-                source_as_of=datetime.now(UTC), payload_digest="digest", reason_codes=[],
+                id="transaction-evidence",
+                source_system="tyrion_bill_match",
+                connector_ref=connector,
+                evidence_ref="opaque-transaction",
+                transaction_ref="opaque-transaction",
+                kind="posted_transaction",
+                payee_hint="CHECK # 123",
+                amount_minor=10000,
+                currency="USD",
+                evidence_date=date(2026, 10, 18),
+                source_state="posted",
+                match_state="matched",
+                payment_status="paid",
+                source_generation="generation",
+                source_as_of=datetime.now(UTC),
+                payload_digest="digest",
+                reason_codes=[],
             )
         )
         db.add(
             ObligationPaymentEdge(
-                id="transaction-edge", obligation_id=obligation.id,
-                evidence_id="transaction-evidence", state="active", manual_precedence=True,
+                id="transaction-edge",
+                obligation_id=obligation.id,
+                evidence_id="transaction-evidence",
+                state="active",
+                manual_precedence=True,
             )
         )
         db.commit()
         PaymentReconciliationService(db).record_legacy_receipt(
-            obligation, document_id=701, amount_minor=10000,
-            evidence_date=date(2026, 10, 18), confidence=1.0, manual=True,
+            obligation,
+            document_id=701,
+            amount_minor=10000,
+            evidence_date=date(2026, 10, 18),
+            confidence=1.0,
+            manual=True,
         )
         db.commit()
 
@@ -79,37 +105,61 @@ def setup_writeback(client, app, monkeypatch):
         assert request.headers["authorization"] == "Bearer test-token"
         calls.append(request)
         if "/transactions/" in request.url.path:
-            return httpx.Response(200, json={
-                "contractVersion": "1.0", "transactionRef": "opaque-transaction",
-                "snapshotToken": upstream["snapshot"], "accountRef": "opaque-account",
-                "transactionDate": "2026-10-18", "amountMinor": -10000,
-                "payee": "CHECK # 123", "attachmentCount": 0, "eligible": True,
-            })
+            return httpx.Response(
+                200,
+                json={
+                    "contractVersion": "1.0",
+                    "transactionRef": "opaque-transaction",
+                    "snapshotToken": upstream["snapshot"],
+                    "accountRef": "opaque-account",
+                    "transactionDate": "2026-10-18",
+                    "amountMinor": -10000,
+                    "payee": "CHECK # 123",
+                    "attachmentCount": 0,
+                    "eligible": True,
+                },
+            )
         if request.method == "GET":
             return httpx.Response(404, json={"error": {"code": "operation_not_found"}})
         op_id = request.url.path.split("/operations/")[1].split("/")[0]
         payload = json.loads(request.content)
         if request.url.path.endswith("/reconcile"):
-            return httpx.Response(200, json={
-                "contractVersion": "1.0", "operationId": op_id,
-                "type": "attachment", "status": "unknown",
-                "reconciliationOutcome": payload["outcome"],
-                "reconciliationBasis": "operator_asserted",
-            })
+            return httpx.Response(
+                200,
+                json={
+                    "contractVersion": "1.0",
+                    "operationId": op_id,
+                    "type": "attachment",
+                    "status": "unknown",
+                    "reconciliationOutcome": payload["outcome"],
+                    "reconciliationBasis": "operator_asserted",
+                },
+            )
         if upstream["mode"] == "timeout":
             raise httpx.ReadTimeout("response lost", request=request)
         if upstream["mode"] == "ambiguous_error":
             return httpx.Response(500, json={"error": {"code": "invalid_request"}})
         if upstream["mode"] == "malformed":
-            return httpx.Response(200, json={
-                "contractVersion": "1.0", "operationId": op_id,
-                "type": payload["action"]["type"], "status": ["succeeded"],
-            })
-        return httpx.Response(200, json={
-            "contractVersion": "1.0", "operationId": op_id,
-            "type": payload["action"]["type"], "status": "succeeded",
-            "reconciliationOutcome": None, "reconciliationBasis": None,
-        })
+            return httpx.Response(
+                200,
+                json={
+                    "contractVersion": "1.0",
+                    "operationId": op_id,
+                    "type": payload["action"]["type"],
+                    "status": ["succeeded"],
+                },
+            )
+        return httpx.Response(
+            200,
+            json={
+                "contractVersion": "1.0",
+                "operationId": op_id,
+                "type": payload["action"]["type"],
+                "status": "succeeded",
+                "reconciliationOutcome": None,
+                "reconciliationBasis": None,
+            },
+        )
 
     def tyrion(_request):
         return (
@@ -157,8 +207,11 @@ def setup_writeback(client, app, monkeypatch):
 
 def _body(kind="payee"):
     return {
-        "evidence_id": "transaction-evidence", "document_id": 701,
-        "snapshot_token": TOKEN, "kind": kind, "confirmed": True,
+        "evidence_id": "transaction-evidence",
+        "document_id": 701,
+        "snapshot_token": TOKEN,
+        "kind": kind,
+        "confirmed": True,
         "merchant_name": "Acme" if kind == "payee" else None,
     }
 
@@ -177,7 +230,9 @@ def test_preview_and_payee_write_are_explicit_and_idempotent(setup_writeback):
     assert options.headers["cache-control"] == "no-store"
     assert [doc["id"] for doc in options.json()["documents"]] == [701]
     assert [item["id"] for item in options.json()["transactions"]] == ["transaction-evidence"]
-    preview = client.get(f"{BASE}/preview", params={"evidence_id": "transaction-evidence", "document_id": 701})
+    preview = client.get(
+        f"{BASE}/preview", params={"evidence_id": "transaction-evidence", "document_id": 701}
+    )
     assert preview.status_code == 200, preview.text
     assert preview.json()["proposed_payee"] == "Acme"
     op_id = _prepare(client, _body())
@@ -227,9 +282,13 @@ def test_unknown_attachment_requires_inspection_and_preserves_id(setup_writeback
     )
     assert altered.status_code == 409
     assert len([call for call in calls if call.method == "POST"]) == 1
-    reconciled = client.post(f"{BASE}/operations/{op_id}/reconcile", json={
-        "confirmed": True, "outcome": "not_attached",
-    })
+    reconciled = client.post(
+        f"{BASE}/operations/{op_id}/reconcile",
+        json={
+            "confirmed": True,
+            "outcome": "not_attached",
+        },
+    )
     assert reconciled.status_code == 200, reconciled.text
     assert reconciled.json()["state"] == "asserted_not_attached"
     assert reconciled.json()["reconciliation_basis"] == "operator_asserted"
@@ -274,12 +333,14 @@ def test_concurrent_preparations_have_one_winner(setup_writeback):
     client, _, calls, _, _ = setup_writeback
     ids = [str(uuid.uuid4()), str(uuid.uuid4())]
     with ThreadPoolExecutor(max_workers=2) as pool:
-        results = list(pool.map(
-            lambda operation_id: client.post(
-                f"{BASE}/operations/{operation_id}/prepare", json=_body("attachment")
-            ),
-            ids,
-        ))
+        results = list(
+            pool.map(
+                lambda operation_id: client.post(
+                    f"{BASE}/operations/{operation_id}/prepare", json=_body("attachment")
+                ),
+                ids,
+            )
+        )
     assert sorted(result.status_code for result in results) == [200, 409]
     assert not calls
 
@@ -353,9 +414,16 @@ def test_attachment_rejects_bad_or_oversized_content(setup_writeback, content):
 
 def test_stale_snapshot_and_wrong_obligation_do_not_write(setup_writeback):
     client, _, calls, upstream, _ = setup_writeback
-    assert client.post(f"{BASE}/operations/{uuid.uuid4()}/prepare", json={
-        **_body(), "document_id": 999,
-    }).status_code == 409
+    assert (
+        client.post(
+            f"{BASE}/operations/{uuid.uuid4()}/prepare",
+            json={
+                **_body(),
+                "document_id": 999,
+            },
+        ).status_code
+        == 409
+    )
     op_id = _prepare(client, _body())
     upstream["snapshot"] = "b" * 64
     response = client.post(f"{BASE}/operations/{op_id}/submit", json=_body())
