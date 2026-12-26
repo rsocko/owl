@@ -39,11 +39,12 @@
 .correspondent-overview span { font-size: .85rem; font-weight: 700; }
 .correspondent-overview .async-kpi-visual { font-size: inherit; }
 .async-kpi-value { font-variant-numeric: tabular-nums; }
-.async-kpi-number { animation: async-kpi-arrival 250ms ease-out; }
-.async-kpi-number-hidden { position: absolute; visibility: hidden; animation: none; }
+.async-kpi-number::part(digit) { animation: async-kpi-arrival 450ms cubic-bezier(.16, 1, .3, 1); }
+.async-kpi-number-hidden { position: absolute; visibility: hidden; }
+.async-kpi-number-hidden::part(digit) { animation: none; }
 .correspondent-overview .async-kpi-sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; border: 0; }
-@keyframes async-kpi-arrival { from { opacity: .65; } to { opacity: 1; } }
-@media (prefers-reduced-motion: reduce) { .async-kpi-number { animation: none; } }
+@keyframes async-kpi-arrival { from { opacity: .65; transform: translateY(.6em); } to { opacity: 1; transform: translateY(0); } }
+@media (prefers-reduced-motion: reduce) { .async-kpi-number::part(digit) { animation: none; } }
 .correspondent-overview small { display: flex; align-items: center; gap: .3rem; color: var(--text-muted); font-size: .75rem; white-space: nowrap; }
 .correspondent-workspace-primary, .correspondent-workspace-context { min-width: 0; overflow-wrap: anywhere; }
 .correspondent-workspace-primary { container-type: inline-size; }
