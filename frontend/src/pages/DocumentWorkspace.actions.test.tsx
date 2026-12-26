@@ -886,7 +886,7 @@ describe('DocumentWorkspace actions mode', () => {
     });
     refreshPaymentTagMock.mockRejectedValue(new Error('Paperless unavailable'));
     renderWorkspace();
-    fireEvent.click(await screen.findByRole('button', { name: 'Check for payment' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Find transactions' }));
     expect(await screen.findByText('Posted payment found')).toBeInTheDocument();
     expect(screen.getByText('Paperless tags are unavailable. Try refreshing.')).toBeInTheDocument();
     expect(refreshPaymentTagMock).toHaveBeenCalledTimes(2);
@@ -931,7 +931,7 @@ describe('DocumentWorkspace actions mode', () => {
     const scope = screen.getByLabelText('Payment search scope');
     expect(scope).toHaveTextContent(new Intl.NumberFormat(undefined, { style: 'currency', currency: 'GBP' }).format(125.5));
     expect(scope).toHaveTextContent(new Intl.NumberFormat(undefined, { style: 'currency', currency: 'GBP' }).format(82.45));
-    fireEvent.click(screen.getByText('Advanced find more'));
+    fireEvent.click(screen.getByText('Advanced search'));
     fireEvent.change(screen.getByLabelText('Start date'), { target: { value: '2026-08-01' } });
     fireEvent.change(screen.getByLabelText('End date'), { target: { value: '2026-10-20' } });
     fireEvent.change(screen.getByLabelText('Search amount (optional)'), { target: { value: '125.50' } });
@@ -967,7 +967,7 @@ describe('DocumentWorkspace actions mode', () => {
       checkPaymentMock.mockResolvedValue({ payment: { ...failedPayment, revision: 'v1:2:2' } });
       renderWorkspace();
       expect(await screen.findByText('Payment search incomplete')).toBeInTheDocument();
-      const disclosure = screen.getByText('Refine transaction search').closest('details');
+      const disclosure = screen.getByText('Advanced search').closest('details');
       expect(disclosure).toHaveAttribute('open');
       expect(screen.queryByRole('button', { name: 'Find more' })).not.toBeInTheDocument();
       fireEvent.change(screen.getByLabelText('Start date'), { target: { value: '2026-10-01' } });
@@ -980,6 +980,11 @@ describe('DocumentWorkspace actions mode', () => {
       })));
       expect(screen.getByLabelText('Start date')).toHaveValue('2026-10-01');
       expect(screen.getByLabelText('Search amount (optional)')).toHaveValue(82.45);
+      fireEvent.click(screen.getByRole('button', { name: 'Retry search' }));
+      await waitFor(() => expect(checkPaymentMock).toHaveBeenCalledTimes(2));
+      expect(checkPaymentMock.mock.calls[1][1].search).toEqual(
+        checkPaymentMock.mock.calls[0][1].search,
+      );
       expect(updateActionMock).not.toHaveBeenCalled();
     },
   );
@@ -999,8 +1004,8 @@ describe('DocumentWorkspace actions mode', () => {
     expect(await screen.findByText('Payment search incomplete')).toBeInTheDocument();
     expect(screen.getByText('Find more requires a Tyrion upgrade.')).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Find more' })).not.toBeInTheDocument();
-    expect(screen.queryByText('Refine transaction search')).not.toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Check again' })).toBeInTheDocument();
+    expect(screen.queryByText('Advanced search')).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Retry search' })).toBeInTheDocument();
   });
 
   it('offers unmapped discovery without requiring payee connector setup', async () => {
@@ -1016,12 +1021,56 @@ describe('DocumentWorkspace actions mode', () => {
     } });
     renderWorkspace();
     expect(await screen.findByText('Reviewed payee mappings were not used. Payment search and Find more do not require mapping setup.')).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Check again' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Find transactions' })).not.toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Find more' })).toBeEnabled();
     fireEvent.click(screen.getByRole('button', { name: 'Find more' }));
     await waitFor(() => expect(checkPaymentMock).toHaveBeenCalledWith('1', expect.objectContaining({
       search: { mode: 'discovery', candidate_limit: 50 },
     })));
+    expect(updateActionMock).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    { state: 'unchecked', discovery_available: false, checked_at: null, label: 'Find transactions', discovery: false },
+    { state: 'posted_match', discovery_available: true, checked_at: null, label: 'Find more', discovery: true },
+    { state: 'no_match', discovery_available: true, checked_at: '2026-10-18T12:00:00Z', label: 'Find more', discovery: true },
+    { state: 'no_match', discovery_available: false, checked_at: '2026-10-18T12:00:00Z', label: 'Find transactions', discovery: false },
+  ])('uses one search button for $state with discovery=$discovery', async ({ state, discovery_available, checked_at, label, discovery }) => {
+    actionsMock.mockResolvedValue({
+      actions: actions.map((action) => action.id === 1 ? { ...action, obligation_id: 'obligation-1' } : action),
+      total: actions.length,
+    });
+    paymentCheckMock.mockResolvedValue({ payment_check: {
+      state, discovery_available, checked_at, revision: 'v1:2:1', candidates: [],
+    } });
+    renderWorkspace();
+    const button = await screen.findByRole('button', { name: label });
+    expect(within(button.parentElement as HTMLElement).getAllByRole('button')).toHaveLength(1);
+    expect(screen.queryByRole('button', { name: 'Check again' })).not.toBeInTheDocument();
+    fireEvent.click(button);
+    await waitFor(() => expect(checkPaymentMock).toHaveBeenCalled());
+    expect(checkPaymentMock.mock.calls[0][1].search).toEqual(
+      discovery ? { mode: 'discovery', candidate_limit: 50 } : undefined,
+    );
+    expect(updateActionMock).not.toHaveBeenCalled();
+  });
+
+  it('retries persisted discovery criteria after reloading a failed search', async () => {
+    const search = {
+      mode: 'discovery', start_date: '2026-08-01', end_date: '2026-10-20',
+      amount_minor: 12550, amount_tolerance_minor: 250, candidate_limit: 25,
+    };
+    actionsMock.mockResolvedValue({
+      actions: actions.map((action) => action.id === 1 ? { ...action, obligation_id: 'obligation-1' } : action),
+      total: actions.length,
+    });
+    paymentCheckMock.mockResolvedValue({ payment_check: {
+      state: 'source_unavailable', discovery_available: true, revision: 'v1:2:1',
+      candidates: [], last_search: search,
+    } });
+    renderWorkspace();
+    fireEvent.click(await screen.findByRole('button', { name: 'Retry search' }));
+    await waitFor(() => expect(checkPaymentMock).toHaveBeenCalledWith('1', expect.objectContaining({ search })));
     expect(updateActionMock).not.toHaveBeenCalled();
   });
 
@@ -1270,7 +1319,7 @@ describe('DocumentWorkspace actions mode', () => {
       expect(screen.queryByLabelText('Exact amount')).not.toBeInTheDocument();
       fireEvent.click(screen.getByLabelText(/Match reasons for City Utilities/));
       expect(screen.getByText('Amount: partial')).toBeVisible();
-      expect(screen.getByRole('button', { name: 'Check again' })).toBeVisible();
+      expect(screen.getByRole('button', { name: 'Find transactions' })).toBeVisible();
       expect(screen.queryByRole('button', { name: 'Confirm match' })).not.toBeInTheDocument();
       expect(screen.queryByRole('button', { name: 'Not a match' })).not.toBeInTheDocument();
       expect(within(screen.getByRole('region', { name: 'Payment candidates' })).getByText(/no active review record/)).toBeInTheDocument();
@@ -1366,7 +1415,7 @@ describe('DocumentWorkspace actions mode', () => {
     } });
     renderWorkspace();
     expect(await screen.findByText('Transactions need review')).toBeInTheDocument();
-    const button = screen.getByRole('button', { name: 'Check again' });
+    const button = screen.getByRole('button', { name: 'Find transactions' });
     expect(within(button.parentElement as HTMLElement).getByText(/Last checked/)).toBeInTheDocument();
     expect(screen.queryByText('Posted evidence covers only part of the obligation.')).not.toBeInTheDocument();
   });
@@ -2632,7 +2681,7 @@ describe('DocumentWorkspace actions mode', () => {
     renderWorkspace();
 
     expect(await screen.findByText('Ready to check')).toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: 'Check for payment' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Find transactions' }));
 
     expect(await screen.findByText('Posted payment found')).toBeInTheDocument();
     fireEvent.click(screen.getByText('Review 1 transaction'));
@@ -2664,7 +2713,7 @@ describe('DocumentWorkspace actions mode', () => {
     });
     renderWorkspace();
 
-    fireEvent.click(await screen.findByRole('button', { name: 'Check for payment' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Find transactions' }));
     fireEvent.click(await screen.findByText('Review 1 transaction'));
     fireEvent.click(await screen.findByRole('button', { name: 'Not a match' }));
 
@@ -2729,7 +2778,7 @@ describe('DocumentWorkspace actions mode', () => {
     });
     renderWorkspace();
 
-    fireEvent.click(await screen.findByRole('button', { name: 'Check for payment' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Find transactions' }));
 
     expect(await screen.findByText('2 ranked results')).toBeInTheDocument();
     fireEvent.click(screen.getByText('Review 2 transactions'));
@@ -2814,7 +2863,7 @@ describe('DocumentWorkspace actions mode', () => {
     }));
     renderWorkspace();
 
-    fireEvent.click(await screen.findByRole('button', { name: 'Check for payment' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Find transactions' }));
     await waitFor(() => expect(checkPaymentMock).toHaveBeenLastCalledWith('1', {
       revision: 'v1:2:2',
       idempotency_key: 'owl-check-payment:1:v1:2:2',
@@ -2838,7 +2887,7 @@ describe('DocumentWorkspace actions mode', () => {
     }));
     renderWorkspace();
 
-    fireEvent.click(await screen.findByRole('button', { name: 'Check for payment' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Find transactions' }));
     expect(await screen.findByText('Checking accounts')).toBeInTheDocument();
     expect(checkPaymentMock).toHaveBeenCalledTimes(1);
   });
@@ -2859,7 +2908,7 @@ describe('DocumentWorkspace actions mode', () => {
     }));
     renderWorkspace();
 
-    fireEvent.click(await screen.findByRole('button', { name: 'Check for payment' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Find transactions' }));
     expect(await screen.findByText('Payment details changed. Review the refreshed results and try again.')).toBeInTheDocument();
     expect(checkPaymentMock).toHaveBeenCalledTimes(2);
   });
@@ -2879,10 +2928,10 @@ describe('DocumentWorkspace actions mode', () => {
     }));
     renderWorkspace();
 
-    fireEvent.click(await screen.findByRole('button', { name: 'Check for payment' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Find transactions' }));
     expect(await screen.findByText('Payment details changed, but could not be refreshed. Retry the payment check.')).toBeInTheDocument();
     expect(checkPaymentMock).toHaveBeenCalledTimes(1);
-    expect(screen.getByRole('button', { name: 'Retry check' })).toBeEnabled();
+    expect(screen.getByRole('button', { name: 'Retry search' })).toBeEnabled();
   });
 
   it('requires review of refreshed candidates after a stale match', async () => {
@@ -2946,7 +2995,7 @@ describe('DocumentWorkspace actions mode', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Confirm match' }));
     expect(await screen.findByText('Payment details changed, but could not be refreshed. Retry the payment check.')).toBeInTheDocument();
     expect(screen.queryByText('Old candidate')).not.toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Retry check' })).toBeEnabled();
+    expect(screen.getByRole('button', { name: 'Retry search' })).toBeEnabled();
   });
 
   it('explains the full ranked result set when no candidate meets the threshold', async () => {
@@ -3164,7 +3213,7 @@ describe('DocumentWorkspace actions mode', () => {
     });
     renderWorkspace();
 
-    const button = await screen.findByRole('button', { name: 'Checking…' });
+    const button = await screen.findByRole('button', { name: 'Searching…' });
     expect(button).toBeDisabled();
     expect(button.querySelector('svg')).toHaveClass('spin');
     expect(screen.getByText('Checking all financial accounts except any configured exclusions.')).toBeInTheDocument();
@@ -3207,7 +3256,7 @@ describe('DocumentWorkspace actions mode', () => {
 
     expect(await screen.findByText('Payment source unavailable')).toBeInTheDocument();
     expect(screen.getByText(`Last checked ${new Date('2026-10-18T16:14:53.398188Z').toLocaleString()}`)).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Check again' })).toBeEnabled();
+    expect(screen.getByRole('button', { name: 'Retry search' })).toBeEnabled();
     expect(screen.queryByText('Matched transaction')).not.toBeInTheDocument();
     expect(screen.queryByText('Example Vendor')).not.toBeInTheDocument();
   });
@@ -3230,9 +3279,9 @@ describe('DocumentWorkspace actions mode', () => {
     expect(await screen.findByText('Payment status unavailable')).toBeInTheDocument();
     expect(screen.getByText('Payment status could not be loaded.')).toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole('button', { name: 'Retry check' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Retry search' }));
 
-    const checkingButton = await screen.findByRole('button', { name: 'Checking…' });
+    const checkingButton = await screen.findByRole('button', { name: 'Searching…' });
     expect(checkingButton).toBeDisabled();
     expect(checkingButton.querySelector('svg')).toHaveClass('spin');
 

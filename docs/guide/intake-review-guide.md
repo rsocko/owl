@@ -209,6 +209,12 @@ In Details, **Re-check metadata** can run Paperless AI/ML suggestions, OWL AI
 action analysis, or both. OWL analysis can update extracted metadata and
 inferred actions; save or discard metadata edits first. A changed Paperless
 revision returns a conflict. The workspace **Re-evaluate** action runs both.
+The re-check control shows **Checking metadata…** while a request is running,
+then displays its result or error beside the control. Values recovered from
+document text are pending changes even before you edit a field; Details names
+these fields so you can review and save them, or discard them, before running
+OWL AI. A Paperless-only check can still fetch suggestions without discarding
+your draft.
 Paperless AI suggestion failures do not block ordinary Paperless document and
 Inbox requests; check the Paperless AI model and tool-calling configuration if
 that suggestion source remains unavailable.
