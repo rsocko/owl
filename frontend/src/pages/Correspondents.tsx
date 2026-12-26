@@ -4,7 +4,7 @@ import { Button } from '../components/ui';
 import { endpoints } from '../lib/api';
 import { correspondentTarget } from '../lib/routeTargets';
 import { formatDate, humanize, type CoverageOccurrence, type DocumentSeries } from '../lib/documentSources';
-import { isActionable, isActiveSchedule, needsScheduleReview, scheduleLink, scheduleMonitoringEligible, seriesHealth, useCorrespondentData, type CorrespondentData } from '../lib/correspondentWorkspace';
+import { isActionable, needsScheduleReview, scheduleLink, scheduleMonitoringEligible, seriesHealth, useCorrespondentData, type CorrespondentData } from '../lib/correspondentWorkspace';
 import '../styles/correspondents.css';
 
 export function Status({ data, loading, error, coverageError, retry }: {
@@ -160,30 +160,37 @@ export default function Correspondents({ attention = false }: { attention?: bool
     </> : <>
       <div className="correspondents-toolbar">
         <label>Search correspondents or series<input type="search" value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Name, category, series or account ending" /></label>
-        <label>Sort by<select value={sort} onChange={(event) => setSort(event.target.value)}><option value="activity">Latest activity</option><option value="name">Name</option></select></label>
+        <label>Sort by<select value={sort} onChange={(event) => setSort(event.target.value)}><option value="activity">Latest evidence recorded</option><option value="name">Name</option></select></label>
         <label>Group by<select value={group} onChange={(event) => setGroup(event.target.value)}><option value="none">No grouping</option><option value="category">Category</option><option value="review">Review state</option></select></label>
         <label>Category<select value={category} onChange={(event) => setCategory(event.target.value)}><option value="">All categories</option><option value="uncategorized">Uncategorized</option>{categories.map((value) => <option key={value} value={`category:${value}`}>{value === 'Uncategorized' ? 'Uncategorized (category)' : value}</option>)}</select></label>
         <label>Show correspondents<select value={show} onChange={(event) => setShow(event.target.value)}><option value="">Current and older</option><option value="attention">With warnings or review</option><option value="review">Correspondent review needed</option><option value="monitored">At least one monitored series</option><option value="not_expected">No series expected</option></select></label>
-        <label>Evidence recorded on or after<input type="date" value={activityDate} onChange={(event) => setActivityDate(event.target.value)} /></label>
+        <label>Evidence recorded on or after<input type="date" value={activityDate} onChange={(event) => setActivityDate(event.target.value)} aria-describedby="directory-evidence-scope" /></label>
       </div>
-      <p className="correspondents-hint">Categories are stored in OWL only. Latest activity sorts by when source evidence was recorded, not the newest document date. Series membership changes, relationship changes and scheduled revisits can also update it; missing counts do not affect the sort. Coverage uses the last 12 months and the current evaluation.</p>
+      <p id="directory-evidence-scope" className="correspondents-hint">Categories are stored in OWL only. Sorting and the date filter use when source evidence was recorded, not the newest document date. Series membership changes, relationship changes and scheduled revisits can also update it; missing counts do not affect the sort. Coverage uses the last 12 months and the current evaluation.</p>
+      <p className="correspondents-hint">Latest document and payment events are not available in this directory. Evidence recorded is correspondent-wide, not activity for an individual series. Open a correspondent for its activity evidence.</p>
       {coverageError && show === 'attention' ? <p className="correspondents-hint">Coverage warnings are unavailable; this filter shows source and schedule reviews only.</p> : null}
       {visibleSources.length === 0 ? <p className="correspondents-empty">No correspondents match these filters.</p> : null}
       {sourceGroups.map(([heading, sources]) => {
-        return <section className="correspondents-group" key={heading === null ? 'null' : `value:${heading}`}>{group !== 'none' ? <h2>{heading === null ? 'Uncategorized' : group === 'category' && heading === 'Uncategorized' ? 'Uncategorized (category)' : heading}</h2> : null}{sources.map((source) => {
+        return <section className="correspondents-group correspondents-directory" key={heading === null ? 'null' : `value:${heading}`}>{group !== 'none' ? <h2>{heading === null ? 'Uncategorized' : group === 'category' && heading === 'Uncategorized' ? 'Uncategorized (category)' : heading}</h2> : null}
+          <div className="correspondents-directory-heading" aria-hidden="true"><span>Correspondent</span><span>Series and status</span><span>Evidence recorded</span></div>
+          {sources.map((source) => {
           const sourceSeries = data.series.filter((item) => item.source_correspondent_id === source.correspondent_id);
-          return <article className="correspondents-row" key={source.correspondent_id}>
-            <div><Link className="correspondents-name" to={`/correspondents-home/${source.correspondent_id}`}>{source.current_name}</Link>
-              <p>{source.category ?? 'Uncategorized'} · {source.review_state === 'needs_review' ? 'Correspondent review needed' : humanize(source.disposition ?? 'reviewed')} · Last evidence: {formatDate(source.last_evidence_at)}</p>
+          return <article className="correspondents-row correspondents-directory-row" key={source.correspondent_id} aria-label={source.current_name}>
+            <div className="correspondents-identity"><Link className="correspondents-name" to={correspondentTarget(source.correspondent_id)}>{source.current_name}</Link>
+              <p>{source.category ?? 'Uncategorized'}</p>
+              <p>{source.review_state === 'needs_review' ? <span className="correspondents-status review">Correspondent review needed</span> : humanize(source.disposition ?? 'reviewed')}</p>
+            </div>
+            <div className="correspondents-directory-series">
               {sourceSeries.map((series) => {
                 const periods = data.occurrences.filter((item) => item.series_id === series.id);
-                return <div className="correspondents-series" key={series.id}><Link to={`/coverage/series/${series.id}`}>{series.name}</Link>
+                return <div className="correspondents-series" key={series.id}><Link className="correspondents-series-name" to={`/coverage/series/${encodeURIComponent(series.id)}`}>{series.name}</Link>
                   <div className="correspondents-series-health">{seriesHealth(source, series, periods, coverageError).map((label) => <span className={`correspondents-status ${label.tone}`} key={label.text}>{label.text}</span>)}</div>
-                  {!isActiveSchedule(series.schedule) ? <Link to={scheduleLink(series.id)}>{series.schedule ? 'Review series settings' : 'Configure schedule'}</Link> : null}
-                  {isActiveSchedule(series.schedule) ? <Link to={scheduleLink(series.id)}>Review series settings</Link> : null}</div>;
+                  {series.schedule ? <p className="correspondents-schedule-summary">{series.schedule.name !== series.name ? `${series.schedule.name} · ` : ''}{humanize(series.schedule.status)}</p> : null}
+                  <Link className="correspondents-schedule-link" aria-label={`${series.schedule ? 'Review series settings' : 'Configure schedule'} for ${series.name}`} to={scheduleLink(series.id)}>{series.schedule ? 'Review series settings' : 'Configure schedule'}</Link></div>;
               })}
               {!sourceSeries.length ? <p>No reviewed series</p> : null}
-            </div><Link to={`/correspondents-home/${source.correspondent_id}`}>Open workspace</Link>
+            </div>
+            <div className="correspondents-evidence"><span>Evidence recorded</span><p>{source.last_evidence_at ? <time dateTime={source.last_evidence_at}>{formatDate(source.last_evidence_at)}</time> : 'Not recorded'}</p><small>Correspondent-wide review evidence</small></div>
           </article>;
         })}</section>;
       })}

@@ -28,6 +28,7 @@ export default function SeriesSettings() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [attempt, setAttempt] = useState(0);
+  const [seriesSaving, setSeriesSaving] = useState(false);
 
   useEffect(() => {
     let active = true;
@@ -77,23 +78,35 @@ export default function SeriesSettings() {
             <h1>{data.series.name}</h1>
             <p>{humanize(data.series.kind)} series · Settings</p>
           </header>
-          <PaymentSettings series={data.series} onSaved={(series) => setData((current) => current && { ...current, series })} />
-          <div className="series-settings-intro">
-            <h2>Monitoring and recognition</h2>
-            <p>Changes apply to this series; document membership and history are not changed.</p>
-          </div>
-          {data.series.migration_review_required ? <MigrationReview series={data.series} onSaved={updateSaved} /> : null}
-          {!data.series.schedule ? (
-            <section className="series-settings-state">
-              <h2>No schedule configured</h2>
-              <p>This series has no schedule yet. You can configure monitoring without changing its documents.</p>
-              <CreateSchedule series={data.series} onSaved={updateSaved} />
-            </section>
-          ) : (
-            <div className="series-settings-list">
-              <ScheduleEditor series={data.series} expectation={data.series.schedule} acquisitionSources={data.acquisitionSources} onSaved={updateSaved} />
+          <div className="series-settings-layout">
+            <nav className="series-settings-nav" aria-label="Series settings sections">
+              <button type="button" onClick={() => document.getElementById('series-general')?.scrollIntoView?.()}>General</button>
+              <button type="button" onClick={() => document.getElementById('series-payment')?.scrollIntoView?.()}>Payment</button>
+              {['Monitoring', 'Recognition', 'Acquisition', 'Filing'].map((section) => (
+                <button key={section} type="button" onClick={() => document.getElementById(data.series.schedule ? `schedule-${section.toLowerCase()}` : 'series-schedules')?.scrollIntoView?.()}>{section}</button>
+              ))}
+            </nav>
+            <div className="series-settings-content">
+              <GeneralSettings series={data.series} saving={seriesSaving} setSaving={setSeriesSaving} onSaved={(series) => setData((current) => current && { ...current, series })} />
+              <PaymentSettings series={data.series} saving={seriesSaving} setSaving={setSeriesSaving} onSaved={(series) => setData((current) => current && { ...current, series })} />
+              <div className="series-settings-intro" id="series-schedules">
+                <h2>Monitoring and recognition</h2>
+                <p>Changes apply to this series; document membership and history are not changed.</p>
+              </div>
+              {data.series.migration_review_required ? <MigrationReview series={data.series} onSaved={updateSaved} /> : null}
+              {!data.series.schedule ? (
+                <section className="series-settings-state">
+                  <h2>No schedule configured</h2>
+                  <p>This series has no schedule yet. You can configure monitoring without changing its documents.</p>
+                  <CreateSchedule series={data.series} onSaved={updateSaved} />
+                </section>
+              ) : (
+                <div className="series-settings-list">
+                  <ScheduleEditor series={data.series} expectation={data.series.schedule} acquisitionSources={data.acquisitionSources} onSaved={updateSaved} />
+                </div>
+              )}
             </div>
-          )}
+          </div>
         </>
       ) : null}
     </main>
@@ -197,13 +210,57 @@ function CreateSchedule({ series, onSaved }: { series: DocumentSeries; onSaved: 
   </form>;
 }
 
-function PaymentSettings({ series, onSaved }: { series: DocumentSeries; onSaved: (series: DocumentSeries) => void }) {
+type SeriesFormProps = {
+  series: DocumentSeries;
+  saving: boolean;
+  setSaving: (saving: boolean) => void;
+  onSaved: (series: DocumentSeries) => void;
+};
+
+function GeneralSettings({ series, saving, setSaving, onSaved }: SeriesFormProps) {
+  const [name, setName] = useState(series.name);
+  const [error, setError] = useState('');
+  const [saved, setSaved] = useState(false);
+  const dirty = name.trim() !== series.name;
+  const save = async (event: React.FormEvent) => {
+    event.preventDefault();
+    if (!name.trim() || !dirty || saving) return;
+    setSaving(true);
+    setError('');
+    try {
+      const result = await endpoints.documentSources.updateSeries(series.id, { name: name.trim() }) as DocumentSeries;
+      setName(result.name);
+      onSaved(result);
+      setSaved(true);
+    } catch (failure) {
+      setError(errorMessage(failure));
+    } finally {
+      setSaving(false);
+    }
+  };
+  return <form id="series-general" className="series-settings-schedule series-general-settings" onSubmit={(event) => void save(event)}>
+    <header><h2>General</h2></header>
+    <fieldset disabled={saving}>
+      <div className="series-settings-fields">
+        <label>Series name<input required maxLength={200} value={name} aria-describedby="series-settings-name-tip" onChange={(event) => { setName(event.target.value); setError(''); setSaved(false); }} /></label>
+      </div>
+      <p id="series-settings-name-tip">Try “Credit card” or “Checking · 4821”; the correspondent is shown separately. Renaming does not change schedule names.</p>
+      {error ? <p className="series-settings-error" role="alert">Could not rename the series: {error} Your edit is still here; try again.</p> : null}
+      {saved ? <p role="status">Series name saved.</p> : null}
+      <div className="series-settings-actions">
+        <Button type="submit" variant="primary" disabled={!dirty || !name.trim()}>Save series name</Button>
+        <Button type="button" disabled={!dirty} onClick={() => { setName(series.name); setError(''); setSaved(false); }}>Discard name change</Button>
+      </div>
+    </fieldset>
+  </form>;
+}
+
+function PaymentSettings({ series, saving, setSaving, onSaved }: SeriesFormProps) {
   const [accounts, setAccounts] = useState<ExternalSignal[] | null>(null);
   const [accountError, setAccountError] = useState('');
   const [attempt, setAttempt] = useState(0);
   const [paidFrom, setPaidFrom] = useState(series.paid_from_account_id ?? '');
   const [mode, setMode] = useState<'autopay' | 'manual' | ''>(series.expected_payment_mode ?? '');
-  const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
   const [saved, setSaved] = useState(false);
 
@@ -222,6 +279,7 @@ function PaymentSettings({ series, onSaved }: { series: DocumentSeries; onSaved:
   const dirty = paidFrom !== (series.paid_from_account_id ?? '') || mode !== (series.expected_payment_mode ?? '');
   const save = async (event: React.FormEvent) => {
     event.preventDefault();
+    if (!dirty || saving) return;
     const patch: { paid_from_account_id?: string | null; expected_payment_mode?: 'autopay' | 'manual' | null } = {};
     if (paidFrom !== (series.paid_from_account_id ?? '')) patch.paid_from_account_id = paidFrom || null;
     if (mode !== (series.expected_payment_mode ?? '')) patch.expected_payment_mode = mode || null;
@@ -238,7 +296,7 @@ function PaymentSettings({ series, onSaved }: { series: DocumentSeries; onSaved:
     }
   };
   return (
-    <form className="series-settings-schedule series-payment-settings" onSubmit={(event) => void save(event)}>
+    <form id="series-payment" className="series-settings-schedule series-payment-settings" onSubmit={(event) => void save(event)}>
       <header><h2>Payment settings</h2></header>
       <p>These settings apply to this series only. Expected payment mode records intent, not proof of payment.</p>
       <fieldset disabled={saving}>
@@ -334,7 +392,7 @@ function ScheduleEditor({ series, expectation, acquisitionSources, onSaved }: {
         ? 'This legacy quarter rule needs review in the full policy editor; its quarter is not used to calculate recurring due dates.'
         : 'Choose and save the first due month to confirm this schedule.'}</p> : null}
       <fieldset disabled={saving}>
-        <section>
+        <section id="schedule-monitoring">
           <h3>Monitoring</h3>
           <div className="series-settings-fields">
             <label>Schedule name<input required maxLength={200} value={draft.name} onChange={(event) => update({ name: event.target.value })} /></label>
@@ -389,7 +447,7 @@ function ScheduleEditor({ series, expectation, acquisitionSources, onSaved }: {
             </p>
           ) : null}
         </section>
-        <section>
+        <section id="schedule-recognition">
           <h3>Recognition</h3>
           <div className="series-settings-fields">
             <CoveredPeriodConventionSelect value={draft.covered_period_convention ?? ''} onChange={(value) => update({ covered_period_convention: value })} />
@@ -404,7 +462,7 @@ function ScheduleEditor({ series, expectation, acquisitionSources, onSaved }: {
           {rule && (rule.match_kind || rule.match_calendar_period) ? <p>OWL cannot currently verify {rule.match_kind && rule.match_calendar_period ? 'document kind or covered period' : rule.match_kind ? 'document kind' : 'covered period'} from authoritative metadata. Proposed period matches remain unverified and open for review, not fulfilled or missing, unless you explicitly confirm receipt.</p> : null}
           <p>Other recognition and filing rules remain unchanged. Saving does not rewrite Paperless documents.</p>
         </section>
-        <section>
+        <section id="schedule-acquisition">
           <h3>Acquisition</h3>
           <div className="series-settings-fields">
             <label>Acquisition source<select value={draft.acquisition_source_id ?? ''} onChange={(event) => update({ acquisition_source_id: event.target.value || null })}>
@@ -415,7 +473,7 @@ function ScheduleEditor({ series, expectation, acquisitionSources, onSaved }: {
             <label>Retrieval guidance<textarea maxLength={4000} rows={3} value={draft.acquisition_notes ?? ''} onChange={(event) => update({ acquisition_notes: event.target.value || null })} /></label>
           </div>
         </section>
-        <section>
+        <section id="schedule-filing">
           <h3>Filing</h3>
           {draft.title_convention ? <>
             <div className="series-settings-fields">

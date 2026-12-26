@@ -6,6 +6,7 @@ import GuidedSeriesSetup from './GuidedSeriesSetup';
 
 const mocks = vi.hoisted(() => ({
   get: vi.fn(), series: vi.fn(), documents: vi.fn(), acquisitionSources: vi.fn(), setupSeries: vi.fn(), getSeriesSetup: vi.fn(),
+  externalSignals: vi.fn(), expectations: vi.fn(),
 }));
 vi.mock('../lib/api', () => ({
   ApiError: class ApiError extends Error { status: number; constructor(message: string, status: number) { super(message); this.status = status; } },
@@ -20,8 +21,8 @@ vi.mock('../lib/api', () => ({
   },
 }));
 
-function renderSetup() {
-  return render(<MemoryRouter initialEntries={['/sources/41/series/new']}>
+function renderSetup(search = '') {
+  return render(<MemoryRouter initialEntries={[`/sources/41/series/new${search}`]}>
     <Routes>
       <Route path="/sources/:correspondentId/series/new" element={<GuidedSeriesSetup />} />
       <Route path="/coverage/series/:seriesId" element={<div>Series saved</div>} />
@@ -39,13 +40,71 @@ beforeEach(() => {
     { id: 2, title: 'Assigned document', created: '2026-09-30', document_type: 'Statement', tags: [] },
   ]);
   mocks.acquisitionSources.mockResolvedValue([]);
+  mocks.expectations.mockResolvedValue([]);
   mocks.setupSeries.mockResolvedValue({ series: { id: 'new-series' } });
 });
 
+const reviewedAccount = {
+  id: 'account/1', kind: 'accountStatementCandidate', active: true, display_hint: 'Checking 123456789',
+  account_last_four: '4821',
+  relationship: { signal_id: 'account/1', source_correspondent_id: 41, resolution: 'linked', series_ids: [] },
+};
+
 describe('Guided series setup', () => {
+  it('uses the scoped account to prioritize real document evidence without selecting or activating anything', async () => {
+    mocks.externalSignals.mockResolvedValue([reviewedAccount]);
+    mocks.documents.mockResolvedValue([
+      { id: 1, title: 'Other account newer', created: '2026-11-01', document_type: 'Statement', tags: [], account_identifier_display: 'ending 1394', account_identifier_source: 'stored' },
+      { id: 3, title: 'Checking possible match', created: '2026-10-30', document_type: 'Statement', tags: [], account_identifier_display: 'ending 4821', account_identifier_source: 'stored' },
+      { id: 4, title: 'Same suffix, unknown account', created: '2026-10-29', document_type: 'Statement', tags: [], account_identifier_display: 'ending 4821', account_identifier_source: 'extracted' },
+    ]);
+    renderSetup('?signal=account%2F1');
+    const context = await screen.findByRole('link', { name: 'Checking [redacted] · ending 4821' });
+    expect(context).toHaveAttribute('href', '/correspondents-home/41/relationships?signal=account%2F1');
+    expect(screen.queryByText(/123456789/)).not.toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText('What document do you expect?'), { target: { value: 'Checking statements' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Find possible matches' }));
+    const candidates = screen.getAllByRole('checkbox', { name: /^Select / });
+    expect(candidates.map((checkbox) => checkbox.getAttribute('aria-label'))).toEqual([
+      'Select Checking possible match', 'Select Same suffix, unknown account', 'Select Other account newer',
+    ]);
+    candidates.forEach((checkbox) => expect(checkbox).not.toBeChecked());
+    expect(screen.getByText(/A shared ending does not identify an account/)).toBeInTheDocument();
+    fireEvent.click(candidates[0]);
+    expect(screen.getByRole('button', { name: 'Continue to settings' })).toBeDisabled();
+    fireEvent.click(screen.getByRole('checkbox', { name: /I reviewed the selected documents/ }));
+    fireEvent.click(screen.getByRole('button', { name: 'Continue to settings' }));
+    expect(screen.getByRole('checkbox', { name: 'Monitor for a missing document' })).not.toBeChecked();
+    expect(mocks.setupSeries).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    { active: false },
+    { relationship: { ...reviewedAccount.relationship, source_correspondent_id: 42 } },
+    { relationship: { ...reviewedAccount.relationship, resolution: 'not_expected' } },
+    { relationship: { ...reviewedAccount.relationship, resolution: 'unresolved' } },
+  ])('rejects a direct setup URL for a signal that is no longer eligible (%j)', async (change) => {
+    mocks.externalSignals.mockResolvedValue([{ ...reviewedAccount, ...change }]);
+    renderSetup('?signal=account%2F1');
+    expect(await screen.findByRole('alert')).toHaveTextContent('This Tyrion account is not available for series setup');
+    expect(screen.queryByLabelText('What document do you expect?')).not.toBeInTheDocument();
+    expect(screen.queryByText(/4821/)).not.toBeInTheDocument();
+    expect(mocks.setupSeries).not.toHaveBeenCalled();
+  });
+
+  it('keeps a saved correspondent-wide no-series decision separate from the account review', async () => {
+    mocks.externalSignals.mockResolvedValue([reviewedAccount]);
+    mocks.get.mockResolvedValue({ correspondent_id: 41, current_name: 'Harbor Bank', lifecycle: 'active', disposition: 'no_series_expected', review_state: 'needs_review' });
+    renderSetup('?signal=account%2F1');
+    expect(await screen.findByRole('alert')).toHaveTextContent('This Tyrion account is not available for series setup');
+    expect(mocks.setupSeries).not.toHaveBeenCalled();
+  });
+
   it('reviews unassigned documents and saves membership separately from period confirmation', async () => {
     renderSetup();
-    fireEvent.change(await screen.findByLabelText('What document do you expect?'), { target: { value: 'Checking statements' } });
+    const name = await screen.findByLabelText('What document do you expect?');
+    expect(name).toHaveAccessibleDescription(/series name.*correspondent is shown separately/i);
+    fireEvent.change(name, { target: { value: 'Checking statements' } });
     fireEvent.click(screen.getByRole('button', { name: 'Find possible matches' }));
     expect(screen.getByText('Checking statement')).toBeInTheDocument();
     expect(screen.queryByText('Assigned document')).not.toBeInTheDocument();

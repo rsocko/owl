@@ -305,7 +305,7 @@ export const endpoints = {
     externalSignals: (activeOnly = true) =>
       api.get(`/api/external-signals?active_only=${activeOnly}`),
     setExternalSignalRelationship: (signalId: string, body: unknown) =>
-      api.put(`/api/external-signals/${signalId}/relationship`, body),
+      api.put<import('./documentSources').ExternalSignalRelationship>(`/api/external-signals/${encodeURIComponent(signalId)}/relationship`, body),
     acquisitionSources: () => api.get('/api/acquisition-sources'),
     createAcquisitionSource: (body: unknown) => api.post('/api/acquisition-sources', body),
     updateAcquisitionSource: (sourceId: string, body: unknown) =>
