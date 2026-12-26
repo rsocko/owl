@@ -116,7 +116,11 @@ scales. The previous Sources and Coverage mockups remain available for compariso
 Production also offers a real-data directory at `/correspondents-home` and an
 initial coverage-and-review attention view at `/attention`. The existing Sources
 and Coverage routes remain available; the new views do not yet replace them or
-implement all prototype interactions.
+implement all prototype interactions. `/correspondents-home/:correspondentId`
+provides a source workspace with series, individually reviewable schedules,
+actual evaluated coverage periods, document previews and source evidence dates.
+Selected/recent-only deterministic analysis, category, payment and notification
+activity, and AI analysis integration are not yet available there.
 
 The design interview selected:
 

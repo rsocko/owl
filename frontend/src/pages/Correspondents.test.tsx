@@ -48,7 +48,8 @@ describe('Correspondents', () => {
     const group = await screen.findByRole('heading', { name: 'Checking · Harbor Bank' });
     expect(within(group.parentElement!).getByText('2026-10', { exact: false })).toBeInTheDocument();
     expect(screen.queryByText('2026-09', { exact: false })).not.toBeInTheDocument();
-    expect(screen.getByRole('link', { name: 'Review correspondent' })).toHaveAttribute('href', '/sources/1');
+    expect(screen.getByRole('link', { name: 'Review correspondent' })).toHaveAttribute('href', '/correspondents-home/1');
+    expect(screen.getByRole('heading', { name: 'Schedules needing review' })).toBeInTheDocument();
     fireEvent.change(screen.getByLabelText('Show'), { target: { value: 'all' } });
     expect(screen.getByText('2026-09', { exact: false })).toBeInTheDocument();
   });
@@ -59,5 +60,12 @@ describe('Correspondents', () => {
     expect(await screen.findByRole('alert')).toHaveTextContent('Evaluation unavailable');
     expect(screen.getByText('2 schedules · Coverage unavailable')).toBeInTheDocument();
     expect(screen.getByRole('option', { name: 'With warnings or review' })).toBeDisabled();
+  });
+
+  it('filters by recorded evidence date without claiming document arrival', async () => {
+    render(<MemoryRouter><Correspondents /></MemoryRouter>);
+    await screen.findByText('Checking');
+    fireEvent.change(screen.getByLabelText('Evidence recorded on or after'), { target: { value: '2026-11-01' } });
+    expect(screen.getByText('No correspondents match these filters.')).toBeInTheDocument();
   });
 });

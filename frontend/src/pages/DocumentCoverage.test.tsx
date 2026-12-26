@@ -170,4 +170,11 @@ describe('DocumentCoverage', () => {
     expect(await screen.findByRole('alert')).toHaveTextContent('Paperless is unavailable');
     expect(screen.getByRole('button', { name: 'Retry' })).toBeEnabled();
   });
+
+  it('opens the requested occurrence and closes it without reopening', async () => {
+    render(<MemoryRouter initialEntries={['/coverage?occurrence=missing-tax']}><DocumentCoverage /></MemoryRouter>);
+    expect(await screen.findByText('Expectation and evidence')).toBeInTheDocument();
+    fireEvent.click(screen.getAllByRole('button', { name: 'Close coverage detail' })[0]);
+    await waitFor(() => expect(screen.queryByText('Expectation and evidence')).not.toBeInTheDocument());
+  });
 });

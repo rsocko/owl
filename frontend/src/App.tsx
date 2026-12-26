@@ -10,6 +10,7 @@ import DocumentCoverage from './pages/DocumentCoverage';
 import DocumentSeriesDetail from './pages/DocumentSeriesDetail';
 import DocumentSources from './pages/DocumentSources';
 import Correspondents from './pages/Correspondents';
+import CorrespondentWorkspace from './pages/CorrespondentWorkspace';
 import ExpectationSetup from './pages/ExpectationSetup';
 import EobWorkspace from './pages/EobWorkspace';
 import DocumentWorkspace from './pages/DocumentWorkspace';
@@ -114,6 +115,7 @@ function AppShell() {
             <Route path="/sources/:correspondentId" element={<DocumentSources />} />
             <Route path="/sources/:correspondentId/expectations/new" element={<ExpectationSetup />} />
             <Route path="/correspondents-home" element={<Correspondents />} />
+            <Route path="/correspondents-home/:correspondentId" element={<CorrespondentWorkspace />} />
             <Route path="/attention" element={<Correspondents attention />} />
             <Route path="/correspondents" element={<LegacySourceRedirect />} />
             <Route path="/correspondents/:correspondentId" element={<LegacySourceRedirect />} />

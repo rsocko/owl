@@ -249,6 +249,7 @@ export default function DocumentCoverage() {
   const kindFilter = searchParams.get('kind') ?? '';
   const importanceFilter = searchParams.get('importance') ?? '';
   const sourceFilter = searchParams.get('source') ?? '';
+  const occurrenceId = searchParams.get('occurrence');
 
   const load = useCallback(async (isRefresh = false) => {
     if (isRefresh) setRefreshing(true);
@@ -265,6 +266,11 @@ export default function DocumentCoverage() {
   }, []);
 
   useEffect(() => { void load(); }, [load]);
+  useEffect(() => {
+    if (!loading && !error && occurrenceId) {
+      setSelected(occurrences.find((item) => item.id === occurrenceId) ?? null);
+    }
+  }, [loading, error, occurrenceId, occurrences]);
   useEffect(() => {
     if (!toast) return undefined;
     const timeout = window.setTimeout(() => setToast(null), getToastDuration(toast.tone));
@@ -293,8 +299,17 @@ export default function DocumentCoverage() {
 
   const changed = async (message: string) => {
     setToast({ message, tone: 'success' });
-    setSelected(null);
+    closeDetail();
     await load(true);
+  };
+
+  const closeDetail = () => {
+    setSelected(null);
+    if (occurrenceId) {
+      const next = new URLSearchParams(searchParams);
+      next.delete('occurrence');
+      setSearchParams(next, { replace: true });
+    }
   };
 
   return (
@@ -333,6 +348,7 @@ export default function DocumentCoverage() {
         </select>
       </section>
       <main className="coverage-ledger">
+        {!loading && !error && occurrenceId && !occurrences.some((item) => item.id === occurrenceId) ? <div className="coverage-state-panel" role="alert">This occurrence is not in the current coverage evaluation. Refresh coverage or inspect its schedule.</div> : null}
         <div className="coverage-ledger-heading"><span>Source and expectation</span><span>Expected window</span><span>Coverage</span><span>Evidence</span></div>
         {loading ? <div className="coverage-state-panel" role="status">Evaluating confirmed expectations…</div> : null}
         {!loading && error ? <div className="coverage-state-panel error" role="alert"><strong>Coverage is unavailable</strong><span>{error}</span><Button onClick={() => void load()}>Retry</Button></div> : null}
@@ -346,8 +362,8 @@ export default function DocumentCoverage() {
           </button>
         )) : null}
       </main>
-      {selected ? <OccurrenceDrawer occurrence={selected} onClose={() => setSelected(null)} onChanged={(message) => void changed(message)} /> : null}
-      {selected ? <button className="coverage-scrim" aria-label="Close coverage detail" onClick={() => setSelected(null)} /> : null}
+      {selected ? <OccurrenceDrawer occurrence={selected} onClose={closeDetail} onChanged={(message) => void changed(message)} /> : null}
+      {selected ? <button className="coverage-scrim" aria-label="Close coverage detail" onClick={closeDetail} /> : null}
       {toast ? <Toast message={toast.message} tone={toast.tone} onDismiss={() => setToast(null)} /> : null}
     </div>
   );
