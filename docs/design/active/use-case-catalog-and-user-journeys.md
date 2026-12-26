@@ -78,7 +78,7 @@ complete:
 | O-3 | File a document | Remove only configured intake tags when metadata is ready, independently of action status | Paperless, invoked from OWL or Paperless | Current |
 | O-4 | Record no action needed | Preserve a reviewable no-action decision without excluding later matching or re-analysis | OWL | Evolving |
 | O-5 | Correct OCR-derived information | Compare source evidence, correct extracted facts, or review a safer OCR candidate without replacing the original silently | OWL review; Paperless versions | Planned / evolving |
-| O-6 | Find a purposeful document view | Open Paperless-backed saved views or OWL-native derived queues without creating another document browser | Paperless or OWL, by provider | Current |
+| O-6 | Find a purposeful document view | Browse Paperless-backed saved views in Documents or OWL-derived queues in Needs Review | Paperless or OWL, by provider | Current |
 
 ### Watch: identify work, gaps, changes, and exceptions
 
@@ -567,7 +567,7 @@ supporting operational surface, or a compatibility redirect.
 | `/inbox`, `/inbox/:documentId` | Primary intake workspace | 1 |
 | `/actions` | Primary trusted-action workspace | 2 |
 | `/needs-review` | Primary uncertain-belief workspace | 3; supports 1, 4–8 |
-| `/document-views` | Read-only launcher to Paperless or OWL review scopes | 1, 3–8 |
+| `/document-views` | Document browser and Paperless saved views | 1, 3–8 |
 | `/sources` and source deep links | Paperless correspondent review, source disposition, external-signal reconciliation, and expectation entry | 4–5 |
 | `/coverage` and series/expectation detail | Cross-kind occurrence monitoring, missing-document recovery, and reviewed series membership | 5–7 |
 | Legacy `/correspondents` and `/statements` routes | Temporary compatibility redirects to Sources or statement-filtered Coverage, not separate implementations | 4–6 |

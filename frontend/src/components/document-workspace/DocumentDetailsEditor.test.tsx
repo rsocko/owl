@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { endpoints } from '../../lib/api';
 import DocumentDetailsEditor from './DocumentDetailsEditor';
@@ -8,7 +8,7 @@ import { CheckExtractionFailure } from '../../lib/checkExtraction';
 vi.mock('../../lib/api', () => ({
   endpoints: { intake: {
     documentCore: vi.fn(), documentSuggestions: vi.fn(), extractCheck: vi.fn(),
-    saveDocument: vi.fn(), createTaxonomy: vi.fn(),
+    saveDocument: vi.fn(), createTaxonomy: vi.fn(), refresh: vi.fn(),
   } },
 }));
 
@@ -60,6 +60,120 @@ beforeEach(() => {
   });
   vi.mocked(endpoints.intake.extractCheck).mockResolvedValue(extraction);
   vi.mocked(endpoints.intake.saveDocument).mockResolvedValue({});
+  vi.mocked(endpoints.intake.refresh).mockResolvedValue({ core });
+});
+
+describe('metadata re-check feedback', () => {
+  it.each(['both', 'owl'] as const)('shows progress until a %s check finishes, even when nothing changes', async (check) => {
+    let finish!: (value: { core: typeof core }) => void;
+    vi.mocked(endpoints.intake.refresh).mockReturnValueOnce(new Promise((resolve) => { finish = resolve; }));
+    const onSaved = vi.fn();
+    render(<DocumentDetailsEditor documentId={42} onDirtyChange={vi.fn()} onSaved={onSaved} />);
+    const button = await screen.findByRole('button', { name: 'Re-check metadata' });
+    await waitFor(() => expect(button).toBeEnabled());
+    fireEvent.change(screen.getByLabelText('Check with'), { target: { value: check } });
+    fireEvent.click(button);
+
+    expect(button).toHaveAccessibleName('Checking metadata…');
+    expect(button).toHaveAttribute('aria-busy', 'true');
+    expect(button).toBeDisabled();
+    expect(button.querySelector('svg')).toHaveClass('intake-spin');
+    expect(screen.getByText(/Checking metadata\. This may take a while/)).toHaveAttribute('role', 'status');
+    expect(screen.getByRole('button', { name: 'Save changes' })).toBeDisabled();
+    expect(endpoints.intake.refresh).toHaveBeenCalledWith(42, 'v1', check === 'both');
+    expect(onSaved).not.toHaveBeenCalled();
+
+    await act(async () => finish({ core }));
+    expect(await screen.findByText('Metadata analysis refreshed. No pending metadata changes.')).toBeInTheDocument();
+    expect(button).toHaveAccessibleName('Re-check metadata');
+    expect(button).toBeEnabled();
+    expect(screen.getByRole('button', { name: 'Save changes' })).toBeDisabled();
+    expect(onSaved).toHaveBeenCalledOnce();
+  });
+
+  it('identifies recovered values after a refresh as pending changes, not saved metadata', async () => {
+    vi.mocked(endpoints.intake.refresh).mockResolvedValueOnce({
+      core: { ...core, document: { ...core.document, review_fields: [{
+        ...core.document.review_fields[0], value: 45, stored_value: null, recovered_from_document: true,
+      }] } },
+    });
+    render(<DocumentDetailsEditor documentId={42} onDirtyChange={vi.fn()} onSaved={vi.fn()} />);
+    const button = await screen.findByRole('button', { name: 'Re-check metadata' });
+    await waitFor(() => expect(button).toBeEnabled());
+    fireEvent.click(button);
+    expect(await screen.findByText('Metadata analysis refreshed. Review and save or discard the pending metadata changes.')).toBeInTheDocument();
+    expect(screen.getByText(/Recovered from document text, not yet saved: Document Amount/)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Save changes' })).toBeEnabled();
+    expect(endpoints.intake.saveDocument).not.toHaveBeenCalled();
+  });
+
+  it('shows a refresh failure and lets the operator retry without losing the document', async () => {
+    vi.mocked(endpoints.intake.refresh).mockRejectedValueOnce(new Error('AI gateway unavailable'));
+    const onSaved = vi.fn();
+    render(<DocumentDetailsEditor documentId={42} onDirtyChange={vi.fn()} onSaved={onSaved} />);
+    const button = await screen.findByRole('button', { name: 'Re-check metadata' });
+    await waitFor(() => expect(button).toBeEnabled());
+    fireEvent.click(button);
+    expect(await screen.findByRole('alert')).toHaveTextContent('Could not check metadata: AI gateway unavailable');
+    expect(screen.getByRole('button', { name: 'Edit Title: Old title' })).toBeInTheDocument();
+    expect(onSaved).not.toHaveBeenCalled();
+    expect(button).toBeEnabled();
+    fireEvent.click(button);
+    expect(await screen.findByText('Metadata analysis refreshed. No pending metadata changes.')).toBeInTheDocument();
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+  });
+
+  it('explains recovered pending values and does not run OWL until they are discarded', async () => {
+    vi.mocked(endpoints.intake.documentCore).mockResolvedValueOnce({
+      ...core,
+      document: { ...core.document, review_fields: [{
+        ...core.document.review_fields[0], value: 45, stored_value: null, recovered_from_document: true,
+      }] },
+    });
+    render(<DocumentDetailsEditor documentId={42} onDirtyChange={vi.fn()} onSaved={vi.fn()} />);
+    const button = await screen.findByRole('button', { name: 'Re-check metadata' });
+    await waitFor(() => expect(button).toBeEnabled());
+    expect(screen.getByText(/Recovered from document text, not yet saved: Document Amount/)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Save changes' })).toBeEnabled();
+    fireEvent.click(button);
+    expect(screen.getByRole('alert')).toHaveTextContent('Metadata was not re-checked. Save or discard metadata changes before running OWL AI.');
+    expect(endpoints.intake.refresh).not.toHaveBeenCalled();
+    expect(button).toHaveAttribute('aria-busy', 'false');
+    fireEvent.click(screen.getByRole('button', { name: 'Discard changes' }));
+    expect(screen.queryByText(/Recovered from document text, not yet saved/)).not.toBeInTheDocument();
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    fireEvent.click(button);
+    await waitFor(() => expect(endpoints.intake.refresh).toHaveBeenCalledWith(42, 'v1', true));
+  });
+
+  it('shows Paperless-only progress and success without losing unsaved edits', async () => {
+    let finish!: (value: unknown) => void;
+    render(<DocumentDetailsEditor documentId={42} onDirtyChange={vi.fn()} onSaved={vi.fn()} />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Paperless title' }));
+    vi.mocked(endpoints.intake.documentSuggestions).mockReturnValueOnce(new Promise((resolve) => { finish = resolve; }));
+    fireEvent.change(screen.getByLabelText('Check with'), { target: { value: 'paperless' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Re-check metadata' }));
+    expect(screen.getByRole('button', { name: 'Checking metadata…' })).toBeDisabled();
+    expect(endpoints.intake.refresh).not.toHaveBeenCalled();
+    await act(async () => finish({
+      suggestions: [], suggestion_sources: {}, cached: false, has_snapshot: true, stale: false,
+    }));
+    expect(await screen.findByText(/Paperless metadata checked\. Review suggestions below/)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Edit Title: Paperless title' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Save changes' })).toBeEnabled();
+  });
+
+  it('announces a failed Paperless-only check instead of claiming success', async () => {
+    render(<DocumentDetailsEditor documentId={42} onDirtyChange={vi.fn()} onSaved={vi.fn()} />);
+    const button = await screen.findByRole('button', { name: 'Re-check metadata' });
+    await waitFor(() => expect(button).toBeEnabled());
+    vi.mocked(endpoints.intake.documentSuggestions).mockRejectedValueOnce(new Error('Paperless unavailable'));
+    fireEvent.change(screen.getByLabelText('Check with'), { target: { value: 'paperless' } });
+    fireEvent.click(button);
+    expect(await screen.findByRole('alert')).toHaveTextContent('Suggestions unavailable: Paperless unavailable');
+    expect(screen.queryByText(/Paperless metadata checked/)).not.toBeInTheDocument();
+    expect(button).toBeEnabled();
+  });
 });
 
 describe('saved Paperless suggestions', () => {

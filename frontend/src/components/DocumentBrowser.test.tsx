@@ -1,8 +1,9 @@
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { ApiError, endpoints } from '../lib/api';
 import DocumentBrowser from './DocumentBrowser';
+import { CurrencySettingsProvider } from './CurrencySettings';
 import ViewGroupSettings from './ViewGroupSettings';
 
 vi.mock('../pages/BrowseDocumentDetail', () => ({
@@ -25,7 +26,9 @@ vi.mock('../lib/api', () => ({
     }
   },
   endpoints: {
+    currencySettings: { get: vi.fn(), update: vi.fn() },
     documentViews: { browseCatalog: vi.fn(), browseDocuments: vi.fn(), browseIndicators: vi.fn(), browseGroupingValues: vi.fn(), groups: vi.fn(), saveGroups: vi.fn(), previewView: vi.fn(), createView: vi.fn(), updateView: vi.fn() },
+    ocrQuality: { indicators: vi.fn() },
     documentSources: { series: vi.fn() },
     documents: { thumbnailUrl: (id: number) => `/thumb/${id}` },
   },
@@ -37,9 +40,11 @@ describe('DocumentBrowser', () => {
     vi.mocked(endpoints.documentViews.browseCatalog).mockResolvedValue({
       views: [{ id: 7, name: 'Invoices' }],
       correspondents: [{ id: 3, name: 'Energy' }], document_types: [], tags: [],
+      paperless_browser_url: 'https://paperless.test',
     });
     vi.mocked(endpoints.documentViews.groups).mockResolvedValue({ groups: [{ id: 'one', name: 'Household', view_ids: [7] }] });
     vi.mocked(endpoints.documentViews.browseIndicators).mockResolvedValue({ needs_attention: [42] });
+    vi.mocked(endpoints.ocrQuality.indicators).mockResolvedValue({ assessments: [] });
     vi.mocked(endpoints.documentViews.browseGroupingValues).mockResolvedValue({ values: {} });
     vi.mocked(endpoints.documentSources.series).mockResolvedValue([]);
     vi.mocked(endpoints.documentViews.browseDocuments).mockResolvedValue({
@@ -47,11 +52,57 @@ describe('DocumentBrowser', () => {
     });
   });
 
+  it('shows OCR concerns separately from action indicators in grid, list, and split views', async () => {
+    vi.mocked(endpoints.ocrQuality.indicators).mockResolvedValue({
+      assessments: [{ document_id: 42, review_status: 'UNCERTAIN' }],
+    });
+    render(<MemoryRouter><DocumentBrowser /></MemoryRouter>);
+    expect(await screen.findByText('OCR needs review')).toBeInTheDocument();
+    expect(screen.getByText('Needs attention · Open OWL action')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'List view' }));
+    expect(await screen.findByText('OCR needs review')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Split view' }));
+    expect(await screen.findByText('OCR needs review')).toBeInTheDocument();
+  });
+
+  it('reports an OCR indicator failure without hiding action indicators', async () => {
+    vi.mocked(endpoints.ocrQuality.indicators).mockRejectedValueOnce(new Error('Unavailable'));
+    render(<MemoryRouter><DocumentBrowser /></MemoryRouter>);
+    expect(await screen.findByText(/OCR indicators are unavailable/)).toBeInTheDocument();
+    expect(await screen.findByText('Needs attention · Open OWL action')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Retry OCR indicators' }));
+    await waitFor(() => expect(screen.queryByText(/OCR indicators are unavailable/)).not.toBeInTheDocument());
+  });
+
+  it('keeps a refreshed assessment when an older indicator request finishes later', async () => {
+    let finish!: (value: { assessments: Array<{ document_id: number; review_status: string }> }) => void;
+    vi.mocked(endpoints.ocrQuality.indicators).mockImplementationOnce(() => new Promise((resolve) => {
+      finish = resolve;
+    }));
+    render(<MemoryRouter><DocumentBrowser /></MemoryRouter>);
+    await screen.findByRole('link', { name: 'Bill' });
+    await waitFor(() => expect(endpoints.ocrQuality.indicators).toHaveBeenCalled());
+    act(() => {
+      window.dispatchEvent(new CustomEvent('owl-ocr-assessment-updated', {
+        detail: { document_id: 42, review_status: 'FAILED' },
+      }));
+    });
+    expect(await screen.findByText('OCR needs review')).toBeInTheDocument();
+    await act(async () => finish({ assessments: [{ document_id: 42, review_status: 'GOOD' }] }));
+    expect(screen.getByText('OCR needs review')).toBeInTheDocument();
+    act(() => {
+      window.dispatchEvent(new CustomEvent('owl-ocr-assessment-updated', {
+        detail: { document_id: 42, review_status: 'GOOD' },
+      }));
+    });
+    expect(screen.queryByText('OCR needs review')).not.toBeInTheDocument();
+  });
+
   it('browses a view, submits refinements, pages, and links to the existing document and correspondent workflows', async () => {
     render(<MemoryRouter><DocumentBrowser /></MemoryRouter>);
     expect(await screen.findByRole('link', { name: 'Bill' })).toHaveAttribute('href', '/document-views/42');
     expect(await screen.findByText('Needs attention · Open OWL action')).toBeInTheDocument();
-    expect(screen.getByRole('link', { name: 'Energy' })).toHaveAttribute('href', '/sources/3');
+    expect(screen.getByRole('link', { name: 'Energy' })).toHaveAttribute('href', '/correspondents-home/3');
     fireEvent.click(await screen.findByRole('button', { name: 'Invoices' }));
     await waitFor(() => expect(endpoints.documentViews.browseDocuments).toHaveBeenLastCalledWith('saved_view=7'));
     fireEvent.change(screen.getByRole('searchbox', { name: 'Search within Invoices' }), { target: { value: 'electric' } });
@@ -59,6 +110,105 @@ describe('DocumentBrowser', () => {
     await waitFor(() => expect(endpoints.documentViews.browseDocuments).toHaveBeenLastCalledWith('saved_view=7&search=electric'));
     fireEvent.click(screen.getByRole('button', { name: 'Next' }));
     await waitFor(() => expect(endpoints.documentViews.browseDocuments).toHaveBeenLastCalledWith('saved_view=7&search=electric&page=2'));
+  });
+
+  it('keeps the series filter visible and prevents saving it as a Paperless view', async () => {
+    vi.mocked(endpoints.documentSources.series).mockResolvedValue([{ id: 's1', name: 'Checking' }]);
+    render(<MemoryRouter initialEntries={['/?correspondent=3&series=s1']}><DocumentBrowser /></MemoryRouter>);
+    expect(await screen.findByRole('button', { name: 'Clear series: Checking' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Save as view' })).toBeDisabled();
+    expect(screen.getByText(/cannot be saved in a Paperless view/)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Clear series: Checking' }));
+    await waitFor(() => expect(endpoints.documentViews.browseDocuments).toHaveBeenLastCalledWith('correspondent=3'));
+    expect(screen.getByRole('button', { name: 'Save as view' })).toBeEnabled();
+    expect(endpoints.documentViews.previewView).not.toHaveBeenCalled();
+  });
+
+  it('clears the series filter when changing correspondent', async () => {
+    vi.mocked(endpoints.documentSources.series).mockResolvedValue([{ id: 's1', name: 'Checking' }]);
+    render(<MemoryRouter initialEntries={['/?correspondent=3&series=s1']}><DocumentBrowser /></MemoryRouter>);
+    await screen.findByRole('button', { name: 'Clear series: Checking' });
+    fireEvent.change(screen.getByLabelText('Correspondent'), { target: { value: '' } });
+    await waitFor(() => expect(endpoints.documentViews.browseDocuments).toHaveBeenLastCalledWith(''));
+    expect(screen.queryByRole('button', { name: 'Clear series: Checking' })).not.toBeInTheDocument();
+  });
+
+  it('switches views from the breadcrumb picker when the navigation rail is collapsed', async () => {
+    render(<MemoryRouter><DocumentBrowser viewMetadata={{
+      7: {
+        count: 12,
+        availability: 'ready',
+        checked_at: 'Count checked 12:04 PM',
+      },
+    }} /></MemoryRouter>);
+    await screen.findByRole('link', { name: 'Bill' });
+    expect(screen.getByLabelText('12 documents')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Collapse saved views' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Choose document view: All documents' }));
+
+    const picker = screen.getByRole('dialog', { name: 'Choose a saved view' });
+    fireEvent.change(within(picker).getByRole('searchbox', { name: 'Find a view' }), { target: { value: 'Invoice' } });
+    expect(within(picker).getByText('Household')).toBeInTheDocument();
+    expect(within(picker).getByLabelText('12 documents')).toBeInTheDocument();
+    expect(within(picker).queryByRole('link', { name: /Paperless/ })).not.toBeInTheDocument();
+    fireEvent.click(within(picker).getByRole('button', { name: /Invoices/ }));
+    await waitFor(() => expect(endpoints.documentViews.browseDocuments).toHaveBeenLastCalledWith('saved_view=7'));
+    expect(screen.getByRole('link', { name: 'Open in Paperless' })).toHaveAttribute('href', 'https://paperless.test/view/7');
+  });
+
+  it('formats document counts in the rail, view picker, and results', async () => {
+    vi.mocked(endpoints.documentViews.browseDocuments).mockResolvedValue({
+      results: [{ id: 42, title: 'Bill' }], count: 10828, next_page: 2,
+    });
+    render(<MemoryRouter><DocumentBrowser viewMetadata={{
+      7: { count: 4984, availability: 'ready', checked_at: '12:04 PM' },
+    }} /></MemoryRouter>);
+
+    await screen.findByText('10,828 documents');
+    const rail = screen.getByRole('complementary', { name: 'Document navigation' });
+    expect(within(rail).getByLabelText('10,828 documents')).toHaveTextContent('10,828');
+    expect(within(rail).getByLabelText('4,984 documents')).toHaveTextContent('4,984');
+
+    fireEvent.click(screen.getByRole('button', { name: 'Choose document view: All documents' }));
+    const picker = screen.getByRole('dialog', { name: 'Choose a saved view' });
+    expect(within(picker).getByLabelText('10,828 documents')).toHaveTextContent('10,828');
+    expect(within(picker).getByLabelText('4,984 documents')).toHaveTextContent('4,984');
+    fireEvent.keyDown(picker, { key: 'Escape' });
+    fireEvent.click(screen.getByRole('button', { name: 'Split view' }));
+    expect(await screen.findByText('Showing 1 of 10,828 documents')).toBeInTheDocument();
+  });
+
+  it('only shows the selected saved view link when the Paperless browser URL is configured', async () => {
+    render(<MemoryRouter><DocumentBrowser /></MemoryRouter>);
+    const rail = await screen.findByRole('complementary', { name: 'Document navigation' });
+    expect(within(rail).queryByRole('link', { name: /Paperless/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: 'Open in Paperless' })).not.toBeInTheDocument();
+    fireEvent.click(await within(rail).findByRole('button', { name: 'Invoices' }));
+    expect(await screen.findByRole('link', { name: 'Open in Paperless' }))
+      .toHaveAttribute('href', 'https://paperless.test/view/7');
+  });
+
+  it('omits the Paperless link when no browser URL is configured', async () => {
+    vi.mocked(endpoints.documentViews.browseCatalog).mockResolvedValue({
+      views: [{ id: 7, name: 'Invoices' }], correspondents: [], document_types: [], tags: [],
+      paperless_browser_url: null,
+    });
+    render(<MemoryRouter initialEntries={['/?saved_view=7']}><DocumentBrowser /></MemoryRouter>);
+    await screen.findByRole('heading', { name: 'Invoices' });
+    expect(screen.queryByRole('link', { name: 'Open in Paperless' })).not.toBeInTheDocument();
+  });
+
+  it('uses the default currency unless the document specifies another', async () => {
+    vi.mocked(endpoints.currencySettings.get).mockResolvedValue({ default_currency: 'EUR' });
+    vi.mocked(endpoints.documentViews.browseDocuments).mockResolvedValue({
+      results: [
+        { id: 42, title: 'Bill', display_fields: [{ label: 'Amount', value: 10 }] },
+        { id: 43, title: 'US receipt', currency: 'USD', display_fields: [{ label: 'Amount', value: 12 }] },
+      ], count: 2, next_page: null,
+    });
+    render(<MemoryRouter><CurrencySettingsProvider><DocumentBrowser /></CurrencySettingsProvider></MemoryRouter>);
+    expect(await screen.findByText('Amount: €10.00')).toBeInTheDocument();
+    expect(screen.getByText('Amount: $12.00')).toBeInTheDocument();
   });
 
   it('reports unsupported refinements instead of displaying stale results', async () => {
@@ -430,13 +580,14 @@ describe('DocumentBrowser', () => {
   it('uses the Actions-style controls to refine and sort the split list', async () => {
     render(<MemoryRouter><DocumentBrowser /></MemoryRouter>);
     await screen.findByRole('link', { name: 'Bill' });
+    expect(screen.getByRole('option', { name: 'Created · newest (Default)' })).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Split view' }));
     fireEvent.click(screen.getByRole('button', { name: /Filter documents/ }));
     fireEvent.click(screen.getByRole('radio', { name: 'Energy' }));
     await waitFor(() => expect(endpoints.documentViews.browseDocuments).toHaveBeenLastCalledWith('correspondent=3'));
     expect(screen.getByRole('button', { name: 'Remove Correspondent: Energy filter' })).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: /Filter documents/ }));
-    fireEvent.click(screen.getByRole('button', { name: 'Sort: Default' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Sort: Created · newest (Default)' }));
     fireEvent.click(screen.getByRole('radio', { name: 'Created · newest' }));
     await waitFor(() => expect(endpoints.documentViews.browseDocuments).toHaveBeenLastCalledWith('correspondent=3&ordering=-created'));
   });

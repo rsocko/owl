@@ -94,6 +94,24 @@
   padding: 0 .75rem .75rem;
   border-bottom: 1px solid var(--border);
 }
+.signal-filter {
+  margin-top: .6rem;
+  display: grid;
+  gap: .25rem;
+  color: var(--text-muted);
+  font-size: .6rem;
+  font-weight: 750;
+}
+.signal-filter select {
+  width: 100%;
+  min-height: 2.25rem;
+  padding: .4rem .55rem;
+  border: 1px solid var(--border);
+  border-radius: .45rem;
+  background: var(--card);
+  color: var(--text);
+  font: inherit;
+}
 
 .sources-mode-switch {
   display: grid;
@@ -692,6 +710,13 @@
 .signal-check strong { font-size: .65rem; }
 .signal-check small { color: var(--text-muted); font-size: .56rem; }
 .signal-resolution > .btn { display: inline-flex; align-items: center; justify-content: center; gap: .4rem; }
+.signal-impact { padding: .7rem; border: 1px solid var(--border); border-radius: .5rem; background: var(--bg); }
+.signal-impact h3 { margin-bottom: .35rem; }
+.signal-impact ul { margin: 0; padding-left: 1rem; color: var(--text); font-size: .62rem; line-height: 1.5; }
+.signal-impact p { margin: 0; color: var(--text-muted); font-size: .6rem; line-height: 1.45; }
+.signal-impact li + li { margin-top: .12rem; }
+.signal-impact ul + p { margin-top: .45rem; }
+.signal-activity-note { margin: .6rem 0 0; color: var(--text-muted); font-size: .6rem; line-height: 1.45; }
 
 .expectation-setup {
   min-height: calc(100dvh - var(--topnav-height));

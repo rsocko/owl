@@ -94,6 +94,19 @@ describe('mobile triage', () => {
     expect(await screen.findByText('Documents linked.')).toBeInTheDocument();
   });
 
+  it('shows duplicate evidence in a stored suggestion without linking automatically', async () => {
+    mocks.queue.mockResolvedValue({
+      related: [{ ...related, candidate: { ...related.candidate, duplicate_reasons: ['Same document content'],
+        recommendation: { ...related.candidate.recommendation, relationship_type: 'possible_duplicate' } }, limited: true }],
+      payments: [], actions: [], prefetch_failures: 0,
+    });
+    render(<MemoryRouter><MobileTriage /></MemoryRouter>);
+    expect(await screen.findByText(/Same document content/)).toBeInTheDocument();
+    expect(screen.getByText(/Search was limited/)).toBeInTheDocument();
+    expect(screen.getByLabelText('Relationship type')).toHaveValue('possible_duplicate');
+    expect(mocks.link).not.toHaveBeenCalled();
+  });
+
   it('shows existing payment evidence without initiating checks and uses action versions', async () => {
     mocks.queue.mockResolvedValue({ related: [], payments: [action], actions: [action], prefetch_failures: 0 });
     render(<MemoryRouter><MobileTriage /></MemoryRouter>);

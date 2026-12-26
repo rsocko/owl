@@ -6,3 +6,9 @@
 .global-document-suggestions strong, .global-document-suggestions a { display: block; padding: 5px; }
 .global-document-suggestions a { overflow-wrap: anywhere; }
 @media (max-width: 720px) { .global-document-search input { width: 120px; } }
+@media (max-width: 380px) {
+  .global-document-search form { align-items: center; }
+  .global-document-search-label { display: flex; align-items: center; flex: 1; min-width: 0; gap: 8px; white-space: nowrap; }
+  .global-document-search input { width: 100%; min-width: 0; }
+  .global-document-search input, .global-document-search button { min-height: 36px; }
+}

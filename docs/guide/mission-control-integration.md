@@ -144,6 +144,24 @@ Set `OWL_TYRION_PAYEE_CONNECTOR_REF` to the one opaque connector identity that
 OWL may synchronize. Callers select only an opaque replay generation; they
 cannot use OWL's stored Tyrion credentials to select another connector.
 
+This is the exact `connectorRef` of the committed Tyrion Finance Insights
+transaction-history generation used for payee patterns, not the Tyrion URL or
+OWL's bill-matching connector reference. Obtain it from the history-generation
+publisher or the exact namespace of an existing successful payee synchronization.
+OWL never selects a namespace automatically. Saving a Tyrion URL/token does not
+change this setting. Set the
+environment value and restart OWL; recreate a container when changing its
+environment. Keep the existing namespace when retaining reviewed mappings.
+
+Synchronizing current document signals is not sufficient: their generation can
+contain no transaction history. A new namespace does not inherit old mappings.
+No browser namespace-registration or namespace-discovery API is provided by this
+contract. Payee synchronization still requires an operator-selected committed
+`sourceGeneration`. This setup is for reviewed mappings and payee synchronization,
+not unmapped payment search: Tyrion bill-match v3 with
+`unmappedSearchSupported: true` supports **Find more** without `connectorRef` or
+reviewed payee references.
+
 OWL consumes Tyrion's read-only `PayeePatternProjectionV1` replay endpoint:
 
 ```http

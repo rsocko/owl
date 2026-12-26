@@ -134,3 +134,110 @@ def test_mc_payee_contract_is_protected_and_records_explicit_actions(client, app
         "documents_expected",
         "no_documents_expected",
     ]
+
+
+def test_correspondent_payee_suggestions_require_explicit_review_but_not_mc_auth(
+    client, app, mock_paperless, tmp_path
+) -> None:
+    database_path = _configure(app, tmp_path)
+    _seed(database_path)
+    app.state.hub_settings.mission_control_api_token = None
+    mock_paperless.list_correspondents.return_value = [{"id": 42, "name": "Example Utility"}]
+    assert client.post("/api/sources/sync").status_code == 200
+    path = "/api/sources/42/payee-suggestions"
+    response = client.get(path)
+    assert response.status_code == 200, response.text
+    item = response.json()["suggestions"][0]
+    assert item["basis"] == "name_only"
+    assert item["document_decision"] == "unknown"
+    confirm = f"{path}/{item['id']}/confirm"
+    source = client.get("/api/sources/42").json()
+    body = {
+        "source_as_of": item["source_as_of"],
+        "reviewed_at": item["reviewed_at"],
+        "source_updated_at": source["updated_at"],
+        "basis": item["basis"],
+    }
+    dismiss = f"{path}/{item['id']}/dismiss"
+    assert client.post(dismiss, json={"basis": "name_only"}).status_code == 204
+    result = client.get(path).json()
+    assert result["suggestions"] == []
+    assert result["dismissed"][0]["candidate_id"] == item["id"]
+    assert (
+        client.post(confirm, json={**body, "document_decision": "documents_expected"}).status_code
+        == 409
+    )
+    assert client.delete(f"{dismiss}/name_only").json()["restored"] == 1
+    assert client.get(path).json()["suggestions"][0]["id"] == item["id"]
+    assert client.post(confirm, json=body).status_code == 409
+    stale = {
+        **body,
+        "source_as_of": "2000-01-01T00:00:00Z",
+        "document_decision": "documents_expected",
+    }
+    assert client.post(confirm, json=stale).status_code == 409
+    confirmed = client.post(confirm, json={**body, "document_decision": "documents_expected"})
+    assert confirmed.status_code == 200, confirmed.text
+    assert confirmed.json()["document_decision"] == "documents_expected"
+    assert client.get(path).json()["suggestions"] == []
+    service = PayeeReviewService(
+        Database(database_path), paperless_deployment_identity("http://paperless.test")
+    )
+    try:
+        history = service.list_history(item["id"])
+        assert history[-1].new_state["mappings"][0]["correspondent_id"] == 42
+    finally:
+        service.close()
+
+
+def test_payee_confirmation_preserves_existing_review(client, app, mock_paperless, tmp_path):
+    from doc_intelligence_hub.modules.statements.payee_review import (
+        PayeeCorrespondentMapping,
+        PayeeReviewAction,
+    )
+
+    path = _configure(app, tmp_path)
+    _seed(path)
+    deployment = paperless_deployment_identity("http://paperless.test")
+    service = PayeeReviewService(Database(path), deployment)
+    try:
+        service.database.reconcile_correspondents(
+            deployment, [{"id": 42, "name": "Example Utility"}, {"id": 43, "name": "Other"}]
+        )
+        item = service.list_queue(status="all", limit=10, offset=0)[0]
+        service.review(
+            item.id,
+            PayeeReviewAction(
+                document_decision="no_documents_expected",
+                mappings=[PayeeCorrespondentMapping(correspondent_id=43)],
+                notes="Keep this note",
+            ),
+        )
+    finally:
+        service.close()
+    mock_paperless.list_correspondents.return_value = [{"id": 42, "name": "Example Utility"}]
+    client.post("/api/sources/sync")
+    headers = {"Authorization": "Bearer mc-secret"}
+    route = "/api/sources/42/payee-suggestions"
+    result = client.get(route, headers=headers).json()
+    item = result["suggestions"][0]
+    body = {
+        "source_as_of": item["source_as_of"],
+        "reviewed_at": item["reviewed_at"],
+        "source_updated_at": result["source_updated_at"],
+        "basis": item["basis"],
+    }
+    stale = client.post(
+        f"{route}/{item['id']}/confirm", headers=headers, json={**body, "reviewed_at": None}
+    )
+    assert stale.status_code == 409
+    response = client.post(f"{route}/{item['id']}/confirm", headers=headers, json=body)
+    assert response.status_code == 200, response.text
+    service = PayeeReviewService(Database(path), deployment)
+    try:
+        review = service.list_queue(status="all", limit=10, offset=0)[0]
+        assert review.document_decision == "no_documents_expected"
+        assert review.notes == "Keep this note"
+        assert {mapping.correspondent_id for mapping in review.mappings} == {42, 43}
+    finally:
+        service.close()

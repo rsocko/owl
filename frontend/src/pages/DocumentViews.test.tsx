@@ -87,7 +87,7 @@ describe('DocumentViews', () => {
     vi.clearAllMocks();
     vi.mocked(endpoints.documentViews.list).mockResolvedValue(catalog);
     vi.mocked(endpoints.documentViews.browseCatalog).mockResolvedValue({
-      views: [], correspondents: [], document_types: [], tags: [],
+      views: [{ id: 7, name: 'Inbox' }], correspondents: [], document_types: [], tags: [],
     });
     vi.mocked(endpoints.documentViews.groups).mockResolvedValue({ groups: [] });
     vi.mocked(endpoints.documentViews.browseDocuments).mockResolvedValue({
@@ -95,41 +95,20 @@ describe('DocumentViews', () => {
     });
   });
 
-  it('groups views and uses provider-aware launch behavior', async () => {
+  it('shows Paperless view counts in navigation without OWL workflow shortcuts', async () => {
     render(
       <MemoryRouter>
         <DocumentViews />
       </MemoryRouter>,
     );
 
-    expect(await screen.findByRole('heading', { name: 'Inbox' })).toBeInTheDocument();
-    expect(screen.getByLabelText('12 documents')).toBeInTheDocument();
-    expect(screen.getByRole('link', { name: /Open in Paperless/ })).toHaveAttribute(
-      'href',
-      'https://paperless.test/view/7',
-    );
-    expect(screen.getByRole('link', { name: /Open OWL review/ })).toHaveAttribute('href', '/needs-review');
-    expect(screen.getAllByText('Paperless')).toHaveLength(1);
-    expect(screen.getByText('OWL')).toBeInTheDocument();
-  });
-
-  it('collapses and expands configured groups while preserving launch access on count errors', async () => {
-    render(
-      <MemoryRouter>
-        <DocumentViews />
-      </MemoryRouter>,
-    );
-
-    const cleanup = await screen.findByRole('button', { name: /Cleanup/ });
-    expect(cleanup).toHaveAttribute('aria-expanded', 'false');
-    fireEvent.click(cleanup);
-
-    expect(screen.getByRole('heading', { name: 'Unsupported count' })).toBeInTheDocument();
-    expect(screen.getByText('Count unsupported')).toBeInTheDocument();
-    const paperlessLinks = screen.getAllByRole('link', { name: /Open in Paperless/ });
-    expect(
-      paperlessLinks.find((link) => link.getAttribute('href') === 'https://paperless.test/view/8'),
-    ).toBeDefined();
+    expect(await screen.findByLabelText('12 documents')).toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: /Paperless/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole('heading', { name: 'OWL workflow shortcuts' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('heading', { name: 'Needs Review' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: /Open OWL review/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole('heading', { name: 'Inbox' })).not.toBeInTheDocument();
+    expect(screen.queryByText('Paperless', { exact: true })).not.toBeInTheDocument();
   });
 
   it('refreshes counts on demand', async () => {
@@ -139,13 +118,13 @@ describe('DocumentViews', () => {
       </MemoryRouter>,
     );
 
-    await screen.findByRole('heading', { name: 'Inbox' });
+    await screen.findByLabelText('12 documents');
     fireEvent.click(screen.getByRole('button', { name: 'Refresh counts' }));
 
     await waitFor(() => expect(endpoints.documentViews.list).toHaveBeenCalledTimes(2));
   });
 
-  it('shows an unconfigured empty state', async () => {
+  it('keeps the document browser usable when no workflow shortcuts are configured', async () => {
     vi.mocked(endpoints.documentViews.list).mockResolvedValue({
       configured: false,
       generated_at: '2026-08-19T19:00:00Z',
@@ -158,7 +137,8 @@ describe('DocumentViews', () => {
       </MemoryRouter>,
     );
 
-    expect(await screen.findByText('Document Views is not configured')).toBeInTheDocument();
+    expect(await screen.findByRole('button', { name: 'Choose document view: All documents' })).toBeInTheDocument();
+    expect(screen.queryByText('Document Views is not configured')).not.toBeInTheDocument();
   });
 
   it('shows a retryable global error', async () => {

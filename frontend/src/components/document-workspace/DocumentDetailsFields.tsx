@@ -2,7 +2,8 @@ import { Check, ChevronRight, Pencil, Plus, RefreshCw, Search, X } from 'lucide-
 import { useEffect, useId, useRef, useState, type Dispatch, type ReactNode, type SetStateAction } from 'react';
 import CurrencyInput from '../CurrencyInput';
 import { ACCOUNT_IDENTIFIER_CLASSES, type AccountIdentifierClass } from '../../lib/accountIdentifier';
-import { formatUsdCurrency } from '../../lib/currency';
+import { formatDocumentCurrency } from '../../lib/currency';
+import { useCurrencySettings } from '../CurrencySettings';
 import '../../styles/document-workspace-inbox.css';
 
 import type { IntakeCore, MetadataDraft, Suggestion, TaxonomyKind, TaxonomyValue } from './documentDetailsModel';
@@ -436,7 +437,7 @@ function TagPicker({
 export default function DocumentDetailsFields({
   core, metadata, setMetadata, accountIdentifierClass, setAccountIdentifierClass,
   suggestions, recognizedCorrespondent, suggestionSources, suggestionsCached, suggestionsAvailable, suggestionsStale, loadingSuggestions, suggestionError,
-  busyKey, createTaxonomy, applySuggestion, onRefreshSuggestions,
+  busyKey, createTaxonomy, applySuggestion, onRefreshSuggestions, metadataCheckNotice,
 }: {
   core: IntakeCore;
   metadata: MetadataDraft;
@@ -455,10 +456,17 @@ export default function DocumentDetailsFields({
   createTaxonomy: (kind: TaxonomyKind, name: string) => Promise<void>;
   applySuggestion: (suggestion: Suggestion) => Promise<void>;
   onRefreshSuggestions?: (check: MetadataCheck) => void;
+  metadataCheckNotice?: ReactNode;
 }) {
+  const { defaultCurrency } = useCurrencySettings();
   const [addedFields, setAddedFields] = useState<string[]>([]);
   const [check, setCheck] = useState<MetadataCheck>('both');
   const fields = core.document.review_fields || [];
+  const currencyField = fields.find((field) => ['currency', 'currency code'].includes(field.name.trim().toLowerCase()));
+  const currencyValue = currencyField ? metadata.customFields[String(currencyField.field)] : '';
+  const documentCurrency = currencyField?.data_type === 'select'
+    ? currencyField.options?.find((option) => String(option.id) === currencyValue)?.label || null
+    : currencyValue || null;
   const documentType = core.taxonomies.document_types.find((item) => String(item.id) === metadata.document_type)?.name || '';
   const financialDocument = /invoice|bill|statement|check|cheque/i.test(documentType);
   const medicalDocument = /eob|medical|insurance|hospital|provider/i.test(documentType);
@@ -482,7 +490,7 @@ export default function DocumentDetailsFields({
     const value = metadata.customFields[String(field.field)] || '';
     if (field.data_type === 'select') return field.options?.find((option) => String(option.id) === value)?.label || value;
     if (field.data_type === 'boolean') return value === 'true' ? 'Yes' : value === 'false' ? 'No' : '';
-    if (field.field_key === 'document_amount' && value) return formatUsdCurrency(value) || value;
+    if (field.field_key === 'document_amount' && value) return formatDocumentCurrency(value, documentCurrency, defaultCurrency) || value;
     return value;
   };
   return (
@@ -496,12 +504,17 @@ export default function DocumentDetailsFields({
                             </select>
                           </label>
                           <button type="button" className="btn intake-refresh-suggestions"
+                            aria-busy={busyKey === 'refresh'}
                             disabled={loadingSuggestions || Boolean(busyKey)} onClick={() => onRefreshSuggestions(check)}>
-                            <RefreshCw size={15} /> {busyKey === 'refresh' ? 'Checking metadata…' : 'Re-check metadata'}
+                            <RefreshCw size={15} aria-hidden="true" className={busyKey === 'refresh' ? 'intake-spin' : undefined} />
+                            {busyKey === 'refresh' ? 'Checking metadata…' : 'Re-check metadata'}
                           </button>
                         </div> : null}
-                        {loadingSuggestions ? <div className="intake-inline-state"><RefreshCw className="intake-spin" size={15} /> Loading Paperless suggestions…</div> : null}
-                        {suggestionError ? <div className="intake-inline-error">Suggestions unavailable: {suggestionError}</div> : null}
+                        {busyKey === 'refresh' ? <div className="intake-inline-state" role="status">
+                          Checking metadata. This may take a while; wait for the result before editing.
+                        </div> : metadataCheckNotice}
+                        {loadingSuggestions ? <div className="intake-inline-state" role="status"><RefreshCw className="intake-spin" size={15} aria-hidden="true" /> Loading Paperless suggestions…</div> : null}
+                        {suggestionError ? <div className="intake-inline-error" role="alert">Suggestions unavailable: {suggestionError}</div> : null}
                         {!loadingSuggestions && !suggestionError && !suggestionsAvailable ? (
                           <div className="intake-inline-state">No saved Paperless suggestions. Select Paperless and re-check metadata to get suggestions.</div>
                         ) : null}
@@ -648,6 +661,7 @@ export default function DocumentDetailsFields({
                                   {field.name === 'Document Amount' ? (
                                     <CurrencyInput
                                       label={field.name}
+                                      currency={documentCurrency}
                                       value={metadata.customFields[String(field.field)] || ''}
                                       disabled={!core.write_enabled}
                                       allowNegative

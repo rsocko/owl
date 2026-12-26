@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { endpoints } from '../../lib/api';
-import type { CoveragePeriodReview } from '../../lib/documentSources';
+import { humanize, type CoveragePeriodReview, type RecognitionReview } from '../../lib/documentSources';
 import { Button } from '../ui';
 
 function pageNearDocument(periods: CoveragePeriodReview[], documentDate: string): number {
@@ -22,6 +22,9 @@ export default function SeriesPeriodReview({ documentId, documentDate, seriesId,
   const [page, setPage] = useState(0);
   const [loading, setLoading] = useState(false);
   const [saving, setSaving] = useState(false);
+  const [reviews, setReviews] = useState<Record<number, RecognitionReview> | null>(null);
+  const [confirmed, setConfirmed] = useState<Record<number, boolean>>({});
+  const [overrides, setOverrides] = useState<Record<number, boolean>>({});
   const [error, setError] = useState('');
   const [message, setMessage] = useState('');
   const mounted = useRef(true);
@@ -39,6 +42,9 @@ export default function SeriesPeriodReview({ documentId, documentDate, seriesId,
     const year = Number(reference.slice(0, 4));
     setLoading(true);
     setError('');
+    setReviews(null);
+    setConfirmed({});
+    setOverrides({});
     try {
       const now = new Date();
       const today = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
@@ -67,21 +73,50 @@ export default function SeriesPeriodReview({ documentId, documentDate, seriesId,
   const visiblePeriods = timeline.slice(page * 6, page * 6 + 6);
   const existingPrimary = selected?.fulfilled_document_id ?? null;
   const otherDocuments = selected?.period_document_ids.filter((id) => id !== documentId) ?? [];
-  const confirm = async () => {
+  const reviewIds = primaryId === null ? [] : [...new Set([documentId, primaryId])];
+  const resetReview = () => {
+    setReviews(null);
+    setConfirmed({});
+    setOverrides({});
+  };
+  const review = async () => {
     if (!selected || primaryId === null) return;
+    setSaving(true);
+    setError('');
+    resetReview();
+    try {
+      const entries = await Promise.all(reviewIds.map(async (id) => [
+        id, await endpoints.coverage.recognitionWithDocumentDate(selected.id, id),
+      ] as const));
+      if (mounted.current) setReviews(Object.fromEntries(entries));
+    } catch (reason) {
+      if (mounted.current) setError(reason instanceof Error ? reason.message : 'Evidence could not be reviewed.');
+    } finally {
+      if (mounted.current) setSaving(false);
+    }
+  };
+  const confirm = async () => {
+    if (!selected || primaryId === null || !reviews || reviewIds.some((id) =>
+      !reviews[id] || !confirmed[id] || (reviews[id].conflicts.length > 0 && !overrides[id])
+    )) return;
     setSaving(true);
     setError('');
     setMessage('');
     try {
-      const updated = await endpoints.coverage.confirmPeriod(selected.id, documentId, primaryId, existingPrimary, selected.period_document_ids);
+      const acknowledged = Object.fromEntries(reviewIds.map((id) => [id, reviews[id].conflicts]));
+      const updated = await endpoints.coverage.confirmPeriod(selected.id, documentId, primaryId, existingPrimary, selected.period_document_ids, reviews, acknowledged);
       if (mounted.current) {
         setPeriods((current) => current?.map((period) => period.id === updated.id
           ? { ...updated, period_document_ids: [...new Set([...period.period_document_ids, documentId])].sort((a, b) => a - b) }
           : period) ?? null);
         setMessage('Period confirmed. All documents are retained when a period is shared.');
+        resetReview();
       }
     } catch (reason) {
-      if (mounted.current) setError(reason instanceof Error ? reason.message : 'Period could not be confirmed.');
+      if (mounted.current) {
+        resetReview();
+        setError(reason instanceof Error ? reason.message : 'Period could not be confirmed.');
+      }
     } finally {
       if (mounted.current) setSaving(false);
     }
@@ -102,6 +137,7 @@ export default function SeriesPeriodReview({ documentId, documentDate, seriesId,
           setPage(pageNearDocument(periods.filter((item) => item.expectation_id === event.target.value), documentDate?.slice(0, 10) ?? ''));
           setSelectedId('');
           setPrimaryId(null);
+          resetReview();
           setMessage('');
         }}>
           {expectations.map(([id, name]) => <option key={id} value={id}>{name}</option>)}
@@ -119,6 +155,7 @@ export default function SeriesPeriodReview({ documentId, documentDate, seriesId,
                 setSelectedId(period.id);
                 setMessage('');
                 setPrimaryId(!period.period_document_ids.some((id) => id !== documentId) ? documentId : null);
+                resetReview();
               }} />
               <span><strong>{period.period_key}</strong><small>{status}</small></span>
             </label>;
@@ -135,15 +172,39 @@ export default function SeriesPeriodReview({ documentId, documentDate, seriesId,
         <legend>Choose the primary document for this period</legend>
         <p>Other documents are assigned to this period. They may be duplicates, but all documents will be kept.</p>
         {otherDocuments.map((id) => <div key={id}>
-          <label><input type="radio" name={`primary-${selectedId}`} checked={primaryId === id} onChange={() => setPrimaryId(id)} /> {id === existingPrimary ? 'Keep' : 'Make'} document #{id} {id === existingPrimary ? 'as primary' : 'primary'}</label>
+          <label><input type="radio" name={`primary-${selectedId}`} checked={primaryId === id} onChange={() => { setPrimaryId(id); resetReview(); }} /> {id === existingPrimary ? 'Keep' : 'Make'} document #{id} {id === existingPrimary ? 'as primary' : 'primary'}</label>
           <Button size="sm" onClick={() => onCompare(id, selected.period_key)}>Compare document #{id}</Button>
         </div>)}
-        <label><input type="radio" name={`primary-${selectedId}`} checked={primaryId === documentId} onChange={() => setPrimaryId(documentId)} /> Make this document primary</label>
+        <label><input type="radio" name={`primary-${selectedId}`} checked={primaryId === documentId} onChange={() => { setPrimaryId(documentId); resetReview(); }} /> Make this document primary</label>
         <Button size="sm" onClick={onCheckDuplicates}>Check possible duplicates</Button>
       </fieldset> : null}
-      {selected ? <Button size="sm" disabled={saving || primaryId === null} onClick={() => void confirm()}>
-        {saving ? 'Confirming…' : 'Confirm period match'}
+      {selected && !reviews ? <Button size="sm" disabled={saving || primaryId === null} onClick={() => void review()}>
+        {saving ? 'Loading evidence…' : 'Review period match'}
       </Button> : null}
+      {selected && reviews ? <section aria-label="Review period evidence">
+        <p>Review and confirm each document for {selected.expectation_name}, {selected.period_key}.</p>
+        {reviewIds.map((id) => {
+          const item = reviews[id];
+          const covered = item.evidence?.covered_dates;
+          return <div key={id}>
+            <h4>Document #{id}{id === primaryId ? ' · Primary' : ''}</h4>
+            {covered?.freshness === 'fresh' && covered.candidates.length ? <ul>
+              {covered.candidates.map((candidate, index) => <li key={`${candidate.source}-${index}`}>
+                {candidate.start_date ?? 'Unknown start'} to {candidate.end_date ?? 'unknown end'} · {candidate.evidence}
+              </li>)}
+            </ul> : <p>Covered dates are {covered?.freshness === 'stale' ? 'stale' : 'not available'}.</p>}
+            {item.unverified.length ? <p>Not automatically verified: {item.unverified.map(humanize).join(', ')}.</p> : <p>No unverified checks.</p>}
+            {item.conflicts.length ? <>
+              <p>Conflicts: {item.conflicts.map((conflict) => `${humanize(conflict.code)} (required ${JSON.stringify(conflict.expected)}, found ${JSON.stringify(conflict.actual)})`).join('; ')}.</p>
+              <label><input type="checkbox" checked={Boolean(overrides[id])} onChange={(event) => setOverrides((current) => ({ ...current, [id]: event.target.checked }))} /> Override these conflicts for document #{id}</label>
+            </> : null}
+            <label><input type="checkbox" checked={Boolean(confirmed[id])} onChange={(event) => setConfirmed((current) => ({ ...current, [id]: event.target.checked }))} /> I confirm document #{id} for this schedule and period</label>
+          </div>;
+        })}
+        <Button size="sm" disabled={saving || reviewIds.some((id) => !confirmed[id] || (reviews[id].conflicts.length > 0 && !overrides[id]))} onClick={() => void confirm()}>
+          {saving ? 'Confirming…' : 'Confirm period match'}
+        </Button>
+      </section> : null}
     </> : null}
   </div>;
 }

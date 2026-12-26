@@ -479,7 +479,66 @@ class PayeeReviewService:
         rows = conn.execute(sql, params).fetchall()
         return [self._row_to_item(conn, row) for row in rows]
 
-    def review(self, candidate_id: str, action: PayeeReviewAction) -> PayeeReviewQueueItem:
+    def list_mapped_payee_hints(
+        self, correspondent_id: int
+    ) -> list[tuple[str, str | None, str | None]]:
+        rows = (
+            self.database.connect()
+            .execute(
+                """SELECT DISTINCT candidate.display_hint, account.account_name,
+                              account.account_last_four
+               FROM tyrion_payee_candidates AS candidate
+               JOIN tyrion_payee_mappings AS mapping
+                 ON mapping.deployment_id = candidate.deployment_id
+                AND mapping.candidate_id = candidate.id
+               LEFT JOIN external_document_candidates AS account
+                 ON account.deployment_id = mapping.deployment_id
+                AND account.id = mapping.account_candidate_id
+               WHERE candidate.deployment_id = ?
+                 AND mapping.correspondent_id = ?
+                 AND candidate.active = 1
+                 AND candidate.document_decision != 'unknown'
+                 AND (mapping.account_candidate_id IS NULL OR account.active = 1)
+               ORDER BY candidate.display_hint COLLATE NOCASE""",
+                (self.deployment_id, correspondent_id),
+            )
+            .fetchall()
+        )
+        return [
+            (row["display_hint"], row["account_name"], row["account_last_four"]) for row in rows
+        ]
+
+    def reviewed_payee_refs_for_correspondent(
+        self, connector_ref: str, correspondent_id: int
+    ) -> tuple[list[str], int]:
+        conn = self.database.connect()
+        rows = conn.execute(
+            """SELECT DISTINCT candidate.payee_ref, mapping.account_candidate_id
+               FROM tyrion_payee_candidates AS candidate
+               JOIN tyrion_payee_mappings AS mapping
+                 ON mapping.candidate_id = candidate.id
+               WHERE candidate.deployment_id = ?
+                 AND candidate.connector_ref = ?
+                 AND candidate.active = 1
+                 AND candidate.reviewed_at IS NOT NULL
+                 AND candidate.document_decision != 'unknown'
+                 AND mapping.correspondent_id = ?
+               ORDER BY candidate.payee_ref""",
+            (self.deployment_id, connector_ref, correspondent_id),
+        ).fetchall()
+        refs = sorted({row["payee_ref"] for row in rows if row["account_candidate_id"] is None})
+        scoped_refs = {row["payee_ref"] for row in rows if row["account_candidate_id"] is not None}
+        return refs, len(scoped_refs)
+
+    def review(
+        self,
+        candidate_id: str,
+        action: PayeeReviewAction | None,
+        *,
+        append_correspondent_id: int | None = None,
+        expected_source_as_of: str | None = None,
+        expected_reviewed_at: str | None = None,
+    ) -> PayeeReviewQueueItem:
         conn = self.database.connect()
         conn.execute("BEGIN IMMEDIATE")
         candidate = conn.execute(
@@ -490,6 +549,40 @@ class PayeeReviewService:
         if candidate is None:
             conn.rollback()
             raise KeyError("payee_candidate_not_found")
+        if append_correspondent_id is not None:
+            if (
+                not candidate["active"]
+                or candidate["source_as_of"] != expected_source_as_of
+                or candidate["reviewed_at"] != expected_reviewed_at
+            ):
+                conn.rollback()
+                raise ValueError("Payee suggestion changed; reload it before confirming.")
+            if candidate["document_decision"] == "unknown" and action is None:
+                conn.rollback()
+                raise ValueError("Choose whether documents are expected before linking this payee.")
+            previous = self._state_dict(conn, candidate)
+            mappings = [
+                PayeeCorrespondentMapping.model_validate(item) for item in previous["mappings"]
+            ]
+            if any(item.correspondent_id == append_correspondent_id for item in mappings):
+                conn.rollback()
+                raise ValueError("This payee is already linked to the correspondent.")
+            mappings.append(PayeeCorrespondentMapping(correspondent_id=append_correspondent_id))
+            action = PayeeReviewAction(
+                document_decision=(
+                    candidate["document_decision"]
+                    if candidate["document_decision"] != "unknown"
+                    else action.document_decision
+                    if action
+                    else "unknown"
+                ),
+                mappings=mappings,
+                expectation_ids=previous["expectation_ids"],
+                notes=candidate["notes"],
+            )
+        if action is None:
+            conn.rollback()
+            raise ValueError("A payee review decision is required.")
         if any(
             mapping.account_candidate_id is not None
             and conn.execute(

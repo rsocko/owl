@@ -53,11 +53,12 @@ from __future__ import annotations
 
 import logging
 from datetime import UTC, datetime
-from typing import Any
+from typing import Annotated, Any
 from uuid import uuid4
 
 from fastapi import APIRouter, BackgroundTasks, HTTPException, Query, Request, Response
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, StrictInt
+from sqlalchemy import func
 from sqlalchemy.orm import Session
 
 from doc_intelligence_hub.api.routers import make_paperless_client
@@ -66,7 +67,7 @@ from doc_intelligence_hub.core.paperless import PaperlessClient
 from doc_intelligence_hub.modules.ocr_quality import annotations as annotations_service
 from doc_intelligence_hub.modules.ocr_quality import region_diff, region_inspection
 from doc_intelligence_hub.modules.ocr_quality.config import settings as ocr_quality_settings
-from doc_intelligence_hub.modules.ocr_quality.database import InventoryRun
+from doc_intelligence_hub.modules.ocr_quality.database import DocumentAssessment, InventoryRun
 from doc_intelligence_hub.modules.ocr_quality.database import get_session as get_ocr_quality_session
 from doc_intelligence_hub.modules.ocr_quality.database import init_db as init_ocr_quality_db
 from doc_intelligence_hub.modules.ocr_quality.models import (
@@ -107,6 +108,44 @@ _active_manual_stage1_document_ids: set[int] = set()
 def _service() -> OcrQualityInventoryService:
     init_ocr_quality_db()
     return OcrQualityInventoryService(None, get_ocr_quality_session)  # type: ignore[arg-type]
+
+
+class OcrIndicatorsRequest(BaseModel):
+    document_ids: list[Annotated[StrictInt, Field(gt=0)]] = Field(max_length=100)
+
+
+@router.post("/indicators")
+def document_indicators(body: OcrIndicatorsRequest) -> dict[str, list[dict[str, Any]]]:
+    """Return existing assessments needed for document-list indicators."""
+    if not body.document_ids:
+        return {"assessments": []}
+    init_ocr_quality_db()
+    db = get_ocr_quality_session()
+    try:
+        latest = (
+            db.query(func.max(DocumentAssessment.id).label("id"))
+            .filter(DocumentAssessment.document_id.in_(body.document_ids))
+            .group_by(DocumentAssessment.document_id)
+            .subquery()
+        )
+        assessments = (
+            db.query(DocumentAssessment).join(latest, DocumentAssessment.id == latest.c.id).all()
+        )
+        service = OcrQualityInventoryService(None, get_ocr_quality_session)  # type: ignore[arg-type]
+        accepted = service._accepted_candidate_info(db, body.document_ids)
+        return {
+            "assessments": [
+                {
+                    "document_id": row.document_id,
+                    "review_status": row.review_status,
+                    "assessed_at": serialize_utc_datetime(row.updated_at),
+                    **accepted.get(row.document_id, {}),
+                }
+                for row in assessments
+            ]
+        }
+    finally:
+        db.close()
 
 
 def _run_to_dict(run: InventoryRun) -> dict[str, Any]:

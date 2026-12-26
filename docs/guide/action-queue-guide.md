@@ -43,6 +43,22 @@ correspondent. The selected sort order applies within each group. Documents with
 no correspondent, or one whose name is unavailable, appear in separate groups.
 TODO documents without actions are included when the active filters allow them.
 
+Use **Filter actions → Action due date** to find overdue actions, actions due
+today, the next 7 days, later actions, or actions with no due date. **Next 7
+days** includes today through seven calendar days from today, matching Mission
+Control's rolling window; **Later** starts the following day. Dates use the
+browser's local calendar date and update at midnight or when the page regains
+focus. The filter uses the action's due date, not the document's Paperless due
+date, created date, or reminder time. Edit an action's due date in its Actions
+panel; edit document metadata separately in Details.
+
+Due-date option counts are actions in the selected lifecycle. The queue header
+shows matching documents and actions separately. A document with several actions
+appears once and displays its earliest matching action's due date; selecting the
+document opens that action. Due-date filters exclude TODO documents without an
+action, because there is no action due date to compare. Pending, Remind later,
+and Resolved remain separate views; a reminder does not change the due date.
+
 :::info Interactive Mockup
 Preview the Needs Review UI: [Unified Review Dashboard](../../mockups/triage-correction/triage-unified.html) — The human-review workflow with keyboard shortcuts and bulk operations.
 :::
@@ -167,9 +183,62 @@ require review; they do not become confirmed evidence or change payment coverage
 until confirmed. Existing automatic document relationships remain available for
 review, and reviewing them records the decision in OWL without changing Paperless
 fields.
+
+Related documents and receipts show their current Paperless Document Amount when
+available; missing amounts are omitted. Use **Refresh** to reload receipt amounts.
+OWL uses the document's structured Currency or Currency Code when present; otherwise
+it displays amounts using **Settings → Currency**, initially USD. This display
+assumption does not establish a missing transaction currency or change payment
+coverage. OWL does not extract a new amount or currency just to display these cards.
+
+Correcting Document Amount in OWL writes it to Paperless before saving the
+correction. The current Paperless value is authoritative; a later direct Paperless
+edit takes precedence after refresh, while correction records remain historical.
+Automated enrichment does not overwrite a recorded user correction.
+
 When payment evidence is opened, a user-linked document whose Paperless document
-type is Receipt is also recorded as payment evidence. Previously excluded or
-payment-dismissed documents are not automatically re-linked.
+type is Receipt or Check - Paid is also recorded as payment evidence. Check - Received
+is not outgoing payment evidence. Suggestions for paid checks favor matching
+correspondent, amount, and nearby date; missing or conflicting details require
+review. When Tyrion supports bill-match v4, OWL can use a check number inferred
+from the bank's transaction description, including after the payee is renamed.
+Older versions can still recognize a check number in the displayed payee. A
+check number alone does not establish a transaction match. Previously excluded
+or payment-dismissed documents are not automatically re-linked.
+When a confirmed linked paid check has the same number in its title, OWL also
+flags the transaction for review without changing Tyrion's score or recording a
+match. Check reuse, the account, amount, and date still need review.
+
+With a compatible Tyrion deployment, an operator can enable check transaction
+write-back with `OWL_TYRION_CHECK_WRITEBACK_ENABLED=true` (default: disabled).
+Configure the Tyrion bill-matching connection and API token first. On a PAY action,
+open **Update Tyrion transaction from a paid check**, choose a recorded posted
+transaction and a linked, confirmed **Check - Paid**, and review the current
+transaction and check. Updating the Monarch payee and attaching the check are
+separate, explicitly confirmed actions. Payee changes can affect categorization
+or rules. Attachments are copied directly to the chosen transaction; Paperless
+remains the original. Only PDF, JPEG, and PNG files up to 2 MiB are accepted.
+Linking or matching evidence never starts either write.
+OWL does not provide per-user authentication for this interface; restrict access
+to the OWL service with your trusted network or authenticated reverse proxy.
+Browser requests for check write-back must be same-origin. Configure the proxy
+to forward the external scheme and host correctly.
+
+OWL records each operation before sending it. If the result is unknown, check
+the operation's status and inspect Monarch directly; ensure the original request
+is no longer processing before submitting a replacement or recording an outcome.
+An inspection alone cannot prove that a request is no longer in flight. You may
+then record an explicit **operator
+assertion** of the observed outcome. That assertion is not independent
+verification. If Tyrion cannot find the operation, OWL keeps it unresolved:
+a missing record is not proof that an earlier request cannot still arrive.
+A prepared operation that has not been submitted can be cancelled.
+Restoring an earlier OWL or Tyrion journal backup can lose this history, so
+inspect Monarch before sending again after a restore. Changes to the configured
+Tyrion connection require restoring the original connection to reconcile its
+pending operations. Tyrion checks the transaction before writing, but Monarch
+does not provide an atomic compare-and-swap; another editor can still race the
+write. None of these operations completes the PAY action.
 
 Choose **Check for duplicates** in the Related tab's **Suggested** section to compare the current document
 with Paperless documents, including their Action Queue items. Matches use identical
@@ -312,12 +381,73 @@ issues, or chat. See [Bifrost virtual-key documentation](https://docs.getbifrost
 
 #### Search transaction evidence
 
-Action Review shows **Check for payment** for eligible `PAY` actions with a payee,
+Action Review shows **Find transactions** for eligible `PAY` actions with a payee,
 amount, obligation, and due or bill date. OWL asks Tyrion Bill Matching to search only
 all financial accounts except any optional configured exclusions, and persists the
 authoritative result, source freshness, candidate reasons, and audit history. Checks
 that remain active beyond the connector timeout and finalization grace period are
 recorded as source unavailable so the operator can safely retry.
+
+With Tyrion bill-match v3, OWL can use reviewed payee mappings for the Paperless
+correspondent as additional matching evidence; a correspondent may have multiple
+reviewed payees. Account-specific mappings are not used unless the candidate's account
+can be verified against that mapping. A mapping can improve payee evidence, but does
+not select or record a payment. Tyrion's leading candidate is advisory; the operator
+must review and confirm it, and separately mark the `PAY` action complete.
+
+**Find more** runs a discovery search with a wider date range and more results while
+keeping the bill amount and amount tolerance unchanged by default. A single primary
+button shows **Find transactions** before the first search, **Find more** after a
+completed search (including no results or rejected suggestions), and **Retry search**
+after a failure. Retries retain the attempted search criteria, including after reload.
+On legacy deployments without discovery, **Find transactions** repeats the ordinary
+check instead of offering unsupported **Find more**. **Advanced search** lets the
+operator set search-only dates, amount, tolerance, and result limit.
+These criteria affect which transactions are retrieved; candidate scoring continues
+to use the original bill amount, tolerance, and date. Transactions previously
+dismissed for the obligation are excluded from later discovery results. If the
+excluded-reference or reviewed-mapping limits are exceeded, OWL reports the
+limitation instead of silently searching with incomplete criteria.
+
+OWL checks Tyrion's authenticated bill-match capabilities before using v3. When v3 is
+not available, ordinary checks can use the legacy v2 contract with a notice that
+reviewed mappings and **Find more** require a Tyrion upgrade. Discovery is not
+silently replaced by an ordinary check.
+
+**Find more does not require reviewed payee mapping setup.** When Tyrion's
+authenticated capability response advertises both `3.0` and
+`unmappedSearchSupported: true`, OWL can search without a payee namespace. These
+requests omit `connectorRef` and send no reviewed payee references; candidates
+have no opaque payee identity and cannot claim a reviewed mapping match.
+The notice about missing `OWL_TYRION_PAYEE_CONNECTOR_REF` applies only to
+reviewed mappings, not transaction discovery.
+
+Older v3 deployments lacking that capability still require a namespace. Without
+one, OWL keeps ordinary **Find transactions** on v2 and reports an explicit upgrade
+requirement for **Find more**. Upgrade Tyrion, then **Find transactions** to refresh
+the available controls. OWL never invents a namespace or silently substitutes
+ordinary checking for discovery. A saved Tyrion URL/token or connection health
+test alone does not establish this capability.
+
+Only operators who want reviewed mapping evidence need
+`OWL_TYRION_PAYEE_CONNECTOR_REF`: use the exact `connectorRef` of the committed
+Tyrion Finance Insights history generation used for the existing payee
+projection, then restart OWL (recreate a container after changing its environment).
+Obtain it from that generation's publisher or existing successful payee sync.
+Do not substitute the URL, bill-matching connector, or document-signals namespace.
+Existing connector/payee identities and mappings are never renamed or transferred.
+
+When Tyrion cannot finish within its search limits, OWL shows **Payment search
+incomplete**, not a diagnosis of a date-range or source outage. On a negotiated v3
+search, **Advanced search** opens the search-only criteria even if no
+search results were returned. Try a shorter period or a more specific amount and
+tolerance; a smaller result limit does not necessarily reduce source retrieval.
+If the search still fails, check Tyrion logs. Older Tyrion versions can conflate
+search bounds and incomplete source results under the same error code; use the
+version/configuration notice and **Retry search** rather than unsupported discovery.
+Every retry negotiates capabilities again, so an upgrade or downgrade is not
+silently bypassed. Failed searches do not establish absence of payment or clear
+recorded evidence.
 
 Documents without a `PAY` action can use **Payment evidence for this document**
 in the document workspace. Enter a payee, amount, currency, document or due date,
@@ -328,17 +458,47 @@ action. A `PAY` action stays open until the operator marks it complete separatel
 
 An optional `payment_evidence_refresh` schedule checks up to five eligible open,
 ready payment actions at a time, prioritizing those least recently checked and then
-earliest due. It covers overdue actions and those due within 30 days with an amount
-and payee; snoozed actions, deferred reviews, and obligations with manual payment
-decisions are excluded.
+earliest due. It covers payments regardless of due date, including those with no
+due date when a document date is available, provided they have an amount and
+payee. Snoozed actions and deferred reviews are also checked, but newly discovered
+review items remain hidden until the action or review is no longer paused.
+Recording or dismissing a transaction does not exclude the whole obligation from later checks.
+Dismissed transactions remain hidden, and OWL cannot automatically detect edits
+to them; restore a dismissal to review it again.
 Successful checks are refreshed after 24 hours; failed checks retry after six hours.
 The job stops on a source failure, records it, and does not complete an action. It is
 disabled by default. After configuring Tyrion, enable it in **Settings → Schedules**
 or with `PUT /api/admin/schedules` and
 `{"payment_evidence_refresh":{"cron":"*/30 * * * *","enabled":true}}`.
 The payment-check schedule is saved in OWL's Action Queue database and survives service
-restarts. Other schedule changes remain session-only. Scheduler status and the existing
+restarts. The related-document suggestion schedule also persists; other schedule changes
+remain session-only. Scheduler status and the existing
 payment-check results show failures and evidence respectively.
+
+In the Actions rail, **Payment scans** previews and explicitly starts a Tyrion
+recheck for the selected payment or all eligible open payments. It bypasses the
+normal freshness interval, not eligibility or an active check. Work is processed
+in batches of five and survives restarts; source failures pause the remaining
+work for six hours. Failed or skipped items can be previewed again. The scan does
+not reset recorded decisions, snoozes, deferrals, or action completion.
+
+**Historical document scan** is separate and never runs automatically. Choose a
+Paperless document-date range and the currency to use for every search, then
+preview each batch before starting it. Each batch examines at most 100 documents
+in ID order; use **Preview next batch** to continue. Only invoices and receipts
+with a structured positive amount, payee, document date, and modification time
+are eligible. Documents with an open PAY action, an in-progress document check,
+or an existing completed document check are skipped. Changed documents are skipped
+and must be previewed again. A failed search is reported and remaining work pauses
+for six hours. Historical suggestions remain available in the scan panel and on
+each document's Actions tab. They do not create an action, obligation, confirmed
+payment, or relationship.
+
+The **Possibly missed payments** order puts overdue and due-within-seven-days
+payments with fresh, complete checks and no known evidence first. Unknown,
+incomplete, truncated, stale, and narrowed searches do not establish absence;
+other items retain due-date ordering. This is a conservative review aid, not
+proof that a payment was missed.
 
 The **Payment evidence** section brings Paperless tags, linked and suggested
 receipts, Tyrion transactions, and relevant evidence from directly linked documents
@@ -375,11 +535,29 @@ the document, or link or dismiss a suggestion. The Related tab remains available
 for broader search and restoring dismissed suggestions. The score on a transaction
 is a matching score, not a calibrated probability; open it for the signals.
 Transaction confidence is **Low** below 70%, **Medium** from 70% to below 90%,
-and **High** at 90% or above. Tyrion weights amount at 55%, date at 25%, payee at
-15%, and account at 5%. A high score alone does not prove payment; candidates
+and **High** at 90% or above. Tyrion uses amount, payee, date, and account signals;
+their weights depend on the deployed Tyrion version. A high score alone does not prove payment; candidates
 within five score points can still be ambiguous. Exact payees show a check mark;
 non-exact strong or partial payee similarities show a `~` icon, with the strength
 explained in the score details. Unmatched payees have no match icon.
+A reviewed Tyrion payee-to-correspondent mapping appears as an additional match
+reason when the transaction payee matches the mapped payee. Account-scoped mappings
+also require the transaction account to match. This corroboration does not change
+Tyrion's numeric score or confirm the candidate.
+Series settings can record an optional **Paid From** Tyrion account and expected
+payment mode (Autopay or Manual). The mode records intent, not payment evidence.
+When a document belongs to exactly one series and account name and masked suffix
+uniquely match available Tyrion account details, OWL displays transactions with
+matching details first. This is only a hint: account identity is not verified,
+other accounts remain visible, and Tyrion's scores and suggestions do not change.
+Without usable account details or when membership or account details are ambiguous,
+the original order remains. Tyrion's account signals may not include every account.
+Transaction dates show their distance before or after the due date used in the
+check, or the document date when no due date was supplied. Distances of 8–30 days
+are highlighted in amber and those over 30 days in a stronger warning color, in
+either direction. The indicator is advisory: other evidence can still support a
+match, and it does not change the search, score, or action status. If the check's
+reference date or transaction date is unavailable, proximity is unavailable.
 When a transaction payee identifies a check number, OWL also looks for matching
 Paperless check titles and check-number custom fields. These are suggestions to
 review and link, not proof of settlement. Related search uses Paperless full text
@@ -411,7 +589,7 @@ duplicate or split actions while keeping the relationship visible for review. Re
 stale results and possible additional payments can also be recorded with a warning.
 OWL explains remaining blocks, such as a missing review record or invalid amount,
 currency, or transaction status.
-Use **Check again** to repeat the transaction search and independently refresh tags.
+Use the primary transaction search button to search and independently refresh tags.
 
 For an open `PAY` action, a Paperless `PAID` tag is separate, advisory evidence:
 OWL displays the tag and lets the operator mark the action done or dismiss

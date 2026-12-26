@@ -1,0 +1,104 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Correspondent overview · OWL design prototype</title>
+  <link rel="stylesheet" href="correspondent-overview.css">
+  <script src="correspondent-overview.js" defer></script>
+</head>
+<body>
+  <a class="skip" href="#main">Skip to correspondent</a>
+  <div class="prototype-bar">
+    <span><strong>Interactive design prototype</strong> · Fictional data; nothing is saved or sent.</span>
+    <a href="correspondents.html">Earlier prototype</a>
+  </div>
+  <header class="app-nav">
+    <a class="brand" href="../index.html"><span class="brand-icon" aria-hidden="true">O</span> DI Hub</a>
+    <nav aria-label="Product navigation">
+      <a href="../index.html">Overview</a><a href="correspondents.html">Correspondents</a>
+      <a href="correspondents.html?route=attention">All attention</a><a href="correspondents.html?route=accounts">Tyrion relationships</a>
+    </nav>
+    <label class="scenario">Example <select id="scenario">
+      <option value="bank">Bank · active series</option>
+      <option value="old">Older source · no series expected</option>
+      <option value="new">New source · not reviewed</option>
+    </select></label>
+  </header>
+  <main id="main">
+    <a class="back" href="correspondents.html">← Correspondents</a>
+    <header class="page-header">
+      <div>
+        <div class="title-line"><span id="source-icon" class="source-icon" aria-hidden="true"></span><h1 id="source-name"></h1><span id="source-status" class="pill"></span></div>
+        <div class="source-meta"><span id="source-category"></span><span aria-hidden="true">·</span><span id="source-id"></span><span id="source-website"></span><button class="text-button" data-action="settings">Correspondent settings</button></div>
+      </div>
+      <div class="header-actions">
+        <button class="button" data-action="setup">Set up a series</button>
+        <button class="button primary" data-action="analyze">Analyze documents</button>
+      </div>
+    </header>
+
+    <div class="overview" aria-label="Correspondent overview">
+      <a href="#documents"><strong id="document-count"></strong><span>Documents</span><small class="date-range"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M7 3v4M17 3v4M3 10h18"/></svg><span id="document-range"></span></small></a>
+      <a href="#series"><strong id="series-count"></strong><span>Reviewed series</span></a>
+      <a href="#attention"><strong id="attention-count"></strong><span>Needs attention</span><small id="attention-summary"></small></a>
+      <a href="#relationships"><strong id="link-count"></strong><span>Tyrion links</span><small id="link-summary"></small></a>
+    </div>
+
+    <div class="workspace-grid">
+      <div class="main-column">
+        <section class="section attention" id="attention">
+          <div class="section-heading"><div><h2>Needs attention</h2><p>Series, actions and relationships needing review</p></div><a href="correspondents.html?route=attention">All series attention</a></div>
+          <div id="attention-list"></div>
+          <p class="footnote">Cross-domain attention on this page is proposed. All series attention opens the series-focused example.</p>
+        </section>
+
+        <div class="detail-grid">
+        <section class="section" id="series">
+          <div class="section-heading"><div><h2>Series <span class="subcount" id="series-heading-count"></span></h2><p>Coverage and recent evidence</p></div><button class="text-button" data-action="setup">Set up a series</button></div>
+          <div id="series-list"></div>
+          <button class="quiet-action" data-action="timeline">View coverage timeline <span aria-hidden="true">→</span></button>
+        </section>
+
+        <section class="section" id="documents">
+          <div class="section-heading"><div><h2>Recent documents <span class="subcount" id="documents-heading-count"></span></h2><p>Browse and preview by document date</p></div><button class="text-button" data-action="documents">View all documents <span aria-hidden="true">→</span></button></div>
+          <div id="documents-list" class="document-list"></div>
+          <div class="section-footer"><button class="text-button" data-action="unassigned">Documents not assigned to a series</button><button class="text-button" id="excluded-link" data-action="nonrecurring-list"></button></div>
+        </section>
+        </div>
+      </div>
+
+      <aside class="side-column" aria-label="Correspondent context">
+        <section class="section paperless">
+          <div class="section-heading"><div><h2>Correspondent settings</h2><p>Filing and review</p></div><button class="text-button" data-action="settings">Edit</button></div>
+          <div class="paperless-summary"><span>Document matching</span><strong id="paperless-match"></strong></div>
+          <p class="paperless-hint" id="paperless-hint"></p>
+          <div class="settings-decision"><span>Series decision</span><strong id="decision-copy"></strong></div>
+          <button class="text-button" data-action="settings">Review settings</button>
+        </section>
+        <section class="section" id="relationships">
+          <div class="section-heading"><div><h2>Tyrion relationships</h2><p>Reviewed links and possible matches</p></div></div>
+          <div id="relationship-list"></div>
+          <div class="relationship-row"><span class="relationship-mark">P</span><div class="row-copy"><strong>Payee relationships</strong><small>Not available in the current signal feed</small></div><span class="pill neutral">Proposed</span></div>
+          <button class="quiet-action" data-action="relationships">Review relationships <span aria-hidden="true">→</span></button>
+          <details class="disclosure"><summary>About payees and links</summary><p>Account and obligation signals are not a payee-to-correspondent mapping. Payee links and suggestions would require new data and explicit review.</p></details>
+        </section>
+        <section class="section activity">
+          <div class="section-heading"><div><h2>Recent activity</h2><p>Events, actions and payments · not document arrivals</p></div></div>
+          <div id="activity-list"></div>
+          <details class="disclosure"><summary>About this evidence</summary><p>Payment evidence can be incomplete or stale. A possible payment is not a confirmed payment, and a recorded match does not complete an action.</p></details>
+        </section>
+      </aside>
+    </div>
+    <details class="design-notes">
+      <summary>What is new in this proposal?</summary>
+      <p>The existing correspondent workspace already offers source decisions, analysis, series, timelines and previews. This layout brings the next action and recent documents forward. Unified correspondent settings and Paperless metadata editing, website lookup, custom icon uploads, signature-based suggestions, per-series activity, cross-source suggestion aggregation, correspondent-scoped relationship review, payee links, and a series-filtered document jump are proposed—not claims about shipped behavior. Paperless matching settings require fetching and exposing fields beyond the ID and name currently synced to OWL.</p>
+      <p>Source-wide “No series expected” stops eligible monitoring. Marking individual documents not recurring is a separate, reversible decision. Membership does not confirm a coverage period; linking Tyrion context does not create a series or turn on monitoring.</p>
+    </details>
+  </main>
+  <dialog id="panel" aria-labelledby="panel-title">
+    <div class="panel-header"><div><p class="panel-label">PROTOTYPE · EXAMPLE ONLY</p><h2 id="panel-title"></h2></div><button class="icon-button" id="close-panel" aria-label="Close panel">×</button></div>
+    <div id="panel-body"></div>
+  </dialog>
+</body>
+</html>

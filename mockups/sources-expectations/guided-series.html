@@ -1,0 +1,355 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>OWL · Expectation setup scenarios</title>
+  <style>
+    :root { color-scheme: light; --ink:#182334; --muted:#56677b; --line:#d7e0e9; --blue:#1b6098; --pale:#eaf4fb; --green:#176948; --bg:#f3f5f8; }
+    * { box-sizing:border-box; }
+    body { margin:0; color:var(--ink); background:var(--bg); font:15px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif; }
+    button,input,select,textarea { font:inherit; color:inherit; }
+    button,select { cursor:pointer; }
+    button:focus-visible,input:focus-visible,select:focus-visible,a:focus-visible { outline:3px solid #78b9e8; outline-offset:2px; }
+    [hidden] { display:none !important; }
+    a { color:var(--blue); }
+    .demo { background:#182a3d; color:#fff; padding:8px 24px; font-size:12px; }
+    .demo a { color:#fff; }
+    .nav { background:white; border-bottom:1px solid var(--line); display:flex; align-items:center; gap:30px; padding:14px 28px; }
+    .brand { font-size:18px; font-weight:800; letter-spacing:-.02em; }
+    .nav-links { display:flex; gap:24px; color:var(--muted); font-weight:600; font-size:13px; }
+    .nav-links span { color:var(--blue); }
+    .shell { max-width:1370px; margin:auto; padding:30px 28px 60px; }
+    .back { font-size:13px; font-weight:600; text-decoration:none; }
+    h1 { font-size:30px; line-height:1.15; letter-spacing:-.025em; margin:15px 0 6px; }
+    h2 { font-size:21px; line-height:1.25; letter-spacing:-.015em; margin:0 0 7px; }
+    h3 { font-size:15px; margin:0 0 4px; }
+    p { margin:0; }
+    .muted { color:var(--muted); }
+    .intro { max-width:76ch; }
+    .layout { display:grid; grid-template-columns:220px minmax(0,1fr) 280px; gap:24px; margin-top:28px; align-items:start; }
+    .steps { padding:5px 0; }
+    .step { display:flex; align-items:center; gap:10px; padding:12px 0; color:var(--muted); font-size:13px; font-weight:650; }
+    .step span { width:27px; height:27px; border:1px solid #b9c9d8; border-radius:50%; display:grid; place-items:center; flex:none; }
+    .step.active { color:var(--blue); }
+    .step.active span { background:var(--blue); border-color:var(--blue); color:white; }
+    .panel,.summary { border:1px solid var(--line); border-radius:12px; background:white; }
+    .panel { padding:28px; min-width:0; }
+    .summary { padding:20px; }
+    .summary h2 { font-size:16px; }
+    .summary dl { margin:18px 0 0; }
+    .summary dt { color:var(--muted); font-size:12px; margin-top:15px; }
+    .summary dd { font-weight:650; margin:2px 0 0; overflow-wrap:anywhere; }
+    .summary-note,.hint { font-size:13px; color:var(--muted); }
+    .summary-note { margin-top:20px; border-top:1px solid var(--line); padding-top:14px; }
+    .section { margin-top:24px; }
+    .section > p { margin-bottom:12px; }
+    .entry { display:grid; grid-template-columns:1fr 1fr; gap:10px; }
+    .entry button { text-align:left; border:1px solid #cbd6e1; border-radius:9px; background:white; padding:14px; }
+    .entry button[aria-pressed="true"] { border:2px solid var(--blue); background:var(--pale); padding:13px; }
+    .entry strong,.entry small { display:block; }
+    .entry small { color:var(--muted); margin-top:3px; }
+    label.field { display:grid; gap:6px; font-size:13px; font-weight:700; margin-top:16px; }
+    input[type="text"],input[type="number"],input[type="date"],input[type="search"],input[type="month"],select,textarea { width:100%; min-height:42px; border:1px solid #b9c9d8; border-radius:7px; background:white; padding:8px 10px; }
+    .fields { display:grid; grid-template-columns:1fr 1fr; gap:12px; }
+    .context { margin-top:18px; padding:12px 14px; background:#f3f7fa; border-radius:8px; font-size:13px; }
+    .actions { display:flex; justify-content:space-between; align-items:center; gap:10px; border-top:1px solid var(--line); padding-top:20px; margin-top:26px; }
+    .actions > div { display:flex; gap:8px; flex-wrap:wrap; }
+    .button { border:1px solid #b9c9d8; background:white; border-radius:7px; padding:9px 14px; font-weight:700; font-size:13px; }
+    .button:hover { border-color:var(--blue); }
+    .primary { background:var(--blue); border-color:var(--blue); color:white; }
+    .primary:hover { background:#164e7b; }
+    .link-button { background:none; border:0; color:var(--blue); padding:4px 0; font-weight:700; font-size:13px; text-align:left; }
+    .results-head { display:flex; justify-content:space-between; align-items:center; gap:12px; margin:25px 0 10px; }
+    .results-head h3 { margin:0; }
+    .result { display:grid; grid-template-columns:auto 96px minmax(0,1fr) auto; gap:12px; align-items:start; padding:15px 2px; border-top:1px solid var(--line); }
+    .result input { margin-top:5px; width:17px; height:17px; accent-color:var(--blue); }
+    .result strong,.result small { display:block; }
+    .result small { color:var(--muted); margin-top:3px; }
+    .badge { padding:3px 8px; background:#e9f5ee; color:var(--green); border-radius:99px; font-weight:700; font-size:11px; white-space:nowrap; }
+    .badge.attention { background:#fff0d7; color:#81500c; }
+    .result-copy .anomaly { display:block; margin-top:8px; color:#81500c; font-weight:700; }
+    .doc-thumb { width:96px; height:116px; padding:8px; border:1px solid #cbd6e1; background:#f1f4f7; border-radius:4px; }
+    .doc-thumb:hover { border-color:var(--blue); }
+    .sample-page { display:block; width:100%; height:100%; padding:8px 6px; background:white; color:#48647b; text-align:left; font-size:6px; overflow:hidden; }
+    .sample-page strong { font-size:7px; color:#244861; }
+    .sample-page i { display:block; height:2px; margin-top:7px; background:#d3dfe8; }
+    .sample-page i:nth-child(even) { width:75%; }
+    .result-copy { min-width:0; }
+    .result-copy .link-button { margin-top:7px; }
+    .account-filters { padding:14px; background:#f3f7fa; border-radius:8px; margin-top:20px; }
+    .account-options { display:flex; flex-wrap:wrap; gap:8px 20px; margin:9px 0; }
+    .account-options label { display:flex; align-items:center; gap:6px; font-size:13px; font-weight:650; }
+    .account-options input { accent-color:var(--blue); }
+    .inspector { position:fixed; z-index:20; inset:0 0 0 auto; width:clamp(420px,42vw,900px); max-width:100%; background:white; box-shadow:-12px 0 30px rgb(0 0 0 / 24%); display:flex; flex-direction:column; }
+    .inspector header { padding:18px; display:flex; justify-content:space-between; gap:12px; }
+    .inspector h2 { font-size:17px; }
+    .inspector nav { padding:0 18px 14px; display:flex; align-items:center; flex-wrap:wrap; gap:8px; }
+    .inspector button:disabled { opacity:.5; cursor:default; }
+    .preview-area { flex:1; overflow:auto; padding:28px; background:#e9edf1; }
+    .preview-document { max-width:440px; min-height:560px; margin:auto; padding:32px; background:white; box-shadow:0 2px 8px rgb(0 0 0 / 12%); }
+    .preview-document h3 { font-size:19px; color:#244861; margin-bottom:22px; }
+    .preview-document hr { border:0; border-top:1px solid var(--line); margin:24px 0; }
+    details { border-top:1px solid var(--line); padding-top:14px; }
+    details summary { cursor:pointer; font-weight:700; font-size:13px; color:var(--blue); }
+    .empty { margin-top:24px; padding:18px; background:#f3f7fa; border-radius:8px; }
+    .empty strong { display:block; margin-bottom:4px; }
+    .review { margin-top:24px; padding:18px; background:var(--pale); border-radius:9px; font-size:16px; }
+    .review strong { color:#164e7b; }
+    .success { margin-top:22px; padding:18px; border:1px solid #a9d8bb; background:#effaf3; border-radius:9px; }
+    .success strong { color:var(--green); }
+    .warning { color:#92570b; font-size:13px; margin-top:12px; }
+    .lab { padding:12px 24px; border-bottom:1px solid var(--line); background:#eef3f7; display:flex; align-items:center; flex-wrap:wrap; gap:10px; font-size:13px; }
+    .lab select { width:auto; max-width:100%; }
+    .lab .button { min-height:42px; }
+    .period-strip { display:flex; flex-wrap:wrap; gap:8px; padding:12px 0; }
+    .period-strip span { padding:6px 9px; background:#eef3f7; border-radius:5px; font-size:12px; }
+    .period-strip .attention { background:#fff0d7; color:#81500c; }
+    .decision-check { display:flex; align-items:start; gap:8px; margin-top:14px; font-size:13px; }
+    .decision-check input { flex:none; margin-top:4px; accent-color:var(--blue); }
+    .scroll-table { overflow:auto; margin-top:18px; }
+    table { width:100%; border-collapse:collapse; font-size:13px; }
+    th,td { padding:12px; text-align:left; vertical-align:top; border-bottom:1px solid var(--line); }
+    th { background:#f3f7fa; }
+    .wide-view { grid-column:1 / -1; }
+    .log { margin:12px 0; padding-left:20px; font-size:13px; color:var(--muted); }
+    .button:disabled { opacity:.55; cursor:default; }
+    .result-copy .field { margin-top:8px; font-size:12px; }
+    .result-copy input[type="month"] { width:100%; height:auto; margin:0; }
+    .result-copy select { min-height:36px; font-size:12px; }
+    .result-copy .button { margin:8px 4px 0 0; }
+    .result-copy details { margin-top:8px; padding-top:6px; }
+    .result-copy details summary { font-size:12px; }
+    @media(max-width:1050px) { .layout { grid-template-columns:160px minmax(0,1fr); } .summary { grid-column:2; } }
+    @media(max-width:700px) { .nav { padding:12px 16px; } .nav-links { gap:12px; } .shell { padding:22px 16px 40px; } h1 { font-size:25px; } .layout { display:block; margin-top:8px; } .steps { display:flex; gap:15px; overflow:auto; } .step { flex:none; } .panel { padding:20px; } .summary { margin-top:16px; } .entry,.fields { grid-template-columns:1fr; } .result { grid-template-columns:auto 76px minmax(0,1fr); gap:8px; } .doc-thumb { width:76px; height:96px; } .badge { grid-column:3; justify-self:start; } .inspector { width:100%; } }
+  </style>
+</head>
+<body>
+  <div class="demo"><strong>Interactive concept</strong> · Synthetic data only. Nothing is sent to OWL or Paperless. Unfinished choices last while this page is open. &nbsp; <a href="index.html">Existing Sources mockup</a></div>
+  <div class="lab" aria-label="Prototype review tools">
+    <strong>Prototype scenarios (not product settings)</strong>
+    <label for="scenario">Explore</label>
+    <select id="scenario">
+      <option value="monthly">Monthly statements and repeated period</option>
+      <option value="account">Tyrion account entry</option>
+      <option value="multiple">Several accounts / proposed separate series</option>
+      <option value="replacement">Replacement card / account ambiguity</option>
+      <option value="existing">Existing series and settings</option>
+      <option value="quarterly">Quarterly statements</option>
+      <option value="annual">Annual renewal</option>
+      <option value="tax">Tax year differs from document date</option>
+      <option value="one-off">One-off deadline</option>
+      <option value="irregular">Irregular records / no alerts</option>
+      <option value="empty">No history / empty series</option>
+      <option value="negative">No document expected / defer / ignore</option>
+      <option value="unavailable">Unavailable preview / recoverable search error</option>
+      <option value="coverage">Coverage recovery and retirement</option>
+    </select>
+    <button class="button" type="button" id="load-scenario">Load scenario</button>
+    <button class="button" type="button" data-go="5">Feature map / change rationale</button>
+    <p id="lab-status" role="status" class="hint"></p>
+  </div>
+  <nav class="nav" aria-label="OWL navigation"><strong class="brand">OWL</strong><div class="nav-links"><span>Sources</span><div>Coverage</div><div>Review</div></div></nav>
+  <main class="shell">
+    <a class="back" href="correspondents.html">← Back to Correspondents and series</a>
+    <h1 id="flow-title">Set up a series</h1>
+    <p class="intro muted">Tell OWL what you expect, then review the documents that may belong together.</p>
+    <div class="layout">
+      <nav class="steps" aria-label="Setup progress">
+        <div class="step active" data-step-indicator="0"><span>1</span> Describe</div>
+        <div class="step" data-step-indicator="1"><span>2</span> Review matches</div>
+        <div class="step" data-step-indicator="2"><span>3</span> Confirm</div>
+      </nav>
+      <section class="panel" aria-live="polite">
+        <div data-page="0">
+          <h2>What are you looking for?</h2>
+          <p class="muted">Start with the context you already have. You can connect an account without letting it decide what to expect.</p>
+          <div class="section">
+            <h3>Start from</h3>
+            <div class="entry" role="group" aria-label="Starting point">
+              <button type="button" data-entry="source" aria-pressed="true"><strong>A correspondent</strong><small>Choose a Paperless document source.</small></button>
+              <button type="button" data-entry="account" aria-pressed="false"><strong>A Tyrion account</strong><small>Use an account as additional context.</small></button>
+            </div>
+            <label class="field" id="source-label">Correspondent<select id="source"><option>Harbor Bank</option><option>Northstar Insurance</option><option>Previous Card Services (older activity)</option></select></label>
+            <label class="field" id="account-label" hidden>Tyrion account<select id="account"><option>Harbor Bank checking · ending 4821</option><option>Harbor Bank savings · ending 1394</option></select></label>
+            <div class="context" id="entry-context">Paperless correspondent: <strong>Harbor Bank</strong>. An account link is optional.</div>
+            <label class="field">What document do you expect?<input id="description" type="text" value="Monthly checking statements" maxlength="120"></label>
+            <p class="hint">Use your own words. This example does not call an LLM.</p>
+            <div class="fields">
+              <label class="field">Document kind<select id="kind"><option value="statement">Statement</option><option value="tax_document">Tax document</option><option value="renewal">Renewal</option><option value="invoice">Invoice</option><option value="bill">Bill</option><option value="record">Record</option><option value="receipt">Receipt</option><option value="other">Other document</option></select></label>
+              <label class="field">What should happen?<select id="mode"><option value="recurring">Expect a recurring document</option><option value="one_off">Expect one document by a deadline</option><option value="irregular">Keep an irregular series, without alerts</option><option value="not_expected">No document expected for this candidate</option></select></label>
+            </div>
+            <label class="field" id="frequency-field">How often?<select id="frequency"><option value="month">Every month</option><option value="quarter">Every quarter</option><option value="year">Every year</option></select></label>
+            <div id="account-link" hidden>
+              <label class="decision-check"><input type="checkbox" id="source-link">Confirm Harbor Bank as this account's Paperless source</label>
+              <p class="hint">Confirm the correspondent relationship before linking a series. The account does not determine cadence.</p>
+            </div>
+            <details class="section"><summary>Resolve the source or external signal instead</summary>
+              <label class="field">Scope<select id="resolution-scope"><option value="source">This Paperless correspondent</option><option value="signal">This Tyrion signal only</option></select></label>
+              <label class="field">Decision<select id="resolution"><option value="none">No recurring series / no document relationship</option><option value="wait">Wait for more evidence</option><option value="ignore">Ignore or retire source</option></select></label>
+              <label class="field" id="revisit-field" hidden>Revisit on<input id="revisit" type="date" value="2027-02-01"></label>
+              <label class="field">Review note<textarea id="resolution-note" rows="2"></textarea></label>
+              <button class="button" id="resolve" type="button">Record example decision</button>
+              <p class="hint" id="resolution-outcome" role="status"></p>
+            </details>
+          </div>
+          <p id="description-error" class="warning" hidden>Enter a description before finding documents.</p>
+          <div class="actions"><button class="button" type="button" id="skip-history">Continue without history</button><button class="button primary" id="find" type="button">Find possible matches</button></div>
+        </div>
+        <div data-page="1" hidden>
+          <h2>Review possible matches</h2>
+          <p class="muted">Select only documents that belong to this particular series. Nothing is added until you confirm.</p>
+          <label class="field">Destination<select id="destination"><option value="new">Create a new series from selected documents</option><option value="checking">Add to reviewed Checking 4821 (2 existing members)</option><option value="none">Create an empty series; add documents later</option></select></label>
+          <label class="field" id="grouping-field">When several accounts are selected<select id="grouping"><option value="single">One reviewed series</option><option value="separate">Propose separate series per account and document kind</option></select></label>
+          <div id="group-proposals"></div>
+          <p id="destination-note" class="hint"></p>
+          <button class="link-button" type="button" data-go="3">Open focused membership editor</button>
+          <label class="field">Find documents<input id="search" type="search" placeholder="Title, date, kind, tag, account or ID"></label>
+          <div class="period-strip" id="period-strip" aria-label="Candidate periods"></div>
+          <p class="hint">Counts are candidate evidence, not missing-document findings. Covered period and issue date can differ.</p>
+          <div class="warning" id="search-error" role="alert" hidden>Example search could not load. Your choices are preserved. <button class="button" id="retry-search" type="button">Retry search</button></div>
+          <div id="match-list">
+            <div class="account-filters">
+              <h3>Filter by account evidence</h3>
+              <p class="hint">Illustrative identifiers from document metadata or existing OCR. Select which to show; this does not merge accounts.</p>
+              <div class="account-options">
+                <label><input class="account-filter" type="checkbox" value="4821" checked> Ending 4821</label>
+                <label><input class="account-filter" type="checkbox" value="1394" checked> Ending 1394</label>
+                <label><input class="account-filter" type="checkbox" value="unknown" checked> Unresolved</label>
+              </div>
+              <p class="hint">A suffix can occur on different accounts. Check the document and type before grouping.</p>
+            </div>
+            <div class="results-head"><h3>Most relevant</h3><span class="hint">Statements and related records · newest first</span></div>
+            <p id="no-filter-results" class="hint" hidden>No documents match these account filters. Select an account above to see documents.</p>
+            <div id="relevant-results">
+            <div class="result" data-date="2026-10-31" data-period="2026-10" data-account="4821" data-title="Checking statement · October 2026" data-meta="Oct 31, 2026 · Statement · account ending 4821"><input aria-label="Select October checking statement" type="checkbox" class="doc" value="October checking statement" data-kind="statement" checked><button class="doc-thumb" type="button" aria-label="View October checking statement"><span class="sample-page"><strong>HARBOR BANK</strong><i></i><i></i><i></i><i></i><i></i><i></i></span></button><span class="result-copy"><strong>Checking statement · October 2026</strong><small>Harbor Bank · Oct 31, 2026 · Statement · account ending 4821</small><small>Matches document type and account · stored metadata</small><small class="anomaly" hidden></small><button class="link-button view-doc" type="button">View document</button></span><span class="badge">Likely match</span></div>
+            <div class="result" data-date="2026-10-31" data-period="2026-10" data-account="1394" data-title="Savings statement · October 2026" data-meta="Oct 31, 2026 · Statement · account ending 1394"><input aria-label="Select October savings statement" type="checkbox" class="doc" value="October savings statement" data-kind="statement"><button class="doc-thumb" type="button" aria-label="View October savings statement"><span class="sample-page"><strong>HARBOR BANK</strong><i></i><i></i><i></i><i></i><i></i><i></i></span></button><span class="result-copy"><strong>Savings statement · October 2026</strong><small>Harbor Bank · Oct 31, 2026 · Statement · account ending 1394</small><small>Different account evidence · review separately</small><small class="anomaly" hidden></small><button class="link-button view-doc" type="button">View document</button></span><span class="badge">Review</span></div>
+            <div class="result" data-date="2026-10-28" data-period="2026-10" data-account="4821" data-title="Checking statement copy · October 2026" data-meta="Oct 28, 2026 · Statement · account ending 4821"><input aria-label="Select October checking statement copy" type="checkbox" class="doc" value="October checking statement copy" data-kind="statement"><button class="doc-thumb" type="button" aria-label="View October checking statement copy"><span class="sample-page"><strong>HARBOR BANK</strong><i></i><i></i><i></i><i></i><i></i><i></i></span></button><span class="result-copy"><strong>Checking statement copy · October 2026</strong><small>Harbor Bank · Oct 28, 2026 · Statement · account ending 4821</small><small>Same account evidence and statement period · review</small><small class="anomaly" hidden></small><button class="link-button view-doc" type="button">View document</button></span><span class="badge">Review</span></div>
+            <div class="result" data-date="2026-09-30" data-period="2026-09" data-account="4821" data-title="Checking statement · September 2026" data-meta="Sep 30, 2026 · Statement · account ending 4821"><input aria-label="Select September checking statement" type="checkbox" class="doc" value="September checking statement" data-kind="statement" checked><button class="doc-thumb" type="button" aria-label="View September checking statement"><span class="sample-page"><strong>HARBOR BANK</strong><i></i><i></i><i></i><i></i><i></i><i></i></span></button><span class="result-copy"><strong>Checking statement · September 2026</strong><small>Harbor Bank · Sep 30, 2026 · Statement · account ending 4821</small><small>Matches document type and account · existing OCR</small><small class="anomaly" hidden></small><button class="link-button view-doc" type="button">View document</button></span><span class="badge">Likely match</span></div>
+            <div class="result" data-date="2026-01-12" data-account="4821" data-title="Annual account summary · 2025" data-meta="Jan 12, 2026 · Account record · account ending 4821"><input aria-label="Select annual account summary" type="checkbox" class="doc" value="Annual account summary" data-kind="record"><button class="doc-thumb" type="button" aria-label="View annual account summary"><span class="sample-page"><strong>HARBOR BANK</strong><i></i><i></i><i></i><i></i><i></i><i></i></span></button><span class="result-copy"><strong>Annual account summary · 2025</strong><small>Harbor Bank · Jan 12, 2026 · Account record · ending 4821</small><small>Same account; document type and period differ</small><button class="link-button view-doc" type="button">View document</button></span><span class="badge">Review</span></div>
+            </div>
+            <details><summary>Other documents, including receipts</summary>
+              <p class="hint">Lower-priority documents remain available, newest first, if they belong in this series.</p>
+              <div class="result" data-date="2026-10-12" data-account="unknown" data-title="Deposit receipt" data-meta="Oct 12, 2026 · Receipt · account unresolved"><input aria-label="Select deposit receipt" type="checkbox" class="doc" value="Deposit receipt" data-kind="receipt"><button class="doc-thumb" type="button" aria-label="View deposit receipt"><span class="sample-page"><strong>HARBOR BANK</strong><i></i><i></i><i></i><i></i><i></i><i></i></span></button><span class="result-copy"><strong>Deposit receipt</strong><small>Harbor Bank · Oct 12, 2026 · Receipt · account unresolved</small><small>Same correspondent; not a statement</small><button class="link-button view-doc" type="button">View document</button></span></div>
+            </details>
+            <p class="hint section" id="filtered-selection" hidden></p>
+            <p class="warning" id="multiple-accounts" hidden>Documents from different account suffixes are selected. Continuing groups them into one series; only do this if you have verified they belong together.</p>
+            <button class="button" id="show-more" type="button" hidden>Show more documents</button>
+            <p class="hint" id="document-count"></p>
+            <label class="decision-check"><input type="checkbox" id="review-ack">I reviewed unresolved periods, repeated periods and account differences in my selection.</label>
+          </div>
+          <div id="empty-results" class="empty" hidden><strong>No sample matches for these choices.</strong><p>You can create a series now and add documents later. This does not search your real archive.</p></div>
+          <p class="hint section">Unchecking leaves a document available. Dismissing a proposal is a separate durable decision.</p>
+          <button class="link-button" id="dismiss" type="button">Dismiss this candidate proposal</button>
+          <div class="actions"><button class="button" type="button" data-go="0">Back</button><button class="button primary" type="button" data-go="2">Continue to monitoring</button></div>
+        </div>
+        <div data-page="2" hidden>
+          <h2>Confirm what OWL should watch for</h2>
+          <p class="muted">Your document grouping and your missing-document alert are separate decisions.</p>
+          <div class="review" id="policy-sentence"></div>
+          <label class="field">Alert when a document is missing?<select id="monitor"><option value="yes">Yes, monitor a missing-document deadline</option><option value="presence">Track presence without deadline alerts</option><option value="no">No missing-document monitoring</option></select></label>
+          <div id="schedule-fields" class="fields">
+            <label class="field">Expected near day of the relevant month<input type="number" id="day" min="1" max="31" value="28"></label>
+            <label class="field">Allow extra days before alert<input type="number" id="grace" min="0" max="90" value="7"></label>
+          </div>
+          <div id="calendar-fields" class="fields" hidden>
+            <label class="field">Arrival month<select id="arrival-month"><option value="1">January</option><option value="2">February</option><option value="3">March</option><option value="4">April</option><option value="5">May</option><option value="6">June</option><option value="7">July</option><option value="8">August</option><option value="9">September</option><option value="10">October</option><option value="11">November</option><option value="12">December</option></select></label>
+            <label class="field" id="tax-offset-field">Covered tax year<select id="tax-offset"><option value="-1">Previous year</option><option value="0">Arrival year</option></select></label>
+          </div>
+          <label class="field" id="quarter-field" hidden>Quarterly arrival month<select id="quarter-month"><option value="1">First month of each quarter</option><option value="2">Second month of each quarter</option><option value="3">Last month of each quarter</option></select></label>
+          <div class="fields" id="one-off-fields" hidden><label class="field">Due window starts<input id="due-start" type="date" value="2027-01-01"></label><label class="field">Due by<input id="due-end" type="date" value="2027-01-31"></label></div>
+          <label class="field">Series name<input id="expectation-name" type="text" maxlength="200"></label>
+          <label class="decision-check" id="expectation-link-field" hidden><input id="expectation-link" type="checkbox">Link this series to the selected Tyrion account</label>
+          <p class="hint" id="edit-note"></p>
+          <details class="section"><summary>More options: filing, recognition, reminders and retrieval</summary>
+            <p class="hint">Additional settings include proposed controls. Saving a series never automatically rewrites Paperless.</p>
+            <label class="field">Importance<select id="importance"><option value="routine">Routine</option><option value="important">Important</option><option value="critical">Critical</option></select></label>
+            <div class="fields"><label class="field">Remind before due (days)<input id="reminder" type="number" min="0" max="365" value="0"></label><label class="field">Repeat overdue reminder every (days; 0 disables)<input id="repeat" type="number" min="0" max="365" value="0"></label></div>
+            <label class="field">Maximum overdue reminders<input id="max-reminders" type="number" min="0" max="100" value="0"></label>
+            <label class="field">Start monitoring from<input id="monitor-start" type="month" value="2027-01"></label>
+            <div class="fields"><label class="field">Earliest availability offset (days)<input id="available-start" type="number" min="-365" max="365" value="0"></label><label class="field">Latest availability offset (days)<input id="available-end" type="number" min="-365" max="365" value="3"></label></div>
+            <label class="field">Paperless title convention<input id="title-template" type="text" value="{correspondent} - {kind} - {period}"></label>
+            <label class="field">Title date basis<select id="date-basis"><option value="period">Covered period</option><option value="document_date">Document issue date</option></select></label>
+            <label class="field">Required Paperless document type<select id="required-type"><option value="">No extra type requirement</option><option>Statement</option><option>Tax form</option><option>Renewal</option></select></label>
+            <label class="field">Require all these tags (comma separated)<input id="tags-all" type="text" placeholder="Financial"></label>
+            <label class="field">Require any of these tags<input id="tags-any" type="text"></label>
+            <label class="field">Exclude these tags<input id="tags-none" type="text" placeholder="Receipt"></label>
+            <label class="decision-check"><input id="match-period" type="checkbox" checked>Require the covered period to match the occurrence</label>
+            <p class="hint" id="recognition-preview"></p>
+            <label class="field">Acquisition source<select id="acquisition"><option value="manual">Manual portal download</option><option value="mail">Paperless mail ingestion</option><option value="api">Approved direct API connector</option><option value="unknown">Not configured</option></select></label>
+            <label class="field">Retrieval guidance<input type="text" id="notes" placeholder="For example, download from the bank portal"></label>
+            <button class="button" id="filing-preview" type="button">Preview example filing changes</button>
+            <p id="filing-output" class="hint" role="status"></p>
+            <label class="decision-check"><input id="filing-ack" type="checkbox">I reviewed the proposed title changes for selected documents</label>
+            <button class="button" id="filing-apply" type="button">Simulate applying reviewed changes</button>
+          </details>
+          <p class="warning" id="timing-error" hidden>Enter an expected day from 1 to 31 and a grace period from 0 to 90 days.</p>
+          <div class="actions"><button class="button" type="button" data-go="1">Back</button><button class="button primary" type="button" id="confirm">Confirm example</button></div>
+          <p class="hint">Your choices stay while this setup is open. Leaving or reloading discards this unfinished example.</p>
+          <div id="outcome" class="success" role="status" hidden></div>
+          <div class="actions"><button class="button" id="create-another" type="button">Create another series</button><button class="button" type="button" data-go="4">Explore coverage recovery</button></div>
+          <label class="decision-check"><input id="fail-save" type="checkbox">Prototype only: simulate a save failure</label>
+        </div>
+        <div data-page="3" hidden>
+          <h2>Correct reviewed membership</h2><p class="muted">Add, remove, split or merge documents without changing series settings.</p>
+          <label class="field">Operation<select id="member-operation"><option value="remove">Remove selected members</option><option value="split">Split selected members into a new series</option><option value="merge">Merge every member into another series</option><option value="move">Reassign selected members to another series</option><option value="add">Add selected unassigned documents</option></select></label>
+          <label class="field">New or destination series<input id="member-name" type="text" value="Checking corrected"></label>
+          <div id="member-list"></div><p class="warning">Documents already assigned elsewhere cannot be appended. Use reassignment. Series retain their schedule, recognition and retrieval settings.</p>
+          <button class="button primary" id="member-save" type="button">Apply example membership correction</button><p id="member-outcome" role="status"></p>
+          <button class="link-button" type="button" data-go="1">Back to setup evidence</button>
+        </div>
+        <div data-page="4" hidden>
+          <h2>Recover a coverage occurrence</h2><p class="muted">Separate post-setup workspace. Extending grace or requesting retrieval does not fulfill a period.</p>
+          <label class="field">Example occurrence state<select id="coverage-state"><option value="missing">Missing</option><option value="due_soon">Due soon</option><option value="upcoming">Upcoming</option><option value="fulfilled">Fulfilled</option><option value="fulfilled_late">Fulfilled late</option><option value="unmonitored">Intentionally unmonitored</option><option value="cancelled">Cancelled one-off</option></select></label>
+          <div class="review" id="coverage-summary"></div>
+          <label class="field">Near match<select id="near-match"><option value="">Choose a document</option><option value="correct">Statement #101 · matching account and period</option><option value="wrong">Statement #103 · different account</option><option value="assigned">Statement #107 · already assigned</option><option value="undated">Document #108 · period unresolved</option></select></label>
+          <button class="button" id="use-match" type="button">Use document for this occurrence</button>
+          <label class="field">Extend grace through<input id="extend-date" type="date" value="2027-01-15"></label><button class="button" id="extend-grace" type="button">Extend this occurrence only</button>
+          <button class="button" id="retrieve" type="button">Simulate retrieval request</button>
+          <p>Where to get it: Harbor Bank portal; download the statement and add it to Paperless. Example guidance only.</p>
+          <button class="button" type="button" id="edit-policy">Edit series settings</button>
+          <label class="decision-check"><input id="retire-ack" type="checkbox">Retire monitoring for this series; stop future missing-document alerts</label><button class="button" id="retire" type="button">Retire example monitoring</button>
+          <p id="recovery-outcome" role="status"></p><ol class="log" id="recovery-log"></ol>
+          <p class="hint">Connector success is not fulfillment. Confirming a qualifying Paperless document is a separate event.</p>
+        </div>
+        <div data-page="5" hidden>
+          <h2>Feature map and replacement rationale</h2><p class="muted">Design review inventory, not a claim that production supports every simulated behavior. No production functionality is removed by this mockup.</p>
+          <div class="scroll-table"><table><thead><tr><th>Capability</th><th>Decision / rationale</th><th>Evidence and prototype coverage</th></tr></thead><tbody>
+            <tr><td>Source and account entry</td><td>Converge into one flow; preserve explicit source and expectation links.</td><td>DocumentSources.tsx / SignalWorkspace. Account scenario; optional expectation link.</td></tr>
+            <tr><td>Recurring / periodic / one-off / irregular / not expected</td><td>Keep all outcomes. Present recurrence as frequency instead of two technical mode names.</td><td>ExpectationSetup.tsx; document_sources/models.py. Monthly, quarterly, annual, tax, one-off, irregular and negative scenarios.</td></tr>
+            <tr><td>Annual month, tax offset and quarter timing</td><td>Expose only for the relevant schedule; show next expected and alert dates.</td><td>correspondent_models.py has typed calendar rules. Quarter timing and exact alert preview need evaluator alignment before implementation.</td></tr>
+            <tr><td>No document history</td><td>Create one user-facing series, initially empty, with optional settings. Existing standalone expectations need migration into this presentation.</td><td>Empty and one-time scenarios; no production migration is implemented.</td></tr>
+            <tr><td>Existing series and policy</td><td>Reuse and edit by identity instead of silently creating duplicates.</td><td>DocumentSources.tsx destination series; ExpectationSetup edit route. Existing scenario preserves 2 members.</td></tr>
+            <tr><td>Candidate dismissal / source disposition / signal resolution</td><td>Keep distinct scopes. Unchecking is not permanent dismissal.</td><td>DocumentSources.tsx / DispositionPanel, SignalWorkspace. Negative scenario, revisit date and review note.</td></tr>
+            <tr><td>Account evidence / multiple accounts / replacement cards</td><td>Reviewable filters, never automatic identity. Separate-series proposal is new; explicit review required.</td><td>document_sources.py reads metadata and existing OCR; conflicts unresolved. Multiple and replacement scenarios.</td></tr>
+            <tr><td>Thumbnail / viewer / search / scale</td><td>Reuse existing viewer in production. Keep date, type, tags, ID and evidence; support search and paging.</td><td>SourceDocumentEvidence.tsx; DocumentSeriesDetail.tsx. Synthetic thumbnails and viewer, search, Show more, preview error/retry.</td></tr>
+            <tr><td>Period assignment / anomalies</td><td>Separate issue date from covered period. Multiple candidates do not prove duplication or missing coverage.</td><td>SeriesMemberPeriod API exists. Period correction, conflict acknowledgment and candidate counts. Automatic extraction is proposed, not implemented.</td></tr>
+            <tr><td>Split / merge / add / remove / reassign</td><td>Retain focused membership editor; do not crowd the main wizard.</td><td>DocumentSeriesDetail.tsx and membership API. Editor simulations preserve policy; existing-member conflicts block append.</td></tr>
+            <tr><td>Title / metadata / fulfillment policy</td><td>Move to More options, not remove. Preview then explicitly apply Paperless changes separately.</td><td>ExpectationSetup.tsx; policy-preview/apply APIs. Simulated title preview/apply, tags, type and period rules.</td></tr>
+            <tr><td>Importance / availability / reminders</td><td>Keep optional advanced controls. Never derive importance from account evidence.</td><td>Cadence, AvailabilityWindow, EscalationPolicy contracts. Validation and preview; exact evaluator semantics need verification.</td></tr>
+            <tr><td>Acquisition</td><td>Keep structured source plus notes. Never promise a working connector from policy alone.</td><td>AcquisitionSource model / endpoints; Coverage drawer. Retrieval simulation explicitly does not fulfill.</td></tr>
+            <tr><td>In-progress setup / edit / failures</td><td>Keep choices while the workflow is open, including Back and retry. No separate saved draft.</td><td>Unfinished prototype choices disappear on reload or leaving. Production needs recoverable saves.</td></tr>
+            <tr><td>Coverage and recovery / retirement</td><td>Retain separate workspace; route back into the same policy editor.</td><td>DocumentCoverage.tsx. All 7 states, near-match checks, grace, retrieval and retirement examples.</td></tr>
+            <tr><td>Five-step wizard</td><td>Propose replacing navigation, not removing its supported features: Describe → evidence → confirm, with optional details.</td><td>Old mockup and production unchanged. New flow requires feature parity, reliable period assignment and coverage before replacing production.</td></tr>
+            <tr><td>LLM assistance</td><td>Optional future suggestion only; deterministic controls and explicit confirmation remain sufficient.</td><td>No LLM is called. Natural-language description names policy; it does not pretend to perform semantic search.</td></tr>
+          </tbody></table></div>
+          <h3 class="section">Implementation gates, not cosmetic fixes</h3><p class="hint">Verify period assignment, preservation on membership edits, grace counted once, tax-year matching, future occurrence dates, and atomic series/policy/link saves. This prototype uses its own synthetic state and does not fix those production gaps.</p>
+          <button class="button section" type="button" data-go="0">Return to setup</button>
+        </div>
+      </section>
+      <aside class="summary" aria-label="Current choices">
+        <h2>Your choices</h2>
+        <p class="hint">Updated as you explore.</p>
+        <dl><dt>Source</dt><dd id="summary-source">Harbor Bank</dd><dt>Account context</dt><dd id="summary-account">None selected</dd><dt>Expected document</dt><dd id="summary-description">Monthly checking statements</dd><dt>Schedule</dt><dd id="summary-frequency">Every month</dd><dt>Selected documents</dt><dd id="summary-docs">Not reviewed yet</dd></dl>
+        <p class="summary-note">A series holds documents and settings together. It can start empty; monitoring is optional. A one-time document uses the same setup.</p>
+      </aside>
+    </div>
+  </main>
+  <aside class="inspector" id="inspector" aria-label="Document preview" hidden>
+    <header><div><h2 id="preview-title"></h2><p class="hint" id="preview-meta"></p></div><button class="button" type="button" id="preview-close" aria-label="Close document preview">Close</button></header>
+    <nav aria-label="Preview navigation"><button class="button" type="button" id="preview-previous">Previous</button><span class="hint" id="preview-position"></span><button class="button" type="button" id="preview-next">Next</button><span class="hint">New tab available with real documents</span></nav>
+    <div class="preview-area"><div class="preview-document"><h3>Harbor Bank</h3><strong id="preview-document-title"></strong><p class="hint" id="preview-document-meta"></p><hr><p>Illustrative document preview</p><p class="hint">The real flow would open the existing OWL document viewer, backed by the Paperless document.</p></div></div>
+  </aside>
+  <script src="guided-series.js"></script>
+</body>
+</html>

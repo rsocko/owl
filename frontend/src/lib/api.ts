@@ -5,7 +5,55 @@
  * paths just work.
  */
 
+import type { RecognitionConflict, RecognitionReview } from './documentSources';
 import { streamCheckExtraction, type CheckExtractionProgress } from './checkExtraction';
+
+export interface DuplicateMatch {
+  document_id: number;
+  title: string | null;
+  document_date: string | null;
+  reasons: string[];
+  actions: Array<{ action_id: number; action_type: string; title: string; status: string }>;
+}
+
+export interface PaymentScanPreview {
+  preview_digest: string;
+  eligible_count: number;
+  requested_count: number | null;
+  source: string;
+  batch_size: number;
+  message: string;
+}
+
+export interface PaymentScanStatus {
+  run_id: string;
+  status: 'queued' | 'running' | 'waiting' | 'completed';
+  counts: { total: number; pending: number; running: number; completed: number; skipped: number; failed: number };
+  retry_after: string | null;
+  failures: Array<{ action_id: number; status: string; code: string | null }>;
+}
+
+export interface HistoricalPaymentScanScope {
+  created_after: string;
+  created_before: string;
+  currency: string;
+  after_id: number | null;
+}
+
+export interface HistoricalPaymentScanPreview {
+  preview_digest: string;
+  candidates: Array<{ document_id: number; title: string | null }>;
+  examined_count: number;
+  skipped: { open_payment: number; checking: number; previous_check: number; insufficient_metadata: number };
+  has_more: boolean;
+  next_after_id: number | null;
+}
+
+export interface HistoricalPaymentScanStatus extends Omit<PaymentScanStatus, 'failures'> {
+  scope: HistoricalPaymentScanScope & { next_after_id: number | null };
+  failures: Array<{ document_id: number; status: string; code: string | null }>;
+  documents: Array<{ document_id: number; status: string; needs_review: boolean }>;
+}
 
 export class ApiError extends Error {
   status: number;
@@ -91,7 +139,8 @@ export const api = {
     request<T>(path, { method: 'PATCH', body: body !== undefined ? JSON.stringify(body) : undefined }),
   put: <T,>(path: string, body?: unknown) =>
     request<T>(path, { method: 'PUT', body: body !== undefined ? JSON.stringify(body) : undefined }),
-  delete: <T,>(path: string) => request<T>(path, { method: 'DELETE' }),
+  delete: <T,>(path: string, body?: unknown) =>
+    request<T>(path, { method: 'DELETE', body: body !== undefined ? JSON.stringify(body) : undefined }),
 };
 
 // ---- Known endpoint helpers (see backend routers under api/routers/) ----
@@ -120,6 +169,12 @@ export const endpoints = {
   settings: {
     get: () => api.get('/api/settings'),
     update: (body: unknown) => api.put('/api/settings', body),
+  },
+  currencySettings: {
+    get: () => api.get<{ default_currency: string }>('/api/currency-settings'),
+    update: (defaultCurrency: string) => api.put<{ default_currency: string }>(
+      '/api/currency-settings', { default_currency: defaultCurrency },
+    ),
   },
   llm: {
     test: (body: unknown) => api.post('/api/llm/test', body),
@@ -177,7 +232,42 @@ export const endpoints = {
     sync: () => api.post('/api/sources/sync'),
     list: (params?: string) => api.get(`/api/sources${params ? `?${params}` : ''}`),
     get: (correspondentId: number) => api.get(`/api/sources/${correspondentId}`),
+    setCategory: (correspondentId: number, category: string | null) =>
+      api.put<import('./documentSources').DocumentSource>(`/api/sources/${correspondentId}/category`, { category }),
+    setMetadata: (correspondentId: number, body: { category: string | null; website_url: string | null; icon: string | null; expected_updated_at: string }) =>
+      api.put<import('./documentSources').DocumentSource>(`/api/sources/${correspondentId}/metadata`, body),
+    uploadCustomIcon: (correspondentId: number, expectedUpdatedAt: string, file: File) =>
+      request<import('./documentSources').DocumentSource>(`/api/sources/${correspondentId}/custom-icon?expected_updated_at=${encodeURIComponent(expectedUpdatedAt)}`, {
+        method: 'PUT', body: file, headers: { 'Content-Type': file.type || 'application/octet-stream' },
+      }),
+    websiteLookupSettings: () => api.get<{ enabled: boolean }>('/api/sources/website-lookup/settings'),
+    setWebsiteLookupSettings: (enabled: boolean) => api.put<{ enabled: boolean }>('/api/sources/website-lookup/settings', { enabled }),
+    websiteLookup: (correspondentId: number) => api.get<import('./documentSources').WebsiteLookup | null>(`/api/sources/${correspondentId}/website-lookup`),
+    startWebsiteLookup: (correspondentId: number) => api.post(`/api/sources/${correspondentId}/website-lookup`),
+    applyWebsiteLookup: (correspondentId: number, body: { lookup_id: string; expected_updated_at: string; use_category: boolean; use_icon: boolean }) =>
+      api.post<import('./documentSources').DocumentSource>(`/api/sources/${correspondentId}/website-lookup/apply`, body),
+    payeeSuggestions: (correspondentId: number) =>
+      request<{ suggestions: import('./documentSources').PayeeSuggestion[]; limited: boolean; source_updated_at: string; dismissed: Array<{ candidate_id: string; basis: 'name_only' | 'linked_account'; display_hint: string }> }>(`/api/sources/${correspondentId}/payee-suggestions`, {
+        cache: 'no-store',
+      }),
+    confirmPayeeSuggestion: (correspondentId: number, candidateId: string, body: { source_as_of: string; reviewed_at: string | null; source_updated_at: string; basis: 'name_only' | 'linked_account'; document_decision: 'documents_expected' | 'no_documents_expected' | null }) =>
+      request(`/api/sources/${correspondentId}/payee-suggestions/${encodeURIComponent(candidateId)}/confirm`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body), cache: 'no-store',
+      }),
+    dismissPayeeSuggestion: (correspondentId: number, candidateId: string, basis: 'name_only' | 'linked_account') =>
+      request(`/api/sources/${correspondentId}/payee-suggestions/${encodeURIComponent(candidateId)}/dismiss`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ basis }), cache: 'no-store',
+      }),
+    restorePayeeSuggestion: (correspondentId: number, candidateId: string, basis: 'name_only' | 'linked_account') =>
+      request(`/api/sources/${correspondentId}/payee-suggestions/${encodeURIComponent(candidateId)}/dismiss/${basis}`, {
+        method: 'DELETE', cache: 'no-store',
+      }),
+    paperlessSettings: (correspondentId: number) =>
+      api.get<import('./documentSources').PaperlessCorrespondentSettings>(`/api/sources/${correspondentId}/paperless-settings`),
+    updatePaperlessSettings: (correspondentId: number, body: Omit<import('./documentSources').PaperlessCorrespondentSettings, 'revision' | 'writes_enabled'> & { expected_revision: string }) =>
+      api.put<import('./documentSources').PaperlessCorrespondentSettings>(`/api/sources/${correspondentId}/paperless-settings`, body),
     documents: (correspondentId: number) => api.get(`/api/sources/${correspondentId}/documents`),
+    activity: (correspondentId: number) => api.get<import('./documentSources').CorrespondentActivity>(`/api/sources/${correspondentId}/activity`),
     setDisposition: (correspondentId: number, body: unknown) =>
       api.put(`/api/sources/${correspondentId}/disposition`, body),
     reopen: (correspondentId: number, body: unknown) =>
@@ -190,12 +280,18 @@ export const endpoints = {
       api.post(`/api/sources/${correspondentId}/series-analysis/dismiss`, { document_ids: documentIds }),
     series: (correspondentId?: number) =>
       api.get(`/api/series${correspondentId ? `?correspondent_id=${correspondentId}` : ''}`),
+    setupSeries: (body: unknown) => api.post('/api/series/setup', body),
+    getSeriesSetup: (requestId: string) => api.get(`/api/series/setup-requests/${encodeURIComponent(requestId)}`),
     createSeries: (body: unknown) => api.post('/api/series', body),
     updateSeries: (seriesId: string, body: unknown) => api.patch(`/api/series/${seriesId}`, body),
+    previewSeriesCorrection: (seriesId: string, body: unknown) => api.post(`/api/series/${seriesId}/correction/preview`, body),
+    applySeriesCorrection: (seriesId: string, body: unknown) => api.post(`/api/series/${seriesId}/correction/apply`, body),
     addSeriesMembers: (seriesId: string, documentIds: number[]) =>
       api.post(`/api/series/${seriesId}/members`, { document_ids: documentIds }),
     expectations: (correspondentId?: number) =>
       api.get(`/api/expectations${correspondentId ? `?correspondent_id=${correspondentId}` : ''}`),
+    coverageEligibility: (expectationId: string) =>
+      api.get<{ eligible: boolean }>(`/api/expectations/${encodeURIComponent(expectationId)}/coverage-eligibility`),
     createExpectation: (body: unknown) => api.post('/api/expectations', body),
     updateExpectation: (expectationId: string, body: unknown) =>
       api.patch(`/api/expectations/${expectationId}`, body),
@@ -220,22 +316,37 @@ export const endpoints = {
     detail: (occurrenceId: string) => api.get(`/api/coverage/occurrences/${occurrenceId}`),
     nearMatches: (occurrenceId: string) =>
       api.get(`/api/coverage/occurrences/${occurrenceId}/near-matches`),
-    confirmPeriod: (occurrenceId: string, documentId: number, primaryDocumentId: number, expectedPrimaryDocumentId: number | null, expectedPeriodDocumentIds: number[]) =>
+    confirmPeriod: (occurrenceId: string, documentId: number, primaryDocumentId: number, expectedPrimaryDocumentId: number | null, expectedPeriodDocumentIds: number[], reviewedRecognitions: Record<number, RecognitionReview>, acknowledgedConflicts: Record<number, RecognitionConflict[]>) =>
       api.post<import('./documentSources').CoverageOccurrence>(`/api/coverage/occurrences/${encodeURIComponent(occurrenceId)}/confirm-period`, {
         document_id: documentId,
         primary_document_id: primaryDocumentId,
         expected_primary_document_id: expectedPrimaryDocumentId,
         expected_period_document_ids: expectedPeriodDocumentIds,
+        reviewed_recognitions: reviewedRecognitions,
+        acknowledged_conflicts: acknowledgedConflicts,
       }),
     extendGrace: (occurrenceId: string, extendUntil: string) =>
       api.post(`/api/coverage/occurrences/${occurrenceId}/extend-grace`, {
         extend_until: extendUntil,
       }),
-    reassign: (occurrenceId: string, documentId: number, documentDate: string) =>
+    recognition: (occurrenceId: string, documentId: number, documentDate: string | null) =>
+      api.get(`/api/coverage/occurrences/${occurrenceId}/recognition/${documentId}${documentDate ? `?document_date=${encodeURIComponent(documentDate)}` : ''}`),
+    recognitionWithDocumentDate: (occurrenceId: string, documentId: number) =>
+      api.get<RecognitionReview>(`/api/coverage/occurrences/${encodeURIComponent(occurrenceId)}/recognition/${documentId}?use_document_date=true`),
+    discardRecognition: (occurrenceId: string) =>
+      api.delete(`/api/coverage/occurrences/${occurrenceId}/recognition`),
+    reassign: (occurrenceId: string, documentId: number, documentDate: string | null, acknowledgedConflicts: RecognitionConflict[], reviewedRecognition: RecognitionReview, confirmation?: { confirm_by_user: boolean; covered_start: string | null; covered_end: string | null }) =>
       api.post(`/api/coverage/occurrences/${occurrenceId}/reassign`, {
         document_id: documentId,
         document_date: documentDate,
+        acknowledged_conflicts: acknowledgedConflicts,
+        reviewed_recognition: reviewedRecognition,
+        ...confirmation,
       }),
+    skip: (occurrenceId: string) =>
+      api.post(`/api/coverage/occurrences/${occurrenceId}/skip`),
+    restore: (occurrenceId: string) =>
+      api.delete(`/api/coverage/occurrences/${occurrenceId}/skip`),
   },
   eob: {
     check: () => api.get('/api/eob/check'),
@@ -310,6 +421,28 @@ export const endpoints = {
     updateSettings: (body: unknown) => api.put('/api/queue/settings', body),
     paymentCheck: (id: string) =>
       api.get(`/api/payment-reconciliation/v2/actions/${id}`),
+    paymentPriority: (actionIds: number[]) =>
+      api.post<{ states: Record<string, 'unknown' | 'evidence' | 'no_known_evidence'> }>(
+        '/api/payment-reconciliation/v2/priority', { action_ids: actionIds },
+      ),
+    previewPaymentScan: (actionIds: number[] | null) =>
+      api.post<PaymentScanPreview>('/api/payment-reconciliation/v2/force-scans/preview', { action_ids: actionIds }),
+    startPaymentScan: (actionIds: number[] | null, previewDigest: string) =>
+      api.post<PaymentScanStatus>('/api/payment-reconciliation/v2/force-scans', { action_ids: actionIds, preview_digest: previewDigest }),
+    latestPaymentScan: () =>
+      api.get<{ run: PaymentScanStatus | null }>('/api/payment-reconciliation/v2/force-scans/latest'),
+    paymentScan: (runId: string) =>
+      api.get<PaymentScanStatus>(`/api/payment-reconciliation/v2/force-scans/${runId}`),
+    previewHistoricalPaymentScan: (scope: HistoricalPaymentScanScope) =>
+      api.post<HistoricalPaymentScanPreview>('/api/payment-reconciliation/v2/historical-scans/preview', scope),
+    startHistoricalPaymentScan: (scope: HistoricalPaymentScanScope, previewDigest: string) =>
+      api.post<HistoricalPaymentScanStatus>('/api/payment-reconciliation/v2/historical-scans', { ...scope, preview_digest: previewDigest }),
+    latestHistoricalPaymentScan: () =>
+      api.get<{ run: HistoricalPaymentScanStatus | null }>('/api/payment-reconciliation/v2/historical-scans/latest'),
+    historicalPaymentScan: (runId: string) =>
+      api.get<HistoricalPaymentScanStatus>(`/api/payment-reconciliation/v2/historical-scans/${runId}`),
+    historicalPaymentScanReview: (afterId = 0) =>
+      api.get<{ documents: Array<{ document_id: number }>; next_after_id: number | null }>(`/api/payment-reconciliation/v2/historical-scans/review?after_id=${afterId}`),
     documentPaymentCheck: (documentId: number) =>
       api.get(`/api/payment-reconciliation/v2/documents/${documentId}`),
     paymentReviewSummary: (documentId: number, signal?: AbortSignal) =>
@@ -322,7 +455,18 @@ export const endpoints = {
       }>(`/api/queue/actions/${id}/payment-tag/refresh`),
     dismissPaymentTag: (id: string) =>
       api.post<{ payment_tag: import('./documentActions').PaymentTagEvidence }>(`/api/queue/actions/${id}/payment-tag/dismiss`),
-    checkPayment: (id: string, body: { revision: string; idempotency_key: string }) =>
+    checkPayment: (id: string, body: {
+      revision: string;
+      idempotency_key: string;
+      search?: {
+        mode: 'discovery';
+        start_date?: string;
+        end_date?: string;
+        amount_minor?: number;
+        amount_tolerance_minor?: number;
+        candidate_limit?: number;
+      };
+    }) =>
       api.post(`/api/payment-reconciliation/v2/actions/${id}/check-payment`, body),
     checkDocumentPayment: (
       documentId: number,
@@ -388,6 +532,15 @@ export const endpoints = {
     metadataDocumentTypes: () => api.get('/api/queue/metadata/document-types'),
   },
   intake: {
+    relationshipMetadata: (documentId: number) => api.get<{
+      id: number;
+      title: string;
+      amount?: string | number | null;
+      currency?: string | null;
+      invoice_number?: string | null;
+      document_date?: string | null;
+      created?: string | null;
+    }>(`/api/intake/documents/${documentId}/relationship-metadata`),
     mobileTriage: (signal?: AbortSignal) =>
       api.get<import('./mobileTriage').MobileTriageResponse>('/api/intake/mobile-triage', signal),
     documents: (params?: {
@@ -412,6 +565,14 @@ export const endpoints = {
     ),
     documentRelationships: (id: string | number, signal?: AbortSignal) =>
       api.get(`/api/intake/documents/${id}/relationships`, signal),
+    duplicateSuggestions: (id: string | number, signal?: AbortSignal) =>
+      api.get<{
+        matches: DuplicateMatch[] | null;
+        fetched_at: string | null;
+        stale: boolean;
+        limited: boolean;
+        last_check_failed: boolean;
+      }>(`/api/intake/documents/${id}/duplicate-suggestions`, signal),
     relationshipDismissals: (id: string | number, signal?: AbortSignal) =>
       api.get(`/api/intake/documents/${id}/relationship-dismissals`, signal),
     dismissRelationship: (id: string | number, otherId: number, scope: 'related' | 'payment' = 'related') =>
@@ -577,13 +738,7 @@ export const endpoints = {
     checkSingle: (body: { document_id: number }) =>
       api.post<{
         document_id: number;
-        matches: Array<{
-          document_id: number;
-          title: string | null;
-          document_date: string | null;
-          reasons: string[];
-          actions: Array<{ action_id: number; action_type: string; title: string; status: string }>;
-        }>;
+        matches: DuplicateMatch[];
       }>('/api/duplicates/check-single', body),
   },
   relationships: {
@@ -629,6 +784,10 @@ export const endpoints = {
       api.post('/api/extraction/account-numbers/backfill', body),
   },
   ocrQuality: {
+    indicators: (documentIds: number[]) =>
+      api.post<{ assessments: import('../hooks/useOcrSummary').OcrIndicatorAssessment[] }>(
+        '/api/ocr-quality/indicators', { document_ids: documentIds },
+      ),
     distribution: () => api.get('/api/ocr-quality/distribution'),
     calibrationSummary: () => api.get('/api/ocr-quality/calibration/summary'),
     documents: (params?: string) => api.get(`/api/ocr-quality/documents${params ? `?${params}` : ''}`),

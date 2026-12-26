@@ -72,6 +72,68 @@ def _seed_run(
         db.close()
 
 
+def test_indicators_use_latest_assessment_and_do_not_create_missing(client, ocr_quality_db):
+    db = get_session()
+    try:
+        for document_id, version, status in [
+            (1, "old", "FAILED"),
+            (1, "new", "GOOD"),
+            (2, "one", "UNCERTAIN"),
+            (3, "one", "REVIEW_RECOMMENDED"),
+            (4, "one", "FAILED"),
+        ]:
+            db.add(
+                DocumentAssessment(
+                    run_id="run",
+                    first_seen_run_id="run",
+                    document_id=document_id,
+                    document_version_key=version,
+                    scorer_version="v1",
+                    review_status=status,
+                )
+            )
+        db.add(
+            OcrQualityCandidate(
+                candidate_id="accepted-1",
+                document_id=1,
+                source_checksum="source",
+                state="accepted_pending_invalidation",
+                engine="test",
+                model_version="test",
+                settings={},
+                decided_at=datetime(2026, 1, 2),
+                expires_at=datetime(2027, 1, 1),
+            )
+        )
+        db.commit()
+    finally:
+        db.close()
+
+    response = client.post("/api/ocr-quality/indicators", json={"document_ids": [1, 2, 3, 4, 5]})
+    assert response.status_code == 200
+    assessments = {item["document_id"]: item for item in response.json()["assessments"]}
+    assert {key: value["review_status"] for key, value in assessments.items()} == {
+        1: "GOOD",
+        2: "UNCERTAIN",
+        3: "REVIEW_RECOMMENDED",
+        4: "FAILED",
+    }
+    assert assessments[1]["accepted_candidate_pending_invalidation"] is True
+    assert assessments[1]["accepted_candidate_at"].startswith("2026-01-02")
+    assert client.post("/api/ocr-quality/indicators", json={"document_ids": []}).json() == {
+        "assessments": []
+    }
+    assert (
+        client.post("/api/ocr-quality/indicators", json={"document_ids": [True]}).status_code == 422
+    )
+    assert (
+        client.post(
+            "/api/ocr-quality/indicators", json={"document_ids": list(range(1, 102))}
+        ).status_code
+        == 422
+    )
+
+
 def _seed_pre_pr153_runs_table(db_path) -> None:
     """Build ``ocr_quality_runs`` in its pre-PR-#153/issue-#30 shape.
 

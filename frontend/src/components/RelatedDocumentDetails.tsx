@@ -2,6 +2,8 @@ import { Check, CircleHelp } from 'lucide-react';
 import { Tooltip, TooltipProvider } from './ui';
 import type { RelationshipChoice } from '../lib/relationshipChoices';
 import { documentAmount, documentDay, documentGap, relationshipTone, type RelatedDocumentMetadata } from '../lib/relatedDocuments';
+import { formatDocumentCurrency } from '../lib/currency';
+import { useCurrencySettings } from './CurrencySettings';
 
 export function RelationshipSwatch({ value, label }: { value: RelationshipChoice; label: string }) {
   return <span className={`related-relationship-option tone-${relationshipTone(value)}`}>
@@ -21,9 +23,12 @@ export function RelatedDocumentDetails({
 }: { document: RelatedDocumentMetadata; current: RelatedDocumentMetadata; reasons?: string[] }) {
   const amount = documentAmount(document.amount);
   const currentAmount = documentAmount(current.amount);
+  const { defaultCurrency } = useCurrencySettings();
   const currency = document.currency?.trim().toUpperCase() || '';
   const currentCurrency = current.currency?.trim().toUpperCase() || '';
-  const currencyMatches = currency === currentCurrency;
+  const currencyMatches = Boolean(currency || defaultCurrency)
+    && (currency || defaultCurrency) === (currentCurrency || defaultCurrency);
+  const formattedAmount = formatDocumentCurrency(document.amount, currency, defaultCurrency);
   const date = document.document_date || document.created;
   const day = documentDay(date);
   const currentDay = documentDay(current.document_date || current.created);
@@ -38,8 +43,8 @@ export function RelatedDocumentDetails({
       {check('Correspondent', Boolean(normalized(correspondent) && normalized(correspondent) === normalized(currentCorrespondent)))}
     </span>
     <div className="related-document-fields">
-      {document.amount != null && document.amount !== '' ? <span><span className="related-field-label">Amount</span>
-        {document.amount}{currency ? ` ${currency}` : ''}
+      {formattedAmount !== null ? <span><span className="related-field-label">Amount</span>
+        {formattedAmount}
         {check('Amount', currencyMatches && amount !== null && ((currentAmount !== null && amount === currentAmount) || reasons.includes('amount_match')))}
       </span> : null}
       <span><span className="related-field-label">{!document.document_date && document.created ? 'Created date' : 'Date'}</span>

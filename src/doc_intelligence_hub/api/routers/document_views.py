@@ -22,6 +22,7 @@ from pydantic import (
 from sqlalchemy.exc import SQLAlchemyError
 
 from doc_intelligence_hub.api.routers import make_paperless_client
+from doc_intelligence_hub.api.routers.document_sources import _database as source_database
 from doc_intelligence_hub.core.document_views import (
     OWL_VIEW_DEFINITIONS,
     DocumentViewConfig,
@@ -34,6 +35,7 @@ from doc_intelligence_hub.core.paperless.client import (
     SavedViewWriteConflict,
     SavedViewWriteForbidden,
     SavedViewWriteUnconfirmed,
+    SeriesBrowseError,
 )
 from doc_intelligence_hub.core.resilience import (
     CircuitOpenError,
@@ -104,6 +106,7 @@ class BrowseCatalog(BaseModel):
     correspondents: list[BrowseNamedItem]
     document_types: list[BrowseNamedItem]
     tags: list[BrowseTag]
+    paperless_browser_url: str | None = None
 
 
 class BrowseDocuments(BaseModel):
@@ -201,6 +204,8 @@ class BrowseViewWriteResponse(BaseModel):
 
 
 def _browse_error(exc: Exception) -> HTTPException:
+    if isinstance(exc, SeriesBrowseError):
+        return HTTPException(409, detail={"code": "series_filter_unavailable", "message": str(exc)})
     if isinstance(exc, SavedViewWriteConflict):
         return HTTPException(409, detail={"code": "saved_view_changed", "message": str(exc)})
     if isinstance(exc, SavedViewWriteForbidden):
@@ -327,7 +332,13 @@ async def update_browse_view(
 async def browse_catalog(request: Request) -> BrowseCatalog:
     paperless = make_paperless_client(request, timeout=15.0)
     try:
-        return BrowseCatalog.model_validate(await paperless.browse_catalog())
+        catalog = await paperless.browse_catalog()
+        return BrowseCatalog.model_validate(
+            {
+                **catalog,
+                "paperless_browser_url": request.app.state.hub_settings.paperless_browser_url,
+            }
+        )
     except (PaperlessError, CircuitOpenError, httpx.HTTPError, ValidationError) as exc:
         raise _browse_error(exc) from exc
     finally:
@@ -340,6 +351,7 @@ async def browse_documents(
     saved_view: Annotated[int | None, Query(gt=0)] = None,
     search: Annotated[str | None, Query(min_length=1, max_length=4096, pattern=r".*\S.*")] = None,
     correspondent: Annotated[int | None, Query(gt=0)] = None,
+    series: Annotated[str | None, Query(min_length=1, max_length=128)] = None,
     document_type: Annotated[int | None, Query(gt=0)] = None,
     tag: Annotated[int | None, Query(gt=0)] = None,
     ordering: str | None = None,
@@ -375,9 +387,36 @@ async def browse_documents(
         )
     if ordering and ordering.startswith("+"):
         ordering = ordering[1:]
+    membership: set[int] | None = None
+    revision: int | None = None
+    if series is not None:
+        database = source_database(request)
+        try:
+            reviewed = database.get_series(series)
+            if reviewed is None:
+                raise HTTPException(
+                    404,
+                    detail={
+                        "code": "document_series_not_found",
+                        "message": "Reviewed series not found.",
+                    },
+                )
+            if correspondent is not None and correspondent != reviewed.source_correspondent_id:
+                raise HTTPException(
+                    409,
+                    detail={
+                        "code": "series_correspondent_mismatch",
+                        "message": "This series belongs to a different correspondent.",
+                    },
+                )
+            correspondent = reviewed.source_correspondent_id
+            membership = set(reviewed.document_ids)
+            revision = reviewed.membership_revision
+        finally:
+            database.close()
     paperless = make_paperless_client(request, timeout=15.0)
     try:
-        return BrowseDocuments.model_validate(
+        result = BrowseDocuments.model_validate(
             await paperless.browse_documents(
                 saved_view=saved_view,
                 search=search,
@@ -388,8 +427,24 @@ async def browse_documents(
                 page=page,
                 page_size=page_size,
                 include_custom_fields=include_custom_fields,
+                document_ids=membership,
             )
         )
+        if series is not None:
+            database = source_database(request)
+            try:
+                reviewed = database.get_series(series)
+                if reviewed is None or reviewed.membership_revision != revision:
+                    raise HTTPException(
+                        409,
+                        detail={
+                            "code": "series_membership_changed",
+                            "message": "Series membership changed while loading; retry.",
+                        },
+                    )
+            finally:
+                database.close()
+        return result
     except (PaperlessError, CircuitOpenError, httpx.HTTPError, ValidationError) as exc:
         raise _browse_error(exc) from exc
     finally:

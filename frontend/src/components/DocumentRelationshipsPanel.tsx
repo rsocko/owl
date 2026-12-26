@@ -20,6 +20,9 @@ import type { DocumentSeries } from '../lib/documentSources';
 import { relationshipOperations, trackRelationshipOperation, type RelationshipOperationResponse } from '../lib/relationshipOperations';
 import { DocumentTypeBadge, RelatedDocumentDetails, RelationshipConfidence, RelationshipSwatch, SuggestionHelp } from './RelatedDocumentDetails';
 import { documentAmount, documentDay, relationshipTone } from '../lib/relatedDocuments';
+import { formatDocumentCurrency } from '../lib/currency';
+import { useCurrencySettings } from './CurrencySettings';
+import CurrentDocumentAmount from './CurrentDocumentAmount';
 import DocumentViewerModal from './DocumentViewerModal';
 import DocumentRelatedTab, { type RelatedDocument as LinkedEvidence } from './document-workspace/tabs/DocumentRelatedTab';
 import { SeriesReviewContext, useSeriesReview } from './document-workspace/seriesReview';
@@ -106,7 +109,7 @@ const EMPTY_LINKED_EVIDENCE: LinkedEvidence[] = [];
 
 function isPaymentEvidence(reasons: string[]): boolean {
   return reasons.some(
-    (reason) => reason === 'payment_evidence' || reason === 'possible_payment_receipt' || reason === 'check_number_match',
+    (reason) => reason === 'payment_evidence' || reason === 'possible_payment_receipt' || reason === 'possible_paid_check' || reason === 'check_number_match',
   );
 }
 
@@ -160,14 +163,16 @@ function reasonLabel(reason: string): string {
   return reason.replaceAll('_', ' ');
 }
 
-function ReceiptMetadata({ document }: { document: Pick<RelatedDocument, 'invoice_number' | 'amount' | 'document_date' | 'created'> }) {
+function ReceiptMetadata({ document }: { document: Pick<RelatedDocument, 'invoice_number' | 'amount' | 'currency' | 'document_date' | 'created'> }) {
   const date = document.document_date || document.created;
+  const { defaultCurrency } = useCurrencySettings();
+  const amount = formatDocumentCurrency(document.amount, document.currency, defaultCurrency);
   if ((document.invoice_number == null || document.invoice_number === '')
-    && (document.amount == null || document.amount === '') && !date) return null;
+    && amount === null && !date) return null;
   return (
     <div className="payment-receipt-meta">
       {document.invoice_number != null && document.invoice_number !== '' ? <span>Invoice: {document.invoice_number}</span> : null}
-      {document.amount != null && document.amount !== '' ? <span>Amount: {document.amount}</span> : null}
+      {amount !== null ? <span>Amount: {amount}</span> : null}
       {date ? <span>Date: {formatDate(date)}</span> : null}
     </div>
   );
@@ -189,7 +194,7 @@ function sortDocuments(left: RelatedDocument, right: RelatedDocument, sort: stri
 
 function relationshipLabel(relationship: Pick<DocumentRelationship, 'relationship_type' | 'reason_codes'>): string {
   if (relationship.relationship_type === 'supports' && relationship.reason_codes.some((reason) => (
-    reason === 'payment_evidence' || reason === 'possible_payment_receipt' || reason === 'check_number_match'
+    reason === 'payment_evidence' || reason === 'possible_payment_receipt' || reason === 'possible_paid_check' || reason === 'check_number_match'
   ))) return 'Payment receipt / evidence';
   return RELATIONSHIP_LABELS[relationship.relationship_type];
 }
@@ -272,6 +277,7 @@ export default function DocumentRelationshipsPanel({
   const [duplicateMatches, setDuplicateMatches] = useState<Awaited<ReturnType<typeof endpoints.duplicates.checkSingle>>['matches'] | null>(null);
   const [checkingDuplicates, setCheckingDuplicates] = useState(false);
   const [duplicateError, setDuplicateError] = useState('');
+  const [duplicateCache, setDuplicateCache] = useState<{ fetched_at: string | null; stale: boolean; limited: boolean; last_check_failed: boolean } | null>(null);
   const [seriesContext, setSeriesContext] = useState<SeriesContext | null>(null);
   const [seriesError, setSeriesError] = useState('');
   const [seriesLoading, setSeriesLoading] = useState(true);
@@ -398,14 +404,30 @@ export default function DocumentRelationshipsPanel({
     setSearchWarning('');
     setDuplicateMatches(null);
     setDuplicateError('');
+    setDuplicateCache(null);
     void load();
+    const cacheController = new AbortController();
+    const generation = duplicateCheckGeneration.current;
+    if (!paymentEvidenceOnly) {
+      void endpoints.intake.duplicateSuggestions(document.id, cacheController.signal).then((result) => {
+        if (!cacheController.signal.aborted && generation === duplicateCheckGeneration.current) {
+          setDuplicateMatches(result.matches);
+          setDuplicateCache(result);
+        }
+      }).catch((reason: unknown) => {
+        if (!cacheController.signal.aborted && generation === duplicateCheckGeneration.current) {
+          setDuplicateError(`Stored duplicate suggestions could not be loaded: ${reason instanceof Error ? reason.message : 'Try again.'}`);
+        }
+      });
+    }
     return () => {
+      cacheController.abort();
       duplicateCheckGeneration.current += 1;
       loadGeneration.current += 1;
       loadControllers.current.forEach((controller) => controller.abort());
       searchController.current?.abort();
     };
-  }, [document.id, load, refreshKey]);
+  }, [document.id, load, paymentEvidenceOnly, refreshKey]);
 
   useEffect(() => {
     const refresh = (event: Event) => {
@@ -432,7 +454,8 @@ export default function DocumentRelationshipsPanel({
     ))).then((responses) => {
       if (controller.signal.aborted) return;
       const matches = responses.flatMap((response) => response.candidates)
-        .filter((candidate) => candidate.recommendation.reason_codes.includes('check_number_match'));
+        .filter((candidate) => candidate.recommendation.reason_codes.includes('check_number_match')
+          && candidate.document.document_type_name?.trim().toLowerCase() === 'check - paid');
       setCheckSuggestions([...new Map(matches.map((candidate) => [candidate.document.id, candidate])).values()]);
       if (responses.some((response) => response.scan_truncated || response.results_truncated)) {
         setCheckResultsLimited(true);
@@ -486,7 +509,8 @@ export default function DocumentRelationshipsPanel({
       const related = relationship.related_document;
       return related && relationship.provenance === 'user'
         && relationship.relationship_type !== 'possible_duplicate'
-        && /\breceipts?\b/i.test(related.document_type_name || '')
+        && (/\breceipts?\b/i.test(related.document_type_name || '')
+          || related.document_type_name?.trim().toLowerCase() === 'check - paid')
         && !dismissed.includes(related.id) && !paymentDismissed.includes(related.id)
         && !autoReceiptAttempts.current.has(related.id)
         && !additionalEvidence.some((item) => item.document_id === related.id && item.role?.toLowerCase() === 'receipt');
@@ -646,6 +670,7 @@ export default function DocumentRelationshipsPanel({
     setCheckingDuplicates(true);
     setDuplicateError('');
     setDuplicateMatches(null);
+    setDuplicateCache(null);
     try {
       const result = await endpoints.duplicates.checkSingle({ document_id: documentId });
       if (generation === duplicateCheckGeneration.current) setDuplicateMatches(result.matches);
@@ -696,7 +721,7 @@ export default function DocumentRelationshipsPanel({
     const suggestedPaymentEvidence = (
       candidate.recommendation.relationship_type === 'supports'
       && candidate.recommendation.reason_codes.some((reason) => (
-        reason === 'payment_evidence' || reason === 'possible_payment_receipt' || reason === 'check_number_match'
+        reason === 'payment_evidence' || reason === 'possible_payment_receipt' || reason === 'possible_paid_check' || reason === 'check_number_match'
       ))
     );
     const differentPeriod = document.created && candidate.document.created
@@ -789,7 +814,7 @@ export default function DocumentRelationshipsPanel({
         otherId: candidate.document.id, otherTitle: candidate.document.title,
         verb: 'Link', relationshipType, sourceDocumentId,
       }, async () => (
-        selectedType === 'payment_evidence' && !candidate.recommendation.reason_codes.includes('check_number_match')
+        selectedType === 'payment_evidence'
           ? await endpoints.relationships.createPaymentEvidence({
               left_document_id: sourceId, right_document_id: candidate.document.id,
             })
@@ -1342,6 +1367,7 @@ export default function DocumentRelationshipsPanel({
                   <span className="related-thumbnail-label"><Eye size={14} /> View</span>
                 </button>
                 <div className="payment-receipt-content"><div className="payment-receipt-heading"><strong>{title}</strong><span className="payment-receipt-status linked"><CheckCircle2 size={13} aria-hidden="true" /> Linked</span></div>
+                  <div className="payment-receipt-meta"><CurrentDocumentAmount documentId={item.document_id} refreshKey={`${refreshKey}:${receiptRefresh}`} /></div>
                   {inboxDocuments.some((document) => document.id === item.document_id) ? <div className="payment-related-signals"><span className="payment-evidence-badge review">In Inbox · review metadata</span></div> : null}
                 </div>
               </article>
@@ -1372,7 +1398,8 @@ export default function DocumentRelationshipsPanel({
                     <strong>{title}</strong>
                     <span className="payment-receipt-status">Automatic suggestion · review required</span>
                   </div>
-                  <ReceiptMetadata document={related} />
+                  <ReceiptMetadata document={{ ...related, amount: null }} />
+                  <div className="payment-receipt-meta"><CurrentDocumentAmount documentId={item.document_id} refreshKey={`${refreshKey}:${receiptRefresh}`} /></div>
                   <p>This existing receipt association is preserved but is not confirmed payment evidence.</p>
                   <div className="payment-receipt-actions">
                     <Button
@@ -1403,12 +1430,12 @@ export default function DocumentRelationshipsPanel({
                 <img src={candidate.document.thumbnail_url} alt="" loading="lazy" />
                 <span className="related-thumbnail-label"><Eye size={14} /> View</span>
               </button>
-              <div className="payment-receipt-content"><div className="payment-receipt-heading"><strong>{candidate.document.title}</strong><span className="payment-receipt-status">{candidate.recommendation.reason_codes.includes('check_number_match') ? 'Possible check' : 'Possible receipt'}</span></div>
+              <div className="payment-receipt-content"><div className="payment-receipt-heading"><strong>{candidate.document.title}</strong><span className="payment-receipt-status">{candidate.recommendation.reason_codes.includes('possible_paid_check') || candidate.recommendation.reason_codes.includes('check_number_match') ? 'Possible check' : 'Possible receipt'}</span></div>
                 <ReceiptMetadata document={candidate.document} />
                 <p>{candidate.recommendation.reason_codes.map(reasonLabel).join(' · ')}</p>
                 <div className="payment-receipt-actions">
                   <Button size="sm" disabled={Boolean(busyKey)} onClick={() => void changeDismissal(candidate.document.id, false, 'payment')}>Not payment evidence</Button>
-                  <Button size="sm" variant="primary" disabled={Boolean(busyKey)} onClick={() => void addRelationship(candidate)}>{candidate.recommendation.reason_codes.includes('check_number_match') ? 'Link check' : 'Link receipt'}</Button>
+                  <Button size="sm" variant="primary" disabled={Boolean(busyKey)} onClick={() => void addRelationship(candidate)}>{candidate.recommendation.reason_codes.includes('possible_paid_check') || candidate.recommendation.reason_codes.includes('check_number_match') ? 'Link check' : 'Link receipt'}</Button>
                 </div>
               </div>
             </article>
@@ -1607,7 +1634,7 @@ export default function DocumentRelationshipsPanel({
                   </Button>
                 </div>
               ) : null}
-              <a href={`#/sources/${seriesContext.correspondent_id}`}>Manage series in Sources</a>
+              <a href={currentSeries ? `#/coverage/series/${encodeURIComponent(currentSeries.id)}` : `#/correspondents-home/${seriesContext.correspondent_id}`}>Open {currentSeries ? 'series details' : 'correspondent workspace'}</a>
             </details>
           </>
         )}
@@ -1670,11 +1697,11 @@ export default function DocumentRelationshipsPanel({
         )}
       </section>
 
-      {otherEvidence.length ? <DocumentRelatedTab documents={otherEvidence} /> : null}
+      {otherEvidence.length ? <DocumentRelatedTab documents={otherEvidence} refreshKey={refreshKey} /> : null}
 
       <section className="intake-relationship-section intake-suggestions-section">
         <details
-        open={checkingDuplicates || duplicateMatches !== null || Boolean(duplicateError) || (!loading && relationships.length === 0 && otherEvidence.length === 0)}>
+        open={checkingDuplicates || duplicateMatches !== null || Boolean(duplicateError) || Boolean(duplicateCache?.last_check_failed) || (!loading && relationships.length === 0 && otherEvidence.length === 0)}>
           <summary className="intake-relationship-section-title">
             <Sparkles size={17} />
             <h4>Suggested</h4>
@@ -1690,10 +1717,13 @@ export default function DocumentRelationshipsPanel({
             <p className="intake-related-search-hint">Read-only scan for additional duplicate candidates. Does not link or remove documents.</p>
           </details>
           {duplicateError ? <p role="alert">{duplicateError}</p> : null}
+          {duplicateCache?.last_check_failed ? <p role="alert">The latest background duplicate check failed. Stored results may be out of date; run a duplicate scan to retry.</p> : null}
           {duplicateMatches ? (
-            <p role="status">{duplicateMatches.length
-              ? 'Duplicate check complete. New matches appear below.'
-              : 'No possible matches found with the available document evidence.'}</p>
+            <p role="status">{duplicateCache
+              ? `Background duplicate check${duplicateCache.stale ? ' may be out of date' : ' complete'}${duplicateCache.limited ? ' · Search was limited; run a duplicate scan for more results' : ''}.`
+              : duplicateMatches.length
+                ? 'Duplicate check complete. New matches appear below.'
+                : 'No possible matches found with the available document evidence.'}</p>
           ) : null}
           {checking ? (
             <div className="intake-related-check-status">

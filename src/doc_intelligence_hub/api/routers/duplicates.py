@@ -401,14 +401,37 @@ async def historical_relationship_scan_status(run_id: str) -> dict[str, Any]:
 @router.post("/check-single")
 async def check_single_document(request: Request, body: CheckSingleRequest) -> dict[str, Any]:
     """Find possible duplicates for review without changing documents or actions."""
+    return await _check_single_document(request, body.document_id)
+
+
+async def _check_single_document(
+    request: Request, document_id: int, *, limit: int | None = None, after_id: int | None = None
+) -> dict[str, Any]:
+    """Run the same duplicate signals for manual and bounded background checks."""
     client = make_paperless_client(request, timeout=60.0)
     try:
-        target = await client.get_document(body.document_id)
-        documents = await client.list_documents(page_size=200)
+        target = await client.get_document(document_id)
+        documents = await client.list_documents(
+            page_size=200,
+            **(
+                {"limit": limit + 1, "ordering": "id", "id_after": after_id}
+                if limit is not None
+                else {}
+            ),
+        )
         correspondents, _, document_types = await client.fetch_all_metadata()
         fields = await client.list_custom_fields()
     finally:
         await client.aclose()
+    limited = limit is not None and len(documents) > limit
+    if limit is not None:
+        documents = documents[:limit]
+    next_after_id = None
+    if limited:
+        last_id = documents[-1].get("id")
+        if isinstance(last_id, bool) or not isinstance(last_id, int) or last_id <= 0:
+            raise HTTPException(status_code=502, detail="Paperless returned an invalid document ID")
+        next_after_id = last_id + 1
 
     field_names = {
         field["id"]: field["name"]
@@ -420,7 +443,17 @@ async def check_single_document(request: Request, body: CheckSingleRequest) -> d
     init_action_queue_db()
     session = get_action_queue_session()
     try:
-        actions = session.query(Action).filter(Action.superseded_by_action_id.is_(None)).all()
+        document_ids = {raw["id"] for raw in documents if isinstance(raw.get("id"), int)} | {
+            document_id
+        }
+        actions = (
+            session.query(Action)
+            .filter(
+                Action.superseded_by_action_id.is_(None),
+                Action.document_id.in_(document_ids),
+            )
+            .all()
+        )
         action_data: dict[int, list[dict[str, Any]]] = {}
         for action in actions:
             action_data.setdefault(action.document_id, []).append(
@@ -456,7 +489,7 @@ async def check_single_document(request: Request, body: CheckSingleRequest) -> d
         return result
 
     current = normalize(target)
-    if current is None or current["document_id"] != body.document_id:
+    if current is None or current["document_id"] != document_id:
         raise HTTPException(status_code=502, detail="Paperless returned invalid document metadata")
 
     def key(value: Any) -> str:
@@ -473,7 +506,7 @@ async def check_single_document(request: Request, body: CheckSingleRequest) -> d
     matches = []
     for raw in documents:
         candidate = normalize(raw)
-        if candidate is None or candidate["document_id"] == body.document_id:
+        if candidate is None or candidate["document_id"] == document_id:
             continue
         reasons = []
         if current.get("checksum") and current["checksum"] == candidate.get("checksum"):
@@ -491,7 +524,7 @@ async def check_single_document(request: Request, body: CheckSingleRequest) -> d
             and str(current["document_date"])[:10] == str(candidate.get("document_date") or "")[:10]
         ):
             reasons.append("Same correspondent, title, and document date")
-        current_actions = action_data.get(body.document_id, [])
+        current_actions = action_data.get(document_id, [])
         candidate_actions = action_data.get(candidate["document_id"], [])
         if (
             same_provider
@@ -512,6 +545,8 @@ async def check_single_document(request: Request, body: CheckSingleRequest) -> d
                     "document_id": candidate["document_id"],
                     "title": candidate.get("title"),
                     "document_date": candidate.get("document_date"),
+                    "correspondent_name": candidate.get("provider"),
+                    "document_type_name": document_types.get(raw.get("document_type")),
                     "reasons": reasons,
                     "actions": [
                         {key: value for key, value in action.items() if key != "reference"}
@@ -520,7 +555,19 @@ async def check_single_document(request: Request, body: CheckSingleRequest) -> d
                 }
             )
     matches.sort(key=lambda match: match["document_id"])
-    return {"document_id": body.document_id, "matches": matches}
+    return {
+        "document_id": document_id,
+        "current_document": {
+            "id": document_id,
+            "title": current.get("title") or f"Document #{document_id}",
+            "created": current.get("document_date"),
+            "correspondent_name": current.get("provider"),
+            "document_type_name": document_types.get(target.get("document_type")),
+        },
+        "matches": matches,
+        "limited": limited,
+        "next_after_id": next_after_id,
+    }
 
 
 @router.post("/document-ingested")

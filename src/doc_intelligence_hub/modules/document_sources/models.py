@@ -1,9 +1,19 @@
 from __future__ import annotations
 
+import re
 from datetime import date, datetime
-from typing import Literal
+from typing import Any, Literal
+from urllib.parse import urlsplit
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    StrictBool,
+    StrictInt,
+    field_validator,
+    model_validator,
+)
 
 from doc_intelligence_hub.modules.statements.correspondent_models import (
     AvailabilityWindow,
@@ -55,6 +65,8 @@ CoverageState = Literal[
     "upcoming",
     "due_soon",
     "missing",
+    "skipped",
+    "unverified",
     "fulfilled",
     "fulfilled_late",
     "unmonitored",
@@ -67,11 +79,22 @@ class ContractModel(BaseModel):
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
 
 
+class SourceExpectationRevision(ContractModel):
+    id: str
+    updated_at: datetime
+
+
+class SourceDispositionPrecondition(ContractModel):
+    source_updated_at: datetime
+    expectations: list[SourceExpectationRevision]
+
+
 class DocumentSourceUpdate(ContractModel):
     disposition: SourceDisposition
     waiting_revisit_date: date | None = None
     aliases: list[str] | None = None
     notes: str | None = Field(default=None, max_length=4000)
+    if_unchanged: SourceDispositionPrecondition | None = None
 
     @field_validator("aliases")
     @classmethod
@@ -92,6 +115,101 @@ class DocumentSourceUpdate(ContractModel):
         return self
 
 
+class SourceCategoryUpdate(ContractModel):
+    category: str | None = Field(max_length=80, min_length=1)
+
+
+class SourceMetadataUpdate(ContractModel):
+    category: str | None = Field(max_length=80, min_length=1)
+    website_url: str | None = Field(max_length=2048, min_length=1)
+    icon: str | None = Field(max_length=120, min_length=1)
+    expected_updated_at: datetime
+
+    @field_validator("website_url")
+    @classmethod
+    def validate_website(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        try:
+            parsed = urlsplit(value)
+            if (
+                parsed.scheme not in {"http", "https"}
+                or not parsed.hostname
+                or parsed.username
+                or parsed.password
+                or any(ord(char) < 33 for char in value)
+            ):
+                raise ValueError
+            _ = parsed.port
+        except ValueError as exc:
+            raise ValueError(
+                "Website must be a complete HTTP or HTTPS URL without credentials."
+            ) from exc
+        return value
+
+    @field_validator("icon")
+    @classmethod
+    def validate_icon(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        if value == "upload":
+            return value
+        if re.fullmatch(r"lucide:[a-z0-9]+(?:-[a-z0-9]+)*", value):
+            return value
+        if any(ord(char) > 127 for char in value) and all(
+            (ord(char) > 127 and not char.isspace()) or char in "0123456789#*" for char in value
+        ):
+            return value
+        raise ValueError("Choose a Lucide icon or emoji.")
+
+
+class WebsiteLookupSettingUpdate(ContractModel):
+    enabled: bool = Field(strict=True)
+
+
+class WebsiteLookupApply(ContractModel):
+    lookup_id: str = Field(min_length=1, max_length=100)
+    expected_updated_at: datetime
+    use_category: bool = Field(default=False, strict=True)
+    use_icon: bool = Field(default=False, strict=True)
+
+    @model_validator(mode="after")
+    def require_selection(self) -> WebsiteLookupApply:
+        if not self.use_category and not self.use_icon:
+            raise ValueError("Select a suggestion to apply.")
+        return self
+
+
+class SourcePayeeSuggestionConfirm(ContractModel):
+    source_as_of: str = Field(min_length=1, max_length=100)
+    reviewed_at: str | None = Field(default=None, max_length=100)
+    source_updated_at: datetime
+    basis: Literal["linked_account", "name_only"]
+    document_decision: Literal["documents_expected", "no_documents_expected"] | None = None
+
+
+class SourcePayeeSuggestionDismiss(ContractModel):
+    basis: Literal["linked_account", "name_only"]
+
+
+class PaperlessCorrespondentFields(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    name: str = Field(min_length=1, max_length=500, pattern=r".*\S.*")
+    match: str = Field(max_length=255)
+    matching_algorithm: StrictInt = Field(ge=0, le=6)
+    is_insensitive: StrictBool
+
+
+class PaperlessCorrespondentUpdate(PaperlessCorrespondentFields):
+    expected_revision: str = Field(min_length=64, max_length=64, pattern=r"^[a-f0-9]+$")
+
+
+class PaperlessCorrespondentSettings(PaperlessCorrespondentFields):
+    revision: str
+    writes_enabled: bool
+
+
 class DocumentSource(ContractModel):
     correspondent_id: int = Field(gt=0)
     current_name: str = Field(min_length=1, max_length=500)
@@ -101,6 +219,10 @@ class DocumentSource(ContractModel):
     reopen_reasons: list[ReopenReason] = Field(default_factory=list)
     waiting_revisit_date: date | None = None
     aliases: list[str] = Field(default_factory=list)
+    category: str | None = None
+    website_url: str | None = None
+    icon: str | None = None
+    waiting_monitoring_enabled: bool = False
     notes: str | None = None
     last_evidence_at: datetime | None = None
     last_reviewed_at: datetime | None = None
@@ -113,6 +235,13 @@ class SourceReopenRequest(ContractModel):
     reason: ReopenReason
     evidence_at: datetime | None = None
     detail: str | None = Field(default=None, max_length=500)
+    clear_no_series_expected: bool = False
+
+    @model_validator(mode="after")
+    def validate_clear_decision(self) -> SourceReopenRequest:
+        if self.clear_no_series_expected and self.reason != "manual":
+            raise ValueError("clearing no_series_expected requires a manual review decision")
+        return self
 
 
 class DocumentSeriesCreate(ContractModel):
@@ -134,6 +263,8 @@ class DocumentSeriesUpdate(ContractModel):
     name: str | None = Field(default=None, min_length=1, max_length=200)
     discriminator: str | None = Field(default=None, max_length=200)
     document_ids: list[int] | None = Field(default=None, max_length=5000)
+    paid_from_account_id: str | None = Field(default=None, min_length=1, max_length=200)
+    expected_payment_mode: Literal["autopay", "manual"] | None = None
 
     @field_validator("document_ids")
     @classmethod
@@ -147,15 +278,43 @@ class DocumentSeries(ContractModel):
     name: str
     kind: DocumentKind
     discriminator: str | None = None
+    paid_from_account_id: str | None = None
+    expected_payment_mode: Literal["autopay", "manual"] | None = None
     document_ids: list[int] = Field(default_factory=list)
     membership_revision: int = Field(ge=1)
     created_at: datetime
     updated_at: datetime
 
 
+class SeriesCorrection(ContractModel):
+    operation: Literal["remove", "move", "split", "merge"]
+    document_ids: list[int] = Field(min_length=1, max_length=5000)
+    target_series_id: str | None = None
+    new_series_name: str | None = Field(default=None, min_length=1, max_length=200)
+
+    @field_validator("document_ids")
+    @classmethod
+    def normalize_document_ids(cls, value: list[int]) -> list[int]:
+        return DocumentSeriesCreate.normalize_document_ids(value)
+
+
+class SeriesMatchResolution(ContractModel):
+    document_id: int = Field(gt=0)
+    action: Literal["unmatch", "move"]
+    expectation_id: str | None = None
+    period_key: str | None = None
+
+
+class SeriesCorrectionApply(ContractModel):
+    correction: SeriesCorrection
+    preview: dict
+    resolutions: list[SeriesMatchResolution] = Field(default_factory=list, max_length=50000)
+
+
 class SeriesMemberPeriod(ContractModel):
     document_date: date
     period_key: str = Field(min_length=1, max_length=100)
+    replace_existing: bool = False
 
 
 class CoveragePeriodConfirmation(ContractModel):
@@ -163,6 +322,8 @@ class CoveragePeriodConfirmation(ContractModel):
     primary_document_id: int = Field(gt=0)
     expected_primary_document_id: int | None = Field(default=None, gt=0)
     expected_period_document_ids: list[int] = Field(max_length=5000)
+    reviewed_recognitions: dict[int, RecognitionReview]
+    acknowledged_conflicts: dict[int, list[RecognitionConflict]] = Field(default_factory=dict)
 
 
 class SeriesAnalysisDismiss(ContractModel):
@@ -182,6 +343,109 @@ class SeriesSuggestionDismiss(ContractModel):
 
 class SourceSeriesAnalysisRequest(ContractModel):
     signal_id: str | None = Field(default=None, min_length=1, max_length=200)
+    scope: Literal["full", "selected", "recent"] = "full"
+    document_ids: list[int] | None = Field(default=None, min_length=1, max_length=5000)
+    recent_limit: int | None = Field(default=None, strict=True, ge=1, le=5000)
+
+    @field_validator("document_ids", mode="before")
+    @classmethod
+    def validate_selected_ids(cls, value: object) -> object:
+        if value is not None and (
+            not isinstance(value, list) or any(type(item) is not int or item <= 0 for item in value)
+        ):
+            raise ValueError("document_ids must contain positive integer Paperless IDs")
+        return value
+
+    @model_validator(mode="after")
+    def validate_scope(self) -> SourceSeriesAnalysisRequest:
+        if self.scope == "selected":
+            if self.document_ids is None or self.recent_limit is not None:
+                raise ValueError("selected scope requires document_ids and no recent_limit")
+            self.document_ids = sorted(set(self.document_ids))
+        elif self.scope == "recent":
+            if self.recent_limit is None or self.document_ids is not None:
+                raise ValueError("recent scope requires recent_limit and no document_ids")
+        elif self.document_ids is not None or self.recent_limit is not None:
+            raise ValueError("full scope does not accept document_ids or recent_limit")
+        return self
+
+
+class SourceSeriesAIRequest(ContractModel):
+    document_ids: list[int] = Field(min_length=1, max_length=20)
+    consent_to_send: Literal[True]
+
+    @field_validator("document_ids")
+    @classmethod
+    def validate_document_ids(cls, value: list[int]) -> list[int]:
+        if any(item <= 0 for item in value) or len(set(value)) != len(value):
+            raise ValueError("document IDs must be positive and unique")
+        return value
+
+
+class SourceSeriesAIEvidence(ContractModel):
+    document_ids: list[int] = Field(min_length=1, max_length=20)
+    observation: str = Field(min_length=1, max_length=500)
+
+
+class SourceSeriesAIGroup(ContractModel):
+    name: str = Field(min_length=1, max_length=200)
+    kind: DocumentKind
+    document_ids: list[int] = Field(min_length=1, max_length=20)
+    evidence: list[SourceSeriesAIEvidence] = Field(min_length=1, max_length=10)
+    uncertainty: str = Field(min_length=1, max_length=500)
+
+
+class SourceSeriesAIResult(ContractModel):
+    groups: list[SourceSeriesAIGroup] = Field(max_length=20)
+    unassigned_document_ids: list[int] = Field(max_length=20)
+    truncated_document_ids: list[int] = Field(max_length=20)
+    review_required: Literal[True] = True
+
+
+class SourceCandidateDismissRequest(SourceSeriesAnalysisRequest):
+    suggestion_key: str = Field(min_length=1, max_length=200)
+
+
+class SourceCandidateDismissal(ContractModel):
+    suggestion_key: str
+    document_ids: list[int]
+    kind: str
+    series_discriminator: str
+    created_at: str
+
+
+class SourceDocumentExclusionRequest(ContractModel):
+    document_ids: list[int] = Field(min_length=1, max_length=500)
+
+    @field_validator("document_ids", mode="before")
+    @classmethod
+    def validate_document_ids(cls, value: object) -> object:
+        return SourceSeriesAnalysisRequest.validate_selected_ids(value)
+
+    @field_validator("document_ids")
+    @classmethod
+    def normalize_document_ids(cls, value: list[int]) -> list[int]:
+        return sorted(set(value))
+
+
+class SourceDocumentExclusionCreateRequest(SourceDocumentExclusionRequest):
+    create_rule: bool = False
+
+    @model_validator(mode="after")
+    def validate_rule_selection(self):
+        if self.create_rule and len(self.document_ids) != 1:
+            raise ValueError("A reusable rule requires exactly one example document.")
+        return self
+
+
+class SourceDocumentExclusionRestoreRequest(SourceDocumentExclusionRequest):
+    origin: Literal["source", "legacy"]
+
+
+class SourceDocumentExclusion(ContractModel):
+    document_id: int
+    origin: Literal["source", "legacy"]
+    updated_at: str
 
 
 class SourceSeriesAnalysisDocument(ContractModel):
@@ -206,18 +470,21 @@ class SeriesMembersAdd(ContractModel):
 class SourceSeriesAnalysisResult(CorrespondentAnalysisResult):
     signal_id: str | None = None
     signal_label: str | None = None
+    scope: Literal["full", "selected", "recent"] = "full"
     low_evidence_document_count: int = Field(default=0, ge=0)
     documents: list[SourceSeriesAnalysisDocument] = Field(default_factory=list)
+    scope_document_ids: list[int] = Field(
+        default_factory=lambda data: [document.id for document in data["documents"]]
+    )
+    recent_limit: int | None = None
 
 
-class DocumentExpectationCreate(ContractModel):
-    source_correspondent_id: int = Field(gt=0)
-    series_id: str | None = Field(default=None, min_length=1, max_length=64)
+class DocumentExpectationPolicy(ContractModel):
     name: str = Field(min_length=1, max_length=200)
-    kind: DocumentKind
     expectation_mode: ExpectationMode
     status: ExpectationStatus = "suggested"
     cadence: Cadence | None = None
+    covered_period_convention: Literal["start_date", "end_date", "ask_me"] | None = None
     importance: ExpectationImportance = "routine"
     monitoring_mode: MonitoringMode = "none"
     calendar_rule: CalendarRule | None = None
@@ -232,7 +499,7 @@ class DocumentExpectationCreate(ContractModel):
     acquisition_notes: str | None = Field(default=None, max_length=4000)
 
     @model_validator(mode="after")
-    def validate_policy(self) -> DocumentExpectationCreate:
+    def validate_policy(self) -> DocumentExpectationPolicy:
         if self.expectation_mode in {"irregular", "not_expected"}:
             if self.monitoring_mode != "none":
                 raise ValueError(f"{self.expectation_mode} expectations cannot enable monitoring")
@@ -252,6 +519,16 @@ class DocumentExpectationCreate(ContractModel):
             raise ValueError("only one_off expectations can use a one_off calendar rule")
         if self.monitoring_mode == "deadline" and self.calendar_rule is None:
             raise ValueError("deadline monitoring requires a calendar rule")
+        return self
+
+
+class DocumentExpectationCreate(DocumentExpectationPolicy):
+    source_correspondent_id: int = Field(gt=0)
+    series_id: str | None = Field(default=None, min_length=1, max_length=64)
+    kind: DocumentKind
+
+    @model_validator(mode="after")
+    def validate_series_matching(self) -> DocumentExpectationCreate:
         if self.series_id is None and self.fulfillment_rule.match_series:
             raise ValueError(
                 "expectations without a reviewed series cannot require series matching"
@@ -265,6 +542,7 @@ class DocumentExpectationUpdate(ContractModel):
     expectation_mode: ExpectationMode | None = None
     status: ExpectationStatus | None = None
     cadence: Cadence | None = None
+    covered_period_convention: Literal["start_date", "end_date", "ask_me"] | None = None
     importance: ExpectationImportance | None = None
     monitoring_mode: MonitoringMode | None = None
     calendar_rule: CalendarRule | None = None
@@ -283,10 +561,51 @@ class DocumentExpectation(DocumentExpectationCreate):
     id: str
     created_at: datetime
     updated_at: datetime
+    schedule_review_required: bool = False
+
+
+def requires_schedule_review(
+    cadence: Cadence | None,
+    calendar_rule: CalendarRule | None,
+) -> bool:
+    if calendar_rule:
+        if calendar_rule.rule_type in {"annual_month", "tax_year"}:
+            return False
+        if calendar_rule.rule_type in {"one_off", "quarter"}:
+            return calendar_rule.rule_type == "quarter"
+    return bool(cadence and cadence.frequency in {"quarterly", "annual"} and cadence.anchor is None)
+
+
+class GuidedSeriesSetup(ContractModel):
+    request_id: str = Field(min_length=1, max_length=128)
+    series: DocumentSeriesCreate
+    expectation: DocumentExpectationPolicy | None = None
+    standalone_expectation_id: str | None = Field(default=None, min_length=1, max_length=64)
+    disposition: Literal["expectations_configured"] | None = None
+
+    @model_validator(mode="after")
+    def validate_supported_monitoring(self) -> GuidedSeriesSetup:
+        if self.expectation is not None and self.standalone_expectation_id is not None:
+            raise ValueError("expectation and standalone_expectation_id are mutually exclusive")
+        policy = self.expectation
+        if policy and policy.monitoring_mode != "none" and policy.cadence:
+            if policy.cadence.grace_period_days and policy.grace_period_days:
+                raise ValueError("guided monitoring requires grace in only one policy field")
+        return self
+
+
+class GuidedSeriesSetupResult(ContractModel):
+    series: DocumentSeries
+    expectation: DocumentExpectation | None = None
+
+
+class AttachStandaloneExpectation(ContractModel):
+    expectation_id: str = Field(min_length=1, max_length=64)
 
 
 class ExternalSignalRelationshipUpdate(ContractModel):
     source_correspondent_id: int | None = Field(default=None, gt=0)
+    series_ids: list[str] = Field(default_factory=list, max_length=100)
     expectation_ids: list[str] = Field(default_factory=list, max_length=100)
     resolution: ExternalResolution
     safe_label: str | None = Field(default=None, max_length=200)
@@ -294,13 +613,16 @@ class ExternalSignalRelationshipUpdate(ContractModel):
 
     @model_validator(mode="after")
     def validate_relationship(self) -> ExternalSignalRelationshipUpdate:
+        self.series_ids = list(dict.fromkeys(self.series_ids))
         self.expectation_ids = list(dict.fromkeys(self.expectation_ids))
-        if self.expectation_ids and self.source_correspondent_id is None:
-            raise ValueError("expectation links require a source link")
+        if (self.series_ids or self.expectation_ids) and self.source_correspondent_id is None:
+            raise ValueError("series and expectation links require a source link")
         if self.resolution == "linked" and self.source_correspondent_id is None:
             raise ValueError("linked relationships require a source")
-        if self.resolution in {"not_expected", "unresolved"} and self.expectation_ids:
-            raise ValueError(f"{self.resolution} relationships cannot link expectations")
+        if self.resolution in {"not_expected", "unresolved"} and (
+            self.series_ids or self.expectation_ids
+        ):
+            raise ValueError(f"{self.resolution} relationships cannot link series or expectations")
         if self.resolution == "deferred" and self.revisit_date is None:
             raise ValueError("deferred relationships require revisit_date")
         return self
@@ -342,7 +664,11 @@ class CoverageOccurrence(ContractModel):
     state: CoverageState
     fulfilled_document_id: int | None = None
     fulfilled_at: datetime | None = None
+    pending_document_id: int | None = None
+    confirmed_by_user: bool = False
+    confirmation_review_required: bool = False
     evaluated_at: datetime
+    schedule_review_required: bool = False
 
 
 class CoveragePeriodReview(CoverageOccurrence):
@@ -356,6 +682,34 @@ class CoverageEvaluationRequest(ContractModel):
 
 class CoverageGraceExtension(ContractModel):
     extend_until: date
+
+
+class RecognitionConflict(ContractModel):
+    code: Literal["required_tags", "document_type"]
+    expected: int | list[int]
+    actual: int | list[int] | None
+
+
+class RecognitionReview(ContractModel):
+    conflicts: list[RecognitionConflict] = Field(default_factory=list)
+    unverified: list[str] = Field(default_factory=list)
+    evidence: dict[str, Any] = Field(default_factory=dict)
+
+
+class CoveragePendingMatch(ContractModel):
+    document_id: int = Field(gt=0)
+    document_date: date | None
+    recognition: RecognitionReview
+    updated_at: datetime
+
+
+class CoverageHumanConfirmation(ContractModel):
+    document_id: int
+    covered_start: date | None
+    covered_end: date | None
+    evidence: dict[str, Any]
+    review_required: bool
+    updated_at: datetime
 
 
 class CoverageNearMatch(ContractModel):
@@ -372,8 +726,26 @@ class CoverageOccurrenceDetail(ContractModel):
     expectation: DocumentExpectation
     series: DocumentSeries | None = None
     recent_document_ids: list[int] = Field(default_factory=list)
+    pending_match: CoveragePendingMatch | None = None
+    human_confirmation: CoverageHumanConfirmation | None = None
 
 
 class CoverageReassignment(ContractModel):
     document_id: int = Field(gt=0)
-    document_date: date
+    document_date: date | None = None
+    replace_existing: bool = False
+    acknowledged_conflicts: list[RecognitionConflict] = Field(default_factory=list)
+    reviewed_recognition: RecognitionReview | None = None
+    confirm_by_user: bool = False
+    covered_start: date | None = None
+    covered_end: date | None = None
+
+    @model_validator(mode="after")
+    def validate_covered_dates(self):
+        if self.covered_start and self.covered_end and self.covered_start > self.covered_end:
+            raise ValueError("covered start must not be after covered end")
+        if not self.confirm_by_user and (self.covered_start or self.covered_end):
+            raise ValueError("covered dates require explicit human confirmation")
+        if self.confirm_by_user and self.reviewed_recognition is None:
+            raise ValueError("human confirmation requires a recognition review")
+        return self

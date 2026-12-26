@@ -12,8 +12,11 @@ sidebar_position: 5
 
 ## Decision
 
-OWL provides a grouped launcher for allowlisted document-review views. A view has
-two independent characteristics:
+The catalog API provides allowlisted document-review views. The Documents page
+uses Paperless entries for saved-view count metadata and Paperless links; it does
+not display OWL workflow shortcuts. Use **Needs Review** in the main navigation
+for the pending queue and its EOB, Groups, and Orphans filters. A catalog view
+has two independent characteristics:
 
 1. its **provider** supplies the authoritative membership and count; and
 2. its **launch target** determines where the user performs the work.

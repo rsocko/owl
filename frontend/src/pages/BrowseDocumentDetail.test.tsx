@@ -14,7 +14,10 @@ vi.mock('../lib/api', () => ({
     documentViews: { browseDocuments: vi.fn() },
   },
 }));
-vi.mock('../hooks/useOcrSummary', () => ({ useOcrSummary: () => ({}) }));
+vi.mock('../hooks/useOcrSummary', async (importOriginal) => ({
+  ...await importOriginal<typeof import('../hooks/useOcrSummary')>(),
+  useOcrSummary: () => ({}),
+}));
 vi.mock('../components/document-workspace/DocumentDetailsEditor', () => ({
   default: ({ onDirtyChange, onSaveAndNext, canSaveAndNext }: {
     onDirtyChange: (dirty: boolean) => void; onSaveAndNext?: () => void; canSaveAndNext?: boolean;
@@ -71,13 +74,22 @@ describe('BrowseDocumentDetail', () => {
     expect(within(header).getByRole('link', { name: 'Back to documents' })).toBeInTheDocument();
     expect(within(header).getByRole('button', { name: 'Previous document' })).toBeInTheDocument();
     expect(within(header).getByRole('button', { name: 'Next document' })).toBeInTheDocument();
-    expect(screen.getByRole('link', { name: 'Energy' })).toHaveAttribute('href', '/sources/3');
+    expect(screen.getByRole('link', { name: 'Energy' })).toHaveAttribute('href', '/correspondents-home/3');
     fireEvent.click(screen.getByRole('tab', { name: 'Related' }));
     expect(screen.getByText('Related content')).toBeInTheDocument();
     fireEvent.click(screen.getByRole('tab', { name: 'OCR' }));
     expect(screen.getByText('OCR content')).toBeInTheDocument();
     fireEvent.click(screen.getByRole('tab', { name: 'Actions' }));
     expect(screen.getByText('Edit action')).toBeInTheDocument();
+  });
+
+  it('opens the related tab when following a period-review link', async () => {
+    const router = createMemoryRouter([{
+      path: '/document-views/:documentId', element: <WorkspaceNavigationProvider><BrowseDocumentDetail /></WorkspaceNavigationProvider>,
+    }], { initialEntries: ['/document-views/42?tab=related'] });
+    render(<RouterProvider router={router} />);
+    expect(await screen.findByText('Related content')).toBeInTheDocument();
+    expect(screen.getByRole('tab', { name: 'Related' })).toHaveAttribute('aria-selected', 'true');
   });
 
   it('prevents tab changes and browser Back while an editor is dirty', async () => {

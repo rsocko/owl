@@ -27,6 +27,7 @@ from doc_intelligence_hub.api.routers.action_queue import (
     _serialize_action_with_siblings,
     _sync_action_queue_settings,
 )
+from doc_intelligence_hub.api.routers.duplicates import _check_single_document
 from doc_intelligence_hub.core.extractors.account_numbers import (
     evaluate_account_identifiers,
     extract_account_numbers,
@@ -887,7 +888,13 @@ async def _run_targeted_analysis(
             return {"status": "superseded"}
 
     _sync_action_queue_settings(request)
-    result = await run_pipeline(document_id=document_id, force=force, dry_run=False)
+    result = await run_pipeline(
+        document_id=document_id,
+        force=force,
+        dry_run=False,
+        covered_dates_config_path=request.app.state.statement_tracker_config,
+        covered_date_ai_enabled=request.app.state.hub_settings.covered_date_ai_enabled,
+    )
     if result.get("failed") or result.get("fetch_timed_out") or result.get("timed_out"):
         raise RuntimeError("targeted action analysis failed")
     return result
@@ -966,19 +973,30 @@ def _relationship_document_payload(
     metadata = metadata if metadata is not None else _relationship_metadata(document, taxonomies)
     invoice_number = metadata.get("invoice_number")
     currency_fields = {
-        field["id"]
+        field["id"]: field
         for field in taxonomies.get("custom_fields", [])
         if str(field.get("name") or "").strip().casefold().replace("_", " ")
         in {"currency", "currency code"}
     }
-    currency = next(
-        (
-            field.get("value")
-            for field in document.get("custom_fields") or []
-            if field.get("field") in currency_fields and field.get("value") is not None
-        ),
-        None,
-    )
+    currency = None
+    for field in document.get("custom_fields") or []:
+        if not isinstance(field, dict) or not isinstance(field.get("field"), int):
+            continue
+        definition = currency_fields.get(field.get("field"))
+        value = field.get("value")
+        if definition is None or value is None:
+            continue
+        if definition.get("data_type") == "select":
+            value = next(
+                (
+                    option["label"]
+                    for option in _ordinary_select_options(definition)
+                    if str(option["id"]) == str(value)
+                ),
+                value,
+            )
+        currency = value
+        break
     return {
         "id": document_id,
         "title": document.get("title") or f"Document #{document_id}",
@@ -1059,7 +1077,11 @@ def _payment_suggestion_rank(
             "check_number_match",
         )
     )
-    rank = 100 * int(identity_match) + 30 * int("amount_match" in reasons)
+    rank = (
+        100 * int(identity_match)
+        + 30 * int("amount_match" in reasons)
+        + 20 * int("paid_check_correspondent_match" in reasons)
+    )
     if invoice_date is None or receipt_date is None:
         return rank, True
     days = (receipt_date - invoice_date).days
@@ -1516,6 +1538,21 @@ async def get_intake_document_core(
         await client.aclose()
 
 
+@router.get("/documents/{document_id}/relationship-metadata")
+async def get_relationship_document_metadata(request: Request, document_id: int) -> dict[str, Any]:
+    client = make_paperless_client(request, timeout=20.0)
+    try:
+        try:
+            document, taxonomies = await asyncio.gather(
+                client.get_document(document_id), _load_taxonomies(client)
+            )
+        except Exception as exc:
+            _raise_paperless_error(exc, "loading related document metadata")
+        return _relationship_document_payload(document, taxonomies)
+    finally:
+        await client.aclose()
+
+
 @router.get("/documents/{document_id}/relationships")
 async def get_intake_document_relationships(
     request: Request,
@@ -1897,6 +1934,11 @@ async def get_intake_relationship_candidates(
                 continue
             current_metadata = dict(base_current_metadata)
             candidate_metadata = _relationship_metadata(document, taxonomies)
+            candidate_type_name = str(candidate_metadata.get("document_type_name") or "").strip()
+            is_paid_check = candidate_type_name.casefold() == "check - paid"
+            is_received_check = candidate_type_name.casefold() == "check - received"
+            if purpose == "payment" and is_received_check:
+                continue
             is_numeric_id_match = query.isdecimal() and candidate_id == int(query)
             if search and direct_id is None and not is_numeric_id_match:
                 candidate_correspondent = str(candidate_metadata.get("correspondent") or "")
@@ -1981,7 +2023,7 @@ async def get_intake_relationship_candidates(
             candidate_amount = _relationship_amount(candidate_metadata.get("amount"))
             if reference_amount is not None and candidate_amount == reference_amount:
                 recommendation["reason_codes"].append("amount_match")
-            if query.isdecimal():
+            if query.isdecimal() and is_paid_check:
                 check_field_ids = {
                     field["id"]
                     for field in taxonomies["custom_fields"]
@@ -2023,9 +2065,27 @@ async def get_intake_relationship_candidates(
                 recommendation["reason_codes"].append("possible_payment_receipt")
                 if proposal is None:
                     recommendation["relationship_type"] = "supports"
+            if is_paid_check and classify_document_role(current_metadata) not in {
+                "receipt",
+                "received_check",
+            }:
+                recommendation["relationship_type"] = "supports"
+                recommendation["source_document_id"] = candidate_id
+                recommendation["target_document_id"] = document_id
+                recommendation["auto_create"] = False
+                recommendation["reason_codes"].append("possible_paid_check")
+                if current.get("correspondent") is not None and current.get(
+                    "correspondent"
+                ) == document.get("correspondent"):
+                    recommendation["reason_codes"].append("paid_check_correspondent_match")
             payment_candidate = recommendation["relationship_type"] == "supports" and any(
                 reason in recommendation["reason_codes"]
-                for reason in ("payment_evidence", "possible_payment_receipt", "check_number_match")
+                for reason in (
+                    "payment_evidence",
+                    "possible_payment_receipt",
+                    "possible_paid_check",
+                    "check_number_match",
+                )
             )
             payment_rank = None
             if payment_candidate:
@@ -2161,6 +2221,32 @@ class RelationshipPrefetchRequest(BaseModel):
     limit: int = Field(default=4, ge=1, le=4)
 
 
+@router.get("/documents/{document_id}/duplicate-suggestions")
+async def cached_duplicate_suggestions(document_id: int) -> dict[str, Any]:
+    """Return the last background duplicate check without starting discovery."""
+    init_triage_db()
+    with get_triage_session() as session:
+        snapshot = session.get(RelationshipSuggestionSnapshot, (document_id, "duplicates"))
+        state = session.get(RelationshipPrefetchState, document_id)
+        failed = bool(state and state.last_error and "duplicates:" in state.last_error)
+        if snapshot is None:
+            return {
+                "matches": None,
+                "fetched_at": None,
+                "stale": False,
+                "limited": False,
+                "last_check_failed": failed,
+            }
+        result = json.loads(snapshot.response_json)
+        return {
+            "matches": result["matches"],
+            "fetched_at": snapshot.fetched_at.isoformat() + "Z",
+            "stale": snapshot.fetched_at < _utcnow_naive() - timedelta(hours=24),
+            "limited": result["limited"],
+            "last_check_failed": failed,
+        }
+
+
 @router.get("/mobile-triage")
 async def mobile_triage_queue() -> dict[str, Any]:
     """Return stored suggestions and payment indicators without running discovery."""
@@ -2242,6 +2328,8 @@ async def mobile_triage_queue() -> dict[str, Any]:
         inbox_error = session.get(TriageSetting, "relationship_prefetch_inbox_error")
         related: dict[tuple[int, int], dict[str, Any]] = {}
         for snapshot in snapshots:
+            if snapshot.stage == "duplicates":
+                continue
             source = json.loads(snapshot.document_json)
             result = json.loads(snapshot.response_json)
             for candidate in result.get("candidates", []):
@@ -2278,6 +2366,53 @@ async def mobile_triage_queue() -> dict[str, Any]:
                     previous["fetched_at"],
                 ):
                     related[pair] = suggestion
+        for snapshot in snapshots:
+            if snapshot.stage != "duplicates":
+                continue
+            source = json.loads(snapshot.document_json)
+            result = json.loads(snapshot.response_json)
+            for match in result["matches"]:
+                other_id = match["document_id"]
+                pair = tuple(sorted((snapshot.document_id, other_id)))
+                if pair in linked or pair in dismissed:
+                    continue
+                existing = related.get(pair)
+                if existing:
+                    existing["candidate"]["duplicate_reasons"] = match["reasons"]
+                    existing["limited"] = existing["limited"] or result["limited"]
+                    existing["stale"] = existing["stale"] or (
+                        snapshot.fetched_at < _utcnow_naive() - timedelta(hours=24)
+                    )
+                    continue
+                related[pair] = {
+                    "document": source,
+                    "candidate": {
+                        "document": {
+                            "id": other_id,
+                            "title": match["title"] or f"Document #{other_id}",
+                            "created": match["document_date"],
+                            "correspondent_name": match.get("correspondent_name"),
+                            "document_type_name": match.get("document_type_name"),
+                        },
+                        "duplicate_reasons": match["reasons"],
+                        "recommendation": {
+                            "source_document_id": snapshot.document_id,
+                            "target_document_id": other_id,
+                            "relationship_type": "possible_duplicate",
+                            "confidence": None,
+                            "reason_codes": [],
+                            "priority_adjustment": 0,
+                            "priority_explanation": "",
+                        },
+                    },
+                    "fetched_at": snapshot.fetched_at.isoformat() + "Z",
+                    "stale": snapshot.fetched_at < _utcnow_naive() - timedelta(hours=24),
+                    "limited": result["limited"],
+                    "due_date": min(
+                        (due_by_document[item] for item in pair if item in due_by_document),
+                        default=None,
+                    ),
+                }
     return {
         "related": list(related.values()),
         "payments": payments,
@@ -2397,6 +2532,60 @@ async def prefetch_relationship_suggestions(
                         "Relationship prefetch failed for document %s (%s)", document_id, stage
                     )
                     errors.append(f"{stage}: {exc}")
+            try:
+                with get_triage_session() as session:
+                    previous_snapshot = session.get(
+                        RelationshipSuggestionSnapshot, (document_id, "duplicates")
+                    )
+                    previous = (
+                        json.loads(previous_snapshot.response_json) if previous_snapshot else {}
+                    )
+                    previous_fetched_at = (
+                        previous_snapshot.fetched_at if previous_snapshot else None
+                    )
+                after_id = previous.get("next_after_id")
+                duplicates = await asyncio.wait_for(
+                    _check_single_document(request, document_id, limit=200, after_id=after_id),
+                    timeout=15,
+                )
+                cycle_matches = {
+                    item["document_id"]: item
+                    for item in (previous.get("cycle_matches", []) if after_id else [])
+                }
+                cycle_matches.update({item["document_id"]: item for item in duplicates["matches"]})
+                if duplicates.get("next_after_id"):
+                    visible = {item["document_id"]: item for item in previous.get("matches", [])}
+                    visible.update(cycle_matches)
+                    duplicates["matches"] = list(visible.values())
+                    duplicates["cycle_matches"] = list(cycle_matches.values())
+                else:
+                    duplicates["matches"] = list(cycle_matches.values())
+                    duplicates["cycle_matches"] = []
+                fetched_at = (
+                    previous_fetched_at if after_id and previous_fetched_at else _utcnow_naive()
+                )
+                with get_triage_session() as session:
+                    insert = sqlite_insert(RelationshipSuggestionSnapshot).values(
+                        document_id=document_id,
+                        stage="duplicates",
+                        document_json=json.dumps(jsonable_encoder(duplicates["current_document"])),
+                        response_json=json.dumps(jsonable_encoder(duplicates)),
+                        fetched_at=fetched_at,
+                    )
+                    session.execute(
+                        insert.on_conflict_do_update(
+                            index_elements=["document_id", "stage"],
+                            set_={
+                                "document_json": insert.excluded.document_json,
+                                "response_json": insert.excluded.response_json,
+                                "fetched_at": insert.excluded.fetched_at,
+                            },
+                        )
+                    )
+                    session.commit()
+            except Exception as exc:
+                logger.exception("Duplicate prefetch failed for document %s", document_id)
+                errors.append(f"duplicates: {exc}")
             with get_triage_session() as session:
                 insert = sqlite_insert(RelationshipPrefetchState).values(
                     document_id=document_id,

@@ -19,7 +19,7 @@ import json
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
-from fastapi import APIRouter, HTTPException, Query
+from fastapi import APIRouter, HTTPException, Query, Request
 from pydantic import BaseModel, Field
 
 from doc_intelligence_hub.modules.triage.database import (
@@ -240,7 +240,7 @@ async def get_item(item_id: str) -> dict[str, Any]:
 
 
 @router.post("/queue/{item_id}/resolve")
-async def resolve_item(item_id: str, body: ResolveRequest) -> dict[str, Any]:
+async def resolve_item(item_id: str, body: ResolveRequest, request: Request) -> dict[str, Any]:
     """Resolve a triage queue item with the given action."""
     current = get_queue_item(item_id)
     if not current:
@@ -251,7 +251,7 @@ async def resolve_item(item_id: str, body: ResolveRequest) -> dict[str, Any]:
                 status_code=409,
                 detail="This action-classification review is already resolved",
             )
-        return await _resolve_action_classification(current, body)
+        return await _resolve_action_classification(current, body, request)
     if current["item_type"] == "ocr_quality_review":
         if current["status"] not in {"pending", "deferred"}:
             raise HTTPException(status_code=409, detail="This OCR review is already resolved")
@@ -267,7 +267,7 @@ async def resolve_item(item_id: str, body: ResolveRequest) -> dict[str, Any]:
 
 
 async def _resolve_action_classification(
-    item: dict[str, Any], body: ResolveRequest
+    item: dict[str, Any], body: ResolveRequest, request: Request
 ) -> dict[str, Any]:
     """Apply action review outcomes through Action Queue lifecycle helpers."""
     from doc_intelligence_hub.modules.action_queue.database import (
@@ -497,7 +497,13 @@ async def _resolve_action_classification(
                 reason=payload.get("reason") or "False positive confirmed in Needs Review",
             )
         else:
-            await run_pipeline(document_id=action.document_id, force=True, dry_run=False)
+            await run_pipeline(
+                document_id=action.document_id,
+                force=True,
+                dry_run=False,
+                covered_dates_config_path=request.app.state.statement_tracker_config,
+                covered_date_ai_enabled=request.app.state.hub_settings.covered_date_ai_enabled,
+            )
             db.expire_all()
             action = db.query(Action).filter_by(id=int(item["target_id"])).first()
             if not action:

@@ -1392,3 +1392,60 @@ class TestFetchPerformanceLogging:
         messages = [r.getMessage() for r in records]
         assert any("Paperless fetch complete" in m for m in messages)
         assert any("stopped_early=True" in m for m in messages)
+
+
+@pytest.mark.asyncio
+async def test_series_tag_bulk_edit_targets_one_tag_without_automatic_retry(monkeypatch):
+    requests = []
+
+    def handler(request):
+        requests.append(request)
+        return httpx.Response(200, json={"result": "OK", "task_id": "synthetic-task"})
+
+    transport = httpx.MockTransport(handler)
+
+    class MockAsyncClient(httpx.AsyncClient):
+        def __init__(self, *args, **kwargs):
+            kwargs["transport"] = transport
+            super().__init__(*args, **kwargs)
+
+    monkeypatch.setattr(httpx, "AsyncClient", MockAsyncClient)
+    client = PaperlessClient(base_url="https://test.local", token="t")
+    try:
+        response = await client.submit_document_tag_edit(42, 17)
+        assert response.json()["task_id"] == "synthetic-task"
+        assert len(requests) == 1
+        assert requests[0].url.path == "/api/documents/bulk_edit/"
+        assert json.loads(requests[0].content) == {
+            "documents": [42],
+            "method": "add_tag",
+            "parameters": {"tag": 17},
+        }
+    finally:
+        await client.aclose()
+
+
+@pytest.mark.asyncio
+async def test_series_tag_bulk_edit_does_not_retry_timeout(monkeypatch):
+    attempts = 0
+
+    def handler(request):
+        nonlocal attempts
+        attempts += 1
+        raise httpx.ReadTimeout("synthetic timeout", request=request)
+
+    transport = httpx.MockTransport(handler)
+
+    class MockAsyncClient(httpx.AsyncClient):
+        def __init__(self, *args, **kwargs):
+            kwargs["transport"] = transport
+            super().__init__(*args, **kwargs)
+
+    monkeypatch.setattr(httpx, "AsyncClient", MockAsyncClient)
+    client = PaperlessClient(base_url="https://test.local", token="t")
+    try:
+        with pytest.raises(PaperlessError):
+            await client.submit_document_tag_edit(42, 17)
+        assert attempts == 1
+    finally:
+        await client.aclose()

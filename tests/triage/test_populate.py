@@ -223,6 +223,33 @@ class TestPopulateQueue:
         # Lower scores should get higher priority
         assert items[0]["priority"] >= items[1]["priority"]
 
+    def test_projects_all_ocr_review_statuses(self):
+        session = get_ocr_session()
+        try:
+            for document_id, status in enumerate(
+                ("UNCERTAIN", "REVIEW_RECOMMENDED", "FAILED", "GOOD"), start=601
+            ):
+                session.add(
+                    DocumentAssessment(
+                        run_id="run",
+                        first_seen_run_id="run",
+                        document_id=document_id,
+                        document_version_key=f"version-{document_id}",
+                        scorer_version="v1",
+                        review_status=status,
+                    )
+                )
+            session.commit()
+        finally:
+            session.close()
+        assert populate_queue()["details"]["ocr_quality_reviews"] == 3
+        reviews = list_queue_items(item_type="ocr_quality_review")
+        assert {item["metadata"]["review_status"] for item in reviews} == {
+            "UNCERTAIN",
+            "REVIEW_RECOMMENDED",
+            "FAILED",
+        }
+
     def test_projects_review_worthy_ocr_assessments_without_raw_text(self):
         session = get_ocr_session()
         try:

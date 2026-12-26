@@ -41,6 +41,10 @@ export interface OcrAssessment {
   accepted_candidate_pending_invalidation?: boolean;
 }
 
+export type OcrIndicatorAssessment = Pick<OcrAssessment,
+  'document_id' | 'review_status' | 'assessed_at' | 'has_accepted_ocr_candidate'
+  | 'accepted_candidate_at' | 'accepted_candidate_pending_invalidation'>;
+
 export interface OcrCandidateSummary {
   candidate_id: string;
   state: string;
@@ -85,14 +89,14 @@ function dateValue(value?: string | null): number | null {
   return Number.isNaN(parsed) ? null : parsed;
 }
 
-export function isOcrSummaryStale(assessment: OcrAssessment | null): boolean {
+export function isOcrSummaryStale(assessment: OcrIndicatorAssessment | null | undefined): boolean {
   if (!assessment?.has_accepted_ocr_candidate) return false;
   const assessedAt = dateValue(assessment.assessed_at);
   const acceptedAt = dateValue(assessment.accepted_candidate_at);
   return assessedAt != null && acceptedAt != null && assessedAt < acceptedAt;
 }
 
-export function ocrNeedsAttention(assessment: OcrAssessment | null): boolean {
+export function ocrNeedsAttention(assessment: OcrIndicatorAssessment | null | undefined): boolean {
   return Boolean(
     assessment?.accepted_candidate_pending_invalidation
     || isOcrSummaryStale(assessment)
@@ -141,7 +145,9 @@ export function useOcrSummary(documentId: number | null): OcrSummaryState {
       if (!active) return;
 
       if (assessmentResult.status === 'fulfilled') {
-        setAssessment(assessmentResult.value as OcrAssessment);
+        const nextAssessment = assessmentResult.value as OcrAssessment;
+        setAssessment(nextAssessment);
+        window.dispatchEvent(new CustomEvent('owl-ocr-assessment-updated', { detail: nextAssessment }));
       } else if (!isNotFound(assessmentResult.reason)) {
         setAssessmentError(errorMessage(assessmentResult.reason, 'Failed to load OCR assessment.'));
       }

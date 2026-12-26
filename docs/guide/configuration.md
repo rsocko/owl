@@ -60,7 +60,8 @@ Set `DOCUMENT_VIEWS_CONFIG` to a deployment-managed YAML file. Start from
 `config/document-views.example.yaml`, replace its synthetic Paperless IDs, and
 mount the resulting untracked file into the OWL container. Set
 `PAPERLESS_BROWSER_URL` to the origin users open in a browser; do not use an
-internal Docker service URL such as `http://paperless:8000`.
+internal Docker service URL such as `http://paperless:8000`. When configured,
+each selected saved view includes an **Open in Paperless** link.
 
 ```yaml
 groups:
@@ -79,9 +80,11 @@ groups:
         source_id: triage.pending
 ```
 
-Paperless view names are presentation labels, not identifiers. Paperless-backed
-views open Paperless unless `launch: owl` and an internal `owl_route` are
-configured for a purpose-built workflow. See
+Paperless view names are presentation labels, not identifiers. The Documents
+page uses Paperless entries for saved-view count metadata.
+OWL-native entries remain supported by the catalog API but do not appear on the
+Documents page. Open **Needs Review** from the main navigation to access the
+pending queue and filter it to EOB, Groups, or Orphans. See
 [Document Views and Metadata Quality](../design/active/document-views-and-metadata-quality.md)
 for provider semantics, permissions, freshness, and extension rules.
 
@@ -185,6 +188,10 @@ Weights must sum to 1.0. The API validates this and returns a 422 error if they 
 :::
 
 ### Hub Settings
+
+In OWL, open **Settings** and use the grouped navigation or **Find a setting**
+search to jump to a configuration section. The navigation also works on smaller
+screens; changing sections does not discard unsaved edits.
 
 ```bash
 curl http://service-005.example.invalid/api/admin/settings

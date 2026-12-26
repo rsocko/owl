@@ -114,6 +114,10 @@ class SavedViewWriteUnconfirmed(PaperlessError):
     """Paperless may have saved the view, but OWL could not confirm the result."""
 
 
+class SeriesBrowseError(PaperlessError):
+    """A complete, stable series-filtered browse result could not be verified."""
+
+
 def _saved_view_revision(view: dict[str, Any]) -> str:
     encoded = json.dumps(view, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
     return hashlib.sha256(encoded.encode("utf-8")).hexdigest()
@@ -750,6 +754,14 @@ class PaperlessClient:
             client, "/api/documents/", params, limit=limit, on_progress=on_progress
         )
 
+    async def list_documents_with_tag_id(self, tag_id: int) -> list[dict]:
+        """List documents bearing an existing tag, without resolving its name."""
+        if tag_id <= 0:
+            raise PaperlessError("tag_id must be positive")
+        return await self._paginate(
+            self._get_client(), "/api/documents/", {"tags__id__in": str(tag_id)}
+        )
+
     async def search_documents_by_content(
         self,
         reference: str,
@@ -900,6 +912,7 @@ class PaperlessClient:
         page: int,
         page_size: int,
         include_custom_fields: bool = True,
+        document_ids: set[int] | None = None,
     ) -> dict[str, Any]:
         params: dict[str, Any] = {
             "page": page,
@@ -945,13 +958,80 @@ class PaperlessClient:
                 params["tags__id__all"] = str(tag)
             if ordering is not None:
                 params["ordering"] = ordering
-        try:
-            result = await self._browse_page("/api/documents/", params)
-        except httpx.HTTPStatusError as exc:
-            if not include_custom_fields or exc.response.status_code != 400:
-                raise
-            params["fields"] = "id,title,created,added,correspondent,document_type,tags"
-            result = await self._browse_page("/api/documents/", params)
+
+        async def browse_page() -> dict[str, Any]:
+            try:
+                return await self._browse_page("/api/documents/", params)
+            except httpx.HTTPStatusError as exc:
+                if (
+                    not include_custom_fields
+                    or "custom_fields" not in params["fields"]
+                    or exc.response.status_code != 400
+                ):
+                    raise
+                params["fields"] = "id,title,created,added,correspondent,document_type,tags"
+                return await self._browse_page("/api/documents/", params)
+
+        if document_ids is None:
+            result = await browse_page()
+        elif not document_ids:
+            result = {"results": [], "count": 0, "next": None}
+        else:
+            # Scan the correspondent-scoped Paperless result in its own order so
+            # membership is applied before pagination, including for title sorts.
+            sort = params.get("ordering", "-created")
+            params["ordering"] = f"{sort},{'-' if sort.startswith('-') else ''}id"
+            params["page_size"] = 100
+            params["page"] = 1
+            selected: list[dict[str, Any]] = []
+            seen: set[int] = set()
+            matched = 0
+            expected_count: int | None = None
+            start = (page - 1) * page_size
+            while True:
+                current = await browse_page()
+                if expected_count is None:
+                    expected_count = current["count"]
+                    if expected_count > 100_000:
+                        raise SeriesBrowseError(
+                            "Series filtering requires scanning more than 100,000 documents; narrow the filters."
+                        )
+                if current["count"] != expected_count:
+                    raise SeriesBrowseError(
+                        "Paperless results changed during series filtering; retry the request."
+                    )
+                for document in current["results"]:
+                    document_id = document.get("id")
+                    if (
+                        isinstance(document_id, bool)
+                        or not isinstance(document_id, int)
+                        or document_id <= 0
+                        or document_id in seen
+                    ):
+                        raise SeriesBrowseError(
+                            "Paperless returned invalid or duplicate documents during series filtering; retry the request."
+                        )
+                    seen.add(document_id)
+                    if document_id in document_ids:
+                        if start <= matched < start + page_size:
+                            selected.append(document)
+                        matched += 1
+                if current["next"] is None:
+                    break
+                if not current["results"] or len(seen) >= expected_count:
+                    raise SeriesBrowseError(
+                        "Paperless returned inconsistent pagination during series filtering; retry the request."
+                    )
+                params["page"] += 1
+            if len(seen) != expected_count:
+                raise SeriesBrowseError(
+                    "Paperless results changed during series filtering; retry the request."
+                )
+            result = {
+                "results": selected,
+                "count": matched,
+                "next": "more" if start + page_size < matched else None,
+            }
         allowed_fields = (
             "id",
             "title",
@@ -990,9 +1070,69 @@ class PaperlessClient:
                     and isinstance(item.get("name"), str)
                     and item["name"].strip().casefold() in display_names
                 }
+                currency_definitions = {
+                    item["id"]: item
+                    for item in definitions
+                    if isinstance(item, dict)
+                    and isinstance(item.get("id"), int)
+                    and isinstance(item.get("name"), str)
+                    and item["name"].strip().casefold().replace("_", " ")
+                    in {"currency", "currency code"}
+                }
+                canonical_amount_ids = {
+                    item["id"]
+                    for item in definitions
+                    if isinstance(item, dict)
+                    and isinstance(item.get("id"), int)
+                    and str(item.get("name") or "").strip().casefold() == "document amount"
+                }
+                legacy_amount_ids = {
+                    item["id"]
+                    for item in definitions
+                    if isinstance(item, dict)
+                    and isinstance(item.get("id"), int)
+                    and str(item.get("name") or "").strip().casefold() == "action amount"
+                }
                 for source, target in zip(result["results"], documents, strict=True):
                     fields = []
+                    has_canonical_amount = any(
+                        isinstance(field, dict)
+                        and isinstance(field.get("field"), int)
+                        and field["field"] in canonical_amount_ids
+                        for field in source["custom_fields"]
+                    )
                     for field in source["custom_fields"]:
+                        if (
+                            isinstance(field, dict)
+                            and isinstance(field.get("field"), int)
+                            and field["field"] in currency_definitions
+                        ):
+                            definition = currency_definitions[field["field"]]
+                            value = field.get("value")
+                            if definition.get("data_type") == "select":
+                                extra = definition.get("extra_data")
+                                options = (
+                                    extra.get("select_options") if isinstance(extra, dict) else None
+                                )
+                                value = next(
+                                    (
+                                        option.get("label")
+                                        for option in (options if isinstance(options, list) else [])
+                                        if isinstance(option, dict)
+                                        and str(option.get("id")) == str(value)
+                                    ),
+                                    value,
+                                )
+                            if isinstance(value, str) and value.strip():
+                                target["currency"] = value.strip()
+                            continue
+                        if (
+                            isinstance(field, dict)
+                            and isinstance(field.get("field"), int)
+                            and has_canonical_amount
+                            and field["field"] in legacy_amount_ids
+                        ):
+                            continue
                         if (
                             not isinstance(field, dict)
                             or not isinstance(field.get("field"), int)
@@ -1543,6 +1683,21 @@ class PaperlessClient:
             )
         return task_id
 
+    async def submit_document_tag_edit(
+        self, document_id: int, tag_id: int, *, remove: bool = False
+    ) -> httpx.Response:
+        """Submit one tag-only bulk operation without retrying an uncertain write."""
+        return await self._request(
+            "POST",
+            "/api/documents/bulk_edit/",
+            json={
+                "documents": [document_id],
+                "method": "remove_tag" if remove else "add_tag",
+                "parameters": {"tag": tag_id},
+            },
+            max_attempts=1,
+        )
+
     async def get_task(self, task_id: str) -> dict[str, Any] | None:
         """Fetch one Paperless task's status by its Celery task id.
 
@@ -1684,6 +1839,24 @@ class PaperlessClient:
         """List all correspondents (paginated, returns full list)."""
         client = self._get_client()
         return await self._paginate(client, "/api/correspondents/", {"page_size": 100})
+
+    async def get_correspondent(self, correspondent_id: int) -> dict:
+        response = await self._request("GET", f"/api/correspondents/{correspondent_id}/")
+        response.raise_for_status()
+        data = response.json()
+        if not isinstance(data, dict):
+            raise PaperlessError("Paperless returned an invalid correspondent.")
+        return data
+
+    async def update_correspondent(self, correspondent_id: int, changes: dict[str, Any]) -> dict:
+        response = await self._request(
+            "PATCH", f"/api/correspondents/{correspondent_id}/", json=changes, max_attempts=1
+        )
+        response.raise_for_status()
+        data = response.json()
+        if not isinstance(data, dict):
+            raise PaperlessError("Paperless returned an invalid correspondent.")
+        return data
 
     async def create_correspondent(self, name: str) -> dict:
         """Create a Paperless correspondent."""

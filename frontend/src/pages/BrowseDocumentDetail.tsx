@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { ChevronLeft, ChevronRight, TriangleAlert } from 'lucide-react';
 import { Link, useLocation, useNavigate, useParams } from 'react-router-dom';
 import DocumentWorkspaceDocumentView from '../components/document-workspace/DocumentWorkspaceDocumentView';
+import { ocrTab } from '../components/document-workspace/OcrTabLabel';
 import DocumentDetailsEditor from '../components/document-workspace/DocumentDetailsEditor';
 import type { IntakeCore } from '../components/document-workspace/documentDetailsModel';
 import useUnsavedWorkspaceWarning from '../components/document-workspace/useUnsavedWorkspaceWarning';
@@ -42,8 +43,13 @@ export function BrowseDocument({ documentId, embedded = false, onDirtyChange, na
   const [core, setCore] = useState<IntakeCore | null>(null);
   const [actions, setActions] = useState<DocumentAction[]>([]);
   const [selectedAction, setSelectedAction] = useState<number | null>(null);
-  const [paymentFocus, setPaymentFocus] = useState<{ actionId: number | null; revision: number } | null>(null);
-  const [tab, setTab] = useState<Tab>('details');
+  const [paymentFocus, setPaymentFocus] = useState<{ actionId: number | null; revision: number } | null>(
+    () => new URLSearchParams(location.search).get('reviewPayment') === '1' ? { actionId: null, revision: 1 } : null,
+  );
+  const [tab, setTab] = useState<Tab>(() => {
+    const params = new URLSearchParams(location.search);
+    return params.get('reviewPayment') === '1' ? 'actions' : params.get('tab') === 'related' ? 'related' : 'details';
+  });
   const [detailsDirty, setDetailsDirty] = useState(false);
   const [actionDirty, setActionDirty] = useState(false);
   const [noteDirty, setNoteDirty] = useState(false);
@@ -200,7 +206,7 @@ export function BrowseDocument({ documentId, embedded = false, onDirtyChange, na
         title: core.document.title,
         context: <>{!embedded ? <Link className="browser-back" to={`/document-views${location.search}`}>Back to documents</Link> : null}<span>Document #{documentId}</span></>,
         date: core.document.created || 'Not set',
-        correspondent: correspondent ? <Link to={`/sources/${correspondent.id}`}>{correspondent.name}</Link> : 'Not set',
+        correspondent: correspondent ? <Link to={`/correspondents-home/${correspondent.id}`}>{correspondent.name}</Link> : 'Not set',
         documentType: documentType?.name || 'Not set',
       }}
       activeTab={tab}
@@ -251,7 +257,7 @@ export function BrowseDocument({ documentId, embedded = false, onDirtyChange, na
         </div> : null}
         {core.paperless_url ? <a className="btn" href={core.paperless_url} target="_blank" rel="noreferrer">Open in Paperless</a> : null}
       </> : undefined}
-      tabs={[{ key: 'details', label: 'Details' }, { key: 'actions', label: 'Actions' }, { key: 'related', label: 'Related' }, { key: 'notes', label: 'Notes' }, { key: 'history', label: 'History' }, { key: 'ocr', label: 'OCR' }]}
+      tabs={[{ key: 'details', label: 'Details' }, { key: 'actions', label: 'Actions' }, { key: 'related', label: 'Related' }, { key: 'notes', label: 'Notes' }, { key: 'history', label: 'History' }, ocrTab(ocr.assessment)]}
     >
       {tab === 'details' ? <DocumentDetailsEditor documentId={documentId} onDirtyChange={setDetailsDirty}
         onSaved={() => void loadCore()} onSaveAndNext={controls ? () => setAdvanceAfterSave(true) : undefined}

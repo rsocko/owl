@@ -6,6 +6,44 @@ import { Badge, Button, Card, ErrorState, PageHeader, SkeletonLoader, StatCard, 
 import { getToastDuration } from '../lib/toast';
 import { CronScheduleEditor } from '../components/CronScheduleEditor';
 import ViewGroupSettings from '../components/ViewGroupSettings';
+import { useCurrencySettings } from '../components/CurrencySettings';
+import SeriesTagProjection from '../components/SeriesTagProjection';
+import { Search } from 'lucide-react';
+import { Link, useLocation } from 'react-router-dom';
+import './Settings.css';
+
+const SETTINGS_GROUPS = [
+  {
+    label: 'General',
+    items: [
+      { id: 'view-groups', label: 'View groups', terms: 'manage document browser views navigation' },
+      { id: 'currency', label: 'Currency', terms: 'default currency code money' },
+    ],
+  },
+  {
+    label: 'Connections',
+    items: [
+      { id: 'paperless', label: 'Paperless', terms: 'connection url api token writeback write metadata' },
+      { id: 'tyrion', label: 'Tyrion', terms: 'insights connection url api token ssl timeout monarch sync payment' },
+      { id: 'llm', label: 'LLM gateway', terms: 'ollama ai model connection url' },
+    ],
+  },
+  {
+    label: 'Documents & automation',
+    items: [
+      { id: 'series-tags', label: 'Series tag projection', terms: 'paperless tags backfill documents' },
+      { id: 'schedules', label: 'Schedules', terms: 'cron scheduler statement discovery gap eob matching action queue related document suggestions payment evidence background checks per run limit enable' },
+      { id: 'action-source', label: 'Action Queue source', terms: 'document source scan mode monitor tags saved view action payment lookback days advanced confidence threshold document limit rate delay remove intake tags resolved' },
+      { id: 'document-types', label: 'Document type mapping', terms: 'paperless statement discovery types' },
+    ],
+  },
+  {
+    label: 'Data',
+    items: [
+      { id: 'storage', label: 'Retention & storage', terms: 'cleanup preview dry run database processing history alerts actions matches discovery days' },
+    ],
+  },
+] as const;
 
 type ToastState = {
   message: string;
@@ -215,6 +253,21 @@ const DEFAULT_RETENTION: RetentionPolicy = {
 };
 
 export default function Settings() {
+  const [settingsQuery, setSettingsQuery] = useState('');
+  const { hash } = useLocation();
+  const activeSection = hash.slice(1);
+  const searchWords = settingsQuery.trim().toLowerCase().split(/\s+/).filter(Boolean);
+  const matchingGroups = SETTINGS_GROUPS.map((group) => ({
+    ...group,
+    items: group.items.filter((item) => {
+      const searchable = `${group.label} ${item.label} ${item.terms}`.toLowerCase();
+      return searchWords.every((word) => searchable.includes(word));
+    }),
+  })).filter((group) => group.items.length > 0);
+
+  const { defaultCurrency, saveCurrency } = useCurrencySettings();
+  const [currencyDraft, setCurrencyDraft] = useState('');
+  const [currencySaving, setCurrencySaving] = useState(false);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [toast, setToast] = useState<ToastState | null>(null);
@@ -229,6 +282,16 @@ export default function Settings() {
   const [scheduleSaving, setScheduleSaving] = useState(false);
   const [retentionSaving, setRetentionSaving] = useState(false);
   const [cleanupRunning, setCleanupRunning] = useState(false);
+
+  useEffect(() => {
+    if (loading || error) return;
+    const target = document.getElementById(activeSection);
+    target?.scrollIntoView?.();
+  }, [activeSection, loading, error]);
+
+  useEffect(() => {
+    if (defaultCurrency) setCurrencyDraft(defaultCurrency);
+  }, [defaultCurrency]);
 
   // Action Queue source settings
   const [aqSourceLoading, setAqSourceLoading] = useState(false);
@@ -414,6 +477,18 @@ export default function Settings() {
       setToast({ message: getErrorMessage(err), tone: 'error' });
     } finally {
       setConnectionSaving(false);
+    }
+  };
+
+  const handleSaveCurrency = async () => {
+    setCurrencySaving(true);
+    try {
+      await saveCurrency(currencyDraft);
+      setToast({ message: 'Default currency saved.', tone: 'success' });
+    } catch (err) {
+      setToast({ message: getErrorMessage(err), tone: 'error' });
+    } finally {
+      setCurrencySaving(false);
     }
   };
 
@@ -658,7 +733,7 @@ export default function Settings() {
     <>
       <PageHeader
         title="Settings"
-        desc="Manage Paperless, Tyrion, the LLM gateway, and scheduled admin jobs."
+        desc="Manage connections, document workflows, and application preferences."
         actions={
           <Button onClick={() => void loadSettings()} disabled={loading || connectionSaving || tyrionSaving || tyrionSyncing || llmSaving || scheduleSaving || llmTesting}>
             Refresh
@@ -668,6 +743,42 @@ export default function Settings() {
 
       {toast && <Toast message={toast.message} tone={toast.tone} onDismiss={() => setToast(null)} />}
 
+      <div className="settings-layout">
+        <aside className="settings-sidebar">
+          <div className="settings-search">
+            <Search size={16} aria-hidden="true" />
+            <input
+              type="search"
+              aria-label="Search settings"
+              placeholder="Find a setting"
+              value={settingsQuery}
+              onChange={(event) => setSettingsQuery(event.target.value)}
+            />
+          </div>
+          <nav aria-label="Settings sections" className="settings-nav">
+            {matchingGroups.map((group) => (
+              <div className="settings-nav-group" key={group.label}>
+                <div className="settings-nav-heading">{group.label}</div>
+                {group.items.map((item) => (
+                  <Link
+                    key={item.id}
+                    to={{ pathname: '/settings', hash: `#${item.id}` }}
+                    className={activeSection === item.id ? 'settings-nav-link active' : 'settings-nav-link'}
+                    aria-current={activeSection === item.id ? 'location' : undefined}
+                    onClick={() => document.getElementById(item.id)?.scrollIntoView?.()}
+                  >
+                    {item.label}
+                  </Link>
+                ))}
+              </div>
+            ))}
+            {matchingGroups.length === 0 && (
+              <p className="settings-no-results" role="status">No settings found. Try a different search.</p>
+            )}
+          </nav>
+        </aside>
+        <div className="settings-content">
+      <h2 className="settings-group-heading">General</h2>
       <div className="section" id="view-groups"><Card title="Manage view groups"><ViewGroupSettings /></Card></div>
 
       {loading ? (
@@ -676,6 +787,8 @@ export default function Settings() {
         <ErrorState message={error} onRetry={() => void loadSettings()} />
       ) : (
         <>
+          <details className="settings-status">
+            <summary>System status</summary>
           <StatGrid>
             <StatCard title="Paperless" metric={paperlessHealth?.status ?? 'unknown'} desc={`${paperlessStats?.document_count ?? 0} docs · ${paperlessStats?.tag_count ?? 0} tags · ${paperlessStats?.correspondent_count ?? 0} correspondents`} status={{ label: paperlessHealth?.status === 'ok' ? 'Connected' : 'Degraded', tone: paperlessHealth?.status === 'ok' ? 'success' : 'warning' }} />
             <StatCard title="Writeback mode" metric={connection.writeToPaperless ? 'Enabled' : 'Read-only'} desc="Controls whether downstream automations can write metadata back to Paperless." status={{ label: connection.writeToPaperless ? 'Writable' : 'Safe mode', tone: connection.writeToPaperless ? 'success' : 'warning' }} />
@@ -683,8 +796,25 @@ export default function Settings() {
             <StatCard title="Tyrion" metric={tyrionConnection.configured ? (tyrionConnection.source === 'configuration' ? 'Configured' : 'Saved') : 'Not configured'} desc={tyrionVerification.message ?? (tyrionConnection.last_synced_at ? `Last synchronized ${parseApiDate(tyrionConnection.last_synced_at).toLocaleString()}` : 'Connection has not been verified in this session.')} status={tyrionStatus} />
             <StatCard title="Enabled schedules" metric={enabledSchedules} desc="The built-in scheduler manages discovery, matching, action processing, and related-document suggestions." />
           </StatGrid>
+          </details>
 
-          <div className="section" style={{ marginTop: 20 }}>
+          <div className="section" id="currency">
+            <Card title="Currency">
+              <div className="form-group">
+                <label htmlFor="default-currency">Default currency</label>
+                <input id="default-currency" value={currencyDraft} maxLength={3}
+                  onChange={(event) => setCurrencyDraft(event.target.value.toUpperCase())} />
+                <div className="text-muted">Three-letter currency code used when a document has no currency.</div>
+              </div>
+              <Button variant="primary" onClick={() => void handleSaveCurrency()}
+                disabled={currencySaving || !defaultCurrency || !/^[A-Z]{3}$/.test(currencyDraft)}>
+                {currencySaving ? 'Saving…' : 'Save currency'}
+              </Button>
+            </Card>
+          </div>
+
+          <h2 className="settings-group-heading">Connections</h2>
+          <div className="section" id="paperless">
             <Card title="Paperless connection" actions={<Badge tone={paperlessHealth?.status === 'ok' ? 'success' : 'warning'}>{paperlessHealth?.status ?? 'unknown'}</Badge>}>
               <div className="form-row">
                 <div className="form-group">
@@ -743,7 +873,7 @@ export default function Settings() {
             </Card>
           </div>
 
-          <div className="section">
+          <div className="section" id="tyrion">
             <Card
               title="Tyrion insights connection"
               actions={
@@ -905,7 +1035,7 @@ export default function Settings() {
             </Card>
           </div>
 
-          <div className="section">
+          <div className="section" id="llm">
             <Card title="LLM gateway" actions={<Badge tone={modelsInfo?.available === true ? 'success' : modelsInfo?.available === false ? 'danger' : 'warning'}>{modelsInfo?.available === true ? 'Model available' : modelsInfo?.available === false ? 'Model missing' : 'Unverified'}</Badge>}>
               <div className="form-row">
                 <div className="form-group">
@@ -968,10 +1098,12 @@ export default function Settings() {
             </Card>
           </div>
 
-          <div className="section">
-            <Card title="Schedules" actions={<Badge tone="info">{`${enabledSchedules} of 5 enabled`}</Badge>}>
+          <h2 className="settings-group-heading">Documents &amp; automation</h2>
+          <div className="section" id="series-tags"><SeriesTagProjection /></div>
+          <div className="section" id="schedules">
+            <Card title="Schedules" actions={<Badge tone="info">{`${enabledSchedules} of 6 enabled`}</Badge>}>
               <div className="text-muted" style={{ fontSize: '0.82rem', marginBottom: 16 }}>
-                Managed by the built-in scheduler. Changes take effect immediately. Background payment check settings persist across restarts; other schedules last until restart.
+                Managed by the built-in scheduler. Changes take effect immediately. Background payment and related-document suggestion settings persist across restarts; other schedules last until restart.
               </div>
 
               <div style={{ display: 'grid', gap: 16 }}>
@@ -1007,6 +1139,11 @@ export default function Settings() {
                     {key === 'payment_evidence_refresh' && (
                       <p className="text-muted" style={{ fontSize: '0.82rem', marginBottom: 12 }}>
                         Searches Tyrion for payment evidence on due obligations. Payment is never completed without confirmation.
+                      </p>
+                    )}
+                    {key === 'relationship_suggestion_prefetch' && (
+                      <p className="text-muted" style={{ fontSize: '0.82rem', marginBottom: 12 }}>
+                        Finds related and possible duplicate documents for review without creating links.
                       </p>
                     )}
                     <div className="form-row" style={{ gridTemplateColumns: '1fr' }}>
@@ -1056,7 +1193,7 @@ export default function Settings() {
             </Card>
           </div>
 
-          <div className="section">
+          <div className="section" id="action-source">
             <Card
               title="Action Queue — Document Source"
               actions={<Badge tone="info">{aqSource.scan_mode === 'tags' ? `Tags: ${aqSource.monitor_tags.join(', ')}` : 'Saved view'}</Badge>}
@@ -1233,7 +1370,7 @@ export default function Settings() {
             </Card>
           </div>
 
-          <div className="section">
+          <div className="section" id="document-types">
             <Card
               title="Document type mapping"
               actions={
@@ -1309,7 +1446,8 @@ export default function Settings() {
             </Card>
           </div>
 
-          <div className="section">
+          <h2 className="settings-group-heading">Data</h2>
+          <div className="section" id="storage">
             <Card title="Data retention & storage" actions={<Badge tone="info">{storageStats?.total_size_human ?? (storageStats?.total_size_bytes ? `${(storageStats.total_size_bytes / 1_048_576).toFixed(1)} MB` : 'Storage unknown')}</Badge>}>
               <div className="text-muted" style={{ fontSize: '0.82rem', marginBottom: 16 }}>
                 Set any value to 0 to keep records forever. Cleanup permanently deletes stale records past the
@@ -1400,6 +1538,8 @@ export default function Settings() {
           </div>
         </>
       )}
+        </div>
+      </div>
     </>
   );
 }

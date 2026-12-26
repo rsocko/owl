@@ -1,0 +1,37 @@
+.series-tag-projection {
+  max-width: 76ch;
+  overflow-wrap: anywhere;
+}
+
+.series-tag-projection p {
+  margin: 0 0 12px;
+}
+
+.series-tag-projection section {
+  border-top: 1px solid var(--border);
+  margin-top: 22px;
+  padding-top: 18px;
+}
+
+.series-tag-projection h3 {
+  font-size: 0.95rem;
+  margin: 0 0 8px;
+}
+
+.series-tag-toggle {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-weight: 600;
+  margin: 16px 0;
+}
+
+.series-tag-toggle input { width: auto; }
+.series-tag-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.series-tag-warning, .series-tag-error { padding: 10px 12px; border: 1px solid var(--border); border-radius: var(--radius-sm); }
+.series-tag-error { color: var(--danger, #b42318); }
+.series-tag-preview, .series-tag-confirm { margin-top: 12px; padding: 12px; background: var(--surface-hover); border-radius: var(--radius-sm); }
+.series-tag-preview button + button { margin-inline-start: 8px; }
+.series-tag-items { list-style: none; padding: 0; margin: 0; }
+.series-tag-items > li { border-top: 1px solid var(--border); padding: 14px 0; }
+.series-tag-item-heading { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 8px; }

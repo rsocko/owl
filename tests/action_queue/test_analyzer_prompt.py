@@ -21,6 +21,43 @@ class TestPromptBuildingWithIntegerTags:
             return OllamaAnalyzer()
 
     @pytest.mark.asyncio
+    async def test_requests_covered_period_in_existing_analysis_call(self, analyzer):
+        analyzer.covered_date_ai_enabled = True
+        response = {
+            "actions": [],
+            "covered_period": {
+                "start_date": "2026-01-01",
+                "end_date": "2026-01-31",
+                "citation": "Statement period: January 1, 2026 to January 31, 2026",
+            },
+            "document_assessment": {"requires_action": False},
+        }
+        with patch(
+            "doc_intelligence_hub.modules.action_queue.analyzer.chat_json", new_callable=AsyncMock
+        ) as mock_chat:
+            mock_chat.return_value = response
+            result = await analyzer.analyze_document(
+                {
+                    "id": 17,
+                    "title": "Synthetic statement",
+                    "content": response["covered_period"]["citation"],
+                }
+            )
+        mock_chat.assert_awaited_once()
+        assert '"covered_period"' in mock_chat.await_args.args[0]
+        assert result["covered_period"] == response["covered_period"]
+        assert result["actions"] == []
+
+    @pytest.mark.asyncio
+    async def test_omits_covered_period_prompt_when_disabled(self, analyzer):
+        with patch(
+            "doc_intelligence_hub.modules.action_queue.analyzer.chat_json", new_callable=AsyncMock
+        ) as mock_chat:
+            mock_chat.return_value = {"actions": [], "document_assessment": {}}
+            await analyzer.analyze_document({"id": 18, "content": "Synthetic document text"})
+        assert "covered_period" not in mock_chat.await_args.args[0]
+
+    @pytest.mark.asyncio
     @pytest.mark.parametrize(
         ("content", "expected"),
         [

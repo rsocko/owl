@@ -3,10 +3,13 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import json
-from datetime import date
+import logging
+import sqlite3
+from datetime import date, datetime
 from typing import Annotated, Literal
 
-from fastapi import APIRouter, Query, Request, Response
+import httpx
+from fastapi import APIRouter, BackgroundTasks, Query, Request, Response
 
 from doc_intelligence_hub.api.routers import (
     load_statement_config_from_request,
@@ -24,8 +27,19 @@ from doc_intelligence_hub.core.paperless import (
     ResolvedMetadataSchema,
     resolve_metadata_value,
 )
-from doc_intelligence_hub.modules.document_sources.database import SourceDatabase
+from doc_intelligence_hub.core.resilience import CircuitOpenError, PaperlessError
+from doc_intelligence_hub.modules.document_sources.activity import source_activity
+from doc_intelligence_hub.modules.document_sources.covered_dates_store import (
+    CoveredDatesStore,
+    source_revision,
+)
+from doc_intelligence_hub.modules.document_sources.database import (
+    CoverageAssignmentConflict,
+    SourceDatabase,
+)
+from doc_intelligence_hub.modules.document_sources.icons import normalize_uploaded_icon
 from doc_intelligence_hub.modules.document_sources.models import (
+    AttachStandaloneExpectation,
     CoverageEvaluationRequest,
     CoverageGraceExtension,
     CoverageNearMatch,
@@ -45,14 +59,47 @@ from doc_intelligence_hub.modules.document_sources.models import (
     ExternalSignalQueueItem,
     ExternalSignalRelationship,
     ExternalSignalRelationshipUpdate,
+    GuidedSeriesSetup,
+    GuidedSeriesSetupResult,
+    PaperlessCorrespondentFields,
+    PaperlessCorrespondentSettings,
+    PaperlessCorrespondentUpdate,
+    RecognitionReview,
     SeriesAnalysisDismiss,
+    SeriesCorrection,
+    SeriesCorrectionApply,
     SeriesMemberPeriod,
     SeriesMembersAdd,
     SeriesSuggestionDismiss,
+    SourceCandidateDismissal,
+    SourceCandidateDismissRequest,
+    SourceCategoryUpdate,
+    SourceDocumentExclusion,
+    SourceDocumentExclusionCreateRequest,
+    SourceDocumentExclusionRestoreRequest,
+    SourceMetadataUpdate,
+    SourcePayeeSuggestionConfirm,
+    SourcePayeeSuggestionDismiss,
     SourceReopenRequest,
+    SourceSeriesAIRequest,
+    SourceSeriesAIResult,
     SourceSeriesAnalysisDocument,
     SourceSeriesAnalysisRequest,
     SourceSeriesAnalysisResult,
+    WebsiteLookupApply,
+    WebsiteLookupSettingUpdate,
+)
+from doc_intelligence_hub.modules.document_sources.payee_suggestions import payee_suggestions
+from doc_intelligence_hub.modules.document_sources.recognition import review_recognition
+from doc_intelligence_hub.modules.document_sources.website_lookup import (
+    WebsiteLookupError,
+    lookup_website,
+)
+from doc_intelligence_hub.modules.statements.correspondent_ai import (
+    AI_DISCLOSURE,
+    EXCERPT_LENGTH,
+    InvalidAIProposal,
+    propose_series,
 )
 from doc_intelligence_hub.modules.statements.correspondent_analysis import (
     analyze_correspondent_policy,
@@ -61,6 +108,7 @@ from doc_intelligence_hub.modules.statements.correspondent_models import (
     AcquisitionSource,
     AcquisitionSourceCreate,
     AcquisitionSourceUpdate,
+    CandidateOverride,
     ExpectationPolicyPreview,
     PolicyApplyRequest,
     PolicyApplyResponse,
@@ -72,17 +120,77 @@ from doc_intelligence_hub.modules.statements.correspondent_models import (
 from doc_intelligence_hub.modules.statements.database import Database
 from doc_intelligence_hub.modules.statements.models import DocumentRecord
 from doc_intelligence_hub.modules.statements.paperless import build_document_records
+from doc_intelligence_hub.modules.statements.payee_review import (
+    PayeeReviewAction,
+    PayeeReviewService,
+)
 from doc_intelligence_hub.modules.statements.policy_corrections import apply_policy_operations
 from doc_intelligence_hub.modules.statements.policy_evaluation import evaluate_expectation_policy
 from doc_intelligence_hub.modules.statements.utils import normalize_title
 
 router = APIRouter(prefix="/api", tags=["document-sources"])
+logger = logging.getLogger(__name__)
 
 
-async def _source_documents(client: PaperlessClient, correspondent_id: int) -> list[DocumentRecord]:
+def _paperless_correspondent_fields(
+    data: dict, correspondent_id: int
+) -> PaperlessCorrespondentFields:
+    if data.get("id") != correspondent_id or isinstance(data.get("id"), bool):
+        raise ValueError("Paperless returned an invalid correspondent.")
+    return PaperlessCorrespondentFields.model_validate(
+        {key: data.get(key) for key in ("name", "match", "matching_algorithm", "is_insensitive")}
+    )
+
+
+def _paperless_correspondent_revision(fields: PaperlessCorrespondentFields) -> str:
+    serialized = json.dumps(
+        fields.model_dump(), sort_keys=True, separators=(",", ":"), ensure_ascii=False
+    )
+    return hashlib.sha256(serialized.encode("utf-8")).hexdigest()
+
+
+def _paperless_settings(
+    fields: PaperlessCorrespondentFields, writes_enabled: bool
+) -> PaperlessCorrespondentSettings:
+    return PaperlessCorrespondentSettings(
+        **fields.model_dump(),
+        revision=_paperless_correspondent_revision(fields),
+        writes_enabled=writes_enabled,
+    )
+
+
+async def _source_documents(
+    client: PaperlessClient,
+    correspondent_id: int,
+    *,
+    selected_ids: set[int] | None = None,
+    recent_limit: int | None = None,
+) -> list[DocumentRecord]:
     correspondents, tags, document_types = await client.fetch_all_metadata()
     raw_documents = await client.list_documents(correspondent_id=correspondent_id)
+    raw_documents = [
+        item for item in raw_documents if item.get("correspondent") == correspondent_id
+    ]
+    if selected_ids is not None:
+        if not selected_ids.issubset({item["id"] for item in raw_documents}):
+            raise_api_error(
+                409,
+                "source_membership_conflict",
+                "Some selected documents are unavailable or no longer belong to this source.",
+            )
+        raw_documents = [item for item in raw_documents if item["id"] in selected_ids]
     schema = await PaperlessMetadataResolver(client).resolve((MetadataFieldKey.ACCOUNT_IDENTIFIER,))
+    if recent_limit is not None:
+        records = build_document_records(
+            raw_documents, correspondents, tags, document_types, metadata_schema=schema
+        )
+        recent_ids = {
+            document.id
+            for document in sorted(
+                records, key=lambda document: (document.created, document.id), reverse=True
+            )[:recent_limit]
+        }
+        raw_documents = [item for item in raw_documents if item["id"] in recent_ids]
     return await _records_with_accounts(
         client, raw_documents, correspondents, tags, document_types, schema
     )
@@ -176,6 +284,24 @@ async def list_source_documents(
         await client.aclose()
 
 
+@router.get("/sources/{correspondent_id}/activity")
+async def get_source_activity(request: Request, correspondent_id: int) -> dict:
+    from doc_intelligence_hub.modules.action_queue.database import get_session
+
+    database = _database(request)
+    client = make_paperless_client(request, timeout=60.0)
+    try:
+        if database.get_source(correspondent_id) is None:
+            raise_api_error(404, "document_source_not_found", "Document source not found.")
+        documents = await client.list_documents(correspondent_id=correspondent_id)
+        ids = {item["id"] for item in documents if item.get("correspondent") == correspondent_id}
+        with get_session() as session:
+            return source_activity(session, ids)
+    finally:
+        database.close()
+        await client.aclose()
+
+
 def _database(request: Request) -> SourceDatabase:
     config = load_statement_config_from_request(request)
     settings = request.app.state.hub_settings
@@ -253,6 +379,162 @@ async def get_document_source(request: Request, correspondent_id: int) -> Docume
         database.close()
 
 
+@router.put("/sources/{correspondent_id}/custom-icon", response_model=DocumentSource)
+async def upload_correspondent_icon(
+    request: Request, correspondent_id: int, expected_updated_at: datetime
+) -> DocumentSource:
+    data = bytearray()
+    async for chunk in request.stream():
+        if len(data) + len(chunk) > 1024 * 1024:
+            raise_api_error(413, "icon_too_large", "Choose an image no larger than 1 MB.")
+        data.extend(chunk)
+    try:
+        image = normalize_uploaded_icon(bytes(data))
+    except ValueError as exc:
+        raise_api_error(422, "invalid_icon", str(exc))
+    database = _database(request)
+    try:
+        try:
+            return database.save_custom_icon(correspondent_id, expected_updated_at, image)
+        except (KeyError, ValueError) as exc:
+            _domain_error(exc)
+    finally:
+        database.close()
+
+
+@router.get("/sources/{correspondent_id}/custom-icon")
+async def get_correspondent_icon(request: Request, correspondent_id: int) -> Response:
+    database = _database(request)
+    try:
+        image = database.get_custom_icon(correspondent_id)
+        if image is None:
+            raise_api_error(404, "custom_icon_not_found", "No uploaded icon is available.")
+        return Response(
+            image,
+            media_type="image/png",
+            headers={"Cache-Control": "no-store", "X-Content-Type-Options": "nosniff"},
+        )
+    finally:
+        database.close()
+
+
+async def _load_paperless_correspondent(
+    client: PaperlessClient, correspondent_id: int
+) -> PaperlessCorrespondentFields:
+    try:
+        return _paperless_correspondent_fields(
+            await client.get_correspondent(correspondent_id), correspondent_id
+        )
+    except httpx.HTTPStatusError as exc:
+        if exc.response.status_code in {403, 404}:
+            raise_api_error(
+                exc.response.status_code,
+                "paperless_correspondent_unavailable",
+                "Paperless denied access or the correspondent was not found.",
+            )
+        raise_api_error(
+            502,
+            "paperless_correspondent_unavailable",
+            "Paperless could not load correspondent settings.",
+        )
+    except (httpx.HTTPError, CircuitOpenError, PaperlessError, ValueError):
+        raise_api_error(
+            502,
+            "paperless_correspondent_unavailable",
+            "Paperless could not load correspondent settings.",
+        )
+
+
+@router.get(
+    "/sources/{correspondent_id}/paperless-settings", response_model=PaperlessCorrespondentSettings
+)
+async def get_paperless_correspondent_settings(
+    request: Request, correspondent_id: int
+) -> PaperlessCorrespondentSettings:
+    database = _database(request)
+    try:
+        if database.get_source(correspondent_id) is None:
+            raise_api_error(404, "document_source_not_found", "Document source not found.")
+    finally:
+        database.close()
+    client = make_paperless_client(request, timeout=20.0)
+    try:
+        fields = await _load_paperless_correspondent(client, correspondent_id)
+        return _paperless_settings(fields, request.app.state.hub_settings.write_to_paperless)
+    finally:
+        await client.aclose()
+
+
+@router.put(
+    "/sources/{correspondent_id}/paperless-settings", response_model=PaperlessCorrespondentSettings
+)
+async def update_paperless_correspondent_settings(
+    request: Request, correspondent_id: int, body: PaperlessCorrespondentUpdate
+) -> PaperlessCorrespondentSettings:
+    if not request.app.state.hub_settings.write_to_paperless:
+        raise_api_error(403, "paperless_writes_disabled", "Paperless writes are disabled in OWL.")
+    database = _database(request)
+    try:
+        if database.get_source(correspondent_id) is None:
+            raise_api_error(404, "document_source_not_found", "Document source not found.")
+        client = make_paperless_client(request, timeout=20.0)
+        try:
+            before = await _load_paperless_correspondent(client, correspondent_id)
+            if _paperless_correspondent_revision(before) != body.expected_revision:
+                raise_api_error(
+                    409,
+                    "paperless_correspondent_changed",
+                    "Paperless settings changed; reload them before saving.",
+                )
+            desired = PaperlessCorrespondentFields.model_validate(
+                body.model_dump(exclude={"expected_revision"})
+            )
+            changes = {
+                key: value
+                for key, value in desired.model_dump().items()
+                if getattr(before, key) != value
+            }
+            if not changes:
+                return _paperless_settings(before, True)
+            try:
+                result = _paperless_correspondent_fields(
+                    await client.update_correspondent(correspondent_id, changes), correspondent_id
+                )
+                if result != desired:
+                    raise ValueError("Paperless returned different settings.")
+            except httpx.HTTPStatusError as exc:
+                if 400 <= exc.response.status_code < 500:
+                    raise_api_error(
+                        exc.response.status_code,
+                        "paperless_correspondent_rejected",
+                        "Paperless rejected the settings update.",
+                    )
+                raise_api_error(
+                    502,
+                    "paperless_write_unconfirmed",
+                    "Paperless may have saved the settings. Reload Paperless before trying again.",
+                )
+            except (httpx.HTTPError, CircuitOpenError, PaperlessError, ValueError):
+                raise_api_error(
+                    502,
+                    "paperless_write_unconfirmed",
+                    "Paperless may have saved the settings. Reload Paperless before trying again.",
+                )
+            try:
+                database.update_source_name_from_paperless(correspondent_id, result.name)
+            except sqlite3.Error:
+                raise_api_error(
+                    502,
+                    "paperless_saved_local_sync_failed",
+                    "Paperless saved the settings, but OWL could not refresh the correspondent name. Sync sources before trying again.",
+                )
+            return _paperless_settings(result, True)
+        finally:
+            await client.aclose()
+    finally:
+        database.close()
+
+
 @router.put("/sources/{correspondent_id}/disposition", response_model=DocumentSource)
 async def set_source_disposition(
     request: Request, correspondent_id: int, body: DocumentSourceUpdate
@@ -261,6 +543,183 @@ async def set_source_disposition(
     try:
         try:
             return database.update_source(correspondent_id, body)
+        except (KeyError, ValueError) as exc:
+            _domain_error(exc)
+    finally:
+        database.close()
+
+
+@router.put("/sources/{correspondent_id}/category", response_model=DocumentSource)
+async def set_source_category(
+    request: Request, correspondent_id: int, body: SourceCategoryUpdate
+) -> DocumentSource:
+    database = _database(request)
+    try:
+        try:
+            return database.update_source_category(correspondent_id, body)
+        except KeyError as exc:
+            _domain_error(exc)
+    finally:
+        database.close()
+
+
+@router.put("/sources/{correspondent_id}/metadata", response_model=DocumentSource)
+async def set_source_metadata(
+    request: Request, correspondent_id: int, body: SourceMetadataUpdate, background: BackgroundTasks
+) -> DocumentSource:
+    database = _database(request)
+    try:
+        try:
+            source, lookup_id = database.update_source_metadata(correspondent_id, body)
+            if lookup_id and body.website_url:
+                background.add_task(
+                    _run_website_lookup,
+                    database.path,
+                    database.deployment_id,
+                    correspondent_id,
+                    lookup_id,
+                    body.website_url,
+                    True,
+                )
+            return source
+        except (KeyError, ValueError) as exc:
+            _domain_error(exc)
+    finally:
+        database.close()
+
+
+async def _run_website_lookup(
+    path: str,
+    deployment_id: str,
+    correspondent_id: int,
+    lookup_id: str,
+    url: str,
+    include_icon: bool,
+) -> None:
+    database = SourceDatabase(path, deployment_id)
+    try:
+        try:
+            current = database.get_website_lookup(correspondent_id)
+            source = database.get_source(correspondent_id)
+            if not current or current["id"] != lookup_id or not source or source.website_url != url:
+                return
+            if include_icon and source.icon:
+                database.finish_website_lookup(
+                    correspondent_id,
+                    lookup_id,
+                    error="Lookup skipped because an icon is already set.",
+                )
+                return
+            suggestion = await lookup_website(url, include_icon=include_icon)
+            database.finish_website_lookup(
+                correspondent_id,
+                lookup_id,
+                title=suggestion.title,
+                category=suggestion.category,
+                icon=suggestion.icon,
+                warning=suggestion.warning,
+            )
+        except WebsiteLookupError as exc:
+            database.finish_website_lookup(correspondent_id, lookup_id, error=str(exc))
+        except Exception:
+            logger.exception(
+                "Website metadata lookup failed for correspondent %s", correspondent_id
+            )
+            database.finish_website_lookup(
+                correspondent_id, lookup_id, error="Website lookup failed unexpectedly; retry."
+            )
+    finally:
+        database.close()
+
+
+@router.get("/sources/website-lookup/settings")
+async def get_website_lookup_settings(request: Request) -> dict:
+    database = _database(request)
+    try:
+        return {"enabled": database.website_lookup_enabled()}
+    finally:
+        database.close()
+
+
+@router.put("/sources/website-lookup/settings")
+async def set_website_lookup_settings(request: Request, body: WebsiteLookupSettingUpdate) -> dict:
+    database = _database(request)
+    try:
+        database.set_website_lookup_enabled(body.enabled)
+        return {"enabled": body.enabled}
+    finally:
+        database.close()
+
+
+@router.get("/sources/{correspondent_id}/website-lookup")
+async def get_website_lookup(request: Request, correspondent_id: int) -> dict | None:
+    database = _database(request)
+    try:
+        if database.get_source(correspondent_id) is None:
+            raise_api_error(404, "document_source_not_found", "Document source not found.")
+        return database.get_website_lookup(correspondent_id)
+    finally:
+        database.close()
+
+
+@router.post("/sources/{correspondent_id}/website-lookup", status_code=202)
+async def start_website_lookup(
+    request: Request, correspondent_id: int, background: BackgroundTasks
+) -> dict:
+    database = _database(request)
+    try:
+        try:
+            lookup_id, url, include_icon = database.start_website_lookup(correspondent_id)
+            background.add_task(
+                _run_website_lookup,
+                database.path,
+                database.deployment_id,
+                correspondent_id,
+                lookup_id,
+                url,
+                include_icon,
+            )
+            return {"id": lookup_id, "status": "pending"}
+        except (KeyError, ValueError) as exc:
+            _domain_error(exc)
+    finally:
+        database.close()
+
+
+@router.get("/sources/{correspondent_id}/website-lookup/{lookup_id}/icon")
+async def get_website_lookup_icon(
+    request: Request, correspondent_id: int, lookup_id: str
+) -> Response:
+    database = _database(request)
+    try:
+        icon = database.get_website_lookup_icon(correspondent_id, lookup_id)
+        if icon is None:
+            raise_api_error(
+                404, "website_icon_not_found", "No website icon suggestion is available."
+            )
+        return Response(
+            icon,
+            media_type="image/png",
+            headers={"X-Content-Type-Options": "nosniff", "Cache-Control": "no-store"},
+        )
+    finally:
+        database.close()
+
+
+@router.post("/sources/{correspondent_id}/website-lookup/apply", response_model=DocumentSource)
+async def apply_website_lookup(
+    request: Request, correspondent_id: int, body: WebsiteLookupApply
+) -> DocumentSource:
+    database = _database(request)
+    try:
+        try:
+            return database.apply_website_lookup(
+                correspondent_id,
+                body.lookup_id,
+                body.expected_updated_at,
+                use_category=body.use_category,
+                use_icon=body.use_icon,
+            )
         except (KeyError, ValueError) as exc:
             _domain_error(exc)
     finally:
@@ -389,15 +848,19 @@ async def document_series_suggestions(request: Request, document_id: int) -> dic
                         continue
                     reasons = ["Matching masked account identifier"]
                 else:
-                    title = normalize_title(target.title)
-                    if (
-                        not title
-                        or title != normalize_title(evidence.title)
-                        or target.document_type_id is None
-                        or target.document_type_id != evidence.document_type_id
-                    ):
-                        continue
-                    reasons = ["Same document type and title pattern"]
+                    evidence_invoice = invoice_number(item)
+                    if target_invoice and target_invoice == evidence_invoice:
+                        reasons = ["Matching invoice number"]
+                    else:
+                        title = normalize_title(target.title)
+                        if (
+                            not title
+                            or title != normalize_title(evidence.title)
+                            or target.document_type_id is None
+                            or target.document_type_id != evidence.document_type_id
+                        ):
+                            continue
+                        reasons = ["Same document type and title pattern"]
                 fingerprint_data = {
                     "document": document_id,
                     "modified": current.get("modified"),
@@ -537,6 +1000,110 @@ async def recent_series_documents(request: Request, series_id: str) -> list[dict
         await client.aclose()
 
 
+def _reject_excluded_ai_documents(
+    request: Request, database: SourceDatabase, correspondent_id: int, document_ids: list[int]
+) -> None:
+    legacy_database, deployment_id = _legacy_database(request)
+    try:
+        selected = set(document_ids)
+        exclusions = [
+            {"document_id": item["document_id"], "origin": "source"}
+            for item in database.list_source_document_exclusions(correspondent_id)
+            if item["document_id"] in selected
+        ]
+        exclusions.extend(
+            {"document_id": item.document_id, "origin": "legacy"}
+            for item in legacy_database.list_candidate_overrides(deployment_id, correspondent_id)
+            if item.excluded and item.document_id in selected
+        )
+    finally:
+        legacy_database.close()
+    if exclusions:
+        raise_api_error(
+            409,
+            "series_analysis_documents_excluded",
+            "Selected documents were marked not recurring or not in a series. "
+            "Restore all exclusions for those documents before AI analysis, "
+            "or remove them from the selection.",
+            {"exclusions": exclusions},
+        )
+
+
+@router.post(
+    "/sources/{correspondent_id}/series-analysis/ai",
+    response_model=SourceSeriesAIResult,
+)
+async def analyze_source_series_with_ai(
+    request: Request, correspondent_id: int, body: SourceSeriesAIRequest
+) -> SourceSeriesAIResult:
+    database = _database(request)
+    client = make_paperless_client(request, timeout=60.0)
+    try:
+        if database.get_source(correspondent_id) is None:
+            raise_api_error(404, "document_source_not_found", "Document source not found.")
+        _reject_excluded_ai_documents(request, database, correspondent_id, body.document_ids)
+        raw_documents = []
+        for document_id in body.document_ids:
+            document = await client.get_document(document_id)
+            if (
+                document.get("id") != document_id
+                or document.get("correspondent") != correspondent_id
+            ):
+                raise_api_error(
+                    400,
+                    "document_outside_source",
+                    "Every selected document must belong to this source.",
+                )
+            raw_documents.append(document)
+
+        correspondents, tags, document_types = await client.fetch_all_metadata()
+        records = build_document_records(raw_documents, correspondents, tags, document_types)
+        documents = []
+        truncated_ids = []
+        for raw, record in zip(raw_documents, records, strict=True):
+            content = raw.get("content")
+            if content is None:
+                content = await client.get_document_content(record.id)
+            if not isinstance(content, str):
+                raise_api_error(
+                    502, "document_content_unavailable", "Document OCR text is unavailable."
+                )
+            if len(content) > EXCERPT_LENGTH:
+                truncated_ids.append(record.id)
+            documents.append(
+                {
+                    "id": record.id,
+                    "date": record.created.isoformat(),
+                    "document_type": (record.document_type or "")[:100],
+                    "tags": [tag[:100] for tag in record.tags[:20]],
+                    "ocr_excerpt": content[:EXCERPT_LENGTH],
+                }
+            )
+        _reject_excluded_ai_documents(request, database, correspondent_id, body.document_ids)
+        try:
+            groups = await propose_series(documents)
+        except InvalidAIProposal:
+            raise_api_error(502, "invalid_ai_proposal", "The model returned an invalid proposal.")
+        if groups is None:
+            raise_api_error(
+                503, "ai_analysis_unavailable", "The configured LLM could not produce an analysis."
+            )
+        assigned = {document_id for group in groups for document_id in group.document_ids}
+        return SourceSeriesAIResult(
+            groups=groups,
+            unassigned_document_ids=[item for item in body.document_ids if item not in assigned],
+            truncated_document_ids=truncated_ids,
+        )
+    finally:
+        database.close()
+        await client.aclose()
+
+
+@router.get("/sources/series-analysis/ai-disclosure")
+async def source_series_ai_disclosure() -> dict[str, str]:
+    return {"disclosure": AI_DISCLOSURE}
+
+
 @router.get("/series/{series_id}/coverage-periods", response_model=list[CoveragePeriodReview])
 async def series_coverage_periods(
     request: Request,
@@ -556,11 +1123,12 @@ async def series_coverage_periods(
         occurrences = database.evaluate_coverage(
             evaluation_date or as_of, horizon_start, series_id=series_id, horizon_end=as_of
         )
-        period_documents = database.series_period_documents(series_id)
         return [
             CoveragePeriodReview(
                 **occurrence.model_dump(),
-                period_document_ids=period_documents.get(occurrence.period_key, []),
+                period_document_ids=database.series_period_documents(
+                    series_id, occurrence.expectation_id
+                ).get(occurrence.period_key, []),
             )
             for occurrence in occurrences
             if occurrence.state != "unmonitored" and occurrence.state != "cancelled"
@@ -578,6 +1146,17 @@ async def analyze_source_series(
     correspondent_id: int,
     body: SourceSeriesAnalysisRequest | None = None,
 ) -> SourceSeriesAnalysisResult:
+    return await _analyze_source_series(request, correspondent_id, body)
+
+
+async def _analyze_source_series(
+    request: Request,
+    correspondent_id: int,
+    body: SourceSeriesAnalysisRequest | None = None,
+    *,
+    persist: bool = True,
+    include_dismissed: bool = False,
+) -> SourceSeriesAnalysisResult:
     database = _database(request)
     legacy_database, deployment_id = _legacy_database(request)
     client = make_paperless_client(request, timeout=60.0)
@@ -585,9 +1164,18 @@ async def analyze_source_series(
         source = database.get_source(correspondent_id)
         if source is None:
             raise_api_error(404, "document_source_not_found", "Document source not found.")
-        documents = await _source_documents(client, correspondent_id)
+        body = body or SourceSeriesAnalysisRequest()
+        requested_ids = set(body.document_ids or []) if body.scope == "selected" else None
+        documents = await _source_documents(
+            client,
+            correspondent_id,
+            selected_ids=requested_ids,
+            recent_limit=body.recent_limit
+            if body.scope == "recent" and not body.signal_id
+            else None,
+        )
         signal = None
-        if body and body.signal_id:
+        if body.signal_id:
             signal = next(
                 (
                     item
@@ -616,6 +1204,20 @@ async def analyze_source_series(
                     else any(term in document.title.casefold() for term in terms)
                 )
             ]
+        if body.scope == "selected":
+            assert requested_ids is not None
+            if not requested_ids.issubset({document.id for document in documents}):
+                raise_api_error(
+                    409,
+                    "series_analysis_scope_conflict",
+                    "Some selected documents do not match the requested signal.",
+                )
+            documents = [document for document in documents if document.id in requested_ids]
+            documents.sort(key=lambda document: (document.created, document.id), reverse=True)
+        elif body.scope == "recent":
+            documents = sorted(
+                documents, key=lambda document: (document.created, document.id), reverse=True
+            )[: body.recent_limit]
         existing_series = [
             {
                 "id": item.id,
@@ -626,6 +1228,29 @@ async def analyze_source_series(
             }
             for item in database.list_series(correspondent_id)
         ]
+        linked_signal_ids = database.list_linked_external_signal_ids(correspondent_id)
+        confirmed_account_suffixes = {
+            item.account_last_four
+            for item in legacy_database.list_external_candidates(deployment_id)
+            if item.active
+            and item.kind == "accountStatementCandidate"
+            and item.account_last_four
+            and item.id in linked_signal_ids
+        }
+        overrides = {
+            override.document_id: override
+            for override in legacy_database.list_candidate_overrides(
+                deployment_id, correspondent_id
+            )
+        }
+        for exclusion in database.list_source_document_exclusions(correspondent_id):
+            document_id = exclusion["document_id"]
+            override = overrides.get(document_id)
+            overrides[document_id] = (
+                override.model_copy(update={"excluded": True})
+                if override
+                else CandidateOverride(document_id=document_id, excluded=True)
+            )
         result = analyze_correspondent_policy(
             correspondent_id,
             source.current_name,
@@ -633,15 +1258,22 @@ async def analyze_source_series(
             existing_series,
             account_identifier_extraction_requested=True,
             metadata_first=True,
-            candidate_overrides={
-                override.document_id: override
-                for override in legacy_database.list_candidate_overrides(
-                    deployment_id, correspondent_id
-                )
-            },
+            candidate_overrides=overrides,
+            confirmed_account_suffixes=confirmed_account_suffixes,
+        )
+        dismissed_keys = (
+            set()
+            if include_dismissed
+            else {
+                item["suggestion_key"]
+                for item in database.list_source_candidate_dismissals(correspondent_id)
+            }
         )
         suggestions = [
-            suggestion for suggestion in result.suggestions if suggestion.evidence.sample_size >= 2
+            suggestion
+            for suggestion in result.suggestions
+            if suggestion.evidence.sample_size >= 2
+            and (suggestion.statement_series_id or suggestion.suggestion_key not in dismissed_keys)
         ]
         low_evidence_document_count = len(
             {
@@ -656,11 +1288,15 @@ async def analyze_source_series(
             suggestions=suggestions,
             signal_id=signal.id if signal else None,
             signal_label=signal.display_hint if signal else None,
+            scope=body.scope,
+            scope_document_ids=[document.id for document in documents],
+            recent_limit=body.recent_limit,
             low_evidence_document_count=low_evidence_document_count,
             documents=[_document_evidence(document) for document in documents],
         )
         response.observed_summary.candidate_series_count = len(suggestions)
-        database.save_series_analysis(response)
+        if persist and body.scope == "full":
+            database.save_series_analysis(response)
         return response
     finally:
         database.close()
@@ -682,6 +1318,294 @@ async def get_source_series_analysis(
         if database.get_source(correspondent_id) is None:
             raise_api_error(404, "document_source_not_found", "Document source not found.")
         return database.get_series_analysis(correspondent_id, signal_id)
+    finally:
+        database.close()
+
+
+@router.get(
+    "/sources/{correspondent_id}/series-analysis/candidate-dismissals",
+    response_model=list[SourceCandidateDismissal],
+)
+async def list_source_candidate_dismissals(request: Request, correspondent_id: int) -> list[dict]:
+    database = _database(request)
+    try:
+        if database.get_source(correspondent_id) is None:
+            raise_api_error(404, "document_source_not_found", "Document source not found.")
+        return database.list_source_candidate_dismissals(correspondent_id)
+    finally:
+        database.close()
+
+
+@router.post("/sources/{correspondent_id}/series-analysis/candidate-dismissals", status_code=204)
+async def dismiss_source_candidate(
+    request: Request, correspondent_id: int, body: SourceCandidateDismissRequest
+) -> Response:
+    scope = SourceSeriesAnalysisRequest.model_validate(body.model_dump(exclude={"suggestion_key"}))
+    analysis = await _analyze_source_series(
+        request, correspondent_id, scope, persist=False, include_dismissed=True
+    )
+    suggestion = next(
+        (
+            item
+            for item in analysis.suggestions
+            if item.suggestion_key == body.suggestion_key and item.statement_series_id is None
+        ),
+        None,
+    )
+    if suggestion is None:
+        raise_api_error(
+            409,
+            "series_candidate_changed",
+            "This candidate is no longer available in the requested scope. Analyze again.",
+        )
+    database = _database(request)
+    try:
+        database.dismiss_source_candidate(correspondent_id, suggestion)
+        return Response(status_code=204)
+    finally:
+        database.close()
+
+
+@router.delete("/sources/{correspondent_id}/series-analysis/candidate-dismissals/{suggestion_key}")
+async def restore_source_candidate(
+    request: Request, correspondent_id: int, suggestion_key: str
+) -> dict[str, int]:
+    database = _database(request)
+    try:
+        if database.get_source(correspondent_id) is None:
+            raise_api_error(404, "document_source_not_found", "Document source not found.")
+        return {"restored": database.restore_source_candidate(correspondent_id, suggestion_key)}
+    finally:
+        database.close()
+
+
+@router.get(
+    "/sources/{correspondent_id}/series-analysis/document-exclusions",
+    response_model=list[SourceDocumentExclusion],
+)
+async def list_source_document_exclusions(request: Request, correspondent_id: int) -> list[dict]:
+    database = _database(request)
+    legacy_database, deployment_id = _legacy_database(request)
+    try:
+        if database.get_source(correspondent_id) is None:
+            raise_api_error(404, "document_source_not_found", "Document source not found.")
+        exclusions = database.list_source_document_exclusions(correspondent_id)
+        exclusions.extend(
+            {
+                "document_id": item.document_id,
+                "origin": "legacy",
+                "updated_at": item.updated_at,
+            }
+            for item in legacy_database.list_candidate_overrides(deployment_id, correspondent_id)
+            if item.excluded
+        )
+        return exclusions
+    finally:
+        database.close()
+        legacy_database.close()
+
+
+@router.post("/sources/{correspondent_id}/series-analysis/document-exclusions", status_code=204)
+async def exclude_source_documents(
+    request: Request, correspondent_id: int, body: SourceDocumentExclusionCreateRequest
+) -> Response:
+    database = _database(request)
+    client = make_paperless_client(request, timeout=60.0)
+    try:
+        if database.get_source(correspondent_id) is None:
+            raise_api_error(404, "document_source_not_found", "Document source not found.")
+        raw_documents = await client.list_documents(correspondent_id=correspondent_id)
+        source_ids = {
+            document["id"]
+            for document in raw_documents
+            if document.get("correspondent") == correspondent_id
+        }
+        if not set(body.document_ids).issubset(source_ids):
+            raise_api_error(
+                409,
+                "source_membership_conflict",
+                "Some selected documents are unavailable or no longer belong to this source.",
+            )
+        rule = None
+        if body.create_rule:
+            example = next(doc for doc in raw_documents if doc.get("id") == body.document_ids[0])
+            title = example.get("title")
+            document_type = example.get("document_type")
+            normalized = normalize_title(title) if isinstance(title, str) else ""
+            if (
+                not normalized
+                or not isinstance(document_type, int)
+                or isinstance(document_type, bool)
+                or document_type <= 0
+            ):
+                raise_api_error(
+                    422,
+                    "exclusion_rule_evidence_missing",
+                    "A reusable rule requires an example with a title and document type.",
+                )
+            rule = {
+                "example_document_id": body.document_ids[0],
+                "example_title": title,
+                "normalized_title": normalized,
+                "document_type_id": document_type,
+            }
+        database.set_source_document_exclusions(correspondent_id, body.document_ids, rule)
+        return Response(status_code=204)
+    finally:
+        database.close()
+        await client.aclose()
+
+
+@router.get("/sources/{correspondent_id}/series-analysis/exclusion-rules")
+async def source_exclusion_rule_suggestions(request: Request, correspondent_id: int) -> dict:
+    database = _database(request)
+    client = make_paperless_client(request, timeout=60.0)
+    try:
+        if database.get_source(correspondent_id) is None:
+            raise_api_error(404, "document_source_not_found", "Document source not found.")
+        rules = database.list_source_exclusion_rules(correspondent_id)
+        dismissed = database.list_source_exclusion_rule_dismissals(correspondent_id)
+        dismissed_keys = {(item["rule_id"], item["document_id"]) for item in dismissed}
+        suggestions = []
+        missing_added = False
+        if rules:
+            documents = await client.list_documents(correspondent_id=correspondent_id)
+            for document in documents:
+                if document.get("correspondent") != correspondent_id:
+                    continue
+                title, document_type, added = (
+                    document.get("title"),
+                    document.get("document_type"),
+                    document.get("added"),
+                )
+                if (
+                    not isinstance(title, str)
+                    or not isinstance(document_type, int)
+                    or isinstance(document_type, bool)
+                ):
+                    continue
+                try:
+                    added_at = datetime.fromisoformat(added.replace("Z", "+00:00"))
+                    if added_at.utcoffset() is None:
+                        raise ValueError("Added date has no timezone")
+                except (AttributeError, TypeError, ValueError):
+                    missing_added = True
+                    continue
+                normalized = normalize_title(title)
+                for rule in rules:
+                    if (
+                        document["id"] != rule["example_document_id"]
+                        and document_type == rule["document_type_id"]
+                        and normalized == rule["normalized_title"]
+                        and added_at > datetime.fromisoformat(rule["created_at"])
+                        and (rule["id"], document["id"]) not in dismissed_keys
+                    ):
+                        suggestions.append(
+                            {
+                                "document_id": document["id"],
+                                "rule_id": rule["id"],
+                                "example_title": rule["example_title"],
+                            }
+                        )
+        return {
+            "rules": [
+                {
+                    "id": rule["id"],
+                    "example_title": rule["example_title"],
+                    "created_at": rule["created_at"],
+                }
+                for rule in rules
+            ],
+            "suggestions": suggestions,
+            "dismissed": dismissed,
+            "missing_added": missing_added,
+        }
+    finally:
+        database.close()
+        await client.aclose()
+
+
+@router.delete("/sources/{correspondent_id}/series-analysis/exclusion-rules/{rule_id}")
+async def delete_source_exclusion_rule(
+    request: Request, correspondent_id: int, rule_id: str
+) -> dict:
+    database = _database(request)
+    try:
+        if database.get_source(correspondent_id) is None:
+            raise_api_error(404, "document_source_not_found", "Document source not found.")
+        return {"deleted": database.delete_source_exclusion_rule(correspondent_id, rule_id)}
+    finally:
+        database.close()
+
+
+@router.post(
+    "/sources/{correspondent_id}/series-analysis/exclusion-rules/{rule_id}/dismiss/{document_id}"
+)
+async def dismiss_source_exclusion_rule(
+    request: Request, correspondent_id: int, rule_id: str, document_id: int
+) -> Response:
+    current = await source_exclusion_rule_suggestions(request, correspondent_id)
+    if not any(
+        item["rule_id"] == rule_id and item["document_id"] == document_id
+        for item in current["suggestions"]
+    ):
+        raise_api_error(
+            409, "exclusion_suggestion_changed", "This suggestion changed; reload and review it."
+        )
+    database = _database(request)
+    try:
+        try:
+            database.dismiss_source_exclusion_rule(correspondent_id, rule_id, document_id)
+        except sqlite3.IntegrityError:
+            raise_api_error(
+                409, "exclusion_suggestion_changed", "This rule changed; reload and review it."
+            )
+        return Response(status_code=204)
+    finally:
+        database.close()
+
+
+@router.delete(
+    "/sources/{correspondent_id}/series-analysis/exclusion-rules/{rule_id}/dismiss/{document_id}"
+)
+async def restore_source_exclusion_rule_suggestion(
+    request: Request, correspondent_id: int, rule_id: str, document_id: int
+) -> dict:
+    database = _database(request)
+    try:
+        if database.get_source(correspondent_id) is None:
+            raise_api_error(404, "document_source_not_found", "Document source not found.")
+        return {
+            "restored": database.restore_source_exclusion_rule_suggestion(
+                correspondent_id, rule_id, document_id
+            )
+        }
+    finally:
+        database.close()
+
+
+@router.delete("/sources/{correspondent_id}/series-analysis/document-exclusions")
+async def restore_source_documents(
+    request: Request, correspondent_id: int, body: SourceDocumentExclusionRestoreRequest
+) -> dict[str, int]:
+    database = _database(request)
+    try:
+        if database.get_source(correspondent_id) is None:
+            raise_api_error(404, "document_source_not_found", "Document source not found.")
+        if body.origin == "source":
+            restored = database.restore_source_document_exclusions(
+                correspondent_id, body.document_ids
+            )
+        else:
+            legacy_database, _ = _legacy_database(request)
+            try:
+                legacy_database.connect()
+            finally:
+                legacy_database.close()
+            restored = database.restore_legacy_document_exclusions(
+                correspondent_id, body.document_ids
+            )
+        return {"restored": restored}
     finally:
         database.close()
 
@@ -711,6 +1635,59 @@ async def dismiss_source_series_candidate(
         legacy_database.close()
 
 
+@router.post("/series/setup", response_model=GuidedSeriesSetupResult, status_code=201)
+async def setup_document_series(
+    request: Request, body: GuidedSeriesSetup
+) -> GuidedSeriesSetupResult:
+    database = _database(request)
+    try:
+        try:
+            existing = database.find_guided_setup(body)
+            if existing is not None:
+                return existing
+            if body.series.document_ids:
+                client = make_paperless_client(request, timeout=60.0)
+                try:
+                    documents = await client.list_documents(
+                        correspondent_id=body.series.source_correspondent_id
+                    )
+                finally:
+                    await client.aclose()
+                if not set(body.series.document_ids).issubset({item["id"] for item in documents}):
+                    raise ValueError("selected documents no longer belong to this source")
+            return database.create_guided_setup(body)
+        except (KeyError, ValueError) as exc:
+            _domain_error(exc)
+    finally:
+        database.close()
+
+
+@router.get("/series/setup-requests/{request_id}", response_model=GuidedSeriesSetupResult)
+async def get_series_setup_request(request: Request, request_id: str) -> GuidedSeriesSetupResult:
+    database = _database(request)
+    try:
+        result = database.get_guided_setup(request_id)
+        if result is None:
+            raise_api_error(404, "series_setup_not_found", "Series setup request not found.")
+        return result
+    finally:
+        database.close()
+
+
+@router.post("/series/{series_id}/attach-expectation", response_model=DocumentExpectation)
+async def attach_standalone_expectation(
+    request: Request, series_id: str, body: AttachStandaloneExpectation
+) -> DocumentExpectation:
+    database = _database(request)
+    try:
+        try:
+            return database.attach_standalone_expectation(series_id, body.expectation_id)
+        except (KeyError, ValueError) as exc:
+            _domain_error(exc)
+    finally:
+        database.close()
+
+
 @router.post("/series", response_model=DocumentSeries, status_code=201)
 async def create_document_series(request: Request, body: DocumentSeriesCreate) -> DocumentSeries:
     database = _database(request)
@@ -730,11 +1707,76 @@ async def update_document_series(
     database = _database(request)
     try:
         try:
+            if body.paid_from_account_id is not None:
+                legacy_database, deployment_id = _legacy_database(request)
+                try:
+                    accounts = legacy_database.list_external_candidates(deployment_id)
+                    if not any(
+                        item.id == body.paid_from_account_id
+                        and item.active
+                        and item.kind == "accountStatementCandidate"
+                        for item in accounts
+                    ):
+                        raise ValueError("Paid From account is unavailable or inactive")
+                finally:
+                    legacy_database.close()
             return database.update_series(series_id, body)
         except (KeyError, ValueError) as exc:
             _domain_error(exc)
     finally:
         database.close()
+
+
+@router.post("/series/{series_id}/correction/preview")
+async def preview_series_correction(
+    request: Request, series_id: str, body: SeriesCorrection
+) -> dict:
+    database = _database(request)
+    try:
+        try:
+            await _validate_correction_source(request, database, series_id, body)
+            return database.preview_series_correction(series_id, body)
+        except (KeyError, ValueError) as exc:
+            _domain_error(exc)
+    finally:
+        database.close()
+
+
+@router.post("/series/{series_id}/correction/apply")
+async def apply_series_correction(
+    request: Request, series_id: str, body: SeriesCorrectionApply
+) -> dict:
+    database = _database(request)
+    try:
+        try:
+            await _validate_correction_source(request, database, series_id, body.correction)
+            return database.apply_series_correction(
+                series_id, body.correction, body.preview, body.resolutions
+            )
+        except (KeyError, ValueError) as exc:
+            _domain_error(exc)
+    finally:
+        database.close()
+
+
+async def _validate_correction_source(
+    request: Request, database: SourceDatabase, series_id: str, correction: SeriesCorrection
+) -> None:
+    if correction.operation == "remove":
+        return
+    series = database.get_series(series_id)
+    if series is None:
+        raise KeyError("document_series_not_found")
+    client = make_paperless_client(request, timeout=60.0)
+    try:
+        documents = await client.list_documents(correspondent_id=series.source_correspondent_id)
+        if not set(correction.document_ids).issubset({document["id"] for document in documents}):
+            raise ValueError(
+                "A selected document is unavailable or no longer belongs to this source. "
+                "Refresh and check Paperless before moving it."
+            )
+    finally:
+        await client.aclose()
 
 
 @router.put("/series/{series_id}/members/{document_id}/period", status_code=204)
@@ -752,7 +1794,10 @@ async def record_series_member_period(
                 document_id,
                 body.document_date,
                 body.period_key,
+                replace_existing=body.replace_existing,
             )
+        except CoverageAssignmentConflict as exc:
+            raise_api_error(409, exc.code, str(exc))
         except (KeyError, ValueError) as exc:
             _domain_error(exc)
         return Response(status_code=204)
@@ -1049,13 +2094,136 @@ async def list_external_signals(
         legacy_database.close()
 
 
+@router.get(
+    "/sources/{correspondent_id}/payee-suggestions",
+)
+async def list_source_payee_suggestions(request: Request, correspondent_id: int) -> dict:
+    source_database = _database(request)
+    legacy_database, deployment_id = _legacy_database(request)
+    service = PayeeReviewService(legacy_database, deployment_id)
+    try:
+        source = source_database.get_source(correspondent_id)
+        if source is None:
+            raise_api_error(404, "document_source_not_found", "Document source not found.")
+        active_accounts = {
+            item.id
+            for item in legacy_database.list_external_candidates(deployment_id)
+            if item.active and item.kind == "accountStatementCandidate"
+        }
+        linked_accounts = source_database.list_linked_external_signal_ids(correspondent_id)
+        dismissed = source_database.list_payee_suggestion_dismissals(correspondent_id)
+        result = payee_suggestions(
+            service,
+            source,
+            active_accounts & linked_accounts,
+            {(item["candidate_id"], item["basis"]) for item in dismissed},
+        )
+        return {**result, "dismissed": dismissed, "source_updated_at": source.updated_at}
+    finally:
+        source_database.close()
+        service.close()
+
+
+@router.post(
+    "/sources/{correspondent_id}/payee-suggestions/{candidate_id}/dismiss",
+    status_code=204,
+)
+async def dismiss_source_payee_suggestion(
+    request: Request, correspondent_id: int, candidate_id: str, body: SourcePayeeSuggestionDismiss
+) -> Response:
+    result = await list_source_payee_suggestions(request, correspondent_id)
+    item = next(
+        (
+            item
+            for item in result["suggestions"]
+            if item["id"] == candidate_id and item["basis"] == body.basis
+        ),
+        None,
+    )
+    if item is None:
+        raise_api_error(409, "payee_suggestion_changed", "Payee suggestion changed; reload it.")
+    database = _database(request)
+    try:
+        database.set_payee_suggestion_dismissal(
+            correspondent_id, candidate_id, body.basis, item["display_hint"]
+        )
+        return Response(status_code=204)
+    finally:
+        database.close()
+
+
+@router.delete(
+    "/sources/{correspondent_id}/payee-suggestions/{candidate_id}/dismiss/{basis}",
+)
+async def restore_source_payee_suggestion(
+    request: Request,
+    correspondent_id: int,
+    candidate_id: str,
+    basis: Literal["linked_account", "name_only"],
+) -> dict:
+    database = _database(request)
+    try:
+        if database.get_source(correspondent_id) is None:
+            raise_api_error(404, "document_source_not_found", "Document source not found.")
+        return {
+            "restored": database.restore_payee_suggestion(correspondent_id, candidate_id, basis)
+        }
+    finally:
+        database.close()
+
+
+@router.post(
+    "/sources/{correspondent_id}/payee-suggestions/{candidate_id}/confirm",
+)
+async def confirm_source_payee_suggestion(
+    request: Request, correspondent_id: int, candidate_id: str, body: SourcePayeeSuggestionConfirm
+) -> dict:
+    source_database = _database(request)
+    legacy_database, deployment_id = _legacy_database(request)
+    service = PayeeReviewService(legacy_database, deployment_id)
+    try:
+        source = source_database.get_source(correspondent_id)
+        if source is None:
+            raise_api_error(404, "document_source_not_found", "Document source not found.")
+        try:
+            if source.updated_at != body.source_updated_at:
+                raise ValueError("Correspondent changed; reload suggestions before confirming.")
+            current = await list_source_payee_suggestions(request, correspondent_id)
+            if not any(
+                item["id"] == candidate_id and item["basis"] == body.basis
+                for item in current["suggestions"]
+            ):
+                raise ValueError("Payee suggestion changed; reload before confirming.")
+            action = (
+                PayeeReviewAction(document_decision=body.document_decision)
+                if body.document_decision
+                else None
+            )
+            result = service.review(
+                candidate_id,
+                action,
+                append_correspondent_id=correspondent_id,
+                expected_source_as_of=body.source_as_of,
+                expected_reviewed_at=body.reviewed_at,
+            )
+            return {"id": result.id, "document_decision": result.document_decision}
+        except (KeyError, ValueError) as exc:
+            _domain_error(exc)
+    finally:
+        source_database.close()
+        service.close()
+
+
 @router.post("/coverage/evaluate", response_model=list[CoverageOccurrence])
 async def evaluate_document_coverage(
     request: Request, body: CoverageEvaluationRequest
 ) -> list[CoverageOccurrence]:
     database = _database(request)
     try:
-        return database.evaluate_coverage(body.as_of, body.horizon_start)
+        occurrences = database.evaluate_coverage(body.as_of, body.horizon_start)
+        if await _refresh_confirmation_evidence(request, database, occurrences):
+            return database.evaluate_coverage(body.as_of, body.horizon_start)
+        return occurrences
     finally:
         database.close()
 
@@ -1068,7 +2236,10 @@ async def list_document_coverage(
 ) -> list[CoverageOccurrence]:
     database = _database(request)
     try:
-        return database.evaluate_coverage(as_of, horizon_start)
+        occurrences = database.evaluate_coverage(as_of, horizon_start)
+        if await _refresh_confirmation_evidence(request, database, occurrences):
+            return database.evaluate_coverage(as_of, horizon_start)
+        return occurrences
     finally:
         database.close()
 
@@ -1081,6 +2252,8 @@ async def get_coverage_occurrence(request: Request, occurrence_id: str) -> Cover
     database = _database(request)
     try:
         try:
+            detail = database.get_occurrence_detail(occurrence_id)
+            await _refresh_confirmation_evidence(request, database, [detail.occurrence])
             return database.get_occurrence_detail(occurrence_id)
         except (KeyError, ValueError) as exc:
             _domain_error(exc)
@@ -1101,6 +2274,36 @@ async def extend_coverage_occurrence_grace(
     try:
         try:
             return database.extend_occurrence_grace(occurrence_id, body.extend_until)
+        except (KeyError, ValueError) as exc:
+            _domain_error(exc)
+    finally:
+        database.close()
+
+
+@router.post(
+    "/coverage/occurrences/{occurrence_id}/skip",
+    response_model=CoverageOccurrence,
+)
+async def skip_coverage_occurrence(request: Request, occurrence_id: str) -> CoverageOccurrence:
+    database = _database(request)
+    try:
+        try:
+            return database.set_occurrence_skipped(occurrence_id, True)
+        except (KeyError, ValueError) as exc:
+            _domain_error(exc)
+    finally:
+        database.close()
+
+
+@router.delete(
+    "/coverage/occurrences/{occurrence_id}/skip",
+    response_model=CoverageOccurrence,
+)
+async def restore_coverage_occurrence(request: Request, occurrence_id: str) -> CoverageOccurrence:
+    database = _database(request)
+    try:
+        try:
+            return database.set_occurrence_skipped(occurrence_id, False)
         except (KeyError, ValueError) as exc:
             _domain_error(exc)
     finally:
@@ -1129,6 +2332,9 @@ async def list_coverage_near_matches(
             limit=50,
         )
         assigned = database.occurrence_assigned_document_ids()
+        if detail.series is not None:
+            assigned.difference_update(detail.series.document_ids)
+            assigned.update(database.other_series_document_ids(detail.series.id))
         return [
             CoverageNearMatch(
                 document_id=int(item["id"]),
@@ -1140,6 +2346,187 @@ async def list_coverage_near_matches(
             )
             for item in documents
         ]
+    finally:
+        database.close()
+        await client.aclose()
+
+
+async def _recognition_document(
+    client: PaperlessClient, document_id: int, source_id: int
+) -> dict | None:
+    try:
+        document = await client.get_document(document_id)
+    except (httpx.HTTPError, PaperlessError, CircuitOpenError, ValueError) as exc:
+        logger.warning(
+            "Paperless metadata unavailable for document %s: %s", document_id, type(exc).__name__
+        )
+        return None
+    if (
+        not isinstance(document, dict)
+        or type(document.get("id")) is not int
+        or document["id"] != document_id
+    ):
+        logger.warning("Paperless returned invalid metadata for document %s", document_id)
+        return None
+    correspondent = document.get("correspondent")
+    if type(correspondent) is int and correspondent != source_id:
+        raise_api_error(
+            409,
+            "coverage_document_not_eligible",
+            "The selected Paperless document belongs to a different source.",
+        )
+    return document
+
+
+def _recognition_document_date(document: dict | None) -> date | None:
+    raw_date = (document.get("created_date") or document.get("created")) if document else None
+    if not raw_date:
+        return None
+    try:
+        return date.fromisoformat(str(raw_date)[:10])
+    except ValueError:
+        raise_api_error(
+            502, "invalid_document_date", "Paperless returned an invalid document date."
+        )
+
+
+async def _covered_date_snapshot(
+    request: Request,
+    database: SourceDatabase,
+    client: PaperlessClient,
+    document_id: int,
+    document: dict | None,
+) -> dict:
+    config = load_statement_config_from_request(request)
+    store = CoveredDatesStore(config.runtime.database_path, database.deployment_id)
+    try:
+        result = store.get(document_id)
+    finally:
+        store.close()
+    if result is None:
+        return {"input_revision": None, "freshness": "not_analyzed", "candidates": []}
+    snapshot = {
+        "input_revision": result.input_revision,
+        "status": result.status,
+        "ai_status": result.ai_status,
+        "ocr_truncated": result.ocr_truncated,
+        "model_input_truncated": result.model_input_truncated,
+        "candidates": [candidate.model_dump(mode="json") for candidate in result.candidates],
+        "freshness": "unavailable",
+    }
+    if document is None:
+        return snapshot
+    try:
+        current = dict(document)
+        if current.get("content") is None:
+            current["content"] = await client.get_document_content(document_id)
+        if not isinstance(current["content"], str):
+            return snapshot
+        definitions = await client.list_custom_fields()
+        snapshot["freshness"] = (
+            "fresh" if source_revision(current, definitions) == result.source_revision else "stale"
+        )
+    except (httpx.HTTPError, PaperlessError, CircuitOpenError, ValueError) as exc:
+        logger.warning("Covered-date evidence freshness unavailable: %s", type(exc).__name__)
+    return snapshot
+
+
+async def _refresh_confirmation_evidence(
+    request: Request, database: SourceDatabase, occurrences: list[CoverageOccurrence]
+) -> bool:
+    checks = [
+        (occurrence, confirmation)
+        for occurrence in occurrences
+        if occurrence.confirmed_by_user
+        and (confirmation := database.confirmation_evidence(occurrence.id))
+        and not confirmation["review_required"]
+    ]
+    if not checks:
+        return False
+    client = make_paperless_client(request, timeout=30.0)
+    semaphore = asyncio.Semaphore(8)
+
+    async def fetch(document_id: int, needs_covered_dates: bool) -> tuple[dict | None, dict | None]:
+        async with semaphore:
+            try:
+                document = await client.get_document(document_id)
+            except (httpx.HTTPError, PaperlessError, CircuitOpenError, ValueError) as exc:
+                logger.warning("Paperless confirmation recheck unavailable: %s", type(exc).__name__)
+                document = None
+            if not isinstance(document, dict) or document.get("id") != document_id:
+                document = None
+            covered_dates = (
+                await _covered_date_snapshot(request, database, client, document_id, document)
+                if needs_covered_dates
+                else None
+            )
+            return document, covered_dates
+
+    async def bounded_fetch(
+        document_id: int, needs_covered_dates: bool
+    ) -> tuple[dict | None, dict | None]:
+        try:
+            return await asyncio.wait_for(fetch(document_id, needs_covered_dates), timeout=15)
+        except TimeoutError:
+            logger.warning("Paperless confirmation recheck timed out for document %s", document_id)
+            return None, None
+
+    try:
+        unique: dict[int, bool] = {}
+        for _, confirmation in checks:
+            document_id = confirmation["document_id"]
+            saved = json.loads(confirmation["evidence_json"])
+            unique[document_id] = (
+                unique.get(document_id, False) or "covered_dates" in saved["review"]["evidence"]
+            )
+        results = await asyncio.gather(
+            *(bounded_fetch(document_id, needs) for document_id, needs in unique.items())
+        )
+        documents = dict(zip(unique, results, strict=True))
+        for occurrence, confirmation in checks:
+            document, covered_dates = documents[confirmation["document_id"]]
+            database.observe_confirmation_evidence(
+                occurrence.id, confirmation, document, covered_dates
+            )
+    finally:
+        await client.aclose()
+    return True
+
+
+@router.get(
+    "/coverage/occurrences/{occurrence_id}/recognition/{document_id}",
+    response_model=RecognitionReview,
+)
+async def preview_coverage_recognition(
+    request: Request,
+    occurrence_id: str,
+    document_id: int,
+    document_date: date | None = None,
+    use_document_date: bool = False,
+) -> RecognitionReview:
+    if document_id <= 0:
+        raise_api_error(422, "invalid_document_id", "Document ID must be positive.")
+    database = _database(request)
+    client = make_paperless_client(request, timeout=30.0)
+    try:
+        try:
+            detail = database.get_occurrence_detail(occurrence_id)
+        except (KeyError, ValueError) as exc:
+            _domain_error(exc)
+        document = await _recognition_document(
+            client, document_id, detail.occurrence.source_correspondent_id
+        )
+        if use_document_date:
+            document_date = _recognition_document_date(document)
+        covered_dates = await _covered_date_snapshot(
+            request, database, client, document_id, document
+        )
+        return review_recognition(
+            detail.expectation,
+            document,
+            document_date,
+            covered_dates=covered_dates,
+        )
     finally:
         database.close()
         await client.aclose()
@@ -1161,25 +2548,33 @@ async def confirm_coverage_occurrence_document(
             detail = database.get_occurrence_detail(occurrence_id)
         except (KeyError, ValueError) as exc:
             _domain_error(exc)
-        document = await client.get_document(body.document_id)
-        if document.get("correspondent") != detail.occurrence.source_correspondent_id:
-            raise_api_error(
-                409,
-                "coverage_document_not_eligible",
-                "The document no longer belongs to this occurrence source.",
-            )
         try:
-            document_date = date.fromisoformat(
-                str(document.get("created_date") or document.get("created"))[:10]
-            )
+            documents = {}
+            document_dates = {}
+            covered_dates = {}
+            for document_id in {body.document_id, body.primary_document_id}:
+                document = await _recognition_document(
+                    client, document_id, detail.occurrence.source_correspondent_id
+                )
+                documents[document_id] = document
+                document_dates[document_id] = _recognition_document_date(document)
+                covered_dates[document_id] = await _covered_date_snapshot(
+                    request, database, client, document_id, document
+                )
             return database.confirm_occurrence_document(
                 occurrence_id,
                 body.document_id,
-                document_date,
                 body.primary_document_id,
                 body.expected_primary_document_id,
                 body.expected_period_document_ids,
+                documents=documents,
+                document_dates=document_dates,
+                reviewed_recognitions=body.reviewed_recognitions,
+                acknowledged_conflicts=body.acknowledged_conflicts,
+                covered_dates=covered_dates,
             )
+        except CoverageAssignmentConflict as exc:
+            raise_api_error(409, exc.code, str(exc))
         except (KeyError, ValueError) as exc:
             _domain_error(exc)
     finally:
@@ -1203,27 +2598,48 @@ async def reassign_coverage_occurrence_document(
             detail = database.get_occurrence_detail(occurrence_id)
         except (KeyError, ValueError) as exc:
             _domain_error(exc)
-        candidates = await client.list_documents(
-            correspondent_id=detail.occurrence.source_correspondent_id,
-            limit=200,
+        document = await _recognition_document(
+            client, body.document_id, detail.occurrence.source_correspondent_id
         )
-        if body.document_id not in {int(item["id"]) for item in candidates}:
-            raise_api_error(
-                409,
-                "coverage_document_not_eligible",
-                "The selected Paperless document does not belong to this occurrence source.",
-            )
+        covered_dates = await _covered_date_snapshot(
+            request, database, client, body.document_id, document
+        )
         try:
             return database.reassign_occurrence_document(
                 occurrence_id,
                 body.document_id,
                 body.document_date,
+                replace_existing=body.replace_existing,
+                document=document,
+                acknowledged_conflicts=body.acknowledged_conflicts,
+                reviewed_recognition=body.reviewed_recognition,
+                confirm_by_user=body.confirm_by_user,
+                covered_start=body.covered_start,
+                covered_end=body.covered_end,
+                covered_dates=covered_dates,
             )
+        except CoverageAssignmentConflict as exc:
+            raise_api_error(409, exc.code, str(exc))
         except (KeyError, ValueError) as exc:
             _domain_error(exc)
     finally:
         database.close()
         await client.aclose()
+
+
+@router.delete(
+    "/coverage/occurrences/{occurrence_id}/recognition",
+    response_model=CoverageOccurrence,
+)
+async def discard_coverage_recognition(request: Request, occurrence_id: str) -> CoverageOccurrence:
+    database = _database(request)
+    try:
+        try:
+            return database.discard_pending_recognition(occurrence_id)
+        except (KeyError, ValueError) as exc:
+            _domain_error(exc)
+    finally:
+        database.close()
 
 
 @router.delete("/sources/legacy-contract", include_in_schema=False)

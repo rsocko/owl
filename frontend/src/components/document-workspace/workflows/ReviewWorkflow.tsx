@@ -26,11 +26,14 @@ import DocumentWorkspaceDocumentView from '../DocumentWorkspaceDocumentView';
 import DocumentDetailsEditor from '../DocumentDetailsEditor';
 import useUnsavedWorkspaceWarning from '../useUnsavedWorkspaceWarning';
 import DocumentOcrTab from '../tabs/DocumentOcrTab';
+import { ocrTab } from '../OcrTabLabel';
+import { useOcrSummary } from '../../../hooks/useOcrSummary';
 import DocumentRelatedTab from '../tabs/DocumentRelatedTab';
 import DocumentRelationshipsPanel from '../../DocumentRelationshipsPanel';
 import WorkspaceQueueControls from '../WorkspaceQueueControls';
 import CurrencyInput from '../../CurrencyInput';
-import { formatUsdCurrency } from '../../../lib/currency';
+import { formatDocumentCurrency } from '../../../lib/currency';
+import { useCurrencySettings } from '../../CurrencySettings';
 import '../../../styles/document-workspace-review.css';
 import '../../../styles/document-workspace.css';
 
@@ -433,6 +436,7 @@ function ActionCorrectionEditor({
 // ------------------------------------------------------------------
 
 export default function ReviewWorkflow() {
+  const { defaultCurrency } = useCurrencySettings();
   const [searchParams, setSearchParams] = useSearchParams();
   const queryTypeFilter = itemTypeFilterFromQuery(searchParams.get('type'));
   const queryItemId = searchParams.get('item');
@@ -469,6 +473,8 @@ export default function ReviewWorkflow() {
     () => items.find((item) => item.id === selectedId) ?? null,
     [items, selectedId],
   );
+  const ocrSummary = useOcrSummary(selectedItem && ['action_classification', 'ocr_quality_review'].includes(selectedItem.item_type)
+    ? itemDocumentId(selectedItem) : null);
   const detectedActionCorrection = useMemo(
     () => actionCorrectionDraft(selectedItem),
     [selectedItem],
@@ -1303,7 +1309,7 @@ export default function ReviewWorkflow() {
                   tabs={[
                     { key: 'actions', label: 'Actions' },
                     { key: 'metadata', label: 'Details' },
-                    { key: 'ocr', label: 'OCR' },
+                    ocrTab(ocrSummary.assessment),
                     ...(itemDocumentId(selectedItem) ? [{ key: 'related', label: 'Related' }] : []),
                   ]}
                 >
@@ -1330,7 +1336,12 @@ export default function ReviewWorkflow() {
                       </div>
                       <div className="triage-detail-row">
                         <span>Amount</span>
-                        <strong>{formatUsdCurrency(selectedItem.metadata?.amount) || '—'}</strong>
+                        <strong>{formatDocumentCurrency(
+                          typeof selectedItem.metadata?.amount === 'number' || typeof selectedItem.metadata?.amount === 'string'
+                            ? selectedItem.metadata.amount : null,
+                          typeof selectedItem.metadata?.currency === 'string' ? selectedItem.metadata.currency : null,
+                          defaultCurrency,
+                        ) || '—'}</strong>
                       </div>
                     </div>
                     {selectedReviewCanResolve && actionCorrection && (
@@ -1479,7 +1490,7 @@ export default function ReviewWorkflow() {
                     /> : <p>Document details are unavailable for this review item.</p>
                   ) : null}
                   {documentTab === 'ocr' && itemDocumentId(selectedItem) ? (
-                    <DocumentOcrTab documentId={itemDocumentId(selectedItem) as number} />
+                    <DocumentOcrTab documentId={itemDocumentId(selectedItem) as number} state={ocrSummary} />
                   ) : null}
                   {documentTab === 'related' && itemDocumentId(selectedItem) ? (
                     <ReviewRelatedTab item={selectedItem} documentId={itemDocumentId(selectedItem) as number}
@@ -1521,7 +1532,7 @@ export default function ReviewWorkflow() {
                   onTabChange={changeDocumentTab}
                   showCounts={itemDocumentId(selectedItem) !== null}
                   tabs={[
-                    { key: 'ocr', label: 'OCR' },
+                    ocrTab(ocrSummary.assessment),
                     { key: 'metadata', label: 'Details' },
                     ...(itemDocumentId(selectedItem) ? [{ key: 'related', label: 'Related' }] : []),
                   ]}

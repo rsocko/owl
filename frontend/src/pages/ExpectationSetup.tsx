@@ -1,6 +1,6 @@
 import { ArrowLeft, ArrowRight, Check, ChevronDown, FileCheck2, LoaderCircle, ShieldCheck } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
-import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
+import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { Button } from '../components/ui';
 import { endpoints } from '../lib/api';
 import {
@@ -50,7 +50,28 @@ export default function ExpectationSetup() {
   const [acquisitionSourceId, setAcquisitionSourceId] = useState('');
   const [acquisitionNotes, setAcquisitionNotes] = useState('');
   const [tyrionSignalId, setTyrionSignalId] = useState(requestedSignalId);
-  const [signals, setSignals] = useState<Array<{ id: string; display_hint: string; relationship?: { source_correspondent_id?: number | null; expectation_ids: string[] } | null }>>([]);
+  const [existingId, setExistingId] = useState('');
+  const [initialSignalId, setInitialSignalId] = useState('');
+  const [signals, setSignals] = useState<Array<{ id: string; display_hint: string; relationship?: { source_correspondent_id?: number | null; series_ids: string[]; expectation_ids: string[] } | null }>>([]);
+
+  const loadExpectation = (item: DocumentExpectation, signalId: string) => {
+    setExistingId(item.id);
+    setSeriesId(item.series_id ?? '');
+    setName(item.name);
+    setKind(item.kind);
+    setMode(item.expectation_mode);
+    setFrequency(item.cadence?.frequency ?? 'monthly');
+    setExpectedDay(String(item.cadence?.expected_day ?? 28));
+    setGraceDays(String(item.grace_period_days));
+    setDueStart(item.calendar_rule?.due_start ?? '');
+    setDueEnd(item.calendar_rule?.due_end ?? '');
+    setImportance(item.importance);
+    setTitleTemplate(item.title_convention?.template ?? '{correspondent} - {period}');
+    setAcquisitionSourceId(item.acquisition_source_id ?? '');
+    setAcquisitionNotes(item.acquisition_notes ?? '');
+    setTyrionSignalId(signalId);
+    setInitialSignalId(signalId);
+  };
 
   useEffect(() => {
     if (!Number.isFinite(sourceId)) {
@@ -63,14 +84,16 @@ export default function ExpectationSetup() {
       endpoints.documentSources.series(sourceId) as Promise<DocumentSeries[]>,
       endpoints.documentSources.expectations(sourceId) as Promise<DocumentExpectation[]>,
       endpoints.documentSources.acquisitionSources() as Promise<AcquisitionSource[]>,
-      endpoints.documentSources.externalSignals() as Promise<Array<{ id: string; display_hint: string; relationship?: { source_correspondent_id?: number | null; expectation_ids: string[] } | null }>>,
+      endpoints.documentSources.externalSignals() as Promise<Array<{ id: string; display_hint: string; relationship?: { source_correspondent_id?: number | null; series_ids: string[]; expectation_ids: string[] } | null }>>,
     ]).then(([sourceData, seriesData, expectationData, acquisitionData, signalData]) => {
       setSource(sourceData);
       setSeries(seriesData);
       setExpectations(expectationData);
       setAcquisitionSources(acquisitionData);
       setSignals(signalData.filter((signal) => signal.relationship?.source_correspondent_id === sourceId));
-      const requestedExpectation = expectationData.find((item) => item.id === requestedExpectationId);
+      const requestedExpectation = requestedExpectationId
+        ? expectationData.find((item) => item.id === requestedExpectationId)
+        : expectationData.find((item) => requestedSeriesId && item.series_id === requestedSeriesId);
       const selected = seriesData.find((item) => item.id === (requestedExpectation?.series_id ?? requestedSeriesId))
         ?? (!requestedExpectationId ? seriesData.find((item) => item.id === requestedSeriesId) : undefined);
       if (selected) {
@@ -79,22 +102,7 @@ export default function ExpectationSetup() {
         setKind(selected.kind);
       }
       if (requestedExpectation) {
-        setSeriesId(requestedExpectation.series_id ?? '');
-        setName(requestedExpectation.name);
-        setKind(requestedExpectation.kind);
-        setMode(requestedExpectation.expectation_mode);
-        setFrequency(requestedExpectation.cadence?.frequency ?? 'monthly');
-        setExpectedDay(String(requestedExpectation.cadence?.expected_day ?? 28));
-        setGraceDays(String(requestedExpectation.grace_period_days));
-        setDueStart(requestedExpectation.calendar_rule?.due_start ?? '');
-        setDueEnd(requestedExpectation.calendar_rule?.due_end ?? '');
-        setImportance(requestedExpectation.importance);
-        setTitleTemplate(requestedExpectation.title_convention?.template ?? '{correspondent} - {period}');
-        setAcquisitionSourceId(requestedExpectation.acquisition_source_id ?? '');
-        setAcquisitionNotes(requestedExpectation.acquisition_notes ?? '');
-        setTyrionSignalId(
-          signalData.find((signal) => signal.relationship?.expectation_ids.includes(requestedExpectation.id))?.id ?? '',
-        );
+        loadExpectation(requestedExpectation, signalData.find((signal) => signal.relationship?.expectation_ids.includes(requestedExpectation.id))?.id ?? '');
       } else if (requestedExpectationId) {
         setError('The requested expectation does not belong to this document source.');
       }
@@ -104,8 +112,7 @@ export default function ExpectationSetup() {
   const selectedSeries = series.find((item) => item.id === seriesId);
   const monitored = mode === 'recurring' || mode === 'periodic';
   const deadlineMonitored = mode === 'one_off';
-  const existingExpectation = expectations.find((item) => item.id === requestedExpectationId)
-    ?? (seriesId ? expectations.find((item) => item.series_id === seriesId) : undefined);
+  const existingExpectation = expectations.find((item) => item.id === existingId);
   const selectedAcquisition = acquisitionSources.find((item) => item.id === acquisitionSourceId);
   const summary = useMemo(() => ({
     expectation: mode === 'recurring' || mode === 'periodic'
@@ -127,6 +134,12 @@ export default function ExpectationSetup() {
     setSaving(true);
     setError(null);
     try {
+      if (requestedExpectationId && !existingExpectation) {
+        throw new Error('The requested expectation was not found. Return to the source and try again.');
+      }
+      if (existingExpectation && initialSignalId && tyrionSignalId !== initialSignalId) {
+        throw new Error('Changing or removing an existing Tyrion relationship is not supported here. Keep the existing selection.');
+      }
       const policy = {
         name: name.trim(),
         series_id: selectedSeries?.id ?? null,
@@ -188,20 +201,79 @@ export default function ExpectationSetup() {
         kind,
         ...policy,
       };
+      const changes: Record<string, unknown> = {};
+      if (existingExpectation) {
+        if (name !== existingExpectation.name) changes.name = name.trim();
+        if (seriesId !== (existingExpectation.series_id ?? '')) changes.series_id = seriesId || null;
+        if (mode !== existingExpectation.expectation_mode) changes.expectation_mode = mode;
+        if (status !== existingExpectation.status) changes.status = status;
+        if (importance !== existingExpectation.importance) changes.importance = importance;
+        if (graceDays !== String(existingExpectation.grace_period_days)) changes.grace_period_days = Number(graceDays);
+        const frequencyChanged = frequency !== (existingExpectation.cadence?.frequency ?? 'monthly');
+        const dayChanged = expectedDay !== String(existingExpectation.cadence?.expected_day ?? 28);
+        if (monitored && (frequencyChanged || dayChanged)) {
+          changes.cadence = {
+            ...(existingExpectation.cadence ?? { frequency: 'monthly', expected_day: null, availability_delay_days: 0, grace_period_days: 0 }),
+            ...(frequencyChanged ? { frequency } : {}),
+            ...(dayChanged ? { expected_day: expectedDay === '' ? null : Number(expectedDay) } : {}),
+          };
+        }
+        const startChanged = dueStart !== (existingExpectation.calendar_rule?.due_start ?? '');
+        const endChanged = dueEnd !== (existingExpectation.calendar_rule?.due_end ?? '');
+        if (deadlineMonitored && (startChanged || endChanged)) {
+          if (existingExpectation.calendar_rule && existingExpectation.calendar_rule.rule_type !== 'one_off') {
+            throw new Error('This expectation has a different calendar rule. Change it in a dedicated policy editor before setting a one-off window.');
+          }
+          changes.calendar_rule = {
+            ...(existingExpectation.calendar_rule ?? {
+              rule_type: 'one_off',
+              occurrence_id: `${selectedSeries?.id ?? `source-${source.correspondent_id}`}-${dueEnd}`,
+              occurrence_status: 'pending',
+            }),
+            ...(startChanged ? { due_start: dueStart || null } : {}),
+            ...(endChanged ? { due_end: dueEnd || null } : {}),
+          };
+        }
+        if (titleTemplate !== (existingExpectation.title_convention?.template ?? '{correspondent} - {period}')) {
+          changes.title_convention = titleTemplate.trim()
+            ? existingExpectation.title_convention
+              ? { ...existingExpectation.title_convention, template: titleTemplate.trim() }
+              : policy.title_convention
+            : null;
+        }
+        if (acquisitionSourceId !== (existingExpectation.acquisition_source_id ?? '')) changes.acquisition_source_id = acquisitionSourceId || null;
+        if (acquisitionNotes !== (existingExpectation.acquisition_notes ?? '')) changes.acquisition_notes = acquisitionNotes.trim() || null;
+        if (mode !== existingExpectation.expectation_mode) {
+          const nextCadence = 'cadence' in changes ? changes.cadence : existingExpectation.cadence;
+          const nextCalendar = ('calendar_rule' in changes ? changes.calendar_rule : existingExpectation.calendar_rule) as DocumentExpectation['calendar_rule'];
+          const monitoring = existingExpectation.monitoring_mode;
+          const incompatible =
+            ((mode === 'irregular' || mode === 'not_expected') && (nextCadence != null || nextCalendar != null || monitoring !== 'none'))
+            || (mode === 'one_off' && (nextCadence != null || (nextCalendar != null && nextCalendar.rule_type !== 'one_off') || !['none', 'deadline'].includes(monitoring) || (status === 'confirmed' && nextCalendar?.rule_type !== 'one_off')))
+            || ((mode === 'recurring' || mode === 'periodic') && ((status === 'confirmed' && nextCadence == null) || nextCalendar?.rule_type === 'one_off'))
+            || (monitoring === 'deadline' && nextCalendar == null);
+          if (incompatible) {
+            throw new Error('Changing this mode would require clearing or replacing existing cadence, calendar, or monitoring settings. No changes were saved; review those settings separately first.');
+          }
+        }
+      }
       const saved = existingExpectation
-        ? await endpoints.documentSources.updateExpectation(existingExpectation.id, policy) as DocumentExpectation
+        ? Object.keys(changes).length
+          ? await endpoints.documentSources.updateExpectation(existingExpectation.id, changes) as DocumentExpectation
+          : existingExpectation
         : await endpoints.documentSources.createExpectation(body) as DocumentExpectation;
-      if (tyrionSignalId) {
+      if (tyrionSignalId && (!existingExpectation || tyrionSignalId !== initialSignalId)) {
         const signal = signals.find((item) => item.id === tyrionSignalId);
         await endpoints.documentSources.setExternalSignalRelationship(tyrionSignalId, {
           source_correspondent_id: source.correspondent_id,
+          series_ids: signal?.relationship?.series_ids ?? [],
           expectation_ids: Array.from(new Set([...(signal?.relationship?.expectation_ids ?? []), saved.id])),
           resolution: 'linked',
           safe_label: signal?.display_hint ?? null,
           revisit_date: null,
         });
       }
-      if (status === 'confirmed') {
+      if (status === 'confirmed' && !existingExpectation) {
         await endpoints.documentSources.setDisposition(source.correspondent_id, {
           disposition: 'expectations_configured',
           waiting_revisit_date: null,
@@ -231,6 +303,7 @@ export default function ExpectationSetup() {
           <button type="button" onClick={() => navigate(`/sources/${source.correspondent_id}`)}><ArrowLeft /> Source evidence</button>
           <h1>{existingExpectation ? 'Edit expectation' : 'Configure expectation'}</h1>
           <p>{source.current_name}{selectedSeries ? ` · ${selectedSeries.name}` : ''}</p>
+          {!existingExpectation && !selectedSeries ? <Link to={`/sources/${source.correspondent_id}/series/new`}>Try guided series setup</Link> : null}
         </div>
         <ol>
           {STEPS.map((label, index) => (
@@ -259,9 +332,17 @@ export default function ExpectationSetup() {
           {step === 0 ? (
             <>
               <label>Reviewed series <span>Optional</span><select value={seriesId} onChange={(event) => {
-                setSeriesId(event.target.value);
-                const next = series.find((item) => item.id === event.target.value);
-                if (next) { setName(next.name); setKind(next.kind); }
+                const nextId = event.target.value;
+                const existing = !existingExpectation && nextId
+                  ? expectations.find((item) => item.series_id === nextId)
+                  : undefined;
+                if (existing) {
+                  loadExpectation(existing, signals.find((signal) => signal.relationship?.expectation_ids.includes(existing.id))?.id ?? '');
+                } else {
+                  setSeriesId(nextId);
+                  const next = series.find((item) => item.id === nextId);
+                  if (next && !existingExpectation) { setName(next.name); setKind(next.kind); }
+                }
               }}>
                 <option value="">No reviewed series yet</option>
                 {series.map((item) => <option key={item.id} value={item.id}>{item.name} · {item.document_ids.length} documents</option>)}
@@ -306,7 +387,7 @@ export default function ExpectationSetup() {
               </div>
               <details>
                 <summary>Advanced monitoring behavior <ChevronDown /></summary>
-                <p>OWL will require {selectedSeries ? 'series, ' : ''}kind, and calendar-period agreement before a document fulfills an occurrence. Coverage eligibility still requires this source to remain active and disposed as expectations configured.</p>
+                <p>Period confirmation reviews the schedule’s recognition requirements. Coverage eligibility still requires this source to remain active and disposed as expectations configured.</p>
               </details>
             </>
           ) : deadlineMonitored ? (
@@ -324,8 +405,9 @@ export default function ExpectationSetup() {
           {step === 3 ? (
             <>
               <label>Paperless title convention<input value={titleTemplate} onChange={(event) => setTitleTemplate(event.target.value)} /></label>
-              <div className="expectation-note">Allowed fields include <code>{'{correspondent}'}</code>, <code>{'{period}'}</code>, and <code>{'{kind}'}</code>. Tag and document-type IDs remain optional. {selectedSeries ? 'The reviewed series is also required.' : 'Until a series is attached, source and document kind provide the recognition boundary.'}</div>
-              <div className="expectation-evidence"><FileCheck2 /><span><strong>Recognition policy</strong><small>Match {selectedSeries ? 'the reviewed series, ' : `${source.current_name}, `}{humanize(kind).toLowerCase()} kind, and {monitored ? 'calendar period' : selectedSeries ? 'series identity' : 'source identity'}.</small></span></div>
+              <div className="expectation-note">Allowed fields include <code>{'{correspondent}'}</code>, <code>{'{period}'}</code>, and <code>{'{kind}'}</code>. Tag and document-type IDs remain optional. {selectedSeries ? 'The document must already belong to the reviewed series before a period is confirmed.' : 'The document’s Paperless correspondent is checked when reviewing a period match.'}</div>
+              <div className="expectation-evidence"><FileCheck2 /><span><strong>Recognition policy</strong><small>{existingExpectation ? 'Existing recognition requirements are preserved when you save this editor.' : `This schedule requires document kind${monitored || deadlineMonitored ? ' and covered-period' : ''} recognition.`}</small></span></div>
+              <div className="expectation-note">OWL cannot currently verify document kind or covered period from authoritative metadata. If either is required, a proposed period match remains unverified and open for review, not fulfilled or missing, unless you explicitly confirm it was received. Known tag or document-type conflicts require an explicit override.</div>
             </>
           ) : null}
           {step === 4 ? (
@@ -361,13 +443,14 @@ export default function ExpectationSetup() {
             <div><dt>Expectation</dt><dd>{summary.expectation}</dd></div>
             <div><dt>Monitoring</dt><dd>{summary.monitoring}</dd></div>
             <div><dt>Importance</dt><dd>{humanize(importance)}</dd></div>
-            <div><dt>Recognition</dt><dd>{selectedSeries ? `${selectedSeries.name} and ` : `${source.current_name} and `}{humanize(kind).toLowerCase()} kind</dd></div>
+            <div><dt>Recognition</dt><dd>{existingExpectation ? 'Existing requirements are preserved' : `Document kind${monitored || deadlineMonitored ? ' and covered period' : ''} required`}</dd></div>
             <div><dt>Filing</dt><dd>{summary.filing}</dd></div>
             <div><dt>Acquisition</dt><dd>{summary.acquisition}</dd></div>
             <div><dt>Tyrion context</dt><dd>{tyrionSignalId ? signals.find((item) => item.id === tyrionSignalId)?.display_hint : 'No expectation-scoped relationship'}</dd></div>
           </dl>
         </article>
-        <div className="expectation-summary-warning"><strong>Not active until confirmed.</strong> Coverage evaluates only confirmed monitored expectations on an active source disposed as expectations configured.</div>
+        {!existingExpectation ? <p className="expectation-summary-warning">OWL cannot currently verify the required document kind{monitored || deadlineMonitored ? ' or covered period' : ''}. Proposed period matches remain unverified and open for review, not fulfilled or missing, unless you explicitly confirm receipt.</p> : null}
+        <div className="expectation-summary-warning"><strong>Not active until confirmed.</strong> Coverage evaluates only confirmed monitored expectations on an active source disposed as expectations configured. {existingExpectation ? 'Saving an existing expectation does not change the source disposition.' : null}</div>
       </aside>
     </div>
   );

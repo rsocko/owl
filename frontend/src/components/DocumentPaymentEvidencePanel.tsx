@@ -1,8 +1,11 @@
 import { Check, CircleDollarSign, RefreshCw, X } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { endpoints } from '../lib/api';
+import { formatTransactionDate } from '../lib/dateTime';
 import { Button } from './ui';
 import { notifyPaymentReviewChanged } from './document-workspace/paymentReview';
+import PaymentTransactionDate from './PaymentTransactionDate';
+import { useSeriesPaymentPriority } from './useSeriesPaymentPriority';
 
 interface DocumentPaymentCandidate {
   id: string;
@@ -98,6 +101,11 @@ export default function DocumentPaymentEvidencePanel({
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  const { priority, priorityError } = useSeriesPaymentPriority(paymentCheck?.candidates.length ? documentId : undefined);
+  const candidates = paymentCheck?.candidates ?? [];
+  const displayCandidates = priority
+    ? [...candidates].sort((a, b) => Number(priority(b)) - Number(priority(a)))
+    : candidates;
 
   const refresh = async () => {
     const response = await endpoints.actionQueue.documentPaymentCheck(documentId) as {
@@ -233,13 +241,15 @@ export default function DocumentPaymentEvidencePanel({
       {paymentCheck?.candidates.length ? (
         <section className="payment-candidate-results" aria-label="Document payment candidates">
           <strong>{paymentCheck.state === 'multiple_matches' ? 'Candidates requiring review' : 'Transaction candidates'}</strong>
+          {priorityError ? <p role="status">Series payment settings are unavailable; transactions retain Tyrion&apos;s order.</p> : null}
+          {priority && displayCandidates.some(priority) ? <p>Paid From account details are shown first as a hint, not proof of account identity. Tyrion&apos;s scores and suggestions are unchanged.</p> : null}
           <ol>
-            {paymentCheck.candidates.map((candidate) => (
+            {displayCandidates.map((candidate) => (
               <li key={candidate.id}>
                 <div className="payment-candidate">
                   <span>{candidate.payee}</span>
                   <span>{amountLabel(candidate.amount, candidate.currency)}</span>
-                  <span>{candidate.transaction_date} · {candidate.status}</span>
+                  <span><PaymentTransactionDate value={candidate.transaction_date} dueDate={paymentCheck.criteria?.due_date} documentDate={paymentCheck.criteria?.bill_date}> · {candidate.status}</PaymentTransactionDate></span>
                   <span>{candidate.account_display_name}{candidate.account_last_four ? ` · •••• ${candidate.account_last_four}` : ''}</span>
                   <span>{candidate.confidence} · {candidate.score.toFixed(0)}% match score</span>
                 </div>
@@ -262,7 +272,7 @@ export default function DocumentPaymentEvidencePanel({
               <li key={item.transaction_ref}>
                 <CircleDollarSign size={15} aria-hidden="true" />
                 {item.candidate.payee} · {amountLabel(item.candidate.amountMinor / 100, item.candidate.currency)}
-                {' · '}{item.candidate.transactionDate} · {item.candidate.transactionState}
+                {' · '}{formatTransactionDate(item.candidate.transactionDate)} · {item.candidate.transactionState}
               </li>
             ))}
           </ul>

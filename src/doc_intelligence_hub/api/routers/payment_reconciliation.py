@@ -3,26 +3,38 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
+import json
 import logging
 import uuid
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime, timedelta
 from typing import Literal
 
 import httpx
-from fastapi import APIRouter, Depends, HTTPException, Query, Request
-from pydantic import BaseModel, Field
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, Request
+from pydantic import BaseModel, Field, model_validator
+from sqlalchemy import or_
+from sqlalchemy.exc import IntegrityError
 
 from doc_intelligence_hub.api.routers import (
     load_statement_config_from_request,
+    make_paperless_client,
     require_mission_control_auth,
     require_receipt_intake_auth,
 )
+from doc_intelligence_hub.core.resilience import CircuitOpenError, PaperlessError
 from doc_intelligence_hub.modules.action_queue.database import (
     Action,
+    DocumentPaymentCheck,
+    DocumentPaymentEvidenceLink,
+    HistoricalPaymentScanItem,
+    Obligation,
     ObligationPaymentEdge,
     PaymentActionReceipt,
     PaymentEvidence,
     PaymentReconciliationCase,
+    PaymentScanItem,
+    PaymentScanRun,
     get_session,
     init_db,
 )
@@ -42,6 +54,7 @@ from doc_intelligence_hub.modules.action_queue.payment_reconciliation import (
     PaymentReconciliationService,
     PaymentReviewAction,
     PaymentReviewItem,
+    PaymentSearchLimitError,
     PaymentSnapshotResult,
     RevisionConflictError,
     TyrionBillMatchingClient,
@@ -53,6 +66,7 @@ from doc_intelligence_hub.modules.statements.correspondent_models import (
     paperless_deployment_identity,
 )
 from doc_intelligence_hub.modules.statements.database import Database as StatementsDatabase
+from doc_intelligence_hub.modules.statements.payee_review import PayeeReviewService
 
 router = APIRouter(tags=["payment-reconciliation"])
 logger = logging.getLogger(__name__)
@@ -107,6 +121,42 @@ def _effective_bill_matching_credentials(request: Request) -> dict:
     }
 
 
+def _confirmed_payee_hints_for_action(
+    request: Request, db, action_id: int
+) -> list[tuple[str, str | None, str | None]]:
+    action = db.get(Action, action_id)
+    correspondent_name = (action.correspondent or "").strip() if action else ""
+    if not correspondent_name:
+        return []
+    config = load_statement_config_from_request(request)
+    settings = request.app.state.hub_settings
+    paperless_url = settings.paperless_url or config.source.paperless_url
+    if not paperless_url:
+        return []
+    deployment_id = paperless_deployment_identity(paperless_url)
+    review_service = PayeeReviewService(
+        StatementsDatabase(config.runtime.database_path),
+        deployment_id,
+    )
+    try:
+        profiles = review_service.database.list_correspondent_profiles(deployment_id)
+        normalized_name = " ".join(correspondent_name.casefold().split())
+        matching_profiles = [
+            profile
+            for profile in profiles
+            if normalized_name
+            in {
+                " ".join(name.casefold().split())
+                for name in [profile.current_name, *profile.aliases]
+            }
+        ]
+        if len(matching_profiles) != 1:
+            return []
+        return review_service.list_mapped_payee_hints(matching_profiles[0].correspondent_id)
+    finally:
+        review_service.close()
+
+
 def _finalize_interrupted_check(
     service: PaymentReconciliationService,
     db,
@@ -125,6 +175,84 @@ def _finalize_interrupted_check(
         )
     except Exception:
         logger.exception("Could not finalize interrupted payment check for action %s", action_id)
+
+
+def _tyrion_error_code(exc: httpx.HTTPStatusError) -> str | None:
+    try:
+        payload = exc.response.json()
+    except ValueError:
+        return None
+    error = payload.get("error") if isinstance(payload, dict) else None
+    code = error.get("code") if isinstance(error, dict) else None
+    return code if isinstance(code, str) and code.isascii() else None
+
+
+async def _reviewed_payee_mapping_context(
+    request: Request,
+    *,
+    document_id: int,
+    connector_ref: str,
+) -> tuple[list[str], str | None]:
+    settings = request.app.state.hub_settings
+    config = load_statement_config_from_request(request)
+    paperless_url = settings.paperless_url or config.source.paperless_url
+    if not paperless_url:
+        return [], "Reviewed payee mappings were not used because Paperless is not configured."
+
+    client = None
+    try:
+        client = make_paperless_client(request)
+        document = await client.get_document(document_id)
+    except (HTTPException, PaperlessError, httpx.HTTPError, CircuitOpenError):
+        logger.warning(
+            "Could not resolve the Paperless correspondent for payment document %s",
+            document_id,
+            exc_info=True,
+        )
+        return [], (
+            "Reviewed payee mappings were not used because OWL could not verify this "
+            "document's current Paperless correspondent."
+        )
+    finally:
+        if client is not None:
+            await client.aclose()
+
+    correspondent_id = document.get("correspondent")
+    if type(correspondent_id) is not int or correspondent_id <= 0:
+        return [], (
+            "Reviewed payee mappings were not used because this document has no "
+            "authoritative Paperless correspondent ID."
+        )
+
+    database = StatementsDatabase(config.runtime.database_path)
+    service = PayeeReviewService(
+        database,
+        paperless_deployment_identity(paperless_url),
+    )
+    try:
+        refs, account_scoped_count = service.reviewed_payee_refs_for_correspondent(
+            connector_ref,
+            correspondent_id,
+        )
+    finally:
+        service.close()
+
+    if len(refs) > 50:
+        raise PaymentSearchLimitError("payment_too_many_reviewed_payees")
+    if not refs and account_scoped_count:
+        return [], (
+            f"{account_scoped_count} account-specific payee mapping(s) were not used because "
+            "Tyrion did not return a verifiable account identity for each transaction."
+        )
+    if not refs:
+        return [], "No reviewed payee mapping is available for this correspondent."
+    if account_scoped_count:
+        return refs, (
+            f"Used {len(refs)} reviewed global payee mapping(s); {account_scoped_count} "
+            "account-specific mapping(s) were not used because transaction account identity "
+            "is not available."
+        )
+    return refs, None
 
 
 def _raise_service_error(exc: Exception) -> None:
@@ -179,6 +307,25 @@ def _raise_service_error(exc: Exception) -> None:
         ),
         "payment_match_not_confirmable": (
             "This payment match can no longer be recorded. Check for payment again."
+        ),
+        "payment_find_more_requires_tyrion_v3": (
+            "Find more requires Tyrion bill-match v3. Upgrade Tyrion, then retry."
+        ),
+        "payment_payee_connector_not_configured": (
+            "Find more and reviewed-payee evidence require OWL's Tyrion payee connector "
+            "reference. Configure it before retrying."
+        ),
+        "payment_too_many_dismissed_transactions": (
+            "Tyrion accepts at most 100 dismissed transaction exclusions. Review or clear "
+            "older dismissed transactions before searching again."
+        ),
+        "payment_too_many_reviewed_payees": (
+            "Tyrion accepts at most 50 reviewed payee mappings. Narrow the mappings for this "
+            "correspondent before searching again."
+        ),
+        "payment_v3_request_too_large": (
+            "The payment search request exceeds Tyrion's 32 KiB limit. Reduce the search "
+            "criteria and retry."
         ),
     }
     raise HTTPException(
@@ -250,6 +397,7 @@ async def list_payment_reviews(
             limit=limit,
             offset=offset,
         )
+        db.commit()
         return [PaymentReviewItem.model_validate(row) for row in rows]
     finally:
         db.close()
@@ -346,12 +494,17 @@ async def get_action_payment_check(request: Request, action_id: int) -> dict:
     db = get_session()
     try:
         try:
-            projection = PaymentReconciliationService(
+            service = PaymentReconciliationService(
                 db,
                 bill_matching_connector_ref=(
                     request.app.state.hub_settings.tyrion_bill_matching_connector_ref
                 ),
-            ).payment_projection(action_id)
+            )
+            action = db.get(Action, action_id)
+            if action and action.obligation_id:
+                service.resume_background_reviews(action.obligation_id)
+            projection = service.payment_projection(action_id)
+            db.commit()
             return {
                 "contract_version": "2.0",
                 "payment_check": _public_payment_projection(projection),
@@ -640,19 +793,167 @@ async def review_document_payment_candidate(
 
 
 async def _check_payment(
-    request: Request, action_id: int, body: PaymentCheckRequest, *, background: bool = False
+    request: Request,
+    action_id: int,
+    body: PaymentCheckRequest,
+    *,
+    background: bool = False,
+    force_background: bool = False,
 ) -> dict:
     init_db()
     db = get_session()
     try:
         settings = request.app.state.hub_settings
+        connector_ref = settings.tyrion_bill_matching_connector_ref
         service = PaymentReconciliationService(
             db,
-            bill_matching_connector_ref=settings.tyrion_bill_matching_connector_ref,
+            bill_matching_connector_ref=connector_ref,
         )
         try:
+            credentials = _effective_bill_matching_credentials(request)
+        except Exception as exc:
+            logger.exception("Could not load Tyrion payment settings for action %s", action_id)
+            raise HTTPException(
+                status_code=503,
+                detail={
+                    "code": "tyrion_settings_unavailable",
+                    "message": "OWL could not load Tyrion settings; no payment search was started.",
+                },
+            ) from exc
+
+        bill_matching_url = credentials["url"]
+        payee_connector_ref = settings.tyrion_payee_connector_ref
+        use_v3 = False
+        use_v4 = False
+        mapping_notice = None
+        tyrion_client = None
+        if body.search.mode == "discovery" and not bill_matching_url:
+            raise HTTPException(
+                status_code=503,
+                detail={
+                    "code": "tyrion_not_configured",
+                    "message": "Find more requires a configured Tyrion bill-matching endpoint.",
+                },
+            )
+        if bill_matching_url:
+            tyrion_client = TyrionBillMatchingClient(
+                url=bill_matching_url,
+                api_token=credentials["api_token"],
+                verify_ssl=credentials["verify_ssl"],
+                timeout_seconds=credentials["timeout_seconds"],
+            )
+        if bill_matching_url:
+            try:
+                capabilities = await tyrion_client.bill_match_capabilities()
+            except httpx.HTTPStatusError as exc:
+                status = exc.response.status_code
+                code = (
+                    "tyrion_capabilities_auth_failed"
+                    if status in {401, 403}
+                    else f"tyrion_capabilities_http_{status}"
+                )
+                message = (
+                    "Tyrion rejected the capability check; verify the API token."
+                    if status in {401, 403}
+                    else "OWL could not verify Tyrion bill-match capabilities."
+                )
+                raise HTTPException(
+                    status_code=502, detail={"code": code, "message": message}
+                ) from exc
+            except (httpx.RequestError, httpx.TimeoutException) as exc:
+                raise HTTPException(
+                    status_code=503,
+                    detail={
+                        "code": "tyrion_capabilities_unavailable",
+                        "message": (
+                            "OWL could not verify Tyrion bill-match capabilities. "
+                            "Check the connection and retry."
+                        ),
+                    },
+                ) from exc
+            except TyrionInvalidResponseError as exc:
+                raise HTTPException(
+                    status_code=502,
+                    detail={
+                        "code": "tyrion_capabilities_response_invalid",
+                        "message": "Tyrion returned an invalid capability response.",
+                    },
+                ) from exc
+            supports_v4 = bool(capabilities and "4.0" in capabilities.bill_match_versions)
+            supports_v3 = supports_v4 or bool(
+                capabilities and "3.0" in capabilities.bill_match_versions
+            )
+            use_v3 = bool(
+                supports_v3 and (payee_connector_ref or capabilities.unmapped_search_supported)
+            )
+            use_v4 = supports_v4 and use_v3
+            if supports_v3 and not use_v3:
+                if body.search.mode == "discovery":
+                    raise HTTPException(
+                        status_code=409,
+                        detail={
+                            "code": "payment_unmapped_search_requires_tyrion_upgrade",
+                            "message": (
+                                "This Tyrion deployment does not support Find more without "
+                                "reviewed payee setup. Upgrade Tyrion to a version advertising "
+                                "unmappedSearchSupported, then retry. No mapping setup is "
+                                "needed after that upgrade; Check again remains available using v2."
+                            ),
+                        },
+                    )
+                mapping_notice = (
+                    "This ordinary check used v2. Upgrade Tyrion to enable Find more without "
+                    "payee mapping setup. Reviewed payee mappings were not used because "
+                    "OWL_TYRION_PAYEE_CONNECTOR_REF is not configured."
+                )
+            elif not use_v3:
+                if body.search.mode == "discovery":
+                    raise HTTPException(
+                        status_code=409,
+                        detail={
+                            "code": "payment_find_more_requires_tyrion_v3",
+                            "message": (
+                                "Find more requires Tyrion bill-match v3. Upgrade Tyrion, "
+                                "then retry."
+                            ),
+                        },
+                    )
+                mapping_notice = (
+                    "Tyrion v3 is unavailable. This ordinary check used v2; reviewed payee "
+                    "mappings and Find more require a Tyrion upgrade."
+                )
+        if use_v3 and not payee_connector_ref:
+            mapping_notice = (
+                "Reviewed payee mappings were not used because OWL_TYRION_PAYEE_CONNECTOR_REF "
+                "is not configured. Payment search and Find more do not require mapping setup. "
+                "To use existing reviewed mappings, configure their exact Tyrion payee "
+                "projection connectorRef and restart OWL."
+            )
+
+        reviewed_payee_refs: list[str] = []
+        if use_v3 and payee_connector_ref:
+            action = db.query(Action).filter_by(id=action_id).first()
+            if action is None:
+                _raise_service_error(KeyError("action_not_found"))
+            try:
+                reviewed_payee_refs, mapping_notice = await _reviewed_payee_mapping_context(
+                    request,
+                    document_id=action.document_id,
+                    connector_ref=payee_connector_ref,
+                )
+            except PaymentSearchLimitError as exc:
+                _raise_service_error(exc)
+        try:
             run, tyrion_request, replay = service.start_check(
-                action_id, body, actor="system" if background else "user"
+                action_id,
+                body,
+                actor="system" if background else "user",
+                ignore_background_freshness=force_background,
+                use_v3=use_v3,
+                use_v4=use_v4,
+                payee_connector_ref=payee_connector_ref,
+                reviewed_payee_refs=reviewed_payee_refs,
+                mapping_notice=mapping_notice,
             )
             if replay:
                 projection = service.payment_projection(action_id)
@@ -663,21 +964,6 @@ async def _check_payment(
                     payment=_public_payment_projection(projection),
                 ).model_dump(mode="json")
 
-            connector_ref = settings.tyrion_bill_matching_connector_ref
-            try:
-                credentials = _effective_bill_matching_credentials(request)
-            except Exception:
-                logger.exception("Could not load Tyrion payment settings for action %s", action_id)
-                _finalize_interrupted_check(
-                    service,
-                    db,
-                    run.id,
-                    action_id=action_id,
-                    connector_ref=connector_ref,
-                    error_code="tyrion_check_failed",
-                )
-                raise
-            bill_matching_url = credentials["url"]
             if not bill_matching_url:
                 projection = service.fail_check(
                     run.id,
@@ -691,12 +977,12 @@ async def _check_payment(
                     payment=_public_payment_projection(projection),
                 ).model_dump(mode="json")
             try:
-                response = await TyrionBillMatchingClient(
-                    url=bill_matching_url,
-                    api_token=credentials["api_token"],
-                    verify_ssl=credentials["verify_ssl"],
-                    timeout_seconds=credentials["timeout_seconds"],
-                ).check(tyrion_request)
+                if use_v4:
+                    response = await tyrion_client.check_v4(tyrion_request)
+                elif use_v3:
+                    response = await tyrion_client.check_v3(tyrion_request)
+                else:
+                    response = await tyrion_client.check(tyrion_request)
             except asyncio.CancelledError:
                 logger.warning("Tyrion payment check was cancelled for action %s", action_id)
                 _finalize_interrupted_check(
@@ -728,10 +1014,19 @@ async def _check_payment(
                     status,
                     action_id,
                 )
+                upstream_code = _tyrion_error_code(exc)
+                search_limit_codes = {
+                    "bill_match_query_too_broad",
+                    "bill_match_search_limit_exceeded",
+                }
                 projection = service.fail_check(
                     run.id,
                     connector_ref=connector_ref,
-                    error_code=f"tyrion_http_{status}",
+                    error_code=(
+                        f"tyrion_{upstream_code}"
+                        if upstream_code in search_limit_codes
+                        else f"tyrion_http_{status}"
+                    ),
                 )
                 return PaymentCheckResult(
                     run_id=run.id,
@@ -785,10 +1080,13 @@ async def _check_payment(
                 )
                 raise
             try:
+                mapped_payee_hints = _confirmed_payee_hints_for_action(request, db, action_id)
                 projection = service.finish_check(
                     run.id,
                     response,
                     connector_ref=connector_ref,
+                    mapped_payee_hints=mapped_payee_hints,
+                    mapping_notice=mapping_notice,
                 )
             except ValueError as exc:
                 if str(exc) not in {
@@ -901,6 +1199,723 @@ async def background_payment_checks(request: Request, body: BackgroundPaymentChe
                 },
             )
     return {"checked": checked, "skipped": skipped}
+
+
+class ForcePaymentScanScope(BaseModel):
+    action_ids: list[int] | None = Field(default=None, min_length=1, max_length=500)
+
+
+class PaymentPriorityRequest(BaseModel):
+    action_ids: list[int] = Field(min_length=1, max_length=200)
+
+
+@router.post("/api/payment-reconciliation/v2/priority")
+async def payment_priority(body: PaymentPriorityRequest) -> dict:
+    from doc_intelligence_hub.modules.action_queue.payment_priority import payment_priority_states
+    from doc_intelligence_hub.modules.triage.database import get_session as get_triage_session
+    from doc_intelligence_hub.modules.triage.database import init_db as init_triage_db
+
+    init_db()
+    init_triage_db()
+    db = get_session()
+    triage = get_triage_session()
+    try:
+        return {"states": payment_priority_states(db, triage, body.action_ids)}
+    finally:
+        triage.close()
+        db.close()
+
+
+class ForcePaymentScanStart(ForcePaymentScanScope):
+    preview_digest: str = Field(min_length=64, max_length=64)
+
+
+def _force_payment_scan_scope(db, body: ForcePaymentScanScope) -> tuple[list[tuple[int, str]], str]:
+    service = PaymentReconciliationService(db)
+    selected = set(body.action_ids) if body.action_ids is not None else None
+    candidates = service.background_check_candidates(
+        now=datetime.now(UTC).replace(tzinfo=None),
+        limit=None,
+        ignore_freshness=True,
+    )
+    scope = sorted(
+        (action.id, service._action_revision(action, obligation))
+        for action, obligation in candidates
+        if selected is None or action.id in selected
+    )
+    payload = json.dumps(scope, separators=(",", ":")).encode("utf-8")
+    return scope, hashlib.sha256(payload).hexdigest()
+
+
+def _payment_scan_status(db, run: PaymentScanRun) -> dict:
+    model = HistoricalPaymentScanItem if run.kind == "historical" else PaymentScanItem
+    items = (
+        db.query(model)
+        .filter_by(run_id=run.id)
+        .order_by(model.document_id if run.kind == "historical" else model.action_id)
+        .all()
+    )
+    counts = {
+        state: sum(item.status == state for item in items)
+        for state in ("pending", "running", "completed", "skipped", "failed")
+    }
+    return {
+        "run_id": run.id,
+        "kind": run.kind,
+        "scope": run.scope or {},
+        "status": run.status,
+        "counts": {**counts, "total": len(items)},
+        "retry_after": run.retry_after.isoformat() + "Z" if run.retry_after else None,
+        "failures": [
+            {
+                ("document_id" if run.kind == "historical" else "action_id"): (
+                    item.document_id if run.kind == "historical" else item.action_id
+                ),
+                "status": item.status,
+                "code": item.error_code,
+            }
+            for item in items
+            if item.status in {"failed", "skipped"}
+        ],
+        "documents": [
+            {
+                "document_id": item.document_id,
+                "status": item.status,
+                "needs_review": (
+                    any(
+                        not candidate["recorded"] and not candidate["rejected"]
+                        for candidate in DocumentPaymentReconciliationService(db).projection(
+                            item.document_id
+                        )["candidates"]
+                    )
+                    if item.status == "completed"
+                    else False
+                ),
+            }
+            for item in items
+        ]
+        if run.kind == "historical"
+        else [],
+    }
+
+
+@router.post("/api/payment-reconciliation/v2/force-scans/preview")
+async def preview_force_payment_scan(body: ForcePaymentScanScope) -> dict:
+    init_db()
+    db = get_session()
+    try:
+        scope, digest = _force_payment_scan_scope(db, body)
+        return {
+            "preview_digest": digest,
+            "eligible_count": len(scope),
+            "requested_count": len(set(body.action_ids)) if body.action_ids is not None else None,
+            "source": "tyrion_bill_match",
+            "batch_size": 5,
+            "message": (
+                "Checks eligible open payments without changing recorded decisions, "
+                "snoozes, deferrals, or action completion."
+            ),
+        }
+    finally:
+        db.close()
+
+
+@router.post("/api/payment-reconciliation/v2/force-scans", status_code=202)
+async def start_force_payment_scan(
+    request: Request,
+    body: ForcePaymentScanStart,
+    background_tasks: BackgroundTasks,
+) -> dict:
+    init_db()
+    db = get_session()
+    try:
+        scope, digest = _force_payment_scan_scope(db, body)
+        if digest != body.preview_digest:
+            raise HTTPException(
+                status_code=409,
+                detail={
+                    "code": "payment_scan_preview_stale",
+                    "message": "Preview the scope again.",
+                },
+            )
+        if not scope:
+            raise HTTPException(
+                status_code=409,
+                detail={"code": "payment_scan_empty", "message": "No eligible payments to check."},
+            )
+        if not _effective_bill_matching_credentials(request)["url"]:
+            raise HTTPException(status_code=503, detail="tyrion_not_configured")
+        existing = db.query(PaymentScanRun).filter_by(active_slot="force").first()
+        if existing:
+            if existing.scope_digest == digest:
+                return {**_payment_scan_status(db, existing), "attached": True}
+            raise HTTPException(
+                status_code=409,
+                detail={
+                    "code": "payment_scan_in_progress",
+                    "message": "Another payment scan is already running.",
+                    "run_id": existing.id,
+                },
+            )
+        try:
+            run = PaymentScanRun(kind="force", scope_digest=digest, active_slot="force")
+            db.add(run)
+            db.flush()
+            db.add_all(
+                PaymentScanItem(run_id=run.id, action_id=action_id) for action_id, _ in scope
+            )
+            db.commit()
+        except IntegrityError:
+            db.rollback()
+            raise HTTPException(
+                status_code=409,
+                detail={"code": "payment_scan_in_progress", "message": "Another scan started."},
+            ) from None
+        result = _payment_scan_status(db, run)
+        background_tasks.add_task(_drain_force_payment_scan, request, run.id)
+        return {**result, "attached": False}
+    finally:
+        db.close()
+
+
+@router.get("/api/payment-reconciliation/v2/force-scans/latest")
+async def latest_force_payment_scan() -> dict:
+    init_db()
+    db = get_session()
+    try:
+        run = (
+            db.query(PaymentScanRun)
+            .filter_by(kind="force")
+            .order_by(PaymentScanRun.created_at.desc(), PaymentScanRun.id.desc())
+            .first()
+        )
+        return {"run": _payment_scan_status(db, run) if run else None}
+    finally:
+        db.close()
+
+
+@router.get("/api/payment-reconciliation/v2/force-scans/{run_id}")
+async def get_force_payment_scan(run_id: str) -> dict:
+    init_db()
+    db = get_session()
+    try:
+        run = db.get(PaymentScanRun, run_id)
+        if run is None or run.kind != "force":
+            raise HTTPException(status_code=404, detail="payment_scan_not_found")
+        return _payment_scan_status(db, run)
+    finally:
+        db.close()
+
+
+async def _drain_force_payment_scan(request: Request, run_id: str) -> None:
+    token = uuid.uuid4().hex
+    now = datetime.now(UTC).replace(tzinfo=None)
+    db = get_session()
+    try:
+        claimed = (
+            db.query(PaymentScanRun)
+            .filter(
+                PaymentScanRun.id == run_id,
+                PaymentScanRun.active_slot == "force",
+                or_(PaymentScanRun.lease_until.is_(None), PaymentScanRun.lease_until < now),
+                or_(PaymentScanRun.retry_after.is_(None), PaymentScanRun.retry_after <= now),
+            )
+            .update(
+                {
+                    PaymentScanRun.lease_token: token,
+                    PaymentScanRun.lease_until: now + timedelta(minutes=5),
+                    PaymentScanRun.status: "running",
+                    PaymentScanRun.retry_after: None,
+                },
+                synchronize_session=False,
+            )
+        )
+        db.commit()
+    finally:
+        db.close()
+    if not claimed:
+        return
+
+    try:
+        for _ in range(5):
+            db = get_session()
+            try:
+                run = db.get(PaymentScanRun, run_id)
+                if not run or run.lease_token != token:
+                    return
+                run.lease_until = datetime.now(UTC).replace(tzinfo=None) + timedelta(minutes=5)
+                item = (
+                    db.query(PaymentScanItem)
+                    .filter(
+                        PaymentScanItem.run_id == run_id,
+                        PaymentScanItem.status.in_(("pending", "running")),
+                    )
+                    .order_by(PaymentScanItem.action_id)
+                    .first()
+                )
+                if not item:
+                    run.status = "completed"
+                    run.active_slot = None
+                    run.finished_at = datetime.now(UTC).replace(tzinfo=None)
+                    db.commit()
+                    return
+                action_id = item.action_id
+                item_id = item.id
+                action = db.get(Action, action_id)
+                if not action or not action.obligation_id:
+                    item.status = "skipped"
+                    item.error_code = "payment_no_longer_eligible"
+                    db.commit()
+                    continue
+                obligation = db.get(Obligation, action.obligation_id)
+                if obligation is None:
+                    item.status = "skipped"
+                    item.error_code = "payment_no_longer_eligible"
+                    db.commit()
+                    continue
+                revision = PaymentReconciliationService._action_revision(action, obligation)
+                item.status = "running"
+                db.commit()
+            finally:
+                db.close()
+            outcome, code, outage = "completed", None, False
+            try:
+                result = await _check_payment(
+                    request,
+                    action_id,
+                    PaymentCheckRequest(
+                        revision=revision,
+                        idempotency_key=f"force:{run_id}:{action_id}",
+                    ),
+                    background=True,
+                    force_background=True,
+                )
+                if result["status"] == "source_unavailable":
+                    outcome, code, outage = "failed", "payment_source_unavailable", True
+                elif result["status"] != "completed":
+                    outcome, code = "failed", "payment_check_interrupted"
+            except HTTPException as exc:
+                if exc.status_code in (404, 409, 422):
+                    outcome, code = "skipped", "payment_no_longer_eligible"
+                else:
+                    outcome, code, outage = "failed", "payment_source_unavailable", True
+            except Exception:
+                logger.exception("Force payment scan failed for action %s", action_id)
+                outcome, code, outage = "failed", "payment_check_failed", True
+            db = get_session()
+            try:
+                run = db.get(PaymentScanRun, run_id)
+                item = db.get(PaymentScanItem, item_id)
+                if not run or run.lease_token != token or not item:
+                    return
+                item.status, item.error_code = outcome, code
+                db.flush()
+                remaining = (
+                    db.query(PaymentScanItem.id)
+                    .filter(
+                        PaymentScanItem.run_id == run_id,
+                        PaymentScanItem.status.in_(("pending", "running")),
+                    )
+                    .first()
+                )
+                if not remaining:
+                    run.status = "completed"
+                    run.active_slot = None
+                    run.finished_at = datetime.now(UTC).replace(tzinfo=None)
+                elif outage:
+                    run.status = "waiting"
+                    run.retry_after = datetime.now(UTC).replace(tzinfo=None) + timedelta(hours=6)
+                db.commit()
+                if outage or not remaining:
+                    return
+            finally:
+                db.close()
+    finally:
+        db = get_session()
+        try:
+            run = db.get(PaymentScanRun, run_id)
+            if run and run.lease_token == token:
+                run.lease_token = None
+                run.lease_until = None
+                db.commit()
+        finally:
+            db.close()
+
+
+@router.post("/api/payment-reconciliation/v2/force-scans/drain")
+async def drain_force_payment_scans(request: Request) -> dict:
+    init_db()
+    db = get_session()
+    try:
+        run = db.query(PaymentScanRun).filter_by(active_slot="force").first()
+        run_id = run.id if run else None
+    finally:
+        db.close()
+    if run_id:
+        await _drain_force_payment_scan(request, run_id)
+    return {"run_id": run_id}
+
+
+class HistoricalPaymentScanScope(BaseModel):
+    created_after: date
+    created_before: date
+    currency: str = Field(pattern=r"^[A-Z]{3}$")
+    after_id: int | None = Field(default=None, ge=1)
+
+    @model_validator(mode="after")
+    def validate_dates(self):
+        if self.created_after > self.created_before:
+            raise ValueError("The start date must not be after the end date.")
+        return self
+
+
+class HistoricalPaymentScanStart(HistoricalPaymentScanScope):
+    preview_digest: str = Field(min_length=64, max_length=64)
+
+
+async def _historical_preview(request: Request, db, body: HistoricalPaymentScanScope) -> dict:
+    from doc_intelligence_hub.modules.action_queue.historical_payment_scan import (
+        discover_historical_payments,
+    )
+
+    client = make_paperless_client(request)
+    try:
+        preview = await discover_historical_payments(
+            client,
+            db,
+            created_after=body.created_after,
+            created_before=body.created_before,
+            currency=body.currency,
+            after_id=body.after_id,
+        )
+    finally:
+        await client.aclose()
+    scope = body.model_dump(mode="json", exclude={"preview_digest"})
+    digest = hashlib.sha256(
+        json.dumps(
+            {"scope": scope, "preview": preview}, sort_keys=True, separators=(",", ":")
+        ).encode("utf-8")
+    ).hexdigest()
+    return {**preview, "preview_digest": digest}
+
+
+@router.post("/api/payment-reconciliation/v2/historical-scans/preview")
+async def preview_historical_payment_scan(
+    request: Request, body: HistoricalPaymentScanScope
+) -> dict:
+    init_db()
+    db = get_session()
+    try:
+        return await _historical_preview(request, db, body)
+    finally:
+        db.close()
+
+
+@router.post("/api/payment-reconciliation/v2/historical-scans", status_code=202)
+async def start_historical_payment_scan(
+    request: Request,
+    body: HistoricalPaymentScanStart,
+    background_tasks: BackgroundTasks,
+) -> dict:
+    init_db()
+    db = get_session()
+    try:
+        preview = await _historical_preview(request, db, body)
+        if preview["preview_digest"] != body.preview_digest:
+            raise HTTPException(409, detail={"code": "payment_scan_preview_stale"})
+        if not preview["candidates"]:
+            raise HTTPException(409, detail={"code": "payment_scan_empty"})
+        if not _effective_bill_matching_credentials(request)["url"]:
+            raise HTTPException(503, detail="tyrion_not_configured")
+        if db.query(PaymentScanRun).filter_by(active_slot="historical").first():
+            raise HTTPException(409, detail={"code": "payment_scan_in_progress"})
+        try:
+            run = PaymentScanRun(
+                kind="historical",
+                scope_digest=body.preview_digest,
+                scope={
+                    **body.model_dump(mode="json", exclude={"preview_digest"}),
+                    "next_after_id": preview["next_after_id"],
+                    "examined_count": preview["examined_count"],
+                    "skipped": preview["skipped"],
+                },
+                active_slot="historical",
+            )
+            db.add(run)
+            db.flush()
+            db.add_all(
+                HistoricalPaymentScanItem(
+                    run_id=run.id,
+                    document_id=candidate["document_id"],
+                    document_modified=candidate["document_modified"],
+                    criteria=candidate["criteria"],
+                )
+                for candidate in preview["candidates"]
+            )
+            db.commit()
+        except IntegrityError:
+            db.rollback()
+            raise HTTPException(409, detail={"code": "payment_scan_in_progress"}) from None
+        result = _payment_scan_status(db, run)
+        background_tasks.add_task(_drain_historical_payment_scan, request, run.id)
+        return result
+    finally:
+        db.close()
+
+
+@router.get("/api/payment-reconciliation/v2/historical-scans/latest")
+async def latest_historical_payment_scan() -> dict:
+    init_db()
+    db = get_session()
+    try:
+        run = (
+            db.query(PaymentScanRun)
+            .filter_by(kind="historical")
+            .order_by(PaymentScanRun.created_at.desc(), PaymentScanRun.id.desc())
+            .first()
+        )
+        return {"run": _payment_scan_status(db, run) if run else None}
+    finally:
+        db.close()
+
+
+@router.get("/api/payment-reconciliation/v2/historical-scans/review")
+async def historical_payment_scan_review(after_id: int = Query(default=0, ge=0)) -> dict:
+    init_db()
+    db = get_session()
+    try:
+        completed = db.query(HistoricalPaymentScanItem.document_id).filter_by(status="completed")
+        checks = (
+            db.query(DocumentPaymentCheck)
+            .filter(
+                DocumentPaymentCheck.document_id.in_(completed),
+                DocumentPaymentCheck.document_id > after_id,
+                DocumentPaymentCheck.status == "completed",
+            )
+            .order_by(DocumentPaymentCheck.document_id)
+            .limit(101)
+            .all()
+        )
+        page = checks[:100]
+        decisions = {
+            (link.document_id, link.transaction_ref)
+            for link in db.query(DocumentPaymentEvidenceLink)
+            .filter(
+                DocumentPaymentEvidenceLink.document_id.in_([check.document_id for check in page])
+            )
+            .all()
+        }
+        documents = [
+            {"document_id": check.document_id}
+            for check in page
+            if any(
+                (check.document_id, candidate.get("transactionRef")) not in decisions
+                for candidate in (check.response_payload or {}).get("candidates", [])
+            )
+        ]
+        return {
+            "documents": documents,
+            "next_after_id": page[-1].document_id if len(checks) > 100 else None,
+        }
+    finally:
+        db.close()
+
+
+@router.get("/api/payment-reconciliation/v2/historical-scans/{run_id}")
+async def get_historical_payment_scan(run_id: str) -> dict:
+    init_db()
+    db = get_session()
+    try:
+        run = db.get(PaymentScanRun, run_id)
+        if not run or run.kind != "historical":
+            raise HTTPException(404, detail="payment_scan_not_found")
+        return _payment_scan_status(db, run)
+    finally:
+        db.close()
+
+
+async def _drain_historical_payment_scan(request: Request, run_id: str) -> None:
+    from doc_intelligence_hub.modules.action_queue.historical_payment_scan import has_open_payment
+
+    token = uuid.uuid4().hex
+    now = datetime.now(UTC).replace(tzinfo=None)
+    db = get_session()
+    try:
+        claimed = (
+            db.query(PaymentScanRun)
+            .filter(
+                PaymentScanRun.id == run_id,
+                PaymentScanRun.active_slot == "historical",
+                or_(PaymentScanRun.lease_until.is_(None), PaymentScanRun.lease_until < now),
+                or_(PaymentScanRun.retry_after.is_(None), PaymentScanRun.retry_after <= now),
+            )
+            .update(
+                {
+                    PaymentScanRun.lease_token: token,
+                    PaymentScanRun.lease_until: now + timedelta(minutes=5),
+                    PaymentScanRun.status: "running",
+                    PaymentScanRun.retry_after: None,
+                },
+                synchronize_session=False,
+            )
+        )
+        db.commit()
+    finally:
+        db.close()
+    if not claimed:
+        return
+    try:
+        for _ in range(5):
+            db = get_session()
+            try:
+                run = db.get(PaymentScanRun, run_id)
+                if not run or run.lease_token != token:
+                    return
+                run.lease_until = datetime.now(UTC).replace(tzinfo=None) + timedelta(minutes=5)
+                item = (
+                    db.query(HistoricalPaymentScanItem)
+                    .filter(
+                        HistoricalPaymentScanItem.run_id == run_id,
+                        HistoricalPaymentScanItem.status.in_(("pending", "running")),
+                    )
+                    .order_by(HistoricalPaymentScanItem.document_id)
+                    .first()
+                )
+                if not item:
+                    run.status, run.active_slot = "completed", None
+                    run.finished_at = datetime.now(UTC).replace(tzinfo=None)
+                    db.commit()
+                    return
+                item_id, document_id = item.id, item.document_id
+                modified, criteria = item.document_modified, dict(item.criteria)
+                key = f"historical:{run_id}:{document_id}"
+                check = db.get(DocumentPaymentCheck, document_id)
+                if check and check.idempotency_key == key:
+                    if check.status == "checking":
+                        DocumentPaymentReconciliationService(db).fail_check(
+                            document_id, check.run_id, "payment_check_interrupted"
+                        )
+                        item.status, item.error_code = "failed", "payment_check_interrupted"
+                    else:
+                        item.status = "completed" if check.status == "completed" else "failed"
+                        item.error_code = check.error_code
+                    db.commit()
+                    continue
+                if has_open_payment(db, document_id):
+                    item.status, item.error_code = "skipped", "payment_action_exists"
+                    db.commit()
+                    continue
+                if check and (
+                    check.status == "checking"
+                    or check.status == "completed"
+                    or check.response_payload
+                ):
+                    item.status, item.error_code = "skipped", "document_check_exists"
+                    db.commit()
+                    continue
+                item.status = "running"
+                db.commit()
+            finally:
+                db.close()
+
+            outcome, code, outage = "completed", None, False
+            try:
+                client = make_paperless_client(request)
+                try:
+                    document = await client.get_document(document_id)
+                finally:
+                    await client.aclose()
+                if document.get("modified") != modified:
+                    outcome, code = "skipped", "document_changed"
+                else:
+                    db = get_session()
+                    try:
+                        check = db.get(DocumentPaymentCheck, document_id)
+                        if has_open_payment(db, document_id):
+                            outcome, code = "skipped", "payment_action_exists"
+                        elif check and (
+                            check.status in {"checking", "completed"} or check.response_payload
+                        ):
+                            outcome, code = "skipped", "document_check_exists"
+                        else:
+                            revision = check.revision if check else 1
+                    finally:
+                        db.close()
+                    if outcome == "completed":
+                        result = await check_document_payment(
+                            request,
+                            document_id,
+                            DocumentPaymentCheckRequest(
+                                revision=revision, idempotency_key=key, **criteria
+                            ),
+                        )
+                        if result["status"] == "source_unavailable":
+                            outcome, code, outage = "failed", "payment_source_unavailable", True
+                        elif result["status"] != "completed":
+                            outcome, code = "failed", "payment_check_interrupted"
+            except HTTPException as exc:
+                if exc.status_code in (404, 409, 422):
+                    outcome, code = "skipped", "document_check_conflict"
+                else:
+                    outcome, code, outage = "failed", "payment_source_unavailable", True
+            except (PaperlessError, httpx.RequestError, httpx.HTTPStatusError):
+                logger.exception("Historical scan source failed for document %s", document_id)
+                outcome, code, outage = "failed", "paperless_unavailable", True
+            except Exception:
+                logger.exception("Historical payment scan failed for document %s", document_id)
+                outcome, code, outage = "failed", "payment_check_failed", True
+            db = get_session()
+            try:
+                run, item = (
+                    db.get(PaymentScanRun, run_id),
+                    db.get(HistoricalPaymentScanItem, item_id),
+                )
+                if not run or run.lease_token != token or not item:
+                    return
+                item.status, item.error_code = outcome, code
+                db.flush()
+                remaining = (
+                    db.query(HistoricalPaymentScanItem.id)
+                    .filter(
+                        HistoricalPaymentScanItem.run_id == run_id,
+                        HistoricalPaymentScanItem.status.in_(("pending", "running")),
+                    )
+                    .first()
+                )
+                if not remaining:
+                    run.status, run.active_slot = "completed", None
+                    run.finished_at = datetime.now(UTC).replace(tzinfo=None)
+                elif outage:
+                    run.status = "waiting"
+                    run.retry_after = datetime.now(UTC).replace(tzinfo=None) + timedelta(hours=6)
+                db.commit()
+                if outage or not remaining:
+                    return
+            finally:
+                db.close()
+    finally:
+        db = get_session()
+        try:
+            run = db.get(PaymentScanRun, run_id)
+            if run and run.lease_token == token:
+                run.lease_token, run.lease_until = None, None
+                db.commit()
+        finally:
+            db.close()
+
+
+@router.post("/api/payment-reconciliation/v2/historical-scans/drain")
+async def drain_historical_payment_scans(request: Request) -> dict:
+    init_db()
+    db = get_session()
+    try:
+        run = db.query(PaymentScanRun).filter_by(active_slot="historical").first()
+        run_id = run.id if run else None
+    finally:
+        db.close()
+    if run_id:
+        await _drain_historical_payment_scan(request, run_id)
+    return {"run_id": run_id}
 
 
 @router.post(

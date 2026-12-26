@@ -93,6 +93,62 @@ def test_related_document_receipt_metadata(title, fields, expected_invoice, expe
     assert payload["amount"] == expected_amount
 
 
+@pytest.mark.parametrize("name", ["Document Amount", "Action Amount"])
+def test_related_document_amount_uses_paperless_document_amount(name):
+    payload = intake_review._relationship_document_payload(
+        _document(custom_fields=[{"field": 11, "value": 0}]),
+        {
+            "correspondents": [],
+            "document_types": [],
+            "tags": [],
+            "custom_fields": [{"id": 11, "name": name}],
+        },
+    )
+    assert payload["amount"] == 0
+
+
+def test_related_document_currency_resolves_selected_option():
+    payload = intake_review._relationship_document_payload(
+        _document(custom_fields=[{"field": 13, "value": 2}]),
+        {
+            "correspondents": [],
+            "document_types": [],
+            "tags": [],
+            "custom_fields": [
+                {
+                    "id": 13,
+                    "name": "Currency",
+                    "data_type": "select",
+                    "extra_data": {"select_options": [{"id": 2, "label": "EUR"}]},
+                }
+            ],
+        },
+    )
+    assert payload["currency"] == "EUR"
+
+
+@pytest.mark.parametrize("value", [None, 0, "25.50"])
+def test_related_document_canonical_amount_takes_precedence(value):
+    payload = intake_review._relationship_document_payload(
+        _document(
+            custom_fields=[
+                {"field": 11, "value": value},
+                {"field": 12, "value": "99.00"},
+            ]
+        ),
+        {
+            "correspondents": [],
+            "document_types": [],
+            "tags": [],
+            "custom_fields": [
+                {"id": 11, "name": "Document Amount"},
+                {"id": 12, "name": "Action Amount"},
+            ],
+        },
+    )
+    assert payload["amount"] == value
+
+
 @pytest.mark.parametrize("invoice_number", ["INV-42", 2048])
 def test_related_document_payload_exposes_structured_fields_without_title_inference(invoice_number):
     taxonomies = {
@@ -152,6 +208,29 @@ def test_related_documents_endpoint_returns_current_inbox_status(
         (43, True),
         (44, False),
     ]
+
+
+def test_related_documents_endpoint_refreshes_paperless_document_amount(
+    client, mock_paperless, monkeypatch
+):
+    monkeypatch.setattr(intake_review, "_taxonomy_cache", None)
+    monkeypatch.setattr(
+        intake_review,
+        "list_document_relationships",
+        lambda _document_id: [{"source_document_id": 42, "target_document_id": 43}],
+    )
+    mock_paperless.list_custom_fields.return_value = [{"id": 11, "name": "Document Amount"}]
+    mock_paperless.get_document.return_value = _document(
+        id=43, custom_fields=[{"field": 11, "value": "24.50"}]
+    )
+    first = client.get("/api/intake/documents/42/relationships")
+    mock_paperless.get_document.return_value = _document(
+        id=43, custom_fields=[{"field": 11, "value": "30.00"}]
+    )
+    refreshed = client.get("/api/intake/documents/42/relationships")
+    assert first.status_code == refreshed.status_code == 200
+    assert first.json()["relationships"][0]["related_document"]["amount"] == "24.50"
+    assert refreshed.json()["relationships"][0]["related_document"]["amount"] == "30.00"
 
 
 @pytest.mark.parametrize("status", [404, 403, 500])
@@ -651,9 +730,22 @@ def test_relationship_prefetch_rotates_after_failed_document(client, mock_paperl
             raise RuntimeError("Paperless unavailable")
         return {"candidates": []}
 
-    with patch.object(
-        intake_review, "get_intake_relationship_candidates", side_effect=discover
-    ) as run:
+    with (
+        patch.object(
+            intake_review, "get_intake_relationship_candidates", side_effect=discover
+        ) as run,
+        patch.object(
+            intake_review,
+            "_check_single_document",
+            new=AsyncMock(
+                side_effect=lambda _, doc, **kw: {
+                    "current_document": {"id": doc},
+                    "matches": [],
+                    "limited": False,
+                }
+            ),
+        ),
+    ):
         first = client.post("/api/intake/relationship-suggestions/prefetch", json={"limit": 1})
         second = client.post("/api/intake/relationship-suggestions/prefetch", json={"limit": 1})
 
@@ -690,9 +782,22 @@ def test_relationship_prefetch_advances_inbox_cursor(client, mock_paperless, see
         PaperlessPage(results=(_document(id=42),), next_cursor="2", total_count=2),
         PaperlessPage(results=(_document(id=43),), next_cursor=None, total_count=2),
     ]
-    with patch.object(
-        intake_review, "get_intake_relationship_candidates", new=AsyncMock(return_value={})
-    ) as discover:
+    with (
+        patch.object(
+            intake_review, "get_intake_relationship_candidates", new=AsyncMock(return_value={})
+        ) as discover,
+        patch.object(
+            intake_review,
+            "_check_single_document",
+            new=AsyncMock(
+                side_effect=lambda _, doc, **kw: {
+                    "current_document": {"id": doc},
+                    "matches": [],
+                    "limited": False,
+                }
+            ),
+        ),
+    ):
         first = client.post("/api/intake/relationship-suggestions/prefetch", json={"limit": 2})
         second = client.post("/api/intake/relationship-suggestions/prefetch", json={"limit": 2})
 
@@ -700,6 +805,130 @@ def test_relationship_prefetch_advances_inbox_cursor(client, mock_paperless, see
     assert [call.args[1] for call in discover.call_args_list] == [1, 1, 42, 42, 1, 1, 43, 43]
     assert mock_paperless.list_document_page.await_args_list[1].kwargs["cursor"] == "2"
     assert not client.get("/api/intake/mobile-triage").json()["inbox_prefetch_failed"]
+
+
+def test_prefetch_caches_bounded_duplicates_for_both_review_surfaces(
+    client, mock_paperless, seed_actions
+):
+    mock_paperless.get_document.return_value = _document(id=1, title="Bill", checksum="same")
+    mock_paperless.list_documents.return_value = [
+        _document(id=77, title="Bill copy", checksum="same")
+    ]
+    with patch.object(
+        intake_review, "get_intake_relationship_candidates", new=AsyncMock(return_value={})
+    ):
+        response = client.post("/api/intake/relationship-suggestions/prefetch", json={"limit": 1})
+    assert response.status_code == 200
+    assert response.json()["failures"] == []
+    assert mock_paperless.list_documents.await_args.kwargs["limit"] == 201
+    cached = client.get("/api/intake/documents/1/duplicate-suggestions").json()
+    assert cached["matches"][0]["reasons"] == ["Same document content"]
+    mobile = client.get("/api/intake/mobile-triage").json()["related"]
+    assert mobile[0]["candidate"]["duplicate_reasons"] == ["Same document content"]
+    assert mobile[0]["candidate"]["recommendation"]["relationship_type"] == "possible_duplicate"
+    mock_paperless.update_document.assert_not_awaited()
+    with get_triage_session() as db:
+        assert db.query(DocumentRelationship).count() == 0
+    assert client.put("/api/intake/documents/1/relationship-dismissals/77").status_code == 200
+    assert client.get("/api/intake/mobile-triage").json()["related"] == []
+
+
+def test_duplicate_prefetch_failure_preserves_previous_snapshot_and_surfaces_failure(
+    client, mock_paperless, seed_actions
+):
+    mock_paperless.get_document.return_value = _document(id=1, checksum="same")
+    mock_paperless.list_documents.return_value = [_document(id=77, checksum="same")]
+    with patch.object(
+        intake_review, "get_intake_relationship_candidates", new=AsyncMock(return_value={})
+    ):
+        assert (
+            client.post(
+                "/api/intake/relationship-suggestions/prefetch", json={"limit": 1}
+            ).status_code
+            == 200
+        )
+        with patch.object(
+            intake_review,
+            "_check_single_document",
+            new=AsyncMock(side_effect=RuntimeError("unavailable")),
+        ):
+            result = client.post(
+                "/api/intake/relationship-suggestions/prefetch", json={"limit": 1}
+            ).json()
+    assert "duplicates: unavailable" in result["failures"][0]["stages"]
+    cached = client.get("/api/intake/documents/1/duplicate-suggestions").json()
+    assert cached["matches"] and cached["last_check_failed"]
+    assert client.get("/api/intake/mobile-triage").json()["prefetch_failures"] == 1
+
+
+def test_prefetch_marks_limited_results_and_merges_duplicate_with_related(
+    client, mock_paperless, seed_actions
+):
+    intake_review._taxonomy_cache = None
+    mock_paperless.get_document.return_value = _document(id=1, title="Invoice", checksum="same")
+    mock_paperless.list_documents.return_value = [
+        _document(id=77, title="Invoice", checksum="same"),
+        *[_document(id=number, title=f"Other {number}") for number in range(1000, 1200)],
+    ]
+    with patch.object(intake_review, "extract_explicit_references", new=AsyncMock(return_value=[])):
+        response = client.post("/api/intake/relationship-suggestions/prefetch", json={"limit": 1})
+    assert response.status_code == 200
+    assert response.json()["failures"] == []
+    assert client.get("/api/intake/documents/1/duplicate-suggestions").json()["limited"] is True
+    suggestions = client.get("/api/intake/mobile-triage").json()["related"]
+    matching = [item for item in suggestions if item["candidate"]["document"]["id"] == 77]
+    assert len(matching) == 1
+    assert "Same document content" in matching[0]["candidate"]["duplicate_reasons"]
+    assert matching[0]["limited"] is True
+
+
+def test_duplicate_prefetch_rotates_candidates_and_reconciles_old_matches(
+    client, mock_paperless, seed_actions
+):
+    mock_paperless.get_document.return_value = _document(id=1, title="Bill", checksum="same")
+    documents = [
+        _document(id=number, title=f"Other {number}", checksum="different")
+        for number in range(2, 202)
+    ] + [_document(id=202, title="Bill copy", checksum="same")]
+    mock_paperless.list_documents.side_effect = lambda **kwargs: [
+        document for document in documents if document["id"] >= (kwargs.get("id_after") or 0)
+    ][: kwargs.get("limit")]
+    with patch.object(
+        intake_review, "get_intake_relationship_candidates", new=AsyncMock(return_value={})
+    ):
+        assert (
+            client.post(
+                "/api/intake/relationship-suggestions/prefetch", json={"limit": 1}
+            ).status_code
+            == 200
+        )
+        first = client.get("/api/intake/documents/1/duplicate-suggestions").json()
+        assert first["limited"] and first["matches"] == []
+        assert (
+            client.post(
+                "/api/intake/relationship-suggestions/prefetch", json={"limit": 1}
+            ).status_code
+            == 200
+        )
+        second = client.get("/api/intake/documents/1/duplicate-suggestions").json()
+        assert not second["limited"]
+        assert [match["document_id"] for match in second["matches"]] == [202]
+        assert mock_paperless.list_documents.await_args.kwargs["id_after"] == 202
+        documents[-1]["checksum"] = "changed"
+        assert (
+            client.post(
+                "/api/intake/relationship-suggestions/prefetch", json={"limit": 1}
+            ).status_code
+            == 200
+        )
+        assert client.get("/api/intake/documents/1/duplicate-suggestions").json()["matches"]
+        assert (
+            client.post(
+                "/api/intake/relationship-suggestions/prefetch", json={"limit": 1}
+            ).status_code
+            == 200
+        )
+        assert client.get("/api/intake/documents/1/duplicate-suggestions").json()["matches"] == []
 
 
 def test_reference_relationship_stage_does_not_repeat_quick_search(client, mock_paperless):
@@ -943,6 +1172,50 @@ def test_payment_suggestions_keep_receipts_when_invoice_date_is_missing(client, 
     assert [item["document"]["id"] for item in response.json()["candidates"]] == [70]
 
 
+def test_payment_suggestions_rank_paid_checks_and_exclude_received_checks(client, mock_paperless):
+    intake_review._taxonomy_cache = None
+    mock_paperless.list_document_types.return_value = [
+        {"id": 2, "name": "Bill"},
+        {"id": 3, "name": "Check - Paid"},
+        {"id": 4, "name": "Check - Received"},
+    ]
+    mock_paperless.get_document.return_value = _document(
+        title="Invoice",
+        created="2026-10-01",
+        custom_fields=[{"name": "Amount", "value": "82.45"}],
+    )
+    mock_paperless.list_documents.return_value = [
+        _document(id=70, document_type=3, created="2026-10-20", custom_fields=[]),
+        _document(
+            id=71,
+            document_type=3,
+            created="2026-10-10",
+            custom_fields=[{"name": "Amount", "value": "82.45"}],
+        ),
+        _document(
+            id=72,
+            document_type=4,
+            title="Payment receipt",
+            created="2026-10-10",
+            custom_fields=[{"name": "Amount", "value": "82.45"}],
+        ),
+    ]
+    response = client.get(
+        "/api/intake/documents/42/relationship-candidates?stage=quick&purpose=payment"
+    )
+    assert response.status_code == 200
+    candidates = response.json()["candidates"]
+    assert [item["document"]["id"] for item in candidates] == [71, 70]
+    assert {"possible_paid_check", "paid_check_correspondent_match", "amount_match"} <= set(
+        candidates[0]["recommendation"]["reason_codes"]
+    )
+    assert candidates[0]["recommendation"]["auto_create"] is False
+    searched = client.get(
+        "/api/intake/documents/42/relationship-candidates?search=true&purpose=payment"
+    )
+    assert 72 not in {item["document"]["id"] for item in searched.json()["candidates"]}
+
+
 def test_related_suggestions_prefer_nearby_dates_without_excluding_older_records(
     client, mock_paperless
 ):
@@ -983,6 +1256,7 @@ def test_relationship_search_looks_up_id_and_trusted_url_without_applying_filter
 
 def test_numeric_related_search_includes_full_text_and_custom_field_matches(client, mock_paperless):
     intake_review._taxonomy_cache = None
+    mock_paperless.list_document_types.return_value = [{"id": 2, "name": "Check - Paid"}]
     mock_paperless.list_custom_fields.return_value = [
         {"id": 13, "name": "Check Number", "data_type": "integer"},
         {"id": 14, "name": "Notes", "data_type": "string"},

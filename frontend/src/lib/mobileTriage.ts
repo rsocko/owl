@@ -13,11 +13,12 @@ export interface RelationshipSuggestion {
   document: TriageDocument;
   candidate: {
     document: TriageDocument;
+    duplicate_reasons?: string[];
     recommendation: {
       source_document_id: number;
       target_document_id: number;
       relationship_type: string;
-      confidence: number;
+      confidence: number | null;
       reason_codes: string[];
       priority_adjustment: number;
       priority_explanation: string;

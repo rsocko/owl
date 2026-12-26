@@ -35,16 +35,29 @@ import {
 } from '../../../lib/documentActions';
 import OcrFocusInspector from '../../OcrFocusInspector';
 import WorkspaceQueueControls from '../WorkspaceQueueControls';
+import PaymentScanControls from '../PaymentScanControls';
 import { useOcrSummary } from '../../../hooks/useOcrSummary';
+import { ocrTab } from '../OcrTabLabel';
 import { endpoints, type DocumentSummaryModel } from '../../../lib/api';
 import { getToastDuration } from '../../../lib/toast';
+import { formatDocumentCurrency } from '../../../lib/currency';
+import { matchesActionDueFilter, type ActionDueFilter } from '../../../lib/actionDueDates';
+import { useCurrencySettings } from '../../CurrencySettings';
 import '../../../styles/document-workspace.css';
 
 type LifecycleFilter = 'pending' | 'snoozed' | 'resolved';
-type DueFilter = 'all' | 'overdue' | 'upcoming';
-type ActionSort = 'due_asc' | 'due_desc' | 'created_asc' | 'created_desc' | 'amount_desc' | 'recent';
+type ActionSort = 'due_asc' | 'due_desc' | 'created_asc' | 'created_desc' | 'amount_desc' | 'recent' | 'possibly_missed';
+type PaymentPriority = Record<string, 'unknown' | 'evidence' | 'no_known_evidence'>;
 type WorkspaceTab = 'metadata' | 'actions' | 'related' | 'notes' | 'history' | 'ocr';
 type ActionStatus = 'completed' | 'dismissed' | 'pending' | 'acknowledged' | 'snoozed' | 'not_an_action';
+
+const DUE_FILTERS: ReadonlyArray<[ActionDueFilter, string]> = [
+  ['overdue', 'Overdue'],
+  ['today', 'Due today'],
+  ['next7days', 'Next 7 days'],
+  ['later', 'Later'],
+  ['no_date', 'No due date'],
+];
 
 interface ActionHistoryEvent {
   id: number;
@@ -78,6 +91,7 @@ interface ActionItem {
   reference?: string | null;
   due_date?: string | null;
   amount?: number | null;
+  document_amount?: number | null;
   urgency?: string | null;
   confidence?: number | null;
   status?: string | null;
@@ -193,29 +207,6 @@ function formatDate(value?: string | null) {
   return parsed.toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' });
 }
 
-function formatCurrency(value?: number | null, currency = 'USD') {
-  return value == null
-    ? '—'
-    : value.toLocaleString(undefined, { style: 'currency', currency });
-}
-
-function isOverdue(action: ActionItem) {
-  if (!action.due_date) return false;
-  const due = new Date(`${action.due_date.slice(0, 10)}T00:00:00`);
-  const today = new Date();
-  today.setHours(0, 0, 0, 0);
-  return due.getTime() < today.getTime();
-}
-
-function isUpcoming(action: ActionItem) {
-  if (!action.due_date) return false;
-  const due = new Date(`${action.due_date.slice(0, 10)}T00:00:00`);
-  const today = new Date();
-  today.setHours(0, 0, 0, 0);
-  const delta = (due.getTime() - today.getTime()) / 86400000;
-  return delta > 14;
-}
-
 function statusMatches(action: ActionItem, filter: LifecycleFilter) {
   const status = normalizedStatus(action.status);
   if (filter === 'pending') return status === 'pending' || status === 'acknowledged';
@@ -257,6 +248,14 @@ function groupDue(group: DocumentGroup, direction: 'asc' | 'desc') {
   return direction === 'asc' ? dates[0] : dates.at(-1);
 }
 
+function missedPaymentDue(group: DocumentGroup, priority: PaymentPriority, today: Date) {
+  return group.matchingActions
+    .filter((action) => priority[String(action.id)] === 'no_known_evidence' && action.due_date)
+    .map((action) => action.due_date!.slice(0, 10))
+    .filter((value) => matchesActionDueFilter(value, 'overdue', today) || matchesActionDueFilter(value, 'next7days', today))
+    .sort()[0];
+}
+
 function groupDocumentDate(group: DocumentGroup) {
   return group.primary.document_date?.slice(0, 10)
     ?? group.matchingActions.find((action) => action.document_date)?.document_date?.slice(0, 10);
@@ -272,7 +271,10 @@ function compareDocumentDates(left?: string | null, right?: string | null, direc
 }
 
 function groupAmount(group: DocumentGroup) {
-  return group.matchingActions.reduce((sum, action) => sum + (action.amount ?? 0), 0);
+  const documentAmount = group.matchingActions.find((action) => action.document_amount != null)?.document_amount;
+  if (documentAmount != null) return documentAmount;
+  const amounts = group.matchingActions.flatMap((action) => action.amount == null ? [] : [action.amount]);
+  return amounts.length ? amounts.reduce((sum, amount) => sum + amount, 0) : null;
 }
 
 function groupCreatedAt(group: DocumentGroup) {
@@ -283,10 +285,21 @@ function sortDocumentGroups(
   groups: DocumentGroup[],
   sort: ActionSort,
   documents: Record<number, LiveDocumentCore['document']>,
+  priority: PaymentPriority,
+  today: Date,
 ) {
   return [...groups].sort((left, right) => {
+    if (sort === 'possibly_missed') {
+      const leftPriority = missedPaymentDue(left, priority, today);
+      const rightPriority = missedPaymentDue(right, priority, today);
+      if (leftPriority && !rightPriority) return -1;
+      if (rightPriority && !leftPriority) return 1;
+      if (leftPriority && rightPriority) {
+        return leftPriority.localeCompare(rightPriority) || left.documentId - right.documentId;
+      }
+    }
     if (sort === 'amount_desc') {
-      return groupAmount(right) - groupAmount(left) || left.documentId - right.documentId;
+      return (groupAmount(right) ?? 0) - (groupAmount(left) ?? 0) || left.documentId - right.documentId;
     }
     if (sort === 'recent') {
       return groupCreatedAt(right) - groupCreatedAt(left) || left.documentId - right.documentId;
@@ -322,6 +335,7 @@ function nextMondayAtNine() {
 }
 
 export default function ActionsWorkflow() {
+  const { defaultCurrency } = useCurrencySettings();
   const [searchParams, setSearchParams] = useSearchParams();
   const linkedActionId = Number(searchParams.get('action')) || null;
   const ocrFocus = searchParams.get('inspect') === 'ocr';
@@ -335,11 +349,14 @@ export default function ActionsWorkflow() {
   const [busy, setBusy] = useState<string | null>(null);
   const [toast, setToast] = useState<ToastState>(null);
   const [lifecycleFilter, setLifecycleFilter] = useState<LifecycleFilter>('pending');
-  const [dueFilters, setDueFilters] = useState<Array<Exclude<DueFilter, 'all'>>>([]);
+  const [dueFilters, setDueFilters] = useState<ActionDueFilter[]>([]);
+  const [today, setToday] = useState(() => new Date());
   const [typeFilters, setTypeFilters] = useState<string[]>([]);
   const [correspondentFilters, setCorrespondentFilters] = useState<string[]>([]);
   const [groupByCorrespondent, setGroupByCorrespondent] = useState(false);
   const [actionSort, setActionSort] = useState<ActionSort>('due_asc');
+  const [paymentPriority, setPaymentPriority] = useState<PaymentPriority>({});
+  const [priorityState, setPriorityState] = useState<'idle' | 'loading' | 'ready' | 'error'>('idle');
   const [query, setQuery] = useState('');
   const [selectedActionId, setSelectedActionId] = useState<number | null>(linkedActionId);
   const [tab, setTab] = useState<WorkspaceTab>('actions');
@@ -410,6 +427,52 @@ export default function ActionsWorkflow() {
   }, [loadData]);
 
   useEffect(() => {
+    if (actionSort !== 'possibly_missed') return undefined;
+    let active = true;
+    const ids = actions
+      .filter((action) => normalizeDocumentActionType(action.action_type) === 'PAY')
+      .map((action) => action.id);
+    setPaymentPriority({});
+    if (!ids.length) {
+      setPriorityState('ready');
+      return () => { active = false; };
+    }
+    setPriorityState('loading');
+    const batches = Array.from({ length: Math.ceil(ids.length / 200) }, (_, index) => ids.slice(index * 200, index * 200 + 200));
+    Promise.all(batches.map((batch) => endpoints.actionQueue.paymentPriority(batch))).then(
+      (results) => {
+        if (!active) return;
+        setPaymentPriority(Object.assign({}, ...results.map((result) => result.states)));
+        setPriorityState('ready');
+      },
+      () => {
+        if (!active) return;
+        setPriorityState('error');
+      },
+    );
+    return () => { active = false; };
+  }, [actionSort, actions]);
+
+  useEffect(() => {
+    let timer: ReturnType<typeof setTimeout>;
+    const refreshToday = () => {
+      const now = new Date();
+      setToday(now);
+      const midnight = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1);
+      clearTimeout(timer);
+      timer = setTimeout(refreshToday, midnight.getTime() - now.getTime() + 50);
+    };
+    refreshToday();
+    window.addEventListener('focus', refreshToday);
+    document.addEventListener('visibilitychange', refreshToday);
+    return () => {
+      clearTimeout(timer);
+      window.removeEventListener('focus', refreshToday);
+      document.removeEventListener('visibilitychange', refreshToday);
+    };
+  }, []);
+
+  useEffect(() => {
     if (!toast) return undefined;
     const duration = getToastDuration(toast.tone);
     if (!duration) return undefined;
@@ -421,7 +484,7 @@ export default function ActionsWorkflow() {
     if (!statusMatches(action, lifecycleFilter)) return false;
     if (typeFilters.length && !typeFilters.includes(normalizeDocumentActionType(action.action_type))) return false;
     if (dueFilters.length && !dueFilters.some((filter) => (
-      filter === 'overdue' ? isOverdue(action) : isUpcoming(action)
+      matchesActionDueFilter(action.due_date, filter, today)
     ))) return false;
     const document = action.document_id == null ? undefined : refreshedDocuments[action.document_id];
     if (correspondentFilters.length && !correspondentFilters.includes(correspondentKey(
@@ -439,11 +502,11 @@ export default function ActionsWorkflow() {
       if (!haystack.includes(needle)) return false;
     }
     return true;
-  }), [actions, correspondentFilters, dueFilters, lifecycleFilter, query, refreshedDocuments, typeFilters]);
+  }), [actions, correspondentFilters, dueFilters, lifecycleFilter, query, refreshedDocuments, today, typeFilters]);
 
   const groups = useMemo(
     () => {
-      const sorted = sortDocumentGroups(documentGroups(actions, matchingActions), actionSort, refreshedDocuments);
+      const sorted = sortDocumentGroups(documentGroups(actions, matchingActions), actionSort, refreshedDocuments, paymentPriority, today);
       if (!groupByCorrespondent) return sorted;
       return sorted.sort((left, right) => compareCorrespondents(
         correspondentKey(refreshedDocuments[left.documentId]
@@ -452,7 +515,7 @@ export default function ActionsWorkflow() {
           ? refreshedDocuments[right.documentId].correspondent_value?.name : right.primary.correspondent),
       ));
     },
-    [actionSort, actions, groupByCorrespondent, matchingActions, refreshedDocuments],
+    [actionSort, actions, groupByCorrespondent, matchingActions, paymentPriority, refreshedDocuments, today],
   );
   const todoWithoutActiveActions = useMemo(() => todoDocuments.filter((document) => (
     !actions.some((action) => action.document_id === document.id && !RESOLVED_STATUSES.has(normalizedStatus(action.status)))
@@ -578,9 +641,16 @@ export default function ActionsWorkflow() {
     previousQueue.current = { actions, groups };
     if (selectedTodoId !== null || actionPanelDirty || detailsDirty) return;
     if (!groups.length) return;
-    const selectedVisible = selectedAction?.document_id != null
-      && groups.some((group) => group.documentId === selectedAction.document_id);
-    if (!selectedVisible) {
+    const visibleGroup = selectedAction?.document_id == null
+      ? undefined
+      : groups.find((group) => group.documentId === selectedAction.document_id);
+    if (visibleGroup && !visibleGroup.matchingActions.some((action) => action.id === selectedAction?.id)) {
+      const earliestDue = groupDue(visibleGroup, 'asc');
+      setSelectedActionId(
+        visibleGroup.matchingActions.find((action) => action.due_date?.slice(0, 10) === earliestDue)?.id
+          ?? visibleGroup.primary.id,
+      );
+    } else if (!visibleGroup) {
       const previousIndex = previous.groups.findIndex(
         (group) => group.documentId === selectedAction?.document_id,
       );
@@ -595,7 +665,7 @@ export default function ActionsWorkflow() {
         .find((group) => group != null);
       setSelectedActionId((next ?? groups[0]).primary.id);
     }
-  }, [actionPanelDirty, actions, detailsDirty, groups, selectedAction?.document_id, selectedTodoId]);
+  }, [actionPanelDirty, actions, detailsDirty, groups, selectedAction?.document_id, selectedAction?.id, selectedTodoId]);
 
   const selectAction = (actionId: number) => {
     if (actionPanelDirty || detailsDirty) {
@@ -782,13 +852,15 @@ export default function ActionsWorkflow() {
     type,
     count: actions.filter((action) => statusMatches(action, lifecycleFilter) && normalizeDocumentActionType(action.action_type) === type).length,
   }));
-  const dueOptions = ([
-    ['overdue', 'Overdue', actions.filter((action) => statusMatches(action, lifecycleFilter) && isOverdue(action)).length],
-    ['upcoming', 'Upcoming', actions.filter((action) => statusMatches(action, lifecycleFilter) && isUpcoming(action)).length],
-  ] as const);
+  const dueOptions: Array<[ActionDueFilter, string, number]> = DUE_FILTERS.map(([filter, label]) => [
+    filter,
+    label,
+    actions.filter((action) => statusMatches(action, lifecycleFilter)
+      && matchesActionDueFilter(action.due_date, filter, today)).length,
+  ]);
 
   const toggleDueFilter = (value: string) => {
-    const filter = value as Exclude<DueFilter, 'all'>;
+    const filter = value as ActionDueFilter;
     setDueFilters((current) => current.includes(filter)
       ? current.filter((candidate) => candidate !== filter)
       : [...current, filter]);
@@ -834,12 +906,13 @@ export default function ActionsWorkflow() {
   const showTodos = lifecycleFilter === 'pending' && !dueFilters.length && !typeFilters.length;
   type QueueRow = { kind: 'todo'; document: TodoDocument; correspondent: string }
     | { kind: 'action'; group: DocumentGroup; correspondent: string };
-  const queueRows: QueueRow[] = [
-    ...(showTodos ? matchingTodoDocuments.map((document): QueueRow => ({
+  const todoRows: QueueRow[] = showTodos ? matchingTodoDocuments.map((document): QueueRow => ({
       kind: 'todo', document, correspondent: todoCorrespondent(document),
-    })) : []),
-    ...groups.map((group): QueueRow => ({ kind: 'action', group, correspondent: actionCorrespondent(group) })),
-  ];
+    })) : [];
+  const actionRows: QueueRow[] = groups.map((group): QueueRow => ({ kind: 'action', group, correspondent: actionCorrespondent(group) }));
+  const queueRows: QueueRow[] = actionSort === 'possibly_missed'
+    ? [...actionRows, ...todoRows]
+    : [...todoRows, ...actionRows];
   if (groupByCorrespondent) {
     queueRows.sort((left, right) => {
       const correspondentOrder = compareCorrespondents(left.correspondent, right.correspondent);
@@ -904,7 +977,7 @@ export default function ActionsWorkflow() {
                 filterLabel="Filter actions"
                 filterGroups={[
                   {
-                    label: 'Due window',
+                    label: 'Action due date',
                     mode: 'multiple',
                     selected: dueFilters,
                     onSelect: toggleDueFilter,
@@ -970,14 +1043,21 @@ export default function ActionsWorkflow() {
                     { value: 'created_desc', label: 'Newest created first' },
                     { value: 'amount_desc', label: 'Highest amount' },
                     { value: 'recent', label: 'Recently added' },
+                    { value: 'possibly_missed', label: 'Possibly missed payments' },
                   ],
-                  onChange: (value) => setActionSort(value as ActionSort),
+                  onChange: (value) => {
+                    if (value === 'possibly_missed') setGroupByCorrespondent(false);
+                    setActionSort(value as ActionSort);
+                  },
                 }}
               />
+              {actionSort === 'possibly_missed' && priorityState === 'loading' ? <p role="status">Checking evidence for payment ordering…</p> : null}
+              {actionSort === 'possibly_missed' && priorityState === 'error' ? <p role="alert">Payment evidence is unavailable; showing due-date order instead.</p> : null}
               <label className="action-queue-group-control">
                 Group by
                 <select
                   aria-label="Group action documents"
+                  disabled={actionSort === 'possibly_missed'}
                   value={groupByCorrespondent ? 'correspondent' : 'none'}
                   onChange={(event) => setGroupByCorrespondent(event.target.value === 'correspondent')}
                 >
@@ -985,6 +1065,9 @@ export default function ActionsWorkflow() {
                   <option value="correspondent">Correspondent</option>
                 </select>
               </label>
+              <PaymentScanControls
+                selectedPaymentId={selectedAction && normalizeDocumentActionType(selectedAction.action_type) === 'PAY' ? selectedAction.id : null}
+              />
             </div>
             <div className={`document-workspace-queue${groupByCorrespondent ? ' action-queue-grouped' : ''}`}>
               {todoError ? <ErrorState message={`TODO documents unavailable: ${todoError}`} onRetry={() => void loadData()} /> : null}
@@ -1040,7 +1123,11 @@ export default function ActionsWorkflow() {
                 const pending = group.actions.filter((action) => statusMatches(action, 'pending')).length;
                 const snoozed = group.actions.filter((action) => statusMatches(action, 'snoozed')).length;
                 const resolved = group.actions.filter((action) => statusMatches(action, 'resolved')).length;
-                const amount = group.matchingActions.reduce((sum, action) => sum + (action.amount || 0), 0);
+                const amount = groupAmount(group);
+                const displayedDue = groupDue(group, 'asc');
+                const displayedAction = group.matchingActions.find(
+                  (action) => action.due_date?.slice(0, 10) === displayedDue,
+                ) ?? group.matchingActions[0];
                 const currentDocument = refreshedDocuments[group.documentId];
                 const createdDate = currentDocument ? currentDocument.created : groupDocumentDate(group);
                 const lifecycle = [
@@ -1054,7 +1141,7 @@ export default function ActionsWorkflow() {
                   <button
                     type="button"
                     className={`document-workspace-queue-item${selected ? ' active' : ''}`}
-                    onClick={() => selectAction(group.matchingActions[0]?.id ?? group.primary.id)}
+                    onClick={() => selectAction(displayedAction?.id ?? group.primary.id)}
                     aria-current={selected || undefined}
                   >
                     {thumbnailErrors[group.documentId] ? (
@@ -1073,17 +1160,21 @@ export default function ActionsWorkflow() {
                         ))}
                       </em>
                       <small>{lifecycle}</small>
+                      {actionSort === 'possibly_missed' && missedPaymentDue(group, paymentPriority, today) ? <small>Due within 7 days or overdue · no known payment evidence</small> : null}
+                      {dueFilters.length && group.actions.length > 1 && displayedAction ? (
+                        <small>Matching action: {displayedAction.title || formatDocumentActionType(normalizeDocumentActionType(displayedAction.action_type))}</small>
+                      ) : null}
                       {todoDocuments.some((document) => document.id === group.documentId) ? <small>TODO in Paperless</small> : null}
                       {availability[group.documentId] === 'source_unavailable'
                         ? <small>Source unavailable</small>
                         : thumbnailErrors[group.documentId] ? <small>Thumbnail unavailable</small> : null}
                       <span className="document-workspace-queue-meta">
                         <b
-                          className={group.matchingActions.some(isOverdue) ? 'overdue' : ''}
-                          title="Due date"
-                          aria-label={`Due date: ${formatDate(group.matchingActions[0]?.due_date)}`}
+                          className={group.matchingActions.some((action) => matchesActionDueFilter(action.due_date, 'overdue', today)) ? 'overdue' : ''}
+                          title="Action due date"
+                          aria-label={`Action due date: ${formatDate(displayedDue)}`}
                         >
-                          {formatDate(group.matchingActions[0]?.due_date)}
+                          {formatDate(displayedDue)}
                         </b>
                         <time
                           className="document-workspace-queue-created"
@@ -1093,7 +1184,7 @@ export default function ActionsWorkflow() {
                         >
                           {createdDate ? formatDate(createdDate) : 'No created date'}
                         </time>
-                        <strong>{amount ? formatCurrency(amount) : '—'}</strong>
+                        <strong>{amount == null ? '—' : formatDocumentCurrency(amount, null, defaultCurrency) || String(amount)}</strong>
                       </span>
                     </span>
                     <ChevronRight size={17} aria-hidden="true" />
@@ -1373,8 +1464,7 @@ export default function ActionsWorkflow() {
                   content: <DocumentNotesHistory documentId={selectedGroup.documentId} mode="history" />,
                 },
                 {
-                  key: 'ocr',
-                  label: 'OCR',
+                  ...ocrTab(ocrSummary.assessment),
                   content: (
                     <DocumentOcrTab
                       documentId={selectedGroup.documentId}

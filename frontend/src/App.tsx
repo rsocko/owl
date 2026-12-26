@@ -8,8 +8,12 @@ import DashboardView from './pages/DashboardView';
 import CorrectionHistory from './pages/CorrectionHistory';
 import DocumentCoverage from './pages/DocumentCoverage';
 import DocumentSeriesDetail from './pages/DocumentSeriesDetail';
-import DocumentSources from './pages/DocumentSources';
-import ExpectationSetup from './pages/ExpectationSetup';
+import Correspondents from './pages/Correspondents';
+import CorrespondentWorkspace from './pages/CorrespondentWorkspace';
+import CorrespondentWorkflowUnavailable from './pages/CorrespondentWorkflowUnavailable';
+import GuidedSeriesSetup from './pages/GuidedSeriesSetup';
+import SeriesSettings from './pages/SeriesSettings';
+import StandaloneSeriesReview from './pages/StandaloneSeriesReview';
 import EobWorkspace from './pages/EobWorkspace';
 import DocumentWorkspace from './pages/DocumentWorkspace';
 import MobileTriage from './pages/MobileTriage';
@@ -30,8 +34,9 @@ import OcrFocusInspectorPage from './pages/OcrFocusInspectorPage';
 import { endpoints } from './lib/api';
 import { canonicalActionTarget, type CanonicalActionLocation } from './lib/canonicalAction';
 import { legacyOcrQueueTarget } from './lib/ocrNavigation';
-import { legacySourceTarget } from './lib/routeTargets';
+import { legacySourceTarget, schedulePolicyTarget } from './lib/routeTargets';
 import { WorkspaceNavigationProvider } from './components/document-workspace/WorkspaceNavigationGuard';
+import { CurrencySettingsProvider } from './components/CurrencySettings';
 
 /** Redirect legacy /eob/matches/:matchId to the unified workspace. */
 function EobMatchRedirect() {
@@ -52,6 +57,12 @@ function LegacySourceRedirect() {
   const { correspondentId } = useParams();
   const { search } = useLocation();
   return <Navigate to={legacySourceTarget(correspondentId, search)} replace />;
+}
+
+function LegacyScheduleRedirect() {
+  const { correspondentId = '' } = useParams();
+  const { search } = useLocation();
+  return <Navigate to={schedulePolicyTarget(correspondentId, search)} replace />;
 }
 
 function LegacyInboxRedirect() {
@@ -93,6 +104,7 @@ function CanonicalActionRedirect() {
 
 function AppShell() {
   return (
+    <CurrencySettingsProvider>
     <WorkspaceNavigationProvider>
       <TooltipProvider>
       <div className="app-shell">
@@ -107,11 +119,20 @@ function AppShell() {
             <Route path="/corrections" element={<CorrectionHistory />} />
             <Route path="/coverage" element={<DocumentCoverage />} />
             <Route path="/coverage/series/:seriesId" element={<DocumentSeriesDetail />} />
+            <Route path="/coverage/series/:seriesId/settings" element={<SeriesSettings />} />
             <Route path="/statements" element={<LegacyStatementsRedirect />} />
             <Route path="/statements/:seriesId" element={<LegacyStatementSeriesRedirect />} />
-            <Route path="/sources" element={<DocumentSources />} />
-            <Route path="/sources/:correspondentId" element={<DocumentSources />} />
-            <Route path="/sources/:correspondentId/expectations/new" element={<ExpectationSetup />} />
+            <Route path="/sources" element={<LegacySourceRedirect />} />
+            <Route path="/sources/:correspondentId" element={<LegacySourceRedirect />} />
+            <Route path="/sources/:correspondentId/expectations/new" element={<LegacyScheduleRedirect />} />
+            <Route path="/correspondents-home" element={<Correspondents />} />
+            <Route path="/correspondents-home/:correspondentId" element={<CorrespondentWorkspace />} />
+            <Route path="/correspondents-home/:correspondentId/relationships" element={<CorrespondentWorkflowUnavailable workflow="relationships" />} />
+            <Route path="/correspondents-home/:correspondentId/schedule-policy" element={<CorrespondentWorkflowUnavailable workflow="schedule" />} />
+            <Route path="/tyrion-relationships" element={<CorrespondentWorkflowUnavailable workflow="relationships" />} />
+            <Route path="/attention" element={<Correspondents attention />} />
+            <Route path="/sources/:correspondentId/series/new" element={<GuidedSeriesSetup />} />
+            <Route path="/sources/:correspondentId/series/review/:expectationId" element={<StandaloneSeriesReview />} />
             <Route path="/correspondents" element={<LegacySourceRedirect />} />
             <Route path="/correspondents/:correspondentId" element={<LegacySourceRedirect />} />
             <Route path="/eob" element={<EobWorkspace />} />
@@ -154,6 +175,7 @@ function AppShell() {
       </div>
       </TooltipProvider>
     </WorkspaceNavigationProvider>
+    </CurrencySettingsProvider>
   );
 }
 

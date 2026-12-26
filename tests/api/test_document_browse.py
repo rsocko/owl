@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from types import SimpleNamespace
+
 import httpx
 import pytest
 
@@ -61,12 +63,25 @@ def test_catalog_fetches_all_pages_independent_of_launcher(client, paperless_tra
     responses["/api/tags/", 1] = (200, _page([{"id": 9, "name": "tags", "colour": "#127722"}]))
     result = client.get("/api/document-views/browse/catalog")
     assert result.status_code == 200
+    assert result.json()["paperless_browser_url"] == "https://paperless.browser.test"
     assert [v["id"] for v in result.json()["views"]] == [1, 2]
     assert result.json()["tags"] == [{"id": 9, "name": "tags", "colour": "#127722", "color": None}]
     assert [r.url.params["page"] for r in requests if r.url.path == "/api/saved_views/"] == [
         "1",
         "2",
     ]
+
+
+def test_catalog_omits_paperless_browser_url_when_unconfigured(client, paperless_transport):
+    responses, _ = paperless_transport
+    responses["/api/saved_views/", 1] = (200, _page([]))
+    for path in ("correspondents", "document_types", "tags"):
+        responses[f"/api/{path}/", 1] = (200, _page([]))
+    client.app.state.hub_settings.paperless_browser_url = None
+
+    result = client.get("/api/document-views/browse/catalog")
+    assert result.status_code == 200
+    assert result.json()["paperless_browser_url"] is None
 
 
 def test_catalog_uses_new_paperless_user_visibility(client, paperless_transport):
@@ -171,6 +186,93 @@ def test_browse_server_side_filters_and_pagination(client, paperless_transport):
         "tags__id__all": "4",
         "ordering": "-added",
     }
+
+
+def test_series_browse_filters_before_pagination_and_keeps_paperless_order(
+    client, paperless_transport, monkeypatch
+):
+    responses, requests = paperless_transport
+    series = SimpleNamespace(
+        source_correspondent_id=2, document_ids=[3, 104, 201], membership_revision=4
+    )
+    monkeypatch.setattr(
+        document_views,
+        "source_database",
+        lambda _: SimpleNamespace(get_series=lambda _: series, close=lambda: None),
+    )
+    for page, start, end in [(1, 1, 101), (2, 101, 201), (3, 201, 202)]:
+        responses["/api/documents/", page] = (
+            200,
+            _page(
+                [{"id": item, "title": f"Document {item}"} for item in range(start, end)],
+                count=201,
+                next="next" if page < 3 else None,
+            ),
+        )
+    result = client.get(
+        "/api/document-views/browse/documents",
+        params={
+            "series": "s1",
+            "correspondent": 2,
+            "search": "invoice",
+            "ordering": "title",
+            "page": 2,
+            "page_size": 1,
+            "include_custom_fields": "false",
+        },
+    )
+    assert result.status_code == 200
+    assert result.json() == {
+        "results": [{"id": 104, "title": "Document 104"}],
+        "count": 3,
+        "next_page": 3,
+        "custom_fields_available": None,
+    }
+    assert len(requests) == 3
+    assert all(request.url.params["correspondent__id"] == "2" for request in requests)
+    assert all(request.url.params["query"] == "invoice" for request in requests)
+    assert all(request.url.params["ordering"] == "title,id" for request in requests)
+
+
+def test_series_browse_rejects_mismatched_correspondent_and_changed_results(
+    client, paperless_transport, monkeypatch
+):
+    responses, requests = paperless_transport
+    series = SimpleNamespace(source_correspondent_id=2, document_ids=[1], membership_revision=4)
+    monkeypatch.setattr(
+        document_views,
+        "source_database",
+        lambda _: SimpleNamespace(get_series=lambda _: series, close=lambda: None),
+    )
+    mismatch = client.get(
+        "/api/document-views/browse/documents", params={"series": "s1", "correspondent": 3}
+    )
+    assert mismatch.status_code == 409
+    assert not requests
+    responses["/api/documents/", 1] = (200, _page([{"id": 1}], count=2, next="next"))
+    responses["/api/documents/", 2] = (200, _page([{"id": 1}], count=2))
+    changed = client.get("/api/document-views/browse/documents", params={"series": "s1"})
+    assert changed.status_code == 409
+    assert changed.json()["error"]["code"] == "series_filter_unavailable"
+
+
+def test_series_browse_rejects_membership_change(client, paperless_transport, monkeypatch):
+    responses, _ = paperless_transport
+    revisions = iter([1, 2])
+    monkeypatch.setattr(
+        document_views,
+        "source_database",
+        lambda _: SimpleNamespace(
+            get_series=lambda _: SimpleNamespace(
+                source_correspondent_id=2, document_ids=[1], membership_revision=next(revisions)
+            ),
+            close=lambda: None,
+        ),
+    )
+    responses["/api/documents/", 1] = (200, _page([{"id": 1}]))
+    result = client.get("/api/document-views/browse/documents", params={"series": "s1"})
+    assert result.status_code == 409
+    assert result.json()["error"]["code"] == "series_membership_changed"
 
 
 def test_browse_indicators_include_only_ready_open_actions(client):
@@ -308,6 +410,8 @@ def test_browse_displays_only_supported_custom_fields(client, paperless_transpor
                         {"field": 1, "value": "25.50"},
                         {"field": 2, "value": "2026-03-01"},
                         {"field": 3, "value": "private"},
+                        {"field": 4, "value": 2},
+                        {"field": 5, "value": "99.00"},
                     ],
                 }
             ]
@@ -320,12 +424,20 @@ def test_browse_displays_only_supported_custom_fields(client, paperless_transpor
                 {"id": 1, "name": "Document Amount"},
                 {"id": 2, "name": "Document Due Date"},
                 {"id": 3, "name": "Account Identifier"},
+                {
+                    "id": 4,
+                    "name": "Currency",
+                    "data_type": "select",
+                    "extra_data": {"select_options": [{"id": 2, "label": "EUR"}]},
+                },
+                {"id": 5, "name": "Action Amount"},
             ]
         ),
     )
     result = client.get("/api/document-views/browse/documents")
     assert result.status_code == 200
     assert result.json()["custom_fields_available"] is True
+    assert result.json()["results"][0]["currency"] == "EUR"
     assert result.json()["results"][0]["display_fields"] == [
         {"label": "Amount", "value": "25.50"},
         {"label": "Due date", "value": "2026-03-01"},

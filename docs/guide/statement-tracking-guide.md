@@ -112,6 +112,44 @@ curl -X PUT http://service-005.example.invalid/api/statements/providers/chase-vi
   }'
 ```
 
+### Confirming a series period
+
+Adding a document to a series does not assign it to a period. In the document
+workspace, choose a period for the relevant schedule, select a primary if the
+period already has other documents, and review and confirm the selected
+documents. Acknowledge any conflicts for each document separately. Other
+documents remain attached to that period; it counts only once. Each schedule
+requires its own confirmation.
+
+If older records contain several documents without a recorded primary, choose
+one after review. Removing a primary match does not automatically promote
+another document.
+
+### Optional Paperless series tag
+
+In Settings, choose an existing Paperless tag and enable series tag projection.
+OWL remains authoritative: the tag denotes confirmed series membership, not a
+matched period or payment. Enabling projection does not alter existing
+documents. To include those documents, preview the optional backfill and confirm
+it separately. The preview also shows accessible tagged documents outside a
+confirmed series; those are queued for review, not automatic removal.
+
+Future membership changes are queued automatically when Paperless writeback is
+enabled. OWL waits for the specific Paperless task to succeed and then verifies
+the document's tag. Existing or externally changed tags are reviewable
+conflicts. A successful OWL addition does not prove exclusive ownership, so
+removing a tag always requires explicit review and confirmation. Unrelated tags
+are not changed.
+
+The status list shows pending tasks, errors and conflicts. A failed operation
+can be retried after OWL rechecks the document. An uncertain submission cannot
+be retried automatically: check Paperless tasks because the original operation
+may still complete. There is currently no automated resolution for an
+uncertain submission without its task ID. Disabling projection stops new
+submissions but does not cancel already queued Paperless tasks. Once projection
+history exists, changing the selected tag is not supported; disabling
+projection does not remove any tags.
+
 ## API Reference
 
 | Endpoint | Method | Description |
@@ -123,6 +161,180 @@ curl -X PUT http://service-005.example.invalid/api/statements/providers/chase-vi
 | `/api/statements/series/{id}/rename` | POST | Rename a detected series |
 | `/api/statements/series/{id}/merge` | POST | Merge two series that represent the same provider |
 | `/api/statements/series/{id}/split` | POST | Split a series that was incorrectly grouped |
+
+### Optional AI series proposals
+
+The source-series API supports transient AI suggestions independently of the
+existing evidence-based analysis. A client must show the disclosure from
+`GET /api/sources/series-analysis/ai-disclosure` and obtain consent before
+calling `POST /api/sources/{correspondent_id}/series-analysis/ai` with
+`{"document_ids": [1, 2], "consent_to_send": true}`. Select 1–20 unique
+documents belonging to that source. Only their IDs, dates, types, tags, and up
+to the first 2,000 characters of each OCR text are sent to the configured LLM
+gateway; titles are not sent. OCR may include sensitive information, and the
+gateway may route it externally.
+
+The response contains `groups` with proposed document IDs, evidence and
+uncertainty, `unassigned_document_ids`, `truncated_document_ids`, and
+`review_required: true`. Proposals are unverified, not saved, and do not
+change membership, accounts, periods, or Paperless metadata. Review each
+proposal; a shared account suffix is not proof of identity. An unavailable
+gateway returns 503 (`ai_analysis_unavailable`); an invalid model proposal
+returns 502 (`invalid_ai_proposal`). The deterministic path remains available.
+If any selected document is marked not recurring or not in a series, AI analysis
+returns 409 (`series_analysis_documents_excluded`) with the affected IDs and
+exclusion origins. Restore all exclusions for that document or deselect it.
+This also applies to an excluded document in a confirmed series: unlike
+deterministic analysis, AI cannot constrain proposals to its existing series.
+Neither rejection nor restoration changes confirmed membership.
+
+At the end of **Series** on a correspondent's overview, **Documents not
+assigned to a series** lets you filter separately for **Unassigned** and
+**Marked not recurring**, preview documents, add selected documents to an existing series, or mark
+them not recurring. You can undo each saved decision, including earlier
+source-review decisions, from the same panel. A not-recurring decision is
+specific to the document; it does not automatically exclude similar future
+documents. Optionally save a rule from one document with a title and document
+type. OWL suggests later arrivals with the same normalized title pattern and
+document type for review; it does not mark them not recurring. Dismiss an
+individual suggestion or restore it in **Manage not-recurring rules**.
+Documents without an arrival date cannot be checked. Remove a rule separately
+from undoing document decisions. Assigning a document does not confirm a covered period. Review
+coverage separately, and restore all applicable exclusions before using that
+document in AI analysis. Select one document and choose **Check possible
+series** to review suggestions against existing series. Preview the compared
+document and confirm or dismiss each suggestion; a limited check may not
+include every match. After assigning documents, use **Review period** to
+open each document's related-workflow view; period confirmation remains
+optional and separate.
+
+The correspondent workspace puts **Needs attention**, **Series**, and
+**Recent documents** in the main column. Series and recent documents appear
+side by side when the available column is wide enough and stack otherwise.
+Recent tiles show their reviewed series and document type when available.
+Payment indicators link to review and distinguish possible matches from
+recorded matches; the activity feed is limited and may be stale, so no indicator
+does not establish that no payment exists. **View all documents** opens the
+correspondent-filtered document browser, including its paging and filters.
+On wide screens, Paperless source
+details, Tyrion relationships, and recent activity sit beside them; on narrow
+screens, that context follows the main column. A series page shows
+the past year's evaluated periods and their associated document counts; open
+a period in Coverage to inspect evidence and confirm it. Series membership
+alone is not a period confirmation. A series filter cannot be saved as a
+Paperless view because Paperless does not store OWL series membership.
+
+Use **Sync Paperless** in the Correspondents directory. Review correspondent
+decisions and possible series in the workspace, and edit supported schedule
+settings from the series. Relationship editing and the full schedule policy
+editor show an unavailable message instead of opening the old Document Sources
+screen. Existing Tyrion links are still visible in the workspace.
+
+**Needs attention** shows five items at a time, with due or missing items before
+other reviews. Sort by due date or type within each group, and expand **Preview
+evidence** on an item to inspect its documents. On-demand payee suggestions are
+under **Tyrion relationships**, separate from the attention count.
+
+Correspondent settings combine OWL's category, website, and icon with
+Paperless's name and automatic-matching settings. Paperless changes require
+write access and a fresh settings revision; another writer can still change
+Paperless between OWL's check and the update. If a save cannot be confirmed,
+reload the affected settings before trying again. The icon picker contacts
+public providers only after you choose to continue; do not enter private data
+in its search. OWL supports Lucide icons, emoji, and uploaded PNG, JPEG, or
+WebP images up to 1 MB. Uploading an icon saves it immediately; other settings
+remain drafts until saved. Website metadata lookup is off by default and can
+be enabled in correspondent settings. When enabled, saving or changing a website
+may start a lookup; you can also run one manually. Lookup contacts the public
+website and any advertised icon provider. Review and explicitly apply suggested
+metadata. A selected or uploaded icon is never replaced by lookup, and an
+automatic lookup is skipped when an icon is already set.
+
+The overview groups coverage, action, saved series-analysis, and possible
+payment reviews by urgency. Counts may be partial while data loads or a source
+is unavailable; review each item in its linked workflow. Payment suggestions
+do not complete actions. The optional Tyrion payee review uses the payee snapshot
+previously synchronized into OWL. Name-only matches are low
+confidence; account-linked matches also require confirmation. Choose whether
+documents are expected if that decision is unknown. Dismiss false matches or
+restore them later; new linked-account evidence can resurface a previously
+dismissed name-only suggestion. Linking does not assign documents or periods.
+
+### Covered-date evidence
+
+OWL can extract advisory covered dates from Paperless date custom fields named
+`Statement Period Start` / `Statement Period End` or `Covered Period Start` /
+`Covered Period End`, and from labeled date ranges in existing OCR. Document
+creation dates and titles are not covered-period evidence. Ambiguous numeric
+dates are not interpreted as certain. Conflicting and incomplete candidates
+remain visible for review.
+
+When local evidence is inconclusive, OWL automatically sends up to 12,000
+characters of existing OCR to the configured LLM gateway, which may route the
+text to an external provider. The model's low-confidence suggestions are
+advisory. OWL does not send PDFs or images through this path and never assigns
+membership or confirms a covered period. An unavailable gateway or invalid
+response is recorded rather than presented as a successful extraction. The
+gateway and model are those used by OWL's shared `LLM_*` client. Changing
+`llm_base_url` or `llm_model` through the current runtime settings endpoint
+does not reconfigure that client. Set
+`COVERED_DATE_AI_ENABLED=false` to disable this feature's model calls while
+retaining local extraction. The `covered_date_ai_enabled` runtime setting can
+also be changed through `/api/settings`, for the current server session.
+OCR labels, validated short model quotations, or field names may be retained
+as evidence in the local database.
+
+When covered-date AI is enabled, API-triggered Action Queue analysis can collect
+cited covered-date suggestions in the same model request, including for documents
+without actions. OWL checks the citation against the OCR actually sent and the
+current Paperless source before saving advisory evidence. If the response lacks
+valid evidence, the source changed, or the shared lease is busy, independent
+covered-date analysis remains available. Action Queue dry runs do not extract or
+save this evidence.
+
+The `covered_date_analysis` scheduled job initializes its cursor to the
+highest existing Paperless ID on its first run; subsequent runs process at most
+20 new IDs. Documents present before that initialization are historical and
+are not automatically analyzed. With covered-date AI enabled, each new-document
+attempt is durably reserved before processing. A failure fetching the document,
+model failure, unavailable OCR, or interrupted attempt stays queued even if the
+new-document cursor advances. At most three analysis attempts are reserved,
+including the initial attempt, with delays of at least five and 30 minutes.
+The shared gateway client may retry a transient request within each attempt.
+A crash can consume an attempt without making a model call. Each run processes at most
+five due retries in addition to new documents; exhausted failures remain visible
+for manual review. Retries pause when covered-date AI is disabled. A successful
+manual or combined Action Queue analysis clears the retry entry. Fresh evidence
+already stored for the same document is reused. Background, historical, and
+combined Action Queue runs share a renewable, deployment-scoped
+SQLite lease. An expired owner cannot save evidence or advance the cursor.
+After a crash or a frozen process, an in-flight model request may still overlap
+with a retry: model calls are not exactly-once.
+
+For historical documents, `POST /api/covered-date-evidence/preview` accepts
+`document_ids`, `correspondent_id`, `document_type`, `created_after`, and
+`created_before` filters. It returns up to 50 documents and a `truncated` flag
+without calling the model. Select explicit IDs from the preview and submit
+them, optionally with the same filters, to
+`POST /api/covered-date-evidence/analyze`; no unfiltered historical scan is
+performed. The preview is not a reservation: the selected IDs and filters are
+checked again before analysis. If a batch fails, some earlier results may
+already be stored. The analysis response contains `results`, per-document
+`failures`, `retry_document_ids`, and `complete`; submit the retry IDs with the
+same filters to retry only those documents. A process interruption can still
+prevent a response; use the individual evidence endpoint to check persisted
+results. Each result identifies `ai_status`, `ocr_truncated` and
+`model_input_truncated`; a disabled model can be retried after enabling it.
+`GET /api/covered-date-evidence/{document_id}` returns the
+persisted candidates, extraction status, and `background_retry` state or
+`null` if no evidence was saved. `GET /api/covered-date-evidence/retries` lists up to
+100 pending or exhausted background retry entries at a time; pass the returned
+`next_offset` as `offset` to see the rest.
+Failures recorded by older versions cannot automatically be identified as
+background versus historical work; review and retry those manually. A
+`stale` result must not be used until reanalyzed. `input_revision` changes
+when the source, candidates, status, or model outcome changes; it supports
+review snapshot checks but does not indicate human confirmation.
 
 ## Configuration
 

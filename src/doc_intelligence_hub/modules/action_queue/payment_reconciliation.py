@@ -11,7 +11,8 @@ from typing import Literal
 import httpx
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 from sqlalchemy import func, or_, select
-from sqlalchemy.orm import Session
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.orm import Session, aliased
 
 from doc_intelligence_hub.core.datetime_utils import serialize_utc_datetime
 
@@ -79,7 +80,6 @@ TYRION_CHECK_STALE_AFTER = timedelta(
 TYRION_BILL_MATCH_CONNECTOR_REF = "tyrion-bill-matching-v2"
 BACKGROUND_CHECK_FRESH_FOR = timedelta(hours=24)
 BACKGROUND_CHECK_RETRY_AFTER = timedelta(hours=6)
-BACKGROUND_CHECK_DUE_WITHIN = timedelta(days=30)
 
 
 def _utcnow() -> datetime:
@@ -621,12 +621,55 @@ class PaymentReviewAction(BaseModel):
         return self
 
 
+class PaymentSearchOptions(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+    mode: Literal["check", "discovery"] = "check"
+    start_date: date | None = None
+    end_date: date | None = None
+    amount_minor: int | None = Field(default=None, ge=1, le=100_000_000_000)
+    amount_tolerance_minor: int | None = Field(default=None, ge=0, le=1_000_000)
+    candidate_limit: int | None = Field(default=None, ge=1, le=50)
+
+    @model_validator(mode="after")
+    def validate_mode(self) -> PaymentSearchOptions:
+        if self.mode == "check" and any(
+            value is not None
+            for value in (
+                self.start_date,
+                self.end_date,
+                self.amount_minor,
+                self.amount_tolerance_minor,
+                self.candidate_limit,
+            )
+        ):
+            raise ValueError("search overrides require discovery mode")
+        if (
+            self.start_date is not None
+            and self.end_date is not None
+            and self.start_date > self.end_date
+        ):
+            raise ValueError("search start_date must not be after end_date")
+        if (
+            self.start_date is not None
+            and self.end_date is not None
+            and (self.end_date - self.start_date).days >= 3660
+        ):
+            raise ValueError("discovery search cannot exceed 3660 inclusive days")
+        if any(
+            value is not None and value > date.today() for value in (self.start_date, self.end_date)
+        ):
+            raise ValueError("search dates cannot be in the future")
+        return self
+
+
 class PaymentCheckRequest(BaseModel):
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
 
     contract_version: Literal["1.0"] = "1.0"
     revision: str = Field(min_length=3, max_length=100, pattern=r"^[A-Za-z0-9._:-]+$")
     idempotency_key: str = Field(min_length=8, max_length=200, pattern=r"^[A-Za-z0-9._:-]+$")
+    search: PaymentSearchOptions = Field(default_factory=PaymentSearchOptions)
 
 
 class DocumentPaymentCheckRequest(BaseModel):
@@ -833,6 +876,286 @@ class TyrionBillMatchResponseV2(BaseModel):
         return self
 
 
+class TyrionBillMatchCapabilities(BaseModel):
+    model_config = ConfigDict(
+        extra="forbid",
+        str_strip_whitespace=True,
+        validate_by_alias=True,
+        validate_by_name=False,
+    )
+
+    contract_version: Literal["1.0"] = Field(alias="contractVersion")
+    bill_match_versions: list[Literal["1.0", "2.0", "3.0", "4.0"]] = Field(
+        alias="billMatchVersions",
+        min_length=1,
+    )
+    unmapped_search_supported: bool = Field(
+        default=False, alias="unmappedSearchSupported", strict=True
+    )
+
+
+class TyrionBillSearchV3(BaseModel):
+    model_config = ConfigDict(
+        extra="forbid",
+        str_strip_whitespace=True,
+        validate_by_alias=True,
+        validate_by_name=False,
+    )
+
+    mode: Literal["check", "discovery"]
+    candidate_limit: int = Field(default=20, alias="candidateLimit", ge=1, le=50)
+    excluded_transaction_refs: list[str] = Field(
+        default_factory=list,
+        alias="excludedTransactionRefs",
+        max_length=100,
+    )
+    start_date: date | None = Field(default=None, alias="startDate")
+    end_date: date | None = Field(default=None, alias="endDate")
+    amount_minor: int | None = Field(
+        default=None,
+        alias="amountMinor",
+        ge=1,
+        le=100_000_000_000,
+    )
+    amount_tolerance_minor: int | None = Field(
+        default=None,
+        alias="amountToleranceMinor",
+        ge=0,
+        le=1_000_000,
+    )
+
+    @field_validator("excluded_transaction_refs")
+    @classmethod
+    def validate_exclusions(cls, value: list[str]) -> list[str]:
+        refs = [_validate_source_reference(ref) for ref in value]
+        if len(refs) != len(set(refs)):
+            raise ValueError("excludedTransactionRefs must be unique")
+        return refs
+
+    @model_validator(mode="after")
+    def validate_discovery_bounds(self) -> TyrionBillSearchV3:
+        if self.mode == "check" and any(
+            value is not None
+            for value in (
+                self.start_date,
+                self.end_date,
+                self.amount_minor,
+                self.amount_tolerance_minor,
+            )
+        ):
+            raise ValueError("search overrides require discovery mode")
+        if (
+            self.start_date is not None
+            and self.end_date is not None
+            and self.start_date > self.end_date
+        ):
+            raise ValueError("search startDate must not be after endDate")
+        if (
+            self.start_date is not None
+            and self.end_date is not None
+            and (self.end_date - self.start_date).days >= 3660
+        ):
+            raise ValueError("discovery search cannot exceed 3660 inclusive days")
+        if any(
+            value is not None and value > date.today() for value in (self.start_date, self.end_date)
+        ):
+            raise ValueError("search dates cannot be in the future")
+        return self
+
+
+class TyrionBillCheckRequestV3(BaseModel):
+    model_config = ConfigDict(
+        extra="forbid",
+        str_strip_whitespace=True,
+        populate_by_name=True,
+    )
+
+    contract_version: Literal["3.0"] = Field(default="3.0", alias="contractVersion")
+    request_ref: str = Field(alias="requestRef", min_length=8, max_length=200)
+    bill_ref: str = Field(alias="billRef", min_length=1, max_length=160)
+    payee: str = Field(min_length=1, max_length=120)
+    expected_amount_minor: int = Field(
+        alias="expectedAmountMinor",
+        ge=1,
+        le=100_000_000_000,
+    )
+    currency: str = Field(pattern=r"^[A-Z]{3}$")
+    due_date: date | None = Field(default=None, alias="dueDate")
+    bill_date: date | None = Field(default=None, alias="billDate")
+    reference: str | None = Field(default=None, max_length=160)
+    account_scope: Literal["configuredEligible"] = Field(
+        default="configuredEligible",
+        alias="accountScope",
+    )
+    date_window_days: int | None = Field(default=None, alias="dateWindowDays", ge=0, le=30)
+    amount_tolerance_minor: int | None = Field(
+        default=None,
+        alias="amountToleranceMinor",
+        ge=0,
+        le=1_000_000,
+    )
+    connector_ref: str | None = Field(
+        default=None, alias="connectorRef", min_length=1, max_length=200
+    )
+    reviewed_payee_refs: list[str] = Field(
+        default_factory=list,
+        alias="reviewedPayeeRefs",
+        max_length=50,
+    )
+    search: TyrionBillSearchV3
+
+    @field_validator("reviewed_payee_refs")
+    @classmethod
+    def validate_reviewed_payee_refs(cls, value: list[str]) -> list[str]:
+        refs = [_validate_source_reference(ref) for ref in value]
+        if len(refs) != len(set(refs)):
+            raise ValueError("reviewedPayeeRefs must be unique")
+        return refs
+
+    @model_validator(mode="after")
+    def validate_anchor_date(self) -> TyrionBillCheckRequestV3:
+        if self.due_date is None and self.bill_date is None:
+            raise ValueError("dueDate or billDate is required")
+        if self.reviewed_payee_refs and not self.connector_ref:
+            raise ValueError("connectorRef is required with reviewedPayeeRefs")
+        return self
+
+
+class TyrionBillMatchCandidateV3(BaseModel):
+    model_config = ConfigDict(
+        extra="forbid",
+        str_strip_whitespace=True,
+        validate_by_alias=True,
+        validate_by_name=False,
+    )
+
+    rank: int = Field(ge=1, le=50)
+    transaction_ref: str = Field(
+        alias="transactionRef",
+        min_length=1,
+        max_length=160,
+        pattern=_SOURCE_REFERENCE_PATTERN,
+    )
+    transaction_date: date = Field(alias="transactionDate")
+    transaction_state: Literal["posted", "pending"] = Field(alias="transactionState")
+    payee: str = Field(min_length=1, max_length=120)
+    payee_ref: str | None = Field(alias="payeeRef", min_length=1, max_length=200)
+    reviewed_payee_match: bool = Field(alias="reviewedPayeeMatch")
+    amount_minor: int = Field(alias="amountMinor", ge=0, le=100_000_000_000)
+    currency: str = Field(pattern=r"^[A-Z]{3}$")
+    account_display_name: str = Field(alias="accountDisplayName", min_length=1, max_length=120)
+    account_last_four: str | None = Field(
+        default=None,
+        alias="accountLastFour",
+        pattern=r"^[0-9]{4}$",
+    )
+    score_basis_points: int = Field(alias="scoreBasisPoints", ge=0, le=10_000)
+    confidence: Literal["high", "medium", "low"]
+    score_gap_basis_points: int | None = Field(
+        default=None,
+        alias="scoreGapBasisPoints",
+        ge=0,
+        le=10_000,
+    )
+    signals: list[TyrionBillMatchSignalV1] = Field(min_length=4, max_length=4)
+    receipt_association: TyrionReceiptAssociationV2 | None = Field(
+        default=None,
+        alias="receiptAssociation",
+    )
+
+    _validate_transaction_ref = field_validator("transaction_ref")(_validate_source_reference)
+
+    @model_validator(mode="after")
+    def validate_reviewed_identity(self) -> TyrionBillMatchCandidateV3:
+        if self.reviewed_payee_match and self.payee_ref is None:
+            raise ValueError("reviewedPayeeMatch requires payeeRef")
+        return self
+
+
+class TyrionBillCheckRequestV4(TyrionBillCheckRequestV3):
+    contract_version: Literal["4.0"] = Field(default="4.0", alias="contractVersion")
+
+
+class TyrionBillMatchCandidateV4(TyrionBillMatchCandidateV3):
+    check_number_indicator: str | None = Field(
+        alias="checkNumberIndicator", pattern=r"^[0-9]{1,12}$"
+    )
+
+
+class TyrionBillMatchSearchContextV3(BaseModel):
+    model_config = ConfigDict(
+        extra="forbid",
+        str_strip_whitespace=True,
+        validate_by_alias=True,
+        validate_by_name=False,
+    )
+
+    anchor_date: date = Field(alias="anchorDate")
+    window_start: date = Field(alias="windowStart")
+    window_end: date = Field(alias="windowEnd")
+    date_window_days: int = Field(alias="dateWindowDays", ge=0, le=3660)
+    amount_tolerance_minor: int = Field(alias="amountToleranceMinor", ge=0)
+    source_as_of: datetime = Field(alias="sourceAsOf")
+    searched_at: datetime = Field(alias="searchedAt")
+    eligible_account_count: int = Field(alias="eligibleAccountCount", ge=0)
+    candidate_pool_size: int = Field(alias="candidatePoolSize", ge=0)
+    mode: Literal["check", "discovery"]
+    search_amount_minor: int = Field(alias="searchAmountMinor", ge=1)
+    search_amount_tolerance_minor: int = Field(alias="searchAmountToleranceMinor", ge=0)
+    scoring_amount_minor: int = Field(alias="scoringAmountMinor", ge=1)
+    result_limit: int = Field(alias="resultLimit", ge=1, le=50)
+    results_truncated: bool = Field(alias="resultsTruncated")
+
+
+class TyrionBillMatchResponseV3(BaseModel):
+    model_config = ConfigDict(
+        extra="forbid",
+        str_strip_whitespace=True,
+        validate_by_alias=True,
+        validate_by_name=False,
+    )
+
+    contract_version: Literal["3.0"] = Field(alias="contractVersion")
+    request_ref: str = Field(alias="requestRef", min_length=8, max_length=200)
+    bill_ref: str = Field(
+        alias="billRef",
+        min_length=1,
+        max_length=160,
+        pattern=_SOURCE_REFERENCE_PATTERN,
+    )
+    disposition: Literal["noCandidates", "belowThreshold", "ambiguous", "suggested"]
+    advisory_transaction_ref: str | None = Field(
+        default=None,
+        alias="advisoryTransactionRef",
+        min_length=1,
+        max_length=160,
+        pattern=_SOURCE_REFERENCE_PATTERN,
+    )
+    candidates: list[TyrionBillMatchCandidateV3] = Field(max_length=50)
+    search_context: TyrionBillMatchSearchContextV3 = Field(alias="searchContext")
+
+    @model_validator(mode="after")
+    def validate_advisory(self) -> TyrionBillMatchResponseV3:
+        refs = [candidate.transaction_ref for candidate in self.candidates]
+        if len(refs) != len(set(refs)):
+            raise ValueError("candidates must contain unique transactionRef values")
+        if [candidate.rank for candidate in self.candidates] != list(
+            range(1, len(self.candidates) + 1)
+        ):
+            raise ValueError("candidate ranks must be contiguous and ordered")
+        if self.disposition == "suggested":
+            if self.advisory_transaction_ref not in refs:
+                raise ValueError("suggested disposition requires an advisory candidate")
+        elif self.advisory_transaction_ref is not None:
+            raise ValueError("advisoryTransactionRef is only valid for suggested disposition")
+        return self
+
+
+class TyrionBillMatchResponseV4(TyrionBillMatchResponseV3):
+    contract_version: Literal["4.0"] = Field(alias="contractVersion")
+    candidates: list[TyrionBillMatchCandidateV4] = Field(max_length=50)
+
+
 class PaymentCheckResult(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -886,6 +1209,21 @@ class TyrionInvalidResponseError(ValueError):
     pass
 
 
+class PaymentSearchLimitError(ValueError):
+    pass
+
+
+def _validate_payee_identity_scope(
+    request: TyrionBillCheckRequestV3, result: TyrionBillMatchResponseV3
+) -> None:
+    for candidate in result.candidates:
+        if request.connector_ref is None:
+            if candidate.payee_ref is not None or candidate.reviewed_payee_match:
+                raise ValueError("Unmapped searches must not return payee identity")
+        elif candidate.payee_ref is None:
+            raise ValueError("Configured searches must return payee identity")
+
+
 class TyrionBillMatchingClient:
     def __init__(
         self,
@@ -902,7 +1240,7 @@ class TyrionBillMatchingClient:
         self.verify_ssl = verify_ssl
         self.timeout_seconds = timeout_seconds
 
-    async def check(self, request: TyrionBillCheckRequestV2) -> TyrionBillMatchResponseV2:
+    async def bill_match_capabilities(self) -> TyrionBillMatchCapabilities | None:
         headers = {"Accept": "application/json"}
         if self.api_token:
             headers["Authorization"] = f"Bearer {self.api_token}"
@@ -911,16 +1249,84 @@ class TyrionBillMatchingClient:
             verify=self.verify_ssl,
             transport=self.transport,
         ) as client:
-            response = await client.post(
-                self.url,
-                headers=headers,
-                json=request.model_dump(by_alias=True, mode="json", exclude_none=True),
-            )
-            response.raise_for_status()
+            response = await client.get(self.url, headers=headers)
+        if response.status_code == 405:
+            try:
+                payload = response.json()
+            except ValueError as exc:
+                raise TyrionInvalidResponseError("tyrion_capabilities_response_invalid") from exc
+            if payload == {
+                "error": {
+                    "code": "method_not_allowed",
+                    "message": "Method not allowed for this operation",
+                }
+            }:
+                return None
+            raise TyrionInvalidResponseError("tyrion_capabilities_response_invalid")
+        response.raise_for_status()
         try:
-            return TyrionBillMatchResponseV2.model_validate(response.json())
+            payload = response.json()
+        except ValueError as exc:
+            raise TyrionInvalidResponseError("tyrion_capabilities_response_invalid") from exc
+        try:
+            return TyrionBillMatchCapabilities.model_validate(payload)
+        except ValueError as exc:
+            raise TyrionInvalidResponseError("tyrion_capabilities_response_invalid") from exc
+
+    async def check(self, request: TyrionBillCheckRequestV2) -> TyrionBillMatchResponseV2:
+        response = await self._post(request)
+        try:
+            return TyrionBillMatchResponseV2.model_validate(response)
         except ValueError as exc:
             raise TyrionInvalidResponseError("tyrion_response_invalid") from exc
+
+    async def check_v3(self, request: TyrionBillCheckRequestV3) -> TyrionBillMatchResponseV3:
+        payload = request.model_dump(by_alias=True, mode="json", exclude_none=True)
+        if len(json.dumps(payload, separators=(",", ":")).encode("utf-8")) > 32 * 1024:
+            raise PaymentSearchLimitError("payment_v3_request_too_large")
+        response = await self._post_payload(payload)
+        try:
+            result = TyrionBillMatchResponseV3.model_validate(response)
+            _validate_payee_identity_scope(request, result)
+            return result
+        except ValueError as exc:
+            raise TyrionInvalidResponseError("tyrion_v3_response_invalid") from exc
+
+    async def check_v4(self, request: TyrionBillCheckRequestV4) -> TyrionBillMatchResponseV4:
+        payload = request.model_dump(by_alias=True, mode="json", exclude_none=True)
+        if len(json.dumps(payload, separators=(",", ":")).encode("utf-8")) > 32 * 1024:
+            raise PaymentSearchLimitError("payment_v3_request_too_large")
+        response = await self._post_payload(payload)
+        try:
+            result = TyrionBillMatchResponseV4.model_validate(response)
+            _validate_payee_identity_scope(request, result)
+            return result
+        except ValueError as exc:
+            raise TyrionInvalidResponseError("tyrion_v4_response_invalid") from exc
+
+    async def _post(self, request: TyrionBillCheckRequestV2) -> dict:
+        return await self._post_payload(
+            request.model_dump(by_alias=True, mode="json", exclude_none=True)
+        )
+
+    async def _post_payload(self, payload: dict) -> dict:
+        headers = {"Accept": "application/json"}
+        if self.api_token:
+            headers["Authorization"] = f"Bearer {self.api_token}"
+        async with httpx.AsyncClient(
+            timeout=self.timeout_seconds,
+            verify=self.verify_ssl,
+            transport=self.transport,
+        ) as client:
+            response = await client.post(self.url, headers=headers, json=payload)
+            response.raise_for_status()
+        try:
+            body = response.json()
+        except ValueError as exc:
+            raise TyrionInvalidResponseError("tyrion_response_invalid") from exc
+        if not isinstance(body, dict):
+            raise TyrionInvalidResponseError("tyrion_response_invalid")
+        return body
 
 
 class DocumentPaymentReconciliationService:
@@ -1067,16 +1473,38 @@ class DocumentPaymentReconciliationService:
             )
             self.db.add(check)
         else:
-            existing.revision += 1
-            existing.status = "checking"
-            existing.run_id = run_id
-            existing.idempotency_key = request.idempotency_key
-            existing.request_digest = digest
-            existing.request_payload = tyrion_request.model_dump(by_alias=True, mode="json")
-            existing.error_code = None
-            existing.response_payload = None
+            claimed = (
+                self.db.query(DocumentPaymentCheck)
+                .filter(
+                    DocumentPaymentCheck.document_id == document_id,
+                    DocumentPaymentCheck.revision == request.revision,
+                    DocumentPaymentCheck.status != "checking",
+                )
+                .update(
+                    {
+                        DocumentPaymentCheck.revision: request.revision + 1,
+                        DocumentPaymentCheck.status: "checking",
+                        DocumentPaymentCheck.run_id: run_id,
+                        DocumentPaymentCheck.idempotency_key: request.idempotency_key,
+                        DocumentPaymentCheck.request_digest: digest,
+                        DocumentPaymentCheck.request_payload: tyrion_request.model_dump(
+                            by_alias=True, mode="json"
+                        ),
+                        DocumentPaymentCheck.error_code: None,
+                        DocumentPaymentCheck.response_payload: None,
+                    },
+                    synchronize_session=False,
+                )
+            )
+            if claimed != 1:
+                self.db.rollback()
+                raise RevisionConflictError("document_payment_check_revision_conflict")
             check = existing
-        self.db.commit()
+        try:
+            self.db.commit()
+        except IntegrityError as exc:
+            self.db.rollback()
+            raise RevisionConflictError("document_payment_check_revision_conflict") from exc
         self.db.refresh(check)
         return check, tyrion_request, False
 
@@ -1191,15 +1619,77 @@ class PaymentReconciliationService:
     ):
         self.db = db
         self.bill_matching_connector_ref = bill_matching_connector_ref
+        self._paused_background_obligation: str | None = None
+
+    def _review_paused(self, obligation_id: str) -> bool:
+        snoozed = (
+            self.db.query(Action.id)
+            .filter_by(obligation_id=obligation_id, status="snoozed")
+            .first()
+        )
+        deferred = (
+            self.db.query(PaymentReconciliationCase.id)
+            .filter(
+                PaymentReconciliationCase.obligation_id == obligation_id,
+                PaymentReconciliationCase.active.is_(True),
+                PaymentReconciliationCase.state == "deferred",
+                or_(
+                    PaymentReconciliationCase.deferred_until.is_(None),
+                    PaymentReconciliationCase.deferred_until > _utcnow(),
+                ),
+            )
+            .first()
+        )
+        return bool(snoozed or deferred)
+
+    def _pause_background_review(self, run: PaymentCheckRun) -> None:
+        started = self.db.get(PaymentRelationshipEvent, _stable_id("event", run.id, "checking"))
+        self._paused_background_obligation = (
+            run.obligation_id
+            if started and started.actor == "system" and self._review_paused(run.obligation_id)
+            else None
+        )
+
+    def resume_background_reviews(self, obligation_id: str) -> None:
+        cases = (
+            self.db.query(PaymentReconciliationCase)
+            .filter_by(obligation_id=obligation_id, background_suppressed=True)
+            .all()
+        )
+        if not cases or self._review_paused(obligation_id):
+            return
+        for case in cases:
+            edge = (
+                self.db.query(ObligationPaymentEdge)
+                .filter_by(obligation_id=obligation_id, evidence_id=case.evidence_id)
+                .first()
+                if case.evidence_id
+                else None
+            )
+            evidence = self.db.get(PaymentEvidence, case.evidence_id) if case.evidence_id else None
+            case.active = case.evidence_id is None or bool(
+                edge and edge.state in {"active", "proposed"} and evidence and evidence.active
+            )
+            case.state = "open" if case.active else "resolved"
+            if case.active and case.attention_state == "settled":
+                case.attention_state = "pending"
+            case.background_suppressed = False
+            case.revision += 1
+        self.db.flush()
 
     @staticmethod
     def _action_revision(action: Action, obligation: Obligation) -> str:
         return f"v1:{action.version or 1}:{obligation.revision or 1}"
 
     def background_check_candidates(
-        self, *, now: datetime, limit: int, action_id: int | None = None
+        self,
+        *,
+        now: datetime,
+        limit: int | None,
+        action_id: int | None = None,
+        ignore_freshness: bool = False,
     ):
-        """Find open, due obligations without a recent check or a manual payment decision."""
+        """Find open obligations with enough information and no active check."""
         recent_run = (
             self.db.query(PaymentCheckRun.id)
             .filter(
@@ -1215,24 +1705,12 @@ class PaymentReconciliationService:
             )
             .exists()
         )
-        manual_decision = (
-            self.db.query(ObligationPaymentEdge.id)
+        active_run = (
+            self.db.query(PaymentCheckRun.id)
             .filter(
-                ObligationPaymentEdge.obligation_id == Obligation.id,
-                ObligationPaymentEdge.manual_precedence.is_(True),
-            )
-            .exists()
-        )
-        deferred_review = (
-            self.db.query(PaymentReconciliationCase.id)
-            .filter(
-                PaymentReconciliationCase.obligation_id == Obligation.id,
-                PaymentReconciliationCase.active.is_(True),
-                PaymentReconciliationCase.state == "deferred",
-                or_(
-                    PaymentReconciliationCase.deferred_until.is_(None),
-                    PaymentReconciliationCase.deferred_until > now,
-                ),
+                PaymentCheckRun.obligation_id == Obligation.id,
+                PaymentCheckRun.status == "checking",
+                PaymentCheckRun.updated_at > now - TYRION_CHECK_STALE_AFTER,
             )
             .exists()
         )
@@ -1247,7 +1725,7 @@ class PaymentReconciliationService:
             .join(Obligation, Action.obligation_id == Obligation.id)
             .filter(
                 func.upper(Action.action_type) == "PAY",
-                Action.status.in_(("pending", "acknowledged")),
+                Action.status.in_(("pending", "acknowledged", "snoozed")),
                 Action.action_ready.is_(True),
                 Action.superseded_by_action_id.is_(None),
                 or_(
@@ -1255,8 +1733,7 @@ class PaymentReconciliationService:
                     Obligation.primary_action_id.is_(None) & Action.is_primary.is_(True),
                 ),
                 Obligation.status.in_(("open", "payment_detected")),
-                Action.due_date.isnot(None),
-                Action.due_date <= (now + BACKGROUND_CHECK_DUE_WITHIN).date(),
+                or_(Action.due_date.isnot(None), Action.document_date.isnot(None)),
                 Action.amount >= 0.01,
                 Action.amount <= 1_000_000_000,
                 func.length(
@@ -1267,15 +1744,18 @@ class PaymentReconciliationService:
                     )
                 )
                 > 0,
-                ~recent_run,
-                ~manual_decision,
-                ~deferred_review,
+                ~(active_run if ignore_freshness else recent_run),
             )
         )
         if action_id is not None:
             query = query.filter(Action.id == action_id)
         return (
-            query.order_by(last_attempt.asc(), Action.due_date.asc(), Action.id.asc())
+            query.order_by(
+                last_attempt.asc(),
+                Action.due_date.is_(None),
+                Action.due_date.asc(),
+                Action.id.asc(),
+            )
             .limit(limit)
             .all()
         )
@@ -1340,14 +1820,12 @@ class PaymentReconciliationService:
             if latest_run
             else []
         )
-        rejected_transaction_refs = {
-            evidence.transaction_ref
-            for evidence, edge in latest_generation_rows
-            if edge.state == "rejected" and evidence.transaction_ref
-        }
+        rejected_transaction_refs = set(self.dismissed_transaction_refs(obligation.id))
         latest_evidence = evidence_rows[0][0] if evidence_rows else None
         latest_response = latest_run.response_payload or {} if latest_run else {}
-        selected_transaction_ref = latest_response.get("selectedTransactionRef")
+        selected_transaction_ref = latest_response.get(
+            "selectedTransactionRef", latest_response.get("advisoryTransactionRef")
+        )
         selected_evidence = next(
             (
                 evidence
@@ -1390,6 +1868,27 @@ class PaymentReconciliationService:
                     if primary_evidence.payment_status == "pending"
                     else "no_match"
                 )
+            elif latest_response.get("disposition") == "suggested":
+                advisory_candidate = next(
+                    (
+                        item
+                        for item in latest_response.get("candidates", [])
+                        if item.get("transactionRef") == selected_transaction_ref
+                    ),
+                    None,
+                )
+                state = (
+                    "posted_match"
+                    if advisory_candidate and advisory_candidate.get("transactionState") == "posted"
+                    else "pending_match"
+                    if advisory_candidate
+                    and advisory_candidate.get("transactionState") == "pending"
+                    else "multiple_matches"
+                )
+            elif latest_response.get("disposition") == "ambiguous":
+                state = "multiple_matches"
+            elif latest_response.get("disposition") in {"noCandidates", "belowThreshold"}:
+                state = "no_match"
             elif any(case.case_kind == "ambiguous" for case in cases):
                 state = "multiple_matches"
             elif primary_evidence and primary_evidence.match_state == "no_match":
@@ -1408,6 +1907,16 @@ class PaymentReconciliationService:
         raw_search_context = (
             (latest_run.response_payload or {}).get("searchContext")
             if latest_run and latest_run.response_payload
+            else None
+        )
+        raw_run_result = latest_run.result or {} if latest_run else {}
+        discovery_available = bool(
+            latest_run
+            and (latest_run.request_payload or {}).get("contractVersion") in {"3.0", "4.0"}
+        )
+        search_error_code = (
+            latest_run.error_code
+            if latest_run and latest_run.status == "source_unavailable"
             else None
         )
         if raw_search_context and raw_search_context.get("searchedAt"):
@@ -1468,6 +1977,15 @@ class PaymentReconciliationService:
                         )
                     ),
                     "payee": candidate.get("payee"),
+                    **(
+                        {"check_number_indicator": candidate["checkNumberIndicator"]}
+                        if "checkNumberIndicator" in candidate
+                        else {}
+                    ),
+                    "payee_ref": candidate.get("payeeRef"),
+                    "reviewed_payee_match": candidate.get("reviewedPayeeMatch", False),
+                    "advisory": candidate.get("transactionRef") == selected_transaction_ref
+                    and latest_response.get("disposition") == "suggested",
                     "amount": (
                         candidate["amountMinor"] / 100
                         if candidate.get("amountMinor") is not None
@@ -1486,10 +2004,28 @@ class PaymentReconciliationService:
                     ),
                     "rank": candidate.get("rank"),
                     "score_gap_basis_points": candidate.get("scoreGapBasisPoints"),
-                    "match_reasons": [
-                        f"{signal['kind']}_{signal['strength']}".lower()
-                        for signal in candidate.get("signals", [])
-                    ],
+                    "match_reasons": list(
+                        dict.fromkeys(
+                            [
+                                *[
+                                    f"{signal['kind']}_{signal['strength']}".lower()
+                                    for signal in candidate.get("signals", [])
+                                ],
+                                *(
+                                    evidence_by_transaction[
+                                        candidate["transactionRef"]
+                                    ].reason_codes
+                                    if candidate["transactionRef"] in evidence_by_transaction
+                                    else []
+                                ),
+                                *(
+                                    ["reviewed_payee_match"]
+                                    if candidate.get("reviewedPayeeMatch")
+                                    else []
+                                ),
+                            ]
+                        )
+                    ),
                     "receipt_association": candidate.get("receiptAssociation"),
                 }
                 for candidate in visible_raw_candidates
@@ -1499,6 +2035,9 @@ class PaymentReconciliationService:
                 {
                     "id": evidence.id,
                     "payee": evidence.payee_hint,
+                    "payee_ref": None,
+                    "reviewed_payee_match": False,
+                    "advisory": False,
                     "amount": (
                         evidence.amount_minor / 100 if evidence.amount_minor is not None else None
                     ),
@@ -1548,6 +2087,9 @@ class PaymentReconciliationService:
                     {
                         "id": evidence.id,
                         "payee": evidence.payee_hint,
+                        "payee_ref": None,
+                        "reviewed_payee_match": False,
+                        "advisory": False,
                         "amount": evidence.amount_minor / 100
                         if evidence.amount_minor is not None
                         else None,
@@ -1883,6 +2425,8 @@ class PaymentReconciliationService:
                         "This transaction cannot be confirmed in its current state."
                     )
         message = messages[state]
+        if state == "unchecked" and not action.due_date and not action.document_date:
+            message = "Add a due date or document date before checking for payment."
         if (
             state == "posted_match"
             and coverage
@@ -1905,11 +2449,30 @@ class PaymentReconciliationService:
                 "tyrion_http_502": "Tyrion could not complete the payment check. Check its bridge and logs.",
                 "tyrion_http_503": "Tyrion's payment service is unavailable. Check Tyrion and try again.",
                 "tyrion_http_504": "Tyrion's payment check timed out. Check its bridge and try again.",
+                "tyrion_bill_match_query_too_broad": (
+                    "Tyrion could not complete this transaction search. "
+                    "Its limits can apply to search criteria or incomplete source results."
+                ),
+                "tyrion_bill_match_search_limit_exceeded": (
+                    "Tyrion reached its transaction search limit before it could return "
+                    "complete results."
+                ),
                 "tyrion_response_invalid": "Tyrion returned an invalid payment response. Check its version and logs.",
                 "tyrion_request_ref_mismatch": "Tyrion returned a mismatched payment response. Check its version and logs.",
                 "tyrion_bill_ref_mismatch": "Tyrion returned a mismatched bill response. Check its version and logs.",
                 "tyrion_check_expired": "The payment check did not finish. Check Tyrion and try again.",
             }.get(latest_run.error_code, message)
+            if search_error_code in {
+                "tyrion_bill_match_query_too_broad",
+                "tyrion_bill_match_search_limit_exceeded",
+            }:
+                message += (
+                    " Use Advanced search to try a shorter period or a more specific "
+                    "amount and tolerance. If it still fails, check Tyrion logs."
+                    if discovery_available
+                    else " Check Tyrion's version and logs, then use Retry search. "
+                    "Advanced search requires a supported Tyrion v3 deployment."
+                )
         if (
             latest_run
             and latest_run.status == "completed"
@@ -1932,7 +2495,10 @@ class PaymentReconciliationService:
         confirmable = state == "posted_match" and confirmation_case is not None
         search_context = None
         if raw_search_context:
+            request_payload = latest_run.request_payload or {}
             search_context = {
+                "due_date": request_payload.get("dueDate"),
+                "bill_date": request_payload.get("billDate"),
                 "anchor_date": raw_search_context.get("anchorDate"),
                 "window_start": raw_search_context.get("windowStart"),
                 "window_end": raw_search_context.get("windowEnd"),
@@ -1946,7 +2512,26 @@ class PaymentReconciliationService:
                 "searched_at": raw_search_context.get("searchedAt"),
                 "eligible_account_count": raw_search_context.get("eligibleAccountCount"),
                 "candidate_pool_size": raw_search_context.get("candidatePoolSize"),
+                "mode": raw_search_context.get("mode"),
+                "search_amount": (
+                    raw_search_context["searchAmountMinor"] / 100
+                    if raw_search_context.get("searchAmountMinor") is not None
+                    else None
+                ),
+                "search_amount_tolerance": (
+                    raw_search_context["searchAmountToleranceMinor"] / 100
+                    if raw_search_context.get("searchAmountToleranceMinor") is not None
+                    else None
+                ),
+                "scoring_amount": (
+                    raw_search_context["scoringAmountMinor"] / 100
+                    if raw_search_context.get("scoringAmountMinor") is not None
+                    else None
+                ),
+                "result_limit": raw_search_context.get("resultLimit"),
+                "results_truncated": raw_search_context.get("resultsTruncated"),
             }
+        last_search = (latest_run.request_payload or {}).get("search", {}) if latest_run else {}
         return {
             "state": state,
             "checked_at": checked_at,
@@ -1963,6 +2548,31 @@ class PaymentReconciliationService:
             "linked_evidence": linked_evidence,
             "coverage": coverage,
             "search_context": search_context,
+            "last_search": (
+                {
+                    key: last_search[source_key]
+                    for key, source_key in (
+                        ("mode", "mode"),
+                        ("start_date", "startDate"),
+                        ("end_date", "endDate"),
+                        ("amount_minor", "amountMinor"),
+                        ("amount_tolerance_minor", "amountToleranceMinor"),
+                        ("candidate_limit", "candidateLimit"),
+                    )
+                    if last_search.get(source_key) is not None
+                }
+                if last_search.get("mode") == "discovery"
+                else None
+            ),
+            "discovery_available": discovery_available,
+            "search_error_code": search_error_code,
+            "mapping_notice": raw_run_result.get("mapping_notice"),
+            "dismissed_edits_notice": (
+                "Dismissed transactions remain hidden. OWL cannot automatically detect "
+                "changes to them; restore a dismissal to review it again."
+                if rejected_transaction_refs
+                else None
+            ),
             "_confirmation_case_id": confirmation_case.id if confirmable else None,
             "_confirmation_case_revision": (confirmation_case.revision if confirmable else None),
         }
@@ -1973,7 +2583,15 @@ class PaymentReconciliationService:
         request: PaymentCheckRequest,
         *,
         actor: Literal["user", "system"] = "user",
-    ) -> tuple[PaymentCheckRun, TyrionBillCheckRequestV2, bool]:
+        use_v3: bool = False,
+        use_v4: bool = False,
+        payee_connector_ref: str | None = None,
+        reviewed_payee_refs: list[str] | None = None,
+        mapping_notice: str | None = None,
+        ignore_background_freshness: bool = False,
+    ) -> tuple[PaymentCheckRun, TyrionBillCheckRequestV2 | TyrionBillCheckRequestV3, bool]:
+        if use_v4:
+            use_v3 = True
         action = self.db.query(Action).filter_by(id=action_id).first()
         if action is None:
             raise KeyError("action_not_found")
@@ -1981,7 +2599,12 @@ class PaymentReconciliationService:
             raise ValueError("payment_check_not_eligible")
         obligation = self.db.query(Obligation).filter_by(id=action.obligation_id).one()
         if actor == "system":
-            eligible = self.background_check_candidates(now=_utcnow(), limit=1, action_id=action_id)
+            eligible = self.background_check_candidates(
+                now=_utcnow(),
+                limit=1,
+                action_id=action_id,
+                ignore_freshness=ignore_background_freshness,
+            )
             if not eligible:
                 raise RevisionConflictError("background_payment_check_no_longer_eligible")
         if action.amount is None or action.amount <= 0:
@@ -1989,19 +2612,59 @@ class PaymentReconciliationService:
         payee = action.payee_or_owner or action.correspondent
         if not payee:
             raise ValueError("payment_check_payee_required")
+        if request.search.mode == "discovery" and not use_v3:
+            raise ValueError("payment_find_more_requires_tyrion_v3")
+        if use_v3 and reviewed_payee_refs and not payee_connector_ref:
+            raise ValueError("payment_payee_connector_not_configured")
         expected_amount_minor = round(action.amount * 100)
         run_id = _stable_id("payment_check", obligation.id, request.idempotency_key)
-        tyrion_request = TyrionBillCheckRequestV2(
-            requestRef=run_id,
-            billRef=f"paperless:{action.document_id}",
-            payee=payee,
-            expectedAmountMinor=expected_amount_minor,
-            currency=obligation.currency or "USD",
-            dueDate=action.due_date,
-            billDate=action.document_date,
-            reference=action.reference,
-        )
-        request_payload = tyrion_request.model_dump(by_alias=True, mode="json")
+        if use_v3:
+            excluded_refs = self.dismissed_transaction_refs(obligation.id)
+            if len(excluded_refs) > 100:
+                raise PaymentSearchLimitError("payment_too_many_dismissed_transactions")
+            reviewed_refs = reviewed_payee_refs or []
+            if len(reviewed_refs) > 50:
+                raise PaymentSearchLimitError("payment_too_many_reviewed_payees")
+            search = request.search
+            request_type = TyrionBillCheckRequestV4 if use_v4 else TyrionBillCheckRequestV3
+            tyrion_request = request_type(
+                requestRef=run_id,
+                billRef=f"paperless:{action.document_id}",
+                payee=payee,
+                expectedAmountMinor=expected_amount_minor,
+                currency=obligation.currency or "USD",
+                dueDate=action.due_date,
+                billDate=action.document_date,
+                reference=action.reference,
+                connectorRef=payee_connector_ref,
+                reviewedPayeeRefs=reviewed_refs,
+                search=TyrionBillSearchV3(
+                    mode=search.mode,
+                    candidateLimit=search.candidate_limit or (10 if search.mode == "check" else 50),
+                    excludedTransactionRefs=excluded_refs,
+                    startDate=search.start_date,
+                    endDate=search.end_date,
+                    amountMinor=search.amount_minor,
+                    amountToleranceMinor=search.amount_tolerance_minor,
+                ),
+            )
+            request_payload = tyrion_request.model_dump(
+                by_alias=True, mode="json", exclude_none=True
+            )
+            if len(json.dumps(request_payload, separators=(",", ":")).encode("utf-8")) > 32 * 1024:
+                raise PaymentSearchLimitError("payment_v3_request_too_large")
+        else:
+            tyrion_request = TyrionBillCheckRequestV2(
+                requestRef=run_id,
+                billRef=f"paperless:{action.document_id}",
+                payee=payee,
+                expectedAmountMinor=expected_amount_minor,
+                currency=obligation.currency or "USD",
+                dueDate=action.due_date,
+                billDate=action.document_date,
+                reference=action.reference,
+            )
+            request_payload = tyrion_request.model_dump(by_alias=True, mode="json")
         request_digest = _digest(request_payload)
         existing = (
             self.db.query(PaymentCheckRun)
@@ -2014,7 +2677,14 @@ class PaymentReconciliationService:
         if existing:
             if existing.request_digest != request_digest:
                 raise IdempotencyConflictError("idempotency_key_payload_conflict")
-            return existing, tyrion_request, True
+            stored_request = (
+                (TyrionBillCheckRequestV4 if use_v4 else TyrionBillCheckRequestV3).model_validate(
+                    existing.request_payload
+                )
+                if use_v3
+                else TyrionBillCheckRequestV2.model_validate(existing.request_payload)
+            )
+            return existing, stored_request, True
         active_run = (
             self.db.query(PaymentCheckRun)
             .filter_by(obligation_id=obligation.id, status="checking")
@@ -2056,6 +2726,7 @@ class PaymentReconciliationService:
             expected_revision=expected_obligation_revision,
             status="checking",
             request_payload=request_payload,
+            result={"mapping_notice": mapping_notice} if mapping_notice else None,
         )
         self.db.add(run)
         self.db.add(
@@ -2075,12 +2746,33 @@ class PaymentReconciliationService:
         self.db.commit()
         return run, tyrion_request, False
 
+    def dismissed_transaction_refs(self, obligation_id: str) -> list[str]:
+        rows = (
+            self.db.query(PaymentEvidence.transaction_ref)
+            .join(
+                ObligationPaymentEdge,
+                ObligationPaymentEdge.evidence_id == PaymentEvidence.id,
+            )
+            .filter(
+                ObligationPaymentEdge.obligation_id == obligation_id,
+                ObligationPaymentEdge.state == "rejected",
+                PaymentEvidence.source_system == "tyrion_bill_match",
+                PaymentEvidence.transaction_ref.isnot(None),
+            )
+            .distinct()
+            .order_by(PaymentEvidence.transaction_ref)
+            .all()
+        )
+        return [row[0] for row in rows]
+
     def finish_check(
         self,
         run_id: str,
-        response: TyrionBillMatchResponseV2,
+        response: TyrionBillMatchResponseV2 | TyrionBillMatchResponseV3,
         *,
         connector_ref: str,
+        mapped_payee_hints: list[tuple[str, str | None, str | None]] | None = None,
+        mapping_notice: str | None = None,
     ) -> dict:
         run = self.db.query(PaymentCheckRun).filter_by(id=run_id).one()
         action = self.db.query(Action).filter_by(id=run.action_id).one()
@@ -2093,13 +2785,20 @@ class PaymentReconciliationService:
             action,
             response,
             connector_ref=connector_ref,
+            mapped_payee_hints=mapped_payee_hints or [],
         )
         run.status = "completed"
         run.response_payload = response.model_dump(by_alias=True, mode="json")
-        self._retire_prior_check_cases(run.obligation_id)
-        self.ingest_snapshot(snapshot)
+        self._pause_background_review(run)
+        try:
+            self._retire_prior_check_cases(run.obligation_id)
+            self.ingest_snapshot(snapshot)
+        finally:
+            self._paused_background_obligation = None
         run = self.db.query(PaymentCheckRun).filter_by(id=run_id).one()
         projection = self.payment_projection(action.id)
+        if mapping_notice:
+            projection["mapping_notice"] = mapping_notice
         run.result = {key: value for key, value in projection.items() if not key.startswith("_")}
         self.db.commit()
         return projection
@@ -2108,33 +2807,51 @@ class PaymentReconciliationService:
         self,
         run: PaymentCheckRun,
         action: Action,
-        response: TyrionBillMatchResponseV2,
+        response: TyrionBillMatchResponseV2 | TyrionBillMatchResponseV3,
         *,
         connector_ref: str,
+        mapped_payee_hints: list[tuple[str, str | None, str | None]] | None = None,
     ) -> PaymentEvidenceSnapshot:
-        match_state: MatchState = {
-            "matched": "matched",
-            "noMatch": "no_match",
-            "ambiguous": "ambiguous",
-        }[response.match_status]
+        if isinstance(response, TyrionBillMatchResponseV3):
+            match_state: MatchState = (
+                "no_match"
+                if response.disposition in {"noCandidates", "belowThreshold"}
+                else "ambiguous"
+            )
+            payment_status: PaymentStatus = (
+                "unmatched"
+                if response.disposition in {"noCandidates", "belowThreshold"}
+                else "ambiguous"
+            )
+        else:
+            match_state = {
+                "matched": "matched",
+                "noMatch": "no_match",
+                "ambiguous": "ambiguous",
+            }[response.match_status]
+            payment_status = response.payment_status
         candidates = response.candidates if response.candidates else [None]
         evidence: list[NormalizedPaymentEvidence] = []
         for candidate in candidates:
-            candidate_selected = bool(
-                candidate
-                and response.match_status == "matched"
-                and candidate.transaction_ref == response.selected_transaction_ref
-            )
-            candidate_match_state: MatchState = (
-                match_state
-                if response.match_status != "matched" or candidate_selected
-                else "ambiguous"
-            )
-            candidate_payment_status: PaymentStatus = (
-                response.payment_status
-                if response.match_status != "matched" or candidate_selected
-                else "ambiguous"
-            )
+            if isinstance(response, TyrionBillMatchResponseV3):
+                candidate_match_state = match_state
+                candidate_payment_status = payment_status
+            else:
+                candidate_selected = bool(
+                    candidate
+                    and response.match_status == "matched"
+                    and candidate.transaction_ref == response.selected_transaction_ref
+                )
+                candidate_match_state = (
+                    match_state
+                    if response.match_status != "matched" or candidate_selected
+                    else "ambiguous"
+                )
+                candidate_payment_status = (
+                    response.payment_status
+                    if response.match_status != "matched" or candidate_selected
+                    else "ambiguous"
+                )
             if candidate and candidate.transaction_state in {"posted", "pending"}:
                 manually_matched = (
                     self.db.query(ObligationPaymentEdge.id)
@@ -2158,6 +2875,20 @@ class PaymentReconciliationService:
                 if candidate
                 else [f"bill_match_{candidate_match_state}"]
             )
+            if candidate and any(
+                " ".join(candidate.payee.casefold().split()) == " ".join(hint.casefold().split())
+                and (account_last_four is None or candidate.account_last_four == account_last_four)
+                and (
+                    account_last_four is not None
+                    or account_name is None
+                    or " ".join(candidate.account_display_name.casefold().split())
+                    == " ".join(account_name.casefold().split())
+                )
+                for hint, account_name, account_last_four in (mapped_payee_hints or [])
+            ):
+                reason_codes.append("correspondent_payee_mapping")
+            if isinstance(candidate, TyrionBillMatchCandidateV3) and candidate.reviewed_payee_match:
+                reason_codes.append("reviewed_payee_match")
             evidence.append(
                 NormalizedPaymentEvidence(
                     evidence_ref=(
@@ -2234,7 +2965,15 @@ class PaymentReconciliationService:
         )
         if not latest_run or not latest_run.response_payload:
             return
-        response = TyrionBillMatchResponseV2.model_validate(latest_run.response_payload)
+        response = (
+            (
+                TyrionBillMatchResponseV4
+                if latest_run.response_payload.get("contractVersion") == "4.0"
+                else TyrionBillMatchResponseV3
+            ).model_validate(latest_run.response_payload)
+            if latest_run.response_payload.get("contractVersion") in {"3.0", "4.0"}
+            else TyrionBillMatchResponseV2.model_validate(latest_run.response_payload)
+        )
         if len(response.candidates) <= 1:
             return
         snapshot = self._payment_check_snapshot(
@@ -2331,8 +3070,12 @@ class PaymentReconciliationService:
                 )
             ],
         )
-        self._retire_prior_check_cases(run.obligation_id)
-        self.ingest_snapshot(snapshot)
+        self._pause_background_review(run)
+        try:
+            self._retire_prior_check_cases(run.obligation_id)
+            self.ingest_snapshot(snapshot)
+        finally:
+            self._paused_background_obligation = None
         run = self.db.query(PaymentCheckRun).filter_by(id=run_id).one()
         projection = self.payment_projection(action.id)
         run.result = {key: value for key, value in projection.items() if not key.startswith("_")}
@@ -2463,6 +3206,42 @@ class PaymentReconciliationService:
         limit: int = 100,
         offset: int = 0,
     ) -> list[dict]:
+        deferred_case = aliased(PaymentReconciliationCase)
+        snoozed = (
+            self.db.query(Action.id)
+            .filter(
+                Action.obligation_id == PaymentReconciliationCase.obligation_id,
+                Action.status == "snoozed",
+            )
+            .exists()
+        )
+        deferred = (
+            self.db.query(deferred_case.id)
+            .filter(
+                deferred_case.obligation_id == PaymentReconciliationCase.obligation_id,
+                deferred_case.active.is_(True),
+                deferred_case.state == "deferred",
+                or_(
+                    deferred_case.deferred_until.is_(None),
+                    deferred_case.deferred_until > _utcnow(),
+                ),
+            )
+            .exists()
+        )
+        ready = (
+            self.db.query(PaymentReconciliationCase.obligation_id)
+            .filter(
+                PaymentReconciliationCase.background_suppressed.is_(True),
+                ~snoozed,
+                ~deferred,
+            )
+            .distinct()
+            .order_by(PaymentReconciliationCase.obligation_id)
+            .limit(100)
+            .all()
+        )
+        for (obligation_id,) in ready:
+            self.resume_background_reviews(obligation_id)
         query = self.db.query(PaymentReconciliationCase)
         if active_only:
             query = query.filter_by(active=True)
@@ -2530,6 +3309,16 @@ class PaymentReconciliationService:
         case = self.db.query(PaymentReconciliationCase).filter_by(id=case_id).one()
 
         obligation = self.db.query(Obligation).filter_by(id=case.obligation_id).one()
+        if request.action in {
+            "confirm",
+            "reject",
+            "clear",
+            "mark_not_applicable",
+            "replace",
+            "defer",
+            "reopen",
+        }:
+            case.background_suppressed = False
         if request.action in {
             "confirm",
             "reject",
@@ -2615,6 +3404,7 @@ class PaymentReconciliationService:
             case.attention_state = "settled"
         elif request.action == "defer":
             case.state = "deferred"
+            case.active = True
             case.deferred_until = request.defer_until.replace(tzinfo=None)
             self._append_case_event(case, request, actor)
         elif request.action == "reopen":
@@ -2946,7 +3736,10 @@ class PaymentReconciliationService:
             self.db.query(PaymentReconciliationCase)
             .filter(
                 PaymentReconciliationCase.obligation_id == obligation_id,
-                PaymentReconciliationCase.active.is_(True),
+                or_(
+                    PaymentReconciliationCase.active.is_(True),
+                    PaymentReconciliationCase.background_suppressed.is_(True),
+                ),
                 PaymentReconciliationCase.case_kind.in_(
                     (
                         "confirmation_required",
@@ -2960,7 +3753,10 @@ class PaymentReconciliationService:
             )
             .all()
         ):
+            if self._paused_background_obligation == obligation_id and case.state == "deferred":
+                continue
             case.active = False
+            case.background_suppressed = False
             case.state = "resolved"
             case.attention_state = "settled"
             case.revision += 1
@@ -3353,14 +4149,23 @@ class PaymentReconciliationService:
         for derived_kind in ("partial_payment", "double_payment"):
             for existing in (
                 self.db.query(PaymentReconciliationCase)
-                .filter_by(
-                    obligation_id=obligation.id,
-                    case_kind=derived_kind,
-                    active=True,
+                .filter(
+                    PaymentReconciliationCase.obligation_id == obligation.id,
+                    PaymentReconciliationCase.case_kind == derived_kind,
+                    or_(
+                        PaymentReconciliationCase.active.is_(True),
+                        PaymentReconciliationCase.background_suppressed.is_(True),
+                    ),
                 )
                 .all()
             ):
+                if (
+                    self._paused_background_obligation == obligation.id
+                    and existing.state == "deferred"
+                ):
+                    continue
                 existing.active = False
+                existing.background_suppressed = False
                 existing.state = "resolved"
                 existing.attention_state = "settled"
                 existing.revision += 1
@@ -3461,15 +4266,21 @@ class PaymentReconciliationService:
         *,
         except_kind: str | None,
     ) -> None:
-        query = self.db.query(PaymentReconciliationCase).filter_by(
-            obligation_id=obligation_id,
-            evidence_id=evidence_id,
-            active=True,
+        query = self.db.query(PaymentReconciliationCase).filter(
+            PaymentReconciliationCase.obligation_id == obligation_id,
+            PaymentReconciliationCase.evidence_id == evidence_id,
+            or_(
+                PaymentReconciliationCase.active.is_(True),
+                PaymentReconciliationCase.background_suppressed.is_(True),
+            ),
         )
         if except_kind:
             query = query.filter(PaymentReconciliationCase.case_kind != except_kind)
         for case in query.all():
+            if self._paused_background_obligation == obligation_id and case.state == "deferred":
+                continue
             case.active = False
+            case.background_suppressed = False
             case.state = "resolved"
             case.attention_state = "settled"
             case.revision += 1
@@ -3500,15 +4311,22 @@ class PaymentReconciliationService:
                 case_kind=kind,
                 summary=summary,
                 source_as_of=source_as_of.replace(tzinfo=None) if source_as_of else None,
+                active=self._paused_background_obligation != obligation.id,
+                background_suppressed=self._paused_background_obligation == obligation.id,
             )
             self.db.add(case)
         else:
             if case.summary != summary:
                 case.summary = summary
                 case.revision += 1
-            case.active = True
-            if case.state == "resolved":
-                case.state = "open"
+            if self._paused_background_obligation == obligation.id and case.state != "deferred":
+                case.active = False
+                case.background_suppressed = True
+            elif self._paused_background_obligation != obligation.id:
+                case.active = True
+                case.background_suppressed = False
+                if case.state == "resolved":
+                    case.state = "open"
             case.source_as_of = source_as_of.replace(tzinfo=None) if source_as_of else None
         return case
 

@@ -61,6 +61,25 @@ describe('app-owned relationship saves', () => {
     expect(relationshipOperations.snapshot().at(-1)).toMatchObject({ state: 'failed', message: 'Save rejected: Unsupported relationship' });
   });
 
+  it('auto-dismisses successful notices but keeps errors visible until dismissed', async () => {
+    vi.useFakeTimers();
+    try {
+      await trackRelationshipOperation(context, async () => ({ relationship: { id: 'r1' } }));
+      render(<RelationshipOperationNotices />);
+      expect(screen.getByText('Link saved.')).toBeInTheDocument();
+      await act(async () => { vi.advanceTimersByTime(3_000); });
+      expect(screen.queryByText('Link saved.')).not.toBeInTheDocument();
+
+      const reason = Object.assign(new Error('Unsupported relationship'), { status: 400 });
+      await expect(trackRelationshipOperation(context, async () => { throw reason; })).rejects.toThrow();
+      expect(screen.getByText('Save rejected: Unsupported relationship')).toBeInTheDocument();
+      await act(async () => { vi.advanceTimersByTime(30_000); });
+      expect(screen.getByText('Save rejected: Unsupported relationship')).toBeInTheDocument();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('does not treat a malformed acknowledgement as a saved link, and requires explicit acknowledgement to dismiss uncertainty', async () => {
     await expect(trackRelationshipOperation(context, async () => ({}))).rejects.toThrow('OWL did not acknowledge');
     const operation = relationshipOperations.snapshot().at(-1)!;

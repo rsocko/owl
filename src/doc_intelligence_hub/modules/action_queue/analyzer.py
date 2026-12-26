@@ -23,6 +23,18 @@ logger = logging.getLogger(__name__)
 SYSTEM_PROMPT = """You are a document analysis assistant. You analyze documents and extract actionable items.
 Respond with ONLY valid JSON — no markdown, no explanation."""
 
+COVERED_PERIOD_FIELD = """  "covered_period": {
+    "start_date": "YYYY-MM-DD",
+    "end_date": "YYYY-MM-DD",
+    "citation": "Exact text copied from the document identifying the covered period"
+  } or null,
+"""
+COVERED_PERIOD_INSTRUCTION = """- When the document explicitly states the period it covers, return its start and end dates
+  with an exact supporting quotation from the document content. Return null if either date
+  or a supporting quotation is unclear. Never use the issue date, due date, payment date,
+  or metadata date as a substitute for a covered period, and do not infer missing dates.
+"""
+
 ANALYSIS_PROMPT = """Analyze the following document and extract ALL actionable items.
 
 Return a JSON object with these fields:
@@ -46,6 +58,7 @@ Return a JSON object with these fields:
       }}
     }}
   ],
+{covered_period_field}\
   "document_assessment": {{
     "primary_action_index": 0,
     "correspondent": "Who sent this document (company/person name)",
@@ -71,6 +84,7 @@ Return a JSON object with these fields:
 }}
 
 IMPORTANT:
+{covered_period_instruction}\
 - Most documents will have exactly ONE action. Only include multiple if the document genuinely requires separate actions.
 - If the document requires NO action (informational receipt, old statement, etc.), set "requires_action": false and return an empty actions array.
 - Filing, retaining, or archiving a document is metadata/intake work, not an action. Statements, receipts, tax records, confirmations, reference documents, and "for your records" notices return no action unless the text explicitly requires a separate real-world task.
@@ -350,6 +364,7 @@ def _normalize_cta(raw_cta: dict | str | None, action: dict, assessment: dict) -
     Falls back to a sensible default based on action_type if the AI didn't
     provide a valid CTA. Enriches with URLs/phone from extracted_data when available.
     """
+
     action_type = action.get("action_type", "REVIEW")
     extracted = assessment.get("extracted_data", {}) or {}
 
@@ -404,6 +419,7 @@ class OllamaAnalyzer:
         # Allow action-queue config to override model if set
         self.model = settings.llm_model or llm_settings.model
         self.base_url = llm_settings.base_url
+        self.covered_date_ai_enabled = False
 
     async def analyze_document(self, document: dict) -> dict | None:
         """Send document text to LLM and parse the structured response.
@@ -425,6 +441,10 @@ class OllamaAnalyzer:
             return receipt_result
 
         prompt = ANALYSIS_PROMPT.format(
+            covered_period_field=COVERED_PERIOD_FIELD if self.covered_date_ai_enabled else "",
+            covered_period_instruction=(
+                COVERED_PERIOD_INSTRUCTION if self.covered_date_ai_enabled else ""
+            ),
             title=document.get("title", "Unknown"),
             correspondent=document.get(
                 "correspondent_name", document.get("correspondent", "Unknown")
