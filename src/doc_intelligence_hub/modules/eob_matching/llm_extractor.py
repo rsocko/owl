@@ -46,8 +46,9 @@ Return a JSON object with exactly these fields (use null for fields you cannot f
   "policy_number": "Policy or member ID number",
   "patient_name": "Patient full name",
   "claim_number": "Claim number",
-  "date_of_service": "YYYY-MM-DD format",
-  "provider_name": "Healthcare provider/facility name",
+  "date_of_service": "First service date, YYYY-MM-DD",
+  "date_of_service_end": "Last service date, YYYY-MM-DD; same as start for one service day, null if unknown",
+  "provider_name": "Rendering healthcare provider/facility, not the insurer, patient, or a label",
   "services": [
     {{
       "description": "Service description",
@@ -80,7 +81,8 @@ Return a JSON object with exactly these fields (use null for fields you cannot f
   "provider_name": "Healthcare provider/facility name",
   "patient_name": "Patient full name",
   "invoice_number": "Invoice or account number",
-  "date_of_service": "YYYY-MM-DD format",
+  "date_of_service": "First service date, YYYY-MM-DD",
+  "date_of_service_end": "Last service date, YYYY-MM-DD; same as start for one service day, null if unknown",
   "due_date": "YYYY-MM-DD format",
   "services": [
     {{
@@ -127,6 +129,7 @@ async def extract_eob_llm(text: str, document_id: str, *, model: str | None = No
         patient_name=data.get("patient_name"),
         claim_number=data.get("claim_number"),
         date_of_service=_safe_date(data.get("date_of_service")),
+        date_of_service_end=_safe_date(data.get("date_of_service_end")),
         provider_name=_safe_provider_name(data.get("provider_name")),
         services=services,
         total_billed=_safe_float(data.get("total_billed")),
@@ -136,6 +139,11 @@ async def extract_eob_llm(text: str, document_id: str, *, model: str | None = No
         document_id=document_id,
         extraction_confidence=0.0,
     )
+    if eob.date_of_service_end and (
+        not eob.date_of_service or eob.date_of_service_end < eob.date_of_service
+    ):
+        logger.warning("Invalid service date range on EOB %s; discarding end date", document_id)
+        eob.date_of_service_end = None
 
     # Validate critical fields — reject low-quality extractions
     rejection_reason = validate_eob_extraction(eob)
@@ -179,6 +187,7 @@ async def extract_bill_llm(
         patient_name=data.get("patient_name"),
         invoice_number=data.get("invoice_number"),
         date_of_service=_safe_date(data.get("date_of_service")),
+        date_of_service_end=_safe_date(data.get("date_of_service_end")),
         due_date=_safe_date(data.get("due_date")),
         services=services,
         total_amount=_safe_float(data.get("total_amount")),
@@ -187,6 +196,11 @@ async def extract_bill_llm(
         document_id=document_id,
         extraction_confidence=0.0,
     )
+    if bill.date_of_service_end and (
+        not bill.date_of_service or bill.date_of_service_end < bill.date_of_service
+    ):
+        logger.warning("Invalid service date range on bill %s; discarding end date", document_id)
+        bill.date_of_service_end = None
 
     # Validate critical fields — reject low-quality extractions
     rejection_reason = validate_bill_extraction(bill)
@@ -254,37 +268,23 @@ def _truncate(text: str, max_chars: int = 6000) -> str:
 
 def validate_eob_extraction(eob: ExtractedEOB) -> str | None:
     """Validate EOB extraction quality. Returns rejection reason or None if acceptable."""
-    if not eob.provider_name:
-        return "provider_name is empty/null"
-
-    if eob.date_of_service is None:
-        return "date_of_service is null"
-
-    # Reject if ALL amount fields are null/zero — at least one must be meaningful
     amounts = [
         eob.total_billed,
         eob.total_allowed,
         eob.total_plan_pays,
         eob.total_patient_responsibility,
     ]
-    if all(a is None or a == 0 for a in amounts):
-        return "all amount fields are null/zero"
+    if eob.date_of_service is None and all(a is None or a == 0 for a in amounts):
+        return "service date and amounts are unavailable"
 
     return None
 
 
 def validate_bill_extraction(bill: ExtractedBill) -> str | None:
     """Validate bill extraction quality. Returns rejection reason or None if acceptable."""
-    if not bill.provider_name:
-        return "provider_name is empty/null"
-
-    if bill.date_of_service is None:
-        return "date_of_service is null"
-
-    # Reject if ALL amount fields are null/zero
     amounts = [bill.total_amount, bill.balance_due]
-    if all(a is None or a == 0 for a in amounts):
-        return "all amount fields are null/zero"
+    if bill.date_of_service is None and all(a is None or a == 0 for a in amounts):
+        return "service date and amounts are unavailable"
 
     return None
 

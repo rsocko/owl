@@ -29,46 +29,66 @@ def match_documents(eobs: list[ExtractedEOB], bills: list[ExtractedBill]) -> lis
     matches: list[MatchResult] = []
     for eob in eobs:
         for bill in bills:
-            breakdown = MatchBreakdown(
-                date=round(score_date_similarity(eob.date_of_service, bill.date_of_service), 2),
-                provider=round(score_provider_similarity(eob.provider_name, bill.provider_name), 2),
-                patient=round(score_patient_similarity(eob.patient_name, bill.patient_name), 2),
-                amount=round(
-                    score_amount_similarity(eob.total_patient_responsibility, _bill_amount(bill)), 2
-                ),
-                procedures=round(score_procedure_overlap(eob, bill), 2),
-            )
-            score = round(
-                (
-                    breakdown.date * 0.30
-                    + breakdown.provider * 0.25
-                    + breakdown.patient * 0.20
-                    + breakdown.amount * 0.15
-                    + breakdown.procedures * 0.10
-                ),
-                2,
-            )
-            if score < 50:
+            match = score_medical_pair(eob, bill)
+            if (
+                match.score < 50
+                and match.breakdown.date < 80
+                and (match.breakdown.amount < 90 or not eob.total_patient_responsibility)
+            ):
                 continue
-            matches.append(
-                MatchResult(
-                    eob_id=eob.document_id,
-                    bill_id=bill.document_id,
-                    score=score,
-                    confidence=_confidence_for_score(score),
-                    breakdown=breakdown,
-                )
-            )
+            matches.append(match)
 
     matches.sort(key=lambda item: (-item.score, item.eob_id, item.bill_id))
     return matches
 
 
-def score_date_similarity(eob_date: date | None, bill_date: date | None) -> float:
+def score_medical_pair(eob: ExtractedEOB, bill: ExtractedBill) -> MatchResult:
+    breakdown = MatchBreakdown(
+        date=round(
+            score_date_similarity(
+                eob.date_of_service,
+                bill.date_of_service,
+                eob.date_of_service_end,
+                bill.date_of_service_end,
+            ),
+            2,
+        ),
+        provider=round(score_provider_similarity(eob.provider_name, bill.provider_name), 2),
+        patient=round(score_patient_similarity(eob.patient_name, bill.patient_name), 2),
+        amount=round(
+            score_amount_similarity(eob.total_patient_responsibility, _bill_amount(bill)), 2
+        ),
+        procedures=round(score_procedure_overlap(eob, bill), 2),
+    )
+    score = round(
+        breakdown.date * 0.30
+        + breakdown.provider * 0.25
+        + breakdown.patient * 0.20
+        + breakdown.amount * 0.15
+        + breakdown.procedures * 0.10,
+        2,
+    )
+    return MatchResult(
+        eob_id=eob.document_id,
+        bill_id=bill.document_id,
+        score=score,
+        confidence=_confidence_for_score(score),
+        breakdown=breakdown,
+    )
+
+
+def score_date_similarity(
+    eob_date: date | None,
+    bill_date: date | None,
+    eob_end: date | None = None,
+    bill_end: date | None = None,
+) -> float:
     if not eob_date or not bill_date:
         return 0.0
 
-    days_diff = abs((eob_date - bill_date).days)
+    eob_last = eob_end if eob_end and eob_end >= eob_date else eob_date
+    bill_last = bill_end if bill_end and bill_end >= bill_date else bill_date
+    days_diff = max((eob_date - bill_last).days, (bill_date - eob_last).days, 0)
     if days_diff == 0:
         return 100.0
     if days_diff <= 7:
@@ -91,8 +111,10 @@ def score_patient_similarity(eob_patient: str | None, bill_patient: str | None) 
 def score_amount_similarity(
     eob_patient_responsibility: float | None, bill_amount: float | None
 ) -> float:
-    if not eob_patient_responsibility or not bill_amount:
+    if eob_patient_responsibility is None or bill_amount is None:
         return 0.0
+    if eob_patient_responsibility == 0:
+        return 100.0 if bill_amount == 0 else 0.0
 
     diff_percent = abs(eob_patient_responsibility - bill_amount) / eob_patient_responsibility
     if diff_percent == 0:

@@ -150,3 +150,30 @@ def test_one_eob_can_match_many_bills() -> None:
 
     assert [match.bill_id for match in matches] == ["bill-1", "bill-2"]
     assert all(match.eob_id == "eob-1" for match in matches)
+
+
+def test_service_range_overlap_and_different_provider_stays_candidate() -> None:
+    eob = ExtractedEOB(
+        document_id="1",
+        date_of_service=date(2024, 1, 1),
+        date_of_service_end=date(2024, 1, 31),
+        provider_name="Hospital",
+    )
+    bill = ExtractedBill(
+        document_id="2",
+        date_of_service=date(2024, 1, 20),
+        provider_name="Lab",
+    )
+    matches = match_documents([eob], [bill])
+    assert len(matches) == 1
+    assert matches[0].breakdown.date == 100
+    assert matches[0].confidence is MatchConfidence.LOW
+
+
+def test_amount_alone_can_surface_candidate_without_provider() -> None:
+    eob = ExtractedEOB(document_id="1", total_patient_responsibility=50)
+    bill = ExtractedBill(document_id="2", balance_due=50)
+    matches = match_documents([eob], [bill])
+    assert len(matches) == 1
+    assert matches[0].score == 15
+    assert matches[0].confidence is MatchConfidence.LOW

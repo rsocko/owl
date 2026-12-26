@@ -107,7 +107,22 @@ class EobMatchReview(AnalysisRule):
 
     async def execute(self, context: ContextData) -> RuleExecutionResult:
         doc = context.current_document
-        matches = context.related_matches
+        latest_matches: list[dict] = []
+        seen_pairs: set[tuple[int, int]] = set()
+        for match in context.related_matches:
+            eob_id, bill_id = match.get("eob_document_id"), match.get("bill_document_id")
+            if eob_id is not None and bill_id is not None:
+                pair = (eob_id, bill_id)
+                if pair in seen_pairs:
+                    continue
+                seen_pairs.add(pair)
+            latest_matches.append(match)
+        matches = [
+            match
+            for match in latest_matches
+            if match.get("status", "candidate") == "candidate"
+            and match.get("user_status") not in {"confirmed", "rejected"}
+        ]
 
         if not doc:
             return RuleExecutionResult(
@@ -117,6 +132,10 @@ class EobMatchReview(AnalysisRule):
         threshold = self.get_param("confidence_threshold", 75)
 
         if not matches:
+            if "eob_matching" in context.unavailable_evidence_sources:
+                return RuleExecutionResult(
+                    rule_id=self.config.id, success=False, error="EOB matches unavailable"
+                )
             return RuleExecutionResult(
                 rule_id=self.config.id, success=False, error="No matches found for document"
             )

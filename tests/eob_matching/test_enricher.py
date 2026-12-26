@@ -80,6 +80,7 @@ def test_setup_definitions_exclude_analytical_and_triage_fields() -> None:
         "Patient Name",
         "Provider Name",
         "Date of Service",
+        "Date of Service End",
         "Patient Responsibility",
         "Claim Number",
         "Invoice Number",
