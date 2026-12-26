@@ -192,7 +192,7 @@ export default function MobileTriage() {
         {notice ? <div className="mobile-triage-notice" role="status">{notice} {undoDismissal ? <button type="button" disabled={locked || dirty} onClick={() => void undo()}>Undo dismissal</button> : null}</div> : null}
         {paymentUndo ? <div className="mobile-triage-notice" role="status">{paymentUndo.all ? 'Transaction suggestions dismissed.' : 'Transaction dismissed.'} <button type="button" disabled={locked || dirty} onClick={() => void undoPayment()}>Undo</button></div> : null}
         {dirty ? <p className="mobile-triage-hint">Save action changes before moving to another card.</p> : null}
-        {data?.prefetch_failures || data?.inbox_prefetch_failed ? <p className="mobile-triage-hint">Some background relationship checks failed. Existing suggestions may be out of date.</p> : null}
+        {data?.prefetch_failures || data?.inbox_prefetch_failed ? <p className="mobile-triage-hint">Some background relationship or duplicate checks failed. Existing suggestions may be out of date.</p> : null}
         {data?.prefetch_attempts === 0 && !data.inbox_prefetch_failed ? <p className="mobile-triage-hint">Background discovery has not run yet. Suggestions can appear after the scheduled job runs.</p> : null}
         <div className="mobile-triage-count">{loading ? 'Loading review queue…' : `${available.length} ${available.length === 1 ? 'card' : 'cards'} available`}{scope === 'all' && inboxCursor ? ' · more Inbox items available' : ''}</div>
         {item?.kind === 'related' ? (
@@ -331,7 +331,7 @@ function RelatedCard({ suggestion, busy, setBusy, onPreview, onHandled }: {
         <h3>Do these documents belong together?</h3>
         <DocumentButton document={document} onPreview={onPreview} />
         <DocumentButton document={candidate.document} onPreview={onPreview} />
-        <div className="mobile-triage-evidence"><strong>Why OWL suggested this</strong><p>{recommendation.reason_codes.length ? recommendation.reason_codes.map((reason) => reason.replaceAll('_', ' ')).join(' · ') : 'Similar document details'}</p><small>Found {formatDate(suggestion.fetched_at)}{suggestion.stale ? ' · May be out of date' : ''}{suggestion.limited ? ' · Search was limited' : ''}</small></div>
+        <div className="mobile-triage-evidence"><strong>Why OWL suggested this</strong><p>{[...recommendation.reason_codes.map((reason) => reason.replaceAll('_', ' ')), ...(candidate.duplicate_reasons || [])].join(' · ') || 'Similar document details'}</p>{candidate.duplicate_reasons?.length ? <p>Possible duplicate — review both documents before linking.</p> : null}<small>Found {formatDate(suggestion.fetched_at)}{suggestion.stale ? ' · May be out of date' : ''}{suggestion.limited ? ' · Search was limited' : ''}</small></div>
         {suggestion.due_date ? <p><strong>Due:</strong> {formatDate(suggestion.due_date)}</p> : null}
         {!linked ? <>
           <label className="mobile-triage-field">Relationship type

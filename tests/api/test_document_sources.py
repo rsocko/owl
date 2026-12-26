@@ -323,6 +323,61 @@ def test_document_series_suggestions_are_reviewable_and_candidate_dismissal_is_s
     assert client.get("/api/documents/2/series-suggestions").json()["candidates"] == []
 
 
+def test_document_series_suggestions_match_invoice_number_without_account_evidence(
+    client, app, mock_paperless, tmp_path
+) -> None:
+    _configure_database(app, tmp_path)
+    mock_paperless.list_correspondents.return_value = [{"id": 42, "name": "Example Utility"}]
+    mock_paperless.list_custom_fields.return_value = [
+        {"id": 10, "name": "Invoice Number", "data_type": "string"},
+    ]
+    documents = {
+        1: {
+            "id": 1,
+            "title": "October invoice",
+            "created": "2026-10-05",
+            "correspondent": 42,
+            "document_type": 3,
+            "modified": "v1",
+            "custom_fields": [{"field": 10, "value": " INV-1042 "}],
+        },
+        2: {
+            "id": 2,
+            "title": "September invoice",
+            "created": "2026-09-05",
+            "correspondent": 42,
+            "document_type": 3,
+            "custom_fields": [{"field": 10, "value": "INV-1042"}],
+        },
+    }
+    mock_paperless.get_document.side_effect = lambda document_id: documents[document_id]
+
+    async def page(**kwargs):
+        ids = [int(item) for item in kwargs["scope_params"]["id__in"].split(",")]
+        return PaperlessPage(
+            results=tuple(documents[item] for item in ids), next_cursor=None, total_count=len(ids)
+        )
+
+    mock_paperless.list_document_page.side_effect = page
+    client.post("/api/sources/sync")
+    series = client.post(
+        "/api/series",
+        json={
+            "source_correspondent_id": 42,
+            "name": "Monthly utility",
+            "kind": "invoice",
+            "document_ids": [2],
+        },
+    )
+    assert series.status_code == 201
+
+    candidates = client.get("/api/documents/1/series-suggestions").json()["candidates"]
+    assert len(candidates) == 1
+    assert candidates[0]["series_id"] == series.json()["id"]
+    assert candidates[0]["reasons"] == ["Matching invoice number"]
+    assert candidates[0]["possible_overlap"] is True
+
+
 def test_period_confirmation_checks_source_membership_and_stale_primary(
     client, app, mock_paperless, tmp_path
 ) -> None:

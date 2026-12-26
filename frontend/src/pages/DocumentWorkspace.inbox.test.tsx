@@ -101,6 +101,7 @@ vi.mock('../lib/api', () => ({
       documentRelationships: documentRelationshipsMock,
       relationshipCandidates: relationshipCandidatesMock,
       relationshipDismissals: relationshipDismissalsMock,
+      duplicateSuggestions: vi.fn().mockResolvedValue({ matches: null, fetched_at: null, stale: false, limited: false, last_check_failed: false }),
       dismissRelationship: dismissRelationshipMock,
       restoreRelationship: restoreRelationshipMock,
       saveDocument: saveDocumentMock,
