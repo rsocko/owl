@@ -58,6 +58,7 @@ describe('Correspondents', () => {
     const getNames = () => Array.from(document.querySelectorAll('.correspondents-row .correspondents-name'), (link) => link.textContent);
     await screen.findByText('Gamma');
     expect(getNames()).toEqual(['Gamma', 'Alpha', 'Beta']);
+    expect(screen.getByText(/not the newest document date/)).toHaveTextContent('missing counts do not affect the sort');
     expect(screen.queryByRole('heading', { level: 2, name: 'Correspondents' })).not.toBeInTheDocument();
 
     fireEvent.change(screen.getByLabelText('Sort by'), { target: { value: 'name' } });

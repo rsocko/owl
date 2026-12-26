@@ -1,4 +1,4 @@
-import { CalendarDays } from 'lucide-react';
+import { CalendarDays, Settings2 } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState, type MouseEvent } from 'react';
 import { Link, useParams, useSearchParams } from 'react-router-dom';
 import { SourceDocumentInspector, SourceDocumentList } from '../components/SourceDocumentEvidence';
@@ -78,6 +78,13 @@ function documentDateRange(documents: SourceDocument[]) {
   return dates[0] === dates[dates.length - 1] ? month(dates[0]) : `${month(dates[0])} – ${month(dates[dates.length - 1])}`;
 }
 
+function scrollToSection(id: string, behavior: ScrollBehavior) {
+  const target = document.getElementById(id);
+  if (!target) return;
+  const navHeight = document.querySelector('.topnav')?.getBoundingClientRect().height ?? 0;
+  window.scrollTo({ top: window.scrollY + target.getBoundingClientRect().top - navHeight - 16, behavior });
+}
+
 function SettingsDialog({ source, onSaved, onReload, onClose }: {
   source: DocumentSource;
   onSaved: (source: DocumentSource) => void;
@@ -138,12 +145,12 @@ export default function CorrespondentWorkspace() {
   const loadedSourceId = source?.correspondent_id;
   const jumpTo = (event: MouseEvent<HTMLAnchorElement>, id: string) => {
     event.preventDefault();
-    window.requestAnimationFrame(() => document.getElementById(id)?.scrollIntoView?.({ behavior: 'smooth', block: 'start' }));
+    window.requestAnimationFrame(() => scrollToSection(id, 'smooth'));
   };
   const section = params.get('section');
   useEffect(() => {
     if (loading || error || !loadedSourceId || section !== 'decision') return;
-    const frame = window.requestAnimationFrame(() => document.getElementById('correspondent-decision')?.scrollIntoView?.({ block: 'start' }));
+    const frame = window.requestAnimationFrame(() => scrollToSection('correspondent-decision', 'auto'));
     return () => window.cancelAnimationFrame(frame);
   }, [error, loadedSourceId, loading, section]);
 
@@ -351,7 +358,7 @@ export default function CorrespondentWorkspace() {
       </header>
       <nav className="correspondent-overview" aria-label="Correspondent overview">
         <Link to={`/document-views?correspondent=${sourceId}`}><strong>{documentsLoading || documentsSourceId !== sourceId ? '—' : documentsError ? 'Unavailable' : currentDocuments.length}</strong><span>Documents</span>{dateRange && !documentsError ? <small><CalendarDays size={14} aria-hidden="true" /> {dateRange}</small> : null}</Link>
-        <a href="#correspondent-series" onClick={(event) => jumpTo(event, 'correspondent-series')}><strong>{series.length}</strong><span>Reviewed series</span></a>
+        <a href="#correspondent-series" onClick={(event) => jumpTo(event, 'correspondent-series')}><strong>{series.length}</strong><span>Reviewed series</span>{series.length === 0 && source.disposition === 'no_series_expected' ? <small>No series expected</small> : null}</a>
         <a href="#correspondent-attention" onClick={(event) => jumpTo(event, 'correspondent-attention')}><strong>{attentionItems.length}</strong><span>Needs attention</span><small>{coverageError ? 'Partial · coverage unavailable' : 'Partial count · see details'}</small></a>
         <a href="#correspondent-relationships" onClick={(event) => jumpTo(event, 'correspondent-relationships')}><strong>{currentSignals?.signals ? currentSignals.signals.length : '—'}</strong><span>Tyrion relationships</span><small>{currentSignals?.error ? 'Unavailable' : currentSignals?.signals ? 'Associated signals' : 'Loading…'}</small></a>
       </nav>
@@ -405,15 +412,13 @@ export default function CorrespondentWorkspace() {
           <section className="correspondent-activity correspondent-settings-summary" aria-label="Correspondent settings">
             <div className="correspondent-settings-summary-heading">
               <div><h2>Correspondent settings</h2><p>Filing and review</p></div>
-              <button type="button" className="activity-document-link" onClick={() => setSettingsOpen(true)}>Edit</button>
+              <button type="button" className="activity-document-link correspondent-settings-edit" onClick={() => setSettingsOpen(true)}><Settings2 size={15} aria-hidden="true" /> Edit</button>
             </div>
             <dl>
               <div><dt>Document matching</dt><dd>{matchingState?.sourceId !== sourceId ? 'Loading…' : matchingState.error ? 'Unavailable' : matchingAlgorithms[matchingState.settings?.matching_algorithm ?? -1] ?? 'Unknown'}</dd></div>
-              <div><dt>Series decision</dt><dd>{source.disposition ? humanize(source.disposition) : 'No disposition recorded'}{source.review_state === 'needs_review' ? ' · Review needed' : ''}</dd></div>
+              <div><dt className="correspondent-decision-label"><span>Series decision</span><a href="#correspondent-decision" onClick={(event) => jumpTo(event, 'correspondent-decision')}>Review series decision</a><a href="#correspondent-series" onClick={(event) => jumpTo(event, 'correspondent-series')}>View series</a></dt><dd>{source.disposition ? humanize(source.disposition) : 'No disposition recorded'}{source.review_state === 'needs_review' ? ' · Review needed' : ''}</dd></div>
               <div><dt>Category</dt><dd>{source.category || 'Uncategorized'}</dd></div>
             </dl>
-            <button type="button" className="activity-document-link" onClick={() => setSettingsOpen(true)}>Review settings</button>
-            {' · '}<a href="#correspondent-decision" onClick={(event) => jumpTo(event, 'correspondent-decision')}>Review series decision</a>
           </section>
           <section className="correspondent-activity" aria-label="Tyrion relationships" id="correspondent-relationships">
             <h2>Tyrion relationships</h2>
