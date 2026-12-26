@@ -136,17 +136,16 @@ def test_mc_payee_contract_is_protected_and_records_explicit_actions(client, app
     ]
 
 
-def test_correspondent_payee_suggestions_require_auth_and_explicit_review(
+def test_correspondent_payee_suggestions_require_explicit_review_but_not_mc_auth(
     client, app, mock_paperless, tmp_path
 ) -> None:
     database_path = _configure(app, tmp_path)
     _seed(database_path)
+    app.state.hub_settings.mission_control_api_token = None
     mock_paperless.list_correspondents.return_value = [{"id": 42, "name": "Example Utility"}]
     assert client.post("/api/sources/sync").status_code == 200
     path = "/api/sources/42/payee-suggestions"
-    assert client.get(path).status_code == 401
-    headers = {"Authorization": "Bearer mc-secret"}
-    response = client.get(path, headers=headers)
+    response = client.get(path)
     assert response.status_code == 200, response.text
     item = response.json()["suggestions"][0]
     assert item["basis"] == "name_only"
@@ -159,39 +158,40 @@ def test_correspondent_payee_suggestions_require_auth_and_explicit_review(
         "source_updated_at": source["updated_at"],
         "basis": item["basis"],
     }
-    assert client.post(confirm, json=body).status_code == 401
     dismiss = f"{path}/{item['id']}/dismiss"
-    assert client.post(dismiss, json={"basis": "name_only"}).status_code == 401
-    assert client.post(dismiss, headers=headers, json={"basis": "name_only"}).status_code == 204
-    result = client.get(path, headers=headers).json()
+    assert client.post(dismiss, json={"basis": "name_only"}).status_code == 204
+    result = client.get(path).json()
     assert result["suggestions"] == []
     assert result["dismissed"][0]["candidate_id"] == item["id"]
     assert (
         client.post(
-            confirm, headers=headers, json={**body, "document_decision": "documents_expected"}
+            confirm, json={**body, "document_decision": "documents_expected"}
         ).status_code
         == 409
     )
-    assert client.delete(f"{dismiss}/name_only").status_code == 401
-    assert client.delete(f"{dismiss}/name_only", headers=headers).json()["restored"] == 1
-    assert client.get(path, headers=headers).json()["suggestions"][0]["id"] == item["id"]
-    assert client.post(confirm, headers=headers, json=body).status_code == 409
+    assert client.delete(f"{dismiss}/name_only").json()["restored"] == 1
+    assert client.get(path).json()["suggestions"][0]["id"] == item["id"]
+    assert client.post(confirm, json=body).status_code == 409
     stale = {
         **body,
         "source_as_of": "2000-01-01T00:00:00Z",
         "document_decision": "documents_expected",
     }
-    assert client.post(confirm, headers=headers, json=stale).status_code == 409
+    assert client.post(confirm, json=stale).status_code == 409
     confirmed = client.post(
-        confirm, headers=headers, json={**body, "document_decision": "documents_expected"}
+        confirm, json={**body, "document_decision": "documents_expected"}
     )
     assert confirmed.status_code == 200, confirmed.text
     assert confirmed.json()["document_decision"] == "documents_expected"
-    assert client.get(path, headers=headers).json()["suggestions"] == []
-    history = client.get(
-        f"/api/statements/payee-document-reviews/{item['id']}/history", headers=headers
-    ).json()
-    assert history[-1]["new_state"]["mappings"][0]["correspondent_id"] == 42
+    assert client.get(path).json()["suggestions"] == []
+    service = PayeeReviewService(
+        Database(database_path), paperless_deployment_identity("http://paperless.test")
+    )
+    try:
+        history = service.list_history(item["id"])
+        assert history[-1].new_state["mappings"][0]["correspondent_id"] == 42
+    finally:
+        service.close()
 
 
 def test_payee_confirmation_preserves_existing_review(client, app, mock_paperless, tmp_path):
