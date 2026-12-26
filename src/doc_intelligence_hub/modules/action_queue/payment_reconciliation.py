@@ -1280,7 +1280,7 @@ class PaymentReconciliationService:
             .all()
         )
 
-    def payment_projection(self, action_id: int) -> dict:
+    def payment_projection(self, action_id: int, *, finalize_expired: bool = True) -> dict:
         action = self.db.query(Action).filter_by(id=action_id).first()
         if action is None:
             raise KeyError("action_not_found")
@@ -1294,7 +1294,8 @@ class PaymentReconciliationService:
             .order_by(PaymentCheckRun.updated_at.desc(), PaymentCheckRun.created_at.desc())
             .first()
         )
-        if latest_run and self._is_stale_check(latest_run):
+        expired = bool(latest_run and self._is_stale_check(latest_run))
+        if expired and finalize_expired:
             return self.fail_check(
                 latest_run.id,
                 connector_ref=self.bill_matching_connector_ref,
@@ -1358,7 +1359,9 @@ class PaymentReconciliationService:
         )
         primary_evidence = selected_evidence or latest_evidence
         state = "unchecked"
-        if latest_run and latest_run.status == "checking":
+        if expired:
+            state = "source_unavailable"
+        elif latest_run and latest_run.status == "checking":
             state = "checking"
         else:
             blocking_case_states = {

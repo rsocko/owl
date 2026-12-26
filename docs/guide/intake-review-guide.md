@@ -58,6 +58,14 @@ existing payment-review safeguards; opening Mobile Triage never starts it.
 
 ## Review workflow
 
+The shared review summary surfaces known payment reviews and possible
+recurring-series decisions across tabs. Payment review links open the relevant
+action or document evidence without running a new transaction search. The
+Related-tab review badge separately identifies a series decision. Confirming membership, confirming a
+coverage period, reviewing possible duplicates, and comparing documents remain
+separate decisions. See [Document relationships and series](action-queue-guide.md)
+for details.
+
 The workspace keeps the live document date, correspondent, and document type
 visible above the preview. The right panel contains:
 

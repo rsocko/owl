@@ -161,6 +161,12 @@ export const endpoints = {
   documentSources: {
     seriesContext: (documentId: number, signal?: AbortSignal) =>
       api.get(`/api/documents/${documentId}/series-context`, signal),
+    seriesSuggestions: (documentId: number, signal?: AbortSignal) =>
+      api.get<import('./documentSources').SeriesSuggestions>(`/api/documents/${documentId}/series-suggestions`, signal),
+    dismissSeriesSuggestion: (documentId: number, seriesId: string, fingerprint: string) =>
+      api.post(`/api/documents/${documentId}/series-suggestions/${encodeURIComponent(seriesId)}/dismiss`, { fingerprint }),
+    confirmSeriesSuggestion: (documentId: number, seriesId: string, fingerprint: string) =>
+      api.post<import('./documentSources').DocumentSeries>(`/api/documents/${documentId}/series-suggestions/${encodeURIComponent(seriesId)}/confirm`, { fingerprint }),
     recentSeriesDocuments: (seriesId: string, signal?: AbortSignal) =>
       api.get(`/api/series/${encodeURIComponent(seriesId)}/recent-documents`, signal),
     sync: () => api.post('/api/sources/sync'),
@@ -204,9 +210,18 @@ export const endpoints = {
   coverage: {
     list: (asOf: string, horizonStart?: string) =>
       api.get(`/api/coverage?as_of=${asOf}${horizonStart ? `&horizon_start=${horizonStart}` : ''}`),
+    seriesPeriods: (seriesId: string, asOf: string, horizonStart: string, evaluationDate: string) =>
+      api.get<import('./documentSources').CoveragePeriodReview[]>(`/api/series/${encodeURIComponent(seriesId)}/coverage-periods?as_of=${encodeURIComponent(asOf)}&horizon_start=${encodeURIComponent(horizonStart)}&evaluation_date=${encodeURIComponent(evaluationDate)}`),
     detail: (occurrenceId: string) => api.get(`/api/coverage/occurrences/${occurrenceId}`),
     nearMatches: (occurrenceId: string) =>
       api.get(`/api/coverage/occurrences/${occurrenceId}/near-matches`),
+    confirmPeriod: (occurrenceId: string, documentId: number, primaryDocumentId: number, expectedPrimaryDocumentId: number | null, expectedPeriodDocumentIds: number[]) =>
+      api.post<import('./documentSources').CoverageOccurrence>(`/api/coverage/occurrences/${encodeURIComponent(occurrenceId)}/confirm-period`, {
+        document_id: documentId,
+        primary_document_id: primaryDocumentId,
+        expected_primary_document_id: expectedPrimaryDocumentId,
+        expected_period_document_ids: expectedPeriodDocumentIds,
+      }),
     extendGrace: (occurrenceId: string, extendUntil: string) =>
       api.post(`/api/coverage/occurrences/${occurrenceId}/extend-grace`, {
         extend_until: extendUntil,
@@ -292,6 +307,8 @@ export const endpoints = {
       api.get(`/api/payment-reconciliation/v2/actions/${id}`),
     documentPaymentCheck: (documentId: number) =>
       api.get(`/api/payment-reconciliation/v2/documents/${documentId}`),
+    paymentReviewSummary: (documentId: number, signal?: AbortSignal) =>
+      api.get<import('./documentActions').PaymentReviewSummary>(`/api/payment-reconciliation/v2/documents/${documentId}/review-summary`, signal),
     refreshPaymentTag: (id: string) =>
       api.post<{
         payment_tag: import('./documentActions').PaymentTagEvidence;

@@ -129,6 +129,7 @@ export default function InboxWorkflow() {
   const [suggestionsStale, setSuggestionsStale] = useState(false);
   const [actions, setActions] = useState<IntakeAction[]>([]);
   const [selectedActionId, setSelectedActionId] = useState<number | null>(null);
+  const [paymentFocus, setPaymentFocus] = useState<{ actionId: number | null; revision: number } | null>(null);
   const [actionEditorDirty, setActionPanelDirty] = useState(false);
   const [noteDirty, setNoteDirty] = useState(false);
   const actionPanelDirty = actionEditorDirty || noteDirty;
@@ -406,6 +407,7 @@ export default function InboxWorkflow() {
   };
 
   const activateDocument = (id: number) => {
+    setPaymentFocus(null);
     setPinnedFilteredId(null);
     setSelectedId(id);
     setFocusedId(id);
@@ -923,7 +925,17 @@ export default function InboxWorkflow() {
               }}
               activeTab={tab}
               showCounts
+              seriesRevision={`${core?.document.modified ?? ''}:${relationshipRefreshKey}`}
               countActions={loadingActions || actionError ? undefined : actions.filter((action) => action.document_id === selectedId)}
+              onReviewPayment={(actionId) => {
+                if (actionPanelDirty) {
+                  showToast('Save or discard action edits before reviewing payment.', 'error');
+                  return;
+                }
+                if (actionId !== null) setSelectedActionId(actionId);
+                setPaymentFocus((current) => ({ actionId, revision: (current?.revision ?? 0) + 1 }));
+                chooseTab('actions');
+              }}
               onTabChange={(value) => chooseTab(value as ReviewTab)}
               headerClassName="intake-document-header"
               titleClassName="intake-document-title"
@@ -990,7 +1002,8 @@ export default function InboxWorkflow() {
                       documentId={selectedId}
                       actions={actions}
                       selectedActionId={selectedActionId}
-                      onSelectAction={setSelectedActionId}
+                      onSelectAction={(id) => { setPaymentFocus(null); setSelectedActionId(id); }}
+                      paymentFocus={paymentFocus}
                       busy={Boolean(busyKey)}
                       error={actionError}
                       loading={loadingActions}

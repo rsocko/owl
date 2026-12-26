@@ -330,3 +330,72 @@ def test_cross_kind_coverage_evaluates_missing_fulfilled_and_unmonitored(tmp_pat
         assert {item.kind for item in coverage} == {"statement", "tax_document"}
     finally:
         database.close()
+
+
+def test_period_confirmation_keeps_both_and_requires_current_primary(tmp_path) -> None:
+    database = _database(tmp_path)
+    try:
+        _sync_bank(database)
+        series = _series(database)
+        expectation = _expectation(database, series.id)
+        database.update_source(42, DocumentSourceUpdate(disposition="expectations_configured"))
+        database.record_series_member_period(series.id, 101, date(2026, 9, 4), "2026-09")
+        occurrence = next(
+            item
+            for item in database.evaluate_coverage(date(2026, 9, 30), date(2026, 9, 1))
+            if item.expectation_id == expectation.id and item.period_key == "2026-09"
+        )
+        assert occurrence.fulfilled_document_id == 101
+        retained = database.confirm_occurrence_document(
+            occurrence.id, 102, date(2026, 9, 6), 101, 101, [101]
+        )
+        assert retained.fulfilled_document_id == 101
+        assert database.get_series(series.id).document_ids == [101, 102]
+        with pytest.raises(ValueError, match="fulfillment changed"):
+            database.confirm_occurrence_document(
+                occurrence.id, 102, date(2026, 9, 6), 102, None, [101, 102]
+            )
+        with pytest.raises(ValueError, match="period documents changed"):
+            database.confirm_occurrence_document(
+                occurrence.id, 102, date(2026, 9, 6), 102, 101, [101]
+            )
+        changed = database.confirm_occurrence_document(
+            occurrence.id, 102, date(2026, 9, 6), 102, 101, [101, 102]
+        )
+        assert changed.fulfilled_document_id == 102
+        reevaluated = next(
+            item
+            for item in database.evaluate_coverage(date(2026, 9, 30), date(2026, 9, 1))
+            if item.id == occurrence.id
+        )
+        assert reevaluated.fulfilled_document_id == 102
+    finally:
+        database.close()
+
+
+def test_ambiguous_legacy_period_needs_primary_confirmation(tmp_path) -> None:
+    database = _database(tmp_path)
+    try:
+        _sync_bank(database)
+        series = _series(database)
+        expectation = _expectation(database, series.id)
+        database.update_source(42, DocumentSourceUpdate(disposition="expectations_configured"))
+        database.record_series_member_period(series.id, 101, date(2026, 9, 4), "2026-09")
+        database.record_series_member_period(series.id, 102, date(2026, 9, 6), "2026-09")
+        occurrence = next(
+            item
+            for item in database.evaluate_coverage(date(2026, 9, 30), date(2026, 9, 1))
+            if item.expectation_id == expectation.id and item.period_key == "2026-09"
+        )
+        assert occurrence.fulfilled_document_id is None
+        assert database.series_period_documents(series.id)["2026-09"] == [101, 102]
+        with pytest.raises(ValueError, match="primary document"):
+            database.confirm_occurrence_document(
+                occurrence.id, 102, date(2026, 9, 6), 999, None, [101, 102]
+            )
+        confirmed = database.confirm_occurrence_document(
+            occurrence.id, 102, date(2026, 9, 6), 102, None, [101, 102]
+        )
+        assert confirmed.fulfilled_document_id == 102
+    finally:
+        database.close()

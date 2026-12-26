@@ -166,6 +166,23 @@ CREATE TABLE IF NOT EXISTS coverage_occurrence_overrides (
     updated_at TEXT NOT NULL
 );
 
+CREATE TABLE IF NOT EXISTS coverage_period_primaries (
+    deployment_id TEXT NOT NULL,
+    expectation_id TEXT NOT NULL REFERENCES source_expectations(id) ON DELETE CASCADE,
+    period_key TEXT NOT NULL,
+    document_id INTEGER NOT NULL,
+    PRIMARY KEY (deployment_id, expectation_id, period_key)
+);
+
+CREATE TABLE IF NOT EXISTS document_series_suggestion_dismissals (
+    deployment_id TEXT NOT NULL,
+    document_id INTEGER NOT NULL,
+    series_id TEXT NOT NULL REFERENCES document_series_v2(id) ON DELETE CASCADE,
+    fingerprint TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    PRIMARY KEY (deployment_id, document_id, series_id)
+);
+
 CREATE TABLE IF NOT EXISTS source_series_analysis (
     deployment_id TEXT NOT NULL,
     correspondent_id INTEGER NOT NULL,
@@ -225,6 +242,25 @@ class SourceDatabase:
         if self._connection is not None:
             self._connection.close()
             self._connection = None
+
+    def dismissed_series_suggestions(self, document_id: int) -> dict[str, str]:
+        rows = self.connect().execute(
+            """SELECT series_id, fingerprint FROM document_series_suggestion_dismissals
+               WHERE deployment_id = ? AND document_id = ?""",
+            (self.deployment_id, document_id),
+        ).fetchall()
+        return {row["series_id"]: row["fingerprint"] for row in rows}
+
+    def dismiss_series_suggestion(self, document_id: int, series_id: str, fingerprint: str) -> None:
+        with self.connect() as conn:
+            conn.execute(
+                """INSERT INTO document_series_suggestion_dismissals
+                       (deployment_id, document_id, series_id, fingerprint, created_at)
+                   VALUES (?, ?, ?, ?, ?)
+                   ON CONFLICT (deployment_id, document_id, series_id) DO UPDATE SET
+                       fingerprint = excluded.fingerprint, created_at = excluded.created_at""",
+                (self.deployment_id, document_id, series_id, fingerprint, _now()),
+            )
 
     @staticmethod
     def _source(row: sqlite3.Row) -> DocumentSource:
@@ -994,18 +1030,30 @@ class SourceDatabase:
         )
 
     def evaluate_coverage(
-        self, as_of: date, horizon_start: date | None = None
+        self, as_of: date, horizon_start: date | None = None, *,
+        series_id: str | None = None, horizon_end: date | None = None,
+    ) -> list[CoverageOccurrence]:
+        conn = self.connect()
+        with conn:
+            conn.execute("BEGIN IMMEDIATE")
+            return self._evaluate_coverage(as_of, horizon_start, series_id=series_id, horizon_end=horizon_end)
+
+    def _evaluate_coverage(
+        self, as_of: date, horizon_start: date | None = None, *,
+        series_id: str | None = None, horizon_end: date | None = None,
     ) -> list[CoverageOccurrence]:
         horizon_start = horizon_start or date(as_of.year - 1, as_of.month, 1)
         results: list[CoverageOccurrence] = []
         for expectation in self.list_expectations():
+            if series_id is not None and expectation.series_id != series_id:
+                continue
             source = self.get_source(expectation.source_correspondent_id)
             assert source is not None
-            periods = self._periods(expectation, horizon_start, as_of)
+            periods = self._periods(expectation, horizon_start, horizon_end or as_of)
             if not periods and expectation.expectation_mode in {"irregular", "not_expected"}:
                 continue
             eligible = self.expectation_is_coverage_eligible(expectation.id)
-            member_periods = self._member_periods(expectation.series_id)
+            member_periods = self._member_periods(expectation.series_id, expectation.id)
             for period_key, due_start, due_end in periods:
                 fulfilled = member_periods.get(period_key)
                 if fulfilled is None and expectation.series_id is None:
@@ -1055,19 +1103,58 @@ class SourceDatabase:
                 results.append(occurrence)
         return sorted(results, key=lambda item: (item.due_end, item.expectation_name, item.id))
 
-    def _member_periods(self, series_id: str | None) -> dict[str, sqlite3.Row]:
+    def _member_periods(
+        self, series_id: str | None, expectation_id: str
+    ) -> dict[str, sqlite3.Row]:
         if series_id is None:
             return {}
         rows = (
             self.connect()
             .execute(
-                """SELECT * FROM document_series_members_v2
-               WHERE series_id = ? AND period_key IS NOT NULL""",
-                (series_id,),
+                """SELECT members.*,
+                          COALESCE(primaries.document_id, occurrences.fulfilled_document_id)
+                            AS recorded_primary
+                   FROM document_series_members_v2 members
+                   LEFT JOIN coverage_occurrences occurrences
+                     ON occurrences.deployment_id = ?
+                     AND occurrences.expectation_id = ?
+                     AND occurrences.period_key = members.period_key
+                   LEFT JOIN coverage_period_primaries primaries
+                     ON primaries.deployment_id = ?
+                     AND primaries.expectation_id = ?
+                     AND primaries.period_key = members.period_key
+                   WHERE members.series_id = ? AND members.period_key IS NOT NULL
+                   ORDER BY members.document_id""",
+                (self.deployment_id, expectation_id, self.deployment_id, expectation_id, series_id),
             )
             .fetchall()
         )
-        return {row["period_key"]: row for row in rows}
+        grouped: dict[str, list[sqlite3.Row]] = {}
+        for row in rows:
+            grouped.setdefault(row["period_key"], []).append(row)
+        result = {}
+        for period, members in grouped.items():
+            primary = next(
+                (member for member in members if member["document_id"] == member["recorded_primary"]),
+                None,
+            )
+            if primary is not None:
+                result[period] = primary
+            elif len(members) == 1 and members[0]["recorded_primary"] is None:
+                result[period] = members[0]
+        return result
+
+    def series_period_documents(self, series_id: str) -> dict[str, list[int]]:
+        rows = self.connect().execute(
+            """SELECT period_key, document_id FROM document_series_members_v2
+               WHERE series_id = ? AND period_key IS NOT NULL
+               ORDER BY period_key, document_id""",
+            (series_id,),
+        ).fetchall()
+        result: dict[str, list[int]] = {}
+        for row in rows:
+            result.setdefault(row["period_key"], []).append(row["document_id"])
+        return result
 
     def _stored_occurrence_fulfillment(
         self, expectation_id: str, period_key: str
@@ -1245,6 +1332,19 @@ class SourceDatabase:
                     _now(),
                 ),
             )
+            conn.execute(
+                """UPDATE coverage_occurrences SET fulfilled_document_id = ?, fulfilled_at = ?
+                   WHERE deployment_id = ? AND id = ?""",
+                (document_id, document_date.isoformat(), self.deployment_id, occurrence_id),
+            )
+            conn.execute(
+                """INSERT INTO coverage_period_primaries
+                       (deployment_id, expectation_id, period_key, document_id)
+                   VALUES (?, ?, ?, ?)
+                   ON CONFLICT (deployment_id, expectation_id, period_key)
+                   DO UPDATE SET document_id = excluded.document_id""",
+                (self.deployment_id, expectation.id, row["period_key"], document_id),
+            )
             for series_id in [*affected, expectation.series_id]:
                 conn.execute(
                     """UPDATE document_series_v2
@@ -1253,6 +1353,74 @@ class SourceDatabase:
                     (_now(), series_id),
                 )
         return self._recalculate_occurrence(occurrence_id, as_of or date.today())
+
+    def confirm_occurrence_document(
+        self,
+        occurrence_id: str,
+        document_id: int,
+        document_date: date,
+        primary_document_id: int,
+        expected_primary_document_id: int | None,
+        expected_period_document_ids: list[int],
+    ) -> CoverageOccurrence:
+        conn = self.connect()
+        with conn:
+            conn.execute("BEGIN IMMEDIATE")
+            occurrence = self._occurrence_row(occurrence_id)
+            expectation = self.get_expectation(occurrence["expectation_id"])
+            if expectation is None:
+                raise KeyError("document_expectation_not_found")
+            if not expectation.series_id or not self.expectation_is_coverage_eligible(expectation.id):
+                raise ValueError("period confirmation requires a monitored series expectation")
+            series_id = expectation.series_id
+            member = conn.execute(
+                """SELECT * FROM document_series_members_v2
+                   WHERE series_id = ? AND document_id = ?""",
+                (series_id, document_id),
+            ).fetchone()
+            if member is None:
+                raise ValueError("document must be a confirmed member of this series")
+            if member["period_key"] and member["period_key"] != occurrence["period_key"]:
+                raise ValueError("document is already assigned to a different period")
+            current = self._member_periods(series_id, expectation.id).get(occurrence["period_key"])
+            current_primary = current["document_id"] if current else None
+            if current_primary != expected_primary_document_id:
+                raise ValueError("period fulfillment changed; refresh and review it again")
+            assigned_ids = self.series_period_documents(series_id).get(occurrence["period_key"], [])
+            if assigned_ids != sorted(set(expected_period_document_ids)):
+                raise ValueError("period documents changed; refresh and review them again")
+            conn.execute(
+                """UPDATE document_series_members_v2 SET document_date = ?, period_key = ?
+                   WHERE series_id = ? AND document_id = ?""",
+                (document_date.isoformat(), occurrence["period_key"], series_id, document_id),
+            )
+            primary = conn.execute(
+                """SELECT document_date FROM document_series_members_v2
+                   WHERE series_id = ? AND document_id = ? AND period_key = ?""",
+                (series_id, primary_document_id, occurrence["period_key"]),
+            ).fetchone()
+            if primary is None or primary["document_date"] is None:
+                raise ValueError("primary document must be a member assigned to this period")
+            conn.execute(
+                """UPDATE coverage_occurrences SET fulfilled_document_id = ?, fulfilled_at = ?
+                   WHERE deployment_id = ? AND id = ?""",
+                (primary_document_id, primary["document_date"], self.deployment_id, occurrence_id),
+            )
+            conn.execute(
+                """INSERT INTO coverage_period_primaries
+                       (deployment_id, expectation_id, period_key, document_id)
+                   VALUES (?, ?, ?, ?)
+                   ON CONFLICT (deployment_id, expectation_id, period_key)
+                   DO UPDATE SET document_id = excluded.document_id""",
+                (self.deployment_id, expectation.id, occurrence["period_key"], primary_document_id),
+            )
+            conn.execute(
+                """UPDATE document_series_v2
+                   SET membership_revision = membership_revision + 1, updated_at = ?
+                   WHERE id = ?""",
+                (_now(), series_id),
+            )
+        return self._recalculate_occurrence(occurrence_id, date.today())
 
     def occurrence_assigned_document_ids(self) -> set[int]:
         conn = self.connect()
@@ -1290,13 +1458,19 @@ class SourceDatabase:
         return row
 
     def _recalculate_occurrence(self, occurrence_id: str, as_of: date) -> CoverageOccurrence:
+        conn = self.connect()
+        with conn:
+            conn.execute("BEGIN IMMEDIATE")
+            return self._recalculate_occurrence_locked(occurrence_id, as_of)
+
+    def _recalculate_occurrence_locked(self, occurrence_id: str, as_of: date) -> CoverageOccurrence:
         row = self._occurrence_row(occurrence_id)
         expectation = self.get_expectation(row["expectation_id"])
         if expectation is None:
             raise KeyError("document_expectation_not_found")
         source = self.get_source(expectation.source_correspondent_id)
         assert source is not None
-        fulfilled = self._member_periods(expectation.series_id).get(row["period_key"])
+        fulfilled = self._member_periods(expectation.series_id, expectation.id).get(row["period_key"])
         if fulfilled is None and expectation.series_id is None:
             fulfilled = self._stored_occurrence_fulfillment(expectation.id, row["period_key"])
         due_start = date.fromisoformat(row["due_start"])
@@ -1398,8 +1572,7 @@ class SourceDatabase:
         evaluated_at = _now()
         fulfilled_document_id = fulfilled["document_id"] if fulfilled else None
         fulfilled_at = fulfilled["document_date"] if fulfilled else None
-        with conn:
-            conn.execute(
+        conn.execute(
                 """INSERT INTO coverage_occurrences (
                        id, deployment_id, expectation_id, period_key, due_start, due_end,
                        state, fulfilled_document_id, fulfilled_at, evaluated_at
@@ -1422,7 +1595,7 @@ class SourceDatabase:
                     fulfilled_at,
                     evaluated_at,
                 ),
-            )
+        )
         return CoverageOccurrence(
             id=occurrence_id,
             expectation_id=expectation.id,

@@ -1,0 +1,149 @@
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { endpoints } from '../../lib/api';
+import type { CoveragePeriodReview } from '../../lib/documentSources';
+import { Button } from '../ui';
+
+function pageNearDocument(periods: CoveragePeriodReview[], documentDate: string): number {
+  const nearest = periods.findIndex((period) => period.due_end >= documentDate);
+  return Math.floor((nearest < 0 ? Math.max(periods.length - 1, 0) : nearest) / 6);
+}
+
+export default function SeriesPeriodReview({ documentId, documentDate, seriesId, onCheckDuplicates, onCompare }: {
+  documentId: number;
+  documentDate?: string | null;
+  seriesId: string;
+  onCheckDuplicates: () => void;
+  onCompare: (otherId: number, periodKey: string) => void;
+}) {
+  const [periods, setPeriods] = useState<CoveragePeriodReview[] | null>(null);
+  const [selectedId, setSelectedId] = useState('');
+  const [primaryId, setPrimaryId] = useState<number | null>(null);
+  const [expectationId, setExpectationId] = useState('');
+  const [page, setPage] = useState(0);
+  const [loading, setLoading] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState('');
+  const [message, setMessage] = useState('');
+  const mounted = useRef(true);
+  useEffect(() => {
+    mounted.current = true;
+    return () => { mounted.current = false; };
+  }, []);
+
+  const loadPeriods = async () => {
+    const reference = documentDate?.slice(0, 10);
+    if (!reference || !/^\d{4}-\d{2}-\d{2}$/.test(reference)) {
+      setError('A document date is needed to find nearby coverage periods.');
+      return;
+    }
+    const year = Number(reference.slice(0, 4));
+    setLoading(true);
+    setError('');
+    try {
+      const now = new Date();
+      const today = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+      const result = await endpoints.coverage.seriesPeriods(seriesId, `${year + 1}-12-31`, `${year - 1}-01-01`, today);
+      if (mounted.current) {
+        setPeriods(result);
+        setSelectedId('');
+        setPrimaryId(null);
+        const first = result[0]?.expectation_id ?? '';
+        setExpectationId(first);
+        const group = result.filter((item) => item.expectation_id === first);
+        setPage(pageNearDocument(group, reference));
+      }
+    } catch (reason) {
+      if (mounted.current) setError(reason instanceof Error ? reason.message : 'Coverage periods could not be loaded.');
+    } finally {
+      if (mounted.current) setLoading(false);
+    }
+  };
+
+  const selected = periods?.find((period) => period.id === selectedId);
+  const expectations = useMemo(() => [...new Map((periods ?? []).map((period) => [
+    period.expectation_id, period.expectation_name,
+  ])).entries()], [periods]);
+  const timeline = (periods ?? []).filter((period) => period.expectation_id === expectationId);
+  const visiblePeriods = timeline.slice(page * 6, page * 6 + 6);
+  const existingPrimary = selected?.fulfilled_document_id ?? null;
+  const otherDocuments = selected?.period_document_ids.filter((id) => id !== documentId) ?? [];
+  const confirm = async () => {
+    if (!selected || primaryId === null) return;
+    setSaving(true);
+    setError('');
+    setMessage('');
+    try {
+      const updated = await endpoints.coverage.confirmPeriod(selected.id, documentId, primaryId, existingPrimary, selected.period_document_ids);
+      if (mounted.current) {
+        setPeriods((current) => current?.map((period) => period.id === updated.id
+          ? { ...updated, period_document_ids: [...new Set([...period.period_document_ids, documentId])].sort((a, b) => a - b) }
+          : period) ?? null);
+        setMessage('Period confirmed. All documents are retained when a period is shared.');
+      }
+    } catch (reason) {
+      if (mounted.current) setError(reason instanceof Error ? reason.message : 'Period could not be confirmed.');
+    } finally {
+      if (mounted.current) setSaving(false);
+    }
+  };
+
+  return <div className="intake-series-period">
+    <p>Series membership does not assign a coverage period.</p>
+    <Button size="sm" disabled={loading || saving} onClick={() => void loadPeriods()}>
+      {loading ? 'Loading periods…' : periods ? 'Refresh periods' : 'Choose period'}
+    </Button>
+    {error ? <p role="alert">{error}</p> : null}
+    {message ? <p role="status">{message}</p> : null}
+    {periods?.length === 0 ? <p>No monitored periods are available in this date range.</p> : null}
+    {periods?.length ? <>
+      {expectations.length > 1 ? <label>Expectation
+        <select value={expectationId} disabled={saving} onChange={(event) => {
+          setExpectationId(event.target.value);
+          setPage(pageNearDocument(periods.filter((item) => item.expectation_id === event.target.value), documentDate?.slice(0, 10) ?? ''));
+          setSelectedId('');
+          setPrimaryId(null);
+          setMessage('');
+        }}>
+          {expectations.map(([id, name]) => <option key={id} value={id}>{name}</option>)}
+        </select>
+      </label> : null}
+      <fieldset className="intake-period-timeline" disabled={saving}>
+        <legend>Choose a coverage period{expectations.length === 1 ? ` · ${expectations[0][1]}` : ''}</legend>
+        <p>Choose the period represented by this document; selection does not confirm it.</p>
+        <div className="intake-period-list">
+          {visiblePeriods.map((period) => {
+            const status = period.fulfilled_document_id ? `Covered by #${period.fulfilled_document_id}`
+              : period.period_document_ids.length ? 'Primary needs review' : period.state.replaceAll('_', ' ');
+            return <label className="intake-period-option" key={period.id}>
+              <input type="radio" name={`period-${seriesId}`} checked={selectedId === period.id} onChange={() => {
+                setSelectedId(period.id);
+                setMessage('');
+                setPrimaryId(!period.period_document_ids.some((id) => id !== documentId) ? documentId : null);
+              }} />
+              <span><strong>{period.period_key}</strong><small>{status}</small></span>
+            </label>;
+          })}
+        </div>
+        {timeline.length > 6 ? <div className="intake-period-navigation">
+          <Button size="sm" disabled={page === 0 || saving} onClick={() => setPage((value) => value - 1)}>Earlier periods</Button>
+          <span>{page * 6 + 1}–{Math.min((page + 1) * 6, timeline.length)} of {timeline.length}</span>
+          <Button size="sm" disabled={(page + 1) * 6 >= timeline.length || saving} onClick={() => setPage((value) => value + 1)}>Later periods</Button>
+        </div> : null}
+      </fieldset>
+      {selected ? <p>Selected period: {selected.period_key} · {selected.expectation_name}</p> : null}
+      {otherDocuments.length > 0 && selected ? <fieldset disabled={saving}>
+        <legend>Choose the primary document for this period</legend>
+        <p>Other documents are assigned to this period. They may be duplicates, but all documents will be kept.</p>
+        {otherDocuments.map((id) => <div key={id}>
+          <label><input type="radio" name={`primary-${selectedId}`} checked={primaryId === id} onChange={() => setPrimaryId(id)} /> {id === existingPrimary ? 'Keep' : 'Make'} document #{id} {id === existingPrimary ? 'as primary' : 'primary'}</label>
+          <Button size="sm" onClick={() => onCompare(id, selected.period_key)}>Compare document #{id}</Button>
+        </div>)}
+        <label><input type="radio" name={`primary-${selectedId}`} checked={primaryId === documentId} onChange={() => setPrimaryId(documentId)} /> Make this document primary</label>
+        <Button size="sm" onClick={onCheckDuplicates}>Check possible duplicates</Button>
+      </fieldset> : null}
+      {selected ? <Button size="sm" disabled={saving || primaryId === null} onClick={() => void confirm()}>
+        {saving ? 'Confirming…' : 'Confirm period match'}
+      </Button> : null}
+    </> : null}
+  </div>;
+}

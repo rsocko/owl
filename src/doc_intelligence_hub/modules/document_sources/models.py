@@ -158,6 +158,13 @@ class SeriesMemberPeriod(ContractModel):
     period_key: str = Field(min_length=1, max_length=100)
 
 
+class CoveragePeriodConfirmation(ContractModel):
+    document_id: int = Field(gt=0)
+    primary_document_id: int = Field(gt=0)
+    expected_primary_document_id: int | None = Field(default=None, gt=0)
+    expected_period_document_ids: list[int] = Field(max_length=5000)
+
+
 class SeriesAnalysisDismiss(ContractModel):
     document_ids: list[int] = Field(min_length=1, max_length=500)
 
@@ -167,6 +174,10 @@ class SeriesAnalysisDismiss(ContractModel):
         if any(item <= 0 for item in value):
             raise ValueError("Paperless document IDs must be positive")
         return sorted(set(value))
+
+
+class SeriesSuggestionDismiss(ContractModel):
+    fingerprint: str = Field(min_length=64, max_length=64, pattern=r"^[a-f0-9]{64}$")
 
 
 class SourceSeriesAnalysisRequest(ContractModel):
@@ -332,6 +343,10 @@ class CoverageOccurrence(ContractModel):
     fulfilled_document_id: int | None = None
     fulfilled_at: datetime | None = None
     evaluated_at: datetime
+
+
+class CoveragePeriodReview(CoverageOccurrence):
+    period_document_ids: list[int]
 
 
 class CoverageEvaluationRequest(ContractModel):

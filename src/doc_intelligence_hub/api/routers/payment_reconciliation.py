@@ -455,6 +455,56 @@ async def get_document_payment_check(document_id: int) -> dict:
         db.close()
 
 
+@router.get("/api/payment-reconciliation/v2/documents/{document_id}/review-summary")
+async def document_payment_review_summary(request: Request, document_id: int) -> dict:
+    """Return existing payment review state without starting or finalizing checks."""
+    init_db()
+    db = get_session()
+    try:
+        document = DocumentPaymentReconciliationService(db).projection(document_id)
+        document_state = document["state"]
+        document_review = (
+            document_state in {"posted_match", "pending_match", "multiple_matches"}
+            and any(not item["recorded"] and not item["rejected"] for item in document["candidates"])
+        )
+        service = PaymentReconciliationService(
+            db, bill_matching_connector_ref=request.app.state.hub_settings.tyrion_bill_matching_connector_ref
+        )
+        actions = (
+            db.query(Action)
+            .filter(Action.document_id == document_id, Action.obligation_id.isnot(None))
+            .order_by(Action.id)
+            .all()
+        )
+        results = []
+        for action in actions:
+            if (action.action_type or "").upper() != "PAY" or (
+                action.status or "pending"
+            ).lower() not in {"pending", "acknowledged", "snoozed"}:
+                continue
+            projection = service.payment_projection(action.id, finalize_expired=False)
+            state = projection["state"]
+            needs_review = state in {"conflict", "possible_double_payment"} or (
+                state in {"posted_match", "pending_match", "multiple_matches", "partial_payment"}
+                and any(
+                    candidate.get("can_reject") or candidate.get("can_confirm")
+                    for candidate in projection["candidates"]
+                )
+            )
+            results.append({
+                "action_id": action.id,
+                "title": action.title,
+                "state": state,
+                "needs_review": needs_review,
+            })
+        return {
+            "document": {"state": document_state, "needs_review": document_review},
+            "actions": results,
+        }
+    finally:
+        db.close()
+
+
 @router.post("/api/payment-reconciliation/v2/documents/{document_id}/check-payment")
 async def check_document_payment(
     request: Request,

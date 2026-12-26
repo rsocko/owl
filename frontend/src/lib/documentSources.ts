@@ -62,6 +62,19 @@ export interface DocumentSeries {
   updated_at: string;
 }
 
+export interface SeriesSuggestion {
+  series_id: string;
+  reasons: string[];
+  fingerprint: string;
+  possible_overlap?: boolean;
+  evidence_document: { id: number; title: string; created: string };
+}
+
+export interface SeriesSuggestions {
+  candidates: SeriesSuggestion[];
+  limited: boolean;
+}
+
 export interface SeriesAnalysisSuggestion {
   suggestion_key: string;
   kind: DocumentKind;
@@ -201,6 +214,10 @@ export interface CoverageOccurrence {
   fulfilled_document_id?: number | null;
   fulfilled_at?: string | null;
   evaluated_at: string;
+}
+
+export interface CoveragePeriodReview extends CoverageOccurrence {
+  period_document_ids: number[];
 }
 
 export interface CoverageOccurrenceDetail {

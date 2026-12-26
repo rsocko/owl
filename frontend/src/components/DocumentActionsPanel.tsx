@@ -24,6 +24,7 @@ import DocumentRelationshipsPanel, { type PaymentInboxDocument, type PaymentRece
 import DocumentNotesHistory from './DocumentNotesHistory';
 import DocumentViewerModal from './DocumentViewerModal';
 import type { RelatedDocument } from './document-workspace/tabs/DocumentRelatedTab';
+import { notifyPaymentReviewChanged } from './document-workspace/paymentReview';
 import { Badge, Button, EmptyState, ErrorState } from './ui';
 
 interface PaymentCandidate {
@@ -274,6 +275,7 @@ export default function DocumentActionsPanel({
   onPaymentDismissal,
   documentTitle,
   onOpenNotes,
+  showDocumentPayment = false,
 }: {
   actions: DocumentAction[];
   selectedActionId: number | null;
@@ -296,6 +298,7 @@ export default function DocumentActionsPanel({
   onPaymentDecision?: () => void;
   onPaymentDismissal?: (undo: PaymentDismissalUndo | null) => void;
   onOpenNotes?: () => void;
+  showDocumentPayment?: boolean;
 }) {
   const [sortByUrgency, setSortByUrgency] = useState(false);
   const orderedActions = useMemo(
@@ -489,6 +492,7 @@ export default function DocumentActionsPanel({
       }
     } finally {
       setPaymentBusy(false);
+      if (documentId) notifyPaymentReviewChanged(documentId);
     }
   };
 
@@ -577,6 +581,7 @@ export default function DocumentActionsPanel({
       }
     } finally {
       setPaymentBusy(false);
+      if (documentId) notifyPaymentReviewChanged(documentId);
     }
   };
 
@@ -693,7 +698,7 @@ export default function DocumentActionsPanel({
         </div>
       ) : null}
 
-      {documentId && (!selectedAction
+      {documentId && (showDocumentPayment || !selectedAction
         || normalizeDocumentActionType(selectedAction.action_type) !== 'PAY'
         || !selectedAction.obligation_id) ? (
         <DocumentPaymentEvidencePanel
@@ -1185,7 +1190,7 @@ function PaymentCheckPanel({
     confirmed: 'Payment confirmed',
   };
   return (
-    <section className={`payment-transactions state-${paymentCheck?.state || 'unchecked'}`} aria-label="Payment check">
+    <section className={`payment-transactions state-${paymentCheck?.state || 'unchecked'}`} aria-label="Payment check" tabIndex={-1}>
       <div className="payment-check-heading">
         <span className="payment-evidence-label"><CircleDollarSign size={16} /> Transactions</span>
         <div className="payment-transaction-status" aria-live="polite">{loading ? 'Loading payment status…' : unavailable ? 'Payment status unavailable' : stateLabel[paymentCheck?.state || 'unchecked']}</div>

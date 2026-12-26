@@ -42,6 +42,7 @@ export function BrowseDocument({ documentId, embedded = false, onDirtyChange, na
   const [core, setCore] = useState<IntakeCore | null>(null);
   const [actions, setActions] = useState<DocumentAction[]>([]);
   const [selectedAction, setSelectedAction] = useState<number | null>(null);
+  const [paymentFocus, setPaymentFocus] = useState<{ actionId: number | null; revision: number } | null>(null);
   const [tab, setTab] = useState<Tab>('details');
   const [detailsDirty, setDetailsDirty] = useState(false);
   const [actionDirty, setActionDirty] = useState(false);
@@ -204,7 +205,18 @@ export function BrowseDocument({ documentId, embedded = false, onDirtyChange, na
       }}
       activeTab={tab}
       showCounts
+      seriesRevision={core.document.modified}
       countActions={actionsLoading || actionError ? undefined : actions}
+      onReviewPayment={(actionId) => {
+        if (detailsDirty || actionDirty || noteDirty || busy) {
+          setMessage('Save or discard your changes before reviewing payment.');
+          return;
+        }
+        if (actionId !== null) setSelectedAction(actionId);
+        setPaymentFocus((current) => ({ actionId, revision: (current?.revision ?? 0) + 1 }));
+        setMessage('');
+        setTab('actions');
+      }}
       onTabChange={(value) => {
         if ((detailsDirty || actionDirty || noteDirty || busy) && value !== tab) {
           setMessage('Save or discard your changes before switching tabs.');
@@ -245,7 +257,8 @@ export function BrowseDocument({ documentId, embedded = false, onDirtyChange, na
         onSaved={() => void loadCore()} onSaveAndNext={controls ? () => setAdvanceAfterSave(true) : undefined}
         canSaveAndNext={Boolean(controls?.next) && !navigationBusy} /> : null}
       {tab === 'actions' ? <DocumentActionsTab
-        documentId={documentId} actions={actions} selectedActionId={selectedAction} onSelectAction={setSelectedAction}
+        documentId={documentId} actions={actions} selectedActionId={selectedAction}
+        onSelectAction={(id) => { setPaymentFocus(null); setSelectedAction(id); }} paymentFocus={paymentFocus}
         onDirtyChange={setActionDirty} loading={actionsLoading} error={actionError} busy={busy}
         onOpenNotes={() => {
           if (actionDirty || busy) { setMessage('Save or discard your changes before switching tabs.'); return; }

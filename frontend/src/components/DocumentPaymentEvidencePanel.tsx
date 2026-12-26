@@ -2,6 +2,7 @@ import { Check, CircleDollarSign, RefreshCw, X } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { endpoints } from '../lib/api';
 import { Button } from './ui';
+import { notifyPaymentReviewChanged } from './document-workspace/paymentReview';
 
 interface DocumentPaymentCandidate {
   id: string;
@@ -177,6 +178,7 @@ export default function DocumentPaymentEvidencePanel({
       }
     } finally {
       setBusy(false);
+      notifyPaymentReviewChanged(documentId);
     }
   };
 
@@ -196,6 +198,7 @@ export default function DocumentPaymentEvidencePanel({
       setError(reason instanceof Error ? reason.message : 'Could not save the transaction review.');
     } finally {
       setBusy(false);
+      notifyPaymentReviewChanged(documentId);
     }
   };
 
@@ -204,7 +207,7 @@ export default function DocumentPaymentEvidencePanel({
   };
 
   return (
-    <section className="payment-check-card payment-evidence" aria-label="Document payment evidence">
+    <section className="payment-check-card payment-evidence" aria-label="Document payment evidence" tabIndex={-1}>
       <div className="payment-evidence-heading">
         <h3>Payment evidence for this document</h3>
       </div>

@@ -39,6 +39,8 @@ const {
   relationshipCandidatesMock,
   relationshipDismissalsMock,
   seriesContextMock,
+  seriesSuggestionsMock,
+  confirmSeriesSuggestionMock,
   recentSeriesDocumentsMock,
   addSeriesMembersMock,
   dismissRelationshipMock,
@@ -52,6 +54,8 @@ const {
   createActionMock,
   deleteActionMock,
   updateActionMock,
+  paymentReviewSummaryMock,
+  paymentCheckMock,
 } = vi.hoisted(() => ({
   documentsMock: vi.fn(),
   documentCoreMock: vi.fn(),
@@ -64,6 +68,8 @@ const {
   relationshipCandidatesMock: vi.fn(),
   relationshipDismissalsMock: vi.fn(),
   seriesContextMock: vi.fn(),
+  seriesSuggestionsMock: vi.fn(),
+  confirmSeriesSuggestionMock: vi.fn(),
   recentSeriesDocumentsMock: vi.fn(),
   addSeriesMembersMock: vi.fn(),
   dismissRelationshipMock: vi.fn(),
@@ -77,12 +83,14 @@ const {
   createActionMock: vi.fn(),
   deleteActionMock: vi.fn(),
   updateActionMock: vi.fn(),
+  paymentReviewSummaryMock: vi.fn(),
+  paymentCheckMock: vi.fn(),
 }));
 
 vi.mock('../lib/api', () => ({
   api: { get: vi.fn().mockResolvedValue({ events: [], completion_notes: [] }), post: vi.fn() },
   endpoints: {
-    documentSources: { seriesContext: seriesContextMock, recentSeriesDocuments: recentSeriesDocumentsMock, addSeriesMembers: addSeriesMembersMock },
+    documentSources: { seriesContext: seriesContextMock, seriesSuggestions: seriesSuggestionsMock, confirmSeriesSuggestion: confirmSeriesSuggestionMock, recentSeriesDocuments: recentSeriesDocumentsMock, addSeriesMembers: addSeriesMembersMock, dismissSeriesSuggestion: vi.fn() },
     intake: {
       documents: documentsMock,
       documentCore: documentCoreMock,
@@ -108,6 +116,11 @@ vi.mock('../lib/api', () => ({
     },
     actionQueue: {
       updateAction: updateActionMock,
+      documentPaymentCheck: vi.fn().mockResolvedValue({
+        document_payment_check: { state: 'not_checked', revision: 0, candidates: [], confirmed_evidence: [] },
+      }),
+      paymentReviewSummary: paymentReviewSummaryMock,
+      paymentCheck: paymentCheckMock,
       refreshPaymentTag: vi.fn().mockResolvedValue({
         payment_tag: { state: 'fresh', suggested: false, dismissed: false, checked_at: null },
       }),
@@ -179,7 +192,19 @@ function renderPage(entry = '/inbox') {
 describe('DocumentWorkspace inbox mode', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    paymentReviewSummaryMock.mockResolvedValue({ document: { state: 'unchecked', needs_review: false }, actions: [] });
+    paymentCheckMock.mockResolvedValue({ payment_check: { state: 'unchecked', candidates: [], revision: 'v1' } });
     window.sessionStorage.clear();
+    const storage = new Map<string, string>();
+    Object.defineProperty(window, 'localStorage', {
+      configurable: true,
+      value: {
+        getItem: (key: string) => storage.get(key) ?? null,
+        setItem: (key: string, value: string) => storage.set(key, value),
+        removeItem: (key: string) => storage.delete(key),
+        clear: () => storage.clear(),
+      },
+    });
     documentsMock.mockResolvedValue({
       documents: [
         { id: 1, title: 'Document 1', created: '2026-10-14', thumbnail_url: '/thumb/1', pending_action_count: 0 },
@@ -236,6 +261,7 @@ describe('DocumentWorkspace inbox mode', () => {
     });
     relationshipDismissalsMock.mockResolvedValue({ document_ids: [] });
     seriesContextMock.mockResolvedValue({ correspondent_id: null, series: [] });
+    seriesSuggestionsMock.mockResolvedValue({ candidates: [], limited: false });
     recentSeriesDocumentsMock.mockResolvedValue([]);
     dismissRelationshipMock.mockResolvedValue({ dismissed: true });
     restoreRelationshipMock.mockResolvedValue({ dismissed: false });
@@ -410,9 +436,11 @@ describe('DocumentWorkspace inbox mode', () => {
       'Decide whether the new terms are acceptable.',
     );
     expect(screen.getByRole('button', { name: 'Edit Review by' })).toHaveTextContent('2026-10-31');
-    expect(screen.queryByLabelText('Amount')).not.toBeInTheDocument();
-    expect(screen.queryByLabelText('Payee')).not.toBeInTheDocument();
-    expect(screen.queryByLabelText('Invoice or reference')).not.toBeInTheDocument();
+    const actionForm = screen.getByLabelText('Details').closest<HTMLElement>('.action-workspace-form');
+    if (!actionForm) throw new Error('Action form not found');
+    expect(within(actionForm).queryByLabelText('Amount')).not.toBeInTheDocument();
+    expect(within(actionForm).queryByLabelText('Payee')).not.toBeInTheDocument();
+    expect(within(actionForm).queryByLabelText('Invoice or reference')).not.toBeInTheDocument();
   });
 
   it('keeps action edits when changing tabs or documents', async () => {
@@ -436,6 +464,40 @@ describe('DocumentWorkspace inbox mode', () => {
     fireEvent.click(screen.getByRole('button', { name: /Document 2/ }));
     expect(screen.getByText('Save or discard action edits before opening another document.')).toBeInTheDocument();
     expect(screen.getByLabelText('Details')).toHaveValue('Unsaved details');
+  });
+
+  it('opens the payment review for the chosen action and protects unsaved action edits', async () => {
+      documentActionsMock.mockResolvedValue({ actions: [
+        { id: 11, document_id: 1, action_type: 'REVIEW', title: 'Review policy', summary: 'Details', status: 'pending' },
+        { id: 12, document_id: 1, action_type: 'PAY', title: 'Electric bill', obligation_id: 'o1', status: 'pending' },
+      ] });
+      paymentReviewSummaryMock.mockResolvedValue({
+        document: { state: 'unchecked', needs_review: false },
+        actions: [{ action_id: 12, title: 'Electric bill', state: 'posted_match', needs_review: true }],
+      });
+      renderPage('/inbox?document=1&tab=actions');
+      fireEvent.click(await screen.findByRole('button', { name: 'Edit Details' }));
+      fireEvent.change(screen.getByLabelText('Details'), { target: { value: 'Unsaved details' } });
+      fireEvent.click(await screen.findByText('1 payment review'));
+      fireEvent.click(screen.getByRole('button', { name: 'Review payment: Electric bill' }));
+      expect(screen.getByText('Save or discard action edits before reviewing payment.')).toBeInTheDocument();
+      fireEvent.click(screen.getByRole('button', { name: 'Discard action edits' }));
+      fireEvent.click(screen.getByRole('button', { name: 'Review payment: Electric bill' }));
+      expect(await screen.findByLabelText('Payment check')).toHaveFocus();
+      expect(paymentCheckMock).toHaveBeenCalledWith('12');
+  });
+
+  it('opens document-level payment evidence even when a PAY action is selected', async () => {
+      documentActionsMock.mockResolvedValue({ actions: [
+        { id: 12, document_id: 1, action_type: 'PAY', title: 'Electric bill', obligation_id: 'o1', status: 'pending' },
+      ] });
+      paymentReviewSummaryMock.mockResolvedValue({
+        document: { state: 'posted_match', needs_review: true }, actions: [],
+      });
+      renderPage('/inbox?document=1');
+      fireEvent.click(await screen.findByText('1 payment review'));
+      fireEvent.click(screen.getByRole('button', { name: 'Review payment: Document payment evidence' }));
+      expect(await screen.findByLabelText('Document payment evidence')).toHaveFocus();
   });
 
   it('retains a new action draft when creation fails', async () => {
@@ -884,6 +946,7 @@ describe('DocumentWorkspace inbox mode', () => {
   it('adds both documents to their suggested reviewed series, not a pairwise link', async () => {
     const series = { id: 'series-1', name: 'Monthly utility', document_ids: [7], source_correspondent_id: 1 };
     seriesContextMock.mockResolvedValue({ correspondent_id: 1, series: [series] });
+    seriesSuggestionsMock.mockResolvedValue({ candidates: [{ series_id: 'series-1', fingerprint: 'f', reasons: ['Same document type and title pattern'], evidence_document: { id: 7, title: 'September utility statement', created: '2026-09-14' } }], limited: false });
     recentSeriesDocumentsMock.mockResolvedValue([{ id: 7, title: 'September utility statement', created: '2026-09-14' }]);
     addSeriesMembersMock.mockResolvedValue({ ...series, document_ids: [1, 7] });
     relationshipCandidatesMock.mockResolvedValue({
@@ -912,7 +975,7 @@ describe('DocumentWorkspace inbox mode', () => {
     });
     renderPage('/inbox?document=1&tab=related');
 
-    expect(await screen.findByText(/Possible series:/)).toHaveTextContent('Monthly utility');
+    expect((await screen.findByText(/Possible series:/)).closest('.intake-series-suggestion')).toHaveTextContent('Monthly utility');
     const recent = await screen.findByLabelText('Recent series documents');
     expect(within(recent).getByRole('button', { name: /September utility statement/ })).toBeInTheDocument();
     await waitFor(() => expect(screen.getByLabelText('Recurring series for September utility statement')).toHaveValue('series-1'));
@@ -972,7 +1035,9 @@ describe('DocumentWorkspace inbox mode', () => {
   it('lets the user confirm the suggested series for the current document', async () => {
     const series = { id: 's1', name: 'Monthly utility', document_ids: [7] };
     seriesContextMock.mockResolvedValue({ correspondent_id: 1, series: [series] });
+    seriesSuggestionsMock.mockResolvedValue({ candidates: [{ series_id: 's1', fingerprint: 'f', reasons: ['Matching masked account identifier'], evidence_document: { id: 7, title: 'Prior bill', created: '2026-09-14' } }], limited: false });
     addSeriesMembersMock.mockResolvedValue({ ...series, document_ids: [1, 7] });
+    confirmSeriesSuggestionMock.mockResolvedValue({ ...series, document_ids: [1, 7] });
     relationshipCandidatesMock.mockResolvedValue({
       candidates: [{
         document: { id: 7, title: 'Prior bill', created: '2026-09-14', thumbnail_url: '/thumb/7', preview_url: '/preview/7' },
@@ -984,9 +1049,9 @@ describe('DocumentWorkspace inbox mode', () => {
       }],
     });
     renderPage('/inbox?document=1&tab=related');
-    const suggestion = await screen.findByText(/Possible series:/);
-    fireEvent.click(within(suggestion.parentElement!).getByRole('button', { name: 'Add document' }));
-    await waitFor(() => expect(addSeriesMembersMock).toHaveBeenCalledWith('s1', [1]));
+    await screen.findByText(/Possible series:/);
+    fireEvent.click(screen.getByRole('button', { name: 'Confirm membership in Monthly utility' }));
+    await waitFor(() => expect(confirmSeriesSuggestionMock).toHaveBeenCalledWith(1, 's1', 'f'));
     expect(await screen.findByText(/In series:/)).toHaveTextContent('Monthly utility');
     expect(createRelationshipMock).not.toHaveBeenCalled();
   });
@@ -1045,7 +1110,7 @@ describe('DocumentWorkspace inbox mode', () => {
     });
     renderPage('/inbox?document=1&tab=related');
     expect(await screen.findByLabelText('Relationship type for Invoice copy')).toHaveValue('');
-    fireEvent.click(await screen.findByText('Choose or manage a series'));
+    fireEvent.click(await screen.findByText('Choose another series'));
     await screen.findByRole('link', { name: 'Manage series in Sources' });
     expect(screen.queryByText(/Possible series:/)).not.toBeInTheDocument();
     expect(screen.getByLabelText('Relationship type for Invoice copy')).toHaveValue('');
