@@ -416,6 +416,11 @@ wizard choices are not saved. Source activation is explicit because it may
 enable other existing schedules. Recognition choices are stored, but the
 current coverage evaluator does not enforce their flags.
 
+Series settings provide section jumps and a series-name editor. Renaming a
+series does not rename its separately stored schedules. Use a short name that
+distinguishes the stream within its correspondent, such as a product or safe
+account nickname; include the document type when needed for clarity.
+
 The guided transaction checks for existing same-source document membership at
 save time. It does not impose global exclusivity: legacy split and merge
 currently depend on temporary overlap across separate calls, and other legacy

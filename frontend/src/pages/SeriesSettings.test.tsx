@@ -40,6 +40,36 @@ beforeEach(() => {
 });
 
 describe('Series settings', () => {
+  it('renames only the series and retains the edit if saving fails', async () => {
+    vi.mocked(endpoints.documentSources.updateSeries)
+      .mockRejectedValueOnce(new Error('Offline'))
+      .mockResolvedValueOnce({ ...series, name: 'Credit card' });
+    renderPage();
+    const name = await screen.findByLabelText('Series name');
+    fireEvent.change(name, { target: { value: ' Credit card ' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save series name' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('Offline');
+    expect(name).toHaveValue(' Credit card ');
+    fireEvent.click(screen.getByRole('button', { name: 'Save series name' }));
+    expect(await screen.findByText('Series name saved.')).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: 'Credit card' })).toBeInTheDocument();
+    expect(endpoints.documentSources.updateSeries).toHaveBeenLastCalledWith('series-1', { name: 'Credit card' });
+    expect(endpoints.documentSources.updateExpectation).not.toHaveBeenCalled();
+    expect(screen.getByRole('heading', { name: 'Monthly statement' })).toBeInTheDocument();
+  });
+
+  it('jumps to sections in the selected schedule without discarding edits', async () => {
+    renderPage();
+    const name = await screen.findByLabelText('Series name');
+    fireEvent.change(name, { target: { value: 'New name' } });
+    const target = document.getElementById('schedule-1-recognition')!;
+    const scroll = vi.fn();
+    target.scrollIntoView = scroll;
+    fireEvent.click(screen.getByRole('button', { name: 'Annual statement: Recognition' }));
+    expect(scroll).toHaveBeenCalledOnce();
+    expect(name).toHaveValue('New name');
+  });
+
   it('saves payment intent separately from schedule settings', async () => {
     vi.mocked(endpoints.documentSources.updateSeries).mockResolvedValue({ ...series, paid_from_account_id: 'account-1', expected_payment_mode: 'autopay' });
     renderPage();

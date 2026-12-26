@@ -254,8 +254,8 @@ export default function GuidedSeriesSetup() {
             <h2>What are you looking for?</h2>
             <p>Start with the context you already have. A linked account does not determine what to expect.</p>
             <div className="guided-series-context">Paperless correspondent: <strong>{source.current_name}</strong></div>
-            <label>What document do you expect?<input maxLength={200} value={name} onChange={(event) => setName(event.target.value)} /></label>
-            <p className="guided-series-hint">Use your own words. OWL does not search by meaning.</p>
+            <label>What document do you expect?<input maxLength={200} value={name} onChange={(event) => setName(event.target.value)} aria-describedby="series-name-tip" /></label>
+            <p id="series-name-tip" className="guided-series-hint">This becomes the series name. Try “Credit card” or “Checking · 4821”; the correspondent is shown separately. OWL does not search by meaning.</p>
             <div className="guided-series-fields">
               <label>Document kind<select value={kind} onChange={(event) => setKind(event.target.value as DocumentKind)}>{['statement', 'tax_document', 'renewal', 'invoice', 'bill', 'record', 'receipt', 'other'].map((value) => <option key={value} value={value}>{humanize(value)}</option>)}</select></label>
               <label>What should happen?<select value={mode} onChange={(event) => setMode(event.target.value as Mode)}><option value="recurring">Expect a recurring document</option><option value="one_off">Expect one document by a deadline</option><option value="irregular">Keep an irregular series, without alerts</option><option value="none">Create a series without a schedule</option></select></label>
