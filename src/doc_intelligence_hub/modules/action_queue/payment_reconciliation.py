@@ -1783,6 +1783,14 @@ class PaymentReconciliationService:
             else None
         )
         raw_run_result = latest_run.result or {} if latest_run else {}
+        discovery_available = bool(
+            latest_run and (latest_run.request_payload or {}).get("contractVersion") == "3.0"
+        )
+        search_error_code = (
+            latest_run.error_code
+            if latest_run and latest_run.status == "source_unavailable"
+            else None
+        )
         if raw_search_context and raw_search_context.get("searchedAt"):
             checked_at = raw_search_context["searchedAt"]
         elif latest_run and latest_run.updated_at:
@@ -2307,14 +2315,29 @@ class PaymentReconciliationService:
                 "tyrion_http_503": "Tyrion's payment service is unavailable. Check Tyrion and try again.",
                 "tyrion_http_504": "Tyrion's payment check timed out. Check its bridge and try again.",
                 "tyrion_bill_match_query_too_broad": (
-                    "Tyrion could not search this wide a date range. Narrow the search period "
-                    "or use a more specific search amount, then try again."
+                    "Tyrion could not complete this transaction search. "
+                    "Its limits can apply to search criteria or incomplete source results."
+                ),
+                "tyrion_bill_match_search_limit_exceeded": (
+                    "Tyrion reached its transaction search limit before it could return "
+                    "complete results."
                 ),
                 "tyrion_response_invalid": "Tyrion returned an invalid payment response. Check its version and logs.",
                 "tyrion_request_ref_mismatch": "Tyrion returned a mismatched payment response. Check its version and logs.",
                 "tyrion_bill_ref_mismatch": "Tyrion returned a mismatched bill response. Check its version and logs.",
                 "tyrion_check_expired": "The payment check did not finish. Check Tyrion and try again.",
             }.get(latest_run.error_code, message)
+            if search_error_code in {
+                "tyrion_bill_match_query_too_broad",
+                "tyrion_bill_match_search_limit_exceeded",
+            }:
+                message += (
+                    " Use Refine transaction search to try a shorter period or a more specific "
+                    "amount and tolerance. If it still fails, check Tyrion logs."
+                    if discovery_available
+                    else " Check Tyrion's version and logs, then retry the payment check. "
+                    "Advanced search requires Tyrion v3 and OWL's payee connector configuration."
+                )
         if (
             latest_run
             and latest_run.status == "completed"
@@ -2389,6 +2412,8 @@ class PaymentReconciliationService:
             "linked_evidence": linked_evidence,
             "coverage": coverage,
             "search_context": search_context,
+            "discovery_available": discovery_available,
+            "search_error_code": search_error_code,
             "mapping_notice": raw_run_result.get("mapping_notice"),
             "_confirmation_case_id": confirmation_case.id if confirmable else None,
             "_confirmation_case_revision": (confirmation_case.revision if confirmable else None),
@@ -2403,6 +2428,7 @@ class PaymentReconciliationService:
         use_v3: bool = False,
         payee_connector_ref: str | None = None,
         reviewed_payee_refs: list[str] | None = None,
+        mapping_notice: str | None = None,
     ) -> tuple[PaymentCheckRun, TyrionBillCheckRequestV2 | TyrionBillCheckRequestV3, bool]:
         action = self.db.query(Action).filter_by(id=action_id).first()
         if action is None:
@@ -2530,6 +2556,7 @@ class PaymentReconciliationService:
             expected_revision=expected_obligation_revision,
             status="checking",
             request_payload=request_payload,
+            result={"mapping_notice": mapping_notice} if mapping_notice else None,
         )
         self.db.add(run)
         self.db.add(
