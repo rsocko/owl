@@ -952,6 +952,57 @@ describe('DocumentWorkspace actions mode', () => {
     expect(updateActionMock).not.toHaveBeenCalled();
   });
 
+  it.each(['tyrion_bill_match_query_too_broad', 'tyrion_bill_match_search_limit_exceeded'])(
+    'allows refining a failed v3 search without response context: %s', async (code) => {
+      actionsMock.mockResolvedValue({
+        actions: actions.map((action) => action.id === 1 ? { ...action, obligation_id: 'obligation-1' } : action),
+        total: actions.length,
+      });
+      const failedPayment = {
+        state: 'source_unavailable', revision: 'v1:2:1', candidates: [],
+        search_context: null, discovery_available: true, search_error_code: code,
+        message: 'Tyrion could not complete this transaction search within its limits.',
+      };
+      paymentCheckMock.mockResolvedValue({ payment_check: failedPayment });
+      checkPaymentMock.mockResolvedValue({ payment: { ...failedPayment, revision: 'v1:2:2' } });
+      renderWorkspace();
+      expect(await screen.findByText('Payment search incomplete')).toBeInTheDocument();
+      const disclosure = screen.getByText('Refine transaction search').closest('details');
+      expect(disclosure).toHaveAttribute('open');
+      expect(screen.queryByRole('button', { name: 'Find more' })).not.toBeInTheDocument();
+      fireEvent.change(screen.getByLabelText('Start date'), { target: { value: '2026-10-01' } });
+      fireEvent.change(screen.getByLabelText('End date'), { target: { value: '2026-10-20' } });
+      fireEvent.change(screen.getByLabelText('Search amount (optional)'), { target: { value: '82.45' } });
+      fireEvent.click(screen.getByRole('button', { name: 'Search with these criteria' }));
+      await waitFor(() => expect(checkPaymentMock).toHaveBeenCalledWith('1', expect.objectContaining({
+        search: { mode: 'discovery', start_date: '2026-10-01', end_date: '2026-10-20',
+          amount_minor: 8245, candidate_limit: 50 },
+      })));
+      expect(screen.getByLabelText('Start date')).toHaveValue('2026-10-01');
+      expect(screen.getByLabelText('Search amount (optional)')).toHaveValue(82.45);
+      expect(updateActionMock).not.toHaveBeenCalled();
+    },
+  );
+
+  it('keeps unsupported discovery hidden after a legacy search failure', async () => {
+    actionsMock.mockResolvedValue({
+      actions: actions.map((action) => action.id === 1 ? { ...action, obligation_id: 'obligation-1' } : action),
+      total: actions.length,
+    });
+    paymentCheckMock.mockResolvedValue({ payment_check: {
+      state: 'source_unavailable', revision: 'v1:2:1', candidates: [],
+      discovery_available: false, search_error_code: 'tyrion_bill_match_query_too_broad',
+      search_context: { mode: 'check' },
+      mapping_notice: 'Find more requires a Tyrion upgrade.',
+    } });
+    renderWorkspace();
+    expect(await screen.findByText('Payment search incomplete')).toBeInTheDocument();
+    expect(screen.getByText('Find more requires a Tyrion upgrade.')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Find more' })).not.toBeInTheDocument();
+    expect(screen.queryByText('Refine transaction search')).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Check again' })).toBeInTheDocument();
+  });
+
   it('shows linked and suggested receipts, respects dismissals, and opens the actual document', async () => {
     const receipt = (id: number) => ({
       document: { id, title: `Receipt ${id}`, thumbnail_url: `/thumb/${id}`, preview_url: `/preview/${id}` },

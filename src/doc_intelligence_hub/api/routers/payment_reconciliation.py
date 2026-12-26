@@ -912,6 +912,7 @@ async def _check_payment(
                 use_v3=use_v3,
                 payee_connector_ref=payee_connector_ref,
                 reviewed_payee_refs=reviewed_payee_refs,
+                mapping_notice=mapping_notice,
             )
             if replay:
                 projection = service.payment_projection(action_id)
@@ -972,12 +973,16 @@ async def _check_payment(
                     action_id,
                 )
                 upstream_code = _tyrion_error_code(exc)
+                search_limit_codes = {
+                    "bill_match_query_too_broad",
+                    "bill_match_search_limit_exceeded",
+                }
                 projection = service.fail_check(
                     run.id,
                     connector_ref=connector_ref,
                     error_code=(
-                        "tyrion_bill_match_query_too_broad"
-                        if upstream_code == "bill_match_query_too_broad"
+                        f"tyrion_{upstream_code}"
+                        if upstream_code in search_limit_codes
                         else f"tyrion_http_{status}"
                     ),
                 )
