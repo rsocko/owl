@@ -1072,6 +1072,9 @@
 .payment-review-disclosure[open] > summary svg { transform: rotate(180deg); }
 .payment-candidate-heading .payment-candidate { flex: 1; grid-template-columns: repeat(4, minmax(0, 1fr)); }
 .payment-exact { color: #267343; vertical-align: middle; margin-left: .2rem; }
+.payment-date-proximity { display: block; margin-top: .15rem; color: var(--text-muted); font-weight: 500; }
+.payment-date-proximity.caution { color: color-mix(in srgb, var(--warning) 70%, var(--text)); }
+.payment-date-proximity.distant { color: color-mix(in srgb, var(--danger) 70%, var(--text)); }
 .payment-similar { color: #754108; vertical-align: middle; margin-left: .2rem; }
 .payment-recorded { display: block; color: var(--text-muted); font-size: .62rem; font-weight: 400; }
 .payment-score { position: relative; flex: 0 0 4.5rem; font-size: .65rem; }

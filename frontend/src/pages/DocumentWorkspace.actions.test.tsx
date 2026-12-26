@@ -379,6 +379,10 @@ describe('DocumentWorkspace actions mode', () => {
       bill_date: '2026-10-10',
       idempotency_key: 'owl-document-payment-check:404:1',
     })));
+    expect(await screen.findByText('8 days after document date')).toBeInTheDocument();
+    expect(screen.getByText('8 days after document date').parentElement).toHaveTextContent('10/18/2026');
+    fireEvent.change(screen.getByLabelText('Document date'), { target: { value: '2026-10-17' } });
+    expect(screen.getByText('8 days after document date')).toBeInTheDocument();
     fireEvent.click(await screen.findByRole('button', { name: 'Confirm evidence' }));
     await waitFor(() => expect(reviewDocumentPaymentMock).toHaveBeenCalledWith(404, expect.objectContaining({
       action: 'confirm',
@@ -386,6 +390,7 @@ describe('DocumentWorkspace actions mode', () => {
       revision: 2,
     })));
     expect(await screen.findByText('Confirmed evidence links')).toBeInTheDocument();
+    expect(screen.getByText(/City Utilities · \$82.45 · 10\/18\/2026 · posted/)).toBeInTheDocument();
     expect(createActionMock).not.toHaveBeenCalled();
   });
 
@@ -587,6 +592,7 @@ describe('DocumentWorkspace actions mode', () => {
       document_payment_check: {
         state: 'posted_match',
         revision: 2,
+        criteria: { bill_date: '2026-10-10' },
         candidates: [{
           id: 'transaction-document-only',
           payee: 'City Utilities',
@@ -610,6 +616,7 @@ describe('DocumentWorkspace actions mode', () => {
       document_payment_check: {
         state: 'posted_match',
         revision: 3,
+        criteria: { bill_date: '2026-10-10' },
         candidates: [{
           id: 'transaction-document-only',
           payee: 'City Utilities',
@@ -1154,7 +1161,7 @@ describe('DocumentWorkspace actions mode', () => {
   it('formats transaction dates and expands long account names without hiding pending status', async () => {
     actionsMock.mockResolvedValue({ actions: actions.map((action) => action.id === 1 ? { ...action, obligation_id: 'obligation-1' } : action), total: actions.length });
     const accountName = 'Example Financial Cooperative Rewards Credit Card';
-    paymentCheckMock.mockResolvedValue({ payment_check: { state: 'partial_payment', revision: 'v1', candidates: [
+    paymentCheckMock.mockResolvedValue({ payment_check: { state: 'partial_payment', revision: 'v1', search_context: { due_date: '2026-11-17', bill_date: '2026-10-01' }, candidates: [
       { id: 'posted', payee: 'Posted purchase', transaction_date: '2026-12-17', status: 'posted', account_display_name: accountName, account_last_four: '0000' },
       { id: 'pending', payee: 'Pending purchase', transaction_date: '2026-01-02', status: 'pending', account_display_name: 'Checking' },
       { id: 'missing', payee: 'Unknown purchase', status: null },
@@ -1163,6 +1170,7 @@ describe('DocumentWorkspace actions mode', () => {
     fireEvent.click(await screen.findByText('Review 3 transactions'));
     const results = screen.getByRole('region', { name: 'Payment candidates' });
     expect(within(results).getByText('12/17/2026')).toBeInTheDocument();
+    expect(within(results).getByText('30 days after due date')).toHaveClass('caution');
     expect(within(results).queryByText('posted')).not.toBeInTheDocument();
     expect(within(results).getByText(/1\/2\/2026/)).toHaveTextContent('pending');
     expect(within(results).getByText(/unknown/)).toHaveTextContent('Not provided');

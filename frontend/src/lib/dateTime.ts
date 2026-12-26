@@ -10,3 +10,11 @@ export function formatApiDateTime(value: string): string {
   const date = parseApiDate(value);
   return Number.isNaN(date.getTime()) ? value : date.toLocaleString();
 }
+
+export function formatTransactionDate(value?: string | null): string {
+  if (!value) return 'Not provided';
+  const date = parseApiDate(value);
+  return Number.isNaN(date.getTime())
+    ? value
+    : date.toLocaleDateString('en-US', { month: 'numeric', day: 'numeric', year: 'numeric' });
+}
