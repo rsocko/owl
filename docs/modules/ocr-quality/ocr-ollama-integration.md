@@ -45,10 +45,17 @@ Disallowed uses:
 
 ## Contract
 
+The operator has chosen a manual, on-demand review rather than automatic
+invocation. Any configured provider may be used, including an external provider.
+Any OCR text, including full-document text, may be supplied as evidence when
+needed. This authorization does not cover page images; image review remains a
+separate decision in issue #135. The user must be able to identify the provider
+before initiating a review.
+
 Any future provider must:
 
 - operate behind a provider-neutral interface;
-- receive only the minimum authorized evidence;
+- receive only evidence authorized for the configured provider and review;
 - return a schema-validated advisory result with model/version provenance;
 - preserve deterministic results when unavailable or invalid;
 - expose disagreement rather than hide it;
@@ -56,7 +63,9 @@ Any future provider must:
 - be evaluated against the human-labeled calibration set.
 
 The comparison UI labels LLM output as advisory and keeps it visually separate
-from deterministic blocking checks.
+from deterministic blocking checks. It shows the finding, disagreement,
+model/version provenance, and explicit unavailable or invalid-response errors.
+It never changes scores or accepts or replaces a candidate.
 
 ## Activation gate
 

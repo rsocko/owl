@@ -14,7 +14,10 @@ vi.mock('../lib/api', () => ({
     documentViews: { browseDocuments: vi.fn() },
   },
 }));
-vi.mock('../hooks/useOcrSummary', () => ({ useOcrSummary: () => ({}) }));
+vi.mock('../hooks/useOcrSummary', async (importOriginal) => ({
+  ...await importOriginal<typeof import('../hooks/useOcrSummary')>(),
+  useOcrSummary: () => ({}),
+}));
 vi.mock('../components/document-workspace/DocumentDetailsEditor', () => ({
   default: ({ onDirtyChange, onSaveAndNext, canSaveAndNext }: {
     onDirtyChange: (dirty: boolean) => void; onSaveAndNext?: () => void; canSaveAndNext?: boolean;

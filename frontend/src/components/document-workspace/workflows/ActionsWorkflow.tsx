@@ -36,6 +36,7 @@ import {
 import OcrFocusInspector from '../../OcrFocusInspector';
 import WorkspaceQueueControls from '../WorkspaceQueueControls';
 import { useOcrSummary } from '../../../hooks/useOcrSummary';
+import { ocrTab } from '../OcrTabLabel';
 import { endpoints, type DocumentSummaryModel } from '../../../lib/api';
 import { getToastDuration } from '../../../lib/toast';
 import '../../../styles/document-workspace.css';
@@ -1358,8 +1359,7 @@ export default function ActionsWorkflow() {
                   content: <DocumentNotesHistory documentId={selectedGroup.documentId} mode="history" />,
                 },
                 {
-                  key: 'ocr',
-                  label: 'OCR',
+                  ...ocrTab(ocrSummary.assessment),
                   content: (
                     <DocumentOcrTab
                       documentId={selectedGroup.documentId}

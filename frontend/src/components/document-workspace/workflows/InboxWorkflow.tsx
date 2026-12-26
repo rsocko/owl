@@ -36,7 +36,9 @@ import {
 import DocumentRelationshipsPanel from '../../DocumentRelationshipsPanel';
 import OcrFocusInspector from '../../OcrFocusInspector';
 import WorkspaceQueueControls from '../WorkspaceQueueControls';
-import { ocrNeedsAttention, useOcrSummary } from '../../../hooks/useOcrSummary';
+import { useOcrSummary } from '../../../hooks/useOcrSummary';
+import { useOcrIndicators } from '../../../hooks/useOcrIndicators';
+import { ocrTab } from '../OcrTabLabel';
 import { endpoints } from '../../../lib/api';
 import {
   type AccountIdentifierClass,
@@ -146,6 +148,7 @@ export default function InboxWorkflow() {
   const [busyKey, setBusyKey] = useState('');
   const [relationshipRefreshKey, setRelationshipRefreshKey] = useState(0);
   const ocrSummary = useOcrSummary(selectedId);
+  const ocrIndicators = useOcrIndicators(queue.map((item) => item.id));
   const [toast, setToast] = useState<{
     message: string;
     tone?: 'success' | 'error';
@@ -846,6 +849,7 @@ export default function InboxWorkflow() {
             }}
           />
         </div>
+        {ocrIndicators.error ? <p role="status">OCR indicators are unavailable. <button type="button" className="btn" onClick={ocrIndicators.retry}>Retry OCR indicators</button></p> : null}
         {loadingQueue ? <SkeletonLoader variant="default" /> : queueError ? (
           <ErrorState message={`Inbox unavailable: ${queueError}`} onRetry={() => void loadQueue(1, queueQuery, queueFilter, queueSort)} />
         ) : queue.length === 0 ? (
@@ -885,6 +889,7 @@ export default function InboxWorkflow() {
                   <span>{item.correspondent_name || 'Correspondent not set'}</span>
                   <span>{formatDate(item.created)} · {item.document_type_name || 'Document type not set'}</span>
                   {item.pending_action_count ? <em><CircleAlert size={13} /> Action needed · {item.pending_action_count}</em> : null}
+                  {ocrIndicators.attention.has(item.id) ? <em><CircleAlert size={13} aria-hidden="true" /> OCR needs review</em> : null}
                 </span>
                 <ChevronRight size={17} aria-hidden="true" />
               </button>
@@ -972,11 +977,7 @@ export default function InboxWorkflow() {
                 { key: 'related', label: 'Related' },
                 { key: 'notes', label: 'Notes' },
                 { key: 'history', label: 'History' },
-                {
-                  key: 'ocr',
-                  ariaLabel: ocrNeedsAttention(ocrSummary.assessment) ? 'OCR, needs review' : 'OCR',
-                  label: <>OCR {ocrNeedsAttention(ocrSummary.assessment) ? <span className="intake-tab-alert" aria-label="OCR needs review"><CircleAlert size={13} /> Review</span> : null}</>,
-                },
+                ocrTab(ocrSummary.assessment),
               ]}
             >
                   {coreError ? <ErrorState message={`Document metadata unavailable: ${coreError}`} onRetry={() => void loadDocument(selectedId)} /> : null}

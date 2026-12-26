@@ -2308,6 +2308,15 @@ describe('DocumentWorkspace actions mode', () => {
     expect(screen.getByRole('heading', { name: 'Utility bill' })).toBeInTheDocument();
   });
 
+  it('flags OCR concerns on the action document tab', async () => {
+    ocrDocumentDetailMock.mockResolvedValue({
+      document_id: 101, review_status: 'FAILED', reasons: [],
+    });
+    renderWorkspace();
+    expect(await screen.findByRole('tab', { name: 'OCR, needs review' })).toBeInTheDocument();
+    expect(updateActionMock).not.toHaveBeenCalled();
+  });
+
   it('uses the shared authoritative OCR summary without changing action lifecycle', async () => {
     renderWorkspace();
 
