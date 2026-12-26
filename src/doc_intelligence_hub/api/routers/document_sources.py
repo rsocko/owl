@@ -389,15 +389,19 @@ async def document_series_suggestions(request: Request, document_id: int) -> dic
                         continue
                     reasons = ["Matching masked account identifier"]
                 else:
-                    title = normalize_title(target.title)
-                    if (
-                        not title
-                        or title != normalize_title(evidence.title)
-                        or target.document_type_id is None
-                        or target.document_type_id != evidence.document_type_id
-                    ):
-                        continue
-                    reasons = ["Same document type and title pattern"]
+                    evidence_invoice = invoice_number(item)
+                    if target_invoice and target_invoice == evidence_invoice:
+                        reasons = ["Matching invoice number"]
+                    else:
+                        title = normalize_title(target.title)
+                        if (
+                            not title
+                            or title != normalize_title(evidence.title)
+                            or target.document_type_id is None
+                            or target.document_type_id != evidence.document_type_id
+                        ):
+                            continue
+                        reasons = ["Same document type and title pattern"]
                 fingerprint_data = {
                     "document": document_id,
                     "modified": current.get("modified"),
