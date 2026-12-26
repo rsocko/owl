@@ -23,6 +23,7 @@ from doc_intelligence_hub.api.routers import (
     alerts,
     analysis,
     analysis_invalidation,
+    covered_dates,
     dashboard,
     document_sources,
     document_types,
@@ -488,6 +489,7 @@ def create_app(settings: HubSettings | None = None) -> FastAPI:
     app.include_router(ocr_quality.router)
     app.include_router(ocr_quality_candidates.router)
     app.include_router(analysis_invalidation.router)
+    app.include_router(covered_dates.router)
     app.include_router(receipt_intake.router)
     app.include_router(payment_reconciliation.router)
 

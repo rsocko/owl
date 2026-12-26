@@ -150,6 +150,45 @@ This also applies to an excluded document in a confirmed series: unlike
 deterministic analysis, AI cannot constrain proposals to its existing series.
 Neither rejection nor restoration changes confirmed membership.
 
+### Covered-date evidence
+
+OWL can extract advisory covered dates from Paperless date custom fields named
+`Statement Period Start` / `Statement Period End` or `Covered Period Start` /
+`Covered Period End`, and from labeled date ranges in existing OCR. Document
+creation dates and titles are not covered-period evidence. Ambiguous numeric
+dates are not interpreted as certain. Conflicting and incomplete candidates
+remain visible for review.
+
+When local evidence is inconclusive, OWL automatically sends up to 12,000
+characters of existing OCR to the configured LLM gateway, which may route the
+text to an external provider. The model's low-confidence suggestions are
+advisory. OWL does not send PDFs or images through this path and never assigns
+membership or confirms a covered period. An unavailable gateway or invalid
+response is recorded rather than presented as a successful extraction.
+
+The `covered_date_analysis` scheduled job initializes its cursor to the
+highest existing Paperless ID on its first run; subsequent runs process at most
+20 new IDs. Documents present before that initialization are historical and
+are not automatically analyzed. A failure fetching a document stops that run
+before the cursor passes it; an unsuccessful model call is recorded and may be
+retried manually. Fresh evidence already stored for the same document is
+reused. The job uses OWL's existing `LLM_*` gateway configuration; its in-process
+lock does not prevent duplicate analysis by multiple app processes.
+
+For historical documents, `POST /api/covered-date-evidence/preview` accepts
+`document_ids`, `correspondent_id`, `document_type`, `created_after`, and
+`created_before` filters. It returns up to 50 documents and a `truncated` flag
+without calling the model. Select explicit IDs from the preview and submit
+them, optionally with the same filters, to
+`POST /api/covered-date-evidence/analyze`; no unfiltered historical scan is
+performed. The preview is not a reservation: the selected IDs and filters are
+checked again before analysis. If a batch fails, some earlier results may
+already be stored. `GET /api/covered-date-evidence/{document_id}` returns the
+persisted candidates and extraction status or `null` if not analyzed. A
+`stale` result must not be used until reanalyzed. `input_revision` changes
+when the source, candidates, status, or model outcome changes; it supports
+review snapshot checks but does not indicate human confirmation.
+
 ## Configuration
 
 ### YAML Config File
