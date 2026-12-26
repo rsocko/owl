@@ -1713,7 +1713,8 @@ async def update_document_series(
                     accounts = legacy_database.list_external_candidates(deployment_id)
                     if not any(
                         item.id == body.paid_from_account_id
-                        and item.active and item.kind == "accountStatementCandidate"
+                        and item.active
+                        and item.kind == "accountStatementCandidate"
                         for item in accounts
                     ):
                         raise ValueError("Paid From account is unavailable or inactive")

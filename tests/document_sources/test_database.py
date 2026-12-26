@@ -292,7 +292,9 @@ def test_series_payment_settings_persist_without_changing_membership(tmp_path) -
         persisted = database.get_series(series.id)
         assert persisted.paid_from_account_id == "account-1"
         assert persisted.expected_payment_mode == "autopay"
-        updated = database.update_series(series.id, DocumentSeriesUpdate(expected_payment_mode="manual"))
+        updated = database.update_series(
+            series.id, DocumentSeriesUpdate(expected_payment_mode="manual")
+        )
         assert updated.paid_from_account_id == "account-1"
         cleared = database.update_series(
             series.id, DocumentSeriesUpdate(paid_from_account_id=None, expected_payment_mode=None)

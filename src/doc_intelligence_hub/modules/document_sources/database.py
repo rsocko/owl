@@ -527,7 +527,8 @@ class SourceDatabase:
                         "ALTER TABLE source_expectations ADD COLUMN covered_period_convention TEXT"
                     )
             series_columns = {
-                row["name"] for row in self._connection.execute(
+                row["name"]
+                for row in self._connection.execute(
                     "PRAGMA table_info(document_series_v2)"
                 ).fetchall()
             }
@@ -535,7 +536,8 @@ class SourceDatabase:
                 if not self._connection.in_transaction:
                     self._connection.execute("BEGIN IMMEDIATE")
                 series_columns = {
-                    row["name"] for row in self._connection.execute(
+                    row["name"]
+                    for row in self._connection.execute(
                         "PRAGMA table_info(document_series_v2)"
                     ).fetchall()
                 }
