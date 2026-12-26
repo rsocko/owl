@@ -13,7 +13,9 @@ from doc_intelligence_hub.core.scheduler import (
     DEFAULT_SCHEDULES,
     _parse_cron,
     load_payment_evidence_schedule,
+    load_relationship_prefetch_schedule,
     save_payment_evidence_schedule,
+    save_relationship_prefetch_schedule,
 )
 
 logger = logging.getLogger(__name__)
@@ -90,6 +92,7 @@ async def get_schedules(request: Request) -> dict[str, Any]:
     if schedules is None:
         schedules = {k: dict(v) for k, v in _DEFAULT_SCHEDULES.items()}
         schedules["payment_evidence_refresh"].update(load_payment_evidence_schedule())
+        schedules["relationship_suggestion_prefetch"].update(load_relationship_prefetch_schedule())
     return schedules
 
 
@@ -130,6 +133,9 @@ async def update_schedules(request: Request, body: SchedulesUpdate) -> dict[str,
         }
         if getattr(request.app.state, "admin_schedules", None) is None:
             current["payment_evidence_refresh"].update(load_payment_evidence_schedule())
+            current["relationship_suggestion_prefetch"].update(
+                load_relationship_prefetch_schedule()
+            )
 
     updates = {}
     for key in (
@@ -156,6 +162,8 @@ async def update_schedules(request: Request, body: SchedulesUpdate) -> dict[str,
 
     if "payment_evidence_refresh" in updates:
         save_payment_evidence_schedule(updates["payment_evidence_refresh"])
+    if "relationship_suggestion_prefetch" in updates:
+        save_relationship_prefetch_schedule(updates["relationship_suggestion_prefetch"])
 
     for key, merged in updates.items():
         current[key] = merged

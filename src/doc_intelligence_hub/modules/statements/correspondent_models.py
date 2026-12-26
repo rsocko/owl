@@ -385,11 +385,23 @@ class ObservedSummary(PolicyModel):
     excluded_document_count: int = Field(default=0, ge=0)
 
 
+class CadenceAnchor(PolicyModel):
+    version: Literal[1]
+    month: int = Field(ge=1, le=12)
+
+
 class Cadence(PolicyModel):
     frequency: CadenceFrequency
     expected_day: int | None = Field(default=None, ge=1, le=31)
     availability_delay_days: int = Field(default=0, ge=0, le=365)
     grace_period_days: int = Field(default=5, ge=0, le=90)
+    anchor: CadenceAnchor | None = None
+
+    @model_validator(mode="after")
+    def validate_anchor(self) -> Cadence:
+        if self.frequency == "monthly" and self.anchor is not None:
+            raise ValueError("monthly cadence does not use a schedule anchor")
+        return self
 
 
 class CalendarRule(PolicyModel):

@@ -26,6 +26,8 @@ import DocumentWorkspaceDocumentView from '../DocumentWorkspaceDocumentView';
 import DocumentDetailsEditor from '../DocumentDetailsEditor';
 import useUnsavedWorkspaceWarning from '../useUnsavedWorkspaceWarning';
 import DocumentOcrTab from '../tabs/DocumentOcrTab';
+import { ocrTab } from '../OcrTabLabel';
+import { useOcrSummary } from '../../../hooks/useOcrSummary';
 import WorkspaceQueueControls from '../WorkspaceQueueControls';
 import CurrencyInput from '../../CurrencyInput';
 import { formatDocumentCurrency } from '../../../lib/currency';
@@ -451,6 +453,8 @@ export default function ReviewWorkflow() {
     () => items.find((item) => item.id === selectedId) ?? null,
     [items, selectedId],
   );
+  const ocrSummary = useOcrSummary(selectedItem && ['action_classification', 'ocr_quality_review'].includes(selectedItem.item_type)
+    ? itemDocumentId(selectedItem) : null);
   const detectedActionCorrection = useMemo(
     () => actionCorrectionDraft(selectedItem),
     [selectedItem],
@@ -1284,7 +1288,7 @@ export default function ReviewWorkflow() {
                   tabs={[
                     { key: 'actions', label: 'Actions' },
                     { key: 'metadata', label: 'Details' },
-                    { key: 'ocr', label: 'OCR' },
+                    ocrTab(ocrSummary.assessment),
                   ]}
                 >
                   {documentTab === 'actions' ? (
@@ -1464,7 +1468,7 @@ export default function ReviewWorkflow() {
                     /> : <p>Document details are unavailable for this review item.</p>
                   ) : null}
                   {documentTab === 'ocr' && itemDocumentId(selectedItem) ? (
-                    <DocumentOcrTab documentId={itemDocumentId(selectedItem) as number} />
+                    <DocumentOcrTab documentId={itemDocumentId(selectedItem) as number} state={ocrSummary} />
                   ) : null}
                 </DocumentWorkspaceDocumentView>
               ) : selectedItem.item_type === 'eob_match_review' ? (
@@ -1501,7 +1505,7 @@ export default function ReviewWorkflow() {
                   activeTab={documentTab}
                   onTabChange={changeDocumentTab}
                   tabs={[
-                    { key: 'ocr', label: 'OCR' },
+                    ocrTab(ocrSummary.assessment),
                     { key: 'metadata', label: 'Details' },
                   ]}
                   headerActions={(

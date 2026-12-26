@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { ChevronLeft, ChevronRight, TriangleAlert } from 'lucide-react';
 import { Link, useLocation, useNavigate, useParams } from 'react-router-dom';
 import DocumentWorkspaceDocumentView from '../components/document-workspace/DocumentWorkspaceDocumentView';
+import { ocrTab } from '../components/document-workspace/OcrTabLabel';
 import DocumentDetailsEditor from '../components/document-workspace/DocumentDetailsEditor';
 import type { IntakeCore } from '../components/document-workspace/documentDetailsModel';
 import useUnsavedWorkspaceWarning from '../components/document-workspace/useUnsavedWorkspaceWarning';
@@ -251,7 +252,7 @@ export function BrowseDocument({ documentId, embedded = false, onDirtyChange, na
         </div> : null}
         {core.paperless_url ? <a className="btn" href={core.paperless_url} target="_blank" rel="noreferrer">Open in Paperless</a> : null}
       </> : undefined}
-      tabs={[{ key: 'details', label: 'Details' }, { key: 'actions', label: 'Actions' }, { key: 'related', label: 'Related' }, { key: 'notes', label: 'Notes' }, { key: 'history', label: 'History' }, { key: 'ocr', label: 'OCR' }]}
+      tabs={[{ key: 'details', label: 'Details' }, { key: 'actions', label: 'Actions' }, { key: 'related', label: 'Related' }, { key: 'notes', label: 'Notes' }, { key: 'history', label: 'History' }, ocrTab(ocr.assessment)]}
     >
       {tab === 'details' ? <DocumentDetailsEditor documentId={documentId} onDirtyChange={setDetailsDirty}
         onSaved={() => void loadCore()} onSaveAndNext={controls ? () => setAdvanceAfterSave(true) : undefined}

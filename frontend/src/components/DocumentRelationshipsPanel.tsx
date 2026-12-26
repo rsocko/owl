@@ -277,6 +277,7 @@ export default function DocumentRelationshipsPanel({
   const [duplicateMatches, setDuplicateMatches] = useState<Awaited<ReturnType<typeof endpoints.duplicates.checkSingle>>['matches'] | null>(null);
   const [checkingDuplicates, setCheckingDuplicates] = useState(false);
   const [duplicateError, setDuplicateError] = useState('');
+  const [duplicateCache, setDuplicateCache] = useState<{ fetched_at: string | null; stale: boolean; limited: boolean; last_check_failed: boolean } | null>(null);
   const [seriesContext, setSeriesContext] = useState<SeriesContext | null>(null);
   const [seriesError, setSeriesError] = useState('');
   const [seriesLoading, setSeriesLoading] = useState(true);
@@ -403,14 +404,30 @@ export default function DocumentRelationshipsPanel({
     setSearchWarning('');
     setDuplicateMatches(null);
     setDuplicateError('');
+    setDuplicateCache(null);
     void load();
+    const cacheController = new AbortController();
+    const generation = duplicateCheckGeneration.current;
+    if (!paymentEvidenceOnly) {
+      void endpoints.intake.duplicateSuggestions(document.id, cacheController.signal).then((result) => {
+        if (!cacheController.signal.aborted && generation === duplicateCheckGeneration.current) {
+          setDuplicateMatches(result.matches);
+          setDuplicateCache(result);
+        }
+      }).catch((reason: unknown) => {
+        if (!cacheController.signal.aborted && generation === duplicateCheckGeneration.current) {
+          setDuplicateError(`Stored duplicate suggestions could not be loaded: ${reason instanceof Error ? reason.message : 'Try again.'}`);
+        }
+      });
+    }
     return () => {
+      cacheController.abort();
       duplicateCheckGeneration.current += 1;
       loadGeneration.current += 1;
       loadControllers.current.forEach((controller) => controller.abort());
       searchController.current?.abort();
     };
-  }, [document.id, load, refreshKey]);
+  }, [document.id, load, paymentEvidenceOnly, refreshKey]);
 
   useEffect(() => {
     const refresh = (event: Event) => {
@@ -651,6 +668,7 @@ export default function DocumentRelationshipsPanel({
     setCheckingDuplicates(true);
     setDuplicateError('');
     setDuplicateMatches(null);
+    setDuplicateCache(null);
     try {
       const result = await endpoints.duplicates.checkSingle({ document_id: documentId });
       if (generation === duplicateCheckGeneration.current) setDuplicateMatches(result.matches);
@@ -1681,7 +1699,7 @@ export default function DocumentRelationshipsPanel({
 
       <section className="intake-relationship-section intake-suggestions-section">
         <details
-        open={checkingDuplicates || duplicateMatches !== null || Boolean(duplicateError) || (!loading && relationships.length === 0 && otherEvidence.length === 0)}>
+        open={checkingDuplicates || duplicateMatches !== null || Boolean(duplicateError) || Boolean(duplicateCache?.last_check_failed) || (!loading && relationships.length === 0 && otherEvidence.length === 0)}>
           <summary className="intake-relationship-section-title">
             <Sparkles size={17} />
             <h4>Suggested</h4>
@@ -1697,10 +1715,13 @@ export default function DocumentRelationshipsPanel({
             <p className="intake-related-search-hint">Read-only scan for additional duplicate candidates. Does not link or remove documents.</p>
           </details>
           {duplicateError ? <p role="alert">{duplicateError}</p> : null}
+          {duplicateCache?.last_check_failed ? <p role="alert">The latest background duplicate check failed. Stored results may be out of date; run a duplicate scan to retry.</p> : null}
           {duplicateMatches ? (
-            <p role="status">{duplicateMatches.length
-              ? 'Duplicate check complete. New matches appear below.'
-              : 'No possible matches found with the available document evidence.'}</p>
+            <p role="status">{duplicateCache
+              ? `Background duplicate check${duplicateCache.stale ? ' may be out of date' : ' complete'}${duplicateCache.limited ? ' · Search was limited; run a duplicate scan for more results' : ''}.`
+              : duplicateMatches.length
+                ? 'Duplicate check complete. New matches appear below.'
+                : 'No possible matches found with the available document evidence.'}</p>
           ) : null}
           {checking ? (
             <div className="intake-related-check-status">

@@ -3,6 +3,7 @@ isolation, and the overall pipeline duration timeout.
 """
 
 import asyncio
+import copy
 import logging
 import time
 from unittest.mock import AsyncMock
@@ -19,6 +20,13 @@ from doc_intelligence_hub.modules.action_queue.database import (
     init_db,
 )
 from doc_intelligence_hub.modules.action_queue.pipeline import Pipeline
+from doc_intelligence_hub.modules.document_sources.covered_dates_store import (
+    CoveredDatesStore,
+    source_revision,
+)
+from doc_intelligence_hub.modules.statements.correspondent_models import (
+    paperless_deployment_identity,
+)
 
 VALID_EXTRACTION = {
     "actions": [
@@ -128,6 +136,264 @@ def db(tmp_path):
     aq_settings.database_url = original
     triage_database.configure("sqlite:///data/triage.db")
     ai_config.settings.database_url = original_ai_db_url
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("requires_action", [True, False])
+async def test_action_analysis_persists_advisory_evidence_without_an_extra_llm_call(
+    db, tmp_path, monkeypatch, requires_action
+):
+    evidence_path = tmp_path / "evidence.db"
+    config_path = tmp_path / "config.yaml"
+    config_path.write_text(
+        f"runtime:\n  database_path: '{evidence_path.as_posix()}'\n", encoding="utf-8"
+    )
+    citation = "Billing period: 2026-01-01 to 2026-01-31"
+    content = f"{citation}\nThis synthetic document is for testing."
+    document = {
+        "id": 1,
+        "title": "Synthetic statement",
+        "modified": "2026-02-01",
+        "custom_fields": [],
+        "content": content,
+    }
+    extraction = copy.deepcopy(VALID_EXTRACTION)
+    if not requires_action:
+        extraction["actions"] = []
+        extraction["document_assessment"]["requires_action"] = False
+    extraction["covered_period"] = {
+        "start_date": "2026-01-01",
+        "end_date": "2026-01-31",
+        "citation": citation,
+    }
+    pipeline = Pipeline(covered_dates_config_path=str(config_path), covered_date_ai_enabled=True)
+    monkeypatch.setattr(aq_settings, "write_to_paperless", False)
+    monkeypatch.setattr(pipeline.paperless, "list_correspondents", AsyncMock(return_value=[]))
+    monkeypatch.setattr(
+        pipeline.paperless, "fetch_all_metadata", AsyncMock(return_value=({}, {}, {}))
+    )
+    monkeypatch.setattr(pipeline.paperless, "list_custom_fields", AsyncMock(return_value=[]))
+    monkeypatch.setattr(
+        pipeline.paperless, "list_documents", AsyncMock(return_value=[document.copy()])
+    )
+    monkeypatch.setattr(pipeline.paperless, "get_document", AsyncMock(return_value=document.copy()))
+    monkeypatch.setattr(pipeline.analyzer, "health_check", AsyncMock(return_value=True))
+    monkeypatch.setattr(pipeline.analyzer, "analyze_document", AsyncMock(return_value=extraction))
+    gateway = AsyncMock()
+    monkeypatch.setattr(
+        "doc_intelligence_hub.modules.document_sources.covered_dates.chat_json", gateway
+    )
+
+    stats = await pipeline.run(force=True)
+
+    assert stats["processed" if requires_action else "no_action"] == 1
+    pipeline.analyzer.analyze_document.assert_awaited_once()
+    gateway.assert_not_awaited()
+    store = CoveredDatesStore(
+        str(evidence_path), paperless_deployment_identity(aq_settings.paperless_url)
+    )
+    try:
+        result = store.get(1)
+        assert result is not None
+        assert result.source_revision == source_revision(document, [])
+        assert result.input_revision
+        assert result.candidates[0].start_date.isoformat() == "2026-01-01"
+        assert result.candidates[0].end_date.isoformat() == "2026-01-31"
+    finally:
+        store.close()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "reason", ["outside_excerpt", "source_changed", "missing_period", "invalid_dates"]
+)
+async def test_action_analysis_leaves_independent_fallback_available(tmp_path, monkeypatch, reason):
+    evidence_path = tmp_path / "evidence.db"
+    config_path = tmp_path / "config.yaml"
+    config_path.write_text(
+        f"runtime:\n  database_path: '{evidence_path.as_posix()}'\n", encoding="utf-8"
+    )
+    citation = "Billing period: 2026-01-01 to 2026-01-31"
+    content = f"{citation}\nThis synthetic document is for testing."
+    if reason == "outside_excerpt":
+        content = "x" * 2500 + citation + "x" * 2500
+    document = {"id": 1, "content": content, "custom_fields": []}
+    pipeline = Pipeline(covered_dates_config_path=str(config_path), covered_date_ai_enabled=True)
+    current = {**document, "content": "Changed OCR"} if reason == "source_changed" else document
+    monkeypatch.setattr(pipeline.paperless, "get_document", AsyncMock(return_value=current))
+    monkeypatch.setattr(pipeline.paperless, "list_custom_fields", AsyncMock(return_value=[]))
+    extraction = (
+        {}
+        if reason == "missing_period"
+        else {
+            "covered_period": {
+                "start_date": "2026-01-01",
+                "end_date": "2026-01-31",
+                "citation": citation,
+            }
+        }
+    )
+    if reason == "invalid_dates":
+        extraction["covered_period"]["end_date"] = "2026-02-28"
+
+    monkeypatch.setattr(pipeline.analyzer, "analyze_document", AsyncMock(return_value=extraction))
+    result, error = await pipeline._analyze_with_evidence(document)
+
+    assert result == extraction
+    assert not error
+    store = CoveredDatesStore(
+        str(evidence_path), paperless_deployment_identity(aq_settings.paperless_url)
+    )
+    try:
+        assert store.get(1) is None
+    finally:
+        store.close()
+
+
+@pytest.mark.asyncio
+async def test_conflicting_model_period_is_not_hidden_by_deterministic_evidence(
+    tmp_path, monkeypatch
+):
+    evidence_path = tmp_path / "evidence.db"
+    config_path = tmp_path / "config.yaml"
+    config_path.write_text(
+        f"runtime:\n  database_path: '{evidence_path.as_posix()}'\n", encoding="utf-8"
+    )
+    citation = "Coverage period: 2026-02-01 to 2026-02-28"
+    content = f"Billing period: 2026-01-01 to 2026-01-31\n{citation} issued 2026-03-05"
+    document = {"id": 1, "content": content, "custom_fields": []}
+    pipeline = Pipeline(covered_dates_config_path=str(config_path), covered_date_ai_enabled=True)
+    monkeypatch.setattr(pipeline.paperless, "get_document", AsyncMock(return_value=document))
+    monkeypatch.setattr(pipeline.paperless, "list_custom_fields", AsyncMock(return_value=[]))
+    extraction = {
+        "covered_period": {
+            "start_date": "2026-02-01",
+            "end_date": "2026-02-28",
+            "citation": citation,
+        }
+    }
+    monkeypatch.setattr(pipeline.analyzer, "analyze_document", AsyncMock(return_value=extraction))
+
+    _, error = await pipeline._analyze_with_evidence(document)
+
+    assert not error
+    store = CoveredDatesStore(
+        str(evidence_path), paperless_deployment_identity(aq_settings.paperless_url)
+    )
+    try:
+        result = store.get(1)
+        assert result.status == "ambiguous"
+        assert {candidate.start_date.isoformat() for candidate in result.candidates} == {
+            "2026-01-01",
+            "2026-02-01",
+        }
+    finally:
+        store.close()
+
+
+@pytest.mark.asyncio
+async def test_dry_run_never_saves_covered_date_evidence(db, tmp_path, monkeypatch):
+    pipeline = Pipeline(covered_dates_config_path=str(tmp_path / "config.yaml"))
+    monkeypatch.setattr(pipeline.paperless, "list_correspondents", AsyncMock(return_value=[]))
+    monkeypatch.setattr(
+        pipeline.paperless, "fetch_all_metadata", AsyncMock(return_value=({}, {}, {}))
+    )
+    monkeypatch.setattr(pipeline.paperless, "list_custom_fields", AsyncMock(return_value=[]))
+    monkeypatch.setattr(pipeline.paperless, "list_documents", AsyncMock(return_value=_make_docs(1)))
+    monkeypatch.setattr(pipeline.analyzer, "analyze_document", AsyncMock())
+    monkeypatch.setattr(pipeline, "_save_covered_date_evidence", AsyncMock())
+
+    result = await pipeline.run(force=True, dry_run=True)
+
+    assert result["would_process"] == 1
+    pipeline.analyzer.analyze_document.assert_not_awaited()
+    pipeline._save_covered_date_evidence.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_busy_covered_date_lease_does_not_block_action_analysis(tmp_path, monkeypatch):
+    evidence_path = tmp_path / "evidence.db"
+    config_path = tmp_path / "config.yaml"
+    config_path.write_text(
+        f"runtime:\n  database_path: '{evidence_path.as_posix()}'\n", encoding="utf-8"
+    )
+    pipeline = Pipeline(covered_dates_config_path=str(config_path), covered_date_ai_enabled=True)
+    store = CoveredDatesStore(
+        str(evidence_path), paperless_deployment_identity(aq_settings.paperless_url)
+    )
+    assert store.claim_lease("other", 300)
+    seen_flags = []
+
+    async def analyze(_doc):
+        seen_flags.append(pipeline.analyzer.covered_date_ai_enabled)
+        return copy.deepcopy(VALID_EXTRACTION)
+
+    monkeypatch.setattr(pipeline.analyzer, "analyze_document", analyze)
+    try:
+        result, error = await pipeline._analyze_with_evidence({"id": 1})
+        assert result["actions"]
+        assert not error
+        assert seen_flags == [False]
+        assert store.get(1) is None
+        assert pipeline.analyzer.covered_date_ai_enabled
+    finally:
+        store.release_lease("other")
+        store.close()
+
+
+@pytest.mark.asyncio
+async def test_lost_lease_fences_evidence_but_preserves_action_result(tmp_path, monkeypatch):
+    evidence_path = tmp_path / "evidence.db"
+    config_path = tmp_path / "config.yaml"
+    config_path.write_text(
+        f"runtime:\n  database_path: '{evidence_path.as_posix()}'\n", encoding="utf-8"
+    )
+    citation = "Billing period: 2026-01-01 to 2026-01-31"
+    document = {"id": 1, "content": citation, "custom_fields": []}
+    pipeline = Pipeline(covered_dates_config_path=str(config_path), covered_date_ai_enabled=True)
+    other = CoveredDatesStore(
+        str(evidence_path), paperless_deployment_identity(aq_settings.paperless_url)
+    )
+    extraction = copy.deepcopy(VALID_EXTRACTION)
+    extraction["covered_period"] = {
+        "start_date": "2026-01-01",
+        "end_date": "2026-01-31",
+        "citation": citation,
+    }
+
+    async def analyze(_doc):
+        with other.connection:
+            other.connection.execute("UPDATE covered_date_analysis_lease SET expires_at=0")
+        assert other.claim_lease("other", 300)
+        return extraction
+
+    monkeypatch.setattr(pipeline.analyzer, "analyze_document", analyze)
+    monkeypatch.setattr(pipeline.paperless, "get_document", AsyncMock(return_value=document))
+    monkeypatch.setattr(pipeline.paperless, "list_custom_fields", AsyncMock(return_value=[]))
+    try:
+        result, error = await pipeline._analyze_with_evidence(document)
+        assert result == extraction
+        assert error
+        assert other.get(1) is None
+    finally:
+        other.release_lease("other")
+        other.close()
+
+
+@pytest.mark.asyncio
+async def test_disabled_covered_date_ai_does_not_open_store(tmp_path, monkeypatch):
+    config_path = tmp_path / "missing.yaml"
+    pipeline = Pipeline(covered_dates_config_path=str(config_path), covered_date_ai_enabled=False)
+    monkeypatch.setattr(
+        pipeline.analyzer,
+        "analyze_document",
+        AsyncMock(return_value=copy.deepcopy(VALID_EXTRACTION)),
+    )
+    result, error = await pipeline._analyze_with_evidence({"id": 1})
+    assert result["actions"]
+    assert not error
+    assert not pipeline.analyzer.covered_date_ai_enabled
+    assert list(tmp_path.iterdir()) == []
 
 
 class TestAnalyzerTimeout:

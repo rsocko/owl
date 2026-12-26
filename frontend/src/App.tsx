@@ -9,7 +9,12 @@ import CorrectionHistory from './pages/CorrectionHistory';
 import DocumentCoverage from './pages/DocumentCoverage';
 import DocumentSeriesDetail from './pages/DocumentSeriesDetail';
 import DocumentSources from './pages/DocumentSources';
+import Correspondents from './pages/Correspondents';
+import CorrespondentWorkspace from './pages/CorrespondentWorkspace';
 import ExpectationSetup from './pages/ExpectationSetup';
+import GuidedSeriesSetup from './pages/GuidedSeriesSetup';
+import SeriesSettings from './pages/SeriesSettings';
+import StandaloneSeriesReview from './pages/StandaloneSeriesReview';
 import EobWorkspace from './pages/EobWorkspace';
 import DocumentWorkspace from './pages/DocumentWorkspace';
 import MobileTriage from './pages/MobileTriage';
@@ -109,11 +114,18 @@ function AppShell() {
             <Route path="/corrections" element={<CorrectionHistory />} />
             <Route path="/coverage" element={<DocumentCoverage />} />
             <Route path="/coverage/series/:seriesId" element={<DocumentSeriesDetail />} />
+            <Route path="/coverage/series/:seriesId/settings" element={<SeriesSettings />} />
             <Route path="/statements" element={<LegacyStatementsRedirect />} />
             <Route path="/statements/:seriesId" element={<LegacyStatementSeriesRedirect />} />
             <Route path="/sources" element={<DocumentSources />} />
             <Route path="/sources/:correspondentId" element={<DocumentSources />} />
             <Route path="/sources/:correspondentId/expectations/new" element={<ExpectationSetup />} />
+            <Route path="/correspondents-home" element={<Correspondents />} />
+            <Route path="/correspondents-home/:correspondentId" element={<CorrespondentWorkspace />} />
+            <Route path="/tyrion-relationships" element={<DocumentSources initialMode="signals" />} />
+            <Route path="/attention" element={<Correspondents attention />} />
+            <Route path="/sources/:correspondentId/series/new" element={<GuidedSeriesSetup />} />
+            <Route path="/sources/:correspondentId/series/review/:expectationId" element={<StandaloneSeriesReview />} />
             <Route path="/correspondents" element={<LegacySourceRedirect />} />
             <Route path="/correspondents/:correspondentId" element={<LegacySourceRedirect />} />
             <Route path="/eob" element={<EobWorkspace />} />

@@ -14,6 +14,81 @@ related:
 
 # Document Sources, Expectations, and Coverage
 
+## Current prototype direction
+
+The connected mockups now present **one series** with documents and optional
+series settings: schedule, alerts, recognition and where to obtain documents.
+A series can start empty, and a one-time expected document uses the same
+setup. Membership and matching a document to a period remain separate
+decisions. Users do not create or edit a separate expectation.
+
+The underlying production implementation still has distinct series and
+expectation records, including source-level expectations without a series.
+The older decision and technical model below describe that implementation and
+must not be read as the new user-facing design. Migration needs an explicit,
+lossless plan for existing standalone expectations and multiple policies;
+do not silently discard or merge them.
+
+Existing standalone schedules appear as series needing review. Multiple
+existing schedules remain separately reviewable within their current series;
+neither case is automatically merged or deleted.
+
+A missing period becomes skipped only through an explicit, reversible user
+decision. A skipped period remains visible, is not counted as received, and
+does not raise a missing-document warning.
+
+Membership correction previews affected period matches. Unaffected matches
+remain intact, and the user resolves affected matches rather than having them
+silently moved or deleted.
+
+Existing shared period matches remain valid for the schedules they currently
+fulfill. Future matches require confirmation for each schedule; adding a
+schedule does not inherit a prior match. Recognition conflicts require review
+and an explicit override. When required metadata cannot be verified, a
+proposal remains an attention item rather than being presented as fulfilled
+or missing. An operator may explicitly confirm the match as received; show it
+as confirmed by the operator, not automatically verified. Record the evidence
+shown and allow covered dates to be entered or corrected without requiring
+them. Later contradictory evidence flags the confirmation for review without
+silently removing it.
+
+Covered dates from structured metadata, local OCR and AI are suggestions, not
+automatic membership or period decisions. Offer start-date, end-date and
+ask-me cycle conventions per schedule, with individual corrections. Reuse
+the app's trusted AI configuration and existing document analysis where
+possible, without introducing another consent prompt for this extraction.
+Background processing targets new documents by default; historical analysis
+is explicitly requested with a selected set or filters. If series identity is
+unclear, show ranked candidates for review rather than choosing an account.
+
+Confirmed series membership may be projected to Paperless as a single
+configurable membership tag. Future changes can be synchronized, while
+existing documents require a separately requested previewed backfill.
+Disagreements require review; OWL remains the source of truth. Do not write
+cadence tags, series names or covered dates as part of this projection.
+
+Analysis should offer an optional LLM-assisted mode alongside evidence-based
+matching and user input. LLM output is advisory and requires review; it must
+not automatically establish membership, account identity or period matches.
+
+The directory shows older correspondents by default, after more recent ones
+within each group. Correspondents explicitly marked no series expected are
+hidden by default but remain discoverable by filter. Correspondent review
+supports a note, revisit date, impact review and manual reopening. The Tyrion
+relationships view illustrates account and obligation review, source-only or
+multiple series links, deferral and no-relationship decisions.
+Waiting for more history leaves existing monitored schedules active; an explicit
+no-series-expected decision stops their monitoring after impact confirmation.
+
+All attention defaults to actionable items; its Show filter also exposes the
+illustrative coverage states, including matched, late, upcoming, unmonitored
+and cancelled. Correspondent, kind and importance filters combine with Show.
+Recovery shows where to obtain the document. Membership
+correction has a contextual before/after preview; applying that new flow is
+not implemented in the mockup. Candidate dismissal and a reversible
+document-level not-recurring decision have different scopes. Wizard choices
+last only while the workflow is open, including Back and retry.
+
 ## Decision
 
 OWL will replace the current Correspondent Review and statement-only monitoring
@@ -34,6 +109,153 @@ The approved interaction references are:
 - [Document Sources](../../mockups/sources-expectations/index.html)
 - [Expectation Setup](../../mockups/sources-expectations/expectation-setup.html)
 - [Document Coverage](../../mockups/sources-expectations/document-coverage.html)
+
+### Proposed simplified setup (not approved for production replacement)
+
+The [guided expectation prototype](../../../mockups/sources-expectations/guided-series.html)
+explores Describe, Review matches, and Confirm, with optional advanced policy
+controls. Its separate **Feature map / change rationale** inventories the
+existing source, signal, membership, policy, acquisition, and coverage
+capabilities and explains what is retained, moved, or newly proposed.
+
+The scenario selector is a design-review tool, not a product archive selector.
+All documents, period assignments, saves, retrievals, and coverage outcomes are
+synthetic; unfinished choices remain only while setup is open. No production code or
+Paperless metadata changes. Natural-language descriptions do not call an LLM.
+Candidates are newest-first within relevance tiers, with receipts below
+statements and related records unless receipts are explicitly requested.
+Account suffixes remain evidence, not unique identities; separate-series
+proposals require individual review.
+
+Replacing the current setup navigation remains conditional on feature parity
+and reliable period preservation, calendar evaluation, single-counted grace,
+and recoverable series/policy/link mutations. The prototype does not repair or
+prove those production behaviors. Focused membership editing and coverage
+recovery remain separate workspaces.
+
+### Proposed connected correspondent workspace
+
+The [Correspondents and Series mockup](../../../mockups/sources-expectations/correspondents.html)
+extends that same wizard rather than introducing a competing setup pattern.
+Correspondents is the landing view. Each correspondent shows its own actionable
+attention items; **All attention** aggregates those same items, grouped by series.
+Timelines appear only inside a correspondent, with monthly, quarterly, annual and one-time
+scales. The previous Sources and Coverage mockups remain available for comparison.
+Production also offers a real-data directory at `/correspondents-home` and an
+initial coverage-and-review attention view at `/attention`. The existing Sources
+and Coverage routes remain available; the new views do not yet replace them or
+implement all prototype interactions. `/correspondents-home/:correspondentId`
+provides a source workspace with series, individually reviewable schedules,
+actual evaluated coverage periods, document previews and source evidence dates.
+Evidence-based analysis supports all, selected, or recent documents when the
+scoped-analysis backend is installed. Optional AI analysis requires disclosure
+and explicit consent. Both expose suggestions for review; selected unassigned
+documents can be explicitly added to an existing same-kind series or used to
+create a series through the idempotent setup endpoint, without a schedule.
+Evidence-based suggestions can be dismissed independently of documents
+marked not recurring; each saved decision can be restored. These decisions do
+not alter reviewed membership or coverage. AI analysis rejects selected
+documents marked not recurring until all applicable exclusions are restored
+or those documents are deselected.
+The workspace provides an explicit, reversible OWL-only category edit.
+The directory can search, group and filter by category, including uncategorized
+correspondents. Source decisions have an impact preview and reject stale source
+or schedule revisions before confirmation. Waiting for history retains the
+existing monitoring state, including one-time items; it does not restart
+monitoring previously stopped by a no-series decision. Existing waiting records
+retain their previous unmonitored state on migration. Clearing a no-series
+decision reopens review but does not automatically restart monitoring.
+
+The workspace also shows action updates and payment-check evidence for current
+Paperless documents, scoped by document ID rather than correspondent or payee
+names. Possible matches remain unconfirmed; recorded matches do not complete
+actions. The latest shown is by update, observation or recording time, and
+transaction dates are labeled separately. Direct document checks and PAY action
+checks and cached Paperless PAID-tag observations are included, but check
+availability and freshness are not evaluated; evidence may be stale. Other
+actions, other payment sources and notification
+activity may exist outside this view. Failure to load is shown explicitly.
+
+Tyrion relationship review is exposed alongside the correspondent workspace and
+uses the existing external-signal feed and relationship endpoint. A relationship
+may link a Paperless correspondent and zero or more existing series and
+expectations independently. `series_ids` and `expectation_ids` are optional
+lists; every selected record must belong to the selected correspondent.
+Saving or removing a link does not create, modify, or enable its series or
+expectation policy. The preview names additions and removals before saving.
+Tyrion account suffixes remain display evidence, not correspondent identity;
+payment and completed-action summaries are not supplied by this signal feed.
+
+The design interview selected:
+
+- correspondent-first navigation, useful for setup and ongoing review;
+- an actionable list, with timelines only inside a correspondent; and
+- suggested matching plus reviewed rules and bulk decisions with impact preview.
+
+The directory groups by category, review state or recent activity, and filters
+by category, review or monitoring, activity type and activity date. Warnings
+include source and series issues, pending setup and due-soon periods;
+correspondent review and at-least-one-monitored-series are separate filters.
+Received documents may be assigned, suggested or unassigned. In the prototype,
+type and date must match the same shown event, using the synthetic as-of date;
+the filters select correspondents rather than individual series. Archive document counts are not
+reviewed-member counts. Each correspondent lists its series directly, with
+series-specific missing, overlap, match and monitoring/setup statuses. A
+correspondent-level review remains distinct. "No issues shown" means only
+that this prototype has no shown issue, not that coverage has been verified.
+Latest document arrivals, possible payments, posted
+payment evidence and operator-confirmed paid actions are separate signals.
+Payment matching never completes a PAY action or fulfills a document period.
+Unknown payment or notification evidence must not be presented as absent.
+
+One **Analyze documents** action offers all shown fixture documents, selected
+documents (including hidden selections), or recent documents. Optional account
+OCR belongs in that same scoped action. Analysis produces reviewed suggestions,
+not automatic series membership, account identity, metadata writes or policy
+confirmation. Failure preserves the scope for retry. Existing members remain
+intact; account/type/period conflicts block confident assignment. All analysis
+is synthetic, including rules and acquisition outcomes. Document titles are
+displayed and searchable but do not influence this prototype's suggestions.
+The proposed implementation should likewise exclude titles from matching, or
+give them negligible weight if a justified use emerges; production behavior
+has not been established by this prototype.
+
+Issue coverage is documented in the mockup's **Design decisions** view:
+[#477](https://github.com/rsocko/owl/issues/477) visual series/evidence,
+[#476](https://github.com/rsocko/owl/issues/476) scoped cleanup and renewed activity,
+[#475](https://github.com/rsocko/owl/issues/475) cadence timelines,
+[#474](https://github.com/rsocko/owl/issues/474) invoice matching suggestions,
+[#455](https://github.com/rsocko/owl/issues/455) readable names,
+[#454](https://github.com/rsocko/owl/issues/454) user-led setup,
+[#453](https://github.com/rsocko/owl/issues/453) delivery metadata, and
+[#439](https://github.com/rsocko/owl/issues/439) correspondent category.
+The production correspondent category affects OWL grouping only. Paperless tag
+writeback is not available in the production workspace; the prototype only
+simulates an optional preview of that operation. A category does not establish
+a payment/payee relationship.
+
+Starting from a Tyrion financial account proposes an account-to-Paperless
+correspondent relationship for review before expectation setup. It is not a
+Tyrion or Monarch payee-to-correspondent mapping; that would be a separate,
+not-yet-modeled relationship.
+
+Production gates remain: preserve period metadata on membership edits, validate
+calendar evaluation and single-counted grace, define durable rule and
+delivery metadata storage, integrate real Action Review/payment evidence, and
+make multi-series/policy/link mutations recoverable. Navigation links prefill
+the existing wizard but do not share mutable prototype state between pages.
+
+The Inbox/document-first assignment study and this source-first study share
+**Confirm membership** for accepting a suggested series assignment.
+**Choose another** selects a destination for an unassigned document;
+**Reassign** changes an existing membership; **Dismiss suggestion** is
+candidate-scoped, not a declaration that no series is relevant.
+Membership confirmation does not fulfill coverage. A separate **Confirm period
+match** step chooses a confirmed qualifying member as primary evidence for one
+occurrence. Overlapping evidence can remain, while the period counts once.
+Primary designation and multi-document coverage are stored per schedule.
+Document-first and multi-document review remain different entry points, with
+shared verbs and consequences.
 
 ## Why the current model must change
 
@@ -122,12 +344,158 @@ An expectation may refer to a reviewed series, but series membership does not
 imply monitoring. Irregular series can remain useful for classification and
 filing without generating missing-document findings.
 
+#### Guided setup API
+
+`POST /api/series/setup` accepts `request_id`, `series` (the existing series
+create shape), optional `expectation` (expectation policy fields without
+`source_correspondent_id`, `kind`, or `series_id`), optional
+`standalone_expectation_id`, and optional `disposition` (`expectations_configured`
+or null). `expectation` and `standalone_expectation_id` are mutually exclusive.
+When the ID is supplied, the existing standalone expectation is attached to the
+new series in the same transaction, with source and kind checked. It returns 201
+with `{series, expectation}`, including the attached expectation when applicable.
+The source and kind are inherited from the series. Series, policy, and any
+requested disposition commit together; source disposition is otherwise unchanged.
+Document membership does not confirm a coverage period.
+
+Use a unique, stable request ID for each submission. Repeating the normalized
+request returns the original response; reusing the ID for different data returns
+409. `GET /api/series/setup-requests/{request_id}` recovers the original response,
+or returns 404 if no submission committed. IDs are scoped to a Paperless
+deployment. Selected documents must still belong to the source and cannot
+already belong to another reviewed series.
+
+`POST /api/series/{series_id}/attach-expectation` accepts
+`{expectation_id}` and returns the attached expectation. It accepts a standalone
+expectation only when the target has no policies and source and kind match.
+Repeating the same attachment is safe. Policy fields, external links, and
+existing coverage fulfillment remain intact; attachment does not assign members
+or periods. Other schedules are never merged or deleted.
+
+Guided setup requires an explicitly selected first due month for new quarterly
+and annual cadence policies (`cadence.anchor = {version: 1, month: 1..12}`),
+and rejects monitored cadence policies with both cadence and expectation grace
+set (422). Existing standalone policies can be attached unchanged. Unanchored
+legacy schedules retain their timing and show that schedule review is needed;
+editing other settings does not infer a month. Legacy quarter calendar rules
+require separate policy review. Previously completed setup requests remain
+retryable and recoverable. The evaluator currently applies both grace fields.
+
+Each schedule can record `covered_period_convention` as `start_date`,
+`end_date`, or `ask_me`. Guided setup requires an explicit choice; existing
+schedules retain a null convention until reviewed. The convention only suggests
+a period from a manually entered complete covered-date range, never from the
+Paperless document date, and never confirms a match. Suggestions are currently
+limited to monthly cadences without a separate calendar rule, and ranges
+shorter than one cadence cycle. Quarterly and annual occurrence keys identify
+the anchored due cycle, but the schedule does not specify how that cycle maps
+to covered dates; an operator must select the period manually. The entered
+dates are not yet saved; covered-date extraction and durable confirmation are
+separate integrations.
+
+The guided UI is available alongside the existing editor at
+`/sources/:correspondentId/series/new`. A standalone schedule can be reviewed
+at `/sources/:correspondentId/series/review/:expectationId`, and individual
+series settings at `/coverage/series/:seriesId/settings`. The submitted request
+is retained in the browser tab only while its result is uncertain; unsubmitted
+wizard choices are not saved. Source activation is explicit because it may
+enable other existing schedules. Recognition choices are stored, but the
+current coverage evaluator does not enforce their flags.
+
+The guided transaction checks for existing same-source document membership at
+save time. It does not impose global exclusivity: legacy split and merge
+currently depend on temporary overlap across separate calls, and other legacy
+membership mutations can introduce later conflicts. Replacing those operations
+requires a separate atomic correction workflow that preserves period history.
+
 ### Coverage
 
 Coverage is the evaluated state of expected occurrences. It answers whether a
 qualifying document arrived for a period or deadline and what needs attention.
 **Statements** becomes a category filter within Document Coverage rather than
 the name of the overall monitoring product.
+
+A missing occurrence can be skipped only by an explicit user action.
+`POST /coverage/occurrences/{id}/skip` records that decision; repeating the
+request is safe. The occurrence remains in coverage with state `skipped`, which
+suppresses only its missing-document warning and never represents received
+evidence. `DELETE /coverage/occurrences/{id}/skip` reverses the decision and
+recalculates the occurrence. Skipping any state other than `missing` conflicts;
+existing document fulfillment, schedules, series membership and grace
+extensions remain independent and unchanged.
+
+Period matching does not add, move, or remove series membership. A coverage
+match requires the document to already be a member of the expectation's
+series; cross-series membership conflicts require separate membership review.
+Each schedule requires its own period confirmation. The migration snapshots
+legacy shared series-period matches only for schedules that existed at migration,
+without changing membership, occurrence history, or policy. Schema version 5
+stores all period documents per schedule and preserves existing primary choices
+and human-confirmation evidence. If legacy records contain multiple candidates
+without a recorded primary, they remain available for review without choosing one.
+Schedules added later do not inherit those matches. Stop all older OWL instances before upgrading;
+an already-running older instance does not understand the new match storage.
+Replacing a schedule's confirmed document
+requires `replace_existing: true` on coverage reassignment; the confirmation
+history remains recorded. The series-period endpoint cannot confirm a schedule,
+and membership correction requires explicit resolution of each affected schedule
+match, including additional documents that are not primary. Removing a primary
+does not automatically promote another document. Moving a document between
+periods of the same schedule is also blocked pending that workflow.
+
+New period confirmations review current Paperless metadata. Required tag and
+document type IDs are compared directly; known conflicts require explicit
+acknowledgment of the specific observed conflicts. A changed conflict must be
+reviewed again. The decision and available evidence are recorded in an audit
+event. A missing or invalid document, correspondent, date, required tag or
+type is unverified. Document kind and covered period remain unverified when
+their matching flags are enabled because no authoritative mapping exists.
+Unverified proposals are retained for review, not counted as fulfilled or
+missing. A prior confirmation remains intact while a replacement is pending.
+Rechecking or discarding a proposal is explicit, and membership changes
+cannot silently remove a document with a pending proposal. An operator may
+instead explicitly confirm receipt for one schedule and period even when
+evidence is unavailable. This is labeled "Confirmed by you", not verified.
+Optional covered dates and the recognition evidence are saved with the
+decision; they are not inferred from the Paperless document date. Known
+conflicts still require acknowledgment. On a subsequent coverage refresh,
+changes or unavailability in the captured Paperless metadata, rule, or
+covered-date extraction snapshot flag the confirmation for review without
+removing it. Extraction candidates are advisory, not verified; stale or
+unavailable results cannot be selected. A changed extraction revision requires
+a fresh review before confirmation; truncation warnings remain part of the
+snapshot and are shown during review. The drawer summarizes the saved
+evidence as it appeared at confirmation and offers an optional document
+preview; opening the preview does not confirm a match. Existing confirmations
+are not reinterpreted. Schema version 4 adds human-confirmation storage.
+When adding another document or changing the primary, review and explicitly
+confirm each selected document for that schedule; acknowledge its conflicts
+separately. The period still counts only once.
+
+Recurring policies may carry grace in both the cadence window and the
+expectation-level field. Existing policies keep their additive evaluation,
+including equal values: the stored data has no provenance to distinguish a
+duplicated value from two independently intended windows, so no automatic
+deduplication or migration is safe. New setup should write a chosen grace to
+only one field (for example, `cadence.grace_period_days = 0` and the chosen
+value in `grace_period_days`). Distinct windows remain additive, and no stored
+policy values or history are rewritten.
+
+Quarterly and annual cadence anchors use the versioned
+`cadence.anchor = { "version": 1, "month": 1..12 }` contract. The month is the
+first due month; the cadence repeats every three or twelve months, respectively,
+using `expected_day` in each period. Monthly cadences do not take an anchor.
+New anchored schedules retain the same period dates when the evaluation
+horizon changes.
+
+Legacy quarterly and annual cadences without an anchor retain their existing
+horizon-relative evaluation and expose `schedule_review_required: true` on the
+expectation and its coverage occurrences. The expectation signal remains
+available even when no occurrence is in the current horizon. Explicit
+`annual_month` and `tax_year` calendar rules continue to use their existing
+calendar month and are not flagged for review; a `quarter` calendar rule is not
+interpreted as a cadence anchor and remains review-required. The evaluator does
+not infer an anchor or rewrite historical schedules.
 
 ## Source review model
 
@@ -220,8 +588,12 @@ authoritative for the reviewed mapping and document policy.
 Source discovery reads stored account metadata and extracts masked account suffixes
 from existing Paperless OCR text without running individual document analysis,
 invoking an LLM, or writing metadata back to Paperless. Conflicting OCR identifiers
-remain unresolved. Account evidence outranks generic filing-title variants;
-annual summaries and notices remain distinct from regular statements.
+remain unresolved. Discovery groups by document type and available account
+evidence rather than title similarity. A recognizable account suffix in a title
+is evidence, not proof of identity; conflicting suffixes and documents with
+unknown accounts remain separate. Annual summaries and notices remain distinct
+from regular statements. Likely recurring series, especially statements, appear
+before receipts; receipts are still candidates.
 
 The confidence shown on a detected group describes **cadence**, not account
 identity. Inspect the document evidence before confirming a relationship.
@@ -233,6 +605,22 @@ documents to an existing reviewed series. Confirmed membership survives later
 analysis, including deliberate grouping across replacement-card suffixes.
 Different suffixes are never automatically inferred to be the same account.
 
+Source analysis accepts full history, an explicit selection of document IDs, or
+a requested number of recent documents. Recent selection orders document dates
+descending, then IDs descending to break ties. If an external signal is supplied,
+recent selection is applied after signal filtering; selected IDs outside the
+source or signal are rejected. Scoped results do not replace the cached
+full-history analysis or modify reviewed membership.
+
+Dismiss a suggested candidate to suppress that candidate identity without
+excluding its documents from other candidates. Separately, mark a document as
+not recurring or not in a series to exclude it from future suggestions. Both
+decisions can be listed and restored independently; reviewed membership takes
+precedence over either decision. Existing legacy document exclusions remain
+in effect and can be restored without erasing manual grouping decisions.
+The older analysis dismissal endpoint retains its legacy document-exclusion
+behavior for existing clients.
+
 Both source review and the membership editor show document titles, dates, types,
 tags, masked account evidence, and uncropped 96-by-116-pixel thumbnails. **Open**
 uses a right-side preview with previous/next navigation; **New tab** remains an
@@ -243,6 +631,16 @@ documents by title, date, type, tag, account suffix, or ID. Selection and previe
 replace the ID-only add field. Appending is transactional and idempotent, preserves
 existing members, rejects documents from another source or reviewed series,
 invalidates cached detection, and does not change expectation policy.
+
+Membership corrections preview each affected schedule match, including matches
+on retired schedules. Each must be explicitly cleared; a match cannot move to
+another schedule, where confirmation is a separate decision. Legacy member period
+metadata is reviewed separately and can be cleared or moved to an unoccupied
+destination. Pending recognition reviews block correction until resolved.
+Remove, move, split, and membership merge apply atomically; a stale preview is
+rejected. Original details and resolutions remain in correction history, and
+unaffected matches are preserved. A membership merge leaves the source series
+and its expectation policy in place.
 
 ### Reconcile an external signal
 
@@ -272,8 +670,8 @@ invalidates cached detection, and does not change expectation policy.
 2. Review missing, late, due-soon, fulfilled, or intentionally unmonitored
    occurrences.
 3. Inspect the expectation and recent documents.
-4. Retrieve the document, extend the grace period, reassign a near match,
-   correct policy, or retire the expectation.
+4. Retrieve the document, explicitly skip a missing period, extend the grace
+   period, reassign a near match, correct policy, or retire the expectation.
 5. Verify that a newly ingested Paperless document fulfills the occurrence.
 
 ## Navigation and route intent

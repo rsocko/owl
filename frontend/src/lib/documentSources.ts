@@ -29,8 +29,10 @@ export type CoverageState =
   | 'upcoming'
   | 'due_soon'
   | 'missing'
+  | 'unverified'
   | 'fulfilled'
   | 'fulfilled_late'
+  | 'skipped'
   | 'unmonitored'
   | 'cancelled';
 
@@ -43,6 +45,8 @@ export interface DocumentSource {
   reopen_reasons: ReopenReason[];
   waiting_revisit_date?: string | null;
   aliases: string[];
+  category?: string | null;
+  waiting_monitoring_enabled?: boolean;
   notes?: string | null;
   last_evidence_at?: string | null;
   last_reviewed_at?: string | null;
@@ -116,6 +120,37 @@ export interface SourceDocument {
   account_identifier_source?: 'stored' | 'extracted' | 'extraction_failed' | null;
 }
 
+export const CALENDAR_MONTHS = [
+  'January', 'February', 'March', 'April', 'May', 'June',
+  'July', 'August', 'September', 'October', 'November', 'December',
+] as const;
+
+export interface CorrespondentActivity {
+  action: ActivityAction | null;
+  completed_action: ActivityAction | null;
+  possible_payment: ActivityPayment | null;
+  recorded_payment: ActivityPayment | null;
+  paid_tag: { document_id: number; observed_at: string | null; refresh_failed: boolean } | null;
+}
+
+interface ActivityAction {
+  action_id: number;
+  document_id: number;
+  title: string;
+  action_type: string;
+  status: string;
+  observed_at: string | null;
+}
+
+interface ActivityPayment {
+  action_id: number | null;
+  document_id: number;
+  status: string | null;
+  transaction_date: string | null;
+  observed_at: string | null;
+  source: 'action_payment_check' | 'document_payment_check';
+}
+
 export interface DocumentExpectation {
   id: string;
   source_correspondent_id: number;
@@ -124,11 +159,15 @@ export interface DocumentExpectation {
   kind: DocumentKind;
   expectation_mode: ExpectationMode;
   status: 'suggested' | 'confirmed' | 'dismissed' | 'retired';
+  schedule_review_required?: boolean;
+  covered_period_convention?: 'start_date' | 'end_date' | 'ask_me' | null;
+  updated_at?: string;
   cadence?: {
     frequency: 'monthly' | 'quarterly' | 'annual';
     expected_day?: number | null;
     availability_delay_days: number;
     grace_period_days: number;
+    anchor?: { version: 1; month: number } | null;
   } | null;
   calendar_rule?: {
     rule_type: string;
@@ -167,6 +206,7 @@ export interface DocumentExpectation {
 export interface ExternalSignalRelationship {
   signal_id: string;
   source_correspondent_id?: number | null;
+  series_ids: string[];
   expectation_ids: string[];
   resolution: 'unresolved' | 'linked' | 'not_expected' | 'deferred';
   safe_label?: string | null;
@@ -213,7 +253,11 @@ export interface CoverageOccurrence {
   state: CoverageState;
   fulfilled_document_id?: number | null;
   fulfilled_at?: string | null;
+  pending_document_id?: number | null;
+  confirmed_by_user?: boolean;
+  confirmation_review_required?: boolean;
   evaluated_at: string;
+  schedule_review_required?: boolean;
 }
 
 export interface CoveragePeriodReview extends CoverageOccurrence {
@@ -225,6 +269,64 @@ export interface CoverageOccurrenceDetail {
   expectation: DocumentExpectation;
   series?: DocumentSeries | null;
   recent_document_ids: number[];
+  human_confirmation?: {
+    document_id: number;
+    covered_start: string | null;
+    covered_end: string | null;
+    evidence: {
+      rule?: {
+        match_series?: boolean;
+        match_kind?: boolean;
+        match_calendar_period?: boolean;
+        required_tag_ids?: number[];
+        required_document_type_id?: number | null;
+      };
+      review?: RecognitionReview;
+      acknowledged_conflicts?: RecognitionConflict[];
+      paperless?: {
+        correspondent?: unknown;
+        created?: unknown;
+        created_date?: unknown;
+        tags?: unknown;
+        document_type?: unknown;
+      } | null;
+    };
+    review_required: boolean;
+    updated_at: string;
+  } | null;
+  pending_match?: {
+    document_id: number;
+    document_date: string | null;
+    recognition: RecognitionReview;
+    updated_at: string;
+  } | null;
+}
+
+export interface RecognitionConflict {
+  code: 'required_tags' | 'document_type';
+  expected: number | number[];
+  actual: number | number[] | null;
+}
+
+export interface RecognitionReview {
+  conflicts: RecognitionConflict[];
+  unverified: string[];
+  evidence?: {
+    covered_dates?: {
+      input_revision: string | null;
+      freshness: 'not_analyzed' | 'fresh' | 'stale' | 'unavailable';
+      status?: 'conclusive' | 'ambiguous' | 'unavailable' | 'error';
+      ocr_truncated?: boolean;
+      model_input_truncated?: boolean;
+      candidates: {
+        start_date: string | null;
+        end_date: string | null;
+        source: 'structured' | 'ocr' | 'llm';
+        confidence: 'high' | 'medium' | 'low';
+        evidence: string;
+      }[];
+    };
+  };
 }
 
 export interface CoverageNearMatch {

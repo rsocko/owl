@@ -138,6 +138,7 @@ vi.mock('../lib/api', async (importOriginal) => ({
       relationshipCandidates: relationshipCandidatesMock,
       relationshipMetadata: relationshipMetadataMock,
       relationshipDismissals: relationshipDismissalsMock,
+      duplicateSuggestions: vi.fn().mockResolvedValue({ matches: null, fetched_at: null, stale: false, limited: false, last_check_failed: false }),
       dismissRelationship: dismissRelationshipMock,
       restoreRelationship: restoreRelationshipMock,
     },
@@ -394,6 +395,10 @@ describe('DocumentWorkspace actions mode', () => {
       bill_date: '2026-10-10',
       idempotency_key: 'owl-document-payment-check:404:1',
     })));
+    expect(await screen.findByText('8 days after document date')).toBeInTheDocument();
+    expect(screen.getByText('8 days after document date').parentElement).toHaveTextContent('10/18/2026');
+    fireEvent.change(screen.getByLabelText('Document date'), { target: { value: '2026-10-17' } });
+    expect(screen.getByText('8 days after document date')).toBeInTheDocument();
     fireEvent.click(await screen.findByRole('button', { name: 'Confirm evidence' }));
     await waitFor(() => expect(reviewDocumentPaymentMock).toHaveBeenCalledWith(404, expect.objectContaining({
       action: 'confirm',
@@ -401,6 +406,7 @@ describe('DocumentWorkspace actions mode', () => {
       revision: 2,
     })));
     expect(await screen.findByText('Confirmed evidence links')).toBeInTheDocument();
+    expect(screen.getByText(/City Utilities · \$82.45 · 10\/18\/2026 · posted/)).toBeInTheDocument();
     expect(createActionMock).not.toHaveBeenCalled();
   });
 
@@ -603,6 +609,7 @@ describe('DocumentWorkspace actions mode', () => {
       document_payment_check: {
         state: 'posted_match',
         revision: 2,
+        criteria: { bill_date: '2026-10-10' },
         candidates: [{
           id: 'transaction-document-only',
           payee: 'City Utilities',
@@ -626,6 +633,7 @@ describe('DocumentWorkspace actions mode', () => {
       document_payment_check: {
         state: 'posted_match',
         revision: 3,
+        criteria: { bill_date: '2026-10-10' },
         candidates: [{
           id: 'transaction-document-only',
           payee: 'City Utilities',
@@ -913,7 +921,7 @@ describe('DocumentWorkspace actions mode', () => {
     expect(screen.queryByText(/Receipts are supporting evidence/)).not.toBeInTheDocument();
     expect(screen.queryByText('Receipt 405')).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'View Linked receipt' }));
-    expect(screen.getByRole('link', { name: 'PDF in new tab' })).toHaveAttribute('href', '/preview/303');
+    expect(screen.getByRole('link', { name: 'PDF in new tab' })).toHaveAttribute('href', '/preview/303#page=1&view=FitH');
     expect(screen.getByRole('link', { name: 'Open in OWL' })).toHaveAttribute('href', '/document-views/303');
     expect(await screen.findByRole('link', { name: 'Open in Paperless' })).toHaveAttribute(
       'href', 'https://paperless.test/documents/303/details',
@@ -953,11 +961,11 @@ describe('DocumentWorkspace actions mode', () => {
     }] });
     const workspace = renderWorkspace();
     fireEvent.click(await screen.findByText('Review documents (1 linked, 0 suggested)'));
-    expect(screen.getByText('Linked receipt').closest('article')).toHaveClass('payment-receipt-linked');
+    expect((await screen.findByText('Linked receipt')).closest('article')).toHaveClass('payment-receipt-linked');
     workspace.unmount();
     renderWorkspace();
     fireEvent.click(await screen.findByText('Review documents (1 linked, 0 suggested)'));
-    const card = screen.getByText('Linked receipt').closest('article')!;
+    const card = (await screen.findByText('Linked receipt')).closest('article')!;
     expect(card).toHaveClass('payment-receipt-linked');
     expect(within(card).getByText('Linked')).toBeInTheDocument();
   });
@@ -1170,7 +1178,7 @@ describe('DocumentWorkspace actions mode', () => {
   it('formats transaction dates and expands long account names without hiding pending status', async () => {
     actionsMock.mockResolvedValue({ actions: actions.map((action) => action.id === 1 ? { ...action, obligation_id: 'obligation-1' } : action), total: actions.length });
     const accountName = 'Example Financial Cooperative Rewards Credit Card';
-    paymentCheckMock.mockResolvedValue({ payment_check: { state: 'partial_payment', revision: 'v1', candidates: [
+    paymentCheckMock.mockResolvedValue({ payment_check: { state: 'partial_payment', revision: 'v1', search_context: { due_date: '2026-11-17', bill_date: '2026-10-01' }, candidates: [
       { id: 'posted', payee: 'Posted purchase', transaction_date: '2026-12-17', status: 'posted', account_display_name: accountName, account_last_four: '0000' },
       { id: 'pending', payee: 'Pending purchase', transaction_date: '2026-01-02', status: 'pending', account_display_name: 'Checking' },
       { id: 'missing', payee: 'Unknown purchase', status: null },
@@ -1179,6 +1187,7 @@ describe('DocumentWorkspace actions mode', () => {
     fireEvent.click(await screen.findByText('Review 3 transactions'));
     const results = screen.getByRole('region', { name: 'Payment candidates' });
     expect(within(results).getByText('12/17/2026')).toBeInTheDocument();
+    expect(within(results).getByText('30 days after due date')).toHaveClass('caution');
     expect(within(results).queryByText('posted')).not.toBeInTheDocument();
     expect(within(results).getByText(/1\/2\/2026/)).toHaveTextContent('pending');
     expect(within(results).getByText(/unknown/)).toHaveTextContent('Not provided');
@@ -1658,7 +1667,7 @@ describe('DocumentWorkspace actions mode', () => {
     expect(within(evidence).queryByText(/PAID tag ·/)).not.toBeInTheDocument();
     expect(within(evidence).queryByText('Obligation settled')).not.toBeInTheDocument();
     fireEvent.click(within(evidence).getByRole('button', { name: 'View Bill copy' }));
-    expect(await screen.findByRole('link', { name: 'PDF in new tab' })).toHaveAttribute('href', '/preview/202');
+    expect(await screen.findByRole('link', { name: 'PDF in new tab' })).toHaveAttribute('href', '/preview/202#page=1&view=FitH');
     fireEvent.click(screen.getByTitle('Close (Esc)'));
     expect(updateActionMock).not.toHaveBeenCalled();
     fireEvent.click(within(evidence).getByRole('button', { name: 'Mark done' }));
@@ -2324,6 +2333,15 @@ describe('DocumentWorkspace actions mode', () => {
     await screen.findByRole('button', { name: 'Move back to Pending' });
     expect(screen.getByRole('button', { name: /Utility bill/ })).toHaveAttribute('aria-current', 'true');
     expect(screen.getByRole('heading', { name: 'Utility bill' })).toBeInTheDocument();
+  });
+
+  it('flags OCR concerns on the action document tab', async () => {
+    ocrDocumentDetailMock.mockResolvedValue({
+      document_id: 101, review_status: 'FAILED', reasons: [],
+    });
+    renderWorkspace();
+    expect(await screen.findByRole('tab', { name: 'OCR, needs review' })).toBeInTheDocument();
+    expect(updateActionMock).not.toHaveBeenCalled();
   });
 
   it('uses the shared authoritative OCR summary without changing action lifecycle', async () => {

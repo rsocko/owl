@@ -8,6 +8,7 @@ import type { DocumentSeries } from '../lib/documentSources';
 import WorkspaceQueueControls from './document-workspace/WorkspaceQueueControls';
 import { formatDocumentCurrency } from '../lib/currency';
 import { useCurrencySettings } from './CurrencySettings';
+import { useOcrIndicators } from '../hooks/useOcrIndicators';
 import '../styles/document-browser.css';
 
 type Named = { id: number; name: string };
@@ -115,7 +116,7 @@ function DocumentThumbnail({ document, target }: { document: Document; target: s
   </Link>;
 }
 
-function DocumentQueueItem({ document, selected, correspondent, documentType, tagNames, tagColours, needsAttention, onSelect }: {
+function DocumentQueueItem({ document, selected, correspondent, documentType, tagNames, tagColours, needsAttention, ocrAttention, onSelect }: {
   document: Document;
   selected: boolean;
   correspondent: string;
@@ -123,6 +124,7 @@ function DocumentQueueItem({ document, selected, correspondent, documentType, ta
   tagNames: Map<number, string>;
   tagColours: Map<number, string | undefined>;
   needsAttention: boolean;
+  ocrAttention: boolean;
   onSelect: () => void;
 }) {
   const { defaultCurrency } = useCurrencySettings();
@@ -139,6 +141,7 @@ function DocumentQueueItem({ document, selected, correspondent, documentType, ta
         {document.created || 'No created date'}
       </time>
       {needsAttention ? <small>Needs attention · Open OWL action</small> : null}
+      {ocrAttention ? <small>OCR needs review</small> : null}
       {paidTag ? <small>PAID tag in Paperless</small> : paidField ? <small>Paid · Paperless field</small> : null}
       {fields.map((field) => <small key={`${field.label}-${String(field.value)}`}>{field.label}: {field.label === 'Amount'
         ? formatDocumentCurrency(String(field.value), document.currency, defaultCurrency) || String(field.value) : String(field.value)}</small>)}
@@ -268,6 +271,7 @@ export default function DocumentBrowser() {
         ? splitDocuments
         : page?.results ?? EMPTY_DOCUMENTS
     : page?.results ?? EMPTY_DOCUMENTS;
+  const ocrIndicators = useOcrIndicators(groupingDocuments.map((item) => item.id));
   const groupingKey = `${loadedQuery}|${groupBy}|${groupingDocuments.map((item) => item.id).join(',')}`;
   useEffect(() => {
     let active = true;
@@ -704,6 +708,7 @@ export default function DocumentBrowser() {
           </div>
           {layout !== 'split' && pageError ? <div role="alert"><p>{pageError}</p><button className="btn" onClick={() => setPageRevision((current) => current + 1)}>Retry documents</button></div> : null}
           {indicatorError ? <p role="status">{indicatorError} <button type="button" className="btn" onClick={() => setIndicatorRevision((current) => current + 1)}>Retry</button></p> : null}
+          {ocrIndicators.error ? <p role="status">OCR indicators are unavailable. <button type="button" className="btn" onClick={ocrIndicators.retry}>Retry OCR indicators</button></p> : null}
           {(layout === 'list' || layout === 'split') && groupingLoading ? <p role="status">Loading group information…</p> : null}
           {(layout === 'list' || layout === 'split') && groupingError ? <p role="alert">
             Group information unavailable; showing ungrouped results. {groupingError}{' '}
@@ -731,6 +736,7 @@ export default function DocumentBrowser() {
               <div className="browser-document-body">
                 <Link className="browser-document-title" to={`/document-views/${document.id}${requestQuery ? `?${requestQuery}` : ''}`}>{document.title}</Link>
                 {attention.includes(document.id) ? <p className="browser-attention">Needs attention · Open OWL action</p> : null}
+                {ocrIndicators.attention.has(document.id) ? <p className="browser-attention">OCR needs review</p> : null}
                 <p>{document.created || 'Date not set'}{document.document_type ? ` · ${names.types.get(document.document_type) || `Type #${document.document_type}`}` : ''}</p>
                 {document.correspondent ? <Link to={`/sources/${document.correspondent}`}>{names.correspondents.get(document.correspondent) || `Correspondent #${document.correspondent}`}</Link> : null}
                 {paidTag ? <p>PAID tag in Paperless</p> : paidField ? <p>Paid · Paperless field</p> : null}
@@ -796,6 +802,7 @@ export default function DocumentBrowser() {
                     correspondent={document.correspondent ? names.correspondents.get(document.correspondent) || `Correspondent #${document.correspondent}` : 'Correspondent not set'}
                     documentType={document.document_type ? names.types.get(document.document_type) || `Type #${document.document_type}` : 'Type not set'}
                     tagNames={names.tags} tagColours={names.tagColours} needsAttention={attention.includes(document.id)}
+                    ocrAttention={ocrIndicators.attention.has(document.id)}
                     onSelect={() => { if (document.id !== selectedDocument && canLeaveDetail()) setSelectedDocument(document.id); }}
                   />)}
                 </div>

@@ -750,6 +750,14 @@ class PaperlessClient:
             client, "/api/documents/", params, limit=limit, on_progress=on_progress
         )
 
+    async def list_documents_with_tag_id(self, tag_id: int) -> list[dict]:
+        """List documents bearing an existing tag, without resolving its name."""
+        if tag_id <= 0:
+            raise PaperlessError("tag_id must be positive")
+        return await self._paginate(
+            self._get_client(), "/api/documents/", {"tags__id__in": str(tag_id)}
+        )
+
     async def search_documents_by_content(
         self,
         reference: str,
@@ -1602,6 +1610,21 @@ class PaperlessClient:
                 status_code=None,
             )
         return task_id
+
+    async def submit_document_tag_edit(
+        self, document_id: int, tag_id: int, *, remove: bool = False
+    ) -> httpx.Response:
+        """Submit one tag-only bulk operation without retrying an uncertain write."""
+        return await self._request(
+            "POST",
+            "/api/documents/bulk_edit/",
+            json={
+                "documents": [document_id],
+                "method": "remove_tag" if remove else "add_tag",
+                "parameters": {"tag": tag_id},
+            },
+            max_attempts=1,
+        )
 
     async def get_task(self, task_id: str) -> dict[str, Any] | None:
         """Fetch one Paperless task's status by its Celery task id.

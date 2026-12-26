@@ -1,0 +1,68 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>OWL - Correspondents and series</title>
+  <link rel="stylesheet" href="correspondents.css">
+  <script src="correspondents.js" defer></script>
+</head>
+<body>
+  <a class="skip" href="#main">Skip to workspace</a>
+  <div class="prototype"><strong>Design prototype</strong> Synthetic evidence as of Dec 25, 2026. No OWL, Paperless, Tyrion or LLM requests. Changes last until reload.
+    <a href="../index.html">All mockups</a><a href="index.html">Previous Sources</a><a href="document-coverage.html">Previous Coverage</a>
+  </div>
+  <header class="nav"><strong>OWL</strong><nav aria-label="Workspace"><button data-route="directory" aria-current="page">Correspondents</button><button data-route="attention">All attention <span id="attention-count"></span></button><button data-route="accounts">Tyrion relationships</button></nav><button data-route="map">Design decisions</button></header>
+  <main id="main" tabindex="-1">
+    <section id="directory">
+      <header class="page-heading"><div><h1>Correspondents</h1><p>Find a correspondent to set up, review or manage its document series.</p></div><a class="button primary" href="guided-series.html">Set up a series</a></header>
+      <div class="toolbar">
+        <label class="search">Search correspondents or series<input id="search" type="search" placeholder="Name, series, account ending or category"></label>
+        <label>Group by<select id="group-by"><option value="activity">Latest activity</option><option value="category">Category</option><option value="">No grouping</option><option value="status">Correspondent review state</option></select></label>
+        <label>Category<select id="category-filter"><option value="">All categories</option><option>Financial</option><option>Utilities</option><option>Insurance</option><option>Uncategorized</option></select></label>
+        <label class="show-filter">Show correspondents<select id="status-filter"><option value="">Current and older</option><option value="attention">With warnings or review</option><option value="review">Correspondent review needed</option><option value="monitored_series">At least one monitored series</option><option value="waiting">Revisit later</option><option value="not_expected">No series expected</option></select></label>
+        <label>Activity type<select id="activity-filter"><option value="">All activity</option><option value="new_document">Document received</option><option value="possible_payment">Possible payment</option><option value="payment_made">Payment made</option><option value="paid">Paid / operator confirmed</option></select></label>
+        <label>Activity date<select id="activity-date"><option value="">Any date shown</option><option value="7">Past 7 days</option><option value="30">Past 30 days</option><option value="year">This year</option></select></label>
+        <button id="clear-filters">Clear filters</button>
+      </div>
+      <details class="filter-help"><summary>What do these filters mean?</summary>
+        <p>Filters select correspondents, not individual series. Options can overlap. “Current and older” hides correspondents marked no series expected unless included below.</p>
+        <ul><li><strong>Warnings or review:</strong> any shown source or series issue, pending setup or due-soon period.</li><li><strong>Correspondent review needed:</strong> a source-level decision, not every series warning.</li><li><strong>At least one monitored series:</strong> another series may have alerts off.</li><li><strong>Revisit later:</strong> source review is deferred; existing monitoring can continue.</li><li><strong>No series expected:</strong> a correspondent-wide decision; existing documents remain.</li><li><strong>Document received:</strong> a correspondent received a document, whether assigned, suggested or unassigned.</li></ul>
+      </details>
+      <details class="advanced"><summary>More filters and older activity</summary><label><input id="include-old" type="checkbox" checked> Include older correspondents (before 2026)</label><label><input id="include-closed" type="checkbox"> Include correspondents marked no series expected</label><label><input id="only-reemerged" type="checkbox"> Renewed activity after an inactive period</label><p>Recent correspondents appear first within each group. Older history remains available.</p><button id="simulate-reemerged">Prototype: simulate new document on an old account</button></details>
+      <p id="filter-summary" class="hint" role="status"></p>
+      <div class="table-scroll"><table class="directory-table"><thead><tr><th>Correspondent</th><th>Series and status</th><th>Latest activity</th><th></th></tr></thead><tbody id="source-rows"></tbody></table></div>
+      <p class="empty" id="directory-empty" hidden>No correspondents match. Clear filters or include inactive history.</p>
+    </section>
+    <section id="source" hidden>
+      <button class="text-button" data-route="directory">Back to correspondents</button>
+      <header class="page-heading"><div><h1 id="source-name"></h1><p id="source-context"></p></div><a id="source-setup" class="button primary" href="guided-series.html">Set up a series</a></header>
+      <section id="source-attention" aria-label="Correspondent items needing attention"></section>
+      <div id="latest-activity" class="activity-summary"></div>
+      <div class="source-tools"><button id="analyze" class="primary">Analyze documents</button><button id="category-preview">Edit category</button></div>
+      <p id="scan-result" role="status"></p>
+      <div class="view-tabs" role="group" aria-label="Correspondent workspace"><button data-source-view="series" aria-pressed="true">Series</button><button data-source-view="timeline" aria-pressed="false">Timeline</button><button data-source-view="documents" aria-pressed="false">All documents</button></div>
+      <div id="source-series"><div id="series-list"></div></div>
+      <div id="source-timeline" hidden><p>Cadence controls the scale. Confirm membership first, then separately match a primary document to a period. A blank cell is not a missing finding; missing requires confirmed monitoring. Primary designation is proposed behavior.</p><div id="timeline"></div></div>
+      <div id="source-documents" hidden><label>Find evidence<input id="document-search" type="search" placeholder="Title, document ID, account or covered period"></label><p id="document-selection" class="hint"></p><div id="document-list"></div></div>
+      <section id="source-decisions" class="source-decisions" tabindex="-1"><h2>Correspondent-wide review</h2><p>Use a broad decision only after reviewing its affected series. It is not the same as dismissing one candidate.</p><p id="source-review-status" class="hint"></p>
+        <div class="toolbar"><label>Decision<select id="bulk-decision"><option value="expected">Review settings for selected series</option><option value="not_expected">No series expected</option><option value="wait">Revisit later</option><option value="ignore">Ignore inactive history</option></select></label><label id="revisit-label">Revisit date<input id="revisit-date" type="date" value="2027-02-01"></label><button id="bulk-preview">Preview affected items</button></div>
+        <label>Review note <span class="hint">(optional)</span><input id="source-note" placeholder="Why this decision?"></label>
+        <p class="hint">Review settings for each selected series before turning on alerts. “No series expected” stops active monitoring, including one-time items, only after impact review.</p>
+        <button id="reopen-source">Reopen correspondent review</button>
+      </section>
+      <details class="advanced"><summary>Linked accounts and review history</summary><div id="source-links"></div><button data-route="accounts">Manage Tyrion relationships</button><ol id="history"></ol></details>
+    </section>
+    <section id="attention" hidden><header class="page-heading"><div><h1>All attention</h1><p>Items across correspondents, grouped by series. Each correspondent also shows its own items.</p></div><button data-route="directory">Browse correspondents</button></header>
+      <p class="hint"><a href="guided-series.html?workspace=coverage">Explore all coverage states, grace, retrieval and retirement</a> in the connected wizard scenario study.</p>
+      <div class="toolbar"><label>Show<select id="attention-filter"><option value="">All actionable items</option><option value="missing">Missing expected documents</option><option value="suggestion">Suggested matches</option><option value="overlap">Possible overlaps</option><option value="review">Source decisions</option><option value="coverage-all">All coverage periods</option><option value="coverage-due_soon">Due soon</option><option value="coverage-fulfilled">Matched</option><option value="coverage-fulfilled_late">Matched late</option><option value="coverage-upcoming">Upcoming</option><option value="coverage-unmonitored">Not monitored</option><option value="coverage-cancelled">Cancelled one-time</option></select></label><label>Correspondent<select id="attention-source"><option value="">All correspondents</option></select></label><label>Document kind<select id="attention-kind"><option value="">All kinds</option></select></label><label>Importance<select id="attention-importance"><option value="">All importance</option><option value="critical">Critical</option><option value="important">Important</option><option value="routine">Routine</option></select></label><button id="attention-refresh">Refresh example evaluation</button></div>
+      <p class="hint">Coverage options include periods that need no action. Kind and importance filters exclude correspondent-only decisions.</p><p id="attention-summary" class="hint" role="status"></p>
+      <div id="attention-list"></div><p id="attention-empty" class="empty" hidden>No items match this filter.</p>
+    </section>
+    <section id="accounts" hidden><h1>Tyrion relationships</h1><p>Review account and obligation signals. Linking a correspondent or series does not create a series or turn on alerts.</p><div class="toolbar"><label>Show<select id="signal-filter"><option value="open">Needs review or deferred</option><option value="all">All relationships</option><option value="linked">Linked</option><option value="not_expected">No document relationship</option></select></label></div><div id="account-list"></div><p class="hint">Account and obligation signals are context, not a Monarch payee-to-correspondent mapping. All examples are synthetic.</p></section>
+    <section id="map" hidden><h1>Design decisions and issue coverage</h1><p>Proposed replacement of Sources and Coverage navigation, not production implementation. Previous screens remain linked above.</p><div id="issue-map" class="table-scroll"></div></section>
+    <p id="status" class="status" role="status"></p>
+  </main>
+  <aside id="review" class="drawer" aria-labelledby="review-title" hidden><header><div><h2 id="review-title"></h2><p id="review-subtitle"></p></div><button id="close-review">Close</button></header><div id="review-body"></div></aside>
+</body>
+</html>

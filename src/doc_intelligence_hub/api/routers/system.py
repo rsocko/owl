@@ -26,6 +26,7 @@ class LLMSettingsUpdate(BaseModel):
     llm_model: str | None = None
     llm_base_url: str | None = None
     write_to_paperless: bool | None = None
+    covered_date_ai_enabled: bool | None = None
 
 
 class LLMTestRequest(BaseModel):
@@ -164,6 +165,7 @@ async def get_settings(request: Request) -> dict[str, Any]:
         "llm_base_url": llm.base_url,
         "llm_model": llm.model,
         "write_to_paperless": hub.write_to_paperless,
+        "covered_date_ai_enabled": hub.covered_date_ai_enabled,
         "paperless_url": hub.paperless_url,
         # Legacy fields for backwards compat with existing admin UI
         "ollama_url": llm.base_url,
@@ -185,6 +187,9 @@ async def update_settings(request: Request, body: LLMSettingsUpdate) -> dict[str
     if body.write_to_paperless is not None:
         hub.write_to_paperless = body.write_to_paperless
         changed.append("write_to_paperless")
+    if body.covered_date_ai_enabled is not None:
+        hub.covered_date_ai_enabled = body.covered_date_ai_enabled
+        changed.append("covered_date_ai_enabled")
     llm = get_llm_settings()
     return {
         "status": "ok",
@@ -193,6 +198,7 @@ async def update_settings(request: Request, body: LLMSettingsUpdate) -> dict[str
             "llm_base_url": hub.llm_base_url or llm.base_url,
             "llm_model": hub.llm_model or llm.model,
             "write_to_paperless": hub.write_to_paperless,
+            "covered_date_ai_enabled": hub.covered_date_ai_enabled,
         },
     }
 

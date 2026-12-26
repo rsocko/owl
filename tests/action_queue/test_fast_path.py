@@ -106,6 +106,9 @@ async def test_pipeline_entrypoint_serializes_scheduled_and_fast_path_runs(monke
     attempts = 0
 
     class FakePipeline:
+        def __init__(self, covered_dates_config_path=None, covered_date_ai_enabled=False):
+            pass
+
         async def run(self, **kwargs):
             nonlocal active, max_active, attempts
             attempts += 1

@@ -26,9 +26,24 @@ from doc_intelligence_hub.modules.analysis_invalidation.fingerprint import (
 )
 from doc_intelligence_hub.modules.analysis_invalidation.models import FreshnessStatus
 from doc_intelligence_hub.modules.analysis_invalidation.service import AnalysisFreshnessService
+from doc_intelligence_hub.modules.document_sources.covered_dates import (
+    extract_covered_dates,
+    validate_model_candidates,
+)
+from doc_intelligence_hub.modules.document_sources.covered_dates_store import (
+    CoveredDatesStore,
+    analysis_lease,
+    source_revision,
+)
+from doc_intelligence_hub.modules.statements.config import load_config as load_statement_config
+from doc_intelligence_hub.modules.statements.correspondent_models import (
+    paperless_deployment_identity,
+)
 
 from .analyzer import (
     ANALYSIS_PROMPT,
+    COVERED_PERIOD_FIELD,
+    COVERED_PERIOD_INSTRUCTION,
     OllamaAnalyzer,
     is_non_actionable_receipt,
     urgency_to_severity,
@@ -93,7 +108,9 @@ def _analysis_config_hash(model_name: str) -> str:
     payload = {
         "confidence_threshold": settings.confidence_threshold,
         "model": model_name,
-        "prompt_hash": stable_digest(ANALYSIS_PROMPT),
+        "prompt_hash": stable_digest(
+            ANALYSIS_PROMPT + COVERED_PERIOD_FIELD + COVERED_PERIOD_INSTRUCTION
+        ),
         "rules_version": ACTION_QUEUE_RULES_VERSION,
     }
     return stable_digest(payload)
@@ -178,14 +195,127 @@ def _make_paperless_client() -> PaperlessClient:
 class Pipeline:
     """Orchestrates the document analysis pipeline."""
 
-    def __init__(self):
+    def __init__(
+        self, covered_dates_config_path: str | None = None, covered_date_ai_enabled: bool = False
+    ):
         self.paperless = _make_paperless_client()
         self.analyzer = OllamaAnalyzer()
+        self.analyzer.covered_date_ai_enabled = (
+            covered_date_ai_enabled and covered_dates_config_path is not None
+        )
         self.fallback_analyzer = RuleBasedAnalyzer()
         self.enricher = PaperlessEnricher()
         self.freshness = AnalysisFreshnessService()
         self._ollama_available: bool | None = None
         self._enrichment_available: bool = True
+        self._covered_dates_config_path = covered_dates_config_path
+        self._covered_date_ai_enabled = self.analyzer.covered_date_ai_enabled
+
+    async def _analyze_with_evidence(self, doc: dict) -> tuple[dict | None, bool]:
+        if not self._covered_date_ai_enabled or not self._covered_dates_config_path:
+            return await self.analyzer.analyze_document(doc), False
+        try:
+            config = load_statement_config(self._covered_dates_config_path)
+            store = CoveredDatesStore(
+                config.runtime.database_path, paperless_deployment_identity(settings.paperless_url)
+            )
+        except Exception:
+            logger.exception("Could not open covered-date evidence store for doc_id=%s", doc["id"])
+            self.analyzer.covered_date_ai_enabled = False
+            try:
+                return await self.analyzer.analyze_document(doc), True
+            finally:
+                self.analyzer.covered_date_ai_enabled = self._covered_date_ai_enabled
+
+        started = False
+        completed = False
+        extraction = None
+        evidence_error = False
+        try:
+            try:
+                async with analysis_lease(store) as owner:
+                    if owner is None:
+                        logger.info(
+                            "Covered-date analysis already running; skipping combined evidence for doc_id=%s",
+                            doc["id"],
+                        )
+                    self.analyzer.covered_date_ai_enabled = owner is not None
+                    started = True
+                    extraction = await self.analyzer.analyze_document(doc)
+                    completed = True
+                    if owner and extraction:
+                        try:
+                            await self._save_covered_date_evidence(doc, extraction, store, owner)
+                        except Exception:
+                            logger.exception(
+                                "Could not save covered-date evidence for doc_id=%s", doc["id"]
+                            )
+                            evidence_error = True
+            except Exception:
+                if started and not completed:
+                    raise
+                logger.exception("Covered-date lease failed for doc_id=%s", doc["id"])
+                evidence_error = True
+                if not started:
+                    self.analyzer.covered_date_ai_enabled = False
+                    extraction = await self.analyzer.analyze_document(doc)
+        finally:
+            self.analyzer.covered_date_ai_enabled = self._covered_date_ai_enabled
+            store.close()
+        return extraction, evidence_error
+
+    async def _save_covered_date_evidence(
+        self, doc: dict, extraction: dict, store: CoveredDatesStore, owner: str
+    ) -> None:
+        period = extraction.get("covered_period")
+        if (
+            not self.analyzer.covered_date_ai_enabled
+            or not self._covered_dates_config_path
+            or not isinstance(period, dict)
+        ):
+            return
+        start, end, quote = (
+            period.get("start_date"),
+            period.get("end_date"),
+            period.get("citation"),
+        )
+        if not all(isinstance(value, str) and value for value in (start, end, quote)):
+            return
+        content = doc.get("content")
+        if not isinstance(content, str):
+            return
+        model_response = {"candidates": [{"start_date": start, "end_date": end, "evidence": quote}]}
+        visible_text = self.analyzer._truncate_content(content)
+        validated = validate_model_candidates(model_response, content, visible_text)
+        if not validated:
+            logger.warning("Covered-date citation was invalid for doc_id=%s", doc["id"])
+            return
+        current = await self.paperless.get_document(doc["id"])
+        if current.get("id") != doc["id"] or current.get("content") != content:
+            logger.warning("Covered-date source changed or is unavailable for doc_id=%s", doc["id"])
+            return
+        definitions = await self.paperless.list_custom_fields()
+        result = await extract_covered_dates(
+            current,
+            definitions,
+            content,
+            source_revision(current, definitions),
+            model_response=model_response,
+            model_visible_text=visible_text,
+        )
+        if result.ai_status == "invalid" or not result.candidates:
+            logger.warning("Covered-date evidence was invalid for doc_id=%s", doc["id"])
+            return
+        suggestion = validated[0]
+        if result.ai_status == "not_needed" and any(
+            (item.start_date, item.end_date) != (suggestion.start_date, suggestion.end_date)
+            for item in result.candidates
+        ):
+            result.candidates.append(suggestion)
+            result.ai_status = "used"
+            result.status = "ambiguous"
+            result.model_input_truncated = visible_text != content
+        store.save(result, lease_owner=owner)
 
     async def _reconcile_deleted_sources(self, visible_document_ids: set[int]) -> int:
         """Confirm absent action sources with Paperless and tombstone actual deletions."""
@@ -682,7 +812,11 @@ class Pipeline:
                         doc_id,
                         self.analyzer.model,
                     )
-                    extraction = await self.analyzer.analyze_document(doc)
+                    extraction, evidence_error = await self._analyze_with_evidence(doc)
+                    if evidence_error:
+                        stats["covered_date_evidence_errors"] = (
+                            stats.get("covered_date_evidence_errors", 0) + 1
+                        )
                     if not extraction:
                         # Ollama returned nothing — try fallback for this doc
                         logger.warning(
@@ -1690,6 +1824,8 @@ async def run_pipeline(
     document_type: str | None = None,
     dry_run: bool = False,
     min_start_interval_seconds: float = 0,
+    covered_dates_config_path: str | None = None,
+    covered_date_ai_enabled: bool = False,
 ) -> dict:
     """Entry point for serialized scheduled, manual, and fast-path runs."""
     global _last_pipeline_start
@@ -1702,7 +1838,10 @@ async def run_pipeline(
                 await asyncio.sleep(delay)
         _last_pipeline_start = time.monotonic()
 
-        pipeline = Pipeline()
+        pipeline = Pipeline(
+            covered_dates_config_path=covered_dates_config_path,
+            covered_date_ai_enabled=covered_date_ai_enabled,
+        )
         return await pipeline.run(
             force=force,
             limit=limit,

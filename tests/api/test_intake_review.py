@@ -730,9 +730,22 @@ def test_relationship_prefetch_rotates_after_failed_document(client, mock_paperl
             raise RuntimeError("Paperless unavailable")
         return {"candidates": []}
 
-    with patch.object(
-        intake_review, "get_intake_relationship_candidates", side_effect=discover
-    ) as run:
+    with (
+        patch.object(
+            intake_review, "get_intake_relationship_candidates", side_effect=discover
+        ) as run,
+        patch.object(
+            intake_review,
+            "_check_single_document",
+            new=AsyncMock(
+                side_effect=lambda _, doc, **kw: {
+                    "current_document": {"id": doc},
+                    "matches": [],
+                    "limited": False,
+                }
+            ),
+        ),
+    ):
         first = client.post("/api/intake/relationship-suggestions/prefetch", json={"limit": 1})
         second = client.post("/api/intake/relationship-suggestions/prefetch", json={"limit": 1})
 
@@ -769,9 +782,22 @@ def test_relationship_prefetch_advances_inbox_cursor(client, mock_paperless, see
         PaperlessPage(results=(_document(id=42),), next_cursor="2", total_count=2),
         PaperlessPage(results=(_document(id=43),), next_cursor=None, total_count=2),
     ]
-    with patch.object(
-        intake_review, "get_intake_relationship_candidates", new=AsyncMock(return_value={})
-    ) as discover:
+    with (
+        patch.object(
+            intake_review, "get_intake_relationship_candidates", new=AsyncMock(return_value={})
+        ) as discover,
+        patch.object(
+            intake_review,
+            "_check_single_document",
+            new=AsyncMock(
+                side_effect=lambda _, doc, **kw: {
+                    "current_document": {"id": doc},
+                    "matches": [],
+                    "limited": False,
+                }
+            ),
+        ),
+    ):
         first = client.post("/api/intake/relationship-suggestions/prefetch", json={"limit": 2})
         second = client.post("/api/intake/relationship-suggestions/prefetch", json={"limit": 2})
 
@@ -779,6 +805,130 @@ def test_relationship_prefetch_advances_inbox_cursor(client, mock_paperless, see
     assert [call.args[1] for call in discover.call_args_list] == [1, 1, 42, 42, 1, 1, 43, 43]
     assert mock_paperless.list_document_page.await_args_list[1].kwargs["cursor"] == "2"
     assert not client.get("/api/intake/mobile-triage").json()["inbox_prefetch_failed"]
+
+
+def test_prefetch_caches_bounded_duplicates_for_both_review_surfaces(
+    client, mock_paperless, seed_actions
+):
+    mock_paperless.get_document.return_value = _document(id=1, title="Bill", checksum="same")
+    mock_paperless.list_documents.return_value = [
+        _document(id=77, title="Bill copy", checksum="same")
+    ]
+    with patch.object(
+        intake_review, "get_intake_relationship_candidates", new=AsyncMock(return_value={})
+    ):
+        response = client.post("/api/intake/relationship-suggestions/prefetch", json={"limit": 1})
+    assert response.status_code == 200
+    assert response.json()["failures"] == []
+    assert mock_paperless.list_documents.await_args.kwargs["limit"] == 201
+    cached = client.get("/api/intake/documents/1/duplicate-suggestions").json()
+    assert cached["matches"][0]["reasons"] == ["Same document content"]
+    mobile = client.get("/api/intake/mobile-triage").json()["related"]
+    assert mobile[0]["candidate"]["duplicate_reasons"] == ["Same document content"]
+    assert mobile[0]["candidate"]["recommendation"]["relationship_type"] == "possible_duplicate"
+    mock_paperless.update_document.assert_not_awaited()
+    with get_triage_session() as db:
+        assert db.query(DocumentRelationship).count() == 0
+    assert client.put("/api/intake/documents/1/relationship-dismissals/77").status_code == 200
+    assert client.get("/api/intake/mobile-triage").json()["related"] == []
+
+
+def test_duplicate_prefetch_failure_preserves_previous_snapshot_and_surfaces_failure(
+    client, mock_paperless, seed_actions
+):
+    mock_paperless.get_document.return_value = _document(id=1, checksum="same")
+    mock_paperless.list_documents.return_value = [_document(id=77, checksum="same")]
+    with patch.object(
+        intake_review, "get_intake_relationship_candidates", new=AsyncMock(return_value={})
+    ):
+        assert (
+            client.post(
+                "/api/intake/relationship-suggestions/prefetch", json={"limit": 1}
+            ).status_code
+            == 200
+        )
+        with patch.object(
+            intake_review,
+            "_check_single_document",
+            new=AsyncMock(side_effect=RuntimeError("unavailable")),
+        ):
+            result = client.post(
+                "/api/intake/relationship-suggestions/prefetch", json={"limit": 1}
+            ).json()
+    assert "duplicates: unavailable" in result["failures"][0]["stages"]
+    cached = client.get("/api/intake/documents/1/duplicate-suggestions").json()
+    assert cached["matches"] and cached["last_check_failed"]
+    assert client.get("/api/intake/mobile-triage").json()["prefetch_failures"] == 1
+
+
+def test_prefetch_marks_limited_results_and_merges_duplicate_with_related(
+    client, mock_paperless, seed_actions
+):
+    intake_review._taxonomy_cache = None
+    mock_paperless.get_document.return_value = _document(id=1, title="Invoice", checksum="same")
+    mock_paperless.list_documents.return_value = [
+        _document(id=77, title="Invoice", checksum="same"),
+        *[_document(id=number, title=f"Other {number}") for number in range(1000, 1200)],
+    ]
+    with patch.object(intake_review, "extract_explicit_references", new=AsyncMock(return_value=[])):
+        response = client.post("/api/intake/relationship-suggestions/prefetch", json={"limit": 1})
+    assert response.status_code == 200
+    assert response.json()["failures"] == []
+    assert client.get("/api/intake/documents/1/duplicate-suggestions").json()["limited"] is True
+    suggestions = client.get("/api/intake/mobile-triage").json()["related"]
+    matching = [item for item in suggestions if item["candidate"]["document"]["id"] == 77]
+    assert len(matching) == 1
+    assert "Same document content" in matching[0]["candidate"]["duplicate_reasons"]
+    assert matching[0]["limited"] is True
+
+
+def test_duplicate_prefetch_rotates_candidates_and_reconciles_old_matches(
+    client, mock_paperless, seed_actions
+):
+    mock_paperless.get_document.return_value = _document(id=1, title="Bill", checksum="same")
+    documents = [
+        _document(id=number, title=f"Other {number}", checksum="different")
+        for number in range(2, 202)
+    ] + [_document(id=202, title="Bill copy", checksum="same")]
+    mock_paperless.list_documents.side_effect = lambda **kwargs: [
+        document for document in documents if document["id"] >= (kwargs.get("id_after") or 0)
+    ][: kwargs.get("limit")]
+    with patch.object(
+        intake_review, "get_intake_relationship_candidates", new=AsyncMock(return_value={})
+    ):
+        assert (
+            client.post(
+                "/api/intake/relationship-suggestions/prefetch", json={"limit": 1}
+            ).status_code
+            == 200
+        )
+        first = client.get("/api/intake/documents/1/duplicate-suggestions").json()
+        assert first["limited"] and first["matches"] == []
+        assert (
+            client.post(
+                "/api/intake/relationship-suggestions/prefetch", json={"limit": 1}
+            ).status_code
+            == 200
+        )
+        second = client.get("/api/intake/documents/1/duplicate-suggestions").json()
+        assert not second["limited"]
+        assert [match["document_id"] for match in second["matches"]] == [202]
+        assert mock_paperless.list_documents.await_args.kwargs["id_after"] == 202
+        documents[-1]["checksum"] = "changed"
+        assert (
+            client.post(
+                "/api/intake/relationship-suggestions/prefetch", json={"limit": 1}
+            ).status_code
+            == 200
+        )
+        assert client.get("/api/intake/documents/1/duplicate-suggestions").json()["matches"]
+        assert (
+            client.post(
+                "/api/intake/relationship-suggestions/prefetch", json={"limit": 1}
+            ).status_code
+            == 200
+        )
+        assert client.get("/api/intake/documents/1/duplicate-suggestions").json()["matches"] == []
 
 
 def test_reference_relationship_stage_does_not_repeat_quick_search(client, mock_paperless):

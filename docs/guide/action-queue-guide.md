@@ -348,7 +348,8 @@ disabled by default. After configuring Tyrion, enable it in **Settings → Sched
 or with `PUT /api/admin/schedules` and
 `{"payment_evidence_refresh":{"cron":"*/30 * * * *","enabled":true}}`.
 The payment-check schedule is saved in OWL's Action Queue database and survives service
-restarts. Other schedule changes remain session-only. Scheduler status and the existing
+restarts. The related-document suggestion schedule also persists; other schedule changes
+remain session-only. Scheduler status and the existing
 payment-check results show failures and evidence respectively.
 
 The **Payment evidence** section brings Paperless tags, linked and suggested
@@ -386,11 +387,17 @@ the document, or link or dismiss a suggestion. The Related tab remains available
 for broader search and restoring dismissed suggestions. The score on a transaction
 is a matching score, not a calibrated probability; open it for the signals.
 Transaction confidence is **Low** below 70%, **Medium** from 70% to below 90%,
-and **High** at 90% or above. Tyrion weights amount at 55%, date at 25%, payee at
-15%, and account at 5%. A high score alone does not prove payment; candidates
+and **High** at 90% or above. Tyrion uses amount, payee, date, and account signals;
+their weights depend on the deployed Tyrion version. A high score alone does not prove payment; candidates
 within five score points can still be ambiguous. Exact payees show a check mark;
 non-exact strong or partial payee similarities show a `~` icon, with the strength
 explained in the score details. Unmatched payees have no match icon.
+Transaction dates show their distance before or after the due date used in the
+check, or the document date when no due date was supplied. Distances of 8–30 days
+are highlighted in amber and those over 30 days in a stronger warning color, in
+either direction. The indicator is advisory: other evidence can still support a
+match, and it does not change the search, score, or action status. If the check's
+reference date or transaction date is unavailable, proximity is unavailable.
 When a transaction payee identifies a check number, OWL also looks for matching
 Paperless check titles and check-number custom fields. These are suggestions to
 review and link, not proof of settlement. Related search uses Paperless full text

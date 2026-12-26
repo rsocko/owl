@@ -580,3 +580,82 @@ def test_source_name_match_is_not_reviewed_membership_and_curated_members_overri
     unreviewed = next(item for item in result.suggestions if not item.statement_series_id)
     assert curated.document_ids == [1, 2]
     assert unreviewed.document_ids == [3, 4]
+
+
+def test_source_detection_groups_by_type_not_repeated_title_styles() -> None:
+    documents = [
+        _document(index, title, date(2026, index, 3))
+        for index, title in enumerate(
+            ["Checking statement", "Checking statement", "Portal download", "Portal download"],
+            start=1,
+        )
+    ]
+    result = analyze_correspondent_policy(42, "Example Bank", documents, [], metadata_first=True)
+    renamed = [document.model_copy(update={"title": "Arbitrary label"}) for document in documents]
+    renamed_result = analyze_correspondent_policy(
+        42, "Example Bank", renamed, [], metadata_first=True
+    )
+
+    assert len(result.suggestions) == 1
+    assert result.suggestions[0].document_ids == [1, 2, 3, 4]
+    assert result.suggestions[0].cadence.frequency == "monthly"
+    assert result.suggestions[0].suggestion_key == renamed_result.suggestions[0].suggestion_key
+
+
+def test_source_detection_keeps_distinct_and_conflicting_account_evidence_apart() -> None:
+    documents = [
+        _document(1, "Checking 1234 statement", date(2026, 1, 3)),
+        _document(2, "Download", date(2026, 2, 3)).model_copy(
+            update={"account_identifier": "ending 1234"}
+        ),
+        _document(3, "Checking 9876 statement", date(2026, 1, 3)),
+        _document(4, "Checking 9876 statement", date(2026, 2, 3)),
+        _document(5, "Checking 9876 statement", date(2026, 3, 3)).model_copy(
+            update={"account_identifier": "ending 1234"}
+        ),
+        _document(6, "Download", date(2026, 3, 3)),
+        _document(7, "Portal copy", date(2026, 4, 3)),
+        _document(8, "Checking 1234 card 9876", date(2026, 4, 3)),
+    ]
+
+    result = analyze_correspondent_policy(42, "Example Bank", documents, [], metadata_first=True)
+
+    assert sorted(item.document_ids for item in result.suggestions) == [
+        [1, 2],
+        [3, 4],
+        [5],
+        [6, 7],
+        [8],
+    ]
+    assert "1234" not in result.model_dump_json()
+    assert "9876" not in result.model_dump_json()
+
+
+def test_source_detection_prioritizes_statements_but_keeps_receipts() -> None:
+    documents = [
+        _document(1, "Receipt A", date(2026, 1, 3), document_type_id=4, document_type="Receipt"),
+        _document(2, "Receipt B", date(2026, 2, 3), document_type_id=4, document_type="Receipt"),
+        _document(3, "Download", date(2026, 1, 3)),
+        _document(4, "Different label", date(2026, 2, 3)),
+    ]
+
+    result = analyze_correspondent_policy(42, "Example Bank", documents, [], metadata_first=True)
+
+    assert [(item.kind, item.document_ids) for item in result.suggestions] == [
+        ("statement", [3, 4]),
+        ("receipt", [1, 2]),
+    ]
+
+
+def test_source_detection_does_not_conflate_full_identifiers_with_same_suffix() -> None:
+    documents = [
+        _document(1, "Account 1111111111111234", date(2026, 1, 3)),
+        _document(2, "Account 2222222222221234", date(2026, 2, 3)),
+        _document(3, "Account 1111111111111234", date(2026, 3, 3)),
+    ]
+
+    result = analyze_correspondent_policy(42, "Example Bank", documents, [], metadata_first=True)
+
+    assert sorted(item.document_ids for item in result.suggestions) == [[1, 3], [2]]
+    assert "1111111111111234" not in result.model_dump_json()
+    assert "2222222222221234" not in result.model_dump_json()
