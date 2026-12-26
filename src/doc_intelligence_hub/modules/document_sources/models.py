@@ -132,11 +132,19 @@ class SourceMetadataUpdate(ContractModel):
             return None
         try:
             parsed = urlsplit(value)
-            if parsed.scheme not in {"http", "https"} or not parsed.hostname or parsed.username or parsed.password or any(ord(char) < 33 for char in value):
+            if (
+                parsed.scheme not in {"http", "https"}
+                or not parsed.hostname
+                or parsed.username
+                or parsed.password
+                or any(ord(char) < 33 for char in value)
+            ):
                 raise ValueError
             _ = parsed.port
         except ValueError as exc:
-            raise ValueError("Website must be a complete HTTP or HTTPS URL without credentials.") from exc
+            raise ValueError(
+                "Website must be a complete HTTP or HTTPS URL without credentials."
+            ) from exc
         return value
 
     @field_validator("icon")
@@ -147,8 +155,7 @@ class SourceMetadataUpdate(ContractModel):
         if re.fullmatch(r"lucide:[a-z0-9]+(?:-[a-z0-9]+)*", value):
             return value
         if any(ord(char) > 127 for char in value) and all(
-            (ord(char) > 127 and not char.isspace()) or char in "0123456789#*"
-            for char in value
+            (ord(char) > 127 and not char.isspace()) or char in "0123456789#*" for char in value
         ):
             return value
         raise ValueError("Choose a Lucide icon or emoji.")

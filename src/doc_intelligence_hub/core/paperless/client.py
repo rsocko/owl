@@ -958,11 +958,16 @@ class PaperlessClient:
                 params["tags__id__all"] = str(tag)
             if ordering is not None:
                 params["ordering"] = ordering
+
         async def browse_page() -> dict[str, Any]:
             try:
                 return await self._browse_page("/api/documents/", params)
             except httpx.HTTPStatusError as exc:
-                if not include_custom_fields or "custom_fields" not in params["fields"] or exc.response.status_code != 400:
+                if (
+                    not include_custom_fields
+                    or "custom_fields" not in params["fields"]
+                    or exc.response.status_code != 400
+                ):
                     raise
                 params["fields"] = "id,title,created,added,correspondent,document_type,tags"
                 return await self._browse_page("/api/documents/", params)
@@ -988,13 +993,24 @@ class PaperlessClient:
                 if expected_count is None:
                     expected_count = current["count"]
                     if expected_count > 100_000:
-                        raise SeriesBrowseError("Series filtering requires scanning more than 100,000 documents; narrow the filters.")
+                        raise SeriesBrowseError(
+                            "Series filtering requires scanning more than 100,000 documents; narrow the filters."
+                        )
                 if current["count"] != expected_count:
-                    raise SeriesBrowseError("Paperless results changed during series filtering; retry the request.")
+                    raise SeriesBrowseError(
+                        "Paperless results changed during series filtering; retry the request."
+                    )
                 for document in current["results"]:
                     document_id = document.get("id")
-                    if isinstance(document_id, bool) or not isinstance(document_id, int) or document_id <= 0 or document_id in seen:
-                        raise SeriesBrowseError("Paperless returned invalid or duplicate documents during series filtering; retry the request.")
+                    if (
+                        isinstance(document_id, bool)
+                        or not isinstance(document_id, int)
+                        or document_id <= 0
+                        or document_id in seen
+                    ):
+                        raise SeriesBrowseError(
+                            "Paperless returned invalid or duplicate documents during series filtering; retry the request."
+                        )
                     seen.add(document_id)
                     if document_id in document_ids:
                         if start <= matched < start + page_size:
@@ -1003,11 +1019,19 @@ class PaperlessClient:
                 if current["next"] is None:
                     break
                 if not current["results"] or len(seen) >= expected_count:
-                    raise SeriesBrowseError("Paperless returned inconsistent pagination during series filtering; retry the request.")
+                    raise SeriesBrowseError(
+                        "Paperless returned inconsistent pagination during series filtering; retry the request."
+                    )
                 params["page"] += 1
             if len(seen) != expected_count:
-                raise SeriesBrowseError("Paperless results changed during series filtering; retry the request.")
-            result = {"results": selected, "count": matched, "next": "more" if start + page_size < matched else None}
+                raise SeriesBrowseError(
+                    "Paperless results changed during series filtering; retry the request."
+                )
+            result = {
+                "results": selected,
+                "count": matched,
+                "next": "more" if start + page_size < matched else None,
+            }
         allowed_fields = (
             "id",
             "title",

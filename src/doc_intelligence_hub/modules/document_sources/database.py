@@ -409,7 +409,9 @@ class SourceDatabase:
                     "PRAGMA table_info(document_sources)"
                 ).fetchall()
             }
-            if not {"category", "waiting_monitoring_enabled", "website_url", "icon"}.issubset(source_columns):
+            if not {"category", "waiting_monitoring_enabled", "website_url", "icon"}.issubset(
+                source_columns
+            ):
                 self._connection.execute("BEGIN IMMEDIATE")
                 source_columns = {
                     row["name"]
@@ -427,7 +429,9 @@ class SourceDatabase:
                         "waiting_monitoring_enabled INTEGER NOT NULL DEFAULT 0"
                     )
                 if "website_url" not in source_columns:
-                    self._connection.execute("ALTER TABLE document_sources ADD COLUMN website_url TEXT")
+                    self._connection.execute(
+                        "ALTER TABLE document_sources ADD COLUMN website_url TEXT"
+                    )
                 if "icon" not in source_columns:
                     self._connection.execute("ALTER TABLE document_sources ADD COLUMN icon TEXT")
             expectation_columns = {
@@ -1063,7 +1067,14 @@ class SourceDatabase:
             conn.execute(
                 """UPDATE document_sources SET category = ?, website_url = ?, icon = ?, updated_at = ?
                    WHERE deployment_id = ? AND correspondent_id = ?""",
-                (update.category, update.website_url, update.icon, _now(), self.deployment_id, correspondent_id),
+                (
+                    update.category,
+                    update.website_url,
+                    update.icon,
+                    _now(),
+                    self.deployment_id,
+                    correspondent_id,
+                ),
             )
             self._event(conn, correspondent_id, "source_metadata_updated")
         result = self.get_source(correspondent_id)

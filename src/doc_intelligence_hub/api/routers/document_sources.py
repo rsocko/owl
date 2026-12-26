@@ -118,22 +118,30 @@ router = APIRouter(prefix="/api", tags=["document-sources"])
 logger = logging.getLogger(__name__)
 
 
-def _paperless_correspondent_fields(data: dict, correspondent_id: int) -> PaperlessCorrespondentFields:
+def _paperless_correspondent_fields(
+    data: dict, correspondent_id: int
+) -> PaperlessCorrespondentFields:
     if data.get("id") != correspondent_id or isinstance(data.get("id"), bool):
         raise ValueError("Paperless returned an invalid correspondent.")
-    return PaperlessCorrespondentFields.model_validate({
-        key: data.get(key) for key in ("name", "match", "matching_algorithm", "is_insensitive")
-    })
+    return PaperlessCorrespondentFields.model_validate(
+        {key: data.get(key) for key in ("name", "match", "matching_algorithm", "is_insensitive")}
+    )
 
 
 def _paperless_correspondent_revision(fields: PaperlessCorrespondentFields) -> str:
-    serialized = json.dumps(fields.model_dump(), sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+    serialized = json.dumps(
+        fields.model_dump(), sort_keys=True, separators=(",", ":"), ensure_ascii=False
+    )
     return hashlib.sha256(serialized.encode("utf-8")).hexdigest()
 
 
-def _paperless_settings(fields: PaperlessCorrespondentFields, writes_enabled: bool) -> PaperlessCorrespondentSettings:
+def _paperless_settings(
+    fields: PaperlessCorrespondentFields, writes_enabled: bool
+) -> PaperlessCorrespondentSettings:
     return PaperlessCorrespondentSettings(
-        **fields.model_dump(), revision=_paperless_correspondent_revision(fields), writes_enabled=writes_enabled
+        **fields.model_dump(),
+        revision=_paperless_correspondent_revision(fields),
+        writes_enabled=writes_enabled,
     )
 
 
@@ -357,19 +365,39 @@ async def get_document_source(request: Request, correspondent_id: int) -> Docume
         database.close()
 
 
-async def _load_paperless_correspondent(client: PaperlessClient, correspondent_id: int) -> PaperlessCorrespondentFields:
+async def _load_paperless_correspondent(
+    client: PaperlessClient, correspondent_id: int
+) -> PaperlessCorrespondentFields:
     try:
-        return _paperless_correspondent_fields(await client.get_correspondent(correspondent_id), correspondent_id)
+        return _paperless_correspondent_fields(
+            await client.get_correspondent(correspondent_id), correspondent_id
+        )
     except httpx.HTTPStatusError as exc:
         if exc.response.status_code in {403, 404}:
-            raise_api_error(exc.response.status_code, "paperless_correspondent_unavailable", "Paperless denied access or the correspondent was not found.")
-        raise_api_error(502, "paperless_correspondent_unavailable", "Paperless could not load correspondent settings.")
+            raise_api_error(
+                exc.response.status_code,
+                "paperless_correspondent_unavailable",
+                "Paperless denied access or the correspondent was not found.",
+            )
+        raise_api_error(
+            502,
+            "paperless_correspondent_unavailable",
+            "Paperless could not load correspondent settings.",
+        )
     except (httpx.HTTPError, CircuitOpenError, PaperlessError, ValueError):
-        raise_api_error(502, "paperless_correspondent_unavailable", "Paperless could not load correspondent settings.")
+        raise_api_error(
+            502,
+            "paperless_correspondent_unavailable",
+            "Paperless could not load correspondent settings.",
+        )
 
 
-@router.get("/sources/{correspondent_id}/paperless-settings", response_model=PaperlessCorrespondentSettings)
-async def get_paperless_correspondent_settings(request: Request, correspondent_id: int) -> PaperlessCorrespondentSettings:
+@router.get(
+    "/sources/{correspondent_id}/paperless-settings", response_model=PaperlessCorrespondentSettings
+)
+async def get_paperless_correspondent_settings(
+    request: Request, correspondent_id: int
+) -> PaperlessCorrespondentSettings:
     database = _database(request)
     try:
         if database.get_source(correspondent_id) is None:
@@ -384,7 +412,9 @@ async def get_paperless_correspondent_settings(request: Request, correspondent_i
         await client.aclose()
 
 
-@router.put("/sources/{correspondent_id}/paperless-settings", response_model=PaperlessCorrespondentSettings)
+@router.put(
+    "/sources/{correspondent_id}/paperless-settings", response_model=PaperlessCorrespondentSettings
+)
 async def update_paperless_correspondent_settings(
     request: Request, correspondent_id: int, body: PaperlessCorrespondentUpdate
 ) -> PaperlessCorrespondentSettings:
@@ -398,9 +428,19 @@ async def update_paperless_correspondent_settings(
         try:
             before = await _load_paperless_correspondent(client, correspondent_id)
             if _paperless_correspondent_revision(before) != body.expected_revision:
-                raise_api_error(409, "paperless_correspondent_changed", "Paperless settings changed; reload them before saving.")
-            desired = PaperlessCorrespondentFields.model_validate(body.model_dump(exclude={"expected_revision"}))
-            changes = {key: value for key, value in desired.model_dump().items() if getattr(before, key) != value}
+                raise_api_error(
+                    409,
+                    "paperless_correspondent_changed",
+                    "Paperless settings changed; reload them before saving.",
+                )
+            desired = PaperlessCorrespondentFields.model_validate(
+                body.model_dump(exclude={"expected_revision"})
+            )
+            changes = {
+                key: value
+                for key, value in desired.model_dump().items()
+                if getattr(before, key) != value
+            }
             if not changes:
                 return _paperless_settings(before, True)
             try:
@@ -411,14 +451,30 @@ async def update_paperless_correspondent_settings(
                     raise ValueError("Paperless returned different settings.")
             except httpx.HTTPStatusError as exc:
                 if 400 <= exc.response.status_code < 500:
-                    raise_api_error(exc.response.status_code, "paperless_correspondent_rejected", "Paperless rejected the settings update.")
-                raise_api_error(502, "paperless_write_unconfirmed", "Paperless may have saved the settings. Reload Paperless before trying again.")
+                    raise_api_error(
+                        exc.response.status_code,
+                        "paperless_correspondent_rejected",
+                        "Paperless rejected the settings update.",
+                    )
+                raise_api_error(
+                    502,
+                    "paperless_write_unconfirmed",
+                    "Paperless may have saved the settings. Reload Paperless before trying again.",
+                )
             except (httpx.HTTPError, CircuitOpenError, PaperlessError, ValueError):
-                raise_api_error(502, "paperless_write_unconfirmed", "Paperless may have saved the settings. Reload Paperless before trying again.")
+                raise_api_error(
+                    502,
+                    "paperless_write_unconfirmed",
+                    "Paperless may have saved the settings. Reload Paperless before trying again.",
+                )
             try:
                 database.update_source_name_from_paperless(correspondent_id, result.name)
             except sqlite3.Error:
-                raise_api_error(502, "paperless_saved_local_sync_failed", "Paperless saved the settings, but OWL could not refresh the correspondent name. Sync sources before trying again.")
+                raise_api_error(
+                    502,
+                    "paperless_saved_local_sync_failed",
+                    "Paperless saved the settings, but OWL could not refresh the correspondent name. Sync sources before trying again.",
+                )
             return _paperless_settings(result, True)
         finally:
             await client.aclose()

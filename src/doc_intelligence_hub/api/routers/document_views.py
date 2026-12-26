@@ -394,9 +394,21 @@ async def browse_documents(
         try:
             reviewed = database.get_series(series)
             if reviewed is None:
-                raise HTTPException(404, detail={"code": "document_series_not_found", "message": "Reviewed series not found."})
+                raise HTTPException(
+                    404,
+                    detail={
+                        "code": "document_series_not_found",
+                        "message": "Reviewed series not found.",
+                    },
+                )
             if correspondent is not None and correspondent != reviewed.source_correspondent_id:
-                raise HTTPException(409, detail={"code": "series_correspondent_mismatch", "message": "This series belongs to a different correspondent."})
+                raise HTTPException(
+                    409,
+                    detail={
+                        "code": "series_correspondent_mismatch",
+                        "message": "This series belongs to a different correspondent.",
+                    },
+                )
             correspondent = reviewed.source_correspondent_id
             membership = set(reviewed.document_ids)
             revision = reviewed.membership_revision
@@ -423,7 +435,13 @@ async def browse_documents(
             try:
                 reviewed = database.get_series(series)
                 if reviewed is None or reviewed.membership_revision != revision:
-                    raise HTTPException(409, detail={"code": "series_membership_changed", "message": "Series membership changed while loading; retry."})
+                    raise HTTPException(
+                        409,
+                        detail={
+                            "code": "series_membership_changed",
+                            "message": "Series membership changed while loading; retry.",
+                        },
+                    )
             finally:
                 database.close()
         return result

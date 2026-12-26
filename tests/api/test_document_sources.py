@@ -3091,9 +3091,21 @@ def test_correspondent_metadata_is_local_validated_and_rejects_stale_updates(
     stale = client.put("/api/sources/42/metadata", json={**payload, "category": "Other"})
     assert stale.status_code == 409
     assert client.get("/api/sources/42").json()["category"] == "Financial"
-    for url in ("javascript:alert(1)", "https://user:password@example.test/", "https://exa mple.test"):
-        assert client.put("/api/sources/42/metadata", json={**payload, "website_url": url}).status_code == 422
-    assert client.put("/api/sources/42/metadata", json={**payload, "icon": "https://example.test/icon.svg"}).status_code == 422
+    for url in (
+        "javascript:alert(1)",
+        "https://user:password@example.test/",
+        "https://exa mple.test",
+    ):
+        assert (
+            client.put("/api/sources/42/metadata", json={**payload, "website_url": url}).status_code
+            == 422
+        )
+    assert (
+        client.put(
+            "/api/sources/42/metadata", json={**payload, "icon": "https://example.test/icon.svg"}
+        ).status_code
+        == 422
+    )
     assert not mock_paperless.mock_calls
 
 
@@ -3122,13 +3134,21 @@ def test_paperless_correspondent_settings_check_revision_and_write_gate(
     _configure_database(app, tmp_path)
     mock_paperless.list_correspondents.return_value = [{"id": 42, "name": "Example Bank"}]
     assert client.post("/api/sources/sync").status_code == 200
-    fields = {"id": 42, "name": "Example Bank", "match": "bank", "matching_algorithm": 1, "is_insensitive": True}
+    fields = {
+        "id": 42,
+        "name": "Example Bank",
+        "match": "bank",
+        "matching_algorithm": 1,
+        "is_insensitive": True,
+    }
     mock_paperless.get_correspondent.return_value = fields
     app.state.hub_settings.write_to_paperless = False
     response = client.get("/api/sources/42/paperless-settings")
     assert response.status_code == 200
     assert response.json()["writes_enabled"] is False
-    payload = {key: fields[key] for key in ("name", "match", "matching_algorithm", "is_insensitive")}
+    payload = {
+        key: fields[key] for key in ("name", "match", "matching_algorithm", "is_insensitive")
+    }
     payload.update(name="New Name", expected_revision=response.json()["revision"])
     assert client.put("/api/sources/42/paperless-settings", json=payload).status_code == 403
     mock_paperless.update_correspondent.assert_not_awaited()
@@ -3151,14 +3171,26 @@ def test_paperless_correspondent_reports_uncertain_write_and_invalid_response(
     mock_paperless.list_correspondents.return_value = [{"id": 42, "name": "Example Bank"}]
     assert client.post("/api/sources/sync").status_code == 200
     app.state.hub_settings.write_to_paperless = True
-    fields = {"id": 42, "name": "Example Bank", "match": "", "matching_algorithm": 6, "is_insensitive": True}
+    fields = {
+        "id": 42,
+        "name": "Example Bank",
+        "match": "",
+        "matching_algorithm": 6,
+        "is_insensitive": True,
+    }
     mock_paperless.get_correspondent.return_value = fields
     revision = client.get("/api/sources/42/paperless-settings").json()["revision"]
     mock_paperless.update_correspondent.side_effect = httpx.ReadTimeout("timeout")
-    result = client.put("/api/sources/42/paperless-settings", json={
-        "name": "Changed", "match": "", "matching_algorithm": 6,
-        "is_insensitive": True, "expected_revision": revision,
-    })
+    result = client.put(
+        "/api/sources/42/paperless-settings",
+        json={
+            "name": "Changed",
+            "match": "",
+            "matching_algorithm": 6,
+            "is_insensitive": True,
+            "expected_revision": revision,
+        },
+    )
     assert result.status_code == 502
     assert result.json()["error"]["code"] == "paperless_write_unconfirmed"
     assert client.get("/api/sources/42").json()["current_name"] == "Example Bank"
