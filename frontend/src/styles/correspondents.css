@@ -55,6 +55,20 @@
 .correspondent-settings-editor { margin-top: 1.25rem; padding: 1rem 1.15rem; border: 1px solid var(--border); border-radius: .65rem; background: var(--card); }
 .correspondent-settings-heading { display: flex; justify-content: space-between; align-items: start; gap: 1rem; }
 .correspondent-settings-heading p { margin: .25rem 0; font-size: .85rem; }
+.correspondent-settings-summary-heading { display: flex; justify-content: space-between; align-items: start; gap: 1rem; }
+.correspondent-detail .correspondent-settings-summary-heading h2 { margin: 0; }
+.correspondent-settings-summary-heading p { margin: .2rem 0 0; }
+.correspondent-settings-summary dl { margin: .75rem 0; }
+.correspondent-settings-summary dl > div { display: grid; gap: .2rem; padding: .6rem 0; border-top: 1px solid var(--border); }
+.correspondent-settings-summary dt { color: var(--text-muted); font-size: .78rem; }
+.correspondent-settings-summary dd { margin: 0; font-size: .85rem; font-weight: 650; }
+.correspondent-settings-dialog { width: min(46rem, calc(100% - 2rem)); max-height: calc(100% - 2rem); padding: 1.25rem; border: 1px solid var(--border); border-radius: .65rem; color: var(--text); background: var(--card); overflow-y: auto; }
+.correspondent-settings-dialog::backdrop { background: rgb(0 0 0 / 55%); }
+.correspondent-settings-dialog-header { display: flex; justify-content: space-between; align-items: center; gap: 1rem; }
+.correspondent-settings-dialog-header h2 { margin: 0; font-size: 1.1rem; }
+.correspondent-settings-dialog-hint { margin: .5rem 0 0; font-size: .82rem; }
+.correspondent-settings-dialog .correspondent-settings-editor { margin-top: .75rem; padding: 0; border: 0; }
+.correspondent-settings-dialog .correspondent-settings-heading h2 { display: none; }
 .correspondent-settings-editor form { max-width: 46rem; margin-top: .75rem; }
 .correspondent-settings-editor fieldset { display: grid; gap: .75rem; min-width: 0; margin: .75rem 0; padding: 0; border: 0; }
 .correspondent-settings-editor legend { margin-bottom: .5rem; font-weight: 700; }

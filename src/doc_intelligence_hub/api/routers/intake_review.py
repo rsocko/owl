@@ -1077,7 +1077,11 @@ def _payment_suggestion_rank(
             "check_number_match",
         )
     )
-    rank = 100 * int(identity_match) + 30 * int("amount_match" in reasons)
+    rank = (
+        100 * int(identity_match)
+        + 30 * int("amount_match" in reasons)
+        + 20 * int("paid_check_correspondent_match" in reasons)
+    )
     if invoice_date is None or receipt_date is None:
         return rank, True
     days = (receipt_date - invoice_date).days
@@ -1930,6 +1934,11 @@ async def get_intake_relationship_candidates(
                 continue
             current_metadata = dict(base_current_metadata)
             candidate_metadata = _relationship_metadata(document, taxonomies)
+            candidate_type_name = str(candidate_metadata.get("document_type_name") or "").strip()
+            is_paid_check = candidate_type_name.casefold() == "check - paid"
+            is_received_check = candidate_type_name.casefold() == "check - received"
+            if purpose == "payment" and is_received_check:
+                continue
             is_numeric_id_match = query.isdecimal() and candidate_id == int(query)
             if search and direct_id is None and not is_numeric_id_match:
                 candidate_correspondent = str(candidate_metadata.get("correspondent") or "")
@@ -2014,7 +2023,7 @@ async def get_intake_relationship_candidates(
             candidate_amount = _relationship_amount(candidate_metadata.get("amount"))
             if reference_amount is not None and candidate_amount == reference_amount:
                 recommendation["reason_codes"].append("amount_match")
-            if query.isdecimal():
+            if query.isdecimal() and is_paid_check:
                 check_field_ids = {
                     field["id"]
                     for field in taxonomies["custom_fields"]
@@ -2056,9 +2065,27 @@ async def get_intake_relationship_candidates(
                 recommendation["reason_codes"].append("possible_payment_receipt")
                 if proposal is None:
                     recommendation["relationship_type"] = "supports"
+            if is_paid_check and classify_document_role(current_metadata) not in {
+                "receipt",
+                "received_check",
+            }:
+                recommendation["relationship_type"] = "supports"
+                recommendation["source_document_id"] = candidate_id
+                recommendation["target_document_id"] = document_id
+                recommendation["auto_create"] = False
+                recommendation["reason_codes"].append("possible_paid_check")
+                if current.get("correspondent") is not None and current.get(
+                    "correspondent"
+                ) == document.get("correspondent"):
+                    recommendation["reason_codes"].append("paid_check_correspondent_match")
             payment_candidate = recommendation["relationship_type"] == "supports" and any(
                 reason in recommendation["reason_codes"]
-                for reason in ("payment_evidence", "possible_payment_receipt", "check_number_match")
+                for reason in (
+                    "payment_evidence",
+                    "possible_payment_receipt",
+                    "possible_paid_check",
+                    "check_number_match",
+                )
             )
             payment_rank = None
             if payment_candidate:

@@ -5,6 +5,8 @@ import CoveredPeriodConventionSelect from '../components/CoveredPeriodConvention
 import { Button } from '../components/ui';
 import { ApiError, endpoints } from '../lib/api';
 import { correspondentTarget } from '../lib/routeTargets';
+import SeriesProposals from './SeriesProposals';
+import { proposeSeries, type SeriesProposal } from './seriesProposalGrouping';
 import {
   CALENDAR_MONTHS,
   humanize,
@@ -18,6 +20,8 @@ import './guided-series-setup.css';
 
 type Mode = 'recurring' | 'one_off' | 'irregular' | 'none';
 type Frequency = 'monthly' | 'quarterly' | 'annual';
+type ProposalContext = { groups: SeriesProposal[]; groupId: string; selected: number[]; sourceActivated: boolean };
+type PendingRequest = { requestId: string; body?: object; proposal?: ProposalContext };
 
 function errorMessage(error: unknown) {
   return error instanceof Error ? error.message : 'The request could not be completed. Please try again.';
@@ -57,14 +61,16 @@ export default function GuidedSeriesSetup() {
   const [acquisitionNotes, setAcquisitionNotes] = useState('');
   const [saving, setSaving] = useState(false);
   const [enableSource, setEnableSource] = useState(false);
-  const [pending, setPending] = useState<{ requestId: string; body?: object } | null>(null);
+  const [pending, setPending] = useState<PendingRequest | null>(null);
+  const [proposals, setProposals] = useState<SeriesProposal[] | null>(null);
+  const [activeProposal, setActiveProposal] = useState<string | null>(null);
   const recoveryKey = `guided-series-request:${sourceId}`;
 
   useEffect(() => {
     const stored = sessionStorage.getItem(recoveryKey);
     if (!stored) return;
     try {
-      const request = JSON.parse(stored) as { requestId: string; body?: object };
+      const request = JSON.parse(stored) as PendingRequest;
       if (typeof request.requestId === 'string') setPending(request);
     } catch {
       setPending({ requestId: stored });
@@ -128,11 +134,18 @@ export default function GuidedSeriesSetup() {
     || (Number.isInteger(Number(anchorMonth)) && Number(anchorMonth) >= 1 && Number(anchorMonth) <= 12);
   const monitoring = monitor && mode !== 'none' && mode !== 'irregular';
   const needsSourceConfirmation = monitoring && source?.disposition !== 'expectations_configured';
+  const currentProposal = proposals?.find((group) => group.id === activeProposal && !group.savedId);
 
-  const complete = (result: { series: DocumentSeries }) => {
+  const complete = (result: { series: DocumentSeries }, proposal?: ProposalContext) => {
     sessionStorage.removeItem(recoveryKey);
     setPending(null);
-    navigate(`/coverage/series/${result.series.id}`, { replace: true });
+    if (proposal) {
+      setProposals(proposal.groups.map((group) => group.id === proposal.groupId ? { ...group, savedId: result.series.id } : group));
+      setSelected(proposal.selected);
+      setActiveProposal(null);
+      setStep(3);
+      setSource((current) => current && proposal.sourceActivated ? { ...current, disposition: 'expectations_configured' } : current);
+    } else navigate(`/coverage/series/${result.series.id}`, { replace: true });
   };
 
   const checkRecovery = async () => {
@@ -140,7 +153,7 @@ export default function GuidedSeriesSetup() {
     setSaving(true);
     setError(null);
     try {
-      complete(await endpoints.documentSources.getSeriesSetup(pending.requestId) as { series: DocumentSeries });
+      complete(await endpoints.documentSources.getSeriesSetup(pending.requestId) as { series: DocumentSeries }, pending.proposal);
     } catch (recoveryError) {
       setError(recoveryError instanceof ApiError && recoveryError.status === 404
         ? 'No completed setup was found yet. Check again before starting another setup; the original request may still be processing.'
@@ -150,23 +163,29 @@ export default function GuidedSeriesSetup() {
     }
   };
 
-  const submit = async (requestId: string, body: object) => {
+  const submit = async (requestId: string, body: object, proposal?: ProposalContext) => {
     setSaving(true);
     setError(null);
     try {
-      sessionStorage.setItem(recoveryKey, JSON.stringify({ requestId, body }));
+      sessionStorage.setItem(recoveryKey, JSON.stringify({ requestId, body, proposal }));
     } catch {
       setError('Browser session storage is unavailable. Enable it before saving so OWL can safely recover an interrupted request.');
       setSaving(false);
       return;
     }
-    setPending({ requestId, body });
+    setPending({ requestId, body, proposal });
     try {
-      complete(await endpoints.documentSources.setupSeries(body) as { series: DocumentSeries });
+      complete(await endpoints.documentSources.setupSeries(body) as { series: DocumentSeries }, proposal);
     } catch (saveError) {
       if (saveError instanceof ApiError && saveError.status >= 400 && saveError.status < 500 && saveError.status !== 408 && saveError.status !== 409) {
         sessionStorage.removeItem(recoveryKey);
         setPending(null);
+        if (proposal) {
+          setProposals(proposal.groups);
+          setSelected(proposal.selected);
+          setActiveProposal(proposal.groupId);
+          setStep(2);
+        }
         setError(errorMessage(saveError));
       } else {
         setError(`The save result is unknown: ${errorMessage(saveError)}. Retry the same request or check its result before starting another setup.`);
@@ -177,14 +196,17 @@ export default function GuidedSeriesSetup() {
   };
 
   const save = async () => {
-    if (!source || !name.trim() || !validTiming || !validAnchor || (mode !== 'none' && !periodConvention) || saving
+    const targetName = currentProposal?.name.trim() ?? name.trim();
+    const targetKind = currentProposal?.kind ?? kind;
+    const targetDocuments = currentProposal?.documentIds ?? selected;
+    if (!source || !targetName || (proposals && (!currentProposal || !currentProposal.reviewed || !targetDocuments.length)) || !validTiming || !validAnchor || (mode !== 'none' && !periodConvention) || saving
       || (needsSourceConfirmation && !enableSource) || (monitoring && source.lifecycle !== 'active')) return;
     if (typeof crypto.randomUUID !== 'function') {
       setError('A secure browser connection is required to save this series safely.');
       return;
     }
     const policy = {
-      name: name.trim(),
+      name: targetName,
       expectation_mode: mode,
       covered_period_convention: periodConvention || null,
       status: 'confirmed',
@@ -199,7 +221,7 @@ export default function GuidedSeriesSetup() {
       grace_period_days: monitoring ? Number(grace) : 0,
       importance,
       fulfillment_rule: { match_series: true, match_kind: true, match_calendar_period: monitoring, required_tag_ids: [], required_document_type_id: null },
-      evidence: { source: 'user', reason_codes: ['user_confirmed_series'], confidence: null, sample_size: selected.length, observed_from: null, observed_to: null },
+      evidence: { source: 'user', reason_codes: ['user_confirmed_series'], confidence: null, sample_size: targetDocuments.length, observed_from: null, observed_to: null },
       title_convention: titleTemplate.trim() ? { template: titleTemplate.trim(), date_basis: 'period', example: null } : null,
       acquisition_source_id: acquisitionId || null,
       acquisition_notes: acquisitionNotes.trim() || null,
@@ -207,11 +229,11 @@ export default function GuidedSeriesSetup() {
     const requestId = crypto.randomUUID();
     const body = {
       request_id: requestId,
-      series: { source_correspondent_id: sourceId, name: name.trim(), kind, document_ids: selected },
+      series: { source_correspondent_id: sourceId, name: targetName, kind: targetKind, document_ids: targetDocuments },
       expectation: mode === 'none' ? null : policy,
       disposition: needsSourceConfirmation && enableSource ? 'expectations_configured' : null,
     };
-    await submit(requestId, body);
+    await submit(requestId, body, currentProposal && proposals ? { groups: proposals, groupId: currentProposal.id, selected, sourceActivated: Boolean(needsSourceConfirmation && enableSource) } : undefined);
   };
 
   if (loading) return <div className="guided-series-state" role="status">Loading source and documents…</div>;
@@ -224,7 +246,7 @@ export default function GuidedSeriesSetup() {
       <p>Tell OWL what you expect, then review the documents that may belong together.</p>
       <div className="guided-series-layout">
         <nav aria-label="Setup progress"><ol>{['Describe', 'Review matches', 'Confirm'].map((label, index) => (
-          <li key={label} aria-current={step === index ? 'step' : undefined}><span>{index + 1}</span> {label}</li>
+          <li key={label} aria-current={(step === 3 ? 1 : step) === index ? 'step' : undefined}><span>{index + 1}</span> {label}</li>
         ))}</ol></nav>
         <section className="guided-series-panel">
           {error ? <div className="guided-series-error" role="alert">{error}</div> : null}
@@ -232,7 +254,7 @@ export default function GuidedSeriesSetup() {
             <h2>Check the setup result</h2>
             <p>The save may have completed. Check its result before creating another series.</p>
             <p>The submitted request is retained in this browser tab for safe retry until its result is known.</p>
-            <div className="guided-series-actions"><Button disabled={saving} onClick={() => void checkRecovery()}>Check saved result</Button>{pending.body ? <Button variant="primary" disabled={saving} onClick={() => void submit(pending.requestId, pending.body!)}>Retry the same request</Button> : null}</div>
+            <div className="guided-series-actions"><Button disabled={saving} onClick={() => void checkRecovery()}>Check saved result</Button>{pending.body ? <Button variant="primary" disabled={saving} onClick={() => void submit(pending.requestId, pending.body!, pending.proposal)}>Retry the same request</Button> : null}</div>
           </> : step === 0 ? <>
             <h2>What are you looking for?</h2>
             <p>Start with the context you already have. A linked account does not determine what to expect.</p>
@@ -260,12 +282,17 @@ export default function GuidedSeriesSetup() {
             {accountEvidence.size > 1 ? <p className="guided-series-warning">Different account identifiers are selected. Only group them if you have verified they belong together.</p> : null}
             <p className="guided-series-hint">Membership does not confirm which period a document fulfills. Review period matches separately in coverage.</p>
             {selected.length ? <label className="guided-series-check"><input type="checkbox" checked={reviewed} onChange={(event) => setReviewed(event.target.checked)} /> I reviewed the selected documents and their account evidence.</label> : null}
-            <div className="guided-series-actions"><Button onClick={() => setStep(0)}>Back</Button><Button variant="primary" disabled={selected.length > 0 && !reviewed} onClick={() => setStep(2)}>Continue to settings</Button></div>
+            <div className="guided-series-actions"><Button onClick={() => setStep(0)}>Back</Button>{selected.length ? <Button onClick={() => { setProposals(proposeSeries(selectedDocuments, source.current_name)); setStep(3); }}>Propose separate series</Button> : null}<Button variant="primary" disabled={selected.length > 0 && !reviewed} onClick={() => setStep(2)}>Continue to settings</Button></div>
           </> : null}
+          {!pending && step === 3 && proposals ? <SeriesProposals documents={selectedDocuments} groups={proposals} onChange={setProposals} onReview={(id) => { setActiveProposal(id); setStep(2); }} onBack={() => {
+            if (proposals.some((group) => group.savedId)) navigate(correspondentTarget(sourceId));
+            else { setProposals(null); setActiveProposal(null); setStep(1); }
+          }} /> : null}
           {!pending && step === 2 ? <>
             <h2>Confirm what OWL should watch for</h2>
             <p>Your document grouping and missing-document alert are separate decisions.</p>
-            <div className="guided-series-context"><strong>{name}</strong> · {schedule}. {selected.length} selected {selected.length === 1 ? 'document' : 'documents'}.</div>
+            <div className="guided-series-context"><strong>{currentProposal?.name ?? name}</strong> · {currentProposal ? `${humanize(currentProposal.kind)} · ` : ''}{schedule}. {(currentProposal?.documentIds ?? selected).length} selected {(currentProposal?.documentIds ?? selected).length === 1 ? 'document' : 'documents'}.</div>
+            {currentProposal ? <p>These settings apply only to this series. Other proposals must be reviewed and confirmed separately.</p> : null}
             {mode !== 'irregular' && mode !== 'none' ? <label className="guided-series-check"><input type="checkbox" checked={monitor} onChange={(event) => setMonitor(event.target.checked)} /> Monitor for a missing document</label> : <p>No missing-document alerts will be created.</p>}
             {mode !== 'none' ? <p className="guided-series-hint">This schedule requires document kind{monitoring ? ' and covered-period' : ''} recognition. OWL cannot currently verify {monitoring ? 'either requirement' : 'document kind'} from authoritative metadata. A proposed period match remains unverified and open for review, not fulfilled or missing, unless you explicitly confirm it was received.</p> : null}
             {mode === 'recurring' ? <div className="guided-series-fields"><label>Expected near day of the month<input type="number" min="1" max="31" value={day} onChange={(event) => setDay(event.target.value)} /></label><label>Extra days before alert<input type="number" min="0" max="90" value={grace} onChange={(event) => setGrace(event.target.value)} /></label></div> : null}
@@ -292,7 +319,7 @@ export default function GuidedSeriesSetup() {
             </details> : null}
             {!validTiming ? <p className="guided-series-warning">Enter a valid due window or a day from 1 to 31 and grace period from 0 to 90 days.</p> : null}
             {!validAnchor ? <p className="guided-series-warning">Choose the first due month to confirm this schedule.</p> : null}
-            <div className="guided-series-actions"><Button disabled={saving} onClick={() => setStep(1)}>Back</Button><Button variant="primary" disabled={saving || !validTiming || !validAnchor || (mode !== 'none' && !periodConvention) || (needsSourceConfirmation && !enableSource) || (monitoring && source.lifecycle !== 'active')} onClick={() => void save()}>{saving ? 'Saving…' : 'Create series'}</Button></div>
+            <div className="guided-series-actions"><Button disabled={saving} onClick={() => setStep(currentProposal ? 3 : 1)}>Back</Button><Button variant="primary" disabled={saving || !validTiming || !validAnchor || (mode !== 'none' && !periodConvention) || (needsSourceConfirmation && !enableSource) || (monitoring && source.lifecycle !== 'active')} onClick={() => void save()}>{saving ? 'Saving…' : 'Create series'}</Button></div>
             <p className="guided-series-hint">Choices stay while this setup is open. Leaving discards unfinished choices.</p>
           </> : null}
         </section>

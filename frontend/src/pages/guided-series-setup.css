@@ -24,6 +24,9 @@
 .guided-series-summary dt { margin-top: .6rem; color: var(--text-muted); font-size: .8rem; }
 .guided-series-summary dd { margin: 0; font-weight: 700; overflow-wrap: anywhere; }
 .guided-series-state { padding: 2rem; }
+.series-proposal { margin-top: 1.5rem; padding-top: 1rem; border-top: 1px solid var(--border); }
+.series-proposal h3 { margin: 0; }
+.series-proposal li { margin: .35rem 0; overflow-wrap: anywhere; }
 .guided-series :focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
 @media (max-width: 900px) { .guided-series-layout { grid-template-columns: 1fr; } .guided-series-layout nav ol { display: flex; flex-wrap: wrap; } }
 @media (max-width: 550px) { .guided-series { padding: .8rem; } .guided-series-fields { grid-template-columns: 1fr; } }

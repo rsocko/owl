@@ -235,7 +235,7 @@ function RelatedCard({ suggestion, busy, setBusy, onPreview, onHandled }: {
   const { document, candidate } = suggestion;
   const recommendation = candidate.recommendation;
   const initialType: RelationshipChoice = recommendation.relationship_type === 'supports'
-    && recommendation.reason_codes.some((reason) => ['possible_payment_receipt', 'payment_evidence', 'check_number_match'].includes(reason))
+    && recommendation.reason_codes.some((reason) => ['possible_payment_receipt', 'possible_paid_check', 'payment_evidence', 'check_number_match'].includes(reason))
     ? 'payment_evidence'
     : recommendation.relationship_type === 'same_sequence' ? ''
       : recommendation.relationship_type === 'follows' || recommendation.relationship_type === 'supersedes' || recommendation.relationship_type === 'supports' ? 'related'
@@ -288,12 +288,11 @@ function RelatedCard({ suggestion, busy, setBusy, onPreview, onHandled }: {
       }
       const inferredType = selectedType === null && relationshipType === 'related'
         ? recommendation.relationship_type : relationshipType;
-      const checkEvidence = relationshipType === 'payment_evidence' && recommendation.reason_codes.includes('check_number_match');
-      const storedType = checkEvidence ? 'supports' : inferredType;
+      const storedType = relationshipType === 'payment_evidence' ? 'supports' : inferredType;
       const directional = storedType === 'follows' || storedType === 'supersedes';
       const source = directional ? recommendation.source_document_id : document.id;
       const target = directional ? recommendation.target_document_id : candidate.document.id;
-      const response = (relationshipType === 'payment_evidence' && !checkEvidence
+      const response = (relationshipType === 'payment_evidence'
         ? await endpoints.relationships.createPaymentEvidence({ left_document_id: document.id, right_document_id: candidate.document.id })
         : await endpoints.relationships.create({
           source_document_id: reverse && directional ? target : source,
