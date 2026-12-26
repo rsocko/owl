@@ -182,6 +182,28 @@ describe('DocumentCoverage', () => {
     await waitFor(() => expect(mocks.reassign).toHaveBeenCalledWith('missing-tax', 77, '2026-02-18', [], { conflicts: [], unverified: [] }));
   });
 
+  it('shows advisory covered-date suggestions without changing the selected match', async () => {
+    const detail = await mocks.detail();
+    mocks.detail.mockResolvedValue({
+      ...detail,
+      expectation: {
+        ...detail.expectation,
+        cadence: { frequency: 'monthly', availability_delay_days: 0, grace_period_days: 0 },
+        covered_period_convention: 'end_date',
+      },
+    });
+    render(<MemoryRouter initialEntries={['/coverage?occurrence=missing-tax']}><DocumentCoverage /></MemoryRouter>);
+    fireEvent.click(await screen.findByRole('button', { name: 'Inspect near matches' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Review document' }));
+    expect(await screen.findByText(/document date is not evidence of coverage/i)).toBeInTheDocument();
+    expect(screen.queryByText('Suggested period:')).not.toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText('Covered period starts'), { target: { value: '2026-01-12' } });
+    fireEvent.change(screen.getByLabelText('Covered period ends'), { target: { value: '2026-02-11' } });
+    expect(screen.getByText('2026-02')).toBeInTheDocument();
+    expect(mocks.reassign).not.toHaveBeenCalled();
+    expect(screen.getByText(/not saved with the match/i)).toBeInTheDocument();
+  });
+
   it('requires an explicit conflict override and keeps unavailable evidence unverified', async () => {
     const conflicts = [{ code: 'document_type', expected: 4, actual: 9 }];
     mocks.recognition.mockResolvedValue({ conflicts, unverified: ['covered_period'] });

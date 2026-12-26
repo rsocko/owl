@@ -613,6 +613,7 @@ def test_guided_setup_persists_explicit_quarterly_and_annual_anchors(
                 "expectation_mode": "recurring",
                 "status": "confirmed",
                 "monitoring_mode": "presence",
+                "covered_period_convention": "start_date" if frequency == "quarterly" else "end_date",
                 "cadence": {
                     "frequency": frequency,
                     "expected_day": 15,
@@ -626,6 +627,9 @@ def test_guided_setup_persists_explicit_quarterly_and_annual_anchors(
         expectation = response.json()["expectation"]
         assert expectation["cadence"]["anchor"] == {"version": 1, "month": month}
         assert expectation["schedule_review_required"] is False
+        assert expectation["covered_period_convention"] == (
+            "start_date" if frequency == "quarterly" else "end_date"
+        )
         assert client.post("/api/series/setup", json=body).json() == response.json()
         stored = client.get("/api/expectations?correspondent_id=42").json()
         assert any(
@@ -633,6 +637,22 @@ def test_guided_setup_persists_explicit_quarterly_and_annual_anchors(
             and item["cadence"]["anchor"] == {"version": 1, "month": month}
             for item in stored
         )
+        updated = client.patch(
+            f"/api/expectations/{expectation['id']}", json={"acquisition_notes": "Portal"}
+        )
+        assert updated.status_code == 200
+        assert updated.json()["covered_period_convention"] == expectation["covered_period_convention"]
+        assert updated.json()["cadence"]["anchor"] == expectation["cadence"]["anchor"]
+        changed = client.patch(
+            f"/api/expectations/{expectation['id']}", json={"covered_period_convention": "ask_me"}
+        )
+        assert changed.status_code == 200
+        assert changed.json()["covered_period_convention"] == "ask_me"
+        assert changed.json()["cadence"]["anchor"] == expectation["cadence"]["anchor"]
+        assert client.patch(
+            f"/api/expectations/{expectation['id']}",
+            json={"covered_period_convention": "invented"},
+        ).status_code == 422
 
 
 def test_guided_attachment_accepts_existing_unmonitored_cadence(

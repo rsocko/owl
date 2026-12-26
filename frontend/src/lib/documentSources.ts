@@ -147,6 +147,7 @@ export interface DocumentExpectation {
   expectation_mode: ExpectationMode;
   status: 'suggested' | 'confirmed' | 'dismissed' | 'retired';
   schedule_review_required?: boolean;
+  covered_period_convention?: 'start_date' | 'end_date' | 'ask_me' | null;
   updated_at?: string;
   cadence?: {
     frequency: 'monthly' | 'quarterly' | 'annual';

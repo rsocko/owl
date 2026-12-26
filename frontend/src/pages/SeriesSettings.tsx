@@ -2,6 +2,7 @@ import { ArrowLeft } from 'lucide-react';
 import { useCallback, useEffect, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { Button } from '../components/ui';
+import CoveredPeriodConventionSelect from '../components/CoveredPeriodConventionSelect';
 import { endpoints } from '../lib/api';
 import { CALENDAR_MONTHS, humanize, type AcquisitionSource, type DocumentExpectation, type DocumentSeries } from '../lib/documentSources';
 import './SeriesSettings.css';
@@ -114,7 +115,7 @@ function ScheduleEditor({ expectation, acquisitionSources, onSaved }: {
   const [saved, setSaved] = useState(false);
   const changed = (key: keyof DocumentExpectation) => JSON.stringify(draft[key]) !== JSON.stringify(expectation[key]);
   const editableKeys: (keyof DocumentExpectation)[] = [
-    'name', 'importance', 'monitoring_mode', 'cadence', 'calendar_rule', 'grace_period_days',
+    'name', 'importance', 'monitoring_mode', 'cadence', 'calendar_rule', 'grace_period_days', 'covered_period_convention',
     'fulfillment_rule', 'title_convention', 'acquisition_source_id', 'acquisition_notes',
   ];
   const dirty = editableKeys.some(changed);
@@ -223,6 +224,10 @@ function ScheduleEditor({ expectation, acquisitionSources, onSaved }: {
         </section>
         <section>
           <h3>Recognition</h3>
+          <div className="series-settings-fields">
+            <CoveredPeriodConventionSelect value={draft.covered_period_convention ?? ''} onChange={(value) => update({ covered_period_convention: value })} />
+          </div>
+          <p>For a monthly schedule, January 12–February 11 can be labeled January by its start or February by its end. Without a recorded convention, choose a period for each document. Suggestions never confirm a match.</p>
           <p>Period confirmation checks this schedule’s recognition requirements. Known tag or document-type conflicts need an explicit override. A document must already belong to this series before its period can be confirmed, regardless of the series matching setting.</p>
           {rule ? <div className="series-settings-checks">
             <label><input type="checkbox" checked={rule.match_series} onChange={(event) => update({ fulfillment_rule: { ...rule, match_series: event.target.checked } })} /> Record series recognition requirement</label>

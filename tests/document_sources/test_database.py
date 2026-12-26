@@ -57,6 +57,29 @@ def _sync_bank(database: SourceDatabase) -> None:
     database.sync_sources([{"id": 42, "name": "Example Bank"}])
 
 
+def test_legacy_schedule_convention_migrates_without_inference(tmp_path) -> None:
+    database = _database(tmp_path)
+    _sync_bank(database)
+    series = _series(database)
+    legacy = _expectation(database, series.id, frequency="annual", anchor_month=3)
+    database.connect().execute("ALTER TABLE source_expectations DROP COLUMN covered_period_convention")
+    database.connect().commit()
+    database.close()
+
+    database = _database(tmp_path)
+    try:
+        restored = database.get_expectation(legacy.id)
+        assert restored.covered_period_convention is None
+        assert restored.cadence.anchor.month == 3
+        updated = database.update_expectation(
+            legacy.id, DocumentExpectationUpdate(acquisition_notes="Portal")
+        )
+        assert updated.covered_period_convention is None
+        assert updated.cadence.anchor.month == 3
+    finally:
+        database.close()
+
+
 def _series(database: SourceDatabase, *, kind: str = "statement"):
     return database.create_series(
         DocumentSeriesCreate(

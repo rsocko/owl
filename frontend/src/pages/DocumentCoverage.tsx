@@ -16,6 +16,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { Button, Toast } from '../components/ui';
 import { endpoints } from '../lib/api';
+import { suggestCoveredPeriod } from '../lib/coveredPeriod';
 import {
   formatDate,
   humanize,
@@ -107,11 +108,18 @@ function OccurrenceDrawer({
   const [selectedMatch, setSelectedMatch] = useState<CoverageNearMatch | null>(null);
   const [recognition, setRecognition] = useState<RecognitionReview | null>(null);
   const [override, setOverride] = useState(false);
+  const [coveredStart, setCoveredStart] = useState('');
+  const [coveredEnd, setCoveredEnd] = useState('');
 
   useEffect(() => {
     setError(null);
     setDetail(null);
     setMatches(null);
+    setSelectedMatch(null);
+    setRecognition(null);
+    setOverride(false);
+    setCoveredStart('');
+    setCoveredEnd('');
     void endpoints.coverage.detail(occurrence.id)
       .then((response) => setDetail(response as CoverageOccurrenceDetail))
       .catch((requestError) => setError(errorMessage(requestError)));
@@ -166,6 +174,8 @@ function OccurrenceDrawer({
     setRecognition(null);
     setSelectedMatch(match);
     setOverride(false);
+    setCoveredStart('');
+    setCoveredEnd('');
     try {
       setRecognition(await endpoints.coverage.recognition(
         occurrence.id, match.document_id, match.document_date?.slice(0, 10) ?? null,
@@ -224,6 +234,8 @@ function OccurrenceDrawer({
       setBusy(false);
     }
   };
+
+  const periodSuggestion = detail ? suggestCoveredPeriod(detail.expectation, coveredStart, coveredEnd) : null;
 
   return (
     <aside className="coverage-drawer" aria-label={`Coverage detail for ${occurrence.expectation_name}`}>
@@ -309,6 +321,16 @@ function OccurrenceDrawer({
             ) : null}
             {recognition && selectedMatch ? <div aria-live="polite">
               <h4>Review Paperless #{selectedMatch.document_id}</h4>
+              <p>Enter the document’s covered dates if known. The Paperless document date is not evidence of coverage.</p>
+              <div className="coverage-grace-control">
+                <label>Covered period starts<input type="date" value={coveredStart} onChange={(event) => setCoveredStart(event.target.value)} /></label>
+                <label>Covered period ends<input type="date" value={coveredEnd} onChange={(event) => setCoveredEnd(event.target.value)} /></label>
+              </div>
+              <p>These dates are used only for this suggestion and are not saved with the match.</p>
+              {periodSuggestion ? <p>
+                Suggested period: <strong>{periodSuggestion}</strong>. This is advisory; verify the document and choose the correct period yourself.
+                {periodSuggestion !== occurrence.period_key ? ` This differs from the selected period ${occurrence.period_key}; return to Coverage to choose another period if needed.` : null}
+              </p> : <p>No period suggestion yet. Both covered dates and a supported schedule convention are needed; choose the period manually if the range is unknown or spans multiple cycles.</p>}
               {recognition.conflicts.length ? <>
                 <p>Recognition conflicts with this schedule:</p>
                 <ul>{recognition.conflicts.map((conflict) => <li key={conflict.code}>

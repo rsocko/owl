@@ -39,6 +39,22 @@ beforeEach(() => {
 });
 
 describe('Series settings', () => {
+  it('records a convention for one schedule without inferring one for the other', async () => {
+    vi.mocked(endpoints.documentSources.updateExpectation).mockResolvedValue({
+      ...second, covered_period_convention: 'end_date',
+    });
+    renderPage();
+    const annual = (await screen.findByRole('heading', { name: 'Annual statement' })).closest('form')!;
+    const monthly = screen.getByRole('heading', { name: 'Monthly statement' }).closest('form')!;
+    expect(within(monthly).getByLabelText('How should a covered date range be labeled?')).toHaveValue('');
+    fireEvent.change(within(annual).getByLabelText('How should a covered date range be labeled?'), { target: { value: 'end_date' } });
+    fireEvent.click(within(annual).getByRole('button', { name: 'Save this schedule' }));
+    await waitFor(() => expect(endpoints.documentSources.updateExpectation).toHaveBeenCalledWith('second', {
+      covered_period_convention: 'end_date',
+    }));
+    expect(within(monthly).getByLabelText('How should a covered date range be labeled?')).toHaveValue('');
+  });
+
   it('loads source-scoped schedules independently and patches only edited fields', async () => {
     vi.mocked(endpoints.documentSources.updateExpectation).mockResolvedValue({
       ...second, cadence: { ...second.cadence!, expected_day: 20 },

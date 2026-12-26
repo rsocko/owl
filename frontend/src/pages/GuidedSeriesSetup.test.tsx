@@ -48,12 +48,15 @@ describe('Guided series setup', () => {
     fireEvent.click(screen.getByRole('checkbox', { name: /I reviewed the selected documents/i }));
     fireEvent.click(screen.getByRole('button', { name: 'Continue to settings' }));
     expect(screen.getByText(/cannot currently verify either requirement/i)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Create series' })).toBeDisabled();
+    fireEvent.change(screen.getByLabelText('How should a covered date range be labeled?'), { target: { value: 'start_date' } });
     fireEvent.click(screen.getByRole('button', { name: 'Create series' }));
     await waitFor(() => expect(mocks.setupSeries).toHaveBeenCalledWith(expect.objectContaining({
       series: expect.objectContaining({ source_correspondent_id: 41, document_ids: [1] }),
       expectation: expect.objectContaining({
         cadence: expect.objectContaining({ grace_period_days: 0 }),
         grace_period_days: 7,
+        covered_period_convention: 'start_date',
       }),
     })));
     expect(mocks.setupSeries.mock.calls[0][0].expectation.cadence).not.toHaveProperty('anchor');
@@ -68,6 +71,7 @@ describe('Guided series setup', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Continue without history' }));
     fireEvent.change(screen.getByLabelText('Due window starts'), { target: { value: '2027-01-01' } });
     fireEvent.change(screen.getByLabelText('Due by'), { target: { value: '2027-01-31' } });
+    fireEvent.change(screen.getByLabelText('How should a covered date range be labeled?'), { target: { value: 'ask_me' } });
     fireEvent.click(screen.getByRole('button', { name: 'Create series' }));
     expect(await screen.findByRole('alert')).toHaveTextContent('Save failed');
     expect(screen.getByRole('heading', { name: 'Check the setup result' })).toBeInTheDocument();
@@ -101,10 +105,11 @@ describe('Guided series setup', () => {
     fireEvent.click(screen.getByRole('checkbox', { name: /Enable expectations for this correspondent/i }));
     expect(screen.getByRole('button', { name: 'Create series' })).toBeDisabled();
     fireEvent.change(screen.getByLabelText('First due month'), { target: { value: '4' } });
+    fireEvent.change(screen.getByLabelText('How should a covered date range be labeled?'), { target: { value: 'end_date' } });
     fireEvent.click(screen.getByRole('button', { name: 'Create series' }));
     await waitFor(() => expect(mocks.setupSeries).toHaveBeenCalledWith(expect.objectContaining({
       disposition: 'expectations_configured',
-      expectation: expect.objectContaining({ cadence: expect.objectContaining({ frequency: 'annual', anchor: { version: 1, month: 4 } }) }),
+      expectation: expect.objectContaining({ covered_period_convention: 'end_date', cadence: expect.objectContaining({ frequency: 'annual', anchor: { version: 1, month: 4 } }) }),
     })));
   });
 
@@ -117,6 +122,7 @@ describe('Guided series setup', () => {
     fireEvent.click(screen.getByRole('checkbox', { name: /Monitor for a missing document/i }));
     expect(screen.getByRole('button', { name: 'Create series' })).toBeDisabled();
     fireEvent.change(screen.getByLabelText('First due month'), { target: { value: '2' } });
+    fireEvent.change(screen.getByLabelText('How should a covered date range be labeled?'), { target: { value: 'ask_me' } });
     fireEvent.click(screen.getByRole('button', { name: 'Create series' }));
     await waitFor(() => expect(mocks.setupSeries).toHaveBeenCalledWith(expect.objectContaining({
       expectation: expect.objectContaining({ cadence: expect.objectContaining({ frequency: 'quarterly', anchor: { version: 1, month: 2 } }), monitoring_mode: 'none' }),

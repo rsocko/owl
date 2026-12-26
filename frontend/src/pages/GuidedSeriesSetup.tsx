@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { SourceDocumentInspector, SourceDocumentList } from '../components/SourceDocumentEvidence';
+import CoveredPeriodConventionSelect from '../components/CoveredPeriodConventionSelect';
 import { Button } from '../components/ui';
 import { ApiError, endpoints } from '../lib/api';
 import {
@@ -38,6 +39,7 @@ export default function GuidedSeriesSetup() {
   const [mode, setMode] = useState<Mode>('recurring');
   const [frequency, setFrequency] = useState<Frequency>('monthly');
   const [anchorMonth, setAnchorMonth] = useState('');
+  const [periodConvention, setPeriodConvention] = useState<'start_date' | 'end_date' | 'ask_me' | ''>('');
   const [selected, setSelected] = useState<number[]>([]);
   const [reviewed, setReviewed] = useState(false);
   const [search, setSearch] = useState('');
@@ -174,7 +176,7 @@ export default function GuidedSeriesSetup() {
   };
 
   const save = async () => {
-    if (!source || !name.trim() || !validTiming || !validAnchor || saving
+    if (!source || !name.trim() || !validTiming || !validAnchor || (mode !== 'none' && !periodConvention) || saving
       || (needsSourceConfirmation && !enableSource) || (monitoring && source.lifecycle !== 'active')) return;
     if (typeof crypto.randomUUID !== 'function') {
       setError('A secure browser connection is required to save this series safely.');
@@ -183,6 +185,7 @@ export default function GuidedSeriesSetup() {
     const policy = {
       name: name.trim(),
       expectation_mode: mode,
+      covered_period_convention: periodConvention || null,
       status: 'confirmed',
       cadence: mode === 'recurring' ? {
         frequency, expected_day: Number(day), availability_delay_days: 0, grace_period_days: 0,
@@ -273,6 +276,10 @@ export default function GuidedSeriesSetup() {
               <p className="guided-series-hint">The schedule repeats every {frequency === 'quarterly' ? 'three months' : 'year'} from this month.</p>
             </div> : null}
             {mode === 'one_off' ? <div className="guided-series-fields"><label>Due window starts<input type="date" value={dueStart} onChange={(event) => setDueStart(event.target.value)} /></label><label>Due by<input type="date" value={dueEnd} onChange={(event) => setDueEnd(event.target.value)} /></label><label>Extra days before alert<input type="number" min="0" max="90" value={grace} onChange={(event) => setGrace(event.target.value)} /></label></div> : null}
+            {mode !== 'none' ? <>
+              <CoveredPeriodConventionSelect value={periodConvention} onChange={setPeriodConvention} />
+              <p className="guided-series-hint">For a monthly schedule, January 12–February 11 can be labeled January using the start date or February using the end date. Suggestions are advisory; confirm each document separately.</p>
+            </> : null}
             {monitoring && source.lifecycle !== 'active' ? <p className="guided-series-warning">This correspondent is not active. Monitoring cannot be enabled until it is active.</p> : null}
             {needsSourceConfirmation && source.lifecycle === 'active' ? <label className="guided-series-check"><input type="checkbox" checked={enableSource} onChange={(event) => setEnableSource(event.target.checked)} /> Enable expectations for this correspondent. This may also enable its other confirmed schedules.</label> : null}
             {mode !== 'none' ? <details><summary>More options: filing and retrieval</summary>
@@ -284,7 +291,7 @@ export default function GuidedSeriesSetup() {
             </details> : null}
             {!validTiming ? <p className="guided-series-warning">Enter a valid due window or a day from 1 to 31 and grace period from 0 to 90 days.</p> : null}
             {!validAnchor ? <p className="guided-series-warning">Choose the first due month to confirm this schedule.</p> : null}
-            <div className="guided-series-actions"><Button disabled={saving} onClick={() => setStep(1)}>Back</Button><Button variant="primary" disabled={saving || !validTiming || !validAnchor || (needsSourceConfirmation && !enableSource) || (monitoring && source.lifecycle !== 'active')} onClick={() => void save()}>{saving ? 'Saving…' : 'Create series'}</Button></div>
+            <div className="guided-series-actions"><Button disabled={saving} onClick={() => setStep(1)}>Back</Button><Button variant="primary" disabled={saving || !validTiming || !validAnchor || (mode !== 'none' && !periodConvention) || (needsSourceConfirmation && !enableSource) || (monitoring && source.lifecycle !== 'active')} onClick={() => void save()}>{saving ? 'Saving…' : 'Create series'}</Button></div>
             <p className="guided-series-hint">Choices stay while this setup is open. Leaving discards unfinished choices.</p>
           </> : null}
         </section>

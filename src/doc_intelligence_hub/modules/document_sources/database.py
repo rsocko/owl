@@ -127,6 +127,7 @@ CREATE TABLE IF NOT EXISTS source_expectations (
     expectation_mode TEXT NOT NULL,
     status TEXT NOT NULL,
     cadence_json TEXT,
+    covered_period_convention TEXT,
     importance TEXT NOT NULL,
     monitoring_mode TEXT NOT NULL,
     calendar_rule_json TEXT,
@@ -364,10 +365,22 @@ class SourceDatabase:
                     "PRAGMA table_info(source_expectations)"
                 ).fetchall()
             }
-            if "acquisition_notes" not in expectation_columns:
-                self._connection.execute(
-                    "ALTER TABLE source_expectations ADD COLUMN acquisition_notes TEXT"
-                )
+            if not {"acquisition_notes", "covered_period_convention"}.issubset(expectation_columns):
+                if not self._connection.in_transaction:
+                    self._connection.execute("BEGIN IMMEDIATE")
+                expectation_columns = {
+                    row["name"] for row in self._connection.execute(
+                        "PRAGMA table_info(source_expectations)"
+                    ).fetchall()
+                }
+                if "acquisition_notes" not in expectation_columns:
+                    self._connection.execute(
+                        "ALTER TABLE source_expectations ADD COLUMN acquisition_notes TEXT"
+                    )
+                if "covered_period_convention" not in expectation_columns:
+                    self._connection.execute(
+                        "ALTER TABLE source_expectations ADD COLUMN covered_period_convention TEXT"
+                    )
             self._connection.commit()
             try:
                 with self._connection:
@@ -1469,6 +1482,7 @@ class SourceDatabase:
             "expectation_mode": row["expectation_mode"],
             "status": row["status"],
             "cadence": cadence,
+            "covered_period_convention": row["covered_period_convention"],
             "importance": row["importance"],
             "monitoring_mode": row["monitoring_mode"],
             "calendar_rule": calendar_rule,
@@ -1518,8 +1532,8 @@ class SourceDatabase:
                        calendar_rule_json, availability_window_json, grace_period_days,
                        escalation_policy_json, fulfillment_rule_json, evidence_json,
                        title_convention_json, metadata_policy_json, acquisition_source_id,
-                       acquisition_notes, created_at, updated_at
-                   ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                       acquisition_notes, covered_period_convention, created_at, updated_at
+                   ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
                 (
                     expectation_id,
                     self.deployment_id,
@@ -1544,6 +1558,7 @@ class SourceDatabase:
                     create.metadata_policy.model_dump_json(),
                     create.acquisition_source_id,
                     create.acquisition_notes,
+                    create.covered_period_convention,
                     now,
                     now,
                 ),
@@ -1768,7 +1783,8 @@ class SourceDatabase:
                        grace_period_days = ?, escalation_policy_json = ?,
                        fulfillment_rule_json = ?, evidence_json = ?,
                        title_convention_json = ?, metadata_policy_json = ?,
-                       acquisition_source_id = ?, acquisition_notes = ?, updated_at = ?
+                       acquisition_source_id = ?, acquisition_notes = ?,
+                       covered_period_convention = ?, updated_at = ?
                    WHERE deployment_id = ? AND id = ?""",
                 (
                     validated.series_id,
@@ -1792,6 +1808,7 @@ class SourceDatabase:
                     validated.metadata_policy.model_dump_json(),
                     validated.acquisition_source_id,
                     validated.acquisition_notes,
+                    validated.covered_period_convention,
                     _now(),
                     self.deployment_id,
                     expectation_id,

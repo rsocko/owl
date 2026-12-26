@@ -354,6 +354,7 @@ class DocumentExpectationPolicy(ContractModel):
     expectation_mode: ExpectationMode
     status: ExpectationStatus = "suggested"
     cadence: Cadence | None = None
+    covered_period_convention: Literal["start_date", "end_date", "ask_me"] | None = None
     importance: ExpectationImportance = "routine"
     monitoring_mode: MonitoringMode = "none"
     calendar_rule: CalendarRule | None = None
@@ -411,6 +412,7 @@ class DocumentExpectationUpdate(ContractModel):
     expectation_mode: ExpectationMode | None = None
     status: ExpectationStatus | None = None
     cadence: Cadence | None = None
+    covered_period_convention: Literal["start_date", "end_date", "ask_me"] | None = None
     importance: ExpectationImportance | None = None
     monitoring_mode: MonitoringMode | None = None
     calendar_rule: CalendarRule | None = None

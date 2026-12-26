@@ -381,6 +381,16 @@ editing other settings does not infer a month. Legacy quarter calendar rules
 require separate policy review. Previously completed setup requests remain
 retryable and recoverable. The evaluator currently applies both grace fields.
 
+Each schedule can record `covered_period_convention` as `start_date`,
+`end_date`, or `ask_me`. Guided setup requires an explicit choice; existing
+schedules retain a null convention until reviewed. The convention only suggests
+a period from a manually entered complete covered-date range, never from the
+Paperless document date, and never confirms a match. Suggestions are currently
+limited to monthly or anchored quarterly/annual cadences without a separate
+calendar rule, and ranges shorter than one cadence cycle. The entered dates
+are not yet saved; covered-date extraction and durable confirmation are
+separate integrations.
+
 The guided UI is available alongside the existing editor at
 `/sources/:correspondentId/series/new`. A standalone schedule can be reviewed
 at `/sources/:correspondentId/series/review/:expectationId`, and individual
