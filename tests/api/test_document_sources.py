@@ -989,6 +989,97 @@ def test_series_correction_api_requires_current_preview(client, app, mock_paperl
     assert client.get("/api/series").json()[0]["document_ids"] == [2]
 
 
+def test_series_correction_api_resolves_schedule_matches(client, app, mock_paperless, tmp_path):
+    _configure_database(app, tmp_path)
+    mock_paperless.list_correspondents.return_value = [{"id": 42, "name": "Example Bank"}]
+    client.post("/api/sources/sync")
+    series = client.post(
+        "/api/series",
+        json={
+            "source_correspondent_id": 42,
+            "name": "Checking",
+            "kind": "statement",
+            "document_ids": [1, 2],
+        },
+    ).json()
+    expectation = client.post(
+        "/api/expectations",
+        json={
+            "source_correspondent_id": 42,
+            "series_id": series["id"],
+            "name": "Monthly",
+            "kind": "statement",
+            "expectation_mode": "recurring",
+            "status": "confirmed",
+            "cadence": {"frequency": "monthly", "expected_day": 5},
+            "monitoring_mode": "presence",
+            "importance": "important",
+            "evidence": {"source": "user"},
+        },
+    ).json()
+    client.put("/api/sources/42/disposition", json={"disposition": "expectations_configured"})
+    occurrence = next(
+        item
+        for item in client.post(
+            "/api/coverage/evaluate",
+            json={"as_of": "2026-01-31", "horizon_start": "2026-01-01"},
+        ).json()
+        if item["expectation_id"] == expectation["id"]
+    )
+    mock_paperless.list_documents.return_value = [
+        {
+            "id": 1,
+            "title": "Synthetic",
+            "created_date": "2026-01-05",
+            "correspondent": 42,
+            "document_type": None,
+        }
+    ]
+    assert (
+        client.post(
+            f"/api/coverage/occurrences/{occurrence['id']}/reassign",
+            json={
+                "document_id": 1,
+                "document_date": "2026-01-05",
+            },
+        ).status_code
+        == 200
+    )
+    correction = {"operation": "remove", "document_ids": [1]}
+    preview = client.post(f"/api/series/{series['id']}/correction/preview", json=correction).json()
+    assert preview["affected_schedule_matches"][0]["expectation_id"] == expectation["id"]
+    assert (
+        client.post(
+            f"/api/series/{series['id']}/correction/apply",
+            json={
+                "correction": correction,
+                "preview": preview,
+            },
+        ).status_code
+        == 409
+    )
+    assert (
+        client.post(
+            f"/api/series/{series['id']}/correction/apply",
+            json={
+                "correction": correction,
+                "preview": preview,
+                "resolutions": [
+                    {
+                        "document_id": 1,
+                        "expectation_id": expectation["id"],
+                        "period_key": occurrence["period_key"],
+                        "action": "unmatch",
+                    }
+                ],
+            },
+        ).status_code
+        == 200
+    )
+    detail = client.get(f"/api/coverage/occurrences/{occurrence['id']}").json()
+    assert detail["occurrence"]["fulfilled_document_id"] is None
+
+
 def test_series_move_rechecks_source_at_apply(client, app, mock_paperless, tmp_path):
     _configure_database(app, tmp_path)
     mock_paperless.list_correspondents.return_value = [{"id": 42, "name": "Example Bank"}]

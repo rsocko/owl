@@ -193,12 +193,14 @@ class SeriesCorrection(ContractModel):
 class SeriesMatchResolution(ContractModel):
     document_id: int = Field(gt=0)
     action: Literal["unmatch", "move"]
+    expectation_id: str | None = None
+    period_key: str | None = None
 
 
 class SeriesCorrectionApply(ContractModel):
     correction: SeriesCorrection
     preview: dict
-    resolutions: list[SeriesMatchResolution] = Field(default_factory=list, max_length=5000)
+    resolutions: list[SeriesMatchResolution] = Field(default_factory=list, max_length=50000)
 
 
 class SeriesMemberPeriod(ContractModel):

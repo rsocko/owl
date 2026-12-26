@@ -488,6 +488,177 @@ def test_correction_rejects_overlaps_and_cross_source_moves(tmp_path) -> None:
         database.close()
 
 
+@pytest.mark.parametrize("operation", ["remove", "move", "split", "merge"])
+def test_correction_resolves_each_schedule_match_and_preserves_others(tmp_path, operation):
+    database = _database(tmp_path)
+    try:
+        _sync_bank(database)
+        source = _series(database)
+        target = database.create_series(
+            DocumentSeriesCreate(
+                source_correspondent_id=42,
+                name="Savings",
+                kind="statement",
+                document_ids=[103],
+            )
+        )
+        first = _expectation(database, source.id)
+        second = _expectation(database, source.id)
+        other = _expectation(database, target.id)
+        conn = database.connect()
+        with conn:
+            conn.execute(
+                "UPDATE source_expectations SET status = 'retired' WHERE id = ?", (second.id,)
+            )
+            conn.executemany(
+                """INSERT INTO coverage_schedule_matches
+                   (expectation_id, period_key, document_id, document_date, provenance, updated_at)
+                   VALUES (?, ?, ?, ?, 'confirmed', ?)""",
+                [
+                    (first.id, "2026-01", 101, "2026-01-05", "v1"),
+                    (second.id, "2026-01", 101, "2026-01-05", "v1"),
+                    (first.id, "2026-02", 102, "2026-02-05", "v1"),
+                    (other.id, "2026-01", 103, "2026-01-05", "v1"),
+                ],
+            )
+        correction = SeriesCorrection(
+            operation=operation,
+            document_ids=[101, 102] if operation == "merge" else [101],
+            target_series_id=target.id if operation in {"move", "merge"} else None,
+            new_series_name="New" if operation == "split" else None,
+        )
+        preview = database.preview_series_correction(source.id, correction)
+        assert {item["expectation_id"] for item in preview["affected_schedule_matches"]} == {
+            first.id,
+            second.id,
+        }
+        resolutions = [
+            SeriesMatchResolution(
+                document_id=101, expectation_id=first.id, period_key="2026-01", action="unmatch"
+            ),
+            SeriesMatchResolution(
+                document_id=101, expectation_id=second.id, period_key="2026-01", action="unmatch"
+            ),
+        ]
+        if operation == "merge":
+            resolutions.append(
+                SeriesMatchResolution(
+                    document_id=102, expectation_id=first.id, period_key="2026-02", action="unmatch"
+                )
+            )
+        with pytest.raises(ValueError, match="every affected"):
+            database.apply_series_correction(source.id, correction, preview, resolutions[:-1])
+        invalid = [item.model_copy(update={"action": "move"}) for item in resolutions]
+        with pytest.raises(ValueError, match="cannot be moved"):
+            database.apply_series_correction(source.id, correction, preview, invalid)
+        result = database.apply_series_correction(source.id, correction, preview, resolutions)
+        remaining = conn.execute(
+            "SELECT expectation_id, period_key, document_id FROM coverage_schedule_matches"
+        ).fetchall()
+        assert (other.id, "2026-01", 103) in [tuple(row) for row in remaining]
+        assert ((first.id, "2026-02", 102) in [tuple(row) for row in remaining]) == (
+            operation != "merge"
+        )
+        events = conn.execute(
+            "SELECT event_type, expectation_id FROM coverage_schedule_match_events"
+        ).fetchall()
+        assert len(events) == len(resolutions)
+        assert all(row["event_type"] == "unmatched" for row in events)
+        journal = conn.execute(
+            "SELECT preview_json, resolutions_json FROM document_series_corrections"
+        ).fetchone()
+        assert len(json.loads(journal["preview_json"])["affected_schedule_matches"]) == len(
+            resolutions
+        )
+        assert len(json.loads(journal["resolutions_json"])) == len(resolutions)
+        assert database.get_expectation(first.id).series_id == source.id
+        if operation != "remove":
+            assert 101 in database.get_series(result["target_series_id"]).document_ids
+    finally:
+        database.close()
+
+
+def test_schedule_match_changes_invalidate_preview_and_failure_rolls_back(tmp_path):
+    database = _database(tmp_path)
+    try:
+        _sync_bank(database)
+        source = _series(database)
+        policy = _expectation(database, source.id)
+        correction = SeriesCorrection(operation="remove", document_ids=[101])
+        initial = database.preview_series_correction(source.id, correction)
+        conn = database.connect()
+        with conn:
+            conn.execute(
+                """INSERT INTO coverage_schedule_matches VALUES (?, ?, ?, ?, ?, ?)""",
+                (policy.id, "2026-01", 101, "2026-01-05", "confirmed", "v1"),
+            )
+        with pytest.raises(ValueError, match="changed"):
+            database.apply_series_correction(source.id, correction, initial)
+        preview = database.preview_series_correction(source.id, correction)
+        conn.execute("""CREATE TRIGGER fail_unmatch BEFORE INSERT ON coverage_schedule_match_events
+                        BEGIN SELECT RAISE(ABORT, 'injected'); END""")
+        conn.commit()
+        resolution = [
+            SeriesMatchResolution(
+                document_id=101, expectation_id=policy.id, period_key="2026-01", action="unmatch"
+            )
+        ]
+        with pytest.raises(sqlite3.IntegrityError, match="injected"):
+            database.apply_series_correction(source.id, correction, preview, resolution)
+        assert database.get_series(source.id).document_ids == [101, 102]
+        assert conn.execute("SELECT COUNT(*) FROM coverage_schedule_matches").fetchone()[0] == 1
+        assert conn.execute("SELECT COUNT(*) FROM document_series_corrections").fetchone()[0] == 0
+    finally:
+        database.close()
+
+
+@pytest.mark.parametrize("standalone", [False, True])
+def test_pending_recognition_blocks_correction_and_direct_removal(tmp_path, standalone):
+    database = _database(tmp_path)
+    try:
+        _sync_bank(database)
+        series = _series(database)
+        policy = (
+            database.create_expectation(
+                DocumentExpectationCreate(
+                    source_correspondent_id=42,
+                    name="Standalone",
+                    kind="statement",
+                    expectation_mode="recurring",
+                    status="confirmed",
+                    cadence=Cadence(frequency="monthly", expected_day=5),
+                    monitoring_mode="presence",
+                    fulfillment_rule=FulfillmentRule(match_series=False),
+                    evidence=ExpectationEvidence(source="user"),
+                )
+            )
+            if standalone
+            else _expectation(database, series.id)
+        )
+        occurrence = next(
+            item
+            for item in database.evaluate_coverage(date(2026, 1, 31), date(2026, 1, 1))
+            if item.expectation_id == policy.id
+        )
+        correction = SeriesCorrection(operation="remove", document_ids=[101])
+        preview = database.preview_series_correction(series.id, correction)
+        conn = database.connect()
+        conn.execute("""CREATE TABLE coverage_recognition_pending (
+            occurrence_id TEXT PRIMARY KEY, document_id INTEGER NOT NULL
+        )""")
+        conn.execute("INSERT INTO coverage_recognition_pending VALUES (?, ?)", (occurrence.id, 101))
+        conn.commit()
+        with pytest.raises(ValueError, match="pending schedule recognition"):
+            database.preview_series_correction(series.id, correction)
+        with pytest.raises(ValueError, match="pending schedule recognition"):
+            database.apply_series_correction(series.id, correction, preview)
+        with pytest.raises(ValueError, match="pending schedule recognition"):
+            database.update_series(series.id, DocumentSeriesUpdate(document_ids=[102]))
+        assert database.get_series(series.id).document_ids == [101, 102]
+    finally:
+        database.close()
+
+
 def test_expectation_eligibility_requires_source_disposition_and_monitoring_policy(
     tmp_path,
 ) -> None:
@@ -1444,10 +1615,15 @@ def test_legacy_period_snapshot_is_per_schedule_and_does_not_inherit_new_matches
 
         with pytest.raises(ValueError, match="separately for each schedule"):
             database.record_series_member_period(series.id, 102, date(2026, 1, 5), "2026-01")
-        with pytest.raises(ValueError, match="confirmed schedule match"):
-            database.preview_series_correction(
-                series.id, SeriesCorrection(operation="remove", document_ids=[101])
-            )
+        correction_preview = database.preview_series_correction(
+            series.id, SeriesCorrection(operation="remove", document_ids=[101])
+        )
+        assert {
+            item["expectation_id"] for item in correction_preview["affected_schedule_matches"]
+        } == {
+            first.id,
+            second.id,
+        }
         with pytest.raises(ValueError, match="confirmed schedule match"):
             database.update_series(series.id, DocumentSeriesUpdate(document_ids=[102]))
 

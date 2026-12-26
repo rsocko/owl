@@ -52,6 +52,7 @@ describe('DocumentSeriesDetail', () => {
       target_members: [],
       expectations: [],
       affected_matches: [],
+      affected_schedule_matches: [],
       can_apply: true,
     }));
     mocks.applySeriesCorrection.mockReset().mockResolvedValue({});
@@ -80,19 +81,30 @@ describe('DocumentSeriesDetail', () => {
       source_members: [{ document_id: 1, period_key: '2026-01' }, { document_id: 2, period_key: null }],
       target_members: [], expectations: [],
       affected_matches: [{ document_id: 1, document_date: '2026-01-31', period_key: '2026-01' }],
+      affected_schedule_matches: [
+        { expectation_id: 'p1', expectation_name: 'Monthly', expectation_status: 'confirmed', document_id: 1, document_date: '2026-01-31', period_key: '2026-01' },
+        { expectation_id: 'p2', expectation_name: 'Retired policy', expectation_status: 'retired', document_id: 1, document_date: '2026-01-31', period_key: '2026-01' },
+      ],
       can_apply: true,
     });
     render(<MemoryRouter initialEntries={['/coverage/series/series-a']}><Routes>
       <Route path="/coverage/series/:seriesId" element={<DocumentSeriesDetail />} />
     </Routes></MemoryRouter>);
     fireEvent.click((await screen.findAllByRole('button', { name: 'Preview removal' }))[0]);
-    expect(await screen.findByText(/Resolve each affected period match/)).toBeInTheDocument();
+    expect(await screen.findByText(/Resolve each affected schedule match/)).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Apply reviewed change' })).toBeDisabled();
-    expect(screen.getByText(/2026-01 · 2026-01-31/)).toBeInTheDocument();
     fireEvent.change(screen.getByRole('combobox', { name: /January checking statement · 2026-01/ }), { target: { value: 'unmatch' } });
+    expect(screen.getByRole('button', { name: 'Apply reviewed change' })).toBeDisabled();
+    fireEvent.change(screen.getByRole('combobox', { name: /Monthly \(confirmed\)/ }), { target: { value: 'unmatch' } });
+    expect(screen.getByRole('button', { name: 'Apply reviewed change' })).toBeDisabled();
+    fireEvent.change(screen.getByRole('combobox', { name: /Retired policy \(retired\)/ }), { target: { value: 'unmatch' } });
     fireEvent.click(screen.getByRole('button', { name: 'Apply reviewed change' }));
     await waitFor(() => expect(mocks.applySeriesCorrection).toHaveBeenCalledWith(
-      'series-a', expect.objectContaining({ resolutions: [{ document_id: 1, action: 'unmatch' }] }),
+      'series-a', expect.objectContaining({ resolutions: [
+        { document_id: 1, action: 'unmatch' },
+        { document_id: 1, expectation_id: 'p1', period_key: '2026-01', action: 'unmatch' },
+        { document_id: 1, expectation_id: 'p2', period_key: '2026-01', action: 'unmatch' },
+      ] }),
     ));
     expect(await screen.findByText('Membership updated. Unaffected period matches and monitoring policies were preserved.')).toBeInTheDocument();
   });

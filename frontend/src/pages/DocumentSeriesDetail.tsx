@@ -25,6 +25,7 @@ type CorrectionPreview = {
   target_members: { document_id: number; period_key: string | null }[];
   expectations: { id: string; series_id: string; name: string; status: string }[];
   affected_matches: { document_id: number; document_date: string | null; period_key: string }[];
+  affected_schedule_matches: { expectation_id: string; expectation_name: string; expectation_status: string; document_id: number; document_date: string | null; period_key: string }[];
   can_apply: boolean;
 };
 
@@ -43,7 +44,7 @@ export default function DocumentSeriesDetail() {
   const [preview, setPreview] = useState<SourceDocument | null>(null);
   const [correctionPreview, setCorrectionPreview] = useState<CorrectionPreview | null>(null);
   const correctionPreviewRef = useRef<HTMLElement>(null);
-  const [resolutions, setResolutions] = useState<Record<number, 'unmatch' | 'move'>>({});
+  const [resolutions, setResolutions] = useState<Record<string, 'unmatch' | 'move'>>({});
   const [documentsLoading, setDocumentsLoading] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -127,9 +128,12 @@ export default function DocumentSeriesDetail() {
       await endpoints.documentSources.applySeriesCorrection(seriesId, {
         correction: correctionPreview.correction,
         preview: correctionPreview,
-        resolutions: correctionPreview.affected_matches.map((item) => ({
-          document_id: item.document_id, action: resolutions[item.document_id],
-        })),
+        resolutions: [...correctionPreview.affected_matches.map((item) => ({
+          document_id: item.document_id, action: resolutions[`legacy:${item.document_id}`],
+        })), ...correctionPreview.affected_schedule_matches.map((item) => ({
+          document_id: item.document_id, expectation_id: item.expectation_id,
+          period_key: item.period_key, action: resolutions[JSON.stringify([item.expectation_id, item.period_key])],
+        }))],
       });
       setCorrectionPreview(null);
       setNewName('');
@@ -166,31 +170,47 @@ export default function DocumentSeriesDetail() {
             {correctionPreview.target ? ` to ${correctionPreview.target.name}` : correctionPreview.correction.new_series_name ? ` to new series ${correctionPreview.correction.new_series_name}` : ''}.
             {' '}{correctionPreview.source_members.length - correctionPreview.correction.document_ids.length} {correctionPreview.source_members.length - correctionPreview.correction.document_ids.length === 1 ? 'member remains' : 'members remain'} in {correctionPreview.source.name}.</p>
           <ul>{correctionPreview.correction.document_ids.map((id) => <li key={id}>{documents.find((document) => document.id === id)?.title ?? `Document #${id}`}</li>)}</ul>
-          {correctionPreview.expectations.length ? <div><p>Monitoring policies stay attached to their current series. Their coverage may change when a match is cleared or moved.</p>
+          {correctionPreview.expectations.length ? <div><p>Monitoring policies stay attached to their current series. Coverage may change when a match is cleared.</p>
             <ul>{correctionPreview.expectations.map((item) => <li key={item.id}>{item.name} ({item.status}) — {item.series_id === correctionPreview.source.id ? correctionPreview.source.name : correctionPreview.target?.name}</li>)}</ul>
           </div> : null}
-          {correctionPreview.affected_matches.length ? (
-            <div><strong>Resolve each affected period match</strong>
-              <p>Choose what happens to each match. Its original details are recorded; other matches remain unchanged.</p>
-              {correctionPreview.affected_matches.map((item) => {
+          {correctionPreview.affected_schedule_matches.length ? (
+            <div><strong>Resolve each affected schedule match</strong>
+              <p>Matches cannot transfer between schedules. Clear each one here; confirm a new match separately in coverage if needed. Other matches remain unchanged.</p>
+              {correctionPreview.affected_schedule_matches.map((item) => {
+                const key = JSON.stringify([item.expectation_id, item.period_key]);
                 const title = documents.find((document) => document.id === item.document_id)?.title ?? `Document #${item.document_id}`;
-                const occupied = correctionPreview.target_members.some((member) => member.period_key === item.period_key)
-                  || correctionPreview.affected_matches.some((other) => other.document_id !== item.document_id
-                    && other.period_key === item.period_key && resolutions[other.document_id] === 'move');
-                return <label key={item.document_id}>{title} · {item.period_key}{item.document_date ? ` · ${item.document_date}` : ''}
-                  <select value={resolutions[item.document_id] ?? ''} onChange={(event) => {
-                    const value = event.target.value as 'unmatch' | 'move';
-                    setResolutions((current) => ({ ...current, [item.document_id]: value }));
-                  }}>
+                return <label key={key}>{title} · {item.expectation_name} ({item.expectation_status}) · {item.period_key}{item.document_date ? ` · ${item.document_date}` : ''}
+                  <select value={resolutions[key] ?? ''} onChange={(event) => setResolutions((current) => ({ ...current, [key]: event.target.value as 'unmatch' }))}>
                     <option value="">Choose a resolution</option>
-                    <option value="unmatch">Clear this period match</option>
-                    {correctionPreview.correction.operation !== 'remove' ? <option value="move" disabled={occupied}>Move this period match with the document{occupied ? ' (destination period occupied)' : ''}</option> : null}
+                    <option value="unmatch">Clear this schedule match</option>
                   </select>
                 </label>;
               })}
             </div>
-          ) : <p>No selected document has a period match. All other matches remain unchanged.</p>}
-          <div className="series-correction-actions"><Button variant="primary" disabled={busy || !correctionPreview.can_apply || correctionPreview.affected_matches.some((item) => !resolutions[item.document_id])} onClick={() => void applyCorrection()}>Apply reviewed change</Button>
+          ) : null}
+          {correctionPreview.affected_matches.length ? (
+            <div><strong>Resolve legacy member period data</strong>
+              <p>This older membership metadata is separate from schedule matches. Choose whether to clear or retain it with the document.</p>
+              {correctionPreview.affected_matches.map((item) => {
+                const title = documents.find((document) => document.id === item.document_id)?.title ?? `Document #${item.document_id}`;
+                const occupied = correctionPreview.target_members.some((member) => member.period_key === item.period_key)
+                  || correctionPreview.affected_matches.some((other) => other.document_id !== item.document_id
+                    && other.period_key === item.period_key && resolutions[`legacy:${other.document_id}`] === 'move');
+                return <label key={item.document_id}>{title} · {item.period_key}{item.document_date ? ` · ${item.document_date}` : ''}
+                  <select value={resolutions[`legacy:${item.document_id}`] ?? ''} onChange={(event) => {
+                    const value = event.target.value as 'unmatch' | 'move';
+                    setResolutions((current) => ({ ...current, [`legacy:${item.document_id}`]: value }));
+                  }}>
+                    <option value="">Choose a resolution</option>
+                    <option value="unmatch">Clear legacy period data</option>
+                    {correctionPreview.correction.operation !== 'remove' ? <option value="move" disabled={occupied}>Move legacy period data with the document{occupied ? ' (destination period occupied)' : ''}</option> : null}
+                  </select>
+                </label>;
+              })}
+            </div>
+          ) : null}
+          {!correctionPreview.affected_matches.length && !correctionPreview.affected_schedule_matches.length ? <p>No selected document has a period match. All other matches remain unchanged.</p> : null}
+          <div className="series-correction-actions"><Button variant="primary" disabled={busy || !correctionPreview.can_apply || correctionPreview.affected_matches.some((item) => !resolutions[`legacy:${item.document_id}`]) || correctionPreview.affected_schedule_matches.some((item) => !resolutions[JSON.stringify([item.expectation_id, item.period_key])])} onClick={() => void applyCorrection()}>Apply reviewed change</Button>
             <Button disabled={busy} onClick={() => setCorrectionPreview(null)}>Cancel preview</Button></div>
         </section>
       ) : null}

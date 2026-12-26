@@ -392,9 +392,9 @@ an already-running older instance does not understand the new match storage.
 Replacing a schedule's confirmed document
 requires `replace_existing: true` on coverage reassignment; the confirmation
 history remains recorded. The series-period endpoint cannot confirm a schedule,
-and membership corrections involving confirmed schedule matches are blocked
-until schedule-aware correction is available. Moving a document between periods
-of the same schedule is also blocked pending that workflow.
+and membership correction requires explicit resolution of each affected schedule
+match. Moving a document between periods of the same schedule is also blocked
+pending that workflow.
 
 This storage foundation does not enforce recognition rules or verify Paperless
 metadata. Existing and new confirmations retain the pre-existing behavior until
@@ -560,13 +560,15 @@ replace the ID-only add field. Appending is transactional and idempotent, preser
 existing members, rejects documents from another source or reviewed series,
 invalidates cached detection, and does not change expectation policy.
 
-Membership corrections preview the selected documents and any affected period
-matches. For each affected match, explicitly clear it or move it with its document
-to an unoccupied destination period. Remove, move, split, and membership merge
-apply atomically; a stale preview is rejected. Original match details and chosen
-resolutions are retained in correction history, and matches on other documents
-are preserved. A membership merge leaves the source series and its expectation
-policy in place.
+Membership corrections preview each affected schedule match, including matches
+on retired schedules. Each must be explicitly cleared; a match cannot move to
+another schedule, where confirmation is a separate decision. Legacy member period
+metadata is reviewed separately and can be cleared or moved to an unoccupied
+destination. Pending recognition reviews block correction until resolved.
+Remove, move, split, and membership merge apply atomically; a stale preview is
+rejected. Original details and resolutions remain in correction history, and
+unaffected matches are preserved. A membership merge leaves the source series
+and its expectation policy in place.
 
 ### Reconcile an external signal
 

@@ -1094,6 +1094,7 @@ class SourceDatabase:
         selected = set(correction.document_ids)
         if not selected or not selected.issubset(source.document_ids):
             raise ValueError("Selected documents are no longer members of this series.")
+        self._guard_pending_recognition(conn, source.id, selected)
         if correction.operation == "merge" and selected != set(source.document_ids):
             raise ValueError("A merge must include every source member.")
         target = None
@@ -1136,17 +1137,20 @@ class SourceDatabase:
         source_members = members(source.id)
         target_members = members(target.id) if target else []
         placeholders = ",".join("?" for _ in selected)
-        if conn.execute(
-            f"""SELECT 1 FROM coverage_schedule_matches m
+        schedule_matches = [
+            dict(row)
+            for row in conn.execute(
+                f"""SELECT m.expectation_id, e.name AS expectation_name,
+                    e.status AS expectation_status, m.period_key, m.document_id,
+                    m.document_date, m.provenance, m.updated_at
+                FROM coverage_schedule_matches m
                 JOIN source_expectations e ON e.id = m.expectation_id
                 WHERE e.deployment_id = ? AND e.series_id = ?
-                  AND m.document_id IN ({placeholders}) LIMIT 1""",
-            (self.deployment_id, source.id, *sorted(selected)),
-        ).fetchone():
-            raise ValueError(
-                "A selected document has a confirmed schedule match. "
-                "Schedule-match correction is not yet available."
+                  AND m.document_id IN ({placeholders})
+                ORDER BY m.expectation_id, m.period_key""",
+                (self.deployment_id, source.id, *sorted(selected)),
             )
+        ]
         expectations = [
             dict(row)
             for row in conn.execute(
@@ -1177,6 +1181,7 @@ class SourceDatabase:
             "target_members": target_members,
             "expectations": expectations,
             "affected_matches": affected,
+            "affected_schedule_matches": schedule_matches,
             "can_apply": True,
         }
 
@@ -1196,14 +1201,29 @@ class SourceDatabase:
                     "The series or its period matches changed. Preview the correction again."
                 )
             resolutions = resolutions or []
-            choices = {item.document_id: item.action for item in resolutions}
+            choices = {
+                (item.document_id, item.expectation_id, item.period_key): item.action
+                for item in resolutions
+            }
             affected = {item["document_id"]: item for item in current["affected_matches"]}
-            if len(choices) != len(resolutions) or set(choices) != set(affected):
+            affected_schedule = {
+                (item["document_id"], item["expectation_id"], item["period_key"]): item
+                for item in current["affected_schedule_matches"]
+            }
+            expected = {(document_id, None, None) for document_id in affected} | set(
+                affected_schedule
+            )
+            if len(choices) != len(resolutions) or set(choices) != expected:
                 raise ValueError("Choose a resolution for every affected period match.")
+            if any(choices[key] != "unmatch" for key in affected_schedule):
+                raise ValueError(
+                    "A schedule match cannot be moved to another schedule. "
+                    "Clear it explicitly and confirm a new match separately."
+                )
             moving_periods = [
                 affected[document_id]["period_key"]
-                for document_id, action in choices.items()
-                if action == "move"
+                for (document_id, expectation_id, _), action in choices.items()
+                if expectation_id is None and action == "move"
             ]
             if moving_periods and correction.operation == "remove":
                 raise ValueError("A removed document cannot retain a series period match.")
@@ -1236,13 +1256,39 @@ class SourceDatabase:
                         now,
                     ),
                 )
+            for match in affected_schedule.values():
+                conn.execute(
+                    """DELETE FROM coverage_schedule_matches
+                       WHERE expectation_id = ? AND period_key = ?""",
+                    (match["expectation_id"], match["period_key"]),
+                )
+                conn.execute(
+                    """INSERT INTO coverage_schedule_match_events
+                       (id, expectation_id, period_key, document_id, document_date,
+                        event_type, created_at) VALUES (?, ?, ?, ?, ?, 'unmatched', ?)""",
+                    (
+                        uuid.uuid4().hex,
+                        match["expectation_id"],
+                        match["period_key"],
+                        match["document_id"],
+                        match["document_date"],
+                        now,
+                    ),
+                )
+                occurrence = conn.execute(
+                    """SELECT id FROM coverage_occurrences
+                       WHERE deployment_id = ? AND expectation_id = ? AND period_key = ?""",
+                    (self.deployment_id, match["expectation_id"], match["period_key"]),
+                ).fetchone()
+                if occurrence:
+                    self._recalculate_occurrence_locked(occurrence["id"], date.today())
             for document_id in correction.document_ids:
                 if target_id:
                     conn.execute(
                         """UPDATE document_series_members_v2 SET series_id = ?,
                            period_key = CASE WHEN ? = 'unmatch' THEN NULL ELSE period_key END
                            WHERE series_id = ? AND document_id = ?""",
-                        (target_id, choices.get(document_id), series_id, document_id),
+                        (target_id, choices.get((document_id, None, None)), series_id, document_id),
                     )
                 else:
                     conn.execute(
@@ -1287,11 +1333,38 @@ class SourceDatabase:
                     series_id,
                     target_id,
                     json.dumps(current),
-                    json.dumps([item.model_dump(mode="json") for item in resolutions]),
+                    json.dumps(
+                        [item.model_dump(mode="json", exclude_none=True) for item in resolutions]
+                    ),
                     now,
                 ),
             )
         return {"source_series_id": series_id, "target_series_id": target_id}
+
+    @staticmethod
+    def _guard_pending_recognition(
+        conn: sqlite3.Connection, series_id: str, document_ids: set[int]
+    ) -> None:
+        if (
+            not document_ids
+            or not conn.execute(
+                "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'coverage_recognition_pending'"
+            ).fetchone()
+        ):
+            return
+        placeholders = ",".join("?" for _ in document_ids)
+        if conn.execute(
+            f"""SELECT 1 FROM coverage_recognition_pending p
+                JOIN coverage_occurrences o ON o.id = p.occurrence_id
+                JOIN source_expectations e ON e.id = o.expectation_id
+                JOIN document_series_v2 s ON s.id = ? AND s.deployment_id = e.deployment_id
+                WHERE p.document_id IN ({placeholders}) LIMIT 1""",
+            (series_id, *sorted(document_ids)),
+        ).fetchone():
+            raise ValueError(
+                "A selected document has a pending schedule recognition review. "
+                "Resolve that review before changing membership."
+            )
 
     @staticmethod
     def _replace_members(conn: sqlite3.Connection, series_id: str, document_ids: list[int]) -> None:
@@ -1320,6 +1393,7 @@ class SourceDatabase:
                     "Preview a membership correction instead."
                 )
         removed = set(existing) - set(document_ids)
+        SourceDatabase._guard_pending_recognition(conn, series_id, removed)
         if removed:
             placeholders = ",".join("?" for _ in removed)
             if conn.execute(
