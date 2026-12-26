@@ -1317,6 +1317,72 @@ def test_ambiguous_candidates_can_be_discarded_and_selected(db) -> None:
     )
 
 
+def test_confirmed_payee_mapping_is_added_as_corroborating_match_reason(db) -> None:
+    obligation = _obligation(db)
+    action = _pay_action(db, obligation)
+    service = PaymentReconciliationService(db)
+    run, _request, _replay = service.start_check(
+        action.id,
+        PaymentCheckRequest(
+            revision="v1:1:1",
+            idempotency_key="payment-check-mapped-payee",
+        ),
+    )
+
+    projection = service.finish_check(
+        run.id,
+        _matched_response_with_alternatives(run.id, action.document_id),
+        connector_ref="tyrion-bill-matching-v2",
+        mapped_payee_hints=[("City Utilities", None, None)],
+    )
+
+    selected = next(
+        candidate
+        for candidate in projection["candidates"]
+        if candidate["payee"] == "City Utilities"
+    )
+    assert "correspondent_payee_mapping" in selected["match_reasons"]
+    assert selected["score"] == 96
+    assert selected["confidence"] == "high"
+    assert projection["state"] == "posted_match"
+    db.refresh(action)
+    assert action.status == "pending"
+
+
+@pytest.mark.parametrize(("mapped_last_four", "expected"), [("4821", True), ("9999", False)])
+def test_account_scoped_payee_mapping_requires_the_same_transaction_account(
+    db, mapped_last_four: str, expected: bool
+) -> None:
+    obligation = _obligation(db)
+    action = _pay_action(db, obligation)
+    service = PaymentReconciliationService(db)
+    run, _request, _replay = service.start_check(
+        action.id,
+        PaymentCheckRequest(
+            revision="v1:1:1",
+            idempotency_key=f"payment-check-account-mapping-{mapped_last_four}",
+        ),
+    )
+    response_payload = _matched_response_with_alternatives(run.id, action.document_id).model_dump(
+        by_alias=True, mode="json"
+    )
+    response_payload["candidates"][0]["accountLastFour"] = "4821"
+
+    projection = service.finish_check(
+        run.id,
+        TyrionBillMatchResponseV2.model_validate(response_payload),
+        connector_ref="tyrion-bill-matching-v2",
+        mapped_payee_hints=[("City Utilities", "Household checking", mapped_last_four)],
+    )
+
+    selected = next(
+        candidate
+        for candidate in projection["candidates"]
+        if candidate["payee"] == "City Utilities"
+    )
+    assert ("correspondent_payee_mapping" in selected["match_reasons"]) is expected
+
+
 def test_ambiguous_candidates_can_all_be_rejected(db) -> None:
     obligation = _obligation(db)
     action = _pay_action(db, obligation)

@@ -48,6 +48,7 @@ def analyze_correspondent_policy(
     account_identifier_extraction_requested: bool = False,
     candidate_overrides: dict[int, CandidateOverride] | None = None,
     metadata_first: bool = False,
+    confirmed_account_suffixes: set[str] | None = None,
 ) -> CorrespondentAnalysisResult:
     """Build deterministic, explainable policy suggestions from Paperless metadata.
 
@@ -171,6 +172,7 @@ def analyze_correspondent_policy(
                     > 1
                     else None
                 ),
+                confirmed_account_suffixes=confirmed_account_suffixes or set(),
             )
         )
 
@@ -178,6 +180,7 @@ def analyze_correspondent_policy(
         suggestions.sort(
             key=lambda item: (
                 item.kind == "receipt",
+                "confirmed_account_correspondent_match" not in item.evidence.reason_codes,
                 item.expectation_mode not in {"recurring", "periodic"},
                 item.kind != "statement",
                 item.suggestion_key,
@@ -237,6 +240,7 @@ def _build_suggestion(
     candidate_number: int | None = None,
     identity_key: str | None = None,
     allow_name_match: bool = True,
+    confirmed_account_suffixes: set[str] | None = None,
 ) -> ExpectationPolicySuggestion:
     ordered = sorted(documents, key=lambda item: (item.created, item.id))
     mode, cadence, cadence_confidence, cadence_reason = _suggest_cadence(ordered)
@@ -265,6 +269,11 @@ def _build_suggestion(
     if group_key.startswith("metadata:") and ":account:" in group_key:
         if ":account:unknown:" not in group_key:
             reason_codes.append("account_identifier_match")
+    if confirmed_account_suffixes and any(
+        _document_matches_account_suffix(document, confirmed_account_suffixes)
+        for document in ordered
+    ):
+        reason_codes.append("confirmed_account_correspondent_match")
     if bound_series_id:
         reason_codes.append("existing_statement_series")
     if group_key.startswith("title:") and len(ordered) == 1:
@@ -300,6 +309,13 @@ def _build_suggestion(
         document_ids=[document.id for document in ordered],
         sample_document_ids=[document.id for document in ordered[-3:]],
     )
+
+
+def _document_matches_account_suffix(
+    document: DocumentRecord, confirmed_account_suffixes: set[str]
+) -> bool:
+    identifier = normalize_masked_account_identifier(document.account_identifier)
+    return bool(identifier and identifier.rsplit(" ", 1)[-1] in confirmed_account_suffixes)
 
 
 def _suggestion_key(correspondent_id: int, kind: DocumentKind, group_key: str) -> str:
