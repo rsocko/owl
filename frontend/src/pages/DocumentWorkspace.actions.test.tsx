@@ -60,6 +60,7 @@ const {
   seriesContextMock,
   externalSignalsMock,
   seriesSuggestionsMock,
+  confirmSeriesSuggestionMock,
   recentSeriesDocumentsMock,
   addSeriesMembersMock,
   dismissRelationshipMock,
@@ -99,6 +100,7 @@ const {
   seriesContextMock: vi.fn(),
   externalSignalsMock: vi.fn(),
   seriesSuggestionsMock: vi.fn(),
+  confirmSeriesSuggestionMock: vi.fn(),
   recentSeriesDocumentsMock: vi.fn(),
   addSeriesMembersMock: vi.fn(),
   dismissRelationshipMock: vi.fn(),
@@ -113,7 +115,7 @@ const {
 vi.mock('../lib/api', async (importOriginal) => ({
   ...await importOriginal<typeof import('../lib/api')>(),
   endpoints: {
-    documentSources: { seriesContext: seriesContextMock, externalSignals: externalSignalsMock, seriesSuggestions: seriesSuggestionsMock, recentSeriesDocuments: recentSeriesDocumentsMock, addSeriesMembers: addSeriesMembersMock },
+    documentSources: { seriesContext: seriesContextMock, externalSignals: externalSignalsMock, seriesSuggestions: seriesSuggestionsMock, confirmSeriesSuggestion: confirmSeriesSuggestionMock, recentSeriesDocuments: recentSeriesDocumentsMock, addSeriesMembers: addSeriesMembersMock },
     actionQueue: {
       status: statusMock,
       actions: actionsMock,
@@ -381,6 +383,41 @@ describe('DocumentWorkspace actions mode', () => {
     await waitFor(() => expect(createActionMock).toHaveBeenCalledWith(
       404, expect.objectContaining({ title: 'Call the office', action_type: 'TASK' }),
     ));
+  });
+
+  it('lets a TODO document review and confirm a series suggestion', async () => {
+    const series = { id: 's1', name: 'Monthly letters', document_ids: [202] };
+    todoDocumentsMock.mockResolvedValue({ documents: [{ id: 404, title: 'Letter to review', created: '2026-10-10' }] });
+    seriesContextMock.mockResolvedValue({ correspondent_id: 1, series: [series] });
+    seriesSuggestionsMock.mockImplementation((id: number) => Promise.resolve({
+      candidates: id === 404 ? [{
+        series_id: 's1', fingerprint: 'reviewed-evidence', reasons: ['Same document type'],
+        evidence_document: { id: 202, title: 'Previous letter', created: '2026-09-10' },
+      }] : [],
+      limited: false,
+    }));
+    confirmSeriesSuggestionMock.mockResolvedValue({ ...series, document_ids: [202, 404] });
+    renderWorkspace();
+
+    fireEvent.click(await screen.findByRole('button', { name: /Letter to review/ }));
+    expect(await screen.findByText('1 series decision to review')).toBeInTheDocument();
+    expect(confirmSeriesSuggestionMock).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByText('1 series decision to review'));
+    fireEvent.click(screen.getByRole('button', { name: 'Review series suggestion' }));
+    expect(await screen.findByRole('link', { name: 'Monthly letters' })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Confirm membership in Monthly letters' }));
+    await waitFor(() => expect(confirmSeriesSuggestionMock).toHaveBeenCalledWith(404, 's1', 'reviewed-evidence'));
+  });
+
+  it('protects unsaved TODO action edits when opening Related', async () => {
+    todoDocumentsMock.mockResolvedValue({ documents: [{ id: 404, title: 'Letter to review', created: null }] });
+    renderWorkspace();
+    fireEvent.click(await screen.findByRole('button', { name: /Letter to review/ }));
+    fireEvent.click(screen.getByRole('button', { name: 'Add action' }));
+    fireEvent.change(screen.getByLabelText('Title'), { target: { value: 'Call the office' } });
+    fireEvent.click(screen.getByRole('tab', { name: /^Related/ }));
+    expect(await screen.findByText('Save or discard action edits before switching tabs.')).toBeInTheDocument();
+    expect(screen.getByLabelText('Title')).toHaveValue('Call the office');
   });
 
   it('checks and confirms payment evidence on a document with no action', async () => {

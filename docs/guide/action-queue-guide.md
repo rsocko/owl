@@ -139,7 +139,9 @@ without excluding older recurring documents.
 
 Use **Add to recurring series** to add the current document and a candidate to a
 reviewed series in Sources. A series already containing either document is suggested
-when unambiguous; review it before adding. Separately, **Recurring series**
+when unambiguous; review it before adding. The Related tab is also available for
+TODO-tagged documents without actions and for document-backed action and OCR
+items in Needs Review. Separately, **Recurring series**
 suggests matches for the current document using a matching masked account identifier
 or a matching document type and normalized title. Conflicting known account identifiers
 or document types do not match. These are suggestions, not proof: choose **Confirm
