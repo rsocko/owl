@@ -173,6 +173,38 @@ class SourceSeriesAnalysisRequest(ContractModel):
     signal_id: str | None = Field(default=None, min_length=1, max_length=200)
 
 
+class SourceSeriesAIRequest(ContractModel):
+    document_ids: list[int] = Field(min_length=1, max_length=20)
+    consent_to_send: Literal[True]
+
+    @field_validator("document_ids")
+    @classmethod
+    def validate_document_ids(cls, value: list[int]) -> list[int]:
+        if any(item <= 0 for item in value) or len(set(value)) != len(value):
+            raise ValueError("document IDs must be positive and unique")
+        return value
+
+
+class SourceSeriesAIEvidence(ContractModel):
+    document_ids: list[int] = Field(min_length=1, max_length=20)
+    observation: str = Field(min_length=1, max_length=500)
+
+
+class SourceSeriesAIGroup(ContractModel):
+    name: str = Field(min_length=1, max_length=200)
+    kind: DocumentKind
+    document_ids: list[int] = Field(min_length=1, max_length=20)
+    evidence: list[SourceSeriesAIEvidence] = Field(min_length=1, max_length=10)
+    uncertainty: str = Field(min_length=1, max_length=500)
+
+
+class SourceSeriesAIResult(ContractModel):
+    groups: list[SourceSeriesAIGroup] = Field(max_length=20)
+    unassigned_document_ids: list[int] = Field(max_length=20)
+    truncated_document_ids: list[int] = Field(max_length=20)
+    review_required: Literal[True] = True
+
+
 class SourceSeriesAnalysisDocument(ContractModel):
     id: int = Field(gt=0)
     title: str

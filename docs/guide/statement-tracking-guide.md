@@ -124,6 +124,26 @@ curl -X PUT http://service-005.example.invalid/api/statements/providers/chase-vi
 | `/api/statements/series/{id}/merge` | POST | Merge two series that represent the same provider |
 | `/api/statements/series/{id}/split` | POST | Split a series that was incorrectly grouped |
 
+### Optional AI series proposals
+
+The source-series API supports transient AI suggestions independently of the
+existing evidence-based analysis. A client must show the disclosure from
+`GET /api/sources/series-analysis/ai-disclosure` and obtain consent before
+calling `POST /api/sources/{correspondent_id}/series-analysis/ai` with
+`{"document_ids": [1, 2], "consent_to_send": true}`. Select 1–20 unique
+documents belonging to that source. Only their IDs, dates, types, tags, and up
+to the first 2,000 characters of each OCR text are sent to the configured LLM
+gateway; titles are not sent. OCR may include sensitive information, and the
+gateway may route it externally.
+
+The response contains `groups` with proposed document IDs, evidence and
+uncertainty, `unassigned_document_ids`, `truncated_document_ids`, and
+`review_required: true`. Proposals are unverified, not saved, and do not
+change membership, accounts, periods, or Paperless metadata. Review each
+proposal; a shared account suffix is not proof of identity. An unavailable
+gateway returns 503 (`ai_analysis_unavailable`); an invalid model proposal
+returns 502 (`invalid_ai_proposal`). The deterministic path remains available.
+
 ## Configuration
 
 ### YAML Config File

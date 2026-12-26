@@ -1,10 +1,162 @@
 import json
+from unittest.mock import AsyncMock
+
+import pytest
 
 from doc_intelligence_hub.core.paperless.client import PaperlessPage
 from doc_intelligence_hub.modules.statements.correspondent_models import (
     paperless_deployment_identity,
 )
 from doc_intelligence_hub.modules.statements.database import Database
+
+
+def _ai_group(document_ids, *, kind="statement", evidence_ids=None):
+    return {
+        "name": "Possible series",
+        "kind": kind,
+        "document_ids": document_ids,
+        "evidence": [
+            {"document_ids": evidence_ids or document_ids, "observation": "Similar document type"}
+        ],
+        "uncertainty": "The account identity is not confirmed.",
+    }
+
+
+@pytest.fixture
+def ai_source(client, app, mock_paperless, tmp_path, monkeypatch):
+    _configure_database(app, tmp_path)
+    mock_paperless.list_correspondents.return_value = [{"id": 42, "name": "Example Bank"}]
+    mock_paperless.fetch_all_metadata.return_value = (
+        {42: "Example Bank"},
+        {7: "Finance"},
+        {3: "Statement", 4: "Receipt"},
+    )
+    mock_paperless.get_document.side_effect = lambda document_id: {
+        "id": document_id,
+        "correspondent": 99 if document_id == 9 else 42,
+        "title": f"SECRET TITLE {document_id}",
+        "document_type": 4 if document_id == 2 else 3,
+        "tags": [7],
+        "created": "2026-01-03",
+    }
+    mock_paperless.get_document_content.side_effect = lambda document_id: (
+        f"Synthetic content {document_id} " + "x" * 2100
+    )
+    gateway = AsyncMock()
+    monkeypatch.setattr(
+        "doc_intelligence_hub.modules.statements.correspondent_ai.chat_json", gateway
+    )
+    assert client.post("/api/sources/sync").status_code == 200
+    return gateway
+
+
+def test_ai_series_analysis_is_scoped_disclosed_and_review_only(
+    client, mock_paperless, ai_source
+) -> None:
+    ai_source.return_value = {"groups": [_ai_group([2], kind="receipt"), _ai_group([1])]}
+    disclosure = client.get("/api/sources/series-analysis/ai-disclosure").json()["disclosure"]
+    assert "external provider" in disclosure and "2,000" in disclosure
+    before = client.get("/api/sources/42/series-analysis").json()
+
+    response = client.post(
+        "/api/sources/42/series-analysis/ai",
+        json={"document_ids": [1, 2, 3], "consent_to_send": True},
+    )
+
+    assert response.status_code == 200, response.text
+    result = response.json()
+    assert [group["kind"] for group in result["groups"]] == ["statement", "receipt"]
+    assert result["unassigned_document_ids"] == [3]
+    assert result["truncated_document_ids"] == [1, 2, 3]
+    assert result["review_required"] is True
+    prompt = ai_source.await_args.args[0]
+    sent = json.loads(prompt)["documents"]
+    assert [document["id"] for document in sent] == [1, 2, 3]
+    assert all(len(document["ocr_excerpt"]) == 2000 for document in sent)
+    assert "SECRET TITLE" not in prompt
+    assert [call.args[0] for call in mock_paperless.get_document_content.await_args_list] == [
+        1,
+        2,
+        3,
+    ]
+    assert client.get("/api/sources/42/series-analysis").json() == before
+    assert client.get("/api/series?correspondent_id=42").json() == []
+    mock_paperless.update_document.assert_not_awaited()
+
+
+def test_ai_series_analysis_requires_consent_and_source_scope(client, mock_paperless, ai_source):
+    for payload in (
+        {"document_ids": [1]},
+        {"document_ids": [1], "consent_to_send": False},
+        {"document_ids": [], "consent_to_send": True},
+        {"document_ids": [1, 1], "consent_to_send": True},
+        {"document_ids": list(range(1, 22)), "consent_to_send": True},
+    ):
+        assert client.post("/api/sources/42/series-analysis/ai", json=payload).status_code == 422
+    result = client.post(
+        "/api/sources/42/series-analysis/ai",
+        json={"document_ids": [1, 9], "consent_to_send": True},
+    )
+    assert result.status_code == 400
+    mock_paperless.get_document_content.assert_not_awaited()
+    ai_source.assert_not_awaited()
+
+
+@pytest.mark.parametrize(
+    "proposal",
+    [
+        {"groups": [_ai_group([99])]},
+        {"groups": [_ai_group([1], evidence_ids=[2])]},
+        {"groups": [_ai_group([1]), _ai_group([1])]},
+        {"groups": [{"name": "Incomplete"}]},
+    ],
+)
+def test_ai_series_analysis_rejects_invalid_model_responses(client, ai_source, proposal):
+    ai_source.return_value = proposal
+    result = client.post(
+        "/api/sources/42/series-analysis/ai",
+        json={"document_ids": [1, 2], "consent_to_send": True},
+    )
+    assert result.status_code == 502
+    assert result.json()["error"]["code"] == "invalid_ai_proposal"
+
+
+def test_ai_series_analysis_reports_gateway_failure(client, ai_source):
+    ai_source.return_value = None
+    result = client.post(
+        "/api/sources/42/series-analysis/ai",
+        json={"document_ids": [1], "consent_to_send": True},
+    )
+    assert result.status_code == 503
+    assert result.json()["error"]["code"] == "ai_analysis_unavailable"
+
+
+def test_ai_series_analysis_allows_no_groups_and_deterministic_path_needs_no_ai(
+    client, mock_paperless, ai_source
+):
+    mock_paperless.list_documents.return_value = []
+    assert client.post("/api/sources/42/series-analysis").status_code == 200
+    ai_source.assert_not_awaited()
+    ai_source.return_value = {"groups": []}
+    result = client.post(
+        "/api/sources/42/series-analysis/ai",
+        json={"document_ids": [1], "consent_to_send": True},
+    )
+    assert result.status_code == 200
+    assert result.json()["groups"] == []
+    assert result.json()["unassigned_document_ids"] == [1]
+
+
+def test_ai_series_analysis_rejects_unavailable_content(client, mock_paperless, ai_source):
+    mock_paperless.get_document_content.side_effect = None
+    mock_paperless.get_document_content.return_value = None
+    result = client.post(
+        "/api/sources/42/series-analysis/ai",
+        json={"document_ids": [1], "consent_to_send": True},
+    )
+    assert result.status_code == 502
+    assert result.json()["error"]["code"] == "document_content_unavailable"
+    ai_source.assert_not_awaited()
 
 
 def _configure_database(app, tmp_path) -> str:

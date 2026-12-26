@@ -43,9 +43,17 @@ from doc_intelligence_hub.modules.document_sources.models import (
     SeriesMemberPeriod,
     SeriesMembersAdd,
     SourceReopenRequest,
+    SourceSeriesAIRequest,
+    SourceSeriesAIResult,
     SourceSeriesAnalysisDocument,
     SourceSeriesAnalysisRequest,
     SourceSeriesAnalysisResult,
+)
+from doc_intelligence_hub.modules.statements.correspondent_ai import (
+    AI_DISCLOSURE,
+    EXCERPT_LENGTH,
+    InvalidAIProposal,
+    propose_series,
 )
 from doc_intelligence_hub.modules.statements.correspondent_analysis import (
     analyze_correspondent_policy,
@@ -336,6 +344,79 @@ async def recent_series_documents(request: Request, series_id: str) -> list[dict
         ]
     finally:
         await client.aclose()
+
+
+@router.post(
+    "/sources/{correspondent_id}/series-analysis/ai",
+    response_model=SourceSeriesAIResult,
+)
+async def analyze_source_series_with_ai(
+    request: Request, correspondent_id: int, body: SourceSeriesAIRequest
+) -> SourceSeriesAIResult:
+    database = _database(request)
+    client = make_paperless_client(request, timeout=60.0)
+    try:
+        if database.get_source(correspondent_id) is None:
+            raise_api_error(404, "document_source_not_found", "Document source not found.")
+        raw_documents = []
+        for document_id in body.document_ids:
+            document = await client.get_document(document_id)
+            if (
+                document.get("id") != document_id
+                or document.get("correspondent") != correspondent_id
+            ):
+                raise_api_error(
+                    400,
+                    "document_outside_source",
+                    "Every selected document must belong to this source.",
+                )
+            raw_documents.append(document)
+
+        correspondents, tags, document_types = await client.fetch_all_metadata()
+        records = build_document_records(raw_documents, correspondents, tags, document_types)
+        documents = []
+        truncated_ids = []
+        for raw, record in zip(raw_documents, records, strict=True):
+            content = raw.get("content")
+            if content is None:
+                content = await client.get_document_content(record.id)
+            if not isinstance(content, str):
+                raise_api_error(
+                    502, "document_content_unavailable", "Document OCR text is unavailable."
+                )
+            if len(content) > EXCERPT_LENGTH:
+                truncated_ids.append(record.id)
+            documents.append(
+                {
+                    "id": record.id,
+                    "date": record.created.isoformat(),
+                    "document_type": (record.document_type or "")[:100],
+                    "tags": [tag[:100] for tag in record.tags[:20]],
+                    "ocr_excerpt": content[:EXCERPT_LENGTH],
+                }
+            )
+        try:
+            groups = await propose_series(documents)
+        except InvalidAIProposal:
+            raise_api_error(502, "invalid_ai_proposal", "The model returned an invalid proposal.")
+        if groups is None:
+            raise_api_error(
+                503, "ai_analysis_unavailable", "The configured LLM could not produce an analysis."
+            )
+        assigned = {document_id for group in groups for document_id in group.document_ids}
+        return SourceSeriesAIResult(
+            groups=groups,
+            unassigned_document_ids=[item for item in body.document_ids if item not in assigned],
+            truncated_document_ids=truncated_ids,
+        )
+    finally:
+        database.close()
+        await client.aclose()
+
+
+@router.get("/sources/series-analysis/ai-disclosure")
+async def source_series_ai_disclosure() -> dict[str, str]:
+    return {"disclosure": AI_DISCLOSURE}
 
 
 @router.post(
