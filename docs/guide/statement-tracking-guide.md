@@ -199,13 +199,21 @@ also be changed through `/api/settings`, for the current server session.
 OCR labels, validated short model quotations, or field names may be retained
 as evidence in the local database.
 
+When covered-date AI is enabled, API-triggered Action Queue analysis can collect
+cited covered-date suggestions in the same model request, including for documents
+without actions. OWL checks the citation against the OCR actually sent and the
+current Paperless source before saving advisory evidence. If the response lacks
+valid evidence, the source changed, or the shared lease is busy, independent
+covered-date analysis remains available. Action Queue dry runs do not extract or
+save this evidence.
+
 The `covered_date_analysis` scheduled job initializes its cursor to the
 highest existing Paperless ID on its first run; subsequent runs process at most
 20 new IDs. Documents present before that initialization are historical and
-are not automatically analyzed. A failure fetching a document stops that run
+are not automatically analyzed by that job. A failure fetching a document stops that run
 before the cursor passes it; an unsuccessful model call is recorded and may be
 retried manually. Fresh evidence already stored for the same document is
-reused. Background and historical runs share a renewable, deployment-scoped
+reused. Background, historical, and combined Action Queue runs share a renewable, deployment-scoped
 SQLite lease. An expired owner cannot save evidence or advance the cursor.
 After a crash or a frozen process, an in-flight model request may still overlap
 with a retry: model calls are not exactly-once.

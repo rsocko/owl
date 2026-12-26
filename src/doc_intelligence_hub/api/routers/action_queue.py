@@ -1009,6 +1009,8 @@ async def queue_run(request: Request, body: QueueRunRequest) -> dict[str, Any]:
             saved_view_id = source_settings["saved_view_id"]
 
     result = await run_pipeline(
+        covered_dates_config_path=request.app.state.statement_tracker_config,
+        covered_date_ai_enabled=request.app.state.hub_settings.covered_date_ai_enabled,
         limit=effective_limit,
         dry_run=body.dry_run,
         force=body.force,
@@ -1118,6 +1120,8 @@ async def queue_run_stream(
         # Start the pipeline in a background task
         pipeline_task = asyncio.create_task(
             run_pipeline(
+                covered_dates_config_path=request.app.state.statement_tracker_config,
+                covered_date_ai_enabled=request.app.state.hub_settings.covered_date_ai_enabled,
                 limit=effective_limit,
                 dry_run=body.dry_run,
                 force=body.force,
