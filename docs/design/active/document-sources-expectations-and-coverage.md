@@ -491,6 +491,15 @@ recent selection is applied after signal filtering; selected IDs outside the
 source or signal are rejected. Scoped results do not replace the cached
 full-history analysis or modify reviewed membership.
 
+Dismiss a suggested candidate to suppress that candidate identity without
+excluding its documents from other candidates. Separately, mark a document as
+not recurring or not in a series to exclude it from future suggestions. Both
+decisions can be listed and restored independently; reviewed membership takes
+precedence over either decision. Existing legacy document exclusions remain
+in effect and can be restored without erasing manual grouping decisions.
+The older analysis dismissal endpoint retains its legacy document-exclusion
+behavior for existing clients.
+
 Both source review and the membership editor show document titles, dates, types,
 tags, masked account evidence, and uncropped 96-by-116-pixel thumbnails. **Open**
 uses a right-side preview with previous/next navigation; **New tab** remains an

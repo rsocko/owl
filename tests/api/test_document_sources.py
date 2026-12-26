@@ -1269,6 +1269,181 @@ def test_dismissed_series_candidate_stays_excluded_from_analysis(
     assert second.json()["observed_summary"]["excluded_document_count"] == 4
 
 
+def test_candidate_dismissal_and_document_exclusions_are_independent_and_reversible(
+    client, app, mock_paperless, tmp_path
+) -> None:
+    _configure_database(app, tmp_path)
+    mock_paperless.list_correspondents.return_value = [{"id": 42, "name": "Example Bank"}]
+    mock_paperless.fetch_all_metadata.return_value = ({42: "Example Bank"}, {}, {3: "Statement"})
+    mock_paperless.list_documents.return_value = [
+        {
+            "id": document_id,
+            "title": f"Checking {account}",
+            "correspondent": 42,
+            "document_type": 3,
+            "tags": [],
+            "created": f"2026-0{month}-03",
+            "content": "",
+        }
+        for document_id, account, month in (
+            (1, 1234, 1),
+            (2, 1234, 2),
+            (3, 5678, 1),
+            (4, 5678, 2),
+            (5, 5678, 3),
+            (6, 9876, 1),
+            (7, 9876, 2),
+        )
+    ]
+    client.post("/api/sources/sync")
+    series = client.post(
+        "/api/series",
+        json={
+            "source_correspondent_id": 42,
+            "name": "Reviewed",
+            "kind": "statement",
+            "document_ids": [6, 7],
+        },
+    ).json()
+    full = client.post("/api/sources/42/series-analysis").json()
+    candidate = next(item for item in full["suggestions"] if item["document_ids"] == [1, 2])
+    key = candidate["suggestion_key"]
+    path = "/api/sources/42/series-analysis"
+    dismissed = client.post(
+        f"{path}/candidate-dismissals",
+        json={"suggestion_key": key, "scope": "selected", "document_ids": [1, 2]},
+    )
+    assert dismissed.status_code == 204, dismissed.text
+    assert client.get(path).json() is None
+    saved = client.get(f"{path}/candidate-dismissals").json()
+    assert len(saved) == 1
+    assert saved[0]["suggestion_key"] == key
+    assert saved[0]["document_ids"] == [1, 2]
+    assert (
+        client.post(f"{path}/document-exclusions", json={"document_ids": [3, 6]}).status_code == 204
+    )
+    exclusions = client.get(f"{path}/document-exclusions").json()
+    assert {(item["document_id"], item["origin"]) for item in exclusions} == {
+        (3, "source"),
+        (6, "source"),
+    }
+
+    refreshed = client.post(path).json()
+    assert {tuple(item["document_ids"]) for item in refreshed["suggestions"]} == {(4, 5), (6, 7)}
+    reviewed = next(item for item in refreshed["suggestions"] if item["document_ids"] == [6, 7])
+    assert reviewed["statement_series_id"] == series["id"]
+    assert refreshed["observed_summary"]["excluded_document_count"] == 1
+    assert client.get("/api/series").json()[0]["document_ids"] == [6, 7]
+
+    assert client.request(
+        "DELETE", f"{path}/document-exclusions", json={"document_ids": [3], "origin": "legacy"}
+    ).json() == {"restored": 0}
+    assert len(client.get(f"{path}/candidate-dismissals").json()) == 1
+    restored = client.delete(f"{path}/candidate-dismissals/{key}")
+    assert restored.json() == {"restored": 1}
+    assert client.get(path).json() is None
+    refreshed = client.post(path).json()
+    assert {tuple(item["document_ids"]) for item in refreshed["suggestions"]} == {
+        (1, 2),
+        (4, 5),
+        (6, 7),
+    }
+    restore_documents = client.request(
+        "DELETE", f"{path}/document-exclusions", json={"document_ids": [3], "origin": "source"}
+    )
+    assert restore_documents.json() == {"restored": 1}
+    assert [item["document_id"] for item in client.get(f"{path}/document-exclusions").json()] == [6]
+    assert {tuple(item["document_ids"]) for item in client.post(path).json()["suggestions"]} == {
+        (1, 2),
+        (3, 4, 5),
+        (6, 7),
+    }
+
+    stale = client.post(f"{path}/candidate-dismissals", json={"suggestion_key": "unknown"})
+    assert stale.status_code == 409
+    assert stale.json()["error"]["code"] == "series_candidate_changed"
+    reviewed_key = reviewed["suggestion_key"]
+    assert (
+        client.post(
+            f"{path}/candidate-dismissals", json={"suggestion_key": reviewed_key}
+        ).status_code
+        == 409
+    )
+    assert (
+        client.post(f"{path}/document-exclusions", json={"document_ids": [1, 999]}).status_code
+        == 409
+    )
+    assert client.get(f"{path}/candidate-dismissals").json() == []
+
+
+def test_candidate_dismissal_never_suppresses_later_confirmed_membership(
+    client, app, mock_paperless, tmp_path
+) -> None:
+    _configure_database(app, tmp_path)
+    mock_paperless.list_correspondents.return_value = [{"id": 42, "name": "Example Bank"}]
+    mock_paperless.fetch_all_metadata.return_value = ({42: "Example Bank"}, {}, {3: "Statement"})
+    mock_paperless.list_documents.return_value = [
+        {
+            "id": item,
+            "title": "Account statement",
+            "correspondent": 42,
+            "document_type": 3,
+            "tags": [],
+            "created": f"2026-0{item}-03",
+            "content": "",
+        }
+        for item in (1, 2)
+    ]
+    client.post("/api/sources/sync")
+    path = "/api/sources/42/series-analysis"
+    key = client.post(path).json()["suggestions"][0]["suggestion_key"]
+    assert (
+        client.post(f"{path}/candidate-dismissals", json={"suggestion_key": key}).status_code == 204
+    )
+    series = client.post(
+        "/api/series",
+        json={
+            "source_correspondent_id": 42,
+            "name": "Confirmed",
+            "kind": "statement",
+            "document_ids": [1, 2],
+        },
+    ).json()
+    suggestion = client.post(path).json()["suggestions"][0]
+    assert suggestion["statement_series_id"] == series["id"]
+    assert suggestion["document_ids"] == [1, 2]
+    assert client.delete(f"{path}/candidate-dismissals/{key}").json() == {"restored": 1}
+    assert client.get("/api/series").json()[0]["document_ids"] == [1, 2]
+
+
+def test_restore_legacy_exclusions_preserves_manual_group_and_other_decisions(
+    client, app, mock_paperless, tmp_path
+) -> None:
+    database_path = _configure_database(app, tmp_path)
+    mock_paperless.list_correspondents.return_value = [{"id": 42, "name": "Example Bank"}]
+    client.post("/api/sources/sync")
+    deployment = paperless_deployment_identity("http://paperless.test")
+    legacy = Database(database_path)
+    legacy.set_candidate_overrides(deployment, 42, [1], group_key="manual", excluded=True)
+    legacy.set_candidate_overrides(deployment, 42, [2], group_key=None, excluded=True)
+    legacy.set_candidate_overrides(deployment, 42, [3], group_key="other", excluded=False)
+    legacy.close()
+    path = "/api/sources/42/series-analysis/document-exclusions"
+    assert {(item["document_id"], item["origin"]) for item in client.get(path).json()} == {
+        (1, "legacy"),
+        (2, "legacy"),
+    }
+    response = client.request("DELETE", path, json={"document_ids": [1, 3], "origin": "legacy"})
+    assert response.json() == {"restored": 1}
+    legacy = Database(database_path)
+    overrides = {item.document_id: item for item in legacy.list_candidate_overrides(deployment, 42)}
+    legacy.close()
+    assert overrides[1].group_key == "manual" and not overrides[1].excluded
+    assert overrides[2].excluded
+    assert overrides[3].group_key == "other" and not overrides[3].excluded
+    assert [item["document_id"] for item in client.get(path).json()] == [2]
+
+
 def test_source_defined_expectation_does_not_require_existing_documents(
     client, app, mock_paperless, tmp_path
 ) -> None:

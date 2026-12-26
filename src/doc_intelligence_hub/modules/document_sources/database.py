@@ -29,6 +29,7 @@ from doc_intelligence_hub.modules.document_sources.models import (
     SourceReopenRequest,
     SourceSeriesAnalysisResult,
 )
+from doc_intelligence_hub.modules.statements.correspondent_models import ExpectationPolicySuggestion
 
 SOURCE_SCHEMA_VERSION = 1
 
@@ -209,6 +210,29 @@ CREATE TABLE IF NOT EXISTS source_series_analysis (
     FOREIGN KEY (deployment_id, correspondent_id)
         REFERENCES document_sources(deployment_id, correspondent_id) ON DELETE CASCADE
 );
+
+CREATE TABLE IF NOT EXISTS source_candidate_dismissals (
+    deployment_id TEXT NOT NULL,
+    correspondent_id INTEGER NOT NULL,
+    suggestion_key TEXT NOT NULL,
+    document_ids_json TEXT NOT NULL,
+    kind TEXT NOT NULL,
+    series_discriminator TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    PRIMARY KEY (deployment_id, correspondent_id, suggestion_key),
+    FOREIGN KEY (deployment_id, correspondent_id)
+        REFERENCES document_sources(deployment_id, correspondent_id) ON DELETE CASCADE
+);
+
+CREATE TABLE IF NOT EXISTS source_document_exclusions (
+    deployment_id TEXT NOT NULL,
+    correspondent_id INTEGER NOT NULL,
+    document_id INTEGER NOT NULL,
+    updated_at TEXT NOT NULL,
+    PRIMARY KEY (deployment_id, correspondent_id, document_id),
+    FOREIGN KEY (deployment_id, correspondent_id)
+        REFERENCES document_sources(deployment_id, correspondent_id) ON DELETE CASCADE
+);
 """
 
 
@@ -282,6 +306,146 @@ class SourceDatabase:
         if self._connection is not None:
             self._connection.close()
             self._connection = None
+
+    def list_source_candidate_dismissals(self, correspondent_id: int) -> list[dict]:
+        rows = (
+            self.connect()
+            .execute(
+                """SELECT suggestion_key, document_ids_json, kind, series_discriminator, created_at
+               FROM source_candidate_dismissals
+               WHERE deployment_id = ? AND correspondent_id = ?
+               ORDER BY created_at, suggestion_key""",
+                (self.deployment_id, correspondent_id),
+            )
+            .fetchall()
+        )
+        return [
+            {
+                "suggestion_key": row["suggestion_key"],
+                "document_ids": json.loads(row["document_ids_json"]),
+                "kind": row["kind"],
+                "series_discriminator": row["series_discriminator"],
+                "created_at": row["created_at"],
+            }
+            for row in rows
+        ]
+
+    def dismiss_source_candidate(
+        self, correspondent_id: int, suggestion: ExpectationPolicySuggestion
+    ) -> None:
+        with self.connect() as conn:
+            conn.execute(
+                """INSERT INTO source_candidate_dismissals
+                   (deployment_id, correspondent_id, suggestion_key, document_ids_json,
+                    kind, series_discriminator, created_at)
+                   VALUES (?, ?, ?, ?, ?, ?, ?)
+                   ON CONFLICT (deployment_id, correspondent_id, suggestion_key) DO NOTHING""",
+                (
+                    self.deployment_id,
+                    correspondent_id,
+                    suggestion.suggestion_key,
+                    json.dumps(suggestion.document_ids),
+                    suggestion.kind,
+                    suggestion.series_discriminator,
+                    _now(),
+                ),
+            )
+            conn.execute(
+                "DELETE FROM source_series_analysis WHERE deployment_id = ? AND correspondent_id = ?",
+                (self.deployment_id, correspondent_id),
+            )
+
+    def restore_source_candidate(self, correspondent_id: int, suggestion_key: str) -> int:
+        with self.connect() as conn:
+            cursor = conn.execute(
+                """DELETE FROM source_candidate_dismissals
+                   WHERE deployment_id = ? AND correspondent_id = ? AND suggestion_key = ?""",
+                (self.deployment_id, correspondent_id, suggestion_key),
+            )
+            if cursor.rowcount:
+                conn.execute(
+                    "DELETE FROM source_series_analysis WHERE deployment_id = ? AND correspondent_id = ?",
+                    (self.deployment_id, correspondent_id),
+                )
+            return cursor.rowcount
+
+    def list_source_document_exclusions(self, correspondent_id: int) -> list[dict]:
+        rows = (
+            self.connect()
+            .execute(
+                """SELECT document_id, updated_at FROM source_document_exclusions
+               WHERE deployment_id = ? AND correspondent_id = ? ORDER BY document_id""",
+                (self.deployment_id, correspondent_id),
+            )
+            .fetchall()
+        )
+        return [
+            {"document_id": row["document_id"], "updated_at": row["updated_at"], "origin": "source"}
+            for row in rows
+        ]
+
+    def set_source_document_exclusions(
+        self, correspondent_id: int, document_ids: list[int]
+    ) -> None:
+        with self.connect() as conn:
+            conn.executemany(
+                """INSERT INTO source_document_exclusions
+                   (deployment_id, correspondent_id, document_id, updated_at) VALUES (?, ?, ?, ?)
+                   ON CONFLICT (deployment_id, correspondent_id, document_id) DO NOTHING""",
+                [
+                    (self.deployment_id, correspondent_id, document_id, _now())
+                    for document_id in document_ids
+                ],
+            )
+            conn.execute(
+                "DELETE FROM source_series_analysis WHERE deployment_id = ? AND correspondent_id = ?",
+                (self.deployment_id, correspondent_id),
+            )
+
+    def restore_source_document_exclusions(
+        self, correspondent_id: int, document_ids: list[int]
+    ) -> int:
+        placeholders = ",".join("?" for _ in document_ids)
+        with self.connect() as conn:
+            cursor = conn.execute(
+                f"""DELETE FROM source_document_exclusions
+                    WHERE deployment_id = ? AND correspondent_id = ?
+                      AND document_id IN ({placeholders})""",
+                (self.deployment_id, correspondent_id, *document_ids),
+            )
+            if cursor.rowcount:
+                conn.execute(
+                    "DELETE FROM source_series_analysis WHERE deployment_id = ? AND correspondent_id = ?",
+                    (self.deployment_id, correspondent_id),
+                )
+            return cursor.rowcount
+
+    def restore_legacy_document_exclusions(
+        self, correspondent_id: int, document_ids: list[int]
+    ) -> int:
+        placeholders = ",".join("?" for _ in document_ids)
+        params = (self.deployment_id, correspondent_id, *document_ids)
+        with self.connect() as conn:
+            deleted = conn.execute(
+                f"""DELETE FROM correspondent_candidate_overrides
+                    WHERE deployment_id = ? AND correspondent_id = ? AND is_excluded = 1
+                      AND group_key IS NULL AND document_id IN ({placeholders})""",
+                params,
+            ).rowcount
+            updated = conn.execute(
+                f"""UPDATE correspondent_candidate_overrides
+                    SET is_excluded = 0, updated_at = datetime('now')
+                    WHERE deployment_id = ? AND correspondent_id = ? AND is_excluded = 1
+                      AND group_key IS NOT NULL AND document_id IN ({placeholders})""",
+                params,
+            ).rowcount
+            restored = deleted + updated
+            if restored:
+                conn.execute(
+                    "DELETE FROM source_series_analysis WHERE deployment_id = ? AND correspondent_id = ?",
+                    (self.deployment_id, correspondent_id),
+                )
+            return restored
 
     @staticmethod
     def _source(row: sqlite3.Row) -> DocumentSource:

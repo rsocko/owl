@@ -255,6 +255,42 @@ class SourceSeriesAIResult(ContractModel):
     review_required: Literal[True] = True
 
 
+class SourceCandidateDismissRequest(SourceSeriesAnalysisRequest):
+    suggestion_key: str = Field(min_length=1, max_length=200)
+
+
+class SourceCandidateDismissal(ContractModel):
+    suggestion_key: str
+    document_ids: list[int]
+    kind: str
+    series_discriminator: str
+    created_at: str
+
+
+class SourceDocumentExclusionRequest(ContractModel):
+    document_ids: list[int] = Field(min_length=1, max_length=500)
+
+    @field_validator("document_ids", mode="before")
+    @classmethod
+    def validate_document_ids(cls, value: object) -> object:
+        return SourceSeriesAnalysisRequest.validate_selected_ids(value)
+
+    @field_validator("document_ids")
+    @classmethod
+    def normalize_document_ids(cls, value: list[int]) -> list[int]:
+        return sorted(set(value))
+
+
+class SourceDocumentExclusionRestoreRequest(SourceDocumentExclusionRequest):
+    origin: Literal["source", "legacy"]
+
+
+class SourceDocumentExclusion(ContractModel):
+    document_id: int
+    origin: Literal["source", "legacy"]
+    updated_at: str
+
+
 class SourceSeriesAnalysisDocument(ContractModel):
     id: int = Field(gt=0)
     title: str

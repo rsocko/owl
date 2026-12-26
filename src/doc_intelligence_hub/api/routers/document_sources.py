@@ -51,6 +51,11 @@ from doc_intelligence_hub.modules.document_sources.models import (
     SeriesCorrectionApply,
     SeriesMemberPeriod,
     SeriesMembersAdd,
+    SourceCandidateDismissal,
+    SourceCandidateDismissRequest,
+    SourceDocumentExclusion,
+    SourceDocumentExclusionRequest,
+    SourceDocumentExclusionRestoreRequest,
     SourceReopenRequest,
     SourceSeriesAIRequest,
     SourceSeriesAIResult,
@@ -71,6 +76,7 @@ from doc_intelligence_hub.modules.statements.correspondent_models import (
     AcquisitionSource,
     AcquisitionSourceCreate,
     AcquisitionSourceUpdate,
+    CandidateOverride,
     ExpectationPolicyPreview,
     PolicyApplyRequest,
     PolicyApplyResponse,
@@ -478,6 +484,17 @@ async def analyze_source_series(
     correspondent_id: int,
     body: SourceSeriesAnalysisRequest | None = None,
 ) -> SourceSeriesAnalysisResult:
+    return await _analyze_source_series(request, correspondent_id, body)
+
+
+async def _analyze_source_series(
+    request: Request,
+    correspondent_id: int,
+    body: SourceSeriesAnalysisRequest | None = None,
+    *,
+    persist: bool = True,
+    include_dismissed: bool = False,
+) -> SourceSeriesAnalysisResult:
     database = _database(request)
     legacy_database, deployment_id = _legacy_database(request)
     client = make_paperless_client(request, timeout=60.0)
@@ -549,6 +566,20 @@ async def analyze_source_series(
             }
             for item in database.list_series(correspondent_id)
         ]
+        overrides = {
+            override.document_id: override
+            for override in legacy_database.list_candidate_overrides(
+                deployment_id, correspondent_id
+            )
+        }
+        for exclusion in database.list_source_document_exclusions(correspondent_id):
+            document_id = exclusion["document_id"]
+            override = overrides.get(document_id)
+            overrides[document_id] = (
+                override.model_copy(update={"excluded": True})
+                if override
+                else CandidateOverride(document_id=document_id, excluded=True)
+            )
         result = analyze_correspondent_policy(
             correspondent_id,
             source.current_name,
@@ -556,15 +587,21 @@ async def analyze_source_series(
             existing_series,
             account_identifier_extraction_requested=True,
             metadata_first=True,
-            candidate_overrides={
-                override.document_id: override
-                for override in legacy_database.list_candidate_overrides(
-                    deployment_id, correspondent_id
-                )
-            },
+            candidate_overrides=overrides,
+        )
+        dismissed_keys = (
+            set()
+            if include_dismissed
+            else {
+                item["suggestion_key"]
+                for item in database.list_source_candidate_dismissals(correspondent_id)
+            }
         )
         suggestions = [
-            suggestion for suggestion in result.suggestions if suggestion.evidence.sample_size >= 2
+            suggestion
+            for suggestion in result.suggestions
+            if suggestion.evidence.sample_size >= 2
+            and (suggestion.statement_series_id or suggestion.suggestion_key not in dismissed_keys)
         ]
         low_evidence_document_count = len(
             {
@@ -586,7 +623,7 @@ async def analyze_source_series(
             documents=[_document_evidence(document) for document in documents],
         )
         response.observed_summary.candidate_series_count = len(suggestions)
-        if body.scope == "full":
+        if persist and body.scope == "full":
             database.save_series_analysis(response)
         return response
     finally:
@@ -609,6 +646,143 @@ async def get_source_series_analysis(
         if database.get_source(correspondent_id) is None:
             raise_api_error(404, "document_source_not_found", "Document source not found.")
         return database.get_series_analysis(correspondent_id, signal_id)
+    finally:
+        database.close()
+
+
+@router.get(
+    "/sources/{correspondent_id}/series-analysis/candidate-dismissals",
+    response_model=list[SourceCandidateDismissal],
+)
+async def list_source_candidate_dismissals(request: Request, correspondent_id: int) -> list[dict]:
+    database = _database(request)
+    try:
+        if database.get_source(correspondent_id) is None:
+            raise_api_error(404, "document_source_not_found", "Document source not found.")
+        return database.list_source_candidate_dismissals(correspondent_id)
+    finally:
+        database.close()
+
+
+@router.post("/sources/{correspondent_id}/series-analysis/candidate-dismissals", status_code=204)
+async def dismiss_source_candidate(
+    request: Request, correspondent_id: int, body: SourceCandidateDismissRequest
+) -> Response:
+    scope = SourceSeriesAnalysisRequest.model_validate(body.model_dump(exclude={"suggestion_key"}))
+    analysis = await _analyze_source_series(
+        request, correspondent_id, scope, persist=False, include_dismissed=True
+    )
+    suggestion = next(
+        (
+            item
+            for item in analysis.suggestions
+            if item.suggestion_key == body.suggestion_key and item.statement_series_id is None
+        ),
+        None,
+    )
+    if suggestion is None:
+        raise_api_error(
+            409,
+            "series_candidate_changed",
+            "This candidate is no longer available in the requested scope. Analyze again.",
+        )
+    database = _database(request)
+    try:
+        database.dismiss_source_candidate(correspondent_id, suggestion)
+        return Response(status_code=204)
+    finally:
+        database.close()
+
+
+@router.delete("/sources/{correspondent_id}/series-analysis/candidate-dismissals/{suggestion_key}")
+async def restore_source_candidate(
+    request: Request, correspondent_id: int, suggestion_key: str
+) -> dict[str, int]:
+    database = _database(request)
+    try:
+        if database.get_source(correspondent_id) is None:
+            raise_api_error(404, "document_source_not_found", "Document source not found.")
+        return {"restored": database.restore_source_candidate(correspondent_id, suggestion_key)}
+    finally:
+        database.close()
+
+
+@router.get(
+    "/sources/{correspondent_id}/series-analysis/document-exclusions",
+    response_model=list[SourceDocumentExclusion],
+)
+async def list_source_document_exclusions(request: Request, correspondent_id: int) -> list[dict]:
+    database = _database(request)
+    legacy_database, deployment_id = _legacy_database(request)
+    try:
+        if database.get_source(correspondent_id) is None:
+            raise_api_error(404, "document_source_not_found", "Document source not found.")
+        exclusions = database.list_source_document_exclusions(correspondent_id)
+        exclusions.extend(
+            {
+                "document_id": item.document_id,
+                "origin": "legacy",
+                "updated_at": item.updated_at,
+            }
+            for item in legacy_database.list_candidate_overrides(deployment_id, correspondent_id)
+            if item.excluded
+        )
+        return exclusions
+    finally:
+        database.close()
+        legacy_database.close()
+
+
+@router.post("/sources/{correspondent_id}/series-analysis/document-exclusions", status_code=204)
+async def exclude_source_documents(
+    request: Request, correspondent_id: int, body: SourceDocumentExclusionRequest
+) -> Response:
+    database = _database(request)
+    client = make_paperless_client(request, timeout=60.0)
+    try:
+        if database.get_source(correspondent_id) is None:
+            raise_api_error(404, "document_source_not_found", "Document source not found.")
+        raw_documents = await client.list_documents(correspondent_id=correspondent_id)
+        source_ids = {
+            document["id"]
+            for document in raw_documents
+            if document.get("correspondent") == correspondent_id
+        }
+        if not set(body.document_ids).issubset(source_ids):
+            raise_api_error(
+                409,
+                "source_membership_conflict",
+                "Some selected documents are unavailable or no longer belong to this source.",
+            )
+        database.set_source_document_exclusions(correspondent_id, body.document_ids)
+        return Response(status_code=204)
+    finally:
+        database.close()
+        await client.aclose()
+
+
+@router.delete("/sources/{correspondent_id}/series-analysis/document-exclusions")
+async def restore_source_documents(
+    request: Request, correspondent_id: int, body: SourceDocumentExclusionRestoreRequest
+) -> dict[str, int]:
+    database = _database(request)
+    try:
+        if database.get_source(correspondent_id) is None:
+            raise_api_error(404, "document_source_not_found", "Document source not found.")
+        if body.origin == "source":
+            restored = database.restore_source_document_exclusions(
+                correspondent_id, body.document_ids
+            )
+        else:
+            legacy_database, _ = _legacy_database(request)
+            try:
+                legacy_database.connect()
+            finally:
+                legacy_database.close()
+            restored = database.restore_legacy_document_exclusions(
+                correspondent_id, body.document_ids
+            )
+        return {"restored": restored}
     finally:
         database.close()
 
