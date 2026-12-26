@@ -495,7 +495,9 @@ async def test_tyrion_capability_negotiation_only_accepts_exact_legacy_405() -> 
         await unauthorized.bill_match_capabilities()
 
 
-def test_v3_discovery_uses_mapping_as_evidence_without_asserting_payment(db) -> None:
+@pytest.mark.asyncio
+@pytest.mark.parametrize("mapped", [False, True])
+async def test_v3_discovery_uses_mapping_as_evidence_without_asserting_payment(db, mapped) -> None:
     obligation = _obligation(db)
     action = _pay_action(db, obligation)
     service = PaymentReconciliationService(db)
@@ -512,16 +514,19 @@ def test_v3_discovery_uses_mapping_as_evidence_without_asserting_payment(db) -> 
             ),
         ),
         use_v3=True,
-        payee_connector_ref="payee-v1_pattern_namespace",
-        reviewed_payee_refs=["payee-v1_reviewed_identity"],
+        payee_connector_ref="payee-v1_pattern_namespace" if mapped else None,
+        reviewed_payee_refs=["payee-v1_reviewed_identity"] if mapped else [],
     )
 
     assert not replay
     assert isinstance(tyrion_request, TyrionBillCheckRequestV3)
     payload = tyrion_request.model_dump(by_alias=True, mode="json", exclude_none=True)
     assert payload["expectedAmountMinor"] == 10_000
-    assert payload["connectorRef"] == "payee-v1_pattern_namespace"
-    assert payload["reviewedPayeeRefs"] == ["payee-v1_reviewed_identity"]
+    if mapped:
+        assert payload["connectorRef"] == "payee-v1_pattern_namespace"
+    else:
+        assert "connectorRef" not in payload
+    assert payload["reviewedPayeeRefs"] == (["payee-v1_reviewed_identity"] if mapped else [])
     assert payload["search"] == {
         "mode": "discovery",
         "candidateLimit": 35,
@@ -544,8 +549,8 @@ def test_v3_discovery_uses_mapping_as_evidence_without_asserting_payment(db) -> 
                     "transactionDate": "2026-10-18",
                     "transactionState": "posted",
                     "payee": "City Utilities",
-                    "payeeRef": "payee-v1_reviewed_identity",
-                    "reviewedPayeeMatch": True,
+                    "payeeRef": "payee-v1_reviewed_identity" if mapped else None,
+                    "reviewedPayeeMatch": mapped,
                     "amountMinor": 12_500,
                     "currency": "USD",
                     "accountDisplayName": "Household checking",
@@ -579,6 +584,12 @@ def test_v3_discovery_uses_mapping_as_evidence_without_asserting_payment(db) -> 
         }
     )
 
+    response_payload = response.model_dump(by_alias=True, mode="json")
+    client = TyrionBillMatchingClient(
+        url="https://tyrion.test/api/connector/v1/bill-matches",
+        transport=httpx.MockTransport(lambda _request: httpx.Response(200, json=response_payload)),
+    )
+    response = await client.check_v3(tyrion_request)
     projection = service.finish_check(
         run.id,
         response,
@@ -590,13 +601,60 @@ def test_v3_discovery_uses_mapping_as_evidence_without_asserting_payment(db) -> 
     db.refresh(action)
 
     assert candidate["advisory"] is True
-    assert candidate["reviewed_payee_match"] is True
-    assert "reviewed_payee_match" in candidate["match_reasons"]
+    assert candidate["reviewed_payee_match"] is mapped
+    assert ("reviewed_payee_match" in candidate["match_reasons"]) is mapped
     assert candidate["recorded"] is False
     assert edge.state == "proposed"
     assert evidence.match_state == "ambiguous"
     assert evidence.payment_status == "ambiguous"
     assert action.status == "pending"
+
+    response_payload["candidates"][0]["payeeRef"] = None if mapped else "invented-namespace"
+    with pytest.raises(TyrionInvalidResponseError, match="tyrion_v3_response_invalid"):
+        await client.check_v3(tyrion_request)
+
+
+def test_v3_reviewed_payees_require_connector_namespace(db) -> None:
+    obligation = _obligation(db)
+    action = _pay_action(db, obligation)
+    with pytest.raises(ValueError, match="payment_payee_connector_not_configured"):
+        PaymentReconciliationService(db).start_check(
+            action.id,
+            PaymentCheckRequest(revision="v1:1:1", idempotency_key="missing-mapped-namespace"),
+            use_v3=True,
+            reviewed_payee_refs=["payee-v1_reviewed_identity"],
+        )
+    with pytest.raises(ValidationError, match="connectorRef is required"):
+        TyrionBillCheckRequestV3(
+            requestRef="namespace-validation",
+            billRef="paperless:1",
+            payee="Example",
+            expectedAmountMinor=10000,
+            currency="USD",
+            dueDate="2026-10-20",
+            reviewedPayeeRefs=["payee-v1_reviewed_identity"],
+            search={"mode": "discovery"},
+        )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("signal", ["true", 1, None])
+async def test_unmapped_capability_requires_boolean_true(signal) -> None:
+    client = TyrionBillMatchingClient(
+        url="https://tyrion.test/bill-matches",
+        transport=httpx.MockTransport(
+            lambda _request: httpx.Response(
+                200,
+                json={
+                    "contractVersion": "1.0",
+                    "billMatchVersions": ["3.0"],
+                    "unmappedSearchSupported": signal,
+                },
+            )
+        ),
+    )
+    with pytest.raises(TyrionInvalidResponseError, match="tyrion_capabilities_response_invalid"):
+        await client.bill_match_capabilities()
 
 
 def test_v3_search_rejects_future_start_date() -> None:
