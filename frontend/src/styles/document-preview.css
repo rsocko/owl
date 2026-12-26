@@ -217,7 +217,34 @@
   align-items: center;
   justify-content: center;
   padding: 24px;
+  margin: 0;
+  width: 100%;
+  height: 100%;
+  max-width: none;
+  max-height: none;
+  border: 0;
   animation: doc-viewer-fade-in 0.15s ease;
+}
+
+.doc-viewer-overlay::backdrop {
+  background: transparent;
+}
+
+.doc-viewer-overlay:not([open]) {
+  display: none;
+}
+
+.doc-viewer-navigation {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  white-space: nowrap;
+}
+
+.doc-viewer-header-actions.doc-viewer-browse-controls {
+  justify-content: flex-start;
+  padding: 8px 16px;
+  border-bottom: 1px solid var(--border);
 }
 
 @keyframes doc-viewer-fade-in {
@@ -423,13 +450,17 @@
   .doc-viewer-header-actions {
     order: 3;
     width: 100%;
-    overflow-x: auto;
-    flex-wrap: nowrap;
+    flex-wrap: wrap;
     justify-content: flex-start;
   }
 
   .doc-viewer-header-actions > * {
     flex-shrink: 0;
+  }
+
+  .doc-viewer-header-actions.doc-viewer-browse-controls {
+    order: 0;
+    width: auto;
   }
 }
 

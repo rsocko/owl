@@ -63,4 +63,21 @@ describe('DocumentViewerModal navigation', () => {
     expect(await screen.findByText('Could not load Paperless link')).toBeInTheDocument();
     expect(screen.getByRole('link', { name: 'Open in OWL' })).toBeInTheDocument();
   });
+
+  it('names the dialog, focuses close, and returns focus to the opener on dismissal', async () => {
+    metadata.mockResolvedValue({ paperless_url: null });
+    const trigger = document.createElement('button');
+    document.body.appendChild(trigger);
+    trigger.focus();
+    const onClose = vi.fn();
+    const { unmount } = render(<MemoryRouter><DocumentViewerModal documentId={42} title="Statement" onClose={onClose} /></MemoryRouter>);
+    const dialog = screen.getByRole('dialog', { name: 'Statement' });
+    expect(screen.getByRole('button', { name: 'Close document preview' })).toHaveFocus();
+    await screen.findByText('Paperless link unavailable');
+    fireEvent(dialog, new Event('cancel', { cancelable: true }));
+    expect(onClose).toHaveBeenCalledOnce();
+    unmount();
+    expect(trigger).toHaveFocus();
+    trigger.remove();
+  });
 });

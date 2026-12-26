@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import * as Popover from '@radix-ui/react-popover';
 import { ChevronDown, Download, ExternalLink, FileText, FolderOpen, X } from 'lucide-react';
 import { Link } from 'react-router-dom';
@@ -15,6 +15,10 @@ interface DocumentViewerModalProps {
   summary?: DocumentSummaryModel;
   paperlessUrl?: string | null;
   onClose: () => void;
+  navigation?: ReactNode;
+  onSideBySide?: () => void;
+  showMonarchDelivery?: boolean;
+  preserveContext?: boolean;
 }
 
 /**
@@ -27,7 +31,14 @@ export default function DocumentViewerModal({
   summary,
   paperlessUrl,
   onClose,
+  navigation,
+  onSideBySide,
+  showMonarchDelivery = true,
+  preserveContext = false,
 }: DocumentViewerModalProps) {
+  const dialogRef = useRef<HTMLDialogElement>(null);
+  const closeRef = useRef<HTMLButtonElement>(null);
+  const titleId = useId();
   const previewSrc = `${endpoints.documents.previewUrl(documentId)}#page=1&view=FitH`;
   const downloadUrl = endpoints.documents.downloadUrl(documentId);
   const [openOptions, setOpenOptions] = useState(false);
@@ -53,33 +64,22 @@ export default function DocumentViewerModal({
     return () => { cancelled = true; };
   }, [documentId, paperlessUrl]);
 
-  const handleKeyDown = useCallback(
-    (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        e.stopPropagation();
-        if (openOptions) {
-          e.preventDefault();
-          setOpenOptions(false);
-        } else {
-          onClose();
-        }
-      }
-    },
-    [onClose, openOptions],
-  );
-
   useEffect(() => {
-    document.addEventListener('keydown', handleKeyDown, true);
-    // Prevent background scrolling while modal is open
+    const dialog = dialogRef.current;
+    const trigger = document.activeElement;
+    if (dialog && typeof dialog.showModal === 'function') dialog.showModal();
+    else if (dialog) dialog.open = true;
+    closeRef.current?.focus();
     const prev = document.body.style.overflow;
     document.body.style.overflow = 'hidden';
     return () => {
-      document.removeEventListener('keydown', handleKeyDown, true);
+      if (dialog?.open && typeof dialog.close === 'function') dialog.close();
       document.body.style.overflow = prev;
+      if (trigger instanceof HTMLElement && trigger.isConnected) trigger.focus();
     };
-  }, [handleKeyDown]);
+  }, []);
 
-  const handleOverlayClick = (e: React.MouseEvent<HTMLDivElement>) => {
+  const handleOverlayClick = (e: React.MouseEvent<HTMLDialogElement>) => {
     if (e.target === e.currentTarget) {
       e.stopPropagation();
       onClose();
@@ -87,17 +87,23 @@ export default function DocumentViewerModal({
   };
 
   return (
-    <div className="doc-viewer-overlay" onClick={handleOverlayClick}>
+    <dialog ref={dialogRef} className="doc-viewer-overlay" aria-labelledby={titleId}
+      onClick={handleOverlayClick} onCancel={(event) => {
+        event.preventDefault();
+        if (openOptions) setOpenOptions(false);
+        else onClose();
+      }}>
       <div className="doc-viewer-container">
         <div className="doc-viewer-header">
-          <div className="doc-viewer-title">
+          <div id={titleId} className="doc-viewer-title">
             {summary ? <DocumentSummary summary={summary} /> : title ?? `Document #${documentId}`}
           </div>
           <div className="doc-viewer-header-actions">
-            <MonarchDeliveryAction documentId={documentId} />
+            {showMonarchDelivery ? <MonarchDeliveryAction documentId={documentId} /> : null}
             <span className="doc-viewer-open-group">
-              <Link className="doc-viewer-open-primary" to={`/document-views/${documentId}`}>
-                <FolderOpen size={15} aria-hidden="true" /> Open in OWL
+              <Link className="doc-viewer-open-primary" to={`/document-views/${documentId}`}
+                target={preserveContext ? '_blank' : undefined} rel={preserveContext ? 'noopener noreferrer' : undefined}>
+                <FolderOpen size={15} aria-hidden="true" /> {preserveContext ? 'Open in OWL in new tab' : 'Open in OWL'}
               </Link>
               <Popover.Root open={openOptions} onOpenChange={setOpenOptions}>
                 <Popover.Trigger asChild>
@@ -105,11 +111,12 @@ export default function DocumentViewerModal({
                     <ChevronDown size={15} aria-hidden="true" />
                   </button>
                 </Popover.Trigger>
-                <Popover.Portal>
+                <Popover.Portal container={dialogRef.current}>
                   <Popover.Content className="doc-viewer-open-menu" sideOffset={5} align="end" aria-label="OWL open options">
                     <Popover.Close asChild>
-                      <Link to={`/document-views/${documentId}`} target="_blank" rel="noopener noreferrer">
-                        <ExternalLink size={15} aria-hidden="true" /> Open in OWL in new tab
+                      <Link to={`/document-views/${documentId}`} target={preserveContext ? undefined : '_blank'}
+                        rel={preserveContext ? undefined : 'noopener noreferrer'}>
+                        <ExternalLink size={15} aria-hidden="true" /> {preserveContext ? 'Open in OWL here (leaves this page)' : 'Open in OWL in new tab'}
                       </Link>
                     </Popover.Close>
                   </Popover.Content>
@@ -132,10 +139,16 @@ export default function DocumentViewerModal({
               <FileText size={15} aria-hidden="true" /> PDF in new tab
             </a>
           </div>
-          <button className="doc-viewer-close-btn" onClick={onClose} title="Close (Esc)">
+          <button ref={closeRef} type="button" className="doc-viewer-close-btn" onClick={onClose} aria-label="Close document preview" title="Close (Esc)">
             <X size={18} aria-hidden="true" />
           </button>
         </div>
+        {navigation || onSideBySide ? (
+          <div className="doc-viewer-header-actions doc-viewer-browse-controls">
+            {navigation}
+            {onSideBySide ? <button type="button" onClick={onSideBySide}>View side by side</button> : null}
+          </div>
+        ) : null}
         <div className="doc-viewer-preview">
           <DocumentPreviewPane
             previewUrl={previewSrc}
@@ -145,6 +158,6 @@ export default function DocumentViewerModal({
           />
         </div>
       </div>
-    </div>
+    </dialog>
   );
 }
