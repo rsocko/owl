@@ -94,6 +94,21 @@ def _pay_action(db, obligation: Obligation, *, action_id: int = 1) -> Action:
     return action
 
 
+def test_existing_payment_review_database_adds_background_suppression_column(db) -> None:
+    engine = db.get_bind()
+    db.close()
+    with engine.begin() as connection:
+        connection.exec_driver_sql(
+            "ALTER TABLE payment_reconciliation_cases DROP COLUMN background_suppressed"
+        )
+    init_db()
+    with engine.connect() as connection:
+        columns = connection.exec_driver_sql(
+            "PRAGMA table_info(payment_reconciliation_cases)"
+        ).fetchall()
+    assert any(column[1] == "background_suppressed" for column in columns)
+
+
 def _snapshot(
     *,
     generation: str = "generation-1",
@@ -1022,6 +1037,7 @@ def test_search_failure_preserves_recorded_payments_and_dismissals(db) -> None:
         actor="owl",
     )
     before = service.payment_projection(action.id)
+    assert "cannot automatically detect changes" in before["dismissed_edits_notice"]
     dismissed = service.dismissed_transaction_refs(obligation.id)
     run, request, _replay = service.start_check(
         action.id,
@@ -1040,9 +1056,80 @@ def test_search_failure_preserves_recorded_payments_and_dismissals(db) -> None:
         error_code="tyrion_bill_match_search_limit_exceeded",
     )
     after = service.payment_projection(action.id)
+    assert after["dismissed_edits_notice"] == before["dismissed_edits_notice"]
     assert after["coverage"] == before["coverage"]
     assert after["linked_evidence"] == before["linked_evidence"]
     assert service.dismissed_transaction_refs(obligation.id) == dismissed
+    db.refresh(action)
+    assert action.status == "pending"
+
+
+def test_background_check_after_manual_decisions_finds_new_candidates(db) -> None:
+    obligation = _obligation(db)
+    action = _pay_action(db, obligation)
+    service = PaymentReconciliationService(db, bill_matching_connector_ref="bill-connector")
+    run, _, _ = service.start_check(
+        action.id,
+        PaymentCheckRequest(revision="v1:1:1", idempotency_key="initial-check-decisions"),
+    )
+    projection = service.finish_check(
+        run.id,
+        _matched_response_with_alternatives(run.id, action.document_id),
+        connector_ref="bill-connector",
+    )
+    service.review_candidate(
+        action.id,
+        PaymentCandidateDecisionRequest(
+            action="confirm",
+            revision=projection["revision"],
+            idempotency_key="confirm-first-payment",
+            evidence_id=projection["candidates"][0]["id"],
+        ),
+        actor="owl",
+    )
+    projection = service.payment_projection(action.id)
+    service.review_candidate(
+        action.id,
+        PaymentCandidateDecisionRequest(
+            action="reject",
+            revision=projection["revision"],
+            idempotency_key="dismiss-alternative-payment",
+            evidence_id=projection["candidates"][1]["id"],
+        ),
+        actor="owl",
+    )
+    before = service.payment_projection(action.id)
+    run.updated_at = datetime.now(UTC).replace(tzinfo=None) - timedelta(days=2)
+    db.commit()
+    run, _, _ = service.start_check(
+        action.id,
+        PaymentCheckRequest(
+            revision=before["revision"],
+            idempotency_key="background-after-decisions",
+        ),
+        actor="system",
+    )
+    response = _matched_response_with_alternatives(run.id, action.document_id).model_dump(
+        by_alias=True, mode="json"
+    )
+    response["candidates"].append(
+        {**response["candidates"][1], "rank": 3, "transactionRef": "transaction-new"}
+    )
+    after = service.finish_check(
+        run.id,
+        TyrionBillMatchResponseV2.model_validate(response),
+        connector_ref="bill-connector",
+    )
+    candidate_ids = {candidate["id"] for candidate in after["candidates"]}
+    assert {
+        evidence.transaction_ref
+        for evidence in db.query(PaymentEvidence).filter(PaymentEvidence.id.in_(candidate_ids))
+    } == {
+        "transaction-selected",
+        "transaction-new",
+    }
+    assert after["coverage"] == before["coverage"]
+    assert service.dismissed_transaction_refs(obligation.id) == ["transaction-alternative"]
     db.refresh(action)
     assert action.status == "pending"
 
@@ -2176,6 +2263,36 @@ def test_manual_rejection_survives_newer_generation(db) -> None:
 
     assert edge.state == "rejected"
     assert edge.manual_precedence is True
+
+
+@pytest.mark.parametrize("decision", ["reject", "defer"])
+def test_manual_decision_overrides_suppressed_background_review(db, decision: str) -> None:
+    obligation = _obligation(db)
+    service = PaymentReconciliationService(db)
+    service.ingest_snapshot(
+        _snapshot(match_state="ambiguous", payment_status="ambiguous", confidence=None)
+    )
+    case = db.query(PaymentReconciliationCase).filter_by(case_kind="ambiguous").one()
+    evidence = db.query(PaymentEvidence).one()
+    case.active = False
+    case.background_suppressed = True
+    db.commit()
+    service.act(
+        case.id,
+        PaymentReviewAction(
+            action=decision,
+            expected_revision=case.revision,
+            idempotency_key=f"manual-{decision}-suppressed",
+            evidence_id=evidence.id if decision == "reject" else None,
+            defer_until=datetime.now(UTC) + timedelta(days=1) if decision == "defer" else None,
+        ),
+        actor="user",
+    )
+    service.resume_background_reviews(obligation.id)
+    db.refresh(case)
+    assert not case.background_suppressed
+    assert case.state == ("resolved" if decision == "reject" else "deferred")
+    assert case.active is (decision == "defer")
 
 
 def test_partial_many_payment_and_double_payment_review(db) -> None:

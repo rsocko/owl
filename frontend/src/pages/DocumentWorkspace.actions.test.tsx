@@ -47,6 +47,7 @@ const {
   ocrDocumentDetailMock,
   ocrCandidatesMock,
   paymentCheckMock,
+  paymentPriorityMock,
   checkPaymentMock,
   reviewPaymentCandidateMock,
   documentPaymentCheckMock,
@@ -84,6 +85,7 @@ const {
   ocrDocumentDetailMock: vi.fn(),
   ocrCandidatesMock: vi.fn(),
   paymentCheckMock: vi.fn(),
+  paymentPriorityMock: vi.fn(),
   checkPaymentMock: vi.fn(),
   reviewPaymentCandidateMock: vi.fn(),
   documentPaymentCheckMock: vi.fn(),
@@ -120,6 +122,7 @@ vi.mock('../lib/api', async (importOriginal) => ({
       bulk: bulkMock,
       feedback: feedbackMock,
       paymentCheck: paymentCheckMock,
+      paymentPriority: paymentPriorityMock,
       documentPaymentCheck: documentPaymentCheckMock,
       checkPayment: checkPaymentMock,
       checkDocumentPayment: checkDocumentPaymentMock,
@@ -543,6 +546,36 @@ describe('DocumentWorkspace actions mode', () => {
         .map((title) => title.textContent);
       expect(titles).toEqual(['Newest document', 'Oldest document', 'Undated document']);
     });
+  });
+
+  it('prioritizes only known-absent evidence for overdue and seven-day payments', async () => {
+    const dateOffset = (days: number) => {
+      const value = new Date();
+      value.setDate(value.getDate() + days);
+      return `${value.getFullYear()}-${String(value.getMonth() + 1).padStart(2, '0')}-${String(value.getDate()).padStart(2, '0')}`;
+    };
+    const queue = [
+      { ...actions[0], id: 21, document_id: 301, document_title: 'Unknown overdue', due_date: dateOffset(-4) },
+      { ...actions[0], id: 22, document_id: 302, document_title: 'Seven day payment', due_date: dateOffset(7) },
+      { ...actions[0], id: 23, document_id: 303, document_title: 'Later payment', due_date: dateOffset(8) },
+      { ...actions[0], id: 24, document_id: 304, document_title: 'Missed overdue', due_date: dateOffset(-1) },
+      { ...actions[0], id: 25, document_id: 305, document_title: 'Evidence overdue', due_date: dateOffset(-2) },
+    ];
+    actionsMock.mockResolvedValue({ actions: queue, total: queue.length });
+    paymentPriorityMock.mockResolvedValue({
+      states: { 21: 'unknown', 22: 'no_known_evidence', 23: 'no_known_evidence', 24: 'no_known_evidence', 25: 'evidence' },
+    });
+    const { container } = renderWorkspace();
+    await screen.findByRole('button', { name: /Unknown overdue/ });
+    fireEvent.click(screen.getByRole('button', { name: 'Sort: Oldest due first' }));
+    fireEvent.click(screen.getByRole('radio', { name: 'Possibly missed payments' }));
+    await waitFor(() => {
+      const titles = Array.from(container.querySelectorAll('.document-workspace-queue-item > span > strong'))
+        .map((title) => title.textContent);
+      expect(titles).toEqual(['Missed overdue', 'Seven day payment', 'Unknown overdue', 'Evidence overdue', 'Later payment']);
+    });
+    expect(screen.getAllByText(/no known payment evidence/)).toHaveLength(2);
+    expect(screen.getByRole('combobox', { name: 'Group action documents' })).toBeDisabled();
   });
 
   beforeEach(() => {
@@ -1001,6 +1034,19 @@ describe('DocumentWorkspace actions mode', () => {
     expect(screen.queryByRole('button', { name: 'Find more' })).not.toBeInTheDocument();
     expect(screen.queryByText('Refine transaction search')).not.toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Check again' })).toBeInTheDocument();
+  });
+
+  it('explains that edits to dismissed transactions are not detected', async () => {
+    actionsMock.mockResolvedValue({
+      actions: actions.map((action) => action.id === 1 ? { ...action, obligation_id: 'obligation-1' } : action),
+      total: actions.length,
+    });
+    paymentCheckMock.mockResolvedValue({ payment_check: {
+      state: 'no_match', revision: 'v1:2:1', candidates: [],
+      dismissed_edits_notice: 'Dismissed transactions remain hidden. OWL cannot automatically detect changes to them; restore a dismissal to review it again.',
+    } });
+    renderWorkspace();
+    expect(await screen.findByText(/OWL cannot automatically detect changes to them/)).toBeInTheDocument();
   });
 
   it('shows linked and suggested receipts, respects dismissals, and opens the actual document', async () => {

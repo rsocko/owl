@@ -16,6 +16,45 @@ export interface DuplicateMatch {
   actions: Array<{ action_id: number; action_type: string; title: string; status: string }>;
 }
 
+export interface PaymentScanPreview {
+  preview_digest: string;
+  eligible_count: number;
+  requested_count: number | null;
+  source: string;
+  batch_size: number;
+  message: string;
+}
+
+export interface PaymentScanStatus {
+  run_id: string;
+  status: 'queued' | 'running' | 'waiting' | 'completed';
+  counts: { total: number; pending: number; running: number; completed: number; skipped: number; failed: number };
+  retry_after: string | null;
+  failures: Array<{ action_id: number; status: string; code: string | null }>;
+}
+
+export interface HistoricalPaymentScanScope {
+  created_after: string;
+  created_before: string;
+  currency: string;
+  after_id: number | null;
+}
+
+export interface HistoricalPaymentScanPreview {
+  preview_digest: string;
+  candidates: Array<{ document_id: number; title: string | null }>;
+  examined_count: number;
+  skipped: { open_payment: number; checking: number; previous_check: number; insufficient_metadata: number };
+  has_more: boolean;
+  next_after_id: number | null;
+}
+
+export interface HistoricalPaymentScanStatus extends Omit<PaymentScanStatus, 'failures'> {
+  scope: HistoricalPaymentScanScope & { next_after_id: number | null };
+  failures: Array<{ document_id: number; status: string; code: string | null }>;
+  documents: Array<{ document_id: number; status: string; needs_review: boolean }>;
+}
+
 export class ApiError extends Error {
   status: number;
   details?: unknown;
@@ -356,6 +395,28 @@ export const endpoints = {
     updateSettings: (body: unknown) => api.put('/api/queue/settings', body),
     paymentCheck: (id: string) =>
       api.get(`/api/payment-reconciliation/v2/actions/${id}`),
+    paymentPriority: (actionIds: number[]) =>
+      api.post<{ states: Record<string, 'unknown' | 'evidence' | 'no_known_evidence'> }>(
+        '/api/payment-reconciliation/v2/priority', { action_ids: actionIds },
+      ),
+    previewPaymentScan: (actionIds: number[] | null) =>
+      api.post<PaymentScanPreview>('/api/payment-reconciliation/v2/force-scans/preview', { action_ids: actionIds }),
+    startPaymentScan: (actionIds: number[] | null, previewDigest: string) =>
+      api.post<PaymentScanStatus>('/api/payment-reconciliation/v2/force-scans', { action_ids: actionIds, preview_digest: previewDigest }),
+    latestPaymentScan: () =>
+      api.get<{ run: PaymentScanStatus | null }>('/api/payment-reconciliation/v2/force-scans/latest'),
+    paymentScan: (runId: string) =>
+      api.get<PaymentScanStatus>(`/api/payment-reconciliation/v2/force-scans/${runId}`),
+    previewHistoricalPaymentScan: (scope: HistoricalPaymentScanScope) =>
+      api.post<HistoricalPaymentScanPreview>('/api/payment-reconciliation/v2/historical-scans/preview', scope),
+    startHistoricalPaymentScan: (scope: HistoricalPaymentScanScope, previewDigest: string) =>
+      api.post<HistoricalPaymentScanStatus>('/api/payment-reconciliation/v2/historical-scans', { ...scope, preview_digest: previewDigest }),
+    latestHistoricalPaymentScan: () =>
+      api.get<{ run: HistoricalPaymentScanStatus | null }>('/api/payment-reconciliation/v2/historical-scans/latest'),
+    historicalPaymentScan: (runId: string) =>
+      api.get<HistoricalPaymentScanStatus>(`/api/payment-reconciliation/v2/historical-scans/${runId}`),
+    historicalPaymentScanReview: (afterId = 0) =>
+      api.get<{ documents: Array<{ document_id: number }>; next_after_id: number | null }>(`/api/payment-reconciliation/v2/historical-scans/review?after_id=${afterId}`),
     documentPaymentCheck: (documentId: number) =>
       api.get(`/api/payment-reconciliation/v2/documents/${documentId}`),
     paymentReviewSummary: (documentId: number, signal?: AbortSignal) =>

@@ -64,6 +64,27 @@
   border-bottom: 1px solid var(--border);
 }
 
+.payment-scan-controls {
+  margin-top: .75rem;
+  font-size: .875rem;
+}
+
+.payment-scan-controls summary {
+  cursor: pointer;
+  font-weight: 600;
+}
+
+.payment-scan-content p {
+  margin: .5rem 0;
+  color: var(--text-muted);
+}
+
+.payment-scan-buttons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: .4rem;
+}
+
 .workspace-queue-controls {
   position: relative;
 }

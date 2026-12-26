@@ -118,6 +118,7 @@ interface PaymentCheck {
   discovery_available?: boolean;
   search_error_code?: string | null;
   mapping_notice?: string | null;
+  dismissed_edits_notice?: string | null;
 }
 
 type PaymentCandidateDecision = 'confirm' | 'reject' | 'reject_all' | 'undo_reject';
@@ -1311,6 +1312,9 @@ function PaymentCheckPanel({
       ) : null}
       {paymentCheck?.mapping_notice ? (
         <p className="payment-mapping-notice" role="note">{paymentCheck.mapping_notice}</p>
+      ) : null}
+      {paymentCheck?.dismissed_edits_notice ? (
+        <p className="payment-mapping-notice" role="note">{paymentCheck.dismissed_edits_notice}</p>
       ) : null}
       {canFindMore ? (
         <details className="payment-find-more" open={searchLimitFailure || undefined}>
