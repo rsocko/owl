@@ -19,9 +19,13 @@ vi.mock('../lib/api', () => ({
     documentViews: {
       browseDocuments: vi.fn(), browseCatalog: vi.fn(), browseIndicators: vi.fn(), groups: vi.fn(),
     },
+    ocrQuality: { indicators: vi.fn().mockResolvedValue({ assessments: [] }) },
   },
 }));
-vi.mock('../hooks/useOcrSummary', () => ({ useOcrSummary: () => ({}) }));
+vi.mock('../hooks/useOcrSummary', async (importOriginal) => ({
+  ...await importOriginal<typeof import('../hooks/useOcrSummary')>(),
+  useOcrSummary: () => ({}),
+}));
 vi.mock('../components/document-workspace/DocumentPreviewPane', () => ({ default: () => null }));
 
 describe('document save and next navigation', () => {

@@ -3,6 +3,7 @@ import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import DocumentWorkspace from './DocumentWorkspace';
 import DocumentDetailsEditor from '../components/document-workspace/DocumentDetailsEditor';
+import { endpoints } from '../lib/api';
 
 vi.mock('../lib/relationshipOperations', () => {
   const empty: unknown[] = [];
@@ -110,6 +111,7 @@ vi.mock('../lib/api', () => ({
       deleteAction: deleteActionMock,
     },
     ocrQuality: {
+      indicators: vi.fn().mockResolvedValue({ assessments: [] }),
       documentDetail: ocrDocumentDetailMock,
       candidates: {
         list: ocrCandidatesMock,
@@ -193,6 +195,7 @@ function renderPage(entry = '/inbox') {
 describe('DocumentWorkspace inbox mode', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    vi.mocked(endpoints.ocrQuality.indicators).mockResolvedValue({ assessments: [] });
     paymentReviewSummaryMock.mockResolvedValue({ document: { state: 'unchecked', needs_review: false }, actions: [] });
     paymentCheckMock.mockResolvedValue({ payment_check: { state: 'unchecked', candidates: [], revision: 'v1' } });
     window.sessionStorage.clear();
@@ -206,6 +209,7 @@ describe('DocumentWorkspace inbox mode', () => {
         clear: () => storage.clear(),
       },
     });
+
     documentsMock.mockResolvedValue({
       documents: [
         { id: 1, title: 'Document 1', created: '2026-10-14', thumbnail_url: '/thumb/1', pending_action_count: 0 },
@@ -267,6 +271,16 @@ describe('DocumentWorkspace inbox mode', () => {
     dismissRelationshipMock.mockResolvedValue({ dismissed: true });
     restoreRelationshipMock.mockResolvedValue({ dismissed: false });
     saveDocumentMock.mockResolvedValue({ filed: false });
+  });
+
+  it('flags existing OCR concerns in the inbox list separately from actions', async () => {
+    vi.mocked(endpoints.ocrQuality.indicators).mockResolvedValue({
+      assessments: [{ document_id: 2, review_status: 'FAILED' }],
+    });
+    render(<MemoryRouter><DocumentWorkspace mode="inbox" /></MemoryRouter>);
+    const item = await screen.findByRole('button', { name: /Document 2/ });
+    expect(await within(item).findByText('OCR needs review')).toBeInTheDocument();
+    expect(within(item).getByText('Action needed · 1')).toBeInTheDocument();
   });
 
   it('keeps unsaved notes when switching tabs in Inbox', async () => {

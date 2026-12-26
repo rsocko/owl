@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { ApiError, endpoints } from '../lib/api';
@@ -26,6 +26,7 @@ vi.mock('../lib/api', () => ({
   },
   endpoints: {
     documentViews: { browseCatalog: vi.fn(), browseDocuments: vi.fn(), browseIndicators: vi.fn(), browseGroupingValues: vi.fn(), groups: vi.fn(), saveGroups: vi.fn(), previewView: vi.fn(), createView: vi.fn(), updateView: vi.fn() },
+    ocrQuality: { indicators: vi.fn() },
     documentSources: { series: vi.fn() },
     documents: { thumbnailUrl: (id: number) => `/thumb/${id}` },
   },
@@ -40,11 +41,58 @@ describe('DocumentBrowser', () => {
     });
     vi.mocked(endpoints.documentViews.groups).mockResolvedValue({ groups: [{ id: 'one', name: 'Household', view_ids: [7] }] });
     vi.mocked(endpoints.documentViews.browseIndicators).mockResolvedValue({ needs_attention: [42] });
+    vi.mocked(endpoints.ocrQuality.indicators).mockResolvedValue({ assessments: [] });
     vi.mocked(endpoints.documentViews.browseGroupingValues).mockResolvedValue({ values: {} });
     vi.mocked(endpoints.documentSources.series).mockResolvedValue([]);
     vi.mocked(endpoints.documentViews.browseDocuments).mockResolvedValue({
       results: [{ id: 42, title: 'Bill', correspondent: 3 }], count: 21, next_page: 2,
     });
+  });
+
+  it('shows OCR concerns separately from action indicators in grid, list, and split views', async () => {
+    vi.mocked(endpoints.ocrQuality.indicators).mockResolvedValue({
+      assessments: [{ document_id: 42, review_status: 'UNCERTAIN' }],
+    });
+    render(<MemoryRouter><DocumentBrowser /></MemoryRouter>);
+    expect(await screen.findByText('OCR needs review')).toBeInTheDocument();
+    expect(screen.getByText('Needs attention · Open OWL action')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'List view' }));
+    expect(await screen.findByText('OCR needs review')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Split view' }));
+    expect(await screen.findByText('OCR needs review')).toBeInTheDocument();
+  });
+
+  it('reports an OCR indicator failure without hiding action indicators', async () => {
+    vi.mocked(endpoints.ocrQuality.indicators).mockRejectedValueOnce(new Error('Unavailable'));
+    render(<MemoryRouter><DocumentBrowser /></MemoryRouter>);
+    expect(await screen.findByText(/OCR indicators are unavailable/)).toBeInTheDocument();
+    expect(await screen.findByText('Needs attention · Open OWL action')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Retry OCR indicators' }));
+    await waitFor(() => expect(screen.queryByText(/OCR indicators are unavailable/)).not.toBeInTheDocument());
+  });
+
+  it('keeps a refreshed assessment when an older indicator request finishes later', async () => {
+    let finish!: (value: { assessments: Array<{ document_id: number; review_status: string }> }) => void;
+    vi.mocked(endpoints.ocrQuality.indicators).mockImplementationOnce(() => new Promise((resolve) => {
+      finish = resolve;
+    }));
+    render(<MemoryRouter><DocumentBrowser /></MemoryRouter>);
+    await screen.findByRole('link', { name: 'Bill' });
+    await waitFor(() => expect(endpoints.ocrQuality.indicators).toHaveBeenCalled());
+    act(() => {
+      window.dispatchEvent(new CustomEvent('owl-ocr-assessment-updated', {
+        detail: { document_id: 42, review_status: 'FAILED' },
+      }));
+    });
+    expect(await screen.findByText('OCR needs review')).toBeInTheDocument();
+    await act(async () => finish({ assessments: [{ document_id: 42, review_status: 'GOOD' }] }));
+    expect(screen.getByText('OCR needs review')).toBeInTheDocument();
+    act(() => {
+      window.dispatchEvent(new CustomEvent('owl-ocr-assessment-updated', {
+        detail: { document_id: 42, review_status: 'GOOD' },
+      }));
+    });
+    expect(screen.queryByText('OCR needs review')).not.toBeInTheDocument();
   });
 
   it('browses a view, submits refinements, pages, and links to the existing document and correspondent workflows', async () => {

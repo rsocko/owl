@@ -2,6 +2,7 @@ import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { MemoryRouter } from 'react-router-dom';
 import DocumentWorkspace from './DocumentWorkspace';
+import { endpoints } from '../lib/api';
 
 const { queueMock, statsMock, resolveMock, undoMock, coreMock, suggestionsMock, saveMock } = vi.hoisted(() => ({
   queueMock: vi.fn(),
@@ -28,8 +29,13 @@ vi.mock('../lib/api', () => ({
     },
     intake: {
       documentCore: coreMock,
+      documentOcr: vi.fn().mockResolvedValue({ text: '' }),
       documentSuggestions: suggestionsMock,
       saveDocument: saveMock,
+    },
+    ocrQuality: {
+      documentDetail: vi.fn().mockResolvedValue({ document_id: 777, review_status: 'GOOD', reasons: [] }),
+      candidates: { list: vi.fn().mockResolvedValue({ candidates: [] }) },
     },
     documents: {
       metadata: vi.fn().mockResolvedValue({ title: 'Uncertain bill' }),
@@ -103,6 +109,27 @@ beforeEach(() => {
 });
 
 describe('Needs Review actions', () => {
+  it('flags OCR concerns on an action review document', async () => {
+    vi.mocked(endpoints.ocrQuality.documentDetail).mockResolvedValueOnce({
+      document_id: 777, review_status: 'UNCERTAIN', reasons: [],
+    });
+    queueMock.mockResolvedValue({
+      items: [{
+        id: 'action-review-1', item_type: 'action_classification', priority: 80,
+        status: 'pending', source: 'action_queue', target_type: 'action', target_id: '42',
+        reason: 'Uncertain', metadata: { document_id: 777, title: 'Uncertain bill', action_type: 'TASK' },
+        deferred_until: null, resolved_at: null, resolved_action: null, created_at: null,
+      }],
+      count: 1, total: 1, offset: 0, limit: 200,
+    });
+    render(
+      <MemoryRouter initialEntries={['/needs-review?item=action-review-1']}>
+        <DocumentWorkspace mode="review" />
+      </MemoryRouter>,
+    );
+    expect(await screen.findByRole('tab', { name: 'OCR, needs review' })).toBeInTheDocument();
+  });
+
   it('warns before unloading an unsaved action correction', async () => {
     queueMock.mockResolvedValue({
       items: [{
