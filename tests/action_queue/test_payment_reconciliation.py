@@ -36,11 +36,14 @@ from doc_intelligence_hub.modules.action_queue.payment_reconciliation import (
     PaymentEvidenceSnapshot,
     PaymentReconciliationService,
     PaymentReviewAction,
+    PaymentSearchOptions,
     RevisionConflictError,
     TyrionBillCheckRequestV2,
+    TyrionBillCheckRequestV3,
     TyrionBillMatchingClient,
     TyrionBillMatchIngestRequest,
     TyrionBillMatchResponseV2,
+    TyrionBillMatchResponseV3,
     TyrionInvalidResponseError,
     TyrionReceiptEvidenceIngestRequest,
 )
@@ -432,6 +435,176 @@ async def test_tyrion_client_rejects_a_response_outside_the_v2_contract() -> Non
 
     with pytest.raises(TyrionInvalidResponseError, match="tyrion_response_invalid"):
         await client.check(request)
+
+
+@pytest.mark.asyncio
+async def test_tyrion_capability_negotiation_only_accepts_exact_legacy_405() -> None:
+    endpoint = "https://tyrion.test/api/connector/v1/bill-matches"
+    capability = TyrionBillMatchingClient(
+        url=endpoint,
+        api_token="bridge-token",
+        transport=httpx.MockTransport(
+            lambda request: httpx.Response(
+                200,
+                json={
+                    "contractVersion": "1.0",
+                    "billMatchVersions": ["1.0", "2.0", "3.0"],
+                },
+            )
+        ),
+    )
+    assert (await capability.bill_match_capabilities()).bill_match_versions == [
+        "1.0",
+        "2.0",
+        "3.0",
+    ]
+
+    legacy = TyrionBillMatchingClient(
+        url=endpoint,
+        transport=httpx.MockTransport(
+            lambda _request: httpx.Response(
+                405,
+                json={
+                    "error": {
+                        "code": "method_not_allowed",
+                        "message": "Method not allowed for this operation",
+                    }
+                },
+            )
+        ),
+    )
+    assert await legacy.bill_match_capabilities() is None
+
+    invalid_legacy = TyrionBillMatchingClient(
+        url=endpoint,
+        transport=httpx.MockTransport(
+            lambda _request: httpx.Response(
+                405,
+                json={"error": {"code": "method_not_allowed", "message": "Unexpected"}},
+            )
+        ),
+    )
+    with pytest.raises(TyrionInvalidResponseError, match="tyrion_capabilities_response_invalid"):
+        await invalid_legacy.bill_match_capabilities()
+
+    unauthorized = TyrionBillMatchingClient(
+        url=endpoint,
+        transport=httpx.MockTransport(lambda _request: httpx.Response(401, text="Not authorized")),
+    )
+    with pytest.raises(httpx.HTTPStatusError):
+        await unauthorized.bill_match_capabilities()
+
+
+def test_v3_discovery_uses_mapping_as_evidence_without_asserting_payment(db) -> None:
+    obligation = _obligation(db)
+    action = _pay_action(db, obligation)
+    service = PaymentReconciliationService(db)
+    run, tyrion_request, replay = service.start_check(
+        action.id,
+        PaymentCheckRequest(
+            revision="v1:1:1",
+            idempotency_key="discovery-search-request",
+            search=PaymentSearchOptions(
+                mode="discovery",
+                amount_minor=12_500,
+                amount_tolerance_minor=300,
+                candidate_limit=35,
+            ),
+        ),
+        use_v3=True,
+        payee_connector_ref="payee-v1_pattern_namespace",
+        reviewed_payee_refs=["payee-v1_reviewed_identity"],
+    )
+
+    assert not replay
+    assert isinstance(tyrion_request, TyrionBillCheckRequestV3)
+    payload = tyrion_request.model_dump(by_alias=True, mode="json", exclude_none=True)
+    assert payload["expectedAmountMinor"] == 10_000
+    assert payload["connectorRef"] == "payee-v1_pattern_namespace"
+    assert payload["reviewedPayeeRefs"] == ["payee-v1_reviewed_identity"]
+    assert payload["search"] == {
+        "mode": "discovery",
+        "candidateLimit": 35,
+        "excludedTransactionRefs": [],
+        "amountMinor": 12_500,
+        "amountToleranceMinor": 300,
+    }
+
+    response = TyrionBillMatchResponseV3.model_validate(
+        {
+            "contractVersion": "3.0",
+            "requestRef": run.id,
+            "billRef": f"paperless:{action.document_id}",
+            "disposition": "suggested",
+            "advisoryTransactionRef": "transaction-advisory-1",
+            "candidates": [
+                {
+                    "rank": 1,
+                    "transactionRef": "transaction-advisory-1",
+                    "transactionDate": "2026-10-18",
+                    "transactionState": "posted",
+                    "payee": "City Utilities",
+                    "payeeRef": "payee-v1_reviewed_identity",
+                    "reviewedPayeeMatch": True,
+                    "amountMinor": 12_500,
+                    "currency": "USD",
+                    "accountDisplayName": "Household checking",
+                    "scoreBasisPoints": 9_100,
+                    "confidence": "high",
+                    "signals": [
+                        {"kind": "amount", "strength": "none", "contributionBasisPoints": 0},
+                        {"kind": "date", "strength": "strong", "contributionBasisPoints": 2_200},
+                        {"kind": "payee", "strength": "exact", "contributionBasisPoints": 5_500},
+                        {"kind": "account", "strength": "partial", "contributionBasisPoints": 500},
+                    ],
+                }
+            ],
+            "searchContext": {
+                "anchorDate": "2026-10-20",
+                "windowStart": "2026-09-01",
+                "windowEnd": "2026-10-20",
+                "dateWindowDays": 49,
+                "amountToleranceMinor": 100,
+                "sourceAsOf": "2026-10-18T12:00:00Z",
+                "searchedAt": "2026-10-18T12:01:00Z",
+                "eligibleAccountCount": 3,
+                "candidatePoolSize": 35,
+                "mode": "discovery",
+                "searchAmountMinor": 12_500,
+                "searchAmountToleranceMinor": 300,
+                "scoringAmountMinor": 10_000,
+                "resultLimit": 35,
+                "resultsTruncated": True,
+            },
+        }
+    )
+
+    projection = service.finish_check(
+        run.id,
+        response,
+        connector_ref="bill-matching-connector",
+    )
+    candidate = projection["candidates"][0]
+    evidence = db.query(PaymentEvidence).filter_by(transaction_ref="transaction-advisory-1").one()
+    edge = db.query(ObligationPaymentEdge).filter_by(evidence_id=evidence.id).one()
+    db.refresh(action)
+
+    assert candidate["advisory"] is True
+    assert candidate["reviewed_payee_match"] is True
+    assert "reviewed_payee_match" in candidate["match_reasons"]
+    assert candidate["recorded"] is False
+    assert edge.state == "proposed"
+    assert evidence.match_state == "ambiguous"
+    assert evidence.payment_status == "ambiguous"
+    assert action.status == "pending"
+
+
+def test_v3_search_rejects_future_start_date() -> None:
+    with pytest.raises(ValidationError, match="search dates cannot be in the future"):
+        PaymentSearchOptions(
+            mode="discovery",
+            start_date=date.today() + timedelta(days=1),
+        )
 
 
 def test_tyrion_receipt_contract_is_exact_and_never_claims_payment_status() -> None:
