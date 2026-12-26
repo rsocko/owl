@@ -3,7 +3,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { MemoryRouter } from 'react-router-dom';
 import DocumentWorkspace from './DocumentWorkspace';
 
-const { queueMock, statsMock, resolveMock, undoMock, coreMock, suggestionsMock, saveMock } = vi.hoisted(() => ({
+const { queueMock, statsMock, resolveMock, undoMock, coreMock, suggestionsMock, saveMock, seriesSuggestionsMock, relationshipsMock } = vi.hoisted(() => ({
   queueMock: vi.fn(),
   statsMock: vi.fn(),
   resolveMock: vi.fn(),
@@ -11,10 +11,13 @@ const { queueMock, statsMock, resolveMock, undoMock, coreMock, suggestionsMock, 
   coreMock: vi.fn(),
   suggestionsMock: vi.fn(),
   saveMock: vi.fn(),
+  seriesSuggestionsMock: vi.fn(),
+  relationshipsMock: vi.fn(),
 }));
 
 vi.mock('../lib/api', () => ({
   endpoints: {
+    documentSources: { seriesSuggestions: seriesSuggestionsMock },
     triage: {
       queue: queueMock,
       stats: statsMock,
@@ -30,6 +33,7 @@ vi.mock('../lib/api', () => ({
       documentCore: coreMock,
       documentSuggestions: suggestionsMock,
       saveDocument: saveMock,
+      documentRelationships: relationshipsMock,
     },
     documents: {
       metadata: vi.fn().mockResolvedValue({ title: 'Uncertain bill' }),
@@ -38,6 +42,10 @@ vi.mock('../lib/api', () => ({
       downloadUrl: vi.fn().mockReturnValue('/download/777'),
     },
   },
+}));
+
+vi.mock('../components/DocumentRelationshipsPanel', () => ({
+  default: ({ document }: { document: { id: number } }) => <p>Related document {document.id}</p>,
 }));
 
 vi.mock('../components/OcrFocusInspector', () => ({
@@ -63,6 +71,10 @@ beforeEach(() => {
   coreMock.mockReset();
   suggestionsMock.mockReset();
   saveMock.mockReset();
+  seriesSuggestionsMock.mockReset();
+  relationshipsMock.mockReset();
+  seriesSuggestionsMock.mockResolvedValue({ candidates: [], limited: false });
+  relationshipsMock.mockResolvedValue({ relationships: [] });
   coreMock.mockResolvedValue({
     document: { id: 777, title: 'Uncertain bill', created: '2026-10-10', modified: 'rev-1', tags: [], review_fields: [] },
     taxonomies: { tags: [], correspondents: [], document_types: [], storage_paths: [], custom_fields: [] },
@@ -103,6 +115,73 @@ beforeEach(() => {
 });
 
 describe('Needs Review actions', () => {
+  it.each(['action_classification', 'ocr_quality_review'])('shows related documents for %s reviews', async (itemType) => {
+    queueMock.mockResolvedValue({
+      items: [{
+        id: 'review-document', item_type: itemType, priority: 80,
+        status: 'pending', source: 'action_queue', target_type: 'document', target_id: '777',
+        reason: 'Needs review', metadata: { document_id: 777, title: 'Uncertain bill', action_type: 'TASK' },
+        deferred_until: null, resolved_at: null, resolved_action: null, created_at: null,
+      }],
+      count: 1, total: 1, offset: 0, limit: 200,
+    });
+    seriesSuggestionsMock.mockResolvedValue({
+      candidates: [{ series_id: 's1', fingerprint: 'reviewed', reasons: [], evidence_document: { id: 1, title: 'Prior', created: '' } }],
+      limited: false,
+    });
+    render(
+      <MemoryRouter initialEntries={['/needs-review?item=review-document']}>
+        <DocumentWorkspace mode="review" />
+      </MemoryRouter>,
+    );
+    expect(await screen.findByText('1 series decision to review')).toBeInTheDocument();
+    fireEvent.click(screen.getByText('1 series decision to review'));
+    fireEvent.click(screen.getByRole('button', { name: 'Review series suggestion' }));
+    expect(screen.getByText('Related document 777')).toBeInTheDocument();
+  });
+
+  it('does not offer Related for an action review without a known document', async () => {
+    queueMock.mockResolvedValue({
+      items: [{
+        id: 'review-no-document', item_type: 'action_classification', priority: 80,
+        status: 'pending', source: 'action_queue', target_type: 'action', target_id: '42',
+        reason: 'Needs review', metadata: { title: 'Uncertain action', action_type: 'TASK' },
+        deferred_until: null, resolved_at: null, resolved_action: null, created_at: null,
+      }],
+      count: 1, total: 1, offset: 0, limit: 200,
+    });
+    render(
+      <MemoryRouter initialEntries={['/needs-review?item=review-no-document']}>
+        <DocumentWorkspace mode="review" />
+      </MemoryRouter>,
+    );
+    await screen.findByLabelText('Corrected task name');
+    expect(screen.queryByRole('tab', { name: /^Related/ })).not.toBeInTheDocument();
+    expect(seriesSuggestionsMock).not.toHaveBeenCalled();
+  });
+
+  it('preserves an action correction when reviewing related documents', async () => {
+    queueMock.mockResolvedValue({
+      items: [{
+        id: 'review-document', item_type: 'action_classification', priority: 80,
+        status: 'pending', source: 'action_queue', target_type: 'action', target_id: '42',
+        reason: 'Needs review', metadata: { document_id: 777, title: 'Uncertain bill', action_type: 'TASK' },
+        deferred_until: null, resolved_at: null, resolved_action: null, created_at: null,
+      }],
+      count: 1, total: 1, offset: 0, limit: 200,
+    });
+    render(
+      <MemoryRouter initialEntries={['/needs-review?item=review-document']}>
+        <DocumentWorkspace mode="review" />
+      </MemoryRouter>,
+    );
+    fireEvent.change(await screen.findByLabelText('Corrected task name'), { target: { value: 'Edited action' } });
+    fireEvent.click(await screen.findByRole('tab', { name: /^Related/ }));
+    expect(screen.getByText('Related document 777')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('tab', { name: 'Actions' }));
+    expect(screen.getByLabelText('Corrected task name')).toHaveValue('Edited action');
+  });
+
   it('warns before unloading an unsaved action correction', async () => {
     queueMock.mockResolvedValue({
       items: [{

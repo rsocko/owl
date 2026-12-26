@@ -1187,6 +1187,21 @@ export default function ActionsWorkflow() {
                 </>
               ),
             }, {
+              key: 'related',
+              label: 'Related',
+              content: <DocumentRelatedTab><DocumentRelationshipsPanel
+                key={selectedTodo.id}
+                document={{
+                  id: selectedTodo.id,
+                  title: (liveDocument ? liveDocument.title : selectedTodo.title) || `Document #${selectedTodo.id}`,
+                  created: liveDocument ? liveDocument.created : selectedTodo.created,
+                  document_type_name: liveDocument?.document_type_value?.name,
+                  correspondent: liveDocument?.correspondent_value?.name,
+                }}
+                onToast={(message, tone) => setToast({ message, tone })}
+                onChanged={() => loadData(true)}
+              /></DocumentRelatedTab>,
+            }, {
               key: 'notes', label: 'Notes',
               content: <DocumentNotesHistory documentId={selectedTodo.id} mode="notes" onDirtyChange={setNoteDirty} />,
             }, {

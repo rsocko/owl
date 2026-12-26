@@ -26,6 +26,8 @@ import DocumentWorkspaceDocumentView from '../DocumentWorkspaceDocumentView';
 import DocumentDetailsEditor from '../DocumentDetailsEditor';
 import useUnsavedWorkspaceWarning from '../useUnsavedWorkspaceWarning';
 import DocumentOcrTab from '../tabs/DocumentOcrTab';
+import DocumentRelatedTab from '../tabs/DocumentRelatedTab';
+import DocumentRelationshipsPanel from '../../DocumentRelationshipsPanel';
 import WorkspaceQueueControls from '../WorkspaceQueueControls';
 import CurrencyInput from '../../CurrencyInput';
 import { formatUsdCurrency } from '../../../lib/currency';
@@ -71,7 +73,7 @@ interface StatsResponse {
 type ItemTypeFilter = 'all' | 'action_classification' | 'eob_match_review' | 'grouping_anomaly' | 'orphan_document' | 'duplicate_document' | 'ocr_quality_review';
 type StatusFilter = 'pending' | 'deferred' | 'resolved';
 type OcrReviewStatusFilter = '' | 'UNCERTAIN' | 'REVIEW_RECOMMENDED' | 'FAILED';
-type ReviewDocumentTab = 'actions' | 'metadata' | 'ocr';
+type ReviewDocumentTab = 'actions' | 'metadata' | 'ocr' | 'related';
 type ReviewSort = 'oldest' | 'confidence' | 'priority' | 'recent';
 type ToastState = { message: string; tone?: 'success' | 'error'; undoId?: string } | null;
 type ActionCorrectionDraft = {
@@ -247,6 +249,24 @@ function itemDocumentId(item: TriageItem): number | null {
   const value = candidates.find((candidate) => candidate != null);
   const parsed = Number(value);
   return Number.isFinite(parsed) && parsed > 0 ? parsed : null;
+}
+
+function ReviewRelatedTab({ item, documentId, onToast }: {
+  item: TriageItem;
+  documentId: number;
+  onToast: (message: string, tone?: 'success' | 'error') => void;
+}) {
+  return <DocumentRelatedTab><DocumentRelationshipsPanel
+    key={documentId}
+    document={{
+      id: documentId,
+      title: itemTitle(item),
+      created: typeof item.metadata?.document_date === 'string' ? item.metadata.document_date : null,
+      document_type_name: typeof item.metadata?.document_type === 'string' ? item.metadata.document_type : null,
+      correspondent: typeof item.metadata?.correspondent === 'string' ? item.metadata.correspondent : null,
+    }}
+    onToast={onToast}
+  /></DocumentRelatedTab>;
 }
 
 function itemConfidence(item: TriageItem) {
@@ -1276,6 +1296,7 @@ export default function ReviewWorkflow() {
                   }}
                   activeTab={documentTab}
                   onTabChange={changeDocumentTab}
+                  showCounts={itemDocumentId(selectedItem) !== null}
                   previewUrl={itemDocumentId(selectedItem)
                     ? `${endpoints.documents.previewUrl(itemDocumentId(selectedItem) as number)}#page=1&view=FitH`
                     : undefined}
@@ -1283,6 +1304,7 @@ export default function ReviewWorkflow() {
                     { key: 'actions', label: 'Actions' },
                     { key: 'metadata', label: 'Details' },
                     { key: 'ocr', label: 'OCR' },
+                    ...(itemDocumentId(selectedItem) ? [{ key: 'related', label: 'Related' }] : []),
                   ]}
                 >
                   {documentTab === 'actions' ? (
@@ -1459,6 +1481,10 @@ export default function ReviewWorkflow() {
                   {documentTab === 'ocr' && itemDocumentId(selectedItem) ? (
                     <DocumentOcrTab documentId={itemDocumentId(selectedItem) as number} />
                   ) : null}
+                  {documentTab === 'related' && itemDocumentId(selectedItem) ? (
+                    <ReviewRelatedTab item={selectedItem} documentId={itemDocumentId(selectedItem) as number}
+                      onToast={(message, tone) => setToast({ message, tone })} />
+                  ) : null}
                 </DocumentWorkspaceDocumentView>
               ) : selectedItem.item_type === 'eob_match_review' ? (
                 /* EOB Match Review — rich detail component (#834) */
@@ -1493,9 +1519,11 @@ export default function ReviewWorkflow() {
                   }}
                   activeTab={documentTab}
                   onTabChange={changeDocumentTab}
+                  showCounts={itemDocumentId(selectedItem) !== null}
                   tabs={[
                     { key: 'ocr', label: 'OCR' },
                     { key: 'metadata', label: 'Details' },
+                    ...(itemDocumentId(selectedItem) ? [{ key: 'related', label: 'Related' }] : []),
                   ]}
                   headerActions={(
                     <div className="btn-group">
@@ -1555,6 +1583,10 @@ export default function ReviewWorkflow() {
                       onDirtyChange={setDetailsDirty}
                       onSaved={() => {}}
                     /> : <p>Document details are unavailable for this review item.</p>
+                  ) : null}
+                  {documentTab === 'related' && itemDocumentId(selectedItem) ? (
+                    <ReviewRelatedTab item={selectedItem} documentId={itemDocumentId(selectedItem) as number}
+                      onToast={(message, tone) => setToast({ message, tone })} />
                   ) : null}
                 </DocumentWorkspaceDocumentView>
               ) : selectedItem.item_type === 'orphan_document' ? (
