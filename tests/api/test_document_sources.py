@@ -224,32 +224,66 @@ def test_document_series_suggestions_are_reviewable_and_candidate_dismissal_is_s
         {"id": 10, "name": "Invoice Number", "data_type": "string"},
     ]
     documents = {
-        1: {"id": 1, "title": "Checking statement 2026-03", "created": "2026-03-05",
-            "correspondent": 42, "document_type": 3, "modified": "v1",
-            "custom_fields": [{"field": 9, "value": "ending 1234"}, {"field": 10, "value": "INV-42"}]},
-        2: {"id": 2, "title": "Checking statement 2026-02", "created": "2026-02-05",
-            "correspondent": 42, "document_type": 3,
-            "custom_fields": [{"field": 9, "value": "ending 1234"}, {"field": 10, "value": "INV-42"}]},
-        3: {"id": 3, "title": "Checking statement 2026-02", "created": "2026-02-05",
-            "correspondent": 42, "document_type": 3,
-            "custom_fields": [{"field": 9, "value": "ending 9876"}]},
-        4: {"id": 4, "title": "Checking statement 2026-01", "created": "2026-01-05",
-            "correspondent": 42, "document_type": 3, "content": ""},
+        1: {
+            "id": 1,
+            "title": "Checking statement 2026-03",
+            "created": "2026-03-05",
+            "correspondent": 42,
+            "document_type": 3,
+            "modified": "v1",
+            "custom_fields": [
+                {"field": 9, "value": "ending 1234"},
+                {"field": 10, "value": "INV-42"},
+            ],
+        },
+        2: {
+            "id": 2,
+            "title": "Checking statement 2026-02",
+            "created": "2026-02-05",
+            "correspondent": 42,
+            "document_type": 3,
+            "custom_fields": [
+                {"field": 9, "value": "ending 1234"},
+                {"field": 10, "value": "INV-42"},
+            ],
+        },
+        3: {
+            "id": 3,
+            "title": "Checking statement 2026-02",
+            "created": "2026-02-05",
+            "correspondent": 42,
+            "document_type": 3,
+            "custom_fields": [{"field": 9, "value": "ending 9876"}],
+        },
+        4: {
+            "id": 4,
+            "title": "Checking statement 2026-01",
+            "created": "2026-01-05",
+            "correspondent": 42,
+            "document_type": 3,
+            "content": "",
+        },
     }
     mock_paperless.get_document.side_effect = lambda document_id: documents[document_id]
 
     async def page(**kwargs):
         ids = [int(item) for item in kwargs["scope_params"]["id__in"].split(",")]
-        return PaperlessPage(results=tuple(documents[item] for item in ids), next_cursor=None,
-                             total_count=len(ids))
+        return PaperlessPage(
+            results=tuple(documents[item] for item in ids), next_cursor=None, total_count=len(ids)
+        )
 
     mock_paperless.list_document_page.side_effect = page
     client.post("/api/sources/sync")
     series_ids = [
-        client.post("/api/series", json={
-            "source_correspondent_id": 42, "name": str(member), "kind": "statement",
-            "document_ids": [member],
-        }).json()["id"]
+        client.post(
+            "/api/series",
+            json={
+                "source_correspondent_id": 42,
+                "name": str(member),
+                "kind": "statement",
+                "document_ids": [member],
+            },
+        ).json()["id"]
         for member in [2, 3, 4]
     ]
     response = client.get("/api/documents/1/series-suggestions")
@@ -259,13 +293,17 @@ def test_document_series_suggestions_are_reviewable_and_candidate_dismissal_is_s
     account_match = next(item for item in candidates if item["series_id"] == series_ids[0])
     assert account_match["reasons"] == ["Matching masked account identifier"]
     assert account_match["possible_overlap"] is True
-    assert client.post(
-        f"/api/documents/1/series-suggestions/{series_ids[0]}/dismiss",
-        json={"fingerprint": account_match["fingerprint"]},
-    ).status_code == 204
-    assert [item["series_id"] for item in client.get(
-        "/api/documents/1/series-suggestions"
-    ).json()["candidates"]] == [series_ids[2]]
+    assert (
+        client.post(
+            f"/api/documents/1/series-suggestions/{series_ids[0]}/dismiss",
+            json={"fingerprint": account_match["fingerprint"]},
+        ).status_code
+        == 204
+    )
+    assert [
+        item["series_id"]
+        for item in client.get("/api/documents/1/series-suggestions").json()["candidates"]
+    ] == [series_ids[2]]
     documents[1]["modified"] = "v2"
     refreshed = client.get("/api/documents/1/series-suggestions").json()["candidates"]
     assert {item["series_id"] for item in refreshed} == {series_ids[0], series_ids[2]}
@@ -291,42 +329,82 @@ def test_period_confirmation_checks_source_membership_and_stale_primary(
     _configure_database(app, tmp_path)
     mock_paperless.list_correspondents.return_value = [{"id": 42, "name": "Bank"}]
     client.post("/api/sources/sync")
-    series = client.post("/api/series", json={
-        "source_correspondent_id": 42, "name": "Monthly", "kind": "statement",
-        "document_ids": [1, 2],
-    }).json()
-    client.post("/api/expectations", json={
-        "source_correspondent_id": 42, "series_id": series["id"], "name": "Monthly",
-        "kind": "statement", "expectation_mode": "recurring", "status": "confirmed",
-        "cadence": {"frequency": "monthly", "expected_day": 5},
-        "monitoring_mode": "presence", "evidence": {"source": "user"},
-    })
+    series = client.post(
+        "/api/series",
+        json={
+            "source_correspondent_id": 42,
+            "name": "Monthly",
+            "kind": "statement",
+            "document_ids": [1, 2],
+        },
+    ).json()
+    client.post(
+        "/api/expectations",
+        json={
+            "source_correspondent_id": 42,
+            "series_id": series["id"],
+            "name": "Monthly",
+            "kind": "statement",
+            "expectation_mode": "recurring",
+            "status": "confirmed",
+            "cadence": {"frequency": "monthly", "expected_day": 5},
+            "monitoring_mode": "presence",
+            "evidence": {"source": "user"},
+        },
+    )
     client.put("/api/sources/42/disposition", json={"disposition": "expectations_configured"})
-    client.put(f"/api/series/{series['id']}/members/1/period",
-               json={"document_date": "2026-09-04", "period_key": "2026-09"})
-    periods = client.get(f"/api/series/{series['id']}/coverage-periods",
-                         params={"horizon_start": "2026-09-01", "as_of": "2026-09-30"}).json()
+    client.put(
+        f"/api/series/{series['id']}/members/1/period",
+        json={"document_date": "2026-09-04", "period_key": "2026-09"},
+    )
+    periods = client.get(
+        f"/api/series/{series['id']}/coverage-periods",
+        params={"horizon_start": "2026-09-01", "as_of": "2026-09-30"},
+    ).json()
     occurrence = periods[0]
     assert occurrence["fulfilled_document_id"] == 1
     assert occurrence["period_document_ids"] == [1]
-    later = client.get(f"/api/series/{series['id']}/coverage-periods", params={
-        "horizon_start": "2026-09-01", "as_of": "2026-12-31", "evaluation_date": "2026-09-01",
-    })
+    later = client.get(
+        f"/api/series/{series['id']}/coverage-periods",
+        params={
+            "horizon_start": "2026-09-01",
+            "as_of": "2026-12-31",
+            "evaluation_date": "2026-09-01",
+        },
+    )
     assert later.status_code == 200
-    assert next(item for item in later.json() if item["period_key"] == "2026-12")["state"] == "upcoming"
-    mock_paperless.get_document.return_value = {"id": 2, "correspondent": 99, "created": "2026-09-06"}
-    body = {"document_id": 2, "primary_document_id": 1, "expected_primary_document_id": 1,
-            "expected_period_document_ids": [1]}
+    assert (
+        next(item for item in later.json() if item["period_key"] == "2026-12")["state"]
+        == "upcoming"
+    )
+    mock_paperless.get_document.return_value = {
+        "id": 2,
+        "correspondent": 99,
+        "created": "2026-09-06",
+    }
+    body = {
+        "document_id": 2,
+        "primary_document_id": 1,
+        "expected_primary_document_id": 1,
+        "expected_period_document_ids": [1],
+    }
     path = f"/api/coverage/occurrences/{occurrence['id']}/confirm-period"
     assert client.post(path, json=body).status_code == 409
-    mock_paperless.get_document.return_value = {"id": 2, "correspondent": 42, "created": "2026-09-06"}
+    mock_paperless.get_document.return_value = {
+        "id": 2,
+        "correspondent": 42,
+        "created": "2026-09-06",
+    }
     assert client.post(path, json={**body, "expected_primary_document_id": None}).status_code == 409
     assert client.post(path, json={**body, "expected_period_document_ids": []}).status_code == 409
     result = client.post(path, json=body)
     assert result.status_code == 200, result.text
     assert result.json()["fulfilled_document_id"] == 1
     saved_series = client.get("/api/series", params={"correspondent_id": 42}).json()
-    assert next(item for item in saved_series if item["id"] == series["id"])["document_ids"] == [1, 2]
+    assert next(item for item in saved_series if item["id"] == series["id"])["document_ids"] == [
+        1,
+        2,
+    ]
 
 
 def test_series_suggestions_report_sampled_members_as_limited(
@@ -335,19 +413,35 @@ def test_series_suggestions_report_sampled_members_as_limited(
     _configure_database(app, tmp_path)
     mock_paperless.list_correspondents.return_value = [{"id": 42, "name": "Bank"}]
     client.post("/api/sources/sync")
-    client.post("/api/series", json={
-        "source_correspondent_id": 42, "name": "Monthly", "kind": "statement",
-        "document_ids": [2, 3, 4, 5, 6],
-    })
+    client.post(
+        "/api/series",
+        json={
+            "source_correspondent_id": 42,
+            "name": "Monthly",
+            "kind": "statement",
+            "document_ids": [2, 3, 4, 5, 6],
+        },
+    )
     mock_paperless.get_document.return_value = {
-        "id": 1, "title": "Different", "created": "2026-03-05",
-        "correspondent": 42, "document_type": 3, "content": "",
+        "id": 1,
+        "title": "Different",
+        "created": "2026-03-05",
+        "correspondent": 42,
+        "document_type": 3,
+        "content": "",
     }
     mock_paperless.list_document_page.return_value = PaperlessPage(
-        results=tuple({
-            "id": item, "title": "Statement", "created": "2026-02-05",
-            "correspondent": 42, "document_type": 3, "content": "",
-        } for item in [2, 3, 4, 5]),
+        results=tuple(
+            {
+                "id": item,
+                "title": "Statement",
+                "created": "2026-02-05",
+                "correspondent": 42,
+                "document_type": 3,
+                "content": "",
+            }
+            for item in [2, 3, 4, 5]
+        ),
         next_cursor="2",
         total_count=5,
     )

@@ -244,11 +244,15 @@ class SourceDatabase:
             self._connection = None
 
     def dismissed_series_suggestions(self, document_id: int) -> dict[str, str]:
-        rows = self.connect().execute(
-            """SELECT series_id, fingerprint FROM document_series_suggestion_dismissals
+        rows = (
+            self.connect()
+            .execute(
+                """SELECT series_id, fingerprint FROM document_series_suggestion_dismissals
                WHERE deployment_id = ? AND document_id = ?""",
-            (self.deployment_id, document_id),
-        ).fetchall()
+                (self.deployment_id, document_id),
+            )
+            .fetchall()
+        )
         return {row["series_id"]: row["fingerprint"] for row in rows}
 
     def dismiss_series_suggestion(self, document_id: int, series_id: str, fingerprint: str) -> None:
@@ -1030,17 +1034,27 @@ class SourceDatabase:
         )
 
     def evaluate_coverage(
-        self, as_of: date, horizon_start: date | None = None, *,
-        series_id: str | None = None, horizon_end: date | None = None,
+        self,
+        as_of: date,
+        horizon_start: date | None = None,
+        *,
+        series_id: str | None = None,
+        horizon_end: date | None = None,
     ) -> list[CoverageOccurrence]:
         conn = self.connect()
         with conn:
             conn.execute("BEGIN IMMEDIATE")
-            return self._evaluate_coverage(as_of, horizon_start, series_id=series_id, horizon_end=horizon_end)
+            return self._evaluate_coverage(
+                as_of, horizon_start, series_id=series_id, horizon_end=horizon_end
+            )
 
     def _evaluate_coverage(
-        self, as_of: date, horizon_start: date | None = None, *,
-        series_id: str | None = None, horizon_end: date | None = None,
+        self,
+        as_of: date,
+        horizon_start: date | None = None,
+        *,
+        series_id: str | None = None,
+        horizon_end: date | None = None,
     ) -> list[CoverageOccurrence]:
         horizon_start = horizon_start or date(as_of.year - 1, as_of.month, 1)
         results: list[CoverageOccurrence] = []
@@ -1103,9 +1117,7 @@ class SourceDatabase:
                 results.append(occurrence)
         return sorted(results, key=lambda item: (item.due_end, item.expectation_name, item.id))
 
-    def _member_periods(
-        self, series_id: str | None, expectation_id: str
-    ) -> dict[str, sqlite3.Row]:
+    def _member_periods(self, series_id: str | None, expectation_id: str) -> dict[str, sqlite3.Row]:
         if series_id is None:
             return {}
         rows = (
@@ -1135,7 +1147,11 @@ class SourceDatabase:
         result = {}
         for period, members in grouped.items():
             primary = next(
-                (member for member in members if member["document_id"] == member["recorded_primary"]),
+                (
+                    member
+                    for member in members
+                    if member["document_id"] == member["recorded_primary"]
+                ),
                 None,
             )
             if primary is not None:
@@ -1145,12 +1161,16 @@ class SourceDatabase:
         return result
 
     def series_period_documents(self, series_id: str) -> dict[str, list[int]]:
-        rows = self.connect().execute(
-            """SELECT period_key, document_id FROM document_series_members_v2
+        rows = (
+            self.connect()
+            .execute(
+                """SELECT period_key, document_id FROM document_series_members_v2
                WHERE series_id = ? AND period_key IS NOT NULL
                ORDER BY period_key, document_id""",
-            (series_id,),
-        ).fetchall()
+                (series_id,),
+            )
+            .fetchall()
+        )
         result: dict[str, list[int]] = {}
         for row in rows:
             result.setdefault(row["period_key"], []).append(row["document_id"])
@@ -1370,7 +1390,9 @@ class SourceDatabase:
             expectation = self.get_expectation(occurrence["expectation_id"])
             if expectation is None:
                 raise KeyError("document_expectation_not_found")
-            if not expectation.series_id or not self.expectation_is_coverage_eligible(expectation.id):
+            if not expectation.series_id or not self.expectation_is_coverage_eligible(
+                expectation.id
+            ):
                 raise ValueError("period confirmation requires a monitored series expectation")
             series_id = expectation.series_id
             member = conn.execute(
@@ -1470,7 +1492,9 @@ class SourceDatabase:
             raise KeyError("document_expectation_not_found")
         source = self.get_source(expectation.source_correspondent_id)
         assert source is not None
-        fulfilled = self._member_periods(expectation.series_id, expectation.id).get(row["period_key"])
+        fulfilled = self._member_periods(expectation.series_id, expectation.id).get(
+            row["period_key"]
+        )
         if fulfilled is None and expectation.series_id is None:
             fulfilled = self._stored_occurrence_fulfillment(expectation.id, row["period_key"])
         due_start = date.fromisoformat(row["due_start"])
@@ -1573,7 +1597,7 @@ class SourceDatabase:
         fulfilled_document_id = fulfilled["document_id"] if fulfilled else None
         fulfilled_at = fulfilled["document_date"] if fulfilled else None
         conn.execute(
-                """INSERT INTO coverage_occurrences (
+            """INSERT INTO coverage_occurrences (
                        id, deployment_id, expectation_id, period_key, due_start, due_end,
                        state, fulfilled_document_id, fulfilled_at, evaluated_at
                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
@@ -1583,18 +1607,18 @@ class SourceDatabase:
                        fulfilled_document_id = excluded.fulfilled_document_id,
                        fulfilled_at = excluded.fulfilled_at,
                        evaluated_at = excluded.evaluated_at""",
-                (
-                    occurrence_id,
-                    self.deployment_id,
-                    expectation.id,
-                    period_key,
-                    due_start.isoformat(),
-                    due_end.isoformat(),
-                    state,
-                    fulfilled_document_id,
-                    fulfilled_at,
-                    evaluated_at,
-                ),
+            (
+                occurrence_id,
+                self.deployment_id,
+                expectation.id,
+                period_key,
+                due_start.isoformat(),
+                due_end.isoformat(),
+                state,
+                fulfilled_document_id,
+                fulfilled_at,
+                evaluated_at,
+            ),
         )
         return CoverageOccurrence(
             id=occurrence_id,

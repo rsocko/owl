@@ -110,6 +110,7 @@ async def _records_with_accounts(
         "ending_in",
         "masked_number",
     }
+
     async def enrich(document: DocumentRecord) -> DocumentRecord:
         if document.account_identifier:
             return document
@@ -347,9 +348,7 @@ async def document_series_suggestions(request: Request, document_id: int) -> dic
                     ordering="-created,-id",
                     scope_params={"id__in": ",".join(str(item) for item in ids)},
                 )
-            items = [
-                item for item in page.results if item.get("correspondent") == correspondent_id
-            ]
+            items = [item for item in page.results if item.get("correspondent") == correspondent_id]
             return series, items, len(items) < len(series.document_ids)
 
         samples = await asyncio.gather(*(sample(series) for series in sampled_series))
@@ -363,12 +362,15 @@ async def document_series_suggestions(request: Request, document_id: int) -> dic
         records = await _records_with_accounts(client, list(raw_by_id.values()), {}, {}, {}, schema)
         by_id = {record.id: record for record in records}
         target = by_id[document_id]
+
         def invoice_number(item: dict) -> str | None:
             fields = item.get("custom_fields")
             if not isinstance(fields, list):
                 return None
             value = resolve_metadata_value(MetadataFieldKey.INVOICE_NUMBER, fields, schema).value
-            return str(value).strip().casefold() if value is not None and str(value).strip() else None
+            return (
+                str(value).strip().casefold() if value is not None and str(value).strip() else None
+            )
 
         target_invoice = invoice_number(current)
         dismissed = database.dismissed_series_suggestions(document_id)
@@ -411,7 +413,9 @@ async def document_series_suggestions(request: Request, document_id: int) -> dic
                     "evidence_type": evidence.document_type_id,
                     "evidence_date": evidence.created.isoformat(),
                     "evidence_account": evidence.account_identifier,
-                    "invoice_match": bool(target_invoice and target_invoice == invoice_number(item)),
+                    "invoice_match": bool(
+                        target_invoice and target_invoice == invoice_number(item)
+                    ),
                 }
                 fingerprint = hashlib.sha256(
                     json.dumps(fingerprint_data, sort_keys=True).encode("utf-8")
@@ -453,7 +457,9 @@ async def dismiss_document_series_suggestion(
             raise_api_error(404, "document_series_not_found", "Document series not found.")
         document = await client.get_document(document_id)
         if document.get("correspondent") != series.source_correspondent_id:
-            raise_api_error(409, "source_membership_conflict", "Document no longer belongs to this source.")
+            raise_api_error(
+                409, "source_membership_conflict", "Document no longer belongs to this source."
+            )
         database.dismiss_series_suggestion(document_id, series_id, body.fingerprint)
         return Response(status_code=204)
     finally:
@@ -476,12 +482,16 @@ async def _validate_series_suggestion(
         )
 
 
-@router.post("/documents/{document_id}/series-suggestions/{series_id}/confirm", response_model=DocumentSeries)
+@router.post(
+    "/documents/{document_id}/series-suggestions/{series_id}/confirm", response_model=DocumentSeries
+)
 async def confirm_document_series_suggestion(
     request: Request, document_id: int, series_id: str, body: SeriesSuggestionDismiss
 ) -> DocumentSeries:
     await _validate_series_suggestion(request, document_id, series_id, body.fingerprint)
-    return await add_series_members(request, series_id, SeriesMembersAdd(document_ids=[document_id]))
+    return await add_series_members(
+        request, series_id, SeriesMembersAdd(document_ids=[document_id])
+    )
 
 
 @router.get("/series/{series_id}/recent-documents")
@@ -536,7 +546,9 @@ async def series_coverage_periods(
     evaluation_date: date | None = None,
 ) -> list[CoveragePeriodReview]:
     if horizon_start > as_of or (as_of - horizon_start).days > 1098:
-        raise_api_error(422, "invalid_coverage_window", "Choose a period window of at most three years.")
+        raise_api_error(
+            422, "invalid_coverage_window", "Choose a period window of at most three years."
+        )
     database = _database(request)
     try:
         if database.get_series(series_id) is None:

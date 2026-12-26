@@ -683,10 +683,14 @@ def test_active_check_and_confirmation_leave_action_open(client, app) -> None:
     checked_payment = checked_response.json()["action"]["payment_check"]
     assert checked_payment["state"] == "posted_match"
     summary = client.get("/api/payment-reconciliation/v2/documents/1701/review-summary").json()
-    assert summary["actions"] == [{
-        "action_id": 701, "title": "Pay utility bill",
-        "state": "posted_match", "needs_review": True,
-    }]
+    assert summary["actions"] == [
+        {
+            "action_id": 701,
+            "title": "Pay utility bill",
+            "state": "posted_match",
+            "needs_review": True,
+        }
+    ]
     assert checked_payment["candidates"][0] == {
         "id": checked_payment["candidates"][0]["id"],
         "payee": "City Utilities",
@@ -1017,9 +1021,12 @@ def test_document_only_transaction_check_and_confirmation(client, monkeypatch) -
         },
     )
     assert confirmed.status_code == 200
-    assert client.get(
-        "/api/payment-reconciliation/v2/documents/8779/review-summary"
-    ).json()["document"]["needs_review"] is False
+    assert (
+        client.get("/api/payment-reconciliation/v2/documents/8779/review-summary").json()[
+            "document"
+        ]["needs_review"]
+        is False
+    )
     assert confirmed.json()["document_payment_check"]["confirmed_evidence"][0][
         "transaction_ref"
     ] == ("transaction-document-only")
@@ -1035,25 +1042,43 @@ def test_payment_review_summary_does_not_finalize_expired_checks(client) -> None
     _seed_obligation()
     db = get_session()
     try:
-        db.add(Action(
-            id=709, document_id=1709, document_title="Invoice", action_type="PAY",
-            title="Electric bill", status="pending", obligation_id="api-obligation",
-        ))
-        db.add(PaymentCheckRun(
-            id="expired-summary", action_id=709, obligation_id="api-obligation",
-            idempotency_key="expired-summary", request_digest="digest", expected_revision=1,
-            status="checking", request_payload={},
-            updated_at=datetime.now(UTC).replace(tzinfo=None) - timedelta(hours=2),
-        ))
+        db.add(
+            Action(
+                id=709,
+                document_id=1709,
+                document_title="Invoice",
+                action_type="PAY",
+                title="Electric bill",
+                status="pending",
+                obligation_id="api-obligation",
+            )
+        )
+        db.add(
+            PaymentCheckRun(
+                id="expired-summary",
+                action_id=709,
+                obligation_id="api-obligation",
+                idempotency_key="expired-summary",
+                request_digest="digest",
+                expected_revision=1,
+                status="checking",
+                request_payload={},
+                updated_at=datetime.now(UTC).replace(tzinfo=None) - timedelta(hours=2),
+            )
+        )
         db.commit()
     finally:
         db.close()
     summary = client.get("/api/payment-reconciliation/v2/documents/1709/review-summary")
     assert summary.status_code == 200, summary.text
-    assert summary.json()["actions"] == [{
-        "action_id": 709, "title": "Electric bill", "state": "source_unavailable",
-        "needs_review": False,
-    }]
+    assert summary.json()["actions"] == [
+        {
+            "action_id": 709,
+            "title": "Electric bill",
+            "state": "source_unavailable",
+            "needs_review": False,
+        }
+    ]
     db = get_session()
     try:
         assert db.get(PaymentCheckRun, "expired-summary").status == "checking"

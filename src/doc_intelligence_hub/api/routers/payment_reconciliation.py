@@ -463,12 +463,14 @@ async def document_payment_review_summary(request: Request, document_id: int) ->
     try:
         document = DocumentPaymentReconciliationService(db).projection(document_id)
         document_state = document["state"]
-        document_review = (
-            document_state in {"posted_match", "pending_match", "multiple_matches"}
-            and any(not item["recorded"] and not item["rejected"] for item in document["candidates"])
-        )
+        document_review = document_state in {
+            "posted_match",
+            "pending_match",
+            "multiple_matches",
+        } and any(not item["recorded"] and not item["rejected"] for item in document["candidates"])
         service = PaymentReconciliationService(
-            db, bill_matching_connector_ref=request.app.state.hub_settings.tyrion_bill_matching_connector_ref
+            db,
+            bill_matching_connector_ref=request.app.state.hub_settings.tyrion_bill_matching_connector_ref,
         )
         actions = (
             db.query(Action)
@@ -491,12 +493,14 @@ async def document_payment_review_summary(request: Request, document_id: int) ->
                     for candidate in projection["candidates"]
                 )
             )
-            results.append({
-                "action_id": action.id,
-                "title": action.title,
-                "state": state,
-                "needs_review": needs_review,
-            })
+            results.append(
+                {
+                    "action_id": action.id,
+                    "title": action.title,
+                    "state": state,
+                    "needs_review": needs_review,
+                }
+            )
         return {
             "document": {"state": document_state, "needs_review": document_review},
             "actions": results,
