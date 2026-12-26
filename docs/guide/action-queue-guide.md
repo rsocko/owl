@@ -456,9 +456,13 @@ action. A `PAY` action stays open until the operator marks it complete separatel
 
 An optional `payment_evidence_refresh` schedule checks up to five eligible open,
 ready payment actions at a time, prioritizing those least recently checked and then
-earliest due. It covers overdue actions and those due within 30 days with an amount
-and payee; snoozed actions, deferred reviews, and obligations with manual payment
-decisions are excluded.
+earliest due. It covers payments regardless of due date, including those with no
+due date when a document date is available, provided they have an amount and
+payee. Snoozed actions and deferred reviews are also checked, but newly discovered
+review items remain hidden until the action or review is no longer paused.
+Recording or dismissing a transaction does not exclude the whole obligation from later checks.
+Dismissed transactions remain hidden, and OWL cannot automatically detect edits
+to them; restore a dismissal to review it again.
 Successful checks are refreshed after 24 hours; failed checks retry after six hours.
 The job stops on a source failure, records it, and does not complete an action. It is
 disabled by default. After configuring Tyrion, enable it in **Settings → Schedules**
@@ -468,6 +472,31 @@ The payment-check schedule is saved in OWL's Action Queue database and survives 
 restarts. The related-document suggestion schedule also persists; other schedule changes
 remain session-only. Scheduler status and the existing
 payment-check results show failures and evidence respectively.
+
+In the Actions rail, **Payment scans** previews and explicitly starts a Tyrion
+recheck for the selected payment or all eligible open payments. It bypasses the
+normal freshness interval, not eligibility or an active check. Work is processed
+in batches of five and survives restarts; source failures pause the remaining
+work for six hours. Failed or skipped items can be previewed again. The scan does
+not reset recorded decisions, snoozes, deferrals, or action completion.
+
+**Historical document scan** is separate and never runs automatically. Choose a
+Paperless document-date range and the currency to use for every search, then
+preview each batch before starting it. Each batch examines at most 100 documents
+in ID order; use **Preview next batch** to continue. Only invoices and receipts
+with a structured positive amount, payee, document date, and modification time
+are eligible. Documents with an open PAY action, an in-progress document check,
+or an existing completed document check are skipped. Changed documents are skipped
+and must be previewed again. A failed search is reported and remaining work pauses
+for six hours. Historical suggestions remain available in the scan panel and on
+each document's Actions tab. They do not create an action, obligation, confirmed
+payment, or relationship.
+
+The **Possibly missed payments** order puts overdue and due-within-seven-days
+payments with fresh, complete checks and no known evidence first. Unknown,
+incomplete, truncated, stale, and narrowed searches do not establish absence;
+other items retain due-date ordering. This is a conservative review aid, not
+proof that a payment was missed.
 
 The **Payment evidence** section brings Paperless tags, linked and suggested
 receipts, Tyrion transactions, and relevant evidence from directly linked documents

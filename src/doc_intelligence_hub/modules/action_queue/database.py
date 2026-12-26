@@ -458,6 +458,7 @@ class PaymentReconciliationCase(Base):
     case_kind = Column(String, nullable=False, index=True)
     state = Column(String, nullable=False, default="open", index=True)
     active = Column(Boolean, nullable=False, default=True, index=True)
+    background_suppressed = Column(Boolean, nullable=False, default=False)
     revision = Column(Integer, nullable=False, default=1)
     summary = Column(JSON, nullable=False, default=dict)
     attention_state = Column(String, nullable=False, default="pending", index=True)
@@ -509,6 +510,59 @@ class PaymentCheckRun(Base):
     result = Column(JSON, nullable=True)
     created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
     updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
+
+
+class PaymentScanRun(Base):
+    """Durable, operator-requested payment scan."""
+
+    __tablename__ = "payment_scan_runs"
+
+    id = Column(String, primary_key=True, default=lambda: uuid.uuid4().hex)
+    kind = Column(String, nullable=False)
+    status = Column(String, nullable=False, default="queued", index=True)
+    scope_digest = Column(String, nullable=False)
+    scope = Column(JSON, nullable=False, default=dict)
+    active_slot = Column(String, nullable=True, unique=True)
+    retry_after = Column(DateTime, nullable=True)
+    lease_token = Column(String, nullable=True)
+    lease_until = Column(DateTime, nullable=True)
+    created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+    updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow, nullable=False)
+    finished_at = Column(DateTime, nullable=True)
+
+
+class PaymentScanItem(Base):
+    """One bounded work item in an operator-requested payment scan."""
+
+    __tablename__ = "payment_scan_items"
+    __table_args__ = (UniqueConstraint("run_id", "action_id", name="uq_payment_scan_action"),)
+
+    id = Column(String, primary_key=True, default=lambda: uuid.uuid4().hex)
+    run_id = Column(String, nullable=False, index=True)
+    action_id = Column(Integer, nullable=False, index=True)
+    status = Column(String, nullable=False, default="pending", index=True)
+    error_code = Column(String, nullable=True)
+    created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+    updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow, nullable=False)
+
+
+class HistoricalPaymentScanItem(Base):
+    """Previewed document criteria for one explicit historical scan."""
+
+    __tablename__ = "historical_payment_scan_items"
+    __table_args__ = (
+        UniqueConstraint("run_id", "document_id", name="uq_historical_payment_scan_document"),
+    )
+
+    id = Column(String, primary_key=True, default=lambda: uuid.uuid4().hex)
+    run_id = Column(String, nullable=False, index=True)
+    document_id = Column(Integer, nullable=False, index=True)
+    document_modified = Column(String, nullable=False)
+    criteria = Column(JSON, nullable=False)
+    status = Column(String, nullable=False, default="pending", index=True)
+    error_code = Column(String, nullable=True)
+    created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+    updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow, nullable=False)
 
 
 class DocumentPaymentCheck(Base):
@@ -771,6 +825,12 @@ def _migrate_missing_columns(engine):
             ("rank", "INTEGER"),
             ("score_gap_basis_points", "INTEGER"),
             ("receipt_association", "TEXT"),
+        ],
+        "payment_reconciliation_cases": [
+            ("background_suppressed", "BOOLEAN DEFAULT 0 NOT NULL"),
+        ],
+        "payment_scan_runs": [
+            ("scope", "JSON DEFAULT '{}' NOT NULL"),
         ],
         "action_queue_configuration": [
             ("lookback_days", "INTEGER DEFAULT 548 NOT NULL"),

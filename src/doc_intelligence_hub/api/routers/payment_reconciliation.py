@@ -3,14 +3,18 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
+import json
 import logging
 import uuid
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime, timedelta
 from typing import Literal
 
 import httpx
-from fastapi import APIRouter, Depends, HTTPException, Query, Request
-from pydantic import BaseModel, Field
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, Request
+from pydantic import BaseModel, Field, model_validator
+from sqlalchemy import or_
+from sqlalchemy.exc import IntegrityError
 
 from doc_intelligence_hub.api.routers import (
     load_statement_config_from_request,
@@ -21,10 +25,16 @@ from doc_intelligence_hub.api.routers import (
 from doc_intelligence_hub.core.resilience import CircuitOpenError, PaperlessError
 from doc_intelligence_hub.modules.action_queue.database import (
     Action,
+    DocumentPaymentCheck,
+    DocumentPaymentEvidenceLink,
+    HistoricalPaymentScanItem,
+    Obligation,
     ObligationPaymentEdge,
     PaymentActionReceipt,
     PaymentEvidence,
     PaymentReconciliationCase,
+    PaymentScanItem,
+    PaymentScanRun,
     get_session,
     init_db,
 )
@@ -387,6 +397,7 @@ async def list_payment_reviews(
             limit=limit,
             offset=offset,
         )
+        db.commit()
         return [PaymentReviewItem.model_validate(row) for row in rows]
     finally:
         db.close()
@@ -483,12 +494,17 @@ async def get_action_payment_check(request: Request, action_id: int) -> dict:
     db = get_session()
     try:
         try:
-            projection = PaymentReconciliationService(
+            service = PaymentReconciliationService(
                 db,
                 bill_matching_connector_ref=(
                     request.app.state.hub_settings.tyrion_bill_matching_connector_ref
                 ),
-            ).payment_projection(action_id)
+            )
+            action = db.get(Action, action_id)
+            if action and action.obligation_id:
+                service.resume_background_reviews(action.obligation_id)
+            projection = service.payment_projection(action_id)
+            db.commit()
             return {
                 "contract_version": "2.0",
                 "payment_check": _public_payment_projection(projection),
@@ -777,7 +793,12 @@ async def review_document_payment_candidate(
 
 
 async def _check_payment(
-    request: Request, action_id: int, body: PaymentCheckRequest, *, background: bool = False
+    request: Request,
+    action_id: int,
+    body: PaymentCheckRequest,
+    *,
+    background: bool = False,
+    force_background: bool = False,
 ) -> dict:
     init_db()
     db = get_session()
@@ -927,6 +948,7 @@ async def _check_payment(
                 action_id,
                 body,
                 actor="system" if background else "user",
+                ignore_background_freshness=force_background,
                 use_v3=use_v3,
                 use_v4=use_v4,
                 payee_connector_ref=payee_connector_ref,
@@ -1177,6 +1199,723 @@ async def background_payment_checks(request: Request, body: BackgroundPaymentChe
                 },
             )
     return {"checked": checked, "skipped": skipped}
+
+
+class ForcePaymentScanScope(BaseModel):
+    action_ids: list[int] | None = Field(default=None, min_length=1, max_length=500)
+
+
+class PaymentPriorityRequest(BaseModel):
+    action_ids: list[int] = Field(min_length=1, max_length=200)
+
+
+@router.post("/api/payment-reconciliation/v2/priority")
+async def payment_priority(body: PaymentPriorityRequest) -> dict:
+    from doc_intelligence_hub.modules.action_queue.payment_priority import payment_priority_states
+    from doc_intelligence_hub.modules.triage.database import get_session as get_triage_session
+    from doc_intelligence_hub.modules.triage.database import init_db as init_triage_db
+
+    init_db()
+    init_triage_db()
+    db = get_session()
+    triage = get_triage_session()
+    try:
+        return {"states": payment_priority_states(db, triage, body.action_ids)}
+    finally:
+        triage.close()
+        db.close()
+
+
+class ForcePaymentScanStart(ForcePaymentScanScope):
+    preview_digest: str = Field(min_length=64, max_length=64)
+
+
+def _force_payment_scan_scope(db, body: ForcePaymentScanScope) -> tuple[list[tuple[int, str]], str]:
+    service = PaymentReconciliationService(db)
+    selected = set(body.action_ids) if body.action_ids is not None else None
+    candidates = service.background_check_candidates(
+        now=datetime.now(UTC).replace(tzinfo=None),
+        limit=None,
+        ignore_freshness=True,
+    )
+    scope = sorted(
+        (action.id, service._action_revision(action, obligation))
+        for action, obligation in candidates
+        if selected is None or action.id in selected
+    )
+    payload = json.dumps(scope, separators=(",", ":")).encode("utf-8")
+    return scope, hashlib.sha256(payload).hexdigest()
+
+
+def _payment_scan_status(db, run: PaymentScanRun) -> dict:
+    model = HistoricalPaymentScanItem if run.kind == "historical" else PaymentScanItem
+    items = (
+        db.query(model)
+        .filter_by(run_id=run.id)
+        .order_by(model.document_id if run.kind == "historical" else model.action_id)
+        .all()
+    )
+    counts = {
+        state: sum(item.status == state for item in items)
+        for state in ("pending", "running", "completed", "skipped", "failed")
+    }
+    return {
+        "run_id": run.id,
+        "kind": run.kind,
+        "scope": run.scope or {},
+        "status": run.status,
+        "counts": {**counts, "total": len(items)},
+        "retry_after": run.retry_after.isoformat() + "Z" if run.retry_after else None,
+        "failures": [
+            {
+                ("document_id" if run.kind == "historical" else "action_id"): (
+                    item.document_id if run.kind == "historical" else item.action_id
+                ),
+                "status": item.status,
+                "code": item.error_code,
+            }
+            for item in items
+            if item.status in {"failed", "skipped"}
+        ],
+        "documents": [
+            {
+                "document_id": item.document_id,
+                "status": item.status,
+                "needs_review": (
+                    any(
+                        not candidate["recorded"] and not candidate["rejected"]
+                        for candidate in DocumentPaymentReconciliationService(db).projection(
+                            item.document_id
+                        )["candidates"]
+                    )
+                    if item.status == "completed"
+                    else False
+                ),
+            }
+            for item in items
+        ]
+        if run.kind == "historical"
+        else [],
+    }
+
+
+@router.post("/api/payment-reconciliation/v2/force-scans/preview")
+async def preview_force_payment_scan(body: ForcePaymentScanScope) -> dict:
+    init_db()
+    db = get_session()
+    try:
+        scope, digest = _force_payment_scan_scope(db, body)
+        return {
+            "preview_digest": digest,
+            "eligible_count": len(scope),
+            "requested_count": len(set(body.action_ids)) if body.action_ids is not None else None,
+            "source": "tyrion_bill_match",
+            "batch_size": 5,
+            "message": (
+                "Checks eligible open payments without changing recorded decisions, "
+                "snoozes, deferrals, or action completion."
+            ),
+        }
+    finally:
+        db.close()
+
+
+@router.post("/api/payment-reconciliation/v2/force-scans", status_code=202)
+async def start_force_payment_scan(
+    request: Request,
+    body: ForcePaymentScanStart,
+    background_tasks: BackgroundTasks,
+) -> dict:
+    init_db()
+    db = get_session()
+    try:
+        scope, digest = _force_payment_scan_scope(db, body)
+        if digest != body.preview_digest:
+            raise HTTPException(
+                status_code=409,
+                detail={
+                    "code": "payment_scan_preview_stale",
+                    "message": "Preview the scope again.",
+                },
+            )
+        if not scope:
+            raise HTTPException(
+                status_code=409,
+                detail={"code": "payment_scan_empty", "message": "No eligible payments to check."},
+            )
+        if not _effective_bill_matching_credentials(request)["url"]:
+            raise HTTPException(status_code=503, detail="tyrion_not_configured")
+        existing = db.query(PaymentScanRun).filter_by(active_slot="force").first()
+        if existing:
+            if existing.scope_digest == digest:
+                return {**_payment_scan_status(db, existing), "attached": True}
+            raise HTTPException(
+                status_code=409,
+                detail={
+                    "code": "payment_scan_in_progress",
+                    "message": "Another payment scan is already running.",
+                    "run_id": existing.id,
+                },
+            )
+        try:
+            run = PaymentScanRun(kind="force", scope_digest=digest, active_slot="force")
+            db.add(run)
+            db.flush()
+            db.add_all(
+                PaymentScanItem(run_id=run.id, action_id=action_id) for action_id, _ in scope
+            )
+            db.commit()
+        except IntegrityError:
+            db.rollback()
+            raise HTTPException(
+                status_code=409,
+                detail={"code": "payment_scan_in_progress", "message": "Another scan started."},
+            ) from None
+        result = _payment_scan_status(db, run)
+        background_tasks.add_task(_drain_force_payment_scan, request, run.id)
+        return {**result, "attached": False}
+    finally:
+        db.close()
+
+
+@router.get("/api/payment-reconciliation/v2/force-scans/latest")
+async def latest_force_payment_scan() -> dict:
+    init_db()
+    db = get_session()
+    try:
+        run = (
+            db.query(PaymentScanRun)
+            .filter_by(kind="force")
+            .order_by(PaymentScanRun.created_at.desc(), PaymentScanRun.id.desc())
+            .first()
+        )
+        return {"run": _payment_scan_status(db, run) if run else None}
+    finally:
+        db.close()
+
+
+@router.get("/api/payment-reconciliation/v2/force-scans/{run_id}")
+async def get_force_payment_scan(run_id: str) -> dict:
+    init_db()
+    db = get_session()
+    try:
+        run = db.get(PaymentScanRun, run_id)
+        if run is None or run.kind != "force":
+            raise HTTPException(status_code=404, detail="payment_scan_not_found")
+        return _payment_scan_status(db, run)
+    finally:
+        db.close()
+
+
+async def _drain_force_payment_scan(request: Request, run_id: str) -> None:
+    token = uuid.uuid4().hex
+    now = datetime.now(UTC).replace(tzinfo=None)
+    db = get_session()
+    try:
+        claimed = (
+            db.query(PaymentScanRun)
+            .filter(
+                PaymentScanRun.id == run_id,
+                PaymentScanRun.active_slot == "force",
+                or_(PaymentScanRun.lease_until.is_(None), PaymentScanRun.lease_until < now),
+                or_(PaymentScanRun.retry_after.is_(None), PaymentScanRun.retry_after <= now),
+            )
+            .update(
+                {
+                    PaymentScanRun.lease_token: token,
+                    PaymentScanRun.lease_until: now + timedelta(minutes=5),
+                    PaymentScanRun.status: "running",
+                    PaymentScanRun.retry_after: None,
+                },
+                synchronize_session=False,
+            )
+        )
+        db.commit()
+    finally:
+        db.close()
+    if not claimed:
+        return
+
+    try:
+        for _ in range(5):
+            db = get_session()
+            try:
+                run = db.get(PaymentScanRun, run_id)
+                if not run or run.lease_token != token:
+                    return
+                run.lease_until = datetime.now(UTC).replace(tzinfo=None) + timedelta(minutes=5)
+                item = (
+                    db.query(PaymentScanItem)
+                    .filter(
+                        PaymentScanItem.run_id == run_id,
+                        PaymentScanItem.status.in_(("pending", "running")),
+                    )
+                    .order_by(PaymentScanItem.action_id)
+                    .first()
+                )
+                if not item:
+                    run.status = "completed"
+                    run.active_slot = None
+                    run.finished_at = datetime.now(UTC).replace(tzinfo=None)
+                    db.commit()
+                    return
+                action_id = item.action_id
+                item_id = item.id
+                action = db.get(Action, action_id)
+                if not action or not action.obligation_id:
+                    item.status = "skipped"
+                    item.error_code = "payment_no_longer_eligible"
+                    db.commit()
+                    continue
+                obligation = db.get(Obligation, action.obligation_id)
+                if obligation is None:
+                    item.status = "skipped"
+                    item.error_code = "payment_no_longer_eligible"
+                    db.commit()
+                    continue
+                revision = PaymentReconciliationService._action_revision(action, obligation)
+                item.status = "running"
+                db.commit()
+            finally:
+                db.close()
+            outcome, code, outage = "completed", None, False
+            try:
+                result = await _check_payment(
+                    request,
+                    action_id,
+                    PaymentCheckRequest(
+                        revision=revision,
+                        idempotency_key=f"force:{run_id}:{action_id}",
+                    ),
+                    background=True,
+                    force_background=True,
+                )
+                if result["status"] == "source_unavailable":
+                    outcome, code, outage = "failed", "payment_source_unavailable", True
+                elif result["status"] != "completed":
+                    outcome, code = "failed", "payment_check_interrupted"
+            except HTTPException as exc:
+                if exc.status_code in (404, 409, 422):
+                    outcome, code = "skipped", "payment_no_longer_eligible"
+                else:
+                    outcome, code, outage = "failed", "payment_source_unavailable", True
+            except Exception:
+                logger.exception("Force payment scan failed for action %s", action_id)
+                outcome, code, outage = "failed", "payment_check_failed", True
+            db = get_session()
+            try:
+                run = db.get(PaymentScanRun, run_id)
+                item = db.get(PaymentScanItem, item_id)
+                if not run or run.lease_token != token or not item:
+                    return
+                item.status, item.error_code = outcome, code
+                db.flush()
+                remaining = (
+                    db.query(PaymentScanItem.id)
+                    .filter(
+                        PaymentScanItem.run_id == run_id,
+                        PaymentScanItem.status.in_(("pending", "running")),
+                    )
+                    .first()
+                )
+                if not remaining:
+                    run.status = "completed"
+                    run.active_slot = None
+                    run.finished_at = datetime.now(UTC).replace(tzinfo=None)
+                elif outage:
+                    run.status = "waiting"
+                    run.retry_after = datetime.now(UTC).replace(tzinfo=None) + timedelta(hours=6)
+                db.commit()
+                if outage or not remaining:
+                    return
+            finally:
+                db.close()
+    finally:
+        db = get_session()
+        try:
+            run = db.get(PaymentScanRun, run_id)
+            if run and run.lease_token == token:
+                run.lease_token = None
+                run.lease_until = None
+                db.commit()
+        finally:
+            db.close()
+
+
+@router.post("/api/payment-reconciliation/v2/force-scans/drain")
+async def drain_force_payment_scans(request: Request) -> dict:
+    init_db()
+    db = get_session()
+    try:
+        run = db.query(PaymentScanRun).filter_by(active_slot="force").first()
+        run_id = run.id if run else None
+    finally:
+        db.close()
+    if run_id:
+        await _drain_force_payment_scan(request, run_id)
+    return {"run_id": run_id}
+
+
+class HistoricalPaymentScanScope(BaseModel):
+    created_after: date
+    created_before: date
+    currency: str = Field(pattern=r"^[A-Z]{3}$")
+    after_id: int | None = Field(default=None, ge=1)
+
+    @model_validator(mode="after")
+    def validate_dates(self):
+        if self.created_after > self.created_before:
+            raise ValueError("The start date must not be after the end date.")
+        return self
+
+
+class HistoricalPaymentScanStart(HistoricalPaymentScanScope):
+    preview_digest: str = Field(min_length=64, max_length=64)
+
+
+async def _historical_preview(request: Request, db, body: HistoricalPaymentScanScope) -> dict:
+    from doc_intelligence_hub.modules.action_queue.historical_payment_scan import (
+        discover_historical_payments,
+    )
+
+    client = make_paperless_client(request)
+    try:
+        preview = await discover_historical_payments(
+            client,
+            db,
+            created_after=body.created_after,
+            created_before=body.created_before,
+            currency=body.currency,
+            after_id=body.after_id,
+        )
+    finally:
+        await client.aclose()
+    scope = body.model_dump(mode="json", exclude={"preview_digest"})
+    digest = hashlib.sha256(
+        json.dumps(
+            {"scope": scope, "preview": preview}, sort_keys=True, separators=(",", ":")
+        ).encode("utf-8")
+    ).hexdigest()
+    return {**preview, "preview_digest": digest}
+
+
+@router.post("/api/payment-reconciliation/v2/historical-scans/preview")
+async def preview_historical_payment_scan(
+    request: Request, body: HistoricalPaymentScanScope
+) -> dict:
+    init_db()
+    db = get_session()
+    try:
+        return await _historical_preview(request, db, body)
+    finally:
+        db.close()
+
+
+@router.post("/api/payment-reconciliation/v2/historical-scans", status_code=202)
+async def start_historical_payment_scan(
+    request: Request,
+    body: HistoricalPaymentScanStart,
+    background_tasks: BackgroundTasks,
+) -> dict:
+    init_db()
+    db = get_session()
+    try:
+        preview = await _historical_preview(request, db, body)
+        if preview["preview_digest"] != body.preview_digest:
+            raise HTTPException(409, detail={"code": "payment_scan_preview_stale"})
+        if not preview["candidates"]:
+            raise HTTPException(409, detail={"code": "payment_scan_empty"})
+        if not _effective_bill_matching_credentials(request)["url"]:
+            raise HTTPException(503, detail="tyrion_not_configured")
+        if db.query(PaymentScanRun).filter_by(active_slot="historical").first():
+            raise HTTPException(409, detail={"code": "payment_scan_in_progress"})
+        try:
+            run = PaymentScanRun(
+                kind="historical",
+                scope_digest=body.preview_digest,
+                scope={
+                    **body.model_dump(mode="json", exclude={"preview_digest"}),
+                    "next_after_id": preview["next_after_id"],
+                    "examined_count": preview["examined_count"],
+                    "skipped": preview["skipped"],
+                },
+                active_slot="historical",
+            )
+            db.add(run)
+            db.flush()
+            db.add_all(
+                HistoricalPaymentScanItem(
+                    run_id=run.id,
+                    document_id=candidate["document_id"],
+                    document_modified=candidate["document_modified"],
+                    criteria=candidate["criteria"],
+                )
+                for candidate in preview["candidates"]
+            )
+            db.commit()
+        except IntegrityError:
+            db.rollback()
+            raise HTTPException(409, detail={"code": "payment_scan_in_progress"}) from None
+        result = _payment_scan_status(db, run)
+        background_tasks.add_task(_drain_historical_payment_scan, request, run.id)
+        return result
+    finally:
+        db.close()
+
+
+@router.get("/api/payment-reconciliation/v2/historical-scans/latest")
+async def latest_historical_payment_scan() -> dict:
+    init_db()
+    db = get_session()
+    try:
+        run = (
+            db.query(PaymentScanRun)
+            .filter_by(kind="historical")
+            .order_by(PaymentScanRun.created_at.desc(), PaymentScanRun.id.desc())
+            .first()
+        )
+        return {"run": _payment_scan_status(db, run) if run else None}
+    finally:
+        db.close()
+
+
+@router.get("/api/payment-reconciliation/v2/historical-scans/review")
+async def historical_payment_scan_review(after_id: int = Query(default=0, ge=0)) -> dict:
+    init_db()
+    db = get_session()
+    try:
+        completed = db.query(HistoricalPaymentScanItem.document_id).filter_by(status="completed")
+        checks = (
+            db.query(DocumentPaymentCheck)
+            .filter(
+                DocumentPaymentCheck.document_id.in_(completed),
+                DocumentPaymentCheck.document_id > after_id,
+                DocumentPaymentCheck.status == "completed",
+            )
+            .order_by(DocumentPaymentCheck.document_id)
+            .limit(101)
+            .all()
+        )
+        page = checks[:100]
+        decisions = {
+            (link.document_id, link.transaction_ref)
+            for link in db.query(DocumentPaymentEvidenceLink)
+            .filter(
+                DocumentPaymentEvidenceLink.document_id.in_([check.document_id for check in page])
+            )
+            .all()
+        }
+        documents = [
+            {"document_id": check.document_id}
+            for check in page
+            if any(
+                (check.document_id, candidate.get("transactionRef")) not in decisions
+                for candidate in (check.response_payload or {}).get("candidates", [])
+            )
+        ]
+        return {
+            "documents": documents,
+            "next_after_id": page[-1].document_id if len(checks) > 100 else None,
+        }
+    finally:
+        db.close()
+
+
+@router.get("/api/payment-reconciliation/v2/historical-scans/{run_id}")
+async def get_historical_payment_scan(run_id: str) -> dict:
+    init_db()
+    db = get_session()
+    try:
+        run = db.get(PaymentScanRun, run_id)
+        if not run or run.kind != "historical":
+            raise HTTPException(404, detail="payment_scan_not_found")
+        return _payment_scan_status(db, run)
+    finally:
+        db.close()
+
+
+async def _drain_historical_payment_scan(request: Request, run_id: str) -> None:
+    from doc_intelligence_hub.modules.action_queue.historical_payment_scan import has_open_payment
+
+    token = uuid.uuid4().hex
+    now = datetime.now(UTC).replace(tzinfo=None)
+    db = get_session()
+    try:
+        claimed = (
+            db.query(PaymentScanRun)
+            .filter(
+                PaymentScanRun.id == run_id,
+                PaymentScanRun.active_slot == "historical",
+                or_(PaymentScanRun.lease_until.is_(None), PaymentScanRun.lease_until < now),
+                or_(PaymentScanRun.retry_after.is_(None), PaymentScanRun.retry_after <= now),
+            )
+            .update(
+                {
+                    PaymentScanRun.lease_token: token,
+                    PaymentScanRun.lease_until: now + timedelta(minutes=5),
+                    PaymentScanRun.status: "running",
+                    PaymentScanRun.retry_after: None,
+                },
+                synchronize_session=False,
+            )
+        )
+        db.commit()
+    finally:
+        db.close()
+    if not claimed:
+        return
+    try:
+        for _ in range(5):
+            db = get_session()
+            try:
+                run = db.get(PaymentScanRun, run_id)
+                if not run or run.lease_token != token:
+                    return
+                run.lease_until = datetime.now(UTC).replace(tzinfo=None) + timedelta(minutes=5)
+                item = (
+                    db.query(HistoricalPaymentScanItem)
+                    .filter(
+                        HistoricalPaymentScanItem.run_id == run_id,
+                        HistoricalPaymentScanItem.status.in_(("pending", "running")),
+                    )
+                    .order_by(HistoricalPaymentScanItem.document_id)
+                    .first()
+                )
+                if not item:
+                    run.status, run.active_slot = "completed", None
+                    run.finished_at = datetime.now(UTC).replace(tzinfo=None)
+                    db.commit()
+                    return
+                item_id, document_id = item.id, item.document_id
+                modified, criteria = item.document_modified, dict(item.criteria)
+                key = f"historical:{run_id}:{document_id}"
+                check = db.get(DocumentPaymentCheck, document_id)
+                if check and check.idempotency_key == key:
+                    if check.status == "checking":
+                        DocumentPaymentReconciliationService(db).fail_check(
+                            document_id, check.run_id, "payment_check_interrupted"
+                        )
+                        item.status, item.error_code = "failed", "payment_check_interrupted"
+                    else:
+                        item.status = "completed" if check.status == "completed" else "failed"
+                        item.error_code = check.error_code
+                    db.commit()
+                    continue
+                if has_open_payment(db, document_id):
+                    item.status, item.error_code = "skipped", "payment_action_exists"
+                    db.commit()
+                    continue
+                if check and (
+                    check.status == "checking"
+                    or check.status == "completed"
+                    or check.response_payload
+                ):
+                    item.status, item.error_code = "skipped", "document_check_exists"
+                    db.commit()
+                    continue
+                item.status = "running"
+                db.commit()
+            finally:
+                db.close()
+
+            outcome, code, outage = "completed", None, False
+            try:
+                client = make_paperless_client(request)
+                try:
+                    document = await client.get_document(document_id)
+                finally:
+                    await client.aclose()
+                if document.get("modified") != modified:
+                    outcome, code = "skipped", "document_changed"
+                else:
+                    db = get_session()
+                    try:
+                        check = db.get(DocumentPaymentCheck, document_id)
+                        if has_open_payment(db, document_id):
+                            outcome, code = "skipped", "payment_action_exists"
+                        elif check and (
+                            check.status in {"checking", "completed"} or check.response_payload
+                        ):
+                            outcome, code = "skipped", "document_check_exists"
+                        else:
+                            revision = check.revision if check else 1
+                    finally:
+                        db.close()
+                    if outcome == "completed":
+                        result = await check_document_payment(
+                            request,
+                            document_id,
+                            DocumentPaymentCheckRequest(
+                                revision=revision, idempotency_key=key, **criteria
+                            ),
+                        )
+                        if result["status"] == "source_unavailable":
+                            outcome, code, outage = "failed", "payment_source_unavailable", True
+                        elif result["status"] != "completed":
+                            outcome, code = "failed", "payment_check_interrupted"
+            except HTTPException as exc:
+                if exc.status_code in (404, 409, 422):
+                    outcome, code = "skipped", "document_check_conflict"
+                else:
+                    outcome, code, outage = "failed", "payment_source_unavailable", True
+            except (PaperlessError, httpx.RequestError, httpx.HTTPStatusError):
+                logger.exception("Historical scan source failed for document %s", document_id)
+                outcome, code, outage = "failed", "paperless_unavailable", True
+            except Exception:
+                logger.exception("Historical payment scan failed for document %s", document_id)
+                outcome, code, outage = "failed", "payment_check_failed", True
+            db = get_session()
+            try:
+                run, item = (
+                    db.get(PaymentScanRun, run_id),
+                    db.get(HistoricalPaymentScanItem, item_id),
+                )
+                if not run or run.lease_token != token or not item:
+                    return
+                item.status, item.error_code = outcome, code
+                db.flush()
+                remaining = (
+                    db.query(HistoricalPaymentScanItem.id)
+                    .filter(
+                        HistoricalPaymentScanItem.run_id == run_id,
+                        HistoricalPaymentScanItem.status.in_(("pending", "running")),
+                    )
+                    .first()
+                )
+                if not remaining:
+                    run.status, run.active_slot = "completed", None
+                    run.finished_at = datetime.now(UTC).replace(tzinfo=None)
+                elif outage:
+                    run.status = "waiting"
+                    run.retry_after = datetime.now(UTC).replace(tzinfo=None) + timedelta(hours=6)
+                db.commit()
+                if outage or not remaining:
+                    return
+            finally:
+                db.close()
+    finally:
+        db = get_session()
+        try:
+            run = db.get(PaymentScanRun, run_id)
+            if run and run.lease_token == token:
+                run.lease_token, run.lease_until = None, None
+                db.commit()
+        finally:
+            db.close()
+
+
+@router.post("/api/payment-reconciliation/v2/historical-scans/drain")
+async def drain_historical_payment_scans(request: Request) -> dict:
+    init_db()
+    db = get_session()
+    try:
+        run = db.query(PaymentScanRun).filter_by(active_slot="historical").first()
+        run_id = run.id if run else None
+    finally:
+        db.close()
+    if run_id:
+        await _drain_historical_payment_scan(request, run_id)
+    return {"run_id": run_id}
 
 
 @router.post(
