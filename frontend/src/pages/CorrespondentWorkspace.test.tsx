@@ -142,6 +142,30 @@ describe('Correspondent workspace', () => {
     expect(await screen.findByRole('button', { name: 'View Unassigned notice' })).toBeInTheDocument();
   });
 
+  it('pages urgent work before other reviews and resets to the beginning when sorted', async () => {
+    mocks.coverage.mockResolvedValue(Array.from({ length: 5 }, (_, index) => ({
+      ...occurrences[0], id: `missing-${index}`, period_key: `2026-0${index + 1}`, due_end: `2026-0${index + 1}-28`,
+    })));
+    mocks.activity.mockResolvedValue({
+      pending_actions: [{ action_id: 9, document_id: 101, title: 'Earlier urgent action', status: 'pending', urgency: 'HIGH', due_date: '2025-12-31' }],
+    });
+    renderWorkspace();
+    const attention = await screen.findByRole('region', { name: 'Items needing attention' });
+    const pages = within(attention).getByRole('navigation', { name: 'Attention pages' });
+    await within(pages).findByText('1–5 of 9');
+    expect(within(attention).getAllByRole('link', { name: /Inspect Monthly statement/ })).toHaveLength(5);
+    expect(within(attention).queryByRole('link', { name: 'Review correspondent' })).not.toBeInTheDocument();
+
+    fireEvent.click(within(pages).getByRole('button', { name: 'Next' }));
+    expect(within(pages).getByText('6–9 of 9')).toBeInTheDocument();
+    expect(within(pages).getByRole('button', { name: 'Next' })).toBeDisabled();
+    expect(within(attention).getByRole('link', { name: 'Review correspondent' })).toBeInTheDocument();
+
+    fireEvent.change(within(attention).getByLabelText('Sort attention'), { target: { value: 'due' } });
+    expect(within(pages).getByText('1–5 of 9')).toBeInTheDocument();
+    expect(within(attention).getAllByRole('link')[0]).toHaveAttribute('href', '/actions/9');
+  });
+
   it('keeps in-page shortcuts from navigating the hash router away', async () => {
     renderWorkspace();
     await screen.findByRole('heading', { name: 'Harbor Bank' });
@@ -188,6 +212,7 @@ describe('Correspondent workspace', () => {
     expect(within(attention).getByRole('link', { name: 'Review Monthly statement' })).toHaveAttribute('href', '/coverage/series/s1/settings');
     expect(within(attention).getByRole('link', { name: 'Configure Savings' })).toHaveAttribute('href', '/coverage/series/s2/settings');
     expect(within(attention).getByText(/Pending proposal: Paperless #102/)).toBeInTheDocument();
+    fireEvent.click(within(attention).getByText('Preview evidence (1)'));
     expect(await within(attention).findByText('Proposed evidence · not confirmed for this period')).toBeInTheDocument();
     fireEvent.click(within(attention).getByRole('button', { name: 'View Unassigned notice' }));
     expect(screen.getByTitle('Preview of Unassigned notice')).toHaveAttribute('src', '/preview/102');
@@ -417,6 +442,7 @@ describe('Correspondent workspace', () => {
     const attention = await screen.findByRole('region', { name: 'Items needing attention' });
     expect(await within(attention).findByText(/2 matches/)).toBeInTheDocument();
     expect(within(within(attention).getByRole('region', { name: 'Due or missing' })).getByRole('link', { name: 'Review payment action' })).toHaveAttribute('href', '/actions/7');
+    fireEvent.click(within(attention).getByRole('button', { name: 'Next' }));
     expect(within(attention).getByText(/Review notice/)).toBeInTheDocument();
     expect(within(attention).getByRole('link', { name: 'Review payment' })).toHaveAttribute('href', '/document-views/102?reviewPayment=1');
     expect(await within(attention).findByText(/Possible series/)).toBeInTheDocument();
@@ -424,7 +450,8 @@ describe('Correspondent workspace', () => {
     const review = await screen.findByRole('region', { name: 'Review selected proposal' });
     expect(within(review).getByRole('heading', { name: 'Review: Possible series' })).toBeInTheDocument();
     expect(within(review).getByLabelText('Select Unassigned notice')).not.toBeChecked();
-    fireEvent.click(within(attention).getAllByRole('button', { name: 'View October statement' })[0]);
+    within(attention).getAllByText('Preview evidence (1)').forEach((item) => fireEvent.click(item));
+    fireEvent.click(within(attention).getByRole('button', { name: 'View October statement' }));
     expect(screen.getByTitle('Preview of October statement')).toBeInTheDocument();
   });
 });
