@@ -24,6 +24,7 @@
 .series-settings-record p { font-size: .8rem; }
 .series-settings-record pre { max-height: 24rem; overflow: auto; padding: .8rem; background: var(--surface-hover); font-size: .75rem; white-space: pre-wrap; overflow-wrap: anywhere; }
 .series-settings-actions { display: flex; flex-wrap: wrap; gap: .6rem; margin-top: 1rem; }
+.series-settings .series-settings-warning { padding: .75rem; border-radius: .4rem; background: var(--warning-bg); color: var(--text); }
 .series-settings .series-settings-error { color: var(--danger); }
 .series-settings :focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
 @media (max-width: 600px) {

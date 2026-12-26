@@ -320,14 +320,14 @@ Repeating the same attachment is safe. Policy fields, external links, and
 existing coverage fulfillment remain intact; attachment does not assign members
 or periods. Other schedules are never merged or deleted.
 
-Guided setup currently rejects new quarterly or annual cadence policies (409)
-and monitored cadence policies with both cadence and expectation grace set (422).
-Existing standalone policies, including quarterly and annual schedules, can be
-attached unchanged. Previously completed setup requests remain retryable and
-recoverable.
-Existing endpoints and policies are unchanged: the evaluator lacks a stable
-quarterly/annual anchor and currently applies both grace fields. These
-restrictions avoid silently creating misleading monitored policies.
+Guided setup requires an explicitly selected first due month for new quarterly
+and annual cadence policies (`cadence.anchor = {version: 1, month: 1..12}`),
+and rejects monitored cadence policies with both cadence and expectation grace
+set (422). Existing standalone policies can be attached unchanged. Unanchored
+legacy schedules retain their timing and show that schedule review is needed;
+editing other settings does not infer a month. Legacy quarter calendar rules
+require separate policy review. Previously completed setup requests remain
+retryable and recoverable. The evaluator currently applies both grace fields.
 
 The guided UI is available alongside the existing editor at
 `/sources/:correspondentId/series/new`. A standalone schedule can be reviewed

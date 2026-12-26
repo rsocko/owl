@@ -307,6 +307,41 @@ def test_guided_setup_rejects_unreliable_cadence(client, app, mock_paperless, tm
     assert client.get("/api/series?correspondent_id=42").json() == []
 
 
+def test_guided_setup_persists_explicit_quarterly_and_annual_anchors(
+    client, app, mock_paperless, tmp_path
+):
+    _configure_database(app, tmp_path)
+    mock_paperless.list_correspondents.return_value = [{"id": 42, "name": "Bank"}]
+    client.post("/api/sources/sync")
+    for frequency, month in (("quarterly", 2), ("annual", 11)):
+        body = {
+            "request_id": f"anchor-{frequency}",
+            "series": {"source_correspondent_id": 42, "name": frequency, "kind": "record"},
+            "expectation": {
+                "name": frequency,
+                "expectation_mode": "recurring",
+                "status": "confirmed",
+                "monitoring_mode": "presence",
+                "cadence": {
+                    "frequency": frequency,
+                    "expected_day": 15,
+                    "anchor": {"version": 1, "month": month},
+                },
+                "evidence": {"source": "user"},
+            },
+        }
+        response = client.post("/api/series/setup", json=body)
+        assert response.status_code == 201, response.text
+        expectation = response.json()["expectation"]
+        assert expectation["cadence"]["anchor"] == {"version": 1, "month": month}
+        assert expectation["schedule_review_required"] is False
+        assert client.post("/api/series/setup", json=body).json() == response.json()
+        stored = client.get("/api/expectations?correspondent_id=42").json()
+        assert any(item["id"] == expectation["id"] and item["cadence"]["anchor"] == {
+            "version": 1, "month": month
+        } for item in stored)
+
+
 def test_guided_attachment_accepts_existing_unmonitored_cadence(
     client, app, mock_paperless, tmp_path
 ):

@@ -22,7 +22,7 @@ const first: DocumentExpectation = {
   acquisition_source_id: 'portal', acquisition_notes: 'Download securely',
   evidence: { source: 'user', reason_codes: ['reviewed'], sample_size: 2 },
 };
-const second: DocumentExpectation = { ...first, id: 'second', name: 'Annual statement', cadence: { ...first.cadence!, frequency: 'annual' } };
+const second: DocumentExpectation = { ...first, id: 'second', name: 'Annual statement', cadence: { ...first.cadence!, frequency: 'annual' }, schedule_review_required: true };
 
 function renderPage() {
   return render(<MemoryRouter initialEntries={['/settings/series-1']}><Routes>
@@ -48,8 +48,10 @@ describe('Series settings', () => {
     expect(await screen.findByRole('heading', { name: 'Monthly statement' })).toBeInTheDocument();
     expect(endpoints.documentSources.expectations).toHaveBeenCalledWith(41);
     const annual = screen.getByRole('heading', { name: 'Annual statement' }).closest('form')!;
+    expect(within(annual).getByText(/Needs schedule review/)).toBeInTheDocument();
+    expect(within(annual).getByLabelText('First due month')).toHaveValue('');
     fireEvent.change(within(annual).getByLabelText('Expected near day'), { target: { value: '20' } });
-    fireEvent.click(within(annual).getByLabelText('Require document kind'));
+    fireEvent.click(within(annual).getByLabelText('Record document kind matching preference'));
     fireEvent.click(within(annual).getByRole('button', { name: 'Save this schedule' }));
     await waitFor(() => expect(endpoints.documentSources.updateExpectation).toHaveBeenCalledWith('second', {
       cadence: { frequency: 'annual', expected_day: 20, availability_delay_days: 4, grace_period_days: 9 },
@@ -60,13 +62,68 @@ describe('Series settings', () => {
     expect(screen.getByRole('link', { name: /back to series/i })).toHaveAttribute('href', '/coverage/series/series-1');
   });
 
+  it('requires an explicit anchor for a frequency change and preserves other cadence fields', async () => {
+    vi.mocked(endpoints.documentSources.expectations).mockResolvedValue([first]);
+    vi.mocked(endpoints.documentSources.updateExpectation).mockResolvedValue({
+      ...first, cadence: { ...first.cadence!, frequency: 'quarterly', anchor: { version: 1, month: 5 } },
+      schedule_review_required: false,
+    });
+    renderPage();
+    fireEvent.change(await screen.findByLabelText('Frequency'), { target: { value: 'quarterly' } });
+    expect(screen.getByRole('button', { name: 'Save this schedule' })).toBeDisabled();
+    fireEvent.change(screen.getByLabelText('First due month'), { target: { value: '5' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save this schedule' }));
+    await waitFor(() => expect(endpoints.documentSources.updateExpectation).toHaveBeenCalledWith('first', {
+      cadence: { ...first.cadence, frequency: 'quarterly', anchor: { version: 1, month: 5 } },
+    }));
+    expect(await screen.findByText('Schedule saved.')).toBeInTheDocument();
+  });
+
+  it('confirms an unanchored legacy schedule without changing its other policy', async () => {
+    vi.mocked(endpoints.documentSources.expectations).mockResolvedValue([second]);
+    vi.mocked(endpoints.documentSources.updateExpectation).mockResolvedValue({
+      ...second, cadence: { ...second.cadence!, anchor: { version: 1, month: 11 } }, schedule_review_required: false,
+    });
+    renderPage();
+    expect(await screen.findByText(/Needs schedule review/)).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText('First due month'), { target: { value: '11' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save this schedule' }));
+    await waitFor(() => expect(endpoints.documentSources.updateExpectation).toHaveBeenCalledWith('second', {
+      cadence: { ...second.cadence, anchor: { version: 1, month: 11 } },
+    }));
+    expect(await screen.findByText('Schedule saved.')).toBeInTheDocument();
+    expect(screen.queryByText(/Needs schedule review/)).not.toBeInTheDocument();
+  });
+
+  it('restores a saved anchor when switching back to the original frequency', async () => {
+    vi.mocked(endpoints.documentSources.expectations).mockResolvedValue([
+      { ...second, cadence: { ...second.cadence!, anchor: { version: 1, month: 8 } }, schedule_review_required: false },
+    ]);
+    renderPage();
+    const frequency = await screen.findByLabelText('Frequency');
+    fireEvent.change(frequency, { target: { value: 'quarterly' } });
+    expect(screen.getByLabelText('First due month')).toHaveValue('');
+    fireEvent.change(frequency, { target: { value: 'annual' } });
+    expect(screen.getByLabelText('First due month')).toHaveValue('8');
+    expect(screen.getByRole('button', { name: 'Save this schedule' })).toBeDisabled();
+  });
+
+  it('does not offer anchor confirmation for a legacy quarter rule', async () => {
+    vi.mocked(endpoints.documentSources.expectations).mockResolvedValue([
+      { ...second, calendar_rule: { rule_type: 'quarter' } },
+    ]);
+    renderPage();
+    expect(await screen.findByText(/legacy quarter rule needs review/i)).toBeInTheDocument();
+    expect(screen.queryByLabelText('First due month')).not.toBeInTheDocument();
+  });
+
   it('shows the empty state and links to setup without adopting other expectations', async () => {
     vi.mocked(endpoints.documentSources.expectations).mockResolvedValue([
       { ...first, series_id: 'other' }, { ...second, source_correspondent_id: 42 },
     ]);
     renderPage();
     expect(await screen.findByText('No schedules configured')).toBeInTheDocument();
-    expect(screen.getByRole('link', { name: 'Configure monitoring policy' })).toHaveAttribute('href', '/sources/41/expectations/new?series=series-1');
+    expect(screen.getByRole('link', { name: 'Configure a schedule' })).toHaveAttribute('href', '/sources/41/expectations/new?series=series-1');
   });
 
   it('preserves other calendar rule fields when changing a tax-year schedule', async () => {

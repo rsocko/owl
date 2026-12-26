@@ -4,6 +4,7 @@ import { SourceDocumentInspector, SourceDocumentList } from '../components/Sourc
 import { Button } from '../components/ui';
 import { ApiError, endpoints } from '../lib/api';
 import {
+  CALENDAR_MONTHS,
   humanize,
   type AcquisitionSource,
   type DocumentKind,
@@ -36,6 +37,7 @@ export default function GuidedSeriesSetup() {
   const [kind, setKind] = useState<DocumentKind>('statement');
   const [mode, setMode] = useState<Mode>('recurring');
   const [frequency, setFrequency] = useState<Frequency>('monthly');
+  const [anchorMonth, setAnchorMonth] = useState('');
   const [selected, setSelected] = useState<number[]>([]);
   const [reviewed, setReviewed] = useState(false);
   const [search, setSearch] = useState('');
@@ -119,8 +121,9 @@ export default function GuidedSeriesSetup() {
     && (mode === 'one_off' ? Boolean(dueStart && dueEnd && dueStart <= dueEnd)
       : day.trim() !== '' && Number.isInteger(Number(day)) && Number(day) >= 1 && Number(day) <= 31)
   );
+  const validAnchor = mode !== 'recurring' || frequency === 'monthly'
+    || (Number.isInteger(Number(anchorMonth)) && Number(anchorMonth) >= 1 && Number(anchorMonth) <= 12);
   const monitoring = monitor && mode !== 'none' && mode !== 'irregular';
-  const unsupportedCadence = mode === 'recurring' && frequency !== 'monthly';
   const needsSourceConfirmation = monitoring && source?.disposition !== 'expectations_configured';
 
   const complete = (result: { series: DocumentSeries }) => {
@@ -171,7 +174,7 @@ export default function GuidedSeriesSetup() {
   };
 
   const save = async () => {
-    if (!source || !name.trim() || !validTiming || saving || unsupportedCadence
+    if (!source || !name.trim() || !validTiming || !validAnchor || saving
       || (needsSourceConfirmation && !enableSource) || (monitoring && source.lifecycle !== 'active')) return;
     if (typeof crypto.randomUUID !== 'function') {
       setError('A secure browser connection is required to save this series safely.');
@@ -183,6 +186,7 @@ export default function GuidedSeriesSetup() {
       status: 'confirmed',
       cadence: mode === 'recurring' ? {
         frequency, expected_day: Number(day), availability_delay_days: 0, grace_period_days: 0,
+        ...(frequency === 'monthly' ? {} : { anchor: { version: 1, month: Number(anchorMonth) } }),
       } : null,
       monitoring_mode: monitoring ? (mode === 'one_off' ? 'deadline' : 'presence') : 'none',
       calendar_rule: mode === 'one_off' ? {
@@ -235,7 +239,7 @@ export default function GuidedSeriesSetup() {
               <label>Document kind<select value={kind} onChange={(event) => setKind(event.target.value as DocumentKind)}>{['statement', 'tax_document', 'renewal', 'invoice', 'bill', 'record', 'receipt', 'other'].map((value) => <option key={value} value={value}>{humanize(value)}</option>)}</select></label>
               <label>What should happen?<select value={mode} onChange={(event) => setMode(event.target.value as Mode)}><option value="recurring">Expect a recurring document</option><option value="one_off">Expect one document by a deadline</option><option value="irregular">Keep an irregular series, without alerts</option><option value="none">Create a series without a schedule</option></select></label>
             </div>
-            {mode === 'recurring' ? <label>How often?<select value={frequency} onChange={(event) => setFrequency(event.target.value as Frequency)}><option value="monthly">Every month</option><option value="quarterly">Every quarter</option><option value="annual">Every year</option></select></label> : null}
+            {mode === 'recurring' ? <label>How often?<select value={frequency} onChange={(event) => { setFrequency(event.target.value as Frequency); setAnchorMonth(''); }}><option value="monthly">Every month</option><option value="quarterly">Every quarter</option><option value="annual">Every year</option></select></label> : null}
             <div className="guided-series-actions"><Button disabled={!name.trim()} onClick={() => { setSelected([]); setReviewed(false); setStep(2); }}>Continue without history</Button><Button variant="primary" disabled={!name.trim()} onClick={() => setStep(1)}>Find possible matches</Button></div>
           </> : null}
           {!pending && step === 1 ? <>
@@ -260,8 +264,14 @@ export default function GuidedSeriesSetup() {
             <div className="guided-series-context"><strong>{name}</strong> · {schedule}. {selected.length} selected {selected.length === 1 ? 'document' : 'documents'}.</div>
             {mode !== 'irregular' && mode !== 'none' ? <label className="guided-series-check"><input type="checkbox" checked={monitor} onChange={(event) => setMonitor(event.target.checked)} /> Monitor for a missing document</label> : <p>No missing-document alerts will be created.</p>}
             {mode === 'recurring' ? <div className="guided-series-fields"><label>Expected near day of the month<input type="number" min="1" max="31" value={day} onChange={(event) => setDay(event.target.value)} /></label><label>Extra days before alert<input type="number" min="0" max="90" value={grace} onChange={(event) => setGrace(event.target.value)} /></label></div> : null}
+            {mode === 'recurring' && frequency !== 'monthly' ? <div>
+              <label>First due month<select value={anchorMonth} onChange={(event) => setAnchorMonth(event.target.value)}>
+                <option value="">Choose a month</option>
+                {CALENDAR_MONTHS.map((month, index) => <option key={month} value={index + 1}>{month}</option>)}
+              </select></label>
+              <p className="guided-series-hint">The schedule repeats every {frequency === 'quarterly' ? 'three months' : 'year'} from this month.</p>
+            </div> : null}
             {mode === 'one_off' ? <div className="guided-series-fields"><label>Due window starts<input type="date" value={dueStart} onChange={(event) => setDueStart(event.target.value)} /></label><label>Due by<input type="date" value={dueEnd} onChange={(event) => setDueEnd(event.target.value)} /></label><label>Extra days before alert<input type="number" min="0" max="90" value={grace} onChange={(event) => setGrace(event.target.value)} /></label></div> : null}
-            {unsupportedCadence ? <p className="guided-series-warning">Quarterly and annual schedules are not available in guided setup yet because their calendar timing needs review. Choose monthly, an irregular series, or no schedule for now.</p> : null}
             {monitoring && source.lifecycle !== 'active' ? <p className="guided-series-warning">This correspondent is not active. Monitoring cannot be enabled until it is active.</p> : null}
             {needsSourceConfirmation && source.lifecycle === 'active' ? <label className="guided-series-check"><input type="checkbox" checked={enableSource} onChange={(event) => setEnableSource(event.target.checked)} /> Enable expectations for this correspondent. This may also enable its other confirmed schedules.</label> : null}
             {mode !== 'none' ? <details><summary>More options: filing and retrieval</summary>
@@ -272,7 +282,8 @@ export default function GuidedSeriesSetup() {
               <label>Retrieval guidance<textarea rows={3} value={acquisitionNotes} onChange={(event) => setAcquisitionNotes(event.target.value)} /></label>
             </details> : null}
             {!validTiming ? <p className="guided-series-warning">Enter a valid due window or a day from 1 to 31 and grace period from 0 to 90 days.</p> : null}
-            <div className="guided-series-actions"><Button disabled={saving} onClick={() => setStep(1)}>Back</Button><Button variant="primary" disabled={saving || !validTiming || unsupportedCadence || (needsSourceConfirmation && !enableSource) || (monitoring && source.lifecycle !== 'active')} onClick={() => void save()}>{saving ? 'Saving…' : 'Create series'}</Button></div>
+            {!validAnchor ? <p className="guided-series-warning">Choose the first due month to confirm this schedule.</p> : null}
+            <div className="guided-series-actions"><Button disabled={saving} onClick={() => setStep(1)}>Back</Button><Button variant="primary" disabled={saving || !validTiming || !validAnchor || (needsSourceConfirmation && !enableSource) || (monitoring && source.lifecycle !== 'active')} onClick={() => void save()}>{saving ? 'Saving…' : 'Create series'}</Button></div>
             <p className="guided-series-hint">Choices stay while this setup is open. Leaving discards unfinished choices.</p>
           </> : null}
         </section>

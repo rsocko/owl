@@ -55,6 +55,7 @@ describe('Guided series setup', () => {
         grace_period_days: 7,
       }),
     })));
+    expect(mocks.setupSeries.mock.calls[0][0].expectation.cadence).not.toHaveProperty('anchor');
     expect(await screen.findByText('Series saved')).toBeInTheDocument();
   });
 
@@ -88,23 +89,40 @@ describe('Guided series setup', () => {
     })));
   });
 
-  it('does not silently activate other schedules or offer unreliable annual alerts', async () => {
+  it('requires an explicitly chosen annual month and source activation', async () => {
     mocks.get.mockResolvedValue({ correspondent_id: 41, current_name: 'Harbor Bank', lifecycle: 'active', disposition: 'no_series_expected' });
     renderSetup();
     fireEvent.change(await screen.findByLabelText('What document do you expect?'), { target: { value: 'Statements' } });
     fireEvent.change(screen.getByLabelText('How often?'), { target: { value: 'annual' } });
     fireEvent.click(screen.getByRole('button', { name: 'Continue without history' }));
-    expect(screen.getByText(/annual schedules are not available/i)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Create series' })).toBeDisabled();
     fireEvent.click(screen.getByRole('checkbox', { name: /Enable expectations for this correspondent/i }));
     expect(screen.getByRole('button', { name: 'Create series' })).toBeDisabled();
+    fireEvent.change(screen.getByLabelText('First due month'), { target: { value: '4' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Create series' }));
+    await waitFor(() => expect(mocks.setupSeries).toHaveBeenCalledWith(expect.objectContaining({
+      disposition: 'expectations_configured',
+      expectation: expect.objectContaining({ cadence: expect.objectContaining({ frequency: 'annual', anchor: { version: 1, month: 4 } }) }),
+    })));
+  });
+
+  it('requires an anchor even without monitoring and submits quarterly timing', async () => {
+    mocks.setupSeries.mockRejectedValueOnce(new Error('Connection lost'));
+    renderSetup();
+    fireEvent.change(await screen.findByLabelText('What document do you expect?'), { target: { value: 'Statements' } });
+    fireEvent.change(screen.getByLabelText('How often?'), { target: { value: 'quarterly' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Continue without history' }));
     fireEvent.click(screen.getByRole('checkbox', { name: /Monitor for a missing document/i }));
     expect(screen.getByRole('button', { name: 'Create series' })).toBeDisabled();
-    fireEvent.click(screen.getByRole('button', { name: 'Back' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Back' }));
-    fireEvent.change(screen.getByLabelText('How often?'), { target: { value: 'monthly' } });
-    fireEvent.click(screen.getByRole('button', { name: 'Continue without history' }));
+    fireEvent.change(screen.getByLabelText('First due month'), { target: { value: '2' } });
     fireEvent.click(screen.getByRole('button', { name: 'Create series' }));
-    await waitFor(() => expect(mocks.setupSeries).toHaveBeenCalledWith(expect.objectContaining({ disposition: null })));
+    await waitFor(() => expect(mocks.setupSeries).toHaveBeenCalledWith(expect.objectContaining({
+      expectation: expect.objectContaining({ cadence: expect.objectContaining({ frequency: 'quarterly', anchor: { version: 1, month: 2 } }), monitoring_mode: 'none' }),
+    })));
+    expect(await screen.findByRole('alert')).toHaveTextContent('Connection lost');
+    fireEvent.click(screen.getByRole('button', { name: 'Retry the same request' }));
+    await screen.findByText('Series saved');
+    expect(mocks.setupSeries.mock.calls[1][0]).toEqual(mocks.setupSeries.mock.calls[0][0]);
   });
 
   it('recovers a previous uncertain save after reload without creating a duplicate', async () => {

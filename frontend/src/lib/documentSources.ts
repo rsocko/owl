@@ -104,6 +104,11 @@ export interface SourceDocument {
   account_identifier_source?: 'stored' | 'extracted' | 'extraction_failed' | null;
 }
 
+export const CALENDAR_MONTHS = [
+  'January', 'February', 'March', 'April', 'May', 'June',
+  'July', 'August', 'September', 'October', 'November', 'December',
+] as const;
+
 export interface DocumentExpectation {
   id: string;
   source_correspondent_id: number;
@@ -112,11 +117,13 @@ export interface DocumentExpectation {
   kind: DocumentKind;
   expectation_mode: ExpectationMode;
   status: 'suggested' | 'confirmed' | 'dismissed' | 'retired';
+  schedule_review_required?: boolean;
   cadence?: {
     frequency: 'monthly' | 'quarterly' | 'annual';
     expected_day?: number | null;
     availability_delay_days: number;
     grace_period_days: number;
+    anchor?: { version: 1; month: number } | null;
   } | null;
   calendar_rule?: {
     rule_type: string;

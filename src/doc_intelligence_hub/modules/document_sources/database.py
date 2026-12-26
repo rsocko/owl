@@ -1322,8 +1322,13 @@ class SourceDatabase:
             if existing is not None:
                 return existing
             policy = setup.expectation
-            if policy and policy.cadence and policy.cadence.frequency in {"quarterly", "annual"}:
-                raise ValueError("guided setup does not yet support quarterly or annual cadence")
+            if (
+                policy
+                and policy.cadence
+                and policy.cadence.frequency in {"quarterly", "annual"}
+                and not getattr(policy.cadence, "anchor", None)
+            ):
+                raise ValueError("guided quarterly and annual schedules require a confirmed first due month")
             selected = set(setup.series.document_ids)
             for other in self.list_series(setup.series.source_correspondent_id):
                 if selected.intersection(other.document_ids):

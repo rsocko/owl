@@ -3,7 +3,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { Button } from '../components/ui';
 import { endpoints } from '../lib/api';
-import { humanize, type AcquisitionSource, type DocumentExpectation, type DocumentSeries } from '../lib/documentSources';
+import { CALENDAR_MONTHS, humanize, type AcquisitionSource, type DocumentExpectation, type DocumentSeries } from '../lib/documentSources';
 import './SeriesSettings.css';
 
 type SettingsData = {
@@ -82,13 +82,13 @@ export default function SeriesSettings() {
           </header>
           <div className="series-settings-intro">
             <h2>Monitoring and recognition</h2>
-            <p>Each schedule is a separate expectation. Changes apply only to the schedule you save; document membership and history are not changed.</p>
+            <p>Changes apply only to the schedule you save; document membership and history are not changed.</p>
           </div>
           {data.expectations.length === 0 ? (
             <section className="series-settings-state">
               <h2>No schedules configured</h2>
-              <p>This series has no attached expectations. You can configure monitoring without changing its documents.</p>
-              <Link to={`/sources/${data.series.source_correspondent_id}/expectations/new?series=${encodeURIComponent(data.series.id)}`}>Configure monitoring policy</Link>
+              <p>This series has no schedule yet. You can configure monitoring without changing its documents.</p>
+              <Link to={`/sources/${data.series.source_correspondent_id}/expectations/new?series=${encodeURIComponent(data.series.id)}`}>Configure a schedule</Link>
             </section>
           ) : (
             <div className="series-settings-list">
@@ -125,6 +125,7 @@ function ScheduleEditor({ expectation, acquisitionSources, onSaved }: {
   };
   const save = async (event: React.FormEvent) => {
     event.preventDefault();
+    if (needsAnchor) return;
     const patch: Partial<DocumentExpectation> = {};
     for (const key of editableKeys) {
       if (changed(key)) Object.assign(patch, { [key]: draft[key] });
@@ -146,6 +147,9 @@ function ScheduleEditor({ expectation, acquisitionSources, onSaved }: {
   const cadence = draft.cadence;
   const rule = draft.fulfillment_rule;
   const calendar = draft.calendar_rule as CalendarRule | null | undefined;
+  const specialCalendar = Boolean(calendar && ['annual_month', 'tax_year', 'quarter'].includes(calendar.rule_type));
+  const showAnchor = Boolean(cadence && cadence.frequency !== 'monthly' && !specialCalendar);
+  const needsAnchor = Boolean(showAnchor && cadence?.frequency !== expectation.cadence?.frequency && !cadence?.anchor);
   const updateCalendar = (patch: Partial<CalendarRule>) => {
     if (calendar) update({ calendar_rule: { ...calendar, ...patch } });
   };
@@ -158,6 +162,9 @@ function ScheduleEditor({ expectation, acquisitionSources, onSaved }: {
       <header>
         <div><h2>{expectation.name}</h2><p>{humanize(expectation.expectation_mode)} · {humanize(expectation.status)} · ID: {expectation.id}</p></div>
       </header>
+      {expectation.schedule_review_required ? <p className="series-settings-warning">Needs schedule review. {calendar?.rule_type === 'quarter'
+        ? 'This legacy quarter rule needs review in the full policy editor; its quarter is not used to calculate recurring due dates.'
+        : 'Choose and save the first due month to confirm this schedule.'}</p> : null}
       <fieldset disabled={saving}>
         <section>
           <h3>Monitoring</h3>
@@ -171,10 +178,23 @@ function ScheduleEditor({ expectation, acquisitionSources, onSaved }: {
             </select></label>
             <label>Schedule grace period (days)<input type="number" min="0" max="365" required value={draft.grace_period_days} onChange={(event) => update({ grace_period_days: event.target.valueAsNumber })} /></label>
             {cadence ? <>
-              <label>Frequency<select value={cadence.frequency} onChange={(event) => update({ cadence: { ...cadence, frequency: event.target.value as typeof cadence.frequency } })}>
-                <option value="monthly">Monthly</option><option value="quarterly" disabled={expectation.cadence?.frequency !== 'quarterly'}>Quarterly</option><option value="annual" disabled={expectation.cadence?.frequency !== 'annual'}>Annual</option>
+              <label>Frequency<select value={cadence.frequency} onChange={(event) => {
+                const next = { ...cadence, frequency: event.target.value as typeof cadence.frequency };
+                delete next.anchor;
+                if (next.frequency === expectation.cadence?.frequency && expectation.cadence.anchor !== undefined) {
+                  next.anchor = expectation.cadence.anchor;
+                }
+                update({ cadence: next });
+              }}>
+                <option value="monthly">Monthly</option><option value="quarterly" disabled={specialCalendar && expectation.cadence?.frequency !== 'quarterly'}>Quarterly</option><option value="annual" disabled={specialCalendar && expectation.cadence?.frequency !== 'annual'}>Annual</option>
               </select></label>
               <label>Expected near day<input type="number" min="1" max="31" value={cadence.expected_day ?? ''} onChange={(event) => update({ cadence: { ...cadence, expected_day: event.target.value === '' ? null : event.target.valueAsNumber } })} /></label>
+              {showAnchor ? <label>First due month<select value={cadence.anchor?.month ?? ''} onChange={(event) => update({
+                cadence: { ...cadence, anchor: event.target.value ? { version: 1, month: Number(event.target.value) } : null },
+              })}>
+                <option value="" disabled={Boolean(expectation.cadence?.frequency === cadence.frequency && expectation.cadence.anchor)}>Not confirmed</option>
+                {CALENDAR_MONTHS.map((month, index) => <option key={month} value={index + 1}>{month}</option>)}
+              </select></label> : null}
             </> : null}
             {calendar?.rule_type === 'one_off' ? <>
               <label>Due window starts<input type="date" required max={calendar.due_end ?? undefined} value={calendar.due_start ?? ''} onChange={(event) => update({ calendar_rule: { ...calendar, due_start: event.target.value || null } })} /></label>
@@ -190,7 +210,7 @@ function ScheduleEditor({ expectation, acquisitionSources, onSaved }: {
               <label>Tax year offset<input type="number" min="-10" max="10" required value={calendar.tax_year_offset ?? ''} onChange={(event) => updateCalendar({ tax_year_offset: event.target.valueAsNumber })} /></label>
             ) : null}
           </div>
-          {cadence ? <p>Quarterly and annual timing in existing schedules needs review; changing another schedule to these frequencies is unavailable here until calendar evaluation is corrected.</p> : null}
+          {showAnchor ? <p>Due dates repeat every {cadence?.frequency === 'quarterly' ? 'three months' : 'year'} from the first due month. Unconfirmed legacy schedules retain their existing timing until you choose and save a month.</p> : null}
           {cadence && cadence.grace_period_days > 0 ? (
             <p>
               The stored cadence grace is {cadence.grace_period_days} days; the schedule grace is {draft.grace_period_days} days.
@@ -205,9 +225,9 @@ function ScheduleEditor({ expectation, acquisitionSources, onSaved }: {
           <h3>Recognition</h3>
           <p>These choices are stored as policy but are not currently enforced by coverage evaluation. Confirm period matches separately.</p>
           {rule ? <div className="series-settings-checks">
-            <label><input type="checkbox" checked={rule.match_series} onChange={(event) => update({ fulfillment_rule: { ...rule, match_series: event.target.checked } })} /> Require this series</label>
-            <label><input type="checkbox" checked={rule.match_kind} onChange={(event) => update({ fulfillment_rule: { ...rule, match_kind: event.target.checked } })} /> Require document kind</label>
-            <label><input type="checkbox" checked={rule.match_calendar_period} onChange={(event) => update({ fulfillment_rule: { ...rule, match_calendar_period: event.target.checked } })} /> Require matching calendar period</label>
+            <label><input type="checkbox" checked={rule.match_series} onChange={(event) => update({ fulfillment_rule: { ...rule, match_series: event.target.checked } })} /> Record series matching preference</label>
+            <label><input type="checkbox" checked={rule.match_kind} onChange={(event) => update({ fulfillment_rule: { ...rule, match_kind: event.target.checked } })} /> Record document kind matching preference</label>
+            <label><input type="checkbox" checked={rule.match_calendar_period} onChange={(event) => update({ fulfillment_rule: { ...rule, match_calendar_period: event.target.checked } })} /> Record calendar period matching preference</label>
           </div> : <p>No recognition rule is recorded.</p>}
           <p>Other recognition and filing rules remain unchanged. Saving does not rewrite Paperless documents.</p>
         </section>
@@ -239,7 +259,7 @@ function ScheduleEditor({ expectation, acquisitionSources, onSaved }: {
         {error ? <p className="series-settings-error" role="alert">Could not save this schedule: {error} Your edits are still here; try again.</p> : null}
         {saved ? <p role="status">Schedule saved.</p> : null}
         <div className="series-settings-actions">
-          <Button type="submit" variant="primary" disabled={!dirty || !draft.name.trim()}>Save this schedule</Button>
+          <Button type="submit" variant="primary" disabled={!dirty || !draft.name.trim() || needsAnchor}>Save this schedule</Button>
           <Button type="button" disabled={!dirty} onClick={() => { setDraft(expectation); setError(null); setSaved(false); }}>Discard changes</Button>
           <Link to={`/sources/${expectation.source_correspondent_id}/expectations/new?expectation=${encodeURIComponent(expectation.id)}`}>Open full policy editor</Link>
         </div>
