@@ -123,14 +123,39 @@ without excluding older recurring documents.
 
 Use **Add to recurring series** to add the current document and a candidate to a
 reviewed series in Sources. A series already containing either document is suggested
-when unambiguous; review it before adding. A different-period related suggestion
-already in one reviewed series can also suggest that series for the current document.
-The compact series summary shows recent members for preview and links to the full
-series; no membership is added without confirmation. Existing memberships in another series
-must be resolved in the Sources membership editor. The Related tab also shows the
+when unambiguous; review it before adding. Separately, **Recurring series**
+suggests matches for the current document using a matching masked account identifier
+or a matching document type and normalized title. Conflicting known account identifiers
+or document types do not match. These are suggestions, not proof: choose **Confirm
+membership**, **Choose another series**, or **Dismiss suggestion**. Dismissal applies
+to that candidate and is reconsidered when the relevant evidence changes. The check
+uses a bounded sample and reports when it is limited or unavailable.
+
+The review summary and a separate Related-tab badge flag a series decision even when
+another tab is open; the existing Related count still means linked documents. The
+same summary links to known payment candidates and conflicts, including the relevant
+PAY action or document-level evidence. A separate payment badge is not an action
+count. Payment results that are stale or unavailable are labeled accordingly;
+opening a document does not start a financial search.
+compact series summary shows recent members and links to the full series. Existing
+memberships in another series must be resolved in the Sources membership editor. The Related tab also shows the
 current document's reviewed series and links to its full history. Create and manage
 series in Sources. **Related document** is the general-purpose link; OWL can retain a
 more specific inferred relationship, such as a later notice or supporting evidence.
+
+Membership and coverage are separate. After confirming membership, **Choose period**
+shows a timeline of periods from confirmed, actively monitored expectations near the
+document date. Select an expectation if needed, navigate earlier or later periods,
+and select a period before confirming it explicitly. Coverage states use the current
+date; selecting a period does not automatically confirm it. If other documents are already assigned to it, compare
+or check for possible duplicates and choose the primary document; all remain in the
+series and coverage counts the period once. A changed primary or set of assigned
+documents requires refreshing and reviewing again. Neither choice deletes a document
+or changes expectation policy.
+
+**Compare documents** opens both actual PDF previews side by side, with available
+key metadata below. Missing previews and metadata are reported independently. Comparing
+does not automatically compare file contents, prove a duplicate, or change membership.
 
 Select **Payment receipt / evidence** to link each receipt to the invoice. OWL
 stores the relationship and attempts to project it to Paperless. Linking evidence

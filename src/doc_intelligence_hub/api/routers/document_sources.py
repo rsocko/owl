@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
+import json
 from datetime import date
 from typing import Annotated, Literal
 
@@ -19,6 +21,8 @@ from doc_intelligence_hub.core.paperless import (
     MetadataFieldKey,
     PaperlessClient,
     PaperlessMetadataResolver,
+    ResolvedMetadataSchema,
+    resolve_metadata_value,
 )
 from doc_intelligence_hub.modules.document_sources.database import SourceDatabase
 from doc_intelligence_hub.modules.document_sources.models import (
@@ -27,6 +31,8 @@ from doc_intelligence_hub.modules.document_sources.models import (
     CoverageNearMatch,
     CoverageOccurrence,
     CoverageOccurrenceDetail,
+    CoveragePeriodConfirmation,
+    CoveragePeriodReview,
     CoverageReassignment,
     DocumentExpectation,
     DocumentExpectationCreate,
@@ -42,6 +48,7 @@ from doc_intelligence_hub.modules.document_sources.models import (
     SeriesAnalysisDismiss,
     SeriesMemberPeriod,
     SeriesMembersAdd,
+    SeriesSuggestionDismiss,
     SourceReopenRequest,
     SourceSeriesAnalysisDocument,
     SourceSeriesAnalysisRequest,
@@ -67,6 +74,7 @@ from doc_intelligence_hub.modules.statements.models import DocumentRecord
 from doc_intelligence_hub.modules.statements.paperless import build_document_records
 from doc_intelligence_hub.modules.statements.policy_corrections import apply_policy_operations
 from doc_intelligence_hub.modules.statements.policy_evaluation import evaluate_expectation_policy
+from doc_intelligence_hub.modules.statements.utils import normalize_title
 
 router = APIRouter(prefix="/api", tags=["document-sources"])
 
@@ -75,6 +83,19 @@ async def _source_documents(client: PaperlessClient, correspondent_id: int) -> l
     correspondents, tags, document_types = await client.fetch_all_metadata()
     raw_documents = await client.list_documents(correspondent_id=correspondent_id)
     schema = await PaperlessMetadataResolver(client).resolve((MetadataFieldKey.ACCOUNT_IDENTIFIER,))
+    return await _records_with_accounts(
+        client, raw_documents, correspondents, tags, document_types, schema
+    )
+
+
+async def _records_with_accounts(
+    client: PaperlessClient,
+    raw_documents: list[dict],
+    correspondents: dict[int, str],
+    tags: dict[int, str],
+    document_types: dict[int, str],
+    schema: ResolvedMetadataSchema,
+) -> list[DocumentRecord]:
     documents = build_document_records(
         raw_documents, correspondents, tags, document_types, metadata_schema=schema
     )
@@ -89,13 +110,15 @@ async def _source_documents(client: PaperlessClient, correspondent_id: int) -> l
         "ending_in",
         "masked_number",
     }
-    for index, document in enumerate(documents):
+
+    async def enrich(document: DocumentRecord) -> DocumentRecord:
         if document.account_identifier:
-            continue
+            return document
         raw = raw_by_id[document.id]
         content = raw.get("content")
         if content is None:
-            content = await client.get_document_content(document.id)
+            async with semaphore:
+                content = await client.get_document_content(document.id)
         matches = [
             match
             for match in extract_account_numbers(content)
@@ -108,13 +131,16 @@ async def _source_documents(client: PaperlessClient, correspondent_id: int) -> l
             if (identifier := pick_masked_account_identifier([match]))
         }
         if len(identifiers) == 1:
-            documents[index] = document.model_copy(
+            return document.model_copy(
                 update={
                     "account_identifier": next(iter(identifiers)),
                     "account_identifier_source": "extracted",
                 }
             )
-    return documents
+        return document
+
+    semaphore = asyncio.Semaphore(8)
+    return list(await asyncio.gather(*(enrich(document) for document in documents)))
 
 
 def _document_evidence(document: DocumentRecord) -> SourceSeriesAnalysisDocument:
@@ -295,6 +321,179 @@ async def document_series_context(request: Request, document_id: int) -> dict:
         await client.aclose()
 
 
+@router.get("/documents/{document_id}/series-suggestions")
+async def document_series_suggestions(request: Request, document_id: int) -> dict:
+    client = make_paperless_client(request, timeout=60.0)
+    database = _database(request)
+    try:
+        current = await client.get_document(document_id)
+        correspondent_id = current.get("correspondent")
+        if not isinstance(correspondent_id, int) or isinstance(correspondent_id, bool):
+            return {"candidates": [], "limited": False}
+        series_list = database.list_series(correspondent_id)
+        if any(document_id in series.document_ids for series in series_list):
+            return {"candidates": [], "limited": False}
+        sampled_series = [series for series in series_list if series.document_ids]
+        limited = len(sampled_series) > 20
+        sampled_series = sampled_series[:20]
+        if not sampled_series:
+            return {"candidates": [], "limited": limited}
+        semaphore = asyncio.Semaphore(4)
+
+        async def sample(series: DocumentSeries) -> tuple[DocumentSeries, list[dict], bool]:
+            ids = series.document_ids[-200:]
+            async with semaphore:
+                page = await client.list_document_page(
+                    page_size=4,
+                    ordering="-created,-id",
+                    scope_params={"id__in": ",".join(str(item) for item in ids)},
+                )
+            items = [item for item in page.results if item.get("correspondent") == correspondent_id]
+            return series, items, len(items) < len(series.document_ids)
+
+        samples = await asyncio.gather(*(sample(series) for series in sampled_series))
+        limited = limited or any(incomplete for _, _, incomplete in samples)
+        raw_by_id = {int(current["id"]): current}
+        for _, items, _ in samples:
+            raw_by_id.update({int(item["id"]): item for item in items})
+        schema = await PaperlessMetadataResolver(client).resolve(
+            (MetadataFieldKey.ACCOUNT_IDENTIFIER, MetadataFieldKey.INVOICE_NUMBER)
+        )
+        records = await _records_with_accounts(client, list(raw_by_id.values()), {}, {}, {}, schema)
+        by_id = {record.id: record for record in records}
+        target = by_id[document_id]
+
+        def invoice_number(item: dict) -> str | None:
+            fields = item.get("custom_fields")
+            if not isinstance(fields, list):
+                return None
+            value = resolve_metadata_value(MetadataFieldKey.INVOICE_NUMBER, fields, schema).value
+            return (
+                str(value).strip().casefold() if value is not None and str(value).strip() else None
+            )
+
+        target_invoice = invoice_number(current)
+        dismissed = database.dismissed_series_suggestions(document_id)
+        candidates = []
+        for series, items, _ in samples:
+            for item in items:
+                evidence = by_id[int(item["id"])]
+                if (
+                    target.document_type_id is not None
+                    and evidence.document_type_id is not None
+                    and target.document_type_id != evidence.document_type_id
+                ):
+                    continue
+                if target.account_identifier and evidence.account_identifier:
+                    if target.account_identifier != evidence.account_identifier:
+                        continue
+                    reasons = ["Matching masked account identifier"]
+                else:
+                    title = normalize_title(target.title)
+                    if (
+                        not title
+                        or title != normalize_title(evidence.title)
+                        or target.document_type_id is None
+                        or target.document_type_id != evidence.document_type_id
+                    ):
+                        continue
+                    reasons = ["Same document type and title pattern"]
+                fingerprint_data = {
+                    "document": document_id,
+                    "modified": current.get("modified"),
+                    "title": target.title,
+                    "type": target.document_type_id,
+                    "date": target.created.isoformat(),
+                    "account": target.account_identifier,
+                    "series": series.id,
+                    "revision": series.membership_revision,
+                    "evidence": evidence.id,
+                    "evidence_modified": item.get("modified"),
+                    "evidence_title": evidence.title,
+                    "evidence_type": evidence.document_type_id,
+                    "evidence_date": evidence.created.isoformat(),
+                    "evidence_account": evidence.account_identifier,
+                    "invoice_match": bool(
+                        target_invoice and target_invoice == invoice_number(item)
+                    ),
+                }
+                fingerprint = hashlib.sha256(
+                    json.dumps(fingerprint_data, sort_keys=True).encode("utf-8")
+                ).hexdigest()
+                if dismissed.get(series.id) != fingerprint:
+                    candidates.append(
+                        {
+                            "series_id": series.id,
+                            "reasons": reasons,
+                            "fingerprint": fingerprint,
+                            "possible_overlap": fingerprint_data["invoice_match"],
+                            "evidence_document": {
+                                "id": evidence.id,
+                                "title": evidence.title,
+                                "created": evidence.created,
+                            },
+                        }
+                    )
+                break
+        return {"candidates": candidates, "limited": limited}
+    finally:
+        database.close()
+        await client.aclose()
+
+
+@router.post("/documents/{document_id}/series-suggestions/{series_id}/dismiss", status_code=204)
+async def dismiss_document_series_suggestion(
+    request: Request,
+    document_id: int,
+    series_id: str,
+    body: SeriesSuggestionDismiss,
+) -> Response:
+    await _validate_series_suggestion(request, document_id, series_id, body.fingerprint)
+    database = _database(request)
+    client = make_paperless_client(request, timeout=30.0)
+    try:
+        series = database.get_series(series_id)
+        if series is None:
+            raise_api_error(404, "document_series_not_found", "Document series not found.")
+        document = await client.get_document(document_id)
+        if document.get("correspondent") != series.source_correspondent_id:
+            raise_api_error(
+                409, "source_membership_conflict", "Document no longer belongs to this source."
+            )
+        database.dismiss_series_suggestion(document_id, series_id, body.fingerprint)
+        return Response(status_code=204)
+    finally:
+        database.close()
+        await client.aclose()
+
+
+async def _validate_series_suggestion(
+    request: Request, document_id: int, series_id: str, fingerprint: str
+) -> None:
+    result = await document_series_suggestions(request, document_id)
+    if not any(
+        candidate["series_id"] == series_id and candidate["fingerprint"] == fingerprint
+        for candidate in result["candidates"]
+    ):
+        raise_api_error(
+            409,
+            "series_suggestion_changed",
+            "This suggestion changed. Refresh and review the current evidence.",
+        )
+
+
+@router.post(
+    "/documents/{document_id}/series-suggestions/{series_id}/confirm", response_model=DocumentSeries
+)
+async def confirm_document_series_suggestion(
+    request: Request, document_id: int, series_id: str, body: SeriesSuggestionDismiss
+) -> DocumentSeries:
+    await _validate_series_suggestion(request, document_id, series_id, body.fingerprint)
+    return await add_series_members(
+        request, series_id, SeriesMembersAdd(document_ids=[document_id])
+    )
+
+
 @router.get("/series/{series_id}/recent-documents")
 async def recent_series_documents(request: Request, series_id: str) -> list[dict]:
     database = _database(request)
@@ -336,6 +535,38 @@ async def recent_series_documents(request: Request, series_id: str) -> list[dict
         ]
     finally:
         await client.aclose()
+
+
+@router.get("/series/{series_id}/coverage-periods", response_model=list[CoveragePeriodReview])
+async def series_coverage_periods(
+    request: Request,
+    series_id: str,
+    as_of: date,
+    horizon_start: date,
+    evaluation_date: date | None = None,
+) -> list[CoveragePeriodReview]:
+    if horizon_start > as_of or (as_of - horizon_start).days > 1098:
+        raise_api_error(
+            422, "invalid_coverage_window", "Choose a period window of at most three years."
+        )
+    database = _database(request)
+    try:
+        if database.get_series(series_id) is None:
+            raise_api_error(404, "document_series_not_found", "Document series not found.")
+        occurrences = database.evaluate_coverage(
+            evaluation_date or as_of, horizon_start, series_id=series_id, horizon_end=as_of
+        )
+        period_documents = database.series_period_documents(series_id)
+        return [
+            CoveragePeriodReview(
+                **occurrence.model_dump(),
+                period_document_ids=period_documents.get(occurrence.period_key, []),
+            )
+            for occurrence in occurrences
+            if occurrence.state != "unmonitored" and occurrence.state != "cancelled"
+        ]
+    finally:
+        database.close()
 
 
 @router.post(
@@ -909,6 +1140,48 @@ async def list_coverage_near_matches(
             )
             for item in documents
         ]
+    finally:
+        database.close()
+        await client.aclose()
+
+
+@router.post(
+    "/coverage/occurrences/{occurrence_id}/confirm-period",
+    response_model=CoverageOccurrence,
+)
+async def confirm_coverage_occurrence_document(
+    request: Request,
+    occurrence_id: str,
+    body: CoveragePeriodConfirmation,
+) -> CoverageOccurrence:
+    database = _database(request)
+    client = make_paperless_client(request, timeout=30.0)
+    try:
+        try:
+            detail = database.get_occurrence_detail(occurrence_id)
+        except (KeyError, ValueError) as exc:
+            _domain_error(exc)
+        document = await client.get_document(body.document_id)
+        if document.get("correspondent") != detail.occurrence.source_correspondent_id:
+            raise_api_error(
+                409,
+                "coverage_document_not_eligible",
+                "The document no longer belongs to this occurrence source.",
+            )
+        try:
+            document_date = date.fromisoformat(
+                str(document.get("created_date") or document.get("created"))[:10]
+            )
+            return database.confirm_occurrence_document(
+                occurrence_id,
+                body.document_id,
+                document_date,
+                body.primary_document_id,
+                body.expected_primary_document_id,
+                body.expected_period_document_ids,
+            )
+        except (KeyError, ValueError) as exc:
+            _domain_error(exc)
     finally:
         database.close()
         await client.aclose()

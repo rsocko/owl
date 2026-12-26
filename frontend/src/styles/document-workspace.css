@@ -2178,6 +2178,22 @@
   color: color-mix(in srgb, var(--success) 60%, var(--text));
 }
 
+.document-workspace-review-summary {
+  padding: .5rem 1rem;
+  background: var(--warning-bg);
+  color: var(--text);
+  font-size: .875rem;
+}
+
+.document-workspace-review-summary summary {
+  cursor: pointer;
+  font-weight: 600;
+}
+
+.document-workspace-review-summary p {
+  margin: .4rem 0;
+}
+
 .document-workspace-frame-tab-content {
   min-height: 0;
   flex: 1;

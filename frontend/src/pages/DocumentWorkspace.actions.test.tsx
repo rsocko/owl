@@ -56,6 +56,7 @@ const {
   relationshipCandidatesMock,
   relationshipDismissalsMock,
   seriesContextMock,
+  seriesSuggestionsMock,
   recentSeriesDocumentsMock,
   addSeriesMembersMock,
   dismissRelationshipMock,
@@ -91,6 +92,7 @@ const {
   relationshipCandidatesMock: vi.fn(),
   relationshipDismissalsMock: vi.fn(),
   seriesContextMock: vi.fn(),
+  seriesSuggestionsMock: vi.fn(),
   recentSeriesDocumentsMock: vi.fn(),
   addSeriesMembersMock: vi.fn(),
   dismissRelationshipMock: vi.fn(),
@@ -105,7 +107,7 @@ const {
 vi.mock('../lib/api', async (importOriginal) => ({
   ...await importOriginal<typeof import('../lib/api')>(),
   endpoints: {
-    documentSources: { seriesContext: seriesContextMock, recentSeriesDocuments: recentSeriesDocumentsMock, addSeriesMembers: addSeriesMembersMock },
+    documentSources: { seriesContext: seriesContextMock, seriesSuggestions: seriesSuggestionsMock, recentSeriesDocuments: recentSeriesDocumentsMock, addSeriesMembers: addSeriesMembersMock },
     actionQueue: {
       status: statusMock,
       actions: actionsMock,
@@ -536,6 +538,7 @@ describe('DocumentWorkspace actions mode', () => {
     relationshipCandidatesMock.mockResolvedValue({ candidates: [] });
     relationshipDismissalsMock.mockResolvedValue({ document_ids: [] });
     seriesContextMock.mockResolvedValue({ correspondent_id: null, series: [] });
+    seriesSuggestionsMock.mockResolvedValue({ candidates: [], limited: false });
     recentSeriesDocumentsMock.mockResolvedValue([]);
     dismissRelationshipMock.mockResolvedValue({});
     restoreRelationshipMock.mockResolvedValue({});
@@ -1386,9 +1389,9 @@ describe('DocumentWorkspace actions mode', () => {
     renderWorkspace();
     await screen.findByRole('heading', { name: 'Utility bill' });
     fireEvent.click(screen.getByRole('tab', { name: /^Related(?:,|$)/ }));
-    fireEvent.click(await screen.findByText('Choose or manage a series'));
+    fireEvent.click(await screen.findByText('Choose another series'));
     fireEvent.change(await screen.findByLabelText('Recurring series for current document'), { target: { value: 's1' } });
-    fireEvent.click(screen.getByRole('button', { name: 'Add document' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Confirm membership' }));
     await waitFor(() => expect(addSeriesMembersMock).toHaveBeenCalledWith('s1', [101]));
     expect(await screen.findByRole('link', { name: 'Utility statements' })).toHaveAttribute('href', '#/coverage/series/s1');
   });
@@ -1537,11 +1540,9 @@ describe('DocumentWorkspace actions mode', () => {
     renderWorkspace();
     await screen.findByRole('heading', { name: 'Utility bill' });
     fireEvent.click(screen.getByRole('tab', { name: /^Related(?:,|$)/ }));
-    expect(await screen.findByText(/Possible series:/)).toHaveTextContent('Utility statements');
     await runDuplicateScan();
     const type = await screen.findByLabelText('Relationship type for Prior bill');
     await waitFor(() => expect(type.closest('.related-relationship-select')).toHaveTextContent('Possible duplicate'));
-    expect(screen.queryByText(/Possible series:/)).not.toBeInTheDocument();
     fireEvent.keyDown(type, { key: 'ArrowDown', code: 'ArrowDown' });
     fireEvent.click(screen.getByRole('option', { name: 'Add to recurring series' }));
     fireEvent.click(screen.getByRole('button', { name: 'Add to series' }));
