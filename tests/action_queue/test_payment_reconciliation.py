@@ -1011,6 +1011,11 @@ def test_ranked_alternatives_are_reviewable_without_overriding_the_selected_matc
     ]
     assert projection["search_context"]["eligible_account_count"] == 3
     assert projection["search_context"]["candidate_pool_size"] == 18
+    assert projection["search_context"]["due_date"] == "2026-10-20"
+    assert projection["search_context"]["bill_date"] == "2026-10-10"
+    action.due_date = date(2026, 11, 20)
+    db.commit()
+    assert service.payment_projection(action.id)["search_context"]["due_date"] == "2026-10-20"
     evidence = db.query(PaymentEvidence).order_by(PaymentEvidence.rank).all()
     assert [item.transaction_ref for item in evidence] == [
         "transaction-selected",

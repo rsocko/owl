@@ -1,4 +1,4 @@
-import { formatApiDateTime, parseApiDate } from '../lib/dateTime';
+import { formatApiDateTime, formatTransactionDate, parseApiDate } from '../lib/dateTime';
 import * as Popover from '@radix-ui/react-popover';
 import { Check, ChevronDown, CircleDollarSign, ExternalLink, History, Icon, Link2, MoreHorizontal, Plus, ReceiptText, RefreshCw, Tag, X } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
@@ -20,6 +20,7 @@ import {
 import CurrencyInput from './CurrencyInput';
 import ActionTypeBadge from './ActionTypeBadge';
 import DocumentPaymentEvidencePanel, { type DocumentPaymentSeed } from './DocumentPaymentEvidencePanel';
+import PaymentTransactionDate from './PaymentTransactionDate';
 import DocumentRelationshipsPanel, { type PaymentInboxDocument, type PaymentReceiptSummary } from './DocumentRelationshipsPanel';
 import DocumentNotesHistory from './DocumentNotesHistory';
 import DocumentViewerModal from './DocumentViewerModal';
@@ -68,6 +69,8 @@ interface LinkedPaymentEvidence {
 }
 
 interface PaymentSearchContext {
+  due_date?: string | null;
+  bill_date?: string | null;
   window_start?: string | null;
   window_end?: string | null;
   amount_tolerance?: number | null;
@@ -182,13 +185,6 @@ function formatDate(value?: string | null) {
   const parsed = parseApiDate(value);
   if (Number.isNaN(parsed.getTime())) return value;
   return parsed.toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' });
-}
-
-function formatTransactionDate(value?: string | null) {
-  if (!value) return 'Not provided';
-  const parsed = parseApiDate(value);
-  if (Number.isNaN(parsed.getTime())) return value;
-  return parsed.toLocaleDateString('en-US', { month: 'numeric', day: 'numeric', year: 'numeric' });
 }
 
 function formatCurrency(value?: number | null, currency = 'USD') {
@@ -1282,7 +1278,7 @@ function PaymentCheckPanel({
                 <dl className="payment-candidate">
                   <div><dt>Payee</dt><dd>{item.payee || 'Payee not provided'}{item.match_reasons?.includes('payee_exact') ? <Check className="payment-exact" size={14} aria-label="Exact payee" /> : item.match_reasons?.some((reason) => reason === 'payee_strong' || reason === 'payee_partial') ? <Icon iconNode={[['path', { d: 'M4 14c4-8 12 8 16-4', key: 'similar' }]]} className="payment-similar" size={14} role="img" aria-label={item.match_reasons.includes('payee_strong') ? 'Similar payee (strong)' : 'Similar payee (partial)'} /> : null}{item.recorded ? <span className="payment-recorded">Recorded</span> : null}</dd></div>
                   <div><dt>Amount</dt><dd>{item.amount == null ? 'Not provided' : formatCurrency(item.amount, item.currency || 'USD')}{item.match_reasons?.includes('amount_exact') ? <Check className="payment-exact" size={14} aria-label="Exact amount" /> : null}</dd></div>
-                  <div><dt>Date</dt><dd>{formatTransactionDate(item.transaction_date)}{item.match_reasons?.includes('date_exact') ? <Check className="payment-exact" size={14} aria-label="Exact date" /> : null}{item.status !== 'posted' ? <><br />{item.status || 'unknown'}</> : null}</dd></div>
+                  <div><dt>Date</dt><dd><PaymentTransactionDate value={item.transaction_date} dueDate={searchContext?.due_date} documentDate={searchContext?.bill_date}>{item.match_reasons?.includes('date_exact') ? <Check className="payment-exact" size={14} aria-label="Exact date" /> : null}{item.status !== 'posted' ? <><br />{item.status || 'unknown'}</> : null}</PaymentTransactionDate></dd></div>
                   <div><dt>Account</dt><dd>
                     {item.account_display_name && item.account_display_name.length > 22 ? (
                       <details className="payment-account-name">
