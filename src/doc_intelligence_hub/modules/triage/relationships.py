@@ -147,6 +147,10 @@ def _document_text(metadata: dict[str, Any]) -> str:
 def classify_document_role(metadata: dict[str, Any]) -> str | None:
     title = str(metadata.get("title") or "")
     document_type = str(metadata.get("document_type_name") or metadata.get("doc_type") or "")
+    if document_type.strip().casefold() == "check - paid":
+        return "receipt"
+    if document_type.strip().casefold() == "check - received":
+        return "received_check"
     content = " ".join(str(metadata.get(key) or "") for key in ("summary", "content", "text"))
     if _RECEIPT_PATTERN.search(title):
         return "receipt"
@@ -274,7 +278,13 @@ def classify_related_notice(
             reason_codes=tuple(dict.fromkeys([*reasons, "payment_evidence"])),
             priority_adjustment=0,
             priority_explanation="No relationship priority adjustment",
-            auto_create=confidence >= AUTOMATIC_CONFIDENCE_THRESHOLD,
+            auto_create=(
+                confidence >= AUTOMATIC_CONFIDENCE_THRESHOLD
+                and all(
+                    str(item.get("document_type_name") or "").strip().casefold() != "check - paid"
+                    for item in (left, right)
+                )
+            ),
         )
 
     left_date, right_date = _parse_date(left), _parse_date(right)
@@ -707,7 +717,13 @@ def confirm_payment_evidence_relationship(relationship_id: str) -> dict[str, Any
             return None
         reasons = json.loads(relationship.reason_codes_json or "[]")
         if relationship.relationship_type != "supports" or not any(
-            reason in {"payment_evidence", "possible_payment_receipt", "check_number_match"}
+            reason
+            in {
+                "payment_evidence",
+                "possible_payment_receipt",
+                "possible_paid_check",
+                "check_number_match",
+            }
             for reason in reasons
         ):
             raise ValueError("relationship_not_payment_evidence")

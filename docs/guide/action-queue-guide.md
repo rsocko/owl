@@ -195,8 +195,48 @@ edit takes precedence after refresh, while correction records remain historical.
 Automated enrichment does not overwrite a recorded user correction.
 
 When payment evidence is opened, a user-linked document whose Paperless document
-type is Receipt is also recorded as payment evidence. Previously excluded or
-payment-dismissed documents are not automatically re-linked.
+type is Receipt or Check - Paid is also recorded as payment evidence. Check - Received
+is not outgoing payment evidence. Suggestions for paid checks favor matching
+correspondent, amount, and nearby date; missing or conflicting details require
+review. When Tyrion supports bill-match v4, OWL can use a check number inferred
+from the bank's transaction description, including after the payee is renamed.
+Older versions can still recognize a check number in the displayed payee. A
+check number alone does not establish a transaction match. Previously excluded
+or payment-dismissed documents are not automatically re-linked.
+When a confirmed linked paid check has the same number in its title, OWL also
+flags the transaction for review without changing Tyrion's score or recording a
+match. Check reuse, the account, amount, and date still need review.
+
+With a compatible Tyrion deployment, an operator can enable check transaction
+write-back with `OWL_TYRION_CHECK_WRITEBACK_ENABLED=true` (default: disabled).
+Configure the Tyrion bill-matching connection and API token first. On a PAY action,
+open **Update Tyrion transaction from a paid check**, choose a recorded posted
+transaction and a linked, confirmed **Check - Paid**, and review the current
+transaction and check. Updating the Monarch payee and attaching the check are
+separate, explicitly confirmed actions. Payee changes can affect categorization
+or rules. Attachments are copied directly to the chosen transaction; Paperless
+remains the original. Only PDF, JPEG, and PNG files up to 2 MiB are accepted.
+Linking or matching evidence never starts either write.
+OWL does not provide per-user authentication for this interface; restrict access
+to the OWL service with your trusted network or authenticated reverse proxy.
+Browser requests for check write-back must be same-origin. Configure the proxy
+to forward the external scheme and host correctly.
+
+OWL records each operation before sending it. If the result is unknown, check
+the operation's status and inspect Monarch directly; ensure the original request
+is no longer processing before submitting a replacement or recording an outcome.
+An inspection alone cannot prove that a request is no longer in flight. You may
+then record an explicit **operator
+assertion** of the observed outcome. That assertion is not independent
+verification. If Tyrion cannot find the operation, OWL keeps it unresolved:
+a missing record is not proof that an earlier request cannot still arrive.
+A prepared operation that has not been submitted can be cancelled.
+Restoring an earlier OWL or Tyrion journal backup can lose this history, so
+inspect Monarch before sending again after a restore. Changes to the configured
+Tyrion connection require restoring the original connection to reconcile its
+pending operations. Tyrion checks the transaction before writing, but Monarch
+does not provide an atomic compare-and-swap; another editor can still race the
+write. None of these operations completes the PAY action.
 
 Choose **Check for duplicates** in the Related tab's **Suggested** section to compare the current document
 with Paperless documents, including their Action Queue items. Matches use identical

@@ -25,6 +25,7 @@ from doc_intelligence_hub.api.routers import (
     analysis,
     analysis_invalidation,
     check_extraction,
+    check_writeback,
     covered_dates,
     dashboard,
     document_sources,
@@ -136,6 +137,13 @@ class HubSettings(BaseSettings):
         validation_alias=AliasChoices(
             "tyrion_bill_matching_connector_ref",
             "OWL_TYRION_BILL_MATCHING_CONNECTOR_REF",
+        ),
+    )
+    tyrion_check_writeback_enabled: bool = Field(
+        default=False,
+        validation_alias=AliasChoices(
+            "tyrion_check_writeback_enabled",
+            "OWL_TYRION_CHECK_WRITEBACK_ENABLED",
         ),
     )
     host: str = "0.0.0.0"
@@ -506,6 +514,7 @@ def create_app(settings: HubSettings | None = None) -> FastAPI:
     app.include_router(covered_dates.router)
     app.include_router(receipt_intake.router)
     app.include_router(payment_reconciliation.router)
+    app.include_router(check_writeback.router)
 
     @app.get("/", include_in_schema=False)
     async def index() -> FileResponse:

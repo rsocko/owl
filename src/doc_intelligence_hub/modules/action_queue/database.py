@@ -10,12 +10,14 @@ from sqlalchemy import (
     Date,
     DateTime,
     Float,
+    Index,
     Integer,
     String,
     Text,
     UniqueConstraint,
     create_engine,
     event,
+    text,
 )
 from sqlalchemy.orm import DeclarativeBase, Session, sessionmaker
 
@@ -339,6 +341,54 @@ class PaymentRelationshipEvent(Base):
     source_revision = Column(String, nullable=True)
     expected_revision = Column(Integer, nullable=True)
     created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+
+
+class CheckWritebackOperation(Base):
+    """Durable, privacy-bounded record of a reviewed transaction write."""
+
+    __tablename__ = "check_writeback_operations"
+    __table_args__ = (
+        Index(
+            "uq_check_writeback_unresolved",
+            "connector_ref",
+            "transaction_ref",
+            "kind",
+            unique=True,
+            sqlite_where=text("state IN ('preparing', 'submitting', 'unknown')"),
+            postgresql_where=text("state IN ('preparing', 'submitting', 'unknown')"),
+        ),
+        Index(
+            "uq_check_writeback_attachment",
+            "connector_ref",
+            "transaction_ref",
+            "document_id",
+            unique=True,
+            sqlite_where=text(
+                "kind = 'attachment' AND state IN "
+                "('preparing', 'submitting', 'unknown', 'succeeded', 'asserted_attached')"
+            ),
+            postgresql_where=text(
+                "kind = 'attachment' AND state IN "
+                "('preparing', 'submitting', 'unknown', 'succeeded', 'asserted_attached')"
+            ),
+        ),
+    )
+
+    id = Column(String, primary_key=True)
+    action_id = Column(Integer, nullable=False, index=True)
+    evidence_id = Column(String, nullable=False)
+    document_id = Column(Integer, nullable=False)
+    connector_ref = Column(String, nullable=False)
+    transaction_ref = Column(String, nullable=False)
+    authority_digest = Column(String, nullable=False)
+    request_digest = Column(String, nullable=False)
+    kind = Column(String, nullable=False)
+    state = Column(String, nullable=False)
+    error_code = Column(String, nullable=True)
+    reconciliation_outcome = Column(String, nullable=True)
+    reconciliation_basis = Column(String, nullable=True)
+    created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+    updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow, nullable=False)
 
 
 class PaymentEvidenceGeneration(Base):
@@ -716,6 +766,9 @@ def _migrate_missing_columns(engine):
     inspector = sa_inspect(engine)
 
     _expected_additions: dict[str, list[tuple[str, str]]] = {
+        "check_writeback_operations": [
+            ("authority_digest", "TEXT"),
+        ],
         "obligations": [
             ("expected_amount_minor", "INTEGER"),
             ("currency", "TEXT"),
