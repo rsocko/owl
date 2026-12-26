@@ -14,6 +14,37 @@ related:
 
 # Document Sources, Expectations, and Coverage
 
+## Current prototype direction
+
+The connected mockups now present **one series** with documents and optional
+series settings: schedule, alerts, recognition and where to obtain documents.
+A series can start empty, and a one-time expected document uses the same
+setup. Membership and matching a document to a period remain separate
+decisions. Users do not create or edit a separate expectation.
+
+The underlying production implementation still has distinct series and
+expectation records, including source-level expectations without a series.
+The older decision and technical model below describe that implementation and
+must not be read as the new user-facing design. Migration needs an explicit,
+lossless plan for existing standalone expectations and multiple policies;
+do not silently discard or merge them.
+
+The directory shows older correspondents by default, after more recent ones
+within each group. Correspondents explicitly marked no series expected are
+hidden by default but remain discoverable by filter. Correspondent review
+supports a note, revisit date, impact review and manual reopening. The Tyrion
+relationships view illustrates account and obligation review, source-only or
+multiple series links, deferral and no-relationship decisions.
+
+All attention defaults to actionable items; its Show filter also exposes the
+illustrative coverage states, including matched, late, upcoming, unmonitored
+and cancelled. Correspondent, kind and importance filters combine with Show.
+Recovery shows where to obtain the document. Membership
+correction has a contextual before/after preview; applying that new flow is
+not implemented in the mockup. Candidate dismissal and a reversible
+document-level not-recurring decision have different scopes. Wizard choices
+last only while the workflow is open, including Back and retry.
+
 ## Decision
 
 OWL will replace the current Correspondent Review and statement-only monitoring
@@ -34,6 +65,111 @@ The approved interaction references are:
 - [Document Sources](../../mockups/sources-expectations/index.html)
 - [Expectation Setup](../../mockups/sources-expectations/expectation-setup.html)
 - [Document Coverage](../../mockups/sources-expectations/document-coverage.html)
+
+### Proposed simplified setup (not approved for production replacement)
+
+The [guided expectation prototype](../../../mockups/sources-expectations/guided-series.html)
+explores Describe, Review matches, and Confirm, with optional advanced policy
+controls. Its separate **Feature map / change rationale** inventories the
+existing source, signal, membership, policy, acquisition, and coverage
+capabilities and explains what is retained, moved, or newly proposed.
+
+The scenario selector is a design-review tool, not a product archive selector.
+All documents, period assignments, saves, retrievals, and coverage outcomes are
+synthetic; unfinished choices remain only while setup is open. No production code or
+Paperless metadata changes. Natural-language descriptions do not call an LLM.
+Candidates are newest-first within relevance tiers, with receipts below
+statements and related records unless receipts are explicitly requested.
+Account suffixes remain evidence, not unique identities; separate-series
+proposals require individual review.
+
+Replacing the current setup navigation remains conditional on feature parity
+and reliable period preservation, calendar evaluation, single-counted grace,
+and recoverable series/policy/link mutations. The prototype does not repair or
+prove those production behaviors. Focused membership editing and coverage
+recovery remain separate workspaces.
+
+### Proposed connected correspondent workspace
+
+The [Correspondents and Series mockup](../../../mockups/sources-expectations/correspondents.html)
+extends that same wizard rather than introducing a competing setup pattern.
+Correspondents is the landing view. Each correspondent shows its own actionable
+attention items; **All attention** aggregates those same items, grouped by series.
+Timelines appear only inside a correspondent, with monthly, quarterly, annual and one-time
+scales. The previous Sources and Coverage mockups remain available for comparison.
+Production routes are unchanged.
+
+The design interview selected:
+
+- correspondent-first navigation, useful for setup and ongoing review;
+- an actionable list, with timelines only inside a correspondent; and
+- suggested matching plus reviewed rules and bulk decisions with impact preview.
+
+The directory groups by category, review state or recent activity, and filters
+by category, review or monitoring, activity type and activity date. Warnings
+include source and series issues, pending setup and due-soon periods;
+correspondent review and at-least-one-monitored-series are separate filters.
+Received documents may be assigned, suggested or unassigned. In the prototype,
+type and date must match the same shown event, using the synthetic as-of date;
+the filters select correspondents rather than individual series. Archive document counts are not
+reviewed-member counts. Each correspondent lists its series directly, with
+series-specific missing, overlap, match and monitoring/setup statuses. A
+correspondent-level review remains distinct. "No issues shown" means only
+that this prototype has no shown issue, not that coverage has been verified.
+Latest document arrivals, possible payments, posted
+payment evidence and operator-confirmed paid actions are separate signals.
+Payment matching never completes a PAY action or fulfills a document period.
+Unknown payment or notification evidence must not be presented as absent.
+
+One **Analyze documents** action offers all shown fixture documents, selected
+documents (including hidden selections), or recent documents. Optional account
+OCR belongs in that same scoped action. Analysis produces reviewed suggestions,
+not automatic series membership, account identity, metadata writes or policy
+confirmation. Failure preserves the scope for retry. Existing members remain
+intact; account/type/period conflicts block confident assignment. All analysis
+is synthetic, including rules and acquisition outcomes. Document titles are
+displayed and searchable but do not influence this prototype's suggestions.
+The proposed implementation should likewise exclude titles from matching, or
+give them negligible weight if a justified use emerges; production behavior
+has not been established by this prototype.
+
+Issue coverage is documented in the mockup's **Design decisions** view:
+[#477](https://github.com/rsocko/owl/issues/477) visual series/evidence,
+[#476](https://github.com/rsocko/owl/issues/476) scoped cleanup and renewed activity,
+[#475](https://github.com/rsocko/owl/issues/475) cadence timelines,
+[#474](https://github.com/rsocko/owl/issues/474) invoice matching suggestions,
+[#455](https://github.com/rsocko/owl/issues/455) readable names,
+[#454](https://github.com/rsocko/owl/issues/454) user-led setup,
+[#453](https://github.com/rsocko/owl/issues/453) delivery metadata, and
+[#439](https://github.com/rsocko/owl/issues/439) correspondent category.
+The proposed correspondent category affects OWL grouping only by default. A
+separate, explicit option previews adding a named Paperless tag to the
+correspondent's existing documents, without removing tags or automatically
+tagging future documents. The prototype only simulates this writeback. Neither
+category nor tag establishes a payment/payee relationship.
+
+Starting from a Tyrion financial account proposes an account-to-Paperless
+correspondent relationship for review before expectation setup. It is not a
+Tyrion or Monarch payee-to-correspondent mapping; that would be a separate,
+not-yet-modeled relationship.
+
+Production gates remain: preserve period metadata on membership edits, validate
+calendar evaluation and single-counted grace, define durable category/rule and
+delivery metadata storage, integrate real Action Review/payment evidence, and
+make multi-series/policy/link mutations recoverable. Navigation links prefill
+the existing wizard but do not share mutable prototype state between pages.
+
+The Inbox/document-first assignment study and this source-first study share
+**Confirm membership** for accepting a suggested series assignment.
+**Choose another** selects a destination for an unassigned document;
+**Reassign** changes an existing membership; **Dismiss suggestion** is
+candidate-scoped, not a declaration that no series is relevant.
+Membership confirmation does not fulfill coverage. A separate **Confirm period
+match** step chooses a confirmed qualifying member as primary evidence for one
+occurrence. Overlapping evidence can remain, while the period counts once.
+Primary designation and multi-document coverage are proposed UX semantics,
+not claims about the current backend. Document-first and multi-document review
+remain different entry points, with shared verbs and consequences.
 
 ## Why the current model must change
 
