@@ -9,6 +9,7 @@ import CorrectionHistory from './pages/CorrectionHistory';
 import DocumentCoverage from './pages/DocumentCoverage';
 import DocumentSeriesDetail from './pages/DocumentSeriesDetail';
 import DocumentSources from './pages/DocumentSources';
+import Correspondents from './pages/Correspondents';
 import ExpectationSetup from './pages/ExpectationSetup';
 import EobWorkspace from './pages/EobWorkspace';
 import DocumentWorkspace from './pages/DocumentWorkspace';
@@ -112,6 +113,8 @@ function AppShell() {
             <Route path="/sources" element={<DocumentSources />} />
             <Route path="/sources/:correspondentId" element={<DocumentSources />} />
             <Route path="/sources/:correspondentId/expectations/new" element={<ExpectationSetup />} />
+            <Route path="/correspondents-home" element={<Correspondents />} />
+            <Route path="/attention" element={<Correspondents attention />} />
             <Route path="/correspondents" element={<LegacySourceRedirect />} />
             <Route path="/correspondents/:correspondentId" element={<LegacySourceRedirect />} />
             <Route path="/eob" element={<EobWorkspace />} />

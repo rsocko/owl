@@ -152,6 +152,13 @@ beforeEach(() => {
 });
 
 describe('Document Sources', () => {
+  it('keeps multiple schedules on one series independently reviewable', async () => {
+    mockLoadedData({ expectations: [expectation, { ...expectation, id: 'expectation-2', name: 'Annual statement', status: 'suggested' }] });
+    renderPage('/sources/41');
+    expect(await screen.findByRole('button', { name: /Review Checking statement \(Confirmed\)/ })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /Review Annual statement \(Suggested\)/ })).toBeInTheDocument();
+  });
+
   it('keeps the queue visible while source data loads and shows useful evidence afterward', async () => {
     let resolveSources!: (value: DocumentSource[]) => void;
     vi.mocked(endpoints.documentSources.list).mockReturnValue(new Promise((resolve) => { resolveSources = resolve; }));

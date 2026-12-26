@@ -909,7 +909,7 @@ function SourceEvidence({
               {evidenceLoading ? <p role="status">Loading reviewed document evidence…</p> : null}
               {evidenceError ? <p role="alert">{evidenceError}</p> : null}
               {sourceSeries.map((item) => {
-                const expectation = sourceExpectations.find((candidate) => candidate.series_id === item.id);
+                const policies = sourceExpectations.filter((candidate) => candidate.series_id === item.id);
                 const samples = item.document_ids.slice(0, 4).flatMap((id) => {
                   const document = evidenceDocuments.find((document) => document.id === id);
                   return document ? [document] : [];
@@ -922,8 +922,8 @@ function SourceEvidence({
                         <h4>{item.name}</h4>
                         <p>{item.document_ids.length} reviewed {item.document_ids.length === 1 ? 'document' : 'documents'}{item.discriminator ? ` · ${item.discriminator}` : ''}</p>
                       </div>
-                      <span className={`source-series-status ${expectation?.status === 'confirmed' ? 'confirmed' : ''}`}>
-                        {expectation?.status === 'confirmed' ? humanize(expectation.expectation_mode) : 'Needs policy'}
+                      <span className={`source-series-status ${policies.some((policy) => policy.status === 'confirmed') ? 'confirmed' : ''}`}>
+                        {policies.length ? `${policies.length} ${policies.length === 1 ? 'schedule' : 'schedules'}` : 'Needs policy'}
                       </span>
                     </div>
                     <div className="source-document-strip" aria-label={`Representative Paperless evidence for ${item.name}`}>
@@ -935,9 +935,13 @@ function SourceEvidence({
                       <span>Series revisions do not rewrite expectation policy.</span>
                       <div className="source-series-footer-actions">
                         <Link to={`/coverage/series/${item.id}`}>Edit membership</Link>
-                        <Button variant={expectation ? 'default' : 'primary'} onClick={() => onConfigure(item.id, expectation?.id)}>
-                          {expectation ? 'Review expectation' : 'Configure expectation'} <ChevronRight />
-                        </Button>
+                        {policies.length ? policies.map((policy) => (
+                          <Button key={policy.id} onClick={() => onConfigure(item.id, policy.id)}>
+                            Review {policy.name} ({humanize(policy.status)}) <ChevronRight />
+                          </Button>
+                        )) : <Button variant="primary" onClick={() => onConfigure(item.id)}>
+                          Configure expectation <ChevronRight />
+                        </Button>}
                       </div>
                     </footer>
                   </article>

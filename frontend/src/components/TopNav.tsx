@@ -25,6 +25,8 @@ const NAV_ENTRIES: NavEntry[] = [
     label: 'Documents',
     items: [
       { to: '/document-views', label: 'Document Views' },
+      { to: '/correspondents-home', label: 'Correspondents' },
+      { to: '/attention', label: 'All attention' },
       { to: '/sources', label: 'Document Sources' },
       { to: '/coverage', label: 'Document Coverage' },
       { to: '/corrections', label: 'Corrections' },

@@ -113,7 +113,10 @@ Correspondents is the landing view. Each correspondent shows its own actionable
 attention items; **All attention** aggregates those same items, grouped by series.
 Timelines appear only inside a correspondent, with monthly, quarterly, annual and one-time
 scales. The previous Sources and Coverage mockups remain available for comparison.
-Production routes are unchanged.
+Production also offers a real-data directory at `/correspondents-home` and an
+initial coverage-and-review attention view at `/attention`. The existing Sources
+and Coverage routes remain available; the new views do not yet replace them or
+implement all prototype interactions.
 
 The design interview selected:
 
