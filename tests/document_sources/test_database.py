@@ -2,6 +2,7 @@ import json
 import sqlite3
 from concurrent.futures import ThreadPoolExecutor
 from datetime import date
+from threading import Barrier
 
 import pytest
 
@@ -983,6 +984,8 @@ def test_guided_setup_attachment_rollback_and_history(tmp_path, monkeypatch) -> 
         database.close()
 
 
+@pytest.mark.parametrize("frequency", ["quarterly", "annual"])
+@pytest.mark.parametrize("monitoring_mode", ["none", "presence"])
 def test_guided_attachment_preserves_existing_cadence_and_evaluated_history(
     tmp_path, frequency, monitoring_mode
 ) -> None:
@@ -1168,8 +1171,13 @@ def test_attach_standalone_preserves_policy_links_and_coverage_history(tmp_path)
             as_of=date(2026, 12, 1), horizon_start=date(2026, 1, 1)
         )
         assert next(item for item in reevaluated if item.id == fulfilled.id).fulfilled_document_id == 501
+        with pytest.raises(ValueError, match="confirmed document"):
+            database.reassign_occurrence_document(
+                fulfilled.id, 102, date(2026, 1, 17), as_of=date(2026, 12, 1)
+            )
         reassigned = database.reassign_occurrence_document(
-            fulfilled.id, 102, date(2026, 1, 17), as_of=date(2026, 12, 1)
+            fulfilled.id, 102, date(2026, 1, 17), as_of=date(2026, 12, 1),
+            replace_existing=True,
         )
         assert reassigned.fulfilled_document_id == 102
 
