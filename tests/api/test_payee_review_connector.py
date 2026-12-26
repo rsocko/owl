@@ -164,9 +164,7 @@ def test_correspondent_payee_suggestions_require_explicit_review_but_not_mc_auth
     assert result["suggestions"] == []
     assert result["dismissed"][0]["candidate_id"] == item["id"]
     assert (
-        client.post(
-            confirm, json={**body, "document_decision": "documents_expected"}
-        ).status_code
+        client.post(confirm, json={**body, "document_decision": "documents_expected"}).status_code
         == 409
     )
     assert client.delete(f"{dismiss}/name_only").json()["restored"] == 1
@@ -178,9 +176,7 @@ def test_correspondent_payee_suggestions_require_explicit_review_but_not_mc_auth
         "document_decision": "documents_expected",
     }
     assert client.post(confirm, json=stale).status_code == 409
-    confirmed = client.post(
-        confirm, json={**body, "document_decision": "documents_expected"}
-    )
+    confirmed = client.post(confirm, json={**body, "document_decision": "documents_expected"})
     assert confirmed.status_code == 200, confirmed.text
     assert confirmed.json()["document_decision"] == "documents_expected"
     assert client.get(path).json()["suggestions"] == []
