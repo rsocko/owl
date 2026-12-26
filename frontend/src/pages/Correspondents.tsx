@@ -179,7 +179,7 @@ export default function Correspondents({ attention = false }: { attention?: bool
         <label>Show correspondents<select value={show} onChange={(event) => setShow(event.target.value)}><option value="">Current and older</option><option value="attention">With warnings or review</option><option value="review">Correspondent review needed</option><option value="monitored">At least one monitored series</option><option value="not_expected">No series expected</option></select></label>
         <label>Evidence recorded on or after<input type="date" value={activityDate} onChange={(event) => setActivityDate(event.target.value)} /></label>
       </div>
-      <p className="correspondents-hint">Categories are stored in OWL only. Latest activity is the last recorded source evidence, not a payment or notification history. Coverage uses the last 12 months and the current evaluation.</p>
+      <p className="correspondents-hint">Categories are stored in OWL only. Latest activity sorts by when source evidence was recorded, not the newest document date. Series membership changes, relationship changes and scheduled revisits can also update it; missing counts do not affect the sort. Coverage uses the last 12 months and the current evaluation.</p>
       {coverageError && show === 'attention' ? <p className="correspondents-hint">Coverage warnings are unavailable; this filter shows source and schedule reviews only.</p> : null}
       {visibleSources.length === 0 ? <p className="correspondents-empty">No correspondents match these filters.</p> : null}
       {sourceGroups.map(([heading, sources]) => {

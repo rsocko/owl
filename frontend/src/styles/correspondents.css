@@ -79,9 +79,11 @@
 .correspondent-settings-summary-heading { display: flex; justify-content: space-between; align-items: start; gap: 1rem; }
 .correspondent-detail .correspondent-settings-summary-heading h2 { margin: 0; }
 .correspondent-settings-summary-heading p { margin: .2rem 0 0; }
+.correspondent-settings-edit { display: inline-flex; align-items: center; gap: .3rem; }
 .correspondent-settings-summary dl { margin: .75rem 0; }
 .correspondent-settings-summary dl > div { display: grid; gap: .2rem; padding: .6rem 0; border-top: 1px solid var(--border); }
 .correspondent-settings-summary dt { color: var(--text-muted); font-size: .78rem; }
+.correspondent-decision-label { display: flex; flex-wrap: wrap; align-items: baseline; gap: .25rem .75rem; }
 .correspondent-settings-summary dd { margin: 0; font-size: .85rem; font-weight: 650; }
 .correspondent-settings-dialog { width: min(46rem, calc(100% - 2rem)); max-height: calc(100% - 2rem); padding: 1.25rem; border: 1px solid var(--border); border-radius: .65rem; color: var(--text); background: var(--card); overflow-y: auto; }
 .correspondent-settings-dialog::backdrop { background: rgb(0 0 0 / 55%); }
