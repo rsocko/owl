@@ -1,4 +1,4 @@
-import { humanize, type DocumentExpectation, type DocumentSeries, type DocumentSource, type ExternalSignal, type SourceDocument } from './documentSources';
+import { humanize, type DocumentSeries, type DocumentSource, type ExternalSignal, type SourceDocument } from './documentSources';
 import { correspondentTarget } from './routeTargets';
 
 export function relationshipTarget(sourceId: number, signalId?: string) {
@@ -30,24 +30,16 @@ export function matchingAccountSuffix(document: SourceDocument, suffix: string) 
 }
 
 export function relationshipContext(
-  signal: ExternalSignal, source: DocumentSource, series: DocumentSeries[], policies: DocumentExpectation[],
+  signal: ExternalSignal, source: DocumentSource, series: DocumentSeries[],
 ) {
   const relationship = signal.relationship?.source_correspondent_id === source.correspondent_id
     && signal.relationship.signal_id === signal.id ? signal.relationship : null;
-  const linkedPolicies = policies.filter((policy) => policy.source_correspondent_id === source.correspondent_id
-    && relationship?.expectation_ids.includes(policy.id));
-  const targetIds = new Set([
-    ...(relationship?.series_ids ?? []),
-    ...linkedPolicies.filter((policy) => policy.status === 'confirmed' && policy.series_id).map((policy) => policy.series_id),
-  ]);
+  const targetIds = new Set(relationship?.series_ids ?? []);
   const linkedSeries = series.filter((item) => item.source_correspondent_id === source.correspondent_id && targetIds.has(item.id));
-  const standalone = linkedPolicies.filter((policy) => policy.status === 'confirmed' && !policy.series_id && policy.expectation_mode !== 'not_expected');
-  const scheduleOptOut = linkedPolicies.some((policy) => policy.status === 'confirmed' && policy.expectation_mode === 'not_expected');
-  const missingLinks = Boolean(relationship && (relationship.expectation_ids.some((id) => !linkedPolicies.some((policy) => policy.id === id))
-    || [...targetIds].some((id) => !linkedSeries.some((item) => item.id === id))));
+  const missingLinks = [...targetIds].some((id) => !linkedSeries.some((item) => item.id === id));
   const canStart = signal.active && signal.kind === 'accountStatementCandidate' && relationship?.resolution === 'linked'
     && source.lifecycle === 'active' && source.disposition !== 'no_series_expected' && source.disposition !== 'ignored_retired'
-    && !linkedSeries.length && !standalone.length && !scheduleOptOut && !missingLinks;
+    && !linkedSeries.length && !missingLinks;
   const status = !signal.active ? 'Inactive' : relationship?.resolution === 'not_expected' ? 'No documents expected'
     : relationship?.resolution === 'linked' ? 'Linked'
       : relationship?.resolution === 'deferred' ? 'Deferred' : 'Suggested';
@@ -55,12 +47,10 @@ export function relationshipContext(
     : relationship?.resolution === 'not_expected' ? 'Saved decision for this signal'
       : missingLinks ? 'Some saved links are unavailable'
         : linkedSeries.length ? (linkedSeries.length === 1 ? 'Linked to a reviewed series' : `Linked to ${linkedSeries.length} reviewed series`)
-          : standalone.length ? 'Linked to a reviewed schedule without a series'
-            : scheduleOptOut ? 'Linked schedule marked not expected'
-              : canStart ? 'No reviewed series linked yet'
+          : canStart ? 'No reviewed series linked yet'
                 : relationship?.resolution === 'linked' && source.disposition === 'no_series_expected' ? 'Correspondent marked no series expected'
                   : relationship?.resolution === 'deferred' ? 'Relationship review deferred'
                     : relationship?.resolution === 'linked' ? 'Correspondent link only'
                       : `Tyrion ${signal.kind === 'accountStatementCandidate' ? 'account' : 'obligation'} evidence needs review`;
-  return { linkedSeries, standalone, canStart, status, context, tone: signal.active ? relationship?.resolution ?? 'unresolved' : 'inactive' };
+  return { linkedSeries, canStart, status, context, tone: signal.active ? relationship?.resolution ?? 'unresolved' : 'inactive' };
 }

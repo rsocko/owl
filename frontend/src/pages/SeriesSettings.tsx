@@ -1,16 +1,15 @@
 import { ArrowLeft } from 'lucide-react';
 import { useCallback, useEffect, useState } from 'react';
-import { Link, useParams } from 'react-router-dom';
+import { Link, useNavigate, useParams } from 'react-router-dom';
 import { Button } from '../components/ui';
 import CoveredPeriodConventionSelect from '../components/CoveredPeriodConventionSelect';
 import { endpoints } from '../lib/api';
 import { schedulePolicyTarget } from '../lib/routeTargets';
-import { CALENDAR_MONTHS, humanize, type AcquisitionSource, type DocumentExpectation, type DocumentSeries, type ExternalSignal } from '../lib/documentSources';
+import { CALENDAR_MONTHS, humanize, type AcquisitionSource, type DocumentExpectation, type DocumentSeries, type ExternalSignal, type SeriesSchedule } from '../lib/documentSources';
 import './SeriesSettings.css';
 
 type SettingsData = {
   series: DocumentSeries;
-  expectations: DocumentExpectation[];
   acquisitionSources: AcquisitionSource[];
 };
 type CalendarRule = NonNullable<DocumentExpectation['calendar_rule']> & {
@@ -41,13 +40,9 @@ export default function SeriesSettings() {
         const allSeries = await endpoints.documentSources.series() as DocumentSeries[];
         const series = allSeries.find((item) => item.id === seriesId);
         if (!series) throw new Error('This series could not be found. Return to Document Coverage or retry.');
-        const [expectations, acquisitionSources] = await Promise.all([
-          endpoints.documentSources.expectations(series.source_correspondent_id) as Promise<DocumentExpectation[]>,
-          endpoints.documentSources.acquisitionSources() as Promise<AcquisitionSource[]>,
-        ]);
+        const acquisitionSources = await endpoints.documentSources.acquisitionSources() as AcquisitionSource[];
         if (active) setData({
           series,
-          expectations: expectations.filter((item) => item.source_correspondent_id === series.source_correspondent_id && item.series_id === series.id),
           acquisitionSources,
         });
       } catch (requestError) {
@@ -60,10 +55,10 @@ export default function SeriesSettings() {
     return () => { active = false; };
   }, [seriesId, attempt]);
 
-  const updateSaved = useCallback((saved: DocumentExpectation) => {
+  const updateSaved = useCallback((saved: DocumentSeries) => {
     setData((current) => current && {
       ...current,
-      expectations: current.expectations.map((item) => item.id === saved.id ? saved : item),
+      series: saved,
     });
   }, []);
 
@@ -87,13 +82,8 @@ export default function SeriesSettings() {
             <nav className="series-settings-nav" aria-label="Series settings sections">
               <button type="button" onClick={() => document.getElementById('series-general')?.scrollIntoView?.()}>General</button>
               <button type="button" onClick={() => document.getElementById('series-payment')?.scrollIntoView?.()}>Payment</button>
-              {data.expectations.length === 0 ? <button type="button" onClick={() => document.getElementById('series-schedules')?.scrollIntoView?.()}>Monitoring</button> : data.expectations.map((expectation, index) => (
-                <div key={expectation.id}>
-                  {data.expectations.length > 1 ? <p>{expectation.name}</p> : null}
-                  {['Monitoring', 'Recognition', 'Acquisition', 'Filing'].map((section) => (
-                    <button key={section} type="button" aria-label={data.expectations.length > 1 ? `${expectation.name}: ${section}` : section} onClick={() => document.getElementById(`schedule-${index}-${section.toLowerCase()}`)?.scrollIntoView?.()}>{section}</button>
-                  ))}
-                </div>
+              {['Monitoring', 'Recognition', 'Acquisition', 'Filing'].map((section) => (
+                <button key={section} type="button" onClick={() => document.getElementById(data.series.schedule ? `schedule-${section.toLowerCase()}` : 'series-schedules')?.scrollIntoView?.()}>{section}</button>
               ))}
             </nav>
             <div className="series-settings-content">
@@ -101,19 +91,18 @@ export default function SeriesSettings() {
               <PaymentSettings series={data.series} saving={seriesSaving} setSaving={setSeriesSaving} onSaved={(series) => setData((current) => current && { ...current, series })} />
               <div className="series-settings-intro" id="series-schedules">
                 <h2>Monitoring and recognition</h2>
-                <p>Changes apply only to the schedule you save; document membership and history are not changed.</p>
+                <p>Changes apply to this series; document membership and history are not changed.</p>
               </div>
-              {data.expectations.length === 0 ? (
+              {data.series.migration_review_required ? <MigrationReview series={data.series} onSaved={updateSaved} /> : null}
+              {!data.series.schedule ? (
                 <section className="series-settings-state">
-                  <h2>No schedules configured</h2>
+                  <h2>No schedule configured</h2>
                   <p>This series has no schedule yet. You can configure monitoring without changing its documents.</p>
-                  <Link to={schedulePolicyTarget(data.series.source_correspondent_id, `?series=${encodeURIComponent(data.series.id)}`)}>Configure a schedule</Link>
+                  <CreateSchedule series={data.series} onSaved={updateSaved} />
                 </section>
               ) : (
                 <div className="series-settings-list">
-                  {data.expectations.map((expectation, index) => (
-                    <ScheduleEditor key={expectation.id} index={index} expectation={expectation} acquisitionSources={data.acquisitionSources} onSaved={updateSaved} />
-                  ))}
+                  <ScheduleEditor series={data.series} expectation={data.series.schedule} acquisitionSources={data.acquisitionSources} onSaved={updateSaved} />
                 </div>
               )}
             </div>
@@ -122,6 +111,103 @@ export default function SeriesSettings() {
       ) : null}
     </main>
   );
+}
+
+function MigrationReview({ series, onSaved }: { series: DocumentSeries; onSaved: (series: DocumentSeries) => void }) {
+  const navigate = useNavigate();
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState('');
+  const complete = async () => {
+    setSaving(true);
+    setError('');
+    try {
+      onSaved(await endpoints.documentSources.completeSeriesMigrationReview(series.id));
+    } catch (failure) {
+      setError(errorMessage(failure));
+    } finally {
+      setSaving(false);
+    }
+  };
+  const discard = async () => {
+    if (!window.confirm('Delete this migrated series, its schedule, period history, and schedule links? Paperless documents will not be deleted.')) return;
+    setSaving(true);
+    setError('');
+    try {
+      await endpoints.documentSources.discardMigratedSeries(series.id);
+      navigate(`/correspondents-home/${series.source_correspondent_id}`, { replace: true });
+    } catch (failure) {
+      setError(errorMessage(failure));
+    } finally {
+      setSaving(false);
+    }
+  };
+  return <section className="series-settings-state">
+    <h2>Review migrated series</h2>
+    <p>Monitoring is paused. Review the schedule, membership, and period matches before completing this review.</p>
+    {error ? <p role="alert">{error}</p> : null}
+    <Button disabled={saving} onClick={() => void complete()}>Complete migration review</Button>
+    {' '}<Button disabled={saving} onClick={() => void discard()}>Delete migrated series</Button>
+  </section>;
+}
+
+function CreateSchedule({ series, onSaved }: { series: DocumentSeries; onSaved: (series: DocumentSeries) => void }) {
+  const [mode, setMode] = useState<'recurring' | 'one_off' | 'irregular'>('recurring');
+  const [frequency, setFrequency] = useState<'monthly' | 'quarterly' | 'annual'>('monthly');
+  const [day, setDay] = useState('1');
+  const [anchor, setAnchor] = useState('');
+  const [dueStart, setDueStart] = useState('');
+  const [dueEnd, setDueEnd] = useState('');
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState('');
+  const save = async (event: React.FormEvent) => {
+    event.preventDefault();
+    setSaving(true);
+    setError('');
+    try {
+      const schedule = {
+        name: series.name,
+        expectation_mode: mode,
+        status: 'confirmed',
+        monitoring_mode: 'none',
+        evidence: { source: 'user' },
+        ...(mode === 'recurring' ? {
+          cadence: {
+            frequency, expected_day: Number(day), grace_period_days: 0,
+            ...(frequency === 'monthly' ? {} : { anchor: { version: 1, month: Number(anchor) } }),
+          },
+        } : mode === 'one_off' ? {
+          calendar_rule: { rule_type: 'one_off', occurrence_id: dueStart, due_start: dueStart, due_end: dueEnd, occurrence_status: 'pending' },
+        } : {}),
+      };
+      onSaved(await endpoints.documentSources.createSeriesSchedule(series.id, schedule));
+    } catch (failure) {
+      setError(errorMessage(failure));
+    } finally {
+      setSaving(false);
+    }
+  };
+  return <form onSubmit={(event) => void save(event)}>
+    <div className="series-settings-fields">
+      <label>Schedule type<select value={mode} onChange={(event) => setMode(event.target.value as typeof mode)}>
+        <option value="recurring">Recurring</option><option value="one_off">One-time</option><option value="irregular">Irregular</option>
+      </select></label>
+      {mode === 'recurring' ? <>
+        <label>Frequency<select value={frequency} onChange={(event) => setFrequency(event.target.value as typeof frequency)}>
+          <option value="monthly">Monthly</option><option value="quarterly">Quarterly</option><option value="annual">Annual</option>
+        </select></label>
+        <label>Expected near day<input type="number" min="1" max="31" required value={day} onChange={(event) => setDay(event.target.value)} /></label>
+        {frequency !== 'monthly' ? <label>First due month<select required value={anchor} onChange={(event) => setAnchor(event.target.value)}>
+          <option value="">Choose a month</option>{CALENDAR_MONTHS.map((month, index) => <option key={month} value={index + 1}>{month}</option>)}
+        </select></label> : null}
+      </> : mode === 'one_off' ? <>
+        <label>Due window starts<input type="date" required value={dueStart} max={dueEnd || undefined} onChange={(event) => setDueStart(event.target.value)} /></label>
+        <label>Due window ends<input type="date" required value={dueEnd} min={dueStart || undefined} onChange={(event) => setDueEnd(event.target.value)} /></label>
+      </> : null}
+    </div>
+    <p>Monitoring starts off. You can review and enable it after saving.</p>
+    {error ? <p role="alert">Could not create the schedule: {error}</p> : null}
+    <Button type="submit" disabled={saving}>Create schedule</Button>
+  </form>;
 }
 
 type SeriesFormProps = {
@@ -241,31 +327,31 @@ function PaymentSettings({ series, saving, setSaving, onSaved }: SeriesFormProps
   );
 }
 
-function ScheduleEditor({ expectation, index, acquisitionSources, onSaved }: {
-  expectation: DocumentExpectation;
-  index: number;
+function ScheduleEditor({ series, expectation, acquisitionSources, onSaved }: {
+  series: DocumentSeries;
+  expectation: SeriesSchedule;
   acquisitionSources: AcquisitionSource[];
-  onSaved: (saved: DocumentExpectation) => void;
+  onSaved: (saved: DocumentSeries) => void;
 }) {
   const [draft, setDraft] = useState(expectation);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [saved, setSaved] = useState(false);
-  const changed = (key: keyof DocumentExpectation) => JSON.stringify(draft[key]) !== JSON.stringify(expectation[key]);
-  const editableKeys: (keyof DocumentExpectation)[] = [
-    'name', 'importance', 'monitoring_mode', 'cadence', 'calendar_rule', 'grace_period_days', 'covered_period_convention',
+  const changed = (key: keyof SeriesSchedule) => JSON.stringify(draft[key]) !== JSON.stringify(expectation[key]);
+  const editableKeys: (keyof SeriesSchedule)[] = [
+    'name', 'status', 'importance', 'monitoring_mode', 'cadence', 'calendar_rule', 'grace_period_days', 'covered_period_convention',
     'fulfillment_rule', 'title_convention', 'acquisition_source_id', 'acquisition_notes',
   ];
   const dirty = editableKeys.some(changed);
-  const update = (patch: Partial<DocumentExpectation>) => {
+  const update = (patch: Partial<SeriesSchedule>) => {
     setDraft((current) => ({ ...current, ...patch }));
     setSaved(false);
     setError(null);
   };
   const save = async (event: React.FormEvent) => {
     event.preventDefault();
-    if (needsAnchor) return;
-    const patch: Partial<DocumentExpectation> = {};
+    if (needsAnchor || needsTiming) return;
+    const patch: Partial<SeriesSchedule> = {};
     for (const key of editableKeys) {
       if (changed(key)) Object.assign(patch, { [key]: draft[key] });
     }
@@ -273,8 +359,9 @@ function ScheduleEditor({ expectation, index, acquisitionSources, onSaved }: {
     setSaving(true);
     setError(null);
     try {
-      const result = await endpoints.documentSources.updateExpectation(expectation.id, patch) as DocumentExpectation;
-      setDraft(result);
+      const result = await endpoints.documentSources.updateSeriesSchedule(series.id, patch);
+      if (!result.schedule) throw new Error('The saved series has no schedule.');
+      setDraft(result.schedule);
       onSaved(result);
       setSaved(true);
     } catch (requestError) {
@@ -288,7 +375,12 @@ function ScheduleEditor({ expectation, index, acquisitionSources, onSaved }: {
   const calendar = draft.calendar_rule as CalendarRule | null | undefined;
   const specialCalendar = Boolean(calendar && ['annual_month', 'tax_year', 'quarter'].includes(calendar.rule_type));
   const showAnchor = Boolean(cadence && cadence.frequency !== 'monthly' && !specialCalendar);
-  const needsAnchor = Boolean(showAnchor && cadence?.frequency !== expectation.cadence?.frequency && !cadence?.anchor);
+  const removedQuarterRule = expectation.calendar_rule?.rule_type === 'quarter' && !calendar;
+  const needsAnchor = Boolean(showAnchor && (cadence?.frequency !== expectation.cadence?.frequency || removedQuarterRule) && !cadence?.anchor);
+  const needsTiming = draft.status === 'confirmed' && (
+    (['recurring', 'periodic'].includes(draft.expectation_mode) && !cadence)
+    || (draft.expectation_mode === 'one_off' && calendar?.rule_type !== 'one_off')
+  );
   const updateCalendar = (patch: Partial<CalendarRule>) => {
     if (calendar) update({ calendar_rule: { ...calendar, ...patch } });
   };
@@ -299,16 +391,19 @@ function ScheduleEditor({ expectation, index, acquisitionSources, onSaved }: {
   return (
     <form className="series-settings-schedule" onSubmit={(event) => void save(event)}>
       <header>
-        <div><h2>{expectation.name}</h2><p>{humanize(expectation.expectation_mode)} · {humanize(expectation.status)} · ID: {expectation.id}</p></div>
+        <div><h2>{expectation.name}</h2><p>{humanize(expectation.expectation_mode)} · {humanize(expectation.status)}</p></div>
       </header>
-      {expectation.schedule_review_required ? <p className="series-settings-warning">Needs schedule review. {calendar?.rule_type === 'quarter'
-        ? 'This legacy quarter rule needs review in the full policy editor; its quarter is not used to calculate recurring due dates.'
+      {series.schedule_review_required ? <p className="series-settings-warning">Needs schedule review. {calendar?.rule_type === 'quarter'
+        ? 'This legacy quarter rule is not used to calculate recurring due dates. Remove it and review the schedule timing below.'
         : 'Choose and save the first due month to confirm this schedule.'}</p> : null}
       <fieldset disabled={saving}>
-        <section id={`schedule-${index}-monitoring`}>
+        <section id="schedule-monitoring">
           <h3>Monitoring</h3>
           <div className="series-settings-fields">
             <label>Schedule name<input required maxLength={200} value={draft.name} onChange={(event) => update({ name: event.target.value })} /></label>
+            <label>Schedule status<select value={draft.status} onChange={(event) => update({ status: event.target.value as SeriesSchedule['status'] })}>
+              <option value="suggested">Suggested</option><option value="confirmed">Confirmed</option><option value="dismissed">Dismissed</option><option value="retired">Retired</option>
+            </select></label>
             <label>Monitoring<select value={draft.monitoring_mode} onChange={(event) => update({ monitoring_mode: event.target.value as DocumentExpectation['monitoring_mode'] })}>
               {monitoringOptions.map((option) => <option key={option} value={option}>{option === 'none' ? 'No monitoring' : option === 'presence' ? 'Track presence' : 'Deadline monitoring'}</option>)}
             </select></label>
@@ -349,6 +444,22 @@ function ScheduleEditor({ expectation, index, acquisitionSources, onSaved }: {
               <label>Tax year offset<input type="number" min="-10" max="10" required value={calendar.tax_year_offset ?? ''} onChange={(event) => updateCalendar({ tax_year_offset: event.target.valueAsNumber })} /></label>
             ) : null}
           </div>
+          {draft.status === 'confirmed' && expectation.status !== 'confirmed' ? <p>
+            Confirming this schedule can resume its configured monitoring when the correspondent is eligible. Migration review must also be completed if required.
+          </p> : null}
+          {!cadence && ['recurring', 'periodic'].includes(draft.expectation_mode) ? <p>
+            Add a cadence before confirming this schedule.{' '}
+            <Button type="button" onClick={() => update({ cadence: { frequency: 'monthly', expected_day: null, availability_delay_days: 0, grace_period_days: 0 } })}>Add cadence</Button>
+          </p> : null}
+          {!calendar && draft.expectation_mode === 'one_off' ? <p>
+            Add a due window before confirming this schedule.{' '}
+            <Button type="button" onClick={() => update({ calendar_rule: { rule_type: 'one_off', occurrence_id: `${series.id}-one-off`, due_start: '', due_end: '', occurrence_status: 'pending' } })}>Add due window</Button>
+          </p> : null}
+          {calendar?.rule_type === 'quarter' ? <p>
+            Removing the legacy quarter rule changes the stored policy. Review the frequency and first due month before saving.{' '}
+            <Button type="button" onClick={() => update({ calendar_rule: null })}>Remove legacy quarter rule</Button>
+          </p> : null}
+          {needsAnchor && removedQuarterRule ? <p>Choose the first due month before saving.</p> : null}
           {showAnchor ? <p>Due dates repeat every {cadence?.frequency === 'quarterly' ? 'three months' : 'year'} from the first due month. Unconfirmed legacy schedules retain their existing timing until you choose and save a month.</p> : null}
           {cadence && cadence.grace_period_days > 0 ? (
             <p>
@@ -360,7 +471,7 @@ function ScheduleEditor({ expectation, index, acquisitionSources, onSaved }: {
             </p>
           ) : null}
         </section>
-        <section id={`schedule-${index}-recognition`}>
+        <section id="schedule-recognition">
           <h3>Recognition</h3>
           <div className="series-settings-fields">
             <CoveredPeriodConventionSelect value={draft.covered_period_convention ?? ''} onChange={(value) => update({ covered_period_convention: value })} />
@@ -375,7 +486,7 @@ function ScheduleEditor({ expectation, index, acquisitionSources, onSaved }: {
           {rule && (rule.match_kind || rule.match_calendar_period) ? <p>OWL cannot currently verify {rule.match_kind && rule.match_calendar_period ? 'document kind or covered period' : rule.match_kind ? 'document kind' : 'covered period'} from authoritative metadata. Proposed period matches remain unverified and open for review, not fulfilled or missing, unless you explicitly confirm receipt.</p> : null}
           <p>Other recognition and filing rules remain unchanged. Saving does not rewrite Paperless documents.</p>
         </section>
-        <section id={`schedule-${index}-acquisition`}>
+        <section id="schedule-acquisition">
           <h3>Acquisition</h3>
           <div className="series-settings-fields">
             <label>Acquisition source<select value={draft.acquisition_source_id ?? ''} onChange={(event) => update({ acquisition_source_id: event.target.value || null })}>
@@ -386,14 +497,17 @@ function ScheduleEditor({ expectation, index, acquisitionSources, onSaved }: {
             <label>Retrieval guidance<textarea maxLength={4000} rows={3} value={draft.acquisition_notes ?? ''} onChange={(event) => update({ acquisition_notes: event.target.value || null })} /></label>
           </div>
         </section>
-        <section id={`schedule-${index}-filing`}>
+        <section id="schedule-filing">
           <h3>Filing</h3>
           {draft.title_convention ? <>
             <div className="series-settings-fields">
               <label>Paperless title convention<input required maxLength={256} value={draft.title_convention.template} onChange={(event) => update({ title_convention: { ...draft.title_convention!, template: event.target.value } })} /></label>
+              {!expectation.title_convention ? <label>Example title<input required maxLength={128} value={draft.title_convention.example ?? ''} onChange={(event) => update({ title_convention: { ...draft.title_convention!, example: event.target.value } })} /></label> : null}
             </div>
             <p>Editing the template preserves its stored date basis and example. Saving does not rewrite Paperless documents.</p>
-          </> : <p>No title convention is recorded. Use the policy editor to configure one.</p>}
+          </> : <p>No title convention is recorded.{' '}
+            <Button type="button" onClick={() => update({ title_convention: { template: '{correspondent} - {period}', date_basis: 'document_date', example: '' } })}>Add title convention</Button>
+          </p>}
         </section>
         <details className="series-settings-record">
           <summary>Review complete stored expectation</summary>
@@ -403,11 +517,13 @@ function ScheduleEditor({ expectation, index, acquisitionSources, onSaved }: {
         {error ? <p className="series-settings-error" role="alert">Could not save this schedule: {error} Your edits are still here; try again.</p> : null}
         {saved ? <p role="status">Schedule saved.</p> : null}
         <div className="series-settings-actions">
-          <Button type="submit" variant="primary" disabled={!dirty || !draft.name.trim() || needsAnchor}>Save this schedule</Button>
+          <Button type="submit" variant="primary" disabled={!dirty || !draft.name.trim() || needsAnchor || needsTiming}>Save this schedule</Button>
           <Button type="button" disabled={!dirty} onClick={() => { setDraft(expectation); setError(null); setSaved(false); }}>Discard changes</Button>
-          <Link to={schedulePolicyTarget(expectation.source_correspondent_id, `?expectation=${encodeURIComponent(expectation.id)}${expectation.series_id ? `&series=${encodeURIComponent(expectation.series_id)}` : ''}`)}>Open full policy editor</Link>
+          <Link to={schedulePolicyTarget(series.source_correspondent_id, `?series=${encodeURIComponent(series.id)}`)} onClick={(event) => {
+            if (dirty && !window.confirm('Discard unsaved schedule changes and open guided policy setup?')) event.preventDefault();
+          }}>Open guided policy setup</Link>
         </div>
-        <p>Save or discard changes here before opening the full policy editor. Review its settings before saving; it may change additional policy fields.</p>
+        <p>Guided policy setup edits selected schedule fields; other stored policy is preserved. Save or discard changes here first.</p>
       </fieldset>
     </form>
   );

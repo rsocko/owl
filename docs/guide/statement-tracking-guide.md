@@ -118,8 +118,8 @@ Adding a document to a series does not assign it to a period. In the document
 workspace, choose a period for the relevant schedule, select a primary if the
 period already has other documents, and review and confirm the selected
 documents. Acknowledge any conflicts for each document separately. Other
-documents remain attached to that period; it counts only once. Each schedule
-requires its own confirmation.
+documents remain attached to that period; it counts only once. A series has
+at most one schedule, and membership alone never confirms a period.
 
 If older records contain several documents without a recorded primary, choose
 one after review. Removing a primary match does not automatically promote
@@ -231,8 +231,11 @@ Paperless view because Paperless does not store OWL series membership.
 
 Use **Sync Paperless** in the Correspondents directory. Review correspondent
 decisions and possible series in the workspace, and edit supported schedule
-settings from the series. The full schedule policy editor shows an unavailable
-message instead of opening the old Document Sources screen. Tyrion links are
+settings from the series. Confirm suggested schedules or reactivate retired
+ones explicitly in Series settings; confirming can resume monitoring when the
+correspondent is eligible. A migrated series remains paused until its separate
+migration review is complete. Guided policy setup is also available for
+selected schedule fields; it preserves other stored policy. Tyrion links are
 visible and editable from the correspondent workspace.
 
 **Needs attention** shows five items at a time, with due or missing items before

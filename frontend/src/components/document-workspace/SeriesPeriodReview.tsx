@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { endpoints } from '../../lib/api';
 import { humanize, type CoveragePeriodReview, type RecognitionReview } from '../../lib/documentSources';
 import { Button } from '../ui';
@@ -32,7 +32,6 @@ export default function SeriesPeriodReview({ documentId, documentDate, seriesId,
   const [periods, setPeriods] = useState<CoveragePeriodReview[] | null>(null);
   const [selectedId, setSelectedId] = useState('');
   const [primaryId, setPrimaryId] = useState<number | null>(null);
-  const [expectationId, setExpectationId] = useState('');
   const [page, setPage] = useState(0);
   const [loading, setLoading] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -64,10 +63,7 @@ export default function SeriesPeriodReview({ documentId, documentDate, seriesId,
         setPeriods(result);
         setSelectedId('');
         setPrimaryId(null);
-        const first = result[0]?.expectation_id ?? '';
-        setExpectationId(first);
-        const group = result.filter((item) => item.expectation_id === first);
-        setPage(pageNearDocument(group, reference));
+        setPage(pageNearDocument(result, reference));
       }
     } catch (reason) {
       if (mounted.current && request === requestId.current) setError(reason instanceof Error ? reason.message : 'Coverage periods could not be loaded.');
@@ -81,10 +77,7 @@ export default function SeriesPeriodReview({ documentId, documentDate, seriesId,
   }, [loadPeriods]);
 
   const selected = periods?.find((period) => period.id === selectedId);
-  const expectations = useMemo(() => [...new Map((periods ?? []).map((period) => [
-    period.expectation_id, period.expectation_name,
-  ])).entries()], [periods]);
-  const timeline = (periods ?? []).filter((period) => period.expectation_id === expectationId);
+  const timeline = periods ?? [];
   const visiblePeriods = timeline.slice(page * 6, page * 6 + 6);
   const assignedPeriod = timeline.find((period) => period.period_document_ids.includes(documentId));
   const pendingPeriod = timeline.find((period) => period.pending_document_id === documentId);
@@ -153,24 +146,12 @@ export default function SeriesPeriodReview({ documentId, documentDate, seriesId,
     {!validDocumentDate(documentDate) ? <p>No valid document date is available; showing periods near today without a date-based suggestion.</p> : null}
     {periods?.length === 0 ? <p>No monitored periods are available in this date range.</p> : null}
     {periods?.length ? <>
-      {expectations.length > 1 ? <label>Expectation
-        <select value={expectationId} disabled={saving} onChange={(event) => {
-          setExpectationId(event.target.value);
-          setPage(pageNearDocument(periods.filter((item) => item.expectation_id === event.target.value), validDocumentDate(documentDate) ?? localToday()));
-          setSelectedId('');
-          setPrimaryId(null);
-          resetReview();
-          setMessage('');
-        }}>
-          {expectations.map(([id, name]) => <option key={id} value={id}>{name}</option>)}
-        </select>
-      </label> : null}
       {assignedPeriod ? <p>This document is assigned to {assignedPeriod.period_key} for this schedule.</p>
         : pendingPeriod ? <p>This document has an unverified proposal for {pendingPeriod.period_key}.</p>
           : suggestedPeriod ? <p><strong>May match {suggestedPeriod.period_key}</strong> based on the document date.
             Verify the covered dates and schedule; this is not an assignment.</p> : null}
       <fieldset className="intake-period-timeline" disabled={saving}>
-        <legend>Series coverage periods{expectations.length === 1 ? ` · ${expectations[0][1]}` : ''}</legend>
+        <legend>Series coverage periods · {periods[0].schedule_name}</legend>
         <p>{isMember ? 'Choose the period represented by this document; selection does not confirm it.' : 'Review these periods; membership and period confirmation are separate decisions.'}</p>
         <div className="intake-period-list">
           {visiblePeriods.map((period) => {
@@ -196,7 +177,7 @@ export default function SeriesPeriodReview({ documentId, documentDate, seriesId,
           <Button size="sm" disabled={(page + 1) * 6 >= timeline.length || saving} onClick={() => setPage((value) => value + 1)}>Later periods</Button>
         </div> : null}
       </fieldset>
-      {selected ? <p>Selected period: {selected.period_key} · {selected.expectation_name}</p> : null}
+      {selected ? <p>Selected period: {selected.period_key} · {selected.schedule_name}</p> : null}
       {otherDocuments.length > 0 && selected ? <fieldset disabled={saving}>
         <legend>Choose the primary document for this period</legend>
         <p>Other documents are assigned to this period. They may be duplicates, but all documents will be kept.</p>
@@ -211,7 +192,7 @@ export default function SeriesPeriodReview({ documentId, documentDate, seriesId,
         {saving ? 'Loading evidence…' : 'Review period match'}
       </Button> : null}
       {selected && reviews ? <section aria-label="Review period evidence">
-        <p>Review and confirm each document for {selected.expectation_name}, {selected.period_key}.</p>
+        <p>Review and confirm each document for {selected.schedule_name}, {selected.period_key}.</p>
         {reviewIds.map((id) => {
           const item = reviews[id];
           const covered = item.evidence?.covered_dates;

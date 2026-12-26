@@ -1,0 +1,59 @@
+import { fireEvent, render, screen } from '@testing-library/react';
+import { MemoryRouter } from 'react-router-dom';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import SeriesList from './SeriesList';
+
+const mocks = vi.hoisted(() => ({ list: vi.fn(), series: vi.fn(), assignments: vi.fn(), expectations: vi.fn(), coverage: vi.fn() }));
+vi.mock('../lib/api', () => ({ endpoints: {
+  documentSources: { list: mocks.list, series: mocks.series, allSeriesAssignments: mocks.assignments, expectations: mocks.expectations },
+  coverage: { list: mocks.coverage },
+} }));
+
+describe('SeriesList', () => {
+  beforeEach(() => {
+    mocks.assignments.mockReset().mockResolvedValue([
+      { series_id: 's1', assignments: [{ document_id: 1, is_member: true, legacy_period: null, confirmed: [{ occurrence_id: null, review_required: false }], candidates: [], pending: [] }] },
+      { series_id: 's2', assignments: [] },
+    ]);
+    mocks.list.mockResolvedValue([{ correspondent_id: 1, current_name: 'Harbor Bank', lifecycle: 'active', disposition: 'expectations_configured', aliases: [] }]);
+    mocks.series.mockResolvedValue([
+      { id: 's1', source_correspondent_id: 1, name: 'Checking', kind: 'statement', document_ids: [1], schedule: { status: 'confirmed', expectation_mode: 'recurring', monitoring_mode: 'presence', cadence: { frequency: 'monthly' } } },
+      { id: 's2', source_correspondent_id: 1, name: 'Irregular records', kind: 'record', document_ids: [], schedule: null },
+    ]);
+    mocks.expectations.mockResolvedValue([
+      { id: 'p1', source_correspondent_id: 1, series_id: 's1', name: 'Monthly', kind: 'statement', status: 'confirmed', expectation_mode: 'recurring', monitoring_mode: 'presence', cadence: 'monthly' },
+      { id: 'p2', source_correspondent_id: 1, series_id: null, name: 'Standalone', kind: 'record', status: 'confirmed' },
+    ]);
+    mocks.coverage.mockResolvedValue([{ id: 'o1', series_id: 's1', state: 'missing' }]);
+  });
+
+  it('includes unscheduled series without treating them as attention', async () => {
+    render(<MemoryRouter><SeriesList /></MemoryRouter>);
+    expect(await screen.findByRole('link', { name: 'Checking' })).toHaveAttribute('href', '/coverage/series/s1');
+    expect(screen.getByRole('link', { name: 'Irregular records' })).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText('Show'), { target: { value: 'attention' } });
+    expect(screen.getByRole('link', { name: 'Checking' })).toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: 'Irregular records' })).not.toBeInTheDocument();
+    expect(mocks.expectations).not.toHaveBeenCalled();
+  });
+
+  it('includes series with members needing period review in attention', async () => {
+    mocks.coverage.mockResolvedValue([]);
+    mocks.assignments.mockResolvedValue([
+      { series_id: 's1', assignments: [{ document_id: 1, is_member: true, legacy_period: null, confirmed: [], candidates: [], pending: [] }] },
+      { series_id: 's2', assignments: [] },
+    ]);
+    render(<MemoryRouter><SeriesList /></MemoryRouter>);
+    expect(await screen.findByRole('link', { name: '1 series member needs period review' })).toHaveAttribute('href', '/coverage/series/s1?section=member-period-review');
+    fireEvent.change(screen.getByLabelText('Show'), { target: { value: 'attention' } });
+    expect(screen.getByRole('link', { name: 'Checking' })).toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: 'Irregular records' })).not.toBeInTheDocument();
+  });
+
+  it('reports assignment-history failures while retaining the series inventory', async () => {
+    mocks.assignments.mockRejectedValue(new Error('History offline'));
+    render(<MemoryRouter><SeriesList /></MemoryRouter>);
+    expect(await screen.findByRole('alert')).toHaveTextContent('History offline');
+    expect(await screen.findByRole('link', { name: 'Checking' })).toBeInTheDocument();
+  });
+});

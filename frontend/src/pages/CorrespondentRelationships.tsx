@@ -2,13 +2,13 @@ import { useEffect, useState } from 'react';
 import { Link, useParams, useSearchParams } from 'react-router-dom';
 import { Button } from '../components/ui';
 import { endpoints } from '../lib/api';
-import type { DocumentExpectation, DocumentSeries, DocumentSource, ExternalSignal, ExternalSignalRelationship } from '../lib/documentSources';
+import type { DocumentSeries, DocumentSource, ExternalSignal, ExternalSignalRelationship } from '../lib/documentSources';
 import { correspondentTarget } from '../lib/routeTargets';
 import { accountSeriesSetupTarget, relationshipContext, relationshipLabel, relationshipTarget } from '../lib/tyrionRelationships';
 import { SignalWorkspace } from './DocumentSources';
 import '../styles/correspondents.css';
 
-type RelationshipData = { source: DocumentSource; series: DocumentSeries[]; policies: DocumentExpectation[]; signals: ExternalSignal[] };
+type RelationshipData = { source: DocumentSource; series: DocumentSeries[]; signals: ExternalSignal[] };
 
 export default function CorrespondentRelationships() {
   const { correspondentId } = useParams();
@@ -30,11 +30,10 @@ function RelationshipReview({ sourceId }: { sourceId: number }) {
     void Promise.all([
       endpoints.documentSources.get(sourceId) as Promise<DocumentSource>,
       endpoints.documentSources.series(sourceId) as Promise<DocumentSeries[]>,
-      endpoints.documentSources.expectations(sourceId) as Promise<DocumentExpectation[]>,
       endpoints.documentSources.externalSignals(false) as Promise<ExternalSignal[]>,
-    ]).then(([source, series, policies, signals]) => {
+    ]).then(([source, series, signals]) => {
       if (active) setData({
-        source, series, policies,
+        source, series,
         signals: signals.filter((signal) => signal.relationship?.signal_id === signal.id
           && signal.relationship.source_correspondent_id === sourceId),
       });
@@ -45,7 +44,7 @@ function RelationshipReview({ sourceId }: { sourceId: number }) {
   }, [sourceId, revision]);
 
   const signal = requestedSignal ? data?.signals.find((item) => item.id === requestedSignal) : data?.signals[0];
-  const context = signal && data ? relationshipContext(signal, data.source, data.series, data.policies) : null;
+  const context = signal && data ? relationshipContext(signal, data.source, data.series) : null;
   const save = async (body: Omit<ExternalSignalRelationship, 'signal_id' | 'updated_at'>) => {
     if (!signal || !signal.active || saving || body.source_correspondent_id !== sourceId) return;
     setSaving(true);
@@ -80,7 +79,7 @@ function RelationshipReview({ sourceId }: { sourceId: number }) {
         {signal && context ? <>
           {context.canStart ? <p><Link to={accountSeriesSetupTarget(sourceId, signal.id)}>Start series for this account</Link></p> : null}
           {feedback?.id === signal.id ? <p role={feedback.error ? 'alert' : 'status'}>{feedback.message}</p> : null}
-          <SignalWorkspace key={signal.id} signal={signal} sources={[data.source]} series={data.series} expectations={data.policies} saving={saving} onSave={save} scopedSourceId={sourceId} />
+          <SignalWorkspace key={signal.id} signal={signal} sources={[data.source]} series={data.series} saving={saving} onSave={save} scopedSourceId={sourceId} />
         </> : null}
       </>}
   </section>;

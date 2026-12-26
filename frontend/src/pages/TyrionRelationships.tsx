@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Button } from '../components/ui';
 import { endpoints } from '../lib/api';
-import { humanize, type DocumentExpectation, type DocumentSeries, type DocumentSource, type ExternalSignal, type ExternalSignalRelationship } from '../lib/documentSources';
+import { humanize, type DocumentSeries, type DocumentSource, type ExternalSignal, type ExternalSignalRelationship } from '../lib/documentSources';
 import { relationshipLabel } from '../lib/tyrionRelationships';
 import { SignalWorkspace } from './DocumentSources';
 import '../styles/correspondents.css';
@@ -9,7 +9,6 @@ import '../styles/correspondents.css';
 type RelationshipData = {
   sources: DocumentSource[];
   series: DocumentSeries[];
-  expectations: DocumentExpectation[];
   signals: ExternalSignal[];
 };
 
@@ -29,10 +28,9 @@ export default function TyrionRelationships() {
     void Promise.all([
       endpoints.documentSources.list() as Promise<DocumentSource[]>,
       endpoints.documentSources.series() as Promise<DocumentSeries[]>,
-      endpoints.documentSources.expectations() as Promise<DocumentExpectation[]>,
       endpoints.documentSources.externalSignals(false) as Promise<ExternalSignal[]>,
-    ]).then(([sources, series, expectations, signals]) => {
-      if (active) setData({ sources, series, expectations, signals });
+    ]).then(([sources, series, signals]) => {
+      if (active) setData({ sources, series, signals });
     }).catch((reason: unknown) => {
       if (active) setError(reason instanceof Error ? reason.message : 'Relationship evidence could not be loaded.');
     });
@@ -100,7 +98,7 @@ export default function TyrionRelationships() {
             </button>)}
           </nav>
           {signal ? <SignalWorkspace key={signal.id} signal={signal} sources={data.sources} series={data.series}
-            expectations={data.expectations} saving={saving} onSave={save} /> : null}
+            saving={saving} onSave={save} /> : null}
         </> : <p className="correspondents-empty">No signals match this view. Clear the search or select all relationships to see reviewed or inactive evidence.</p>}
       </>}
   </section>;
