@@ -107,6 +107,12 @@
 .correspondent-attention-controls select { padding: .35rem; border: 1px solid var(--border); border-radius: .4rem; background: var(--card); color: var(--text); font: inherit; }
 .correspondent-attention > section > h3 { margin: .85rem 0 .4rem; font-size: .85rem; }
 .correspondent-attention .correspondent-attention-line { gap: .35rem .75rem; padding-block: .45rem; font-size: .875rem; line-height: 1.4; }
+.correspondent-attention .correspondent-attention-compact { flex-wrap: wrap; }
+.correspondent-attention-copy { flex: 1 1 15rem; min-width: 0; overflow-wrap: anywhere; }
+.correspondent-attention-copy strong, .correspondent-attention-copy small { display: block; }
+.correspondent-attention-copy small { margin-top: .1rem; color: var(--text-muted); font-size: .8rem; }
+.correspondent-attention-end { display: flex; flex-wrap: wrap; align-items: center; gap: .35rem .6rem; }
+.correspondent-attention-end a { white-space: nowrap; }
 .correspondent-attention-evidence { margin: 0 0 .55rem; font-size: .85rem; }
 .correspondent-attention-evidence summary { width: fit-content; color: var(--accent); cursor: pointer; }
 .correspondent-attention-evidence .source-document-list { margin-top: .5rem; }

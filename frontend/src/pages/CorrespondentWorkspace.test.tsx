@@ -209,11 +209,24 @@ describe('Correspondent workspace', () => {
     renderWorkspace();
     expect(await screen.findByRole('heading', { name: 'Harbor Bank' })).toBeInTheDocument();
     const attention = screen.getByRole('region', { name: 'Items needing attention' });
-    expect(within(attention).getByText(/Checking · Monthly statement · 2026-10/)).toBeInTheDocument();
-    expect(within(attention).getByRole('link', { name: 'Inspect Monthly statement · 2026-10' })).toHaveAttribute('href', '/coverage?occurrence=o1');
-    expect(within(attention).getByRole('link', { name: 'Review Annual statement' })).toHaveAttribute('href', '/coverage/series/s1/settings');
-    expect(within(attention).getByRole('link', { name: 'Review Standalone notice' })).toHaveAttribute('href', '/sources/1/series/review/p3');
+    expect(within(attention).getByText('Monthly statement · 2026-10')).toBeInTheDocument();
+    expect(within(attention).getByRole('link', { name: 'Inspect coverage: Checking · Monthly statement · 2026-10' })).toHaveAttribute('href', '/coverage?occurrence=o1');
+    expect(within(attention).getByRole('link', { name: 'Review schedule: Checking · Annual statement' })).toHaveAttribute('href', '/coverage/series/s1/settings');
+    expect(within(attention).getByRole('link', { name: 'Review schedule: Standalone notice' })).toHaveAttribute('href', '/sources/1/series/review/p3');
     expect(await screen.findByRole('button', { name: 'View Unassigned notice' })).toBeInTheDocument();
+  });
+
+  it('shows matching series and schedule names once in each attention row', async () => {
+    mocks.expectations.mockResolvedValue([{ ...policies[0], name: 'Checking', schedule_review_required: true }]);
+    mocks.coverage.mockResolvedValue([{ ...occurrences[0], expectation_name: 'Checking' }]);
+    renderWorkspace();
+    const attention = await screen.findByRole('region', { name: 'Items needing attention' });
+    const coverage = within(attention).getByRole('link', { name: 'Inspect coverage: Checking · 2026-10' });
+    const schedule = within(attention).getByRole('link', { name: 'Review schedule: Checking' });
+    expect(coverage.closest('.correspondent-attention-line')).toHaveTextContent(/^Checking2026-10MissingInspect coverage$/);
+    expect(schedule.closest('.correspondent-attention-line')).toHaveTextContent(/^CheckingNeeds schedule reviewNeeds reviewReview schedule$/);
+    expect(coverage).toHaveAttribute('href', '/coverage?occurrence=o1');
+    expect(schedule).toHaveAttribute('href', '/coverage/series/s1/settings');
   });
 
   it('pages urgent work before other reviews and resets to the beginning when sorted', async () => {
@@ -227,7 +240,7 @@ describe('Correspondent workspace', () => {
     const attention = await screen.findByRole('region', { name: 'Items needing attention' });
     const pages = within(attention).getByRole('navigation', { name: 'Attention pages' });
     await within(pages).findByText('1–5 of 9');
-    expect(within(attention).getAllByRole('link', { name: /Inspect Monthly statement/ })).toHaveLength(5);
+    expect(within(attention).getAllByRole('link', { name: /Inspect coverage: Checking · Monthly statement/ })).toHaveLength(5);
     expect(within(attention).queryByRole('link', { name: 'Review correspondent' })).not.toBeInTheDocument();
 
     fireEvent.click(within(pages).getByRole('button', { name: 'Next' }));
@@ -269,7 +282,7 @@ describe('Correspondent workspace', () => {
     ]);
     renderWorkspace();
     const urgent = await screen.findByRole('region', { name: 'Due or missing' });
-    expect(within(urgent).getAllByRole('link', { name: 'Inspect Monthly statement · 2026-10' })).toHaveLength(1);
+    expect(within(urgent).getAllByRole('link', { name: 'Inspect coverage: Checking · Monthly statement · 2026-10' })).toHaveLength(1);
     const review = screen.getByRole('region', { name: 'Review' });
     expect(await within(review).findByText(/Checking · unresolved/)).toBeInTheDocument();
     expect(within(review).queryByText(/Linked · unresolved/)).not.toBeInTheDocument();
@@ -282,8 +295,8 @@ describe('Correspondent workspace', () => {
     renderWorkspace();
     const attention = await screen.findByRole('region', { name: 'Items needing attention' });
     expect(within(attention).getByText(/Needs schedule review/)).toBeInTheDocument();
-    expect(within(attention).getByRole('link', { name: 'Review Monthly statement' })).toHaveAttribute('href', '/coverage/series/s1/settings');
-    expect(within(attention).getByRole('link', { name: 'Configure Savings' })).toHaveAttribute('href', '/coverage/series/s2/settings');
+    expect(within(attention).getByRole('link', { name: 'Review schedule: Checking · Monthly statement' })).toHaveAttribute('href', '/coverage/series/s1/settings');
+    expect(within(attention).getByRole('link', { name: 'Configure schedule: Savings' })).toHaveAttribute('href', '/coverage/series/s2/settings');
     expect(within(attention).getByText(/Pending proposal: Paperless #102/)).toBeInTheDocument();
     fireEvent.click(await within(attention).findByText('Preview evidence (1)'));
     expect(await within(attention).findByText('Proposed evidence · not confirmed for this period')).toBeInTheDocument();
