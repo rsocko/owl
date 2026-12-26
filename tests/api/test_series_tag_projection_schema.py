@@ -2,7 +2,7 @@ import sqlite3
 
 import pytest
 
-from doc_intelligence_hub.modules.document_sources.database import SourceDatabase
+from doc_intelligence_hub.modules.document_sources.database import SOURCE_SCHEMA_VERSION, SourceDatabase
 
 
 @pytest.fixture
@@ -127,5 +127,5 @@ def test_schema_installation_is_idempotent(db):
     assert pending(db.connect()) == [("one", 1, 1)]
     assert (
         db.connect().execute("SELECT version FROM document_source_schema_version").fetchone()[0]
-        == 3
+        == SOURCE_SCHEMA_VERSION
     )
