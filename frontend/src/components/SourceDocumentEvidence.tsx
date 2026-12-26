@@ -30,8 +30,8 @@ export function SourceDocumentList({
             <strong>{document.title}</strong>
             <small>{formatDate(document.created)} · {document.document_type ?? 'Unknown document type'}</small>
             {document.tags.length ? <small>{document.tags.join(' · ')}</small> : null}
-            <small>{document.account_identifier_display
-              ? `Account ${document.account_identifier_display} · ${document.account_identifier_source === 'extracted' ? 'from existing OCR' : 'stored metadata'}`
+            <small>{document.account_identifier_display && document.account_identifier_source !== 'extraction_failed'
+              ? `Account ${document.account_identifier_display} · ${document.account_identifier_source === 'extracted' ? 'from existing OCR' : document.account_identifier_source === 'stored' ? 'stored metadata' : 'source unspecified'}`
               : 'Account unresolved'} · Paperless #{document.id}</small>
             {getStatus?.(document) ? <small>{getStatus(document)}</small> : null}
           </div>
