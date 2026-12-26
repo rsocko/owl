@@ -5,7 +5,16 @@
  * paths just work.
  */
 
+import type { RecognitionConflict, RecognitionReview } from './documentSources';
 import { streamCheckExtraction, type CheckExtractionProgress } from './checkExtraction';
+
+export interface DuplicateMatch {
+  document_id: number;
+  title: string | null;
+  document_date: string | null;
+  reasons: string[];
+  actions: Array<{ action_id: number; action_type: string; title: string; status: string }>;
+}
 
 export class ApiError extends Error {
   status: number;
@@ -91,7 +100,8 @@ export const api = {
     request<T>(path, { method: 'PATCH', body: body !== undefined ? JSON.stringify(body) : undefined }),
   put: <T,>(path: string, body?: unknown) =>
     request<T>(path, { method: 'PUT', body: body !== undefined ? JSON.stringify(body) : undefined }),
-  delete: <T,>(path: string) => request<T>(path, { method: 'DELETE' }),
+  delete: <T,>(path: string, body?: unknown) =>
+    request<T>(path, { method: 'DELETE', body: body !== undefined ? JSON.stringify(body) : undefined }),
 };
 
 // ---- Known endpoint helpers (see backend routers under api/routers/) ----
@@ -177,7 +187,10 @@ export const endpoints = {
     sync: () => api.post('/api/sources/sync'),
     list: (params?: string) => api.get(`/api/sources${params ? `?${params}` : ''}`),
     get: (correspondentId: number) => api.get(`/api/sources/${correspondentId}`),
+    setCategory: (correspondentId: number, category: string | null) =>
+      api.put<import('./documentSources').DocumentSource>(`/api/sources/${correspondentId}/category`, { category }),
     documents: (correspondentId: number) => api.get(`/api/sources/${correspondentId}/documents`),
+    activity: (correspondentId: number) => api.get<import('./documentSources').CorrespondentActivity>(`/api/sources/${correspondentId}/activity`),
     setDisposition: (correspondentId: number, body: unknown) =>
       api.put(`/api/sources/${correspondentId}/disposition`, body),
     reopen: (correspondentId: number, body: unknown) =>
@@ -190,12 +203,18 @@ export const endpoints = {
       api.post(`/api/sources/${correspondentId}/series-analysis/dismiss`, { document_ids: documentIds }),
     series: (correspondentId?: number) =>
       api.get(`/api/series${correspondentId ? `?correspondent_id=${correspondentId}` : ''}`),
+    setupSeries: (body: unknown) => api.post('/api/series/setup', body),
+    getSeriesSetup: (requestId: string) => api.get(`/api/series/setup-requests/${encodeURIComponent(requestId)}`),
     createSeries: (body: unknown) => api.post('/api/series', body),
     updateSeries: (seriesId: string, body: unknown) => api.patch(`/api/series/${seriesId}`, body),
+    previewSeriesCorrection: (seriesId: string, body: unknown) => api.post(`/api/series/${seriesId}/correction/preview`, body),
+    applySeriesCorrection: (seriesId: string, body: unknown) => api.post(`/api/series/${seriesId}/correction/apply`, body),
     addSeriesMembers: (seriesId: string, documentIds: number[]) =>
       api.post(`/api/series/${seriesId}/members`, { document_ids: documentIds }),
     expectations: (correspondentId?: number) =>
       api.get(`/api/expectations${correspondentId ? `?correspondent_id=${correspondentId}` : ''}`),
+    coverageEligibility: (expectationId: string) =>
+      api.get<{ eligible: boolean }>(`/api/expectations/${encodeURIComponent(expectationId)}/coverage-eligibility`),
     createExpectation: (body: unknown) => api.post('/api/expectations', body),
     updateExpectation: (expectationId: string, body: unknown) =>
       api.patch(`/api/expectations/${expectationId}`, body),
@@ -220,22 +239,37 @@ export const endpoints = {
     detail: (occurrenceId: string) => api.get(`/api/coverage/occurrences/${occurrenceId}`),
     nearMatches: (occurrenceId: string) =>
       api.get(`/api/coverage/occurrences/${occurrenceId}/near-matches`),
-    confirmPeriod: (occurrenceId: string, documentId: number, primaryDocumentId: number, expectedPrimaryDocumentId: number | null, expectedPeriodDocumentIds: number[]) =>
+    confirmPeriod: (occurrenceId: string, documentId: number, primaryDocumentId: number, expectedPrimaryDocumentId: number | null, expectedPeriodDocumentIds: number[], reviewedRecognitions: Record<number, RecognitionReview>, acknowledgedConflicts: Record<number, RecognitionConflict[]>) =>
       api.post<import('./documentSources').CoverageOccurrence>(`/api/coverage/occurrences/${encodeURIComponent(occurrenceId)}/confirm-period`, {
         document_id: documentId,
         primary_document_id: primaryDocumentId,
         expected_primary_document_id: expectedPrimaryDocumentId,
         expected_period_document_ids: expectedPeriodDocumentIds,
+        reviewed_recognitions: reviewedRecognitions,
+        acknowledged_conflicts: acknowledgedConflicts,
       }),
     extendGrace: (occurrenceId: string, extendUntil: string) =>
       api.post(`/api/coverage/occurrences/${occurrenceId}/extend-grace`, {
         extend_until: extendUntil,
       }),
-    reassign: (occurrenceId: string, documentId: number, documentDate: string) =>
+    recognition: (occurrenceId: string, documentId: number, documentDate: string | null) =>
+      api.get(`/api/coverage/occurrences/${occurrenceId}/recognition/${documentId}${documentDate ? `?document_date=${encodeURIComponent(documentDate)}` : ''}`),
+    recognitionWithDocumentDate: (occurrenceId: string, documentId: number) =>
+      api.get<RecognitionReview>(`/api/coverage/occurrences/${encodeURIComponent(occurrenceId)}/recognition/${documentId}?use_document_date=true`),
+    discardRecognition: (occurrenceId: string) =>
+      api.delete(`/api/coverage/occurrences/${occurrenceId}/recognition`),
+    reassign: (occurrenceId: string, documentId: number, documentDate: string | null, acknowledgedConflicts: RecognitionConflict[], reviewedRecognition: RecognitionReview, confirmation?: { confirm_by_user: boolean; covered_start: string | null; covered_end: string | null }) =>
       api.post(`/api/coverage/occurrences/${occurrenceId}/reassign`, {
         document_id: documentId,
         document_date: documentDate,
+        acknowledged_conflicts: acknowledgedConflicts,
+        reviewed_recognition: reviewedRecognition,
+        ...confirmation,
       }),
+    skip: (occurrenceId: string) =>
+      api.post(`/api/coverage/occurrences/${occurrenceId}/skip`),
+    restore: (occurrenceId: string) =>
+      api.delete(`/api/coverage/occurrences/${occurrenceId}/skip`),
   },
   eob: {
     check: () => api.get('/api/eob/check'),
@@ -412,6 +446,14 @@ export const endpoints = {
     ),
     documentRelationships: (id: string | number, signal?: AbortSignal) =>
       api.get(`/api/intake/documents/${id}/relationships`, signal),
+    duplicateSuggestions: (id: string | number, signal?: AbortSignal) =>
+      api.get<{
+        matches: DuplicateMatch[] | null;
+        fetched_at: string | null;
+        stale: boolean;
+        limited: boolean;
+        last_check_failed: boolean;
+      }>(`/api/intake/documents/${id}/duplicate-suggestions`, signal),
     relationshipDismissals: (id: string | number, signal?: AbortSignal) =>
       api.get(`/api/intake/documents/${id}/relationship-dismissals`, signal),
     dismissRelationship: (id: string | number, otherId: number, scope: 'related' | 'payment' = 'related') =>
@@ -577,13 +619,7 @@ export const endpoints = {
     checkSingle: (body: { document_id: number }) =>
       api.post<{
         document_id: number;
-        matches: Array<{
-          document_id: number;
-          title: string | null;
-          document_date: string | null;
-          reasons: string[];
-          actions: Array<{ action_id: number; action_type: string; title: string; status: string }>;
-        }>;
+        matches: DuplicateMatch[];
       }>('/api/duplicates/check-single', body),
   },
   relationships: {
@@ -629,6 +665,10 @@ export const endpoints = {
       api.post('/api/extraction/account-numbers/backfill', body),
   },
   ocrQuality: {
+    indicators: (documentIds: number[]) =>
+      api.post<{ assessments: import('../hooks/useOcrSummary').OcrIndicatorAssessment[] }>(
+        '/api/ocr-quality/indicators', { document_ids: documentIds },
+      ),
     distribution: () => api.get('/api/ocr-quality/distribution'),
     calibrationSummary: () => api.get('/api/ocr-quality/calibration/summary'),
     documents: (params?: string) => api.get(`/api/ocr-quality/documents${params ? `?${params}` : ''}`),

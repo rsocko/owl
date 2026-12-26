@@ -45,14 +45,21 @@ the all-items path. Skips last for the current session, and a dismissed
 relationship suggestion can be undone; links and payment decisions are not
 silently reversed.
 
-When the built-in scheduler is enabled, OWL prefetches relationship suggestions
+When the built-in scheduler is enabled, OWL prefetches relationship and duplicate suggestions
 for active action documents and the Paperless Inbox in small rotating batches
-(four documents every 15 minutes by default). This discovery does not create
-links or check Tyrion. The Related tab's quick and reference checks also save
+(four documents every 15 minutes by default). Duplicate checks use the same
+signals as the manual duplicate scan, examining at most 200 Paperless
+documents per source document on each pass and continuing through the library
+on subsequent passes. Results are labeled limited until a pass completes the
+library; previous matches remain visible during a refresh and may be out of
+date. The manual scan can search the whole library immediately. Suggestions appear in Related and Mobile Triage,
+with their reasons and freshness. This discovery does not create links, review
+items, or check Tyrion. The Related tab's quick and reference checks also save
 their results for Mobile Triage. Background failures and old results are
 indicated in the queue. A new installation may initially have no cached
 suggestions; the first scheduled pass can take up to 15 minutes. Change or
-disable **Related-document suggestions** under **Settings → Schedules**.
+disable **Related-document suggestions** under **Settings → Schedules**. Its
+enabled state, schedule, and batch size persist across restarts.
 The separate **Background payment checks** schedule is opt-in and uses the
 existing payment-review safeguards; opening Mobile Triage never starts it.
 
@@ -179,6 +186,14 @@ OWL's multidimensional assessment as the authority: overall status, overlay
 and machine-extraction scores, scorer freshness, candidate state, top reasons,
 page profile, and searchable text. The older action-pipeline text-quality
 score is not presented as the overall OCR score.
+
+The OCR tab displays **Review** when its assessment is uncertain, recommends
+review, failed, or is stale after accepting a candidate. The Inbox queue and
+Document Views grid, list, and split layouts also show **OCR needs review** for
+existing assessments; this is separate from an open OWL action. Unassessed
+documents are not treated as good or flagged solely by the list indicator.
+Populate Needs Review to include uncertain, review-recommended, and failed
+assessments. Completing that review does not itself replace OCR.
 
 If the corpus inventory has not reached the selected document yet, opening the
 OCR tab automatically creates the inexpensive text-only assessment from the

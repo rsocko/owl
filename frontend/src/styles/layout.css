@@ -150,3 +150,12 @@
     width: auto;
   }
 }
+
+@media (max-width: 380px) {
+  :root { --topnav-height: 96px; }
+  .topnav { flex-wrap: wrap; align-content: center; gap: 0 10px; padding: 4px 12px; }
+  .topnav-brand { order: 1; }
+  .topnav-actions { order: 2; }
+  .topnav-hamburger, .theme-toggle { width: 40px; height: 40px; }
+  .topnav .global-document-search { order: 3; flex: 0 0 100%; margin-left: 0; }
+}

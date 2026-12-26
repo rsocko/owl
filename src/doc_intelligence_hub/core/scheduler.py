@@ -99,6 +99,12 @@ DEFAULT_SCHEDULES: dict[str, dict[str, Any]] = {
         "body": {"page_size": 100, "dry_run": False},
         "enabled": True,
     },
+    "covered_date_analysis": {
+        "cron": "*/15 * * * *",
+        "endpoint": "/api/covered-date-evidence/background",
+        "method": "POST",
+        "enabled": True,
+    },
     "targeted_reanalysis": {
         "cron": "* * * * *",
         "endpoint": "/api/intake/reanalysis/drain",
@@ -192,6 +198,30 @@ def save_payment_evidence_schedule(config: dict[str, Any]) -> None:
         db.commit()
     finally:
         db.close()
+
+
+def load_relationship_prefetch_schedule() -> dict[str, Any]:
+    """Load the durable settings for background document suggestions."""
+    import json
+
+    from doc_intelligence_hub.modules.triage.database import get_triage_setting, init_db
+
+    init_db()
+    value = get_triage_setting("relationship_prefetch_schedule", "")
+    return json.loads(value) if value else {}
+
+
+def save_relationship_prefetch_schedule(config: dict[str, Any]) -> None:
+    """Persist only user-controlled schedule settings."""
+    import json
+
+    from doc_intelligence_hub.modules.triage.database import init_db, set_triage_setting
+
+    init_db()
+    set_triage_setting(
+        "relationship_prefetch_schedule",
+        json.dumps({key: config[key] for key in ("cron", "enabled", "limit")}),
+    )
 
 
 def _build_request_body(config: dict[str, Any]) -> dict[str, Any] | None:

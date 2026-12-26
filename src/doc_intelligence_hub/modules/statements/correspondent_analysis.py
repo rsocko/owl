@@ -110,11 +110,10 @@ def analyze_correspondent_policy(
             group_key = f"series:{series['id']}"
         elif override and override.group_key:
             group_key = f"manual:{override.group_key}"
+        elif metadata_first:
+            group_key = _source_candidate_group_key(document)
         elif account_key:
-            purpose = _document_purpose(document) if metadata_first else ""
-            group_key = f"account:{account_key}" + (f":{kind}:{purpose}" if metadata_first else "")
-        elif metadata_first and (metadata_key := _source_metadata_group_key(document)):
-            group_key = metadata_key
+            group_key = f"account:{account_key}"
         elif document.document_type_id is not None and style_key and style_counts[style_key] >= 2:
             group_key = f"title:{style_key}"
         elif family_key:
@@ -172,6 +171,16 @@ def analyze_correspondent_policy(
                     > 1
                     else None
                 ),
+            )
+        )
+
+    if metadata_first:
+        suggestions.sort(
+            key=lambda item: (
+                item.kind == "receipt",
+                item.expectation_mode not in {"recurring", "periodic"},
+                item.kind != "statement",
+                item.suggestion_key,
             )
         )
 
@@ -253,6 +262,9 @@ def _build_suggestion(
         signal_reason_code = None
     if signal_reason_code:
         reason_codes.append(signal_reason_code)
+    if group_key.startswith("metadata:") and ":account:" in group_key:
+        if ":account:unknown:" not in group_key:
+            reason_codes.append("account_identifier_match")
     if bound_series_id:
         reason_codes.append("existing_statement_series")
     if group_key.startswith("title:") and len(ordered) == 1:
@@ -338,19 +350,40 @@ def _document_purpose(document: DocumentRecord) -> str:
     return "regular"
 
 
-def _source_metadata_group_key(document: DocumentRecord) -> str | None:
-    """Treat generic filing titles as labels, not independent account evidence."""
-    metadata_key = _metadata_group_key(document)
-    if not metadata_key:
-        return None
-    title_words = set(_classification_neutral_title(document).split())
-    context_words = set(normalize_title(document.correspondent_name).split())
-    context_words.update(
-        word for tag in document.tags if ":" not in tag for word in normalize_title(tag).split()
+def _source_candidate_group_key(document: DocumentRecord) -> str:
+    """Group unreviewed source documents by metadata, never by title similarity."""
+    stored = normalize_masked_account_identifier(document.account_identifier)
+    title_suffixes = set(
+        re.findall(
+            r"(?:\b(?:account|acct|card|checking|savings)\s*"
+            r"(?:number|no\.?|#|ending(?:\s+in)?)?\s*[:#-]?\s*[*xX.-]*"
+            r"(\d{4,19})\b|[*xX]{4,}\s*(\d{4})\b|"
+            r"\b(?:ending\s+(?:in\s+)?|last\s*4\s*[:#-]?\s*)(\d{4})\b)",
+            document.title,
+            flags=re.IGNORECASE,
+        )
     )
-    if title_words <= context_words:
-        return f"metadata:{classify_document_kind(document)}:{metadata_key}"
-    return None
+    identifiers = {next(value for value in match if value) for match in title_suffixes}
+    suffixes = {identifier[-4:] for identifier in identifiers}
+    full_identifiers = {identifier for identifier in identifiers if len(identifier) > 4}
+    stored_suffix = stored.rsplit(" ", 1)[-1] if stored else None
+    if (
+        len(suffixes) > 1
+        or len(full_identifiers) > 1
+        or (stored_suffix and suffixes and stored_suffix[-4:] not in suffixes)
+    ):
+        return f"metadata:conflicting-account:{document.id}"
+    if full_identifiers:
+        account = "full-" + hashlib.sha256(next(iter(full_identifiers)).encode()).hexdigest()
+    else:
+        account = stored or (f"ending {next(iter(suffixes))}" if suffixes else "unknown")
+    if document.document_type_id is not None:
+        metadata_key = f"document-type-id:{document.document_type_id}"
+    elif document.document_type:
+        metadata_key = f"document-type:{normalize_title(document.document_type)}"
+    else:
+        metadata_key = _metadata_group_key(document) or f"document:{document.id}"
+    return f"metadata:{metadata_key}:account:{account}:purpose:{_document_purpose(document)}"
 
 
 def _metadata_group_key(document: DocumentRecord) -> str | None:
@@ -423,7 +456,7 @@ def _account_identifiers(title: str) -> list[str]:
         " ",
         title,
     )
-    return re.findall(r"\b\d{3,12}\b", without_dates)
+    return re.findall(r"\b\d{3,19}\b", without_dates)
 
 
 def _normalized_document_title(document: DocumentRecord) -> str:

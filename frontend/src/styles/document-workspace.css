@@ -2239,3 +2239,13 @@
     border-left: 0;
   }
 }
+.document-workspace-tab-alert {
+  border-radius: 999px;
+  background: var(--danger-bg);
+  color: var(--danger);
+  padding: 0.15rem 0.38rem;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.18rem;
+  font-size: 0.59rem;
+}
