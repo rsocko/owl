@@ -31,6 +31,32 @@
   gap: .5rem;
 }
 
+.historical-retries {
+  margin: 1rem 0;
+  padding: .5rem 0 1rem;
+  border-top: 1px solid var(--border);
+  border-bottom: 1px solid var(--border);
+}
+
+.historical-retry-list {
+  padding: 0;
+  list-style: none;
+}
+
+.historical-retry-list li {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: .5rem;
+  padding: .75rem 0;
+  border-top: 1px solid var(--border);
+}
+
+.historical-retry-list p {
+  margin: .25rem 0;
+}
+
 .historical-filter-row {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 12rem), 1fr));
