@@ -12,6 +12,11 @@ import DocumentSources from './DocumentSources';
 
 vi.mock('../lib/api', () => ({
   endpoints: {
+    documents: {
+      previewUrl: (id: number) => `/preview/${id}`,
+      downloadUrl: (id: number) => `/download/${id}`,
+      metadata: () => Promise.resolve({ paperless_url: null }),
+    },
     documentSources: {
       list: vi.fn(),
       series: vi.fn(),
@@ -33,6 +38,9 @@ vi.mock('../lib/api', () => ({
       documentThumb: (id: string) => `/thumb/${id}`,
     },
   },
+}));
+vi.mock('../components/document-workspace/DocumentPreviewPane', () => ({
+  default: ({ title, previewUrl }: { title: string; previewUrl: string }) => <iframe title={`Preview of ${title}`} src={previewUrl.split('#')[0]} />,
 }));
 
 const sourceOne: DocumentSource = {

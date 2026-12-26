@@ -10,6 +10,11 @@ const mocks = vi.hoisted(() => ({
 vi.mock('../lib/api', () => ({
   ApiError: class ApiError extends Error { status: number; constructor(message: string, status: number) { super(message); this.status = status; } },
   endpoints: {
+    documents: {
+      previewUrl: (id: number) => `/preview/${id}`,
+      downloadUrl: (id: number) => `/download/${id}`,
+      metadata: () => Promise.resolve({ paperless_url: null }),
+    },
     documentSources: mocks,
     statements: { documentPreview: (id: string) => `/preview/${id}`, documentThumb: (id: string) => `/thumb/${id}` },
   },
@@ -85,7 +90,7 @@ describe('Guided series setup', () => {
     fireEvent.click(screen.getByRole('checkbox', { name: /Account evidence: •••• 4821 \(2\)/ }));
     expect(screen.getByRole('checkbox', { name: 'Select Checking statement' })).toBeChecked();
     fireEvent.click(screen.getByRole('button', { name: 'View document: Savings statement' }));
-    expect(screen.getByRole('complementary', { name: 'Document preview' })).toBeInTheDocument();
+    expect(screen.getByRole('dialog', { name: 'Savings statement' })).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Close document preview' }));
     fireEvent.change(screen.getByLabelText('Find documents'), { target: { value: 'Savings' } });
     expect(screen.getByText(/1 selected document is not currently shown/)).toBeInTheDocument();
