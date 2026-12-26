@@ -7,10 +7,14 @@ import CorrespondentRelationships from './CorrespondentRelationships';
 const mocks = vi.hoisted(() => ({ list: vi.fn(), series: vi.fn(), suggestions: vi.fn(), addMembers: vi.fn(), expectations: vi.fn(), documents: vi.fn(), activity: vi.fn(), signals: vi.fn(), coverage: vi.fn(), get: vi.fn(), post: vi.fn(), setMetadata: vi.fn(), paperlessSettings: vi.fn(), updatePaperlessSettings: vi.fn(), getSource: vi.fn(), eligibility: vi.fn(), setDisposition: vi.fn(), reopen: vi.fn(), websiteSettings: vi.fn(), website: vi.fn(), getSeriesAnalysis: vi.fn() }));
 const saveRelationship = vi.hoisted(() => vi.fn());
 vi.mock('../lib/api', () => ({ endpoints: {
+  documents: { previewUrl: (id: number) => `/preview/${id}`, downloadUrl: (id: number) => `/download/${id}`, metadata: () => new Promise(() => {}) },
   documentSources: { list: mocks.list, series: mocks.series, seriesSuggestions: mocks.suggestions, addSeriesMembers: mocks.addMembers, expectations: mocks.expectations, documents: mocks.documents, activity: mocks.activity, externalSignals: mocks.signals, setExternalSignalRelationship: saveRelationship, setMetadata: mocks.setMetadata, paperlessSettings: mocks.paperlessSettings, updatePaperlessSettings: mocks.updatePaperlessSettings, get: mocks.getSource, coverageEligibility: mocks.eligibility, setDisposition: mocks.setDisposition, reopen: mocks.reopen, websiteLookupSettings: mocks.websiteSettings, websiteLookup: mocks.website, getSeriesAnalysis: mocks.getSeriesAnalysis },
   coverage: { list: mocks.coverage },
   statements: { documentThumb: (id: string) => `/thumb/${id}`, documentPreview: (id: string) => `/preview/${id}` },
 }, api: { get: mocks.get, post: mocks.post } }));
+vi.mock('../components/document-workspace/DocumentPreviewPane', () => ({
+  default: ({ title, previewUrl }: { title: string; previewUrl: string }) => <iframe title={`Preview of ${title}`} src={previewUrl.split('#')[0]} />,
+}));
 const source = { correspondent_id: 1, current_name: 'Harbor Bank', review_state: 'needs_review', disposition: null, lifecycle: 'active', aliases: [], reopen_reasons: ['new_document'], last_evidence_at: '2026-10-10', updated_at: '2026-10-10T00:00:00Z' };
 const series = { id: 's1', source_correspondent_id: 1, name: 'Checking', kind: 'statement', discriminator: '4821', document_ids: [101] };
 const policies = [
@@ -76,7 +80,7 @@ describe('Correspondent workspace', () => {
     await act(async () => { finishDocuments([]); });
     expect(documents).toHaveAccessibleName('0 Documents');
     expect(relationships).toHaveAccessibleName('Tyrion relationships Loading…');
-    await act(async () => { finishSignals([{ id: 'a', kind: 'accountStatementCandidate', active: true, display_hint: 'Checking', relationship: { source_correspondent_id: 1, expectation_ids: [] } }]); });
+    await act(async () => { finishSignals([account('a', 'Checking')]); });
     expect(relationships).toHaveAccessibleName('1 Tyrion relationships Associated signals');
     const number = documents.querySelector('number-flow-react');
     fireEvent.click(screen.getByRole('button', { name: 'Settings' }));
@@ -242,7 +246,7 @@ describe('Correspondent workspace', () => {
     expect(screen.getByRole('dialog', { name: 'Correspondent settings' })).toBeInTheDocument();
     finish({ ...source, category: 'Utilities' });
     await within(dialog).findByText('Correspondent settings saved.');
-    expect(within(dialog).getByRole('button', { name: 'Close' })).toBeEnabled();
+    await waitFor(() => expect(within(dialog).getByRole('button', { name: 'Close' })).toBeEnabled());
   });
 
   it('shows matching as unavailable without hiding the other settings', async () => {

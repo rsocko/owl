@@ -212,6 +212,11 @@ The correspondent workspace puts **Needs attention**, **Series**, and
 **Recent documents** in the main column. Series and recent documents appear
 side by side when the available column is wide enough and stack otherwise.
 Recent tiles show their reviewed series and document type when available.
+Opening a document from a series or correspondent shows the centered document
+preview. Use **Previous** and **Next** to browse the current preview list, or
+**View side by side** to inspect a document while selecting or reviewing
+records. The preview opens OWL in a new tab by default so the current review
+stays in place; the alternate menu can open it in the current tab.
 Payment indicators link to review and distinguish possible matches from
 recorded matches; the activity feed is limited and may be stale, so no indicator
 does not establish that no payment exists. **View all documents** opens the
