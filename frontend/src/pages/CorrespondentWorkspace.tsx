@@ -226,7 +226,7 @@ export default function CorrespondentWorkspace() {
     {!loading && !error && data && !source ? <p role="alert" className="correspondents-notice">This correspondent was not found. Return to the directory or sync Paperless in source review.</p> : null}
     {!loading && !error && source ? <>
       <header className="correspondents-header correspondent-detail-header">
-        <div><h1 className="correspondent-title"><CorrespondentIcon value={source.icon} correspondentId={sourceId} revision={source.updated_at} /> {source.current_name}</h1><p>{source.review_state === 'needs_review' ? 'Correspondent review needed' : humanize(source.disposition ?? 'Reviewed')} · Paperless #{source.correspondent_id} · {monitoredSeries} of {series.length} series monitored · <a href="#correspondent-settings" onClick={(event) => jumpTo(event, 'correspondent-settings')}>Settings</a></p></div>
+        <div><h1 className="correspondent-title"><CorrespondentIcon value={source.icon} correspondentId={sourceId} revision={source.updated_at} /> {source.current_name}</h1><p>{source.review_state === 'needs_review' ? 'Correspondent review needed' : humanize(source.disposition ?? 'Reviewed')} · {monitoredSeries} of {series.length} series monitored · <a href="#correspondent-settings" onClick={(event) => jumpTo(event, 'correspondent-settings')}>Settings</a></p></div>
         <div className="correspondents-links"><Link to={`/sources/${sourceId}/series/new`}>Set up a series</Link><Button variant="primary" onClick={() => { if (analysisRef.current) { analysisRef.current.open = true; analysisRef.current.scrollIntoView?.({ behavior: 'smooth', block: 'start' }); } }}>Analyze documents</Button></div>
       </header>
       <nav className="correspondent-overview" aria-label="Correspondent overview">
@@ -235,98 +235,107 @@ export default function CorrespondentWorkspace() {
         <a href="#correspondent-attention" onClick={(event) => jumpTo(event, 'correspondent-attention')}><strong>{attentionCount}</strong><span>Needs attention</span><small>{coverageError ? 'Partial · coverage unavailable' : 'Partial count · see details'}</small></a>
         <a href="#correspondent-relationships" onClick={(event) => jumpTo(event, 'correspondent-relationships')}><strong>{currentSignals?.signals ? currentSignals.signals.length : '—'}</strong><span>Tyrion relationships</span><small>{currentSignals?.error ? 'Unavailable' : currentSignals?.signals ? 'Associated signals' : 'Loading…'}</small></a>
       </nav>
-      <section className="correspondent-attention" aria-label="Items needing attention" id="correspondent-attention">
-        <h2>Needs attention</h2>
-        {urgentItems.length || urgentActions.length || urgentPayments.length ? <section aria-label="Due or missing"><h3>Due or missing</h3>{urgentItems.map(renderOccurrence)}{urgentActions.map(renderAction)}{urgentPayments.map(renderPayment)}</section> : null}
-        {otherCoverageItems.length || source.review_state === 'needs_review' || reviewSchedules.length || unscheduledSeries.length || reviewPayments.length || reviewActions.length || unresolvedSignals.length || seriesSuggestions.length ? <section aria-label="Review"><h3>Review</h3>
-        {source.review_state === 'needs_review' ? <div className="correspondent-attention-line"><span>Correspondent review · {source.reopen_reasons.length ? source.reopen_reasons.map(humanize).join(', ') : 'Manual review'}</span><Link to={`/sources/${sourceId}`}>Review source</Link></div> : null}
-        {reviewSchedules.map((policy) => <div className="correspondent-attention-line" key={`schedule:${policy.id}`}><span><span className="correspondents-status review">Review schedule</span> {series.find((item) => item.id === policy.series_id)?.name ?? (policy.series_id ? 'Linked series unavailable' : 'No reviewed series')} · {policy.name} · {policy.schedule_review_required ? 'Needs schedule review' : policy.status === 'suggested' ? 'Suggested schedule' : 'Needs reviewed series'}</span><Link to={policy.series_id && !series.some((item) => item.id === policy.series_id) ? `/sources/${sourceId}` : scheduleLink(sourceId, policy)}>Review {policy.name}</Link></div>)}
-        {unscheduledSeries.map((item) => <div className="correspondent-attention-line" key={`series:${item.id}`}><span><span className="correspondents-status review">No active schedule</span> {item.name}</span><Link to={`/coverage/series/${encodeURIComponent(item.id)}/settings`}>{policies.some((policy) => policy.series_id === item.id) ? 'Review schedules for' : 'Configure'} {item.name}</Link></div>)}
-        {otherCoverageItems.map(renderOccurrence)}
-        {reviewActions.map(renderAction)}
-        {reviewPayments.map(renderPayment)}
-        {unresolvedSignals.map((signal) => <div className="correspondent-attention-line" key={`signal:${signal.id}`}><span><span className="correspondents-status review">Relationship review</span> {signal.relationship?.safe_label || signal.display_hint} · unresolved</span><Link to={`/sources/${sourceId}`}>Review relationship</Link></div>)}
-        {seriesSuggestions.map((suggestion) => {
-          const samples = suggestion.sample_document_ids.map((id) => currentDocuments.find((document) => document.id === id) ?? currentAnalysis?.result?.documents.find((document) => document.id === id)).filter((document): document is SourceDocument => Boolean(document));
-          return <div key={`series-suggestion:${suggestion.suggestion_key}`}>
-            <div className="correspondent-attention-line"><span><span className="correspondents-status review">Possible series</span> {humanize(suggestion.kind)} · {suggestion.document_ids.length} documents · {suggestion.evidence.reason_codes.map(humanize).join(', ') || 'Shared document evidence'} · last analyzed {formatDate(currentAnalysis?.result?.analyzed_at)}</span>
-              <Link to={`/sources/${sourceId}`}>Review possible series</Link></div>
-            {samples.length ? <SourceDocumentList documents={samples.slice(0, 2)} onPreview={setPreview} getStatus={() => 'Suggested evidence · not confirmed'} /> : null}
-          </div>;
-        })}
-        </section> : null}
-        {currentSignals?.error ? <p>Relationship attention is unavailable.</p> : null}
-        {activityState?.sourceId === sourceId && activityState.error ? <p>Action and payment attention is unavailable; retry in Recent activity.</p> : null}
-        {currentAnalysis?.error ? <p>Saved series suggestions unavailable: {currentAnalysis.error} <Button onClick={() => setDocumentRevision((value) => value + 1)}>Retry suggestions</Button></p> : null}
-        <CorrespondentPayeeSuggestions key={sourceId} correspondentId={sourceId} onCountChange={setPayeeCount} />
-        {!coverageError && !attentionCount && currentSignals?.signals && activity && currentAnalysis && !currentAnalysis.error ? <p>No actionable items shown from the loaded sources. Other activity may exist.</p> : null}
-        <p>Pending actions and unconfirmed payment matches are grouped with coverage and linked relationship reviews. Evidence may be stale; use source review for other suggested series and overlaps. Membership does not fulfill a period.</p>
-      </section>
-      <section className="correspondent-recent" aria-label="Recent documents">
-        <div className="correspondent-recent-heading"><div><h2>Recent documents</h2><p>Browse and preview by document date.</p></div><Link to={`/document-views?correspondent=${sourceId}`}>View all documents</Link></div>
-        {documentsLoading || documentsSourceId !== sourceId ? <p role="status">Loading recent documents…</p> : documentsError ? <p role="alert">Documents unavailable: {documentsError} <Button onClick={() => setDocumentRevision((value) => value + 1)}>Retry documents</Button></p> : currentDocuments.length ? <SourceDocumentList documents={currentDocuments.slice(0, 3)} onPreview={setPreview} /> : <p>No documents returned.</p>}
-      </section>
-      <details className="correspondent-analysis" onToggle={(event) => setUnassignedOpen(event.currentTarget.open)}>
-        <summary><strong>Documents not assigned to a series</strong> <span>Review, assign, or undo not recurring</span></summary>
-        {unassignedOpen ? documentsLoading || documentsSourceId !== sourceId ? <p role="status">Loading documents…</p> : documentsError ? <p>Documents are unavailable; retry in Recent documents.</p> :
-          <UnassignedDocuments key={sourceId} correspondentId={sourceId} documents={currentDocuments} series={series} onPreview={setPreview}
-            onChanged={(saved, documentIds, seriesId) => { setUnassignedOpen(false); setAnalysisMessage(saved ? 'Documents assigned to the series. Membership does not confirm a period.' : null); setPeriodHandoff(saved && documentIds && seriesId ? { sourceId, documentIds, seriesId } : null); retry(); }} /> : null}
-      </details>
-      <details ref={analysisRef} className="correspondent-analysis">
-        <summary><strong>Analyze documents</strong> <span>Evidence-based or optional AI analysis</span></summary>
-        <p>Every suggestion requires review. <Link to={`/sources/${sourceId}`}>Open existing source review</Link></p>
-        {documentsLoading ? <p role="status">Loading documents for analysis…</p> : documentsError ? <p>Documents are unavailable; retry in Recent documents.</p> :
-          <CorrespondentAnalysis key={sourceId} correspondentId={sourceId} documents={orderedDocuments} series={series} onPreview={setPreview}
-            onAnalysisUpdated={() => setAnalysisRevision((value) => value + 1)}
-            onSaved={(message) => { setPeriodHandoff(null); setAnalysisMessage(message); setAnalysisRevision((value) => value + 1); retry(); }} />}
-      </details>
-      {analysisMessage ? <div className="correspondents-notice" role="status">{analysisMessage}
-        {periodHandoff?.sourceId === sourceId ? <ul>{periodHandoff.documentIds.map((id) => <li key={id}><Link to={`/document-views/${id}?tab=related`}>Review period for {currentDocuments.find((item) => item.id === id)?.title ?? `document #${id}`}</Link></li>)}</ul> : null}
-      </div> : null}
-      <div className="correspondent-tabs" id="correspondent-series" role="group" aria-label="Correspondent workspace">
-        {(['series', 'timeline', 'documents'] as const).map((tab) => <button key={tab} type="button" aria-pressed={view === tab} onClick={() => setView(tab)}>{tab === 'documents' ? 'All documents' : humanize(tab)}</button>)}
+      <div className="correspondent-workspace">
+        <div className="correspondent-workspace-primary">
+          <section className="correspondent-attention" aria-label="Items needing attention" id="correspondent-attention">
+            <h2>Needs attention</h2>
+            {urgentItems.length || urgentActions.length || urgentPayments.length ? <section aria-label="Due or missing"><h3>Due or missing</h3>{urgentItems.map(renderOccurrence)}{urgentActions.map(renderAction)}{urgentPayments.map(renderPayment)}</section> : null}
+            {otherCoverageItems.length || source.review_state === 'needs_review' || reviewSchedules.length || unscheduledSeries.length || reviewPayments.length || reviewActions.length || unresolvedSignals.length || seriesSuggestions.length ? <section aria-label="Review"><h3>Review</h3>
+            {source.review_state === 'needs_review' ? <div className="correspondent-attention-line"><span>Correspondent review · {source.reopen_reasons.length ? source.reopen_reasons.map(humanize).join(', ') : 'Manual review'}</span><Link to={`/sources/${sourceId}`}>Review source</Link></div> : null}
+            {reviewSchedules.map((policy) => <div className="correspondent-attention-line" key={`schedule:${policy.id}`}><span><span className="correspondents-status review">Review schedule</span> {series.find((item) => item.id === policy.series_id)?.name ?? (policy.series_id ? 'Linked series unavailable' : 'No reviewed series')} · {policy.name} · {policy.schedule_review_required ? 'Needs schedule review' : policy.status === 'suggested' ? 'Suggested schedule' : 'Needs reviewed series'}</span><Link to={policy.series_id && !series.some((item) => item.id === policy.series_id) ? `/sources/${sourceId}` : scheduleLink(sourceId, policy)}>Review {policy.name}</Link></div>)}
+            {unscheduledSeries.map((item) => <div className="correspondent-attention-line" key={`series:${item.id}`}><span><span className="correspondents-status review">No active schedule</span> {item.name}</span><Link to={`/coverage/series/${encodeURIComponent(item.id)}/settings`}>{policies.some((policy) => policy.series_id === item.id) ? 'Review schedules for' : 'Configure'} {item.name}</Link></div>)}
+            {otherCoverageItems.map(renderOccurrence)}
+            {reviewActions.map(renderAction)}
+            {reviewPayments.map(renderPayment)}
+            {unresolvedSignals.map((signal) => <div className="correspondent-attention-line" key={`signal:${signal.id}`}><span><span className="correspondents-status review">Relationship review</span> {signal.relationship?.safe_label || signal.display_hint} · unresolved</span><Link to={`/sources/${sourceId}`}>Review relationship</Link></div>)}
+            {seriesSuggestions.map((suggestion) => {
+              const samples = suggestion.sample_document_ids.map((id) => currentDocuments.find((document) => document.id === id) ?? currentAnalysis?.result?.documents.find((document) => document.id === id)).filter((document): document is SourceDocument => Boolean(document));
+              return <div key={`series-suggestion:${suggestion.suggestion_key}`}>
+                <div className="correspondent-attention-line"><span><span className="correspondents-status review">Possible series</span> {humanize(suggestion.kind)} · {suggestion.document_ids.length} documents · {suggestion.evidence.reason_codes.map(humanize).join(', ') || 'Shared document evidence'} · last analyzed {formatDate(currentAnalysis?.result?.analyzed_at)}</span>
+                  <Link to={`/sources/${sourceId}`}>Review possible series</Link></div>
+                {samples.length ? <SourceDocumentList documents={samples.slice(0, 2)} onPreview={setPreview} getStatus={() => 'Suggested evidence · not confirmed'} /> : null}
+              </div>;
+            })}
+            </section> : null}
+            {currentSignals?.error ? <p>Relationship attention is unavailable.</p> : null}
+            {activityState?.sourceId === sourceId && activityState.error ? <p>Action and payment attention is unavailable; retry in Recent activity.</p> : null}
+            {currentAnalysis?.error ? <p>Saved series suggestions unavailable: {currentAnalysis.error} <Button onClick={() => setDocumentRevision((value) => value + 1)}>Retry suggestions</Button></p> : null}
+            <CorrespondentPayeeSuggestions key={sourceId} correspondentId={sourceId} onCountChange={setPayeeCount} />
+            {!coverageError && !attentionCount && currentSignals?.signals && activity && currentAnalysis && !currentAnalysis.error ? <p>No actionable items shown from the loaded sources. Other activity may exist.</p> : null}
+            <p>Pending actions and unconfirmed payment matches are grouped with coverage and linked relationship reviews. Evidence may be stale; use source review for other suggested series and overlaps. Membership does not fulfill a period.</p>
+          </section>
+          <div className="correspondent-tabs" id="correspondent-series" role="group" aria-label="Correspondent workspace">
+            {(['series', 'timeline', 'documents'] as const).map((tab) => <button key={tab} type="button" aria-pressed={view === tab} onClick={() => setView(tab)}>{tab === 'documents' ? 'All documents' : humanize(tab)}</button>)}
+          </div>
+          {view === 'series' ? <section aria-label="Series">
+            {series.length ? series.map((item) => {
+              const itemPolicies = policies.filter((policy) => policy.series_id === item.id);
+              return <SeriesBlock key={item.id} source={source} series={item} policies={itemPolicies} coverageError={coverageError} documents={currentDocuments} activity={activityState?.sourceId === sourceId ? activityState.activity : null} onPreview={setPreview} occurrences={occurrences.filter((occurrence) => itemPolicies.some((policy) => policy.id === occurrence.expectation_id))} />;
+            }) : <p className="correspondents-empty">No reviewed series yet. Use source review to analyze evidence or set up a schedule.</p>}
+            {standalone.length ? <section className="correspondents-group"><h2>Series needing review</h2>{standalone.map((policy) => <article className="correspondents-row" key={policy.id}><div><strong>{policy.name}</strong><p>{policy.series_id ? 'Linked series unavailable' : 'Schedule without a reviewed series'} · {humanize(policy.status)}</p></div><Link to={policy.series_id ? `/sources/${sourceId}` : scheduleLink(sourceId, policy)}>Review schedule</Link></article>)}</section> : null}
+          </section> : null}
+          {view === 'timeline' ? <section className="correspondent-timeline" aria-label="Coverage timeline">
+            <h2>Coverage timeline</h2><p>Only evaluated periods are shown for the past 12 months. A missing cell is not a missing-document finding; membership and period fulfillment are separate.</p>
+            {coverageError ? <p>Coverage timeline unavailable.</p> : policies.length ? policies.map((policy) => {
+              const periods = occurrences.filter((item) => item.expectation_id === policy.id).sort((a, b) => a.due_start.localeCompare(b.due_start) || a.id.localeCompare(b.id));
+              const linked = series.find((item) => item.id === policy.series_id);
+              return <section className="timeline-schedule" key={policy.id}><h3>{linked?.name ?? 'No reviewed series'} · {policy.name}</h3>
+                <p>{policy.cadence ? humanize(policy.cadence.frequency) : humanize(policy.expectation_mode)} · {humanize(policy.status)}</p>
+                {periods.length ? <ol>{periods.map((item) => <li key={item.id}><Link to={occurrenceLink(item)}><strong>{item.period_key}</strong><span className={`correspondents-status ${item.state}`}>{humanize(item.state)}</span><small>{formatDate(item.due_end)}</small></Link></li>)}</ol> : <p>No evaluated periods returned for this schedule.</p>}
+              </section>;
+            }) : <p>No schedules available for a coverage timeline.</p>}
+          </section> : null}
+          {view === 'documents' ? <section className="correspondent-documents" aria-label="All documents">
+            <h2>All documents</h2><p>These are Paperless documents, not necessarily reviewed series members.</p>
+            <label>Find documents<input type="search" value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Title, ID, type or account" /></label>
+            {documentsLoading ? <p role="status">Loading documents…</p> : documentsError ? <p>Documents are unavailable; retry in Recent documents.</p> : visibleDocuments.length ? <SourceDocumentList documents={visibleDocuments} onPreview={setPreview} /> : <p>No documents match.</p>}
+          </section> : null}
+          <section className="correspondent-recent" aria-label="Recent documents">
+            <div className="correspondent-recent-heading"><div><h2>Recent documents</h2><p>Browse and preview by document date.</p></div><Link to={`/document-views?correspondent=${sourceId}`}>View all documents</Link></div>
+            {documentsLoading || documentsSourceId !== sourceId ? <p role="status">Loading recent documents…</p> : documentsError ? <p role="alert">Documents unavailable: {documentsError} <Button onClick={() => setDocumentRevision((value) => value + 1)}>Retry documents</Button></p> : currentDocuments.length ? <SourceDocumentList documents={currentDocuments.slice(0, 3)} onPreview={setPreview} /> : <p>No documents returned.</p>}
+          </section>
+          <details className="correspondent-analysis" onToggle={(event) => setUnassignedOpen(event.currentTarget.open)}>
+            <summary><strong>Documents not assigned to a series</strong> <span>Review, assign, or undo not recurring</span></summary>
+            {unassignedOpen ? documentsLoading || documentsSourceId !== sourceId ? <p role="status">Loading documents…</p> : documentsError ? <p>Documents are unavailable; retry in Recent documents.</p> :
+              <UnassignedDocuments key={sourceId} correspondentId={sourceId} documents={currentDocuments} series={series} onPreview={setPreview}
+                onChanged={(saved, documentIds, seriesId) => { setUnassignedOpen(false); setAnalysisMessage(saved ? 'Documents assigned to the series. Membership does not confirm a period.' : null); setPeriodHandoff(saved && documentIds && seriesId ? { sourceId, documentIds, seriesId } : null); retry(); }} /> : null}
+          </details>
+          <details ref={analysisRef} className="correspondent-analysis">
+            <summary><strong>Analyze documents</strong> <span>Evidence-based or optional AI analysis</span></summary>
+            <p>Every suggestion requires review. <Link to={`/sources/${sourceId}`}>Open existing source review</Link></p>
+            {documentsLoading ? <p role="status">Loading documents for analysis…</p> : documentsError ? <p>Documents are unavailable; retry in Recent documents.</p> :
+              <CorrespondentAnalysis key={sourceId} correspondentId={sourceId} documents={orderedDocuments} series={series} onPreview={setPreview}
+                onAnalysisUpdated={() => setAnalysisRevision((value) => value + 1)}
+                onSaved={(message) => { setPeriodHandoff(null); setAnalysisMessage(message); setAnalysisRevision((value) => value + 1); retry(); }} />}
+          </details>
+          {analysisMessage ? <div className="correspondents-notice" role="status">{analysisMessage}
+            {periodHandoff?.sourceId === sourceId ? <ul>{periodHandoff.documentIds.map((id) => <li key={id}><Link to={`/document-views/${id}?tab=related`}>Review period for {currentDocuments.find((item) => item.id === id)?.title ?? `document #${id}`}</Link></li>)}</ul> : null}
+          </div> : null}
+        </div>
+        <aside className="correspondent-workspace-context" aria-label="Correspondent context">
+          <section className="correspondent-activity" aria-label="Paperless source">
+            <h2>Paperless source</h2>
+            <p>Correspondent #{source.correspondent_id} · <Link to={`/sources/${sourceId}`}>Open source review</Link></p>
+          </section>
+          <section className="correspondent-activity" aria-label="Tyrion relationships" id="correspondent-relationships">
+            <h2>Tyrion relationships</h2>
+            {currentSignals?.error ? <p role="alert">Relationships unavailable: {currentSignals.error} <Button onClick={() => setSignalsRevision((value) => value + 1)}>Retry relationships</Button></p> : !currentSignals?.signals ? <p role="status">Loading associated relationships…</p> : currentSignals.signals.length ? <ul>
+              {currentSignals.signals.map((signal) => <li key={signal.id}>{signal.relationship?.safe_label || signal.display_hint} · {signal.kind === 'accountStatementCandidate' ? 'Account' : 'Obligation'} · {humanize(signal.relationship?.resolution ?? 'unresolved')} · {signal.active ? 'Active evidence' : 'Inactive evidence'}{signal.relationship?.expectation_ids.length ? ` · ${signal.relationship.expectation_ids.length} linked schedules` : ' · Correspondent context'}</li>)}
+            </ul> : <p>No associated Tyrion account or obligation was returned for this correspondent.</p>}
+            <p>Relationship records are context, not payment confirmation. <Link to={`/sources/${sourceId}`}>Review this correspondent's relationships</Link> · <Link to="/tyrion-relationships">Browse all Tyrion signals</Link></p>
+          </section>
+          <section className="correspondent-activity" aria-label="Latest activity">
+            <CorrespondentActivity key={sourceId} correspondentId={sourceId} sourceEvidenceAt={source.last_evidence_at}
+              documents={currentDocuments} onPreview={setPreview}
+              onActivity={(activity, activityError) => setActivityState({ sourceId, activity, error: activityError ?? null })} />
+          </section>
+        </aside>
       </div>
-      {view === 'series' ? <section aria-label="Series">
-        {series.length ? series.map((item) => {
-          const itemPolicies = policies.filter((policy) => policy.series_id === item.id);
-          return <SeriesBlock key={item.id} source={source} series={item} policies={itemPolicies} coverageError={coverageError} documents={currentDocuments} activity={activityState?.sourceId === sourceId ? activityState.activity : null} onPreview={setPreview} occurrences={occurrences.filter((occurrence) => itemPolicies.some((policy) => policy.id === occurrence.expectation_id))} />;
-        }) : <p className="correspondents-empty">No reviewed series yet. Use source review to analyze evidence or set up a schedule.</p>}
-        {standalone.length ? <section className="correspondents-group"><h2>Series needing review</h2>{standalone.map((policy) => <article className="correspondents-row" key={policy.id}><div><strong>{policy.name}</strong><p>{policy.series_id ? 'Linked series unavailable' : 'Schedule without a reviewed series'} · {humanize(policy.status)}</p></div><Link to={policy.series_id ? `/sources/${sourceId}` : scheduleLink(sourceId, policy)}>Review schedule</Link></article>)}</section> : null}
-      </section> : null}
-      {view === 'timeline' ? <section className="correspondent-timeline" aria-label="Coverage timeline">
-        <h2>Coverage timeline</h2><p>Only evaluated periods are shown for the past 12 months. A missing cell is not a missing-document finding; membership and period fulfillment are separate.</p>
-        {coverageError ? <p>Coverage timeline unavailable.</p> : policies.length ? policies.map((policy) => {
-          const periods = occurrences.filter((item) => item.expectation_id === policy.id).sort((a, b) => a.due_start.localeCompare(b.due_start) || a.id.localeCompare(b.id));
-          const linked = series.find((item) => item.id === policy.series_id);
-          return <section className="timeline-schedule" key={policy.id}><h3>{linked?.name ?? 'No reviewed series'} · {policy.name}</h3>
-            <p>{policy.cadence ? humanize(policy.cadence.frequency) : humanize(policy.expectation_mode)} · {humanize(policy.status)}</p>
-            {periods.length ? <ol>{periods.map((item) => <li key={item.id}><Link to={occurrenceLink(item)}><strong>{item.period_key}</strong><span className={`correspondents-status ${item.state}`}>{humanize(item.state)}</span><small>{formatDate(item.due_end)}</small></Link></li>)}</ol> : <p>No evaluated periods returned for this schedule.</p>}
-          </section>;
-        }) : <p>No schedules available for a coverage timeline.</p>}
-      </section> : null}
-      {view === 'documents' ? <section className="correspondent-documents" aria-label="All documents">
-        <h2>All documents</h2><p>These are Paperless documents, not necessarily reviewed series members.</p>
-        <label>Find documents<input type="search" value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Title, ID, type or account" /></label>
-        {documentsLoading ? <p role="status">Loading documents…</p> : documentsError ? <p>Documents are unavailable; retry in Recent documents.</p> : visibleDocuments.length ? <SourceDocumentList documents={visibleDocuments} onPreview={setPreview} /> : <p>No documents match.</p>}
-      </section> : null}
-      <section className="correspondent-activity" aria-label="Latest activity">
-        <CorrespondentActivity key={sourceId} correspondentId={sourceId} sourceEvidenceAt={source.last_evidence_at}
-          documents={currentDocuments} onPreview={setPreview}
-          onActivity={(activity, activityError) => setActivityState({ sourceId, activity, error: activityError ?? null })} />
-      </section>
-      <section className="correspondent-activity" aria-label="Tyrion relationships" id="correspondent-relationships">
-        <h2>Tyrion relationships</h2>
-        {currentSignals?.error ? <p role="alert">Relationships unavailable: {currentSignals.error} <Button onClick={() => setSignalsRevision((value) => value + 1)}>Retry relationships</Button></p> : !currentSignals?.signals ? <p role="status">Loading associated relationships…</p> : currentSignals.signals.length ? <ul>
-          {currentSignals.signals.map((signal) => <li key={signal.id}>{signal.relationship?.safe_label || signal.display_hint} · {signal.kind === 'accountStatementCandidate' ? 'Account' : 'Obligation'} · {humanize(signal.relationship?.resolution ?? 'unresolved')} · {signal.active ? 'Active evidence' : 'Inactive evidence'}{signal.relationship?.expectation_ids.length ? ` · ${signal.relationship.expectation_ids.length} linked schedules` : ' · Correspondent context'}</li>)}
-        </ul> : <p>No associated Tyrion account or obligation was returned for this correspondent.</p>}
-        <p>Relationship records are context, not payment confirmation. <Link to={`/sources/${sourceId}`}>Review this correspondent's relationships</Link> · <Link to="/tyrion-relationships">Browse all Tyrion signals</Link></p>
-      </section>
       <section id="correspondent-settings" aria-label="Correspondent settings">
         <CorrespondentSettings key={`settings:${source.correspondent_id}`} source={source} onSaved={replaceSource} onReload={retry} />
         {lifecycleMessage ? <p role="status" className="correspondents-notice">{lifecycleMessage}</p> : null}
         <CorrespondentLifecycle key={`lifecycle:${source.correspondent_id}`} source={source} onChanged={(updated, message) => { replaceSource(updated); setLifecycleMessage(message); retry(); }} />
       </section>
-      <p className="correspondent-context-links"><Link to="/tyrion-relationships">Tyrion relationships</Link> · <Link to={`/sources/${sourceId}`}>Open source review</Link></p>
       {preview ? <SourceDocumentInspector document={preview} documents={orderedDocuments.some((document) => document.id === preview.id) ? orderedDocuments : [...orderedDocuments, preview]} onChange={setPreview} onClose={() => setPreview(null)} /> : null}
     </> : null}
   </div>;

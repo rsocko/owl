@@ -207,8 +207,10 @@ include every match. After assigning documents, use **Review period** to
 open each document's related-workflow view; period confirmation remains
 optional and separate.
 
-The correspondent overview links to recent document previews, filtered document
-views, series, coverage, and associated Tyrion signals. A series page shows
+The correspondent workspace puts **Needs attention**, **Series**, and
+**Recent documents** in the main column. On wide screens, Paperless source
+details, Tyrion relationships, and recent activity sit beside them; on narrow
+screens, that context follows the main column. A series page shows
 the past year's evaluated periods and their associated document counts; open
 a period in Coverage to inspect evidence and confirm it. Series membership
 alone is not a period confirmation. A series filter cannot be saved as a

@@ -50,6 +50,22 @@ beforeEach(() => {
 });
 
 describe('Correspondent workspace', () => {
+  it('groups supporting context after the primary review sections in reading order', async () => {
+    renderWorkspace();
+    await screen.findByRole('heading', { name: 'Harbor Bank' });
+
+    const context = screen.getByRole('complementary', { name: 'Correspondent context' });
+    expect(within(context).getByRole('link', { name: 'Open source review' })).toHaveAttribute('href', '/sources/1');
+    expect(within(context).getByRole('region', { name: 'Tyrion relationships' })).toBeInTheDocument();
+    expect(within(context).getByRole('region', { name: 'Latest activity' })).toBeInTheDocument();
+
+    const sections = ['Items needing attention', 'Series', 'Recent documents'].map((name) => screen.getByRole('region', { name }));
+    const readingOrder = [...sections, context];
+    readingOrder.slice(1).forEach((section, index) => {
+      expect(readingOrder[index].compareDocumentPosition(section)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+    });
+  });
+
   it('previews all monitoring impacts including one-time items before confirming a source decision', async () => {
     renderWorkspace();
     await screen.findByRole('heading', { name: 'Harbor Bank' });
