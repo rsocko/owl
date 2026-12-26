@@ -1134,8 +1134,8 @@ export function SignalWorkspace({
     <section className="signal-workspace" aria-label={`Reconcile ${label}`}>
       <header>
         <div>
-          <span>Tyrion {signal.kind === 'accountStatementCandidate' ? 'account signal' : 'obligation signal'}</span>
           <h2>{label}</h2>
+          <p>Tyrion {signal.kind === 'accountStatementCandidate' ? 'account signal' : 'obligation signal'}</p>
           <p>This evidence is advisory. Review any correspondent and series links separately; nothing here creates a series or turns on monitoring.</p>
         </div>
         <span className="signal-state">{signal.active ? humanize(currentResolution) : 'Inactive evidence'}</span>
@@ -1167,13 +1167,13 @@ export function SignalWorkspace({
       <aside className="signal-resolution">
         <h3>Resolve the signal</h3>
         <div className="signal-resolution-options">
-          <button type="button" className={resolution === 'linked' ? 'active' : ''} onClick={() => setResolution('linked')}>
-            <Link2 /><span><strong>Link document relationship</strong><small>Choose a correspondent and optionally one or more existing series.</small></span>
+          <button type="button" aria-pressed={resolution === 'linked'} className={resolution === 'linked' ? 'active' : ''} onClick={() => setResolution('linked')}>
+            <Link2 /><span><strong>Link document relationship</strong><small>{scopedSourceId ? 'Optionally link existing series and expectations for this correspondent.' : 'Choose a correspondent and optionally one or more existing series.'}</small></span>
           </button>
-          <button type="button" className={resolution === 'not_expected' ? 'active' : ''} onClick={() => { setResolution('not_expected'); setSourceId(''); setSeriesIds([]); setExpectationIds([]); }}>
+          <button type="button" aria-pressed={resolution === 'not_expected'} className={resolution === 'not_expected' ? 'active' : ''} onClick={() => setResolution('not_expected')}>
             <Unlink /><span><strong>No document relationship</strong><small>{scopedSourceId ? 'Save a decision for this signal only, not the whole correspondent.' : 'Resolve this signal without creating an expectation.'}</small></span>
           </button>
-          <button type="button" className={resolution === 'deferred' ? 'active' : ''} onClick={() => setResolution('deferred')}>
+          <button type="button" aria-pressed={resolution === 'deferred'} className={resolution === 'deferred' ? 'active' : ''} onClick={() => setResolution('deferred')}>
             <LoaderCircle /><span><strong>Defer</strong><small>Keep the evidence unresolved until a chosen date.</small></span>
           </button>
         </div>
