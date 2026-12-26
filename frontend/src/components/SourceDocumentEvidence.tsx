@@ -5,19 +5,21 @@ import { formatDate, type SourceDocument } from '../lib/documentSources';
 import './source-document-evidence.css';
 
 export function SourceDocumentList({
-  documents, selected, onToggle, onPreview, getStatus,
+  documents, selected, onToggle, onPreview, getStatus, disabled,
 }: {
   documents: SourceDocument[];
   selected?: number[];
   onToggle?: (id: number) => void;
   onPreview: (document: SourceDocument) => void;
   getStatus?: (document: SourceDocument) => string | undefined;
+  disabled?: boolean;
 }) {
   return (
     <div className="source-document-list">
       {documents.map((document) => (
         <div className="source-document-row" key={document.id}>
           {onToggle ? <input type="checkbox" aria-label={`Select ${document.title}`}
+            disabled={disabled}
             checked={selected?.includes(document.id) ?? false}
             onChange={() => onToggle(document.id)} /> : null}
           <button type="button" className="source-document-thumb" aria-label={`View ${document.title}`}

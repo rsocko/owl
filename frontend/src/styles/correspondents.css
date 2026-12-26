@@ -97,6 +97,10 @@
 .unassigned-filters button[aria-pressed="true"] { border-color: var(--accent); background: var(--accent-bg); color: var(--accent); }
 .unassigned-actions label { display: grid; gap: .3rem; font-size: .85rem; font-weight: 700; }
 .unassigned-actions select { min-height: 2.4rem; padding: .5rem; border: 1px solid var(--border); border-radius: .4rem; color: var(--text); background: var(--card); font: inherit; }
+.unassigned-suggestions { margin: 1rem 0; padding-top: .75rem; border-top: 1px solid var(--border); }
+.unassigned-suggestions h4, .unassigned-suggestion h5 { margin: .5rem 0; }
+.unassigned-suggestion { padding: .5rem 0; }
+.correspondent-uploaded-icon { width: 24px; height: 24px; object-fit: contain; }
 .unassigned-restore { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .5rem; padding: .5rem 0; border-top: 1px solid var(--border); }
 .correspondent-analysis-content { display: grid; gap: 1rem; margin-top: 1rem; }
 .correspondent-analysis-content > section, .proposal-review { padding-top: 1rem; border-top: 1px solid var(--border); }

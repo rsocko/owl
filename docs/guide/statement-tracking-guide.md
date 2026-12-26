@@ -193,9 +193,19 @@ you preview documents, add selected documents to an existing series, or mark
 them not recurring. You can undo each saved decision, including earlier
 source-review decisions, from the same panel. A not-recurring decision is
 specific to the document; it does not automatically exclude similar future
-documents. Assigning a document does not confirm a covered period. Review
+documents. Optionally save a rule from one document with a title and document
+type. OWL suggests later arrivals with the same normalized title pattern and
+document type for review; it does not mark them not recurring. Dismiss an
+individual suggestion or restore it in **Manage not-recurring rules**.
+Documents without an arrival date cannot be checked. Remove a rule separately
+from undoing document decisions. Assigning a document does not confirm a covered period. Review
 coverage separately, and restore all applicable exclusions before using that
-document in AI analysis.
+document in AI analysis. Select one document and choose **Check possible
+series** to review suggestions against existing series. Preview the compared
+document and confirm or dismiss each suggestion; a limited check may not
+include every match. After assigning documents, use **Review period** to
+open each document's related-workflow view; period confirmation remains
+optional and separate.
 
 The correspondent overview links to recent document previews, filtered document
 views, series, coverage, and associated Tyrion signals. A series page shows
@@ -210,8 +220,25 @@ write access and a fresh settings revision; another writer can still change
 Paperless between OWL's check and the update. If a save cannot be confirmed,
 reload the affected settings before trying again. The icon picker contacts
 public providers only after you choose to continue; do not enter private data
-in its search. OWL currently saves Lucide icons and emoji, but does not support
-custom icon uploads or automatic website lookup.
+in its search. OWL supports Lucide icons, emoji, and uploaded PNG, JPEG, or
+WebP images up to 1 MB. Uploading an icon saves it immediately; other settings
+remain drafts until saved. Website metadata lookup is off by default and can
+be enabled in correspondent settings. When enabled, saving or changing a website
+may start a lookup; you can also run one manually. Lookup contacts the public
+website and any advertised icon provider. Review and explicitly apply suggested
+metadata. A selected or uploaded icon is never replaced by lookup, and an
+automatic lookup is skipped when an icon is already set.
+
+The overview groups coverage, action, saved series-analysis, and possible
+payment reviews by urgency. Counts may be partial while data loads or a source
+is unavailable; review each item in its linked workflow. Payment suggestions
+do not complete actions. The optional Tyrion payee review requires the Mission
+Control API token. The token stays in the browser component until it is closed
+or cleared and is sent only to this OWL server. Name-only matches are low
+confidence; account-linked matches also require confirmation. Choose whether
+documents are expected if that decision is unknown. Dismiss false matches or
+restore them later; new linked-account evidence can resurface a previously
+dismissed name-only suggestion. Linking does not assign documents or periods.
 
 ### Covered-date evidence
 
