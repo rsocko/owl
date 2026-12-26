@@ -4,15 +4,16 @@ import DocumentRelationshipsPanel from './DocumentRelationshipsPanel';
 import RelationshipOperationNotices from './RelationshipOperationNotices';
 import { relationshipOperations } from '../lib/relationshipOperations';
 
-const { linked, candidates, create, reviewLegacyReceipt } = vi.hoisted(() => ({
-  linked: vi.fn(), candidates: vi.fn(), create: vi.fn(), reviewLegacyReceipt: vi.fn(),
+const { linked, candidates, create, reviewLegacyReceipt, duplicateSuggestions } = vi.hoisted(() => ({
+  linked: vi.fn(), candidates: vi.fn(), create: vi.fn(), reviewLegacyReceipt: vi.fn(), duplicateSuggestions: vi.fn(),
 }));
 vi.mock('../lib/api', () => ({ endpoints: {
   intake: { documentRelationships: linked, relationshipCandidates: candidates,
-    relationshipDismissals: vi.fn().mockResolvedValue({ document_ids: [] }) },
+    relationshipDismissals: vi.fn().mockResolvedValue({ document_ids: [] }), duplicateSuggestions },
   documentSources: { seriesContext: vi.fn().mockResolvedValue({ correspondent_id: null, series: [] }) },
   relationships: { create },
   actionQueue: { reviewLegacyReceipt },
+  documents: { thumbnailUrl: (id: number) => `/thumb/${id}`, previewUrl: (id: number) => `/preview/${id}` },
 } }));
 
 const current = { id: 101, title: 'Invoice', document_type_name: 'Invoice', document_date: '2026-03-02', amount: 50 };
@@ -27,6 +28,7 @@ const relationship = (id: number, type = 'Receipt') => ({ id: `r${id}`, source_d
 beforeEach(() => {
   linked.mockResolvedValue({ relationships: [] });
   candidates.mockResolvedValue({ candidates: [] });
+  duplicateSuggestions.mockResolvedValue({ matches: null, fetched_at: null, stale: false, limited: false });
   create.mockResolvedValue({ relationship: { id: 'saved' }, projection: { synced: true } });
 });
 afterEach(() => {
@@ -35,6 +37,15 @@ afterEach(() => {
 });
 
 describe('document relationship UX', () => {
+  it('shows cached duplicate suggestions with their reasons and limitations', async () => {
+    duplicateSuggestions.mockResolvedValue({
+      matches: [{ document_id: 301, title: 'Copy', document_date: '2026-01-01', reasons: ['Same document content'], actions: [] }],
+      fetched_at: '2026-01-01T12:00:00Z', stale: true, limited: true,
+    });
+    render(<DocumentRelationshipsPanel document={current} onToast={vi.fn()} />);
+    expect(await screen.findByText('Same document content')).toBeInTheDocument();
+    expect(screen.getByText(/Background duplicate check may be out of date.*Search was limited/)).toBeInTheDocument();
+  });
   it('filters linked items and suggestions independently above three items, preserves badges and groups layouts', async () => {
     linked.mockResolvedValue({ relationships: [relationship(201), relationship(202), relationship(203, 'Invoice'), relationship(204),
       { ...relationship(205), related_document: null }] });

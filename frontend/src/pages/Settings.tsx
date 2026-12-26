@@ -971,7 +971,7 @@ export default function Settings() {
           <div className="section">
             <Card title="Schedules" actions={<Badge tone="info">{`${enabledSchedules} of 5 enabled`}</Badge>}>
               <div className="text-muted" style={{ fontSize: '0.82rem', marginBottom: 16 }}>
-                Managed by the built-in scheduler. Changes take effect immediately. Background payment check settings persist across restarts; other schedules last until restart.
+                Managed by the built-in scheduler. Changes take effect immediately. Background payment and related-document suggestion settings persist across restarts; other schedules last until restart.
               </div>
 
               <div style={{ display: 'grid', gap: 16 }}>
@@ -1007,6 +1007,11 @@ export default function Settings() {
                     {key === 'payment_evidence_refresh' && (
                       <p className="text-muted" style={{ fontSize: '0.82rem', marginBottom: 12 }}>
                         Searches Tyrion for payment evidence on due obligations. Payment is never completed without confirmation.
+                      </p>
+                    )}
+                    {key === 'relationship_suggestion_prefetch' && (
+                      <p className="text-muted" style={{ fontSize: '0.82rem', marginBottom: 12 }}>
+                        Finds related and possible duplicate documents for review without creating links.
                       </p>
                     )}
                     <div className="form-row" style={{ gridTemplateColumns: '1fr' }}>
