@@ -38,6 +38,9 @@ from doc_intelligence_hub.modules.document_sources.models import (
     requires_schedule_review,
 )
 from doc_intelligence_hub.modules.document_sources.recognition import review_recognition
+from doc_intelligence_hub.modules.document_sources.series_tag_projection_schema import (
+    install_series_tag_projection_schema,
+)
 from doc_intelligence_hub.modules.statements.correspondent_models import ExpectationPolicySuggestion
 
 SOURCE_SCHEMA_VERSION = 4
@@ -408,6 +411,7 @@ class SourceDatabase:
                         )
                     for statement in (*_MATCH_SCHEMA, *_RECOGNITION_SCHEMA):
                         self._connection.execute(statement)
+                    install_series_tag_projection_schema(self._connection)
                     if row is None:
                         self._connection.execute(
                             "INSERT INTO document_source_schema_version(version) VALUES (?)",
