@@ -164,12 +164,14 @@ describe('Correspondent workspace', () => {
       completed_action: { action_id: 8, document_id: 102, title: 'Review notice', action_type: 'REVIEW', status: 'completed', observed_at: '2026-11-02T00:00:00' },
       possible_payment: { action_id: 7, document_id: 101, status: 'pending', source: 'action_payment_check', transaction_date: '2026-11-01', observed_at: '2026-11-03T00:00:00' },
       recorded_payment: { action_id: null, document_id: 102, status: 'posted', source: 'document_payment_check', transaction_date: '2026-10-29', observed_at: '2026-11-04T00:00:00' },
+      paid_tag: { document_id: 101, observed_at: '2026-11-04T00:00:00', refresh_failed: true },
     });
     renderWorkspace();
     const activity = await screen.findByRole('region', { name: 'Latest activity' });
     expect(await within(activity).findByText(/Possible payment: Pending transaction/)).toHaveTextContent('action payment check');
     expect(within(activity).getByText(/Recorded payment match: Posted transaction/)).toHaveTextContent('document payment check');
     expect(within(activity).getByText(/Latest completed action:/)).toHaveTextContent('Review notice');
+    expect(within(activity).getByText(/Cached Paperless PAID tag: document #101/)).toHaveTextContent('latest refresh failed');
     expect(within(activity).getByText(/recorded matches do not complete an action/)).toBeInTheDocument();
     expect(within(activity).getByRole('link', { name: 'Review action' })).toHaveAttribute('href', '/actions/7');
   });

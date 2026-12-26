@@ -8,6 +8,7 @@ from doc_intelligence_hub.modules.action_queue.database import (
     DocumentPaymentEvidenceLink,
     ObligationPaymentEdge,
     PaymentEvidence,
+    PaymentTagEvidence,
 )
 
 
@@ -17,6 +18,7 @@ def source_activity(db: Session, document_ids: set[int]) -> dict:
         "completed_action": None,
         "possible_payment": None,
         "recorded_payment": None,
+        "paid_tag": None,
     }
 
     def consider(kind: str, item: dict) -> None:
@@ -142,6 +144,22 @@ def source_activity(db: Session, document_ids: set[int]) -> dict:
                         "sort_id": str(candidate.get("transactionRef", "")),
                     },
                 )
+
+        tags = (
+            db.query(PaymentTagEvidence)
+            .filter(PaymentTagEvidence.document_id.in_(batch), PaymentTagEvidence.paid.is_(True))
+            .all()
+        )
+        for tag in tags:
+            consider(
+                "paid_tag",
+                {
+                    "document_id": tag.document_id,
+                    "observed_at": tag.checked_at.isoformat() if tag.checked_at else None,
+                    "refresh_failed": bool(tag.refresh_failed),
+                    "sort_id": str(tag.document_id),
+                },
+            )
 
     for item in latest.values():
         if item is not None:

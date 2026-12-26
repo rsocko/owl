@@ -315,6 +315,7 @@ def test_source_activity_uses_current_document_ids_and_keeps_payment_states_dist
         Obligation,
         ObligationPaymentEdge,
         PaymentEvidence,
+        PaymentTagEvidence,
         get_session,
     )
 
@@ -435,6 +436,12 @@ def test_source_activity_uses_current_document_ids_and_keeps_payment_states_dist
                     candidate={"transactionState": "posted", "transactionDate": "2026-01-03"},
                     updated_at=datetime(2026, 1, 7),
                 ),
+                PaymentTagEvidence(
+                    document_id=101, paid=True, checked_at=datetime(2026, 1, 3), refresh_failed=True,
+                ),
+                PaymentTagEvidence(
+                    document_id=999, paid=True, checked_at=datetime(2026, 2, 1),
+                ),
             ]
         )
         db.commit()
@@ -447,6 +454,8 @@ def test_source_activity_uses_current_document_ids_and_keeps_payment_states_dist
     assert activity["possible_payment"]["document_id"] == 102
     assert activity["recorded_payment"]["status"] == "paid"
     assert activity["recorded_payment"]["action_id"] == 1
+    assert activity["paid_tag"]["document_id"] == 101
+    assert activity["paid_tag"]["refresh_failed"] is True
     with get_session() as db:
         assert db.get(Action, 1).status == "pending"
         assert db.get(ObligationPaymentEdge, "p").state == "proposed"

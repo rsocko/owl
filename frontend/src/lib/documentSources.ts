@@ -117,6 +117,7 @@ export interface CorrespondentActivity {
   completed_action: ActivityAction | null;
   possible_payment: ActivityPayment | null;
   recorded_payment: ActivityPayment | null;
+  paid_tag: { document_id: number; observed_at: string | null; refresh_failed: boolean } | null;
 }
 
 interface ActivityAction {

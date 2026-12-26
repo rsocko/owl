@@ -36,6 +36,7 @@ export default function CorrespondentActivity({ correspondentId }: { corresponde
     {actionLine('Latest completed action', activity.completed_action)}
     {paymentLine('Possible payment', activity.possible_payment)}
     {paymentLine('Recorded payment match', activity.recorded_payment)}
-    <p>Evidence is limited to current Paperless documents and their direct actions or payment checks. Possible matches require review; recorded matches do not complete an action. Times reflect the latest update, observation or recording, not necessarily when a payment occurred. Check availability and freshness are not evaluated here; evidence may be stale and other activity may exist.</p>
+    {activity.paid_tag ? <p>Cached Paperless PAID tag: document #{activity.paid_tag.document_id} · last checked {formatDate(activity.paid_tag.observed_at)}{activity.paid_tag.refresh_failed ? ' · latest refresh failed' : ''}</p> : <p>Cached Paperless PAID tag: no evidence returned.</p>}
+    <p>Evidence is limited to current Paperless documents and their direct actions or payment checks. Possible matches and PAID tags are advisory; recorded matches do not complete an action. Times reflect the latest update, observation or recording, not necessarily when a payment occurred. Check availability and freshness are not evaluated here; evidence may be stale and other activity may exist.</p>
   </>;
 }

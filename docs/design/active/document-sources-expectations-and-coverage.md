@@ -151,8 +151,9 @@ Paperless documents, scoped by document ID rather than correspondent or payee
 names. Possible matches remain unconfirmed; recorded matches do not complete
 actions. The latest shown is by update, observation or recording time, and
 transaction dates are labeled separately. Direct document checks and PAY action
-checks are included, but check availability and freshness are not evaluated;
-evidence may be stale. Other actions, other payment sources and notification
+checks and cached Paperless PAID-tag observations are included, but check
+availability and freshness are not evaluated; evidence may be stale. Other
+actions, other payment sources and notification
 activity may exist outside this view. Failure to load is shown explicitly.
 
 Tyrion relationship review is exposed alongside the correspondent workspace and
