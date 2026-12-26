@@ -646,10 +646,16 @@ class SourceDatabase:
                     paid_from_account_id, expected_payment_mode, created_at, updated_at)
                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
                 (
-                    series_id, row["deployment_id"], row["source_correspondent_id"],
-                    row["name"], row["kind"], row["discriminator"],
-                    row["paid_from_account_id"], row["expected_payment_mode"],
-                    row["created_at"], row["updated_at"],
+                    series_id,
+                    row["deployment_id"],
+                    row["source_correspondent_id"],
+                    row["name"],
+                    row["kind"],
+                    row["discriminator"],
+                    row["paid_from_account_id"],
+                    row["expected_payment_mode"],
+                    row["created_at"],
+                    row["updated_at"],
                 ),
             )
             conn.execute(
@@ -1258,8 +1264,12 @@ class SourceDatabase:
                        WHERE deployment_id = ? AND source_correspondent_id = ?""",
                     (self.deployment_id, correspondent_id),
                 ).fetchall()
-                actual = {row["series_id"]: datetime.fromisoformat(row["updated_at"]) for row in rows}
-                expected = {item.series_id: item.updated_at for item in update.if_unchanged.schedules}
+                actual = {
+                    row["series_id"]: datetime.fromisoformat(row["updated_at"]) for row in rows
+                }
+                expected = {
+                    item.series_id: item.updated_at for item in update.if_unchanged.schedules
+                }
                 if (
                     source.updated_at != update.if_unchanged.source_updated_at
                     or len(expected) != len(update.if_unchanged.schedules)
@@ -1689,11 +1699,13 @@ class SourceDatabase:
             schedule=schedule,
             schedule_updated_at=policy.updated_at if policy_row else None,
             schedule_review_required=policy.schedule_review_required if policy_row else False,
-            migration_review_required=bool(conn.execute(
-                """SELECT 1 FROM series_schedule_migration_review
+            migration_review_required=bool(
+                conn.execute(
+                    """SELECT 1 FROM series_schedule_migration_review
                    WHERE deployment_id = ? AND series_id = ?""",
-                (row["deployment_id"], row["id"]),
-            ).fetchone()),
+                    (row["deployment_id"], row["id"]),
+                ).fetchone()
+            ),
             document_ids=[item["document_id"] for item in members],
             membership_revision=row["membership_revision"],
             created_at=row["created_at"],
@@ -2331,11 +2343,15 @@ class SourceDatabase:
         return result
 
     def get_series_expectation(self, series_id: str) -> DocumentExpectation | None:
-        row = self.connect().execute(
-            """SELECT * FROM source_expectations
+        row = (
+            self.connect()
+            .execute(
+                """SELECT * FROM source_expectations
                WHERE deployment_id = ? AND series_id = ?""",
-            (self.deployment_id, series_id),
-        ).fetchone()
+                (self.deployment_id, series_id),
+            )
+            .fetchone()
+        )
         return self._expectation(row) if row else None
 
     def series_assignments(self, series_id: str) -> list[dict[str, Any]]:
@@ -2363,9 +2379,7 @@ class SourceDatabase:
                WHERE deployment_id = ? AND (? IS NULL OR id = ?) ORDER BY id""",
             (self.deployment_id, series_id, series_id),
         ).fetchall()
-        groups: dict[str, dict[int, dict[str, Any]]] = {
-            row["id"]: {} for row in series_rows
-        }
+        groups: dict[str, dict[int, dict[str, Any]]] = {row["id"]: {} for row in series_rows}
         members = conn.execute(
             """SELECT m.series_id, m.document_id, m.document_date, m.period_key
                FROM document_series_members_v2 m
@@ -2380,7 +2394,8 @@ class SourceDatabase:
                 "is_member": True,
                 "legacy_period": (
                     {"period_key": row["period_key"], "document_date": row["document_date"]}
-                    if row["period_key"] else None
+                    if row["period_key"]
+                    else None
                 ),
                 "confirmed": [],
                 "candidates": [],
@@ -2388,10 +2403,17 @@ class SourceDatabase:
             }
 
         def entry(owner: str, document_id: int) -> dict[str, Any]:
-            return groups[owner].setdefault(document_id, {
-                "document_id": document_id, "is_member": False, "legacy_period": None,
-                "confirmed": [], "candidates": [], "pending": [],
-            })
+            return groups[owner].setdefault(
+                document_id,
+                {
+                    "document_id": document_id,
+                    "is_member": False,
+                    "legacy_period": None,
+                    "confirmed": [],
+                    "candidates": [],
+                    "pending": [],
+                },
+            )
 
         matches = conn.execute(
             """SELECT e.series_id, d.document_id, d.period_key, d.document_date, d.evidence_json, e.status,
@@ -2414,15 +2436,17 @@ class SourceDatabase:
         ).fetchall()
         for row in matches:
             category = "confirmed" if row["is_primary"] or row["evidence_json"] else "candidates"
-            entry(row["series_id"], row["document_id"])[category].append({
-                "period_key": row["period_key"],
-                "occurrence_id": row["occurrence_id"],
-                "document_date": row["document_date"],
-                "schedule_status": row["status"],
-                "is_primary": bool(row["is_primary"]),
-                "provenance": row["provenance"] if row["is_primary"] else "additional",
-                "review_required": bool(row["review_required"]),
-            })
+            entry(row["series_id"], row["document_id"])[category].append(
+                {
+                    "period_key": row["period_key"],
+                    "occurrence_id": row["occurrence_id"],
+                    "document_date": row["document_date"],
+                    "schedule_status": row["status"],
+                    "is_primary": bool(row["is_primary"]),
+                    "provenance": row["provenance"] if row["is_primary"] else "additional",
+                    "review_required": bool(row["review_required"]),
+                }
+            )
         pending = conn.execute(
             """SELECT e.series_id, p.document_id, p.document_date, p.occurrence_id, o.period_key, e.status
                FROM coverage_recognition_pending p
@@ -2433,12 +2457,14 @@ class SourceDatabase:
             (self.deployment_id, series_id, series_id),
         ).fetchall()
         for row in pending:
-            entry(row["series_id"], row["document_id"])["pending"].append({
-                "period_key": row["period_key"],
-                "occurrence_id": row["occurrence_id"],
-                "document_date": row["document_date"],
-                "schedule_status": row["status"],
-            })
+            entry(row["series_id"], row["document_id"])["pending"].append(
+                {
+                    "period_key": row["period_key"],
+                    "occurrence_id": row["occurrence_id"],
+                    "document_date": row["document_date"],
+                    "schedule_status": row["status"],
+                }
+            )
         return [
             {"series_id": key, "assignments": [items[document_id] for document_id in sorted(items)]}
             for key, items in groups.items()
@@ -2479,7 +2505,8 @@ class SourceDatabase:
             if expectation is None:
                 raise ValueError("The migrated schedule is missing; reload before discarding.")
             occurrence_ids = [
-                row["id"] for row in conn.execute(
+                row["id"]
+                for row in conn.execute(
                     "SELECT id FROM coverage_occurrences WHERE expectation_id = ?",
                     (expectation.id,),
                 )
@@ -2493,12 +2520,27 @@ class SourceDatabase:
                     "DELETE FROM coverage_recognition_pending WHERE occurrence_id = ?",
                     (occurrence_id,),
                 )
-            conn.execute("DELETE FROM coverage_occurrences WHERE expectation_id = ?", (expectation.id,))
-            conn.execute("DELETE FROM coverage_schedule_matches WHERE expectation_id = ?", (expectation.id,))
-            conn.execute("DELETE FROM coverage_schedule_documents WHERE expectation_id = ?", (expectation.id,))
-            conn.execute("DELETE FROM coverage_schedule_match_events WHERE expectation_id = ?", (expectation.id,))
-            conn.execute("DELETE FROM external_signal_expectation_links WHERE expectation_id = ?", (expectation.id,))
-            conn.execute("DELETE FROM external_signal_series_links WHERE series_id = ?", (series_id,))
+            conn.execute(
+                "DELETE FROM coverage_occurrences WHERE expectation_id = ?", (expectation.id,)
+            )
+            conn.execute(
+                "DELETE FROM coverage_schedule_matches WHERE expectation_id = ?", (expectation.id,)
+            )
+            conn.execute(
+                "DELETE FROM coverage_schedule_documents WHERE expectation_id = ?",
+                (expectation.id,),
+            )
+            conn.execute(
+                "DELETE FROM coverage_schedule_match_events WHERE expectation_id = ?",
+                (expectation.id,),
+            )
+            conn.execute(
+                "DELETE FROM external_signal_expectation_links WHERE expectation_id = ?",
+                (expectation.id,),
+            )
+            conn.execute(
+                "DELETE FROM external_signal_series_links WHERE series_id = ?", (series_id,)
+            )
             conn.execute("DELETE FROM source_expectations WHERE id = ?", (expectation.id,))
             conn.execute(
                 "DELETE FROM document_series_v2 WHERE deployment_id = ? AND id = ?",
@@ -2785,11 +2827,15 @@ class SourceDatabase:
         assert source is not None
         if (
             source.lifecycle != "active"
-            or bool(self.connect().execute(
-                """SELECT 1 FROM series_schedule_migration_review
+            or bool(
+                self.connect()
+                .execute(
+                    """SELECT 1 FROM series_schedule_migration_review
                    WHERE deployment_id = ? AND expectation_id = ?""",
-                (self.deployment_id, expectation_id),
-            ).fetchone())
+                    (self.deployment_id, expectation_id),
+                )
+                .fetchone()
+            )
             or not (
                 source.disposition == "expectations_configured"
                 or (

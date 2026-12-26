@@ -22,8 +22,11 @@ from doc_intelligence_hub.modules.statements.database import Database
 
 
 def _post_series_schedule(client, *, json):
-    policy = {key: value for key, value in json.items()
-              if key not in {"source_correspondent_id", "series_id", "kind"}}
+    policy = {
+        key: value
+        for key, value in json.items()
+        if key not in {"source_correspondent_id", "series_id", "kind"}
+    }
     return client.post(f"/api/series/{json['series_id']}/schedule", json=policy)
 
 
@@ -787,15 +790,18 @@ def test_guided_setup_persists_explicit_quarterly_and_annual_anchors(
             for item in stored
         )
         updated = client.patch(
-            f"/api/series/{response.json()['series']['id']}/schedule", json={"acquisition_notes": "Portal"}
+            f"/api/series/{response.json()['series']['id']}/schedule",
+            json={"acquisition_notes": "Portal"},
         )
         assert updated.status_code == 200
         assert (
-            updated.json()["schedule"]["covered_period_convention"] == expectation["covered_period_convention"]
+            updated.json()["schedule"]["covered_period_convention"]
+            == expectation["covered_period_convention"]
         )
         assert updated.json()["schedule"]["cadence"]["anchor"] == expectation["cadence"]["anchor"]
         changed = client.patch(
-            f"/api/series/{response.json()['series']['id']}/schedule", json={"covered_period_convention": "ask_me"}
+            f"/api/series/{response.json()['series']['id']}/schedule",
+            json={"covered_period_convention": "ask_me"},
         )
         assert changed.status_code == 200
         assert changed.json()["schedule"]["covered_period_convention"] == "ask_me"
@@ -816,10 +822,11 @@ def test_series_schedule_accepts_existing_unmonitored_cadence(
     mock_paperless.list_correspondents.return_value = [{"id": 42, "name": "Bank"}]
     client.post("/api/sources/sync")
     for frequency in ("quarterly", "annual"):
-        series = client.post("/api/series", json={
-            "source_correspondent_id": 42, "name": frequency, "kind": "record"
-        }).json()
-        expectation = _post_series_schedule(client,
+        series = client.post(
+            "/api/series", json={"source_correspondent_id": 42, "name": frequency, "kind": "record"}
+        ).json()
+        expectation = _post_series_schedule(
+            client,
             json={
                 "source_correspondent_id": 42,
                 "series_id": series["id"],
@@ -851,7 +858,8 @@ def test_standalone_attachment_endpoint_is_removed(client, app, mock_paperless, 
         "/api/series",
         json={"source_correspondent_id": 42, "name": "Series", "kind": "record"},
     ).json()
-    expectation = _post_series_schedule(client,
+    expectation = _post_series_schedule(
+        client,
         json={
             "source_correspondent_id": 42,
             "series_id": series["id"],
@@ -904,15 +912,16 @@ def test_guided_setup_creates_series_schedule_and_retry_is_idempotent(
     assert client.get("/api/series?correspondent_id=42").json()[0]["schedule"] is not None
     assert (
         client.post(
-            "/api/series/setup", json={
-                **body, "series": {**body["series"], "name": "Different"}
-            }
+            "/api/series/setup", json={**body, "series": {**body["series"], "name": "Different"}}
         ).status_code
         == 409
     )
-    assert client.post("/api/series/setup", json={
-        **body, "standalone_expectation_id": "other"
-    }).status_code == 422
+    assert (
+        client.post(
+            "/api/series/setup", json={**body, "standalone_expectation_id": "other"}
+        ).status_code
+        == 422
+    )
 
 
 def test_guided_setup_rejects_moving_an_existing_schedule(client, app, mock_paperless, tmp_path):
@@ -926,7 +935,8 @@ def test_guided_setup_rejects_moving_an_existing_schedule(client, app, mock_pape
         "/api/series",
         json={"source_correspondent_id": 42, "name": "Original", "kind": "record"},
     ).json()
-    expectation = _post_series_schedule(client,
+    expectation = _post_series_schedule(
+        client,
         json={
             "source_correspondent_id": 42,
             "series_id": original["id"],
@@ -969,13 +979,14 @@ def test_source_waiting_preserves_monitoring_and_reopen_can_clear_no_series(
     _configure_database(app, tmp_path)
     mock_paperless.list_correspondents.return_value = [{"id": 42, "name": "Example Bank"}]
     client.post("/api/sources/sync")
-    recurring_series = client.post("/api/series", json={
-        "source_correspondent_id": 42, "name": "Monthly", "kind": "statement"
-    }).json()["id"]
-    one_off_series = client.post("/api/series", json={
-        "source_correspondent_id": 42, "name": "One-time", "kind": "record"
-    }).json()["id"]
-    recurring = _post_series_schedule(client,
+    recurring_series = client.post(
+        "/api/series", json={"source_correspondent_id": 42, "name": "Monthly", "kind": "statement"}
+    ).json()["id"]
+    one_off_series = client.post(
+        "/api/series", json={"source_correspondent_id": 42, "name": "One-time", "kind": "record"}
+    ).json()["id"]
+    recurring = _post_series_schedule(
+        client,
         json={
             "source_correspondent_id": 42,
             "series_id": recurring_series,
@@ -989,7 +1000,8 @@ def test_source_waiting_preserves_monitoring_and_reopen_can_clear_no_series(
             "fulfillment_rule": {"match_series": False},
         },
     )
-    one_off = _post_series_schedule(client,
+    one_off = _post_series_schedule(
+        client,
         json={
             "source_correspondent_id": 42,
             "series_id": one_off_series,
@@ -1099,10 +1111,11 @@ def test_source_decision_rejects_stale_preview_without_changing_disposition(
     _configure_database(app, tmp_path)
     mock_paperless.list_correspondents.return_value = [{"id": 42, "name": "Example Bank"}]
     client.post("/api/sources/sync")
-    series_id = client.post("/api/series", json={
-        "source_correspondent_id": 42, "name": "Monthly", "kind": "statement"
-    }).json()["id"]
-    expectation = _post_series_schedule(client,
+    series_id = client.post(
+        "/api/series", json={"source_correspondent_id": 42, "name": "Monthly", "kind": "statement"}
+    ).json()["id"]
+    expectation = _post_series_schedule(
+        client,
         json={
             "source_correspondent_id": 42,
             "series_id": series_id,
@@ -1141,7 +1154,8 @@ def test_source_decision_rejects_stale_preview_without_changing_disposition(
     current = client.get("/api/series").json()
     condition["schedules"] = [
         {"series_id": item["id"], "updated_at": item["schedule_updated_at"]}
-        for item in current if item["schedule"] is not None
+        for item in current
+        if item["schedule"] is not None
     ]
     assert (
         client.put(
@@ -1199,15 +1213,25 @@ def test_series_owned_schedule_api(client, app, mock_paperless, tmp_path):
     client.post("/api/sources/sync")
     series = client.post(
         "/api/series",
-        json={"source_correspondent_id": 42, "name": "Checking", "kind": "statement", "document_ids": [1]},
+        json={
+            "source_correspondent_id": 42,
+            "name": "Checking",
+            "kind": "statement",
+            "document_ids": [1],
+        },
     ).json()
     assert series["schedule"] is None
-    assert client.get(f"/api/series/{series['id']}/schedule/coverage-eligibility").status_code == 404
+    assert (
+        client.get(f"/api/series/{series['id']}/schedule/coverage-eligibility").status_code == 404
+    )
     assert client.get("/api/series/unknown/schedule/coverage-eligibility").status_code == 404
-    assert client.put(
-        f"/api/series/{series['id']}/members/1/period",
-        json={"document_date": "2020-01-05", "period_key": "2020-01"},
-    ).status_code == 204
+    assert (
+        client.put(
+            f"/api/series/{series['id']}/members/1/period",
+            json={"document_date": "2020-01-05", "period_key": "2020-01"},
+        ).status_code
+        == 204
+    )
     url = f"/api/series/{series['id']}/schedule"
     payload = {
         "name": "Monthly",
@@ -1221,9 +1245,12 @@ def test_series_owned_schedule_api(client, app, mock_paperless, tmp_path):
     assert created.status_code == 201
     assert created.json()["schedule"]["name"] == "Monthly"
     assert client.get(f"{url}/coverage-eligibility").json() == {"eligible": False}
-    assert client.put(
-        "/api/sources/42/disposition", json={"disposition": "expectations_configured"}
-    ).status_code == 200
+    assert (
+        client.put(
+            "/api/sources/42/disposition", json={"disposition": "expectations_configured"}
+        ).status_code
+        == 200
+    )
     assert client.get(f"{url}/coverage-eligibility").json() == {"eligible": True}
     assert client.post(url, json=payload).status_code == 409
     updated = client.patch(url, json={"importance": "critical"})
@@ -1231,11 +1258,16 @@ def test_series_owned_schedule_api(client, app, mock_paperless, tmp_path):
     assert updated.json()["schedule"]["importance"] == "critical"
     assert client.patch(url, json={"series_id": None}).status_code == 409
     assignments = client.get(f"/api/series/{series['id']}/assignments").json()
-    assert assignments == [{
-        "document_id": 1, "is_member": True,
-        "legacy_period": {"period_key": "2020-01", "document_date": "2020-01-05"},
-        "confirmed": [], "candidates": [], "pending": [],
-    }]
+    assert assignments == [
+        {
+            "document_id": 1,
+            "is_member": True,
+            "legacy_period": {"period_key": "2020-01", "document_date": "2020-01-05"},
+            "confirmed": [],
+            "candidates": [],
+            "pending": [],
+        }
+    ]
     aggregate = client.get("/api/series/assignments")
     assert aggregate.status_code == 200
     assert aggregate.json() == [{"series_id": series["id"], "assignments": assignments}]
@@ -1259,10 +1291,14 @@ def test_series_owned_schedule_api(client, app, mock_paperless, tmp_path):
     finally:
         db.close()
     aggregate = client.get("/api/series/assignments").json()
-    assert aggregate[0]["assignments"][0]["pending"] == [{
-        "period_key": "2020-02", "occurrence_id": "pending-occurrence",
-        "document_date": "2020-02-05", "schedule_status": "confirmed",
-    }]
+    assert aggregate[0]["assignments"][0]["pending"] == [
+        {
+            "period_key": "2020-02",
+            "occurrence_id": "pending-occurrence",
+            "document_date": "2020-02-05",
+            "schedule_status": "confirmed",
+        }
+    ]
 
 
 def test_series_schedule_status_transitions_preserve_policy(client, app, mock_paperless, tmp_path):
@@ -1271,18 +1307,29 @@ def test_series_schedule_status_transitions_preserve_policy(client, app, mock_pa
     client.post("/api/sources/sync")
     series = client.post(
         "/api/series",
-        json={"source_correspondent_id": 42, "name": "Checking", "kind": "statement", "document_ids": []},
+        json={
+            "source_correspondent_id": 42,
+            "name": "Checking",
+            "kind": "statement",
+            "document_ids": [],
+        },
     ).json()
     url = f"/api/series/{series['id']}/schedule"
     payload = {
-        "name": "Monthly", "expectation_mode": "recurring", "status": "suggested",
-        "monitoring_mode": "presence", "acquisition_notes": "Portal", "evidence": {"source": "user"},
+        "name": "Monthly",
+        "expectation_mode": "recurring",
+        "status": "suggested",
+        "monitoring_mode": "presence",
+        "acquisition_notes": "Portal",
+        "evidence": {"source": "user"},
     }
     created = client.post(url, json=payload)
     assert created.status_code == 201
     invalid = client.patch(url, json={"status": "confirmed"})
     assert invalid.status_code == 409
-    assert client.get("/api/series?correspondent_id=42").json()[0]["schedule"]["status"] == "suggested"
+    assert (
+        client.get("/api/series?correspondent_id=42").json()[0]["schedule"]["status"] == "suggested"
+    )
     confirmed = client.patch(url, json={"status": "confirmed", "cadence": {"frequency": "monthly"}})
     assert confirmed.status_code == 200
     assert confirmed.json()["schedule"]["acquisition_notes"] == "Portal"
@@ -1292,31 +1339,54 @@ def test_series_schedule_status_transitions_preserve_policy(client, app, mock_pa
     assert reactivated.status_code == 200
     assert reactivated.json()["schedule"]["cadence"] == confirmed.json()["schedule"]["cadence"]
     assert reactivated.json()["schedule"]["acquisition_notes"] == "Portal"
-    titled = client.patch(url, json={
-        "title_convention": {
-            "template": "{correspondent} - {period}",
-            "date_basis": "document_date", "example": "Example Bank - 2026-01",
-        }
-    })
+    titled = client.patch(
+        url,
+        json={
+            "title_convention": {
+                "template": "{correspondent} - {period}",
+                "date_basis": "document_date",
+                "example": "Example Bank - 2026-01",
+            }
+        },
+    )
     assert titled.status_code == 200
     assert titled.json()["schedule"]["title_convention"]["example"] == "Example Bank - 2026-01"
 
     one_off_series = client.post(
         "/api/series",
-        json={"source_correspondent_id": 42, "name": "Renewal", "kind": "other", "document_ids": []},
+        json={
+            "source_correspondent_id": 42,
+            "name": "Renewal",
+            "kind": "other",
+            "document_ids": [],
+        },
     ).json()
     one_off_url = f"/api/series/{one_off_series['id']}/schedule"
-    assert client.post(one_off_url, json={
-        "name": "Renewal", "expectation_mode": "one_off", "status": "suggested",
-        "evidence": {"source": "user"},
-    }).status_code == 201
-    one_off = client.patch(one_off_url, json={
-        "status": "confirmed",
-        "calendar_rule": {
-            "rule_type": "one_off", "occurrence_id": f"{one_off_series['id']}-one-off",
-            "due_start": "2026-03-01", "due_end": "2026-03-31", "occurrence_status": "pending",
+    assert (
+        client.post(
+            one_off_url,
+            json={
+                "name": "Renewal",
+                "expectation_mode": "one_off",
+                "status": "suggested",
+                "evidence": {"source": "user"},
+            },
+        ).status_code
+        == 201
+    )
+    one_off = client.patch(
+        one_off_url,
+        json={
+            "status": "confirmed",
+            "calendar_rule": {
+                "rule_type": "one_off",
+                "occurrence_id": f"{one_off_series['id']}-one-off",
+                "due_start": "2026-03-01",
+                "due_end": "2026-03-31",
+                "occurrence_status": "pending",
+            },
         },
-    })
+    )
     assert one_off.status_code == 200
 
 
@@ -1324,26 +1394,46 @@ def test_series_schedule_policy_preview_and_apply(client, app, mock_paperless, t
     _configure_database(app, tmp_path)
     mock_paperless.list_correspondents.return_value = [{"id": 42, "name": "Example Bank"}]
     mock_paperless.fetch_all_metadata.return_value = (
-        {42: "Example Bank"}, {7: "Finance", 99: "Old"}, {3: "Statement", 4: "Invoice"}
+        {42: "Example Bank"},
+        {7: "Finance", 99: "Old"},
+        {3: "Statement", 4: "Invoice"},
     )
     document = {
-        "id": 101, "title": "Old title", "correspondent": 42, "document_type": 4,
-        "created_date": "2026-07-03", "tags": [99],
+        "id": 101,
+        "title": "Old title",
+        "correspondent": 42,
+        "document_type": 4,
+        "created_date": "2026-07-03",
+        "tags": [99],
     }
     mock_paperless.list_documents.return_value = [document]
     mock_paperless.get_document.return_value = document
     client.post("/api/sources/sync")
-    series = client.post("/api/series", json={
-        "source_correspondent_id": 42, "name": "Checking", "kind": "statement",
-        "document_ids": [101],
-    }).json()
+    series = client.post(
+        "/api/series",
+        json={
+            "source_correspondent_id": 42,
+            "name": "Checking",
+            "kind": "statement",
+            "document_ids": [101],
+        },
+    ).json()
     url = f"/api/series/{series['id']}/schedule"
     assert client.post(f"{url}/policy-preview").status_code == 404
-    assert client.post(url, json={
-        "name": "Monthly", "expectation_mode": "recurring", "status": "confirmed",
-        "cadence": {"frequency": "monthly"}, "evidence": {"source": "user"},
-        "metadata_policy": {"all_of": [7], "none_of": [99], "required_document_type_id": 3},
-    }).status_code == 201
+    assert (
+        client.post(
+            url,
+            json={
+                "name": "Monthly",
+                "expectation_mode": "recurring",
+                "status": "confirmed",
+                "cadence": {"frequency": "monthly"},
+                "evidence": {"source": "user"},
+                "metadata_policy": {"all_of": [7], "none_of": [99], "required_document_type_id": 3},
+            },
+        ).status_code
+        == 201
+    )
     preview = client.post(f"{url}/policy-preview")
     assert preview.status_code == 200, preview.text
     assert preview.json()["series_id"] == series["id"]
@@ -1353,13 +1443,16 @@ def test_series_schedule_policy_preview_and_apply(client, app, mock_paperless, t
     assert "expectation_id" not in finding["operation"]
     selection = {"preview_id": finding["preview_id"], "operation": finding["operation"]}
     invalid = {**selection, "operation": {**selection["operation"], "series_id": "other"}}
-    assert client.post(f"{url}/policy-apply", json={
-        "reason": "Correct policy", "operations": [invalid]
-    }).status_code == 409
+    assert (
+        client.post(
+            f"{url}/policy-apply", json={"reason": "Correct policy", "operations": [invalid]}
+        ).status_code
+        == 409
+    )
     assert mock_paperless.update_document.await_count == 0
-    applied = client.post(f"{url}/policy-apply", json={
-        "reason": "Correct policy", "operations": [selection]
-    })
+    applied = client.post(
+        f"{url}/policy-apply", json={"reason": "Correct policy", "operations": [selection]}
+    )
     assert applied.status_code == 200, applied.text
     assert applied.json()["series_id"] == series["id"]
     assert applied.json()["results"][0]["status"] == "succeeded"
@@ -1375,10 +1468,18 @@ def test_migration_cleanup_api_requires_review_state(client, app, mock_paperless
         json={"source_correspondent_id": 42, "name": "Legacy", "kind": "statement"},
     ).json()
     url = f"/api/series/{series['id']}"
-    assert client.post(f"{url}/schedule", json={
-        "name": "Legacy", "expectation_mode": "irregular", "status": "confirmed",
-        "evidence": {"source": "user"},
-    }).status_code == 201
+    assert (
+        client.post(
+            f"{url}/schedule",
+            json={
+                "name": "Legacy",
+                "expectation_mode": "irregular",
+                "status": "confirmed",
+                "evidence": {"source": "user"},
+            },
+        ).status_code
+        == 201
+    )
     assert client.delete(f"{url}/migration-review").status_code == 409
     deployment = paperless_deployment_identity("http://paperless.test")
     db = SourceDatabase(database_path, deployment)
@@ -1425,7 +1526,8 @@ def test_document_source_expectation_and_coverage_api(
     )
     assert series.status_code == 201
 
-    expectation = _post_series_schedule(client,
+    expectation = _post_series_schedule(
+        client,
         json={
             "source_correspondent_id": 42,
             "series_id": series.json()["id"],
@@ -1560,7 +1662,8 @@ def test_series_correction_api_resolves_schedule_matches(
             "document_ids": [1, 2],
         },
     ).json()
-    expectation = _post_series_schedule(client,
+    expectation = _post_series_schedule(
+        client,
         json={
             "source_correspondent_id": 42,
             "series_id": series["id"],
@@ -1690,7 +1793,9 @@ def test_series_correction_api_resolves_schedule_matches(
     )
     preview = client.post(f"/api/series/{series['id']}/correction/preview", json=correction).json()
     assert preview["affected_schedule_matches"][0]["series_id"] == series["id"]
-    assert preview["affected_schedule_matches"][0]["schedule_name"] == expectation["schedule"]["name"]
+    assert (
+        preview["affected_schedule_matches"][0]["schedule_name"] == expectation["schedule"]["name"]
+    )
     assert "expectations" not in preview
     assert "expectation_id" not in preview["affected_schedule_matches"][0]
     assert preview["schedules"][0]["series_id"] == series["id"]
@@ -2273,7 +2378,8 @@ def test_period_confirmation_checks_source_membership_and_stale_primary(
             "document_ids": [1, 2],
         },
     ).json()
-    _post_series_schedule(client,
+    _post_series_schedule(
+        client,
         json={
             "source_correspondent_id": 42,
             "series_id": series["id"],
@@ -2422,7 +2528,8 @@ def test_add_series_members_is_idempotent_source_scoped_and_preserves_policy(
             "document_ids": [1],
         },
     ).json()
-    policy = _post_series_schedule(client,
+    policy = _post_series_schedule(
+        client,
         json={
             "source_correspondent_id": 42,
             "series_id": series["id"],
@@ -2450,7 +2557,12 @@ def test_add_series_members_is_idempotent_source_scoped_and_preserves_policy(
         },
     )
     assert client.post(path, json={"document_ids": [4]}).status_code == 409
-    assert next(item for item in client.get("/api/series").json() if item["id"] == series["id"])["schedule"] == policy["schedule"]
+    assert (
+        next(item for item in client.get("/api/series").json() if item["id"] == series["id"])[
+            "schedule"
+        ]
+        == policy["schedule"]
+    )
     assert client.get("/api/sources/42").json()["reopen_reasons"] == [
         "new_source",
         "series_membership_changed",
@@ -3195,12 +3307,18 @@ def test_series_schedule_does_not_require_existing_documents(
     _configure_database(app, tmp_path)
     mock_paperless.list_correspondents.return_value = [{"id": 42, "name": "Example Bank"}]
     client.post("/api/sources/sync")
-    series = client.post("/api/series", json={
-        "source_correspondent_id": 42, "name": "Annual account tax form",
-        "kind": "tax_document", "document_ids": [],
-    }).json()
+    series = client.post(
+        "/api/series",
+        json={
+            "source_correspondent_id": 42,
+            "name": "Annual account tax form",
+            "kind": "tax_document",
+            "document_ids": [],
+        },
+    ).json()
 
-    expectation = _post_series_schedule(client,
+    expectation = _post_series_schedule(
+        client,
         json={
             "source_correspondent_id": 42,
             "series_id": series["id"],
@@ -3228,19 +3346,20 @@ def test_series_schedule_does_not_require_existing_documents(
 
     assert expectation.status_code == 201, expectation.text
     assert expectation.json()["id"] == series["id"]
-    assert expectation.json()["schedule"]["acquisition_notes"] == "Download it from the account portal."
+    assert (
+        expectation.json()["schedule"]["acquisition_notes"]
+        == "Download it from the account portal."
+    )
     client.put("/api/sources/42/disposition", json={"disposition": "expectations_configured"})
-    assert client.get(
-        f"/api/series/{series['id']}/schedule/coverage-eligibility"
-    ).json() == {"eligible": True}
+    assert client.get(f"/api/series/{series['id']}/schedule/coverage-eligibility").json() == {
+        "eligible": True
+    }
 
     coverage = client.post(
         "/api/coverage/evaluate",
         json={"as_of": "2026-10-20", "horizon_start": "2026-01-01"},
     ).json()
-    occurrence = next(
-        item for item in coverage if item["series_id"] == series["id"]
-    )
+    occurrence = next(item for item in coverage if item["series_id"] == series["id"])
     assert occurrence["state"] == "missing"
 
 
@@ -3275,7 +3394,8 @@ def test_occurrence_recovery_is_scoped_idempotent_and_preserves_policy(
             "document_ids": [1],
         },
     ).json()
-    expectation = _post_series_schedule(client,
+    expectation = _post_series_schedule(
+        client,
         json={
             "source_correspondent_id": 42,
             "series_id": series["id"],
@@ -3416,7 +3536,8 @@ def test_coverage_skip_api_is_reversible_and_rejects_nonmissing_occurrences(
             "document_ids": [1],
         },
     ).json()
-    expectation = _post_series_schedule(client,
+    expectation = _post_series_schedule(
+        client,
         json={
             "source_correspondent_id": 42,
             "series_id": series["id"],
@@ -3503,7 +3624,8 @@ def test_occurrence_near_matches_are_source_scoped(client, app, mock_paperless, 
             "document_ids": [77],
         },
     ).json()
-    _post_series_schedule(client,
+    _post_series_schedule(
+        client,
         json={
             "source_correspondent_id": 42,
             "series_id": series["id"],
@@ -3616,7 +3738,8 @@ def test_cadence_anchor_api_create_patch_and_legacy_review_signal(
     assert coverage.json()[0]["due_start"] == "2026-02-05"
     assert coverage.json()[0]["schedule_review_required"] is False
 
-    invalid_monthly_anchor = _post_series_schedule(client,
+    invalid_monthly_anchor = _post_series_schedule(
+        client,
         json={
             **create_payload,
             "name": "Invalid monthly anchor",
@@ -3629,7 +3752,8 @@ def test_cadence_anchor_api_create_patch_and_legacy_review_signal(
     )
     assert invalid_monthly_anchor.status_code == 422
 
-    invalid_anchor_month = _post_series_schedule(client,
+    invalid_anchor_month = _post_series_schedule(
+        client,
         json={
             **create_payload,
             "name": "Invalid anchor month",

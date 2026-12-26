@@ -699,8 +699,10 @@ class SeriesSetupRequest(ContractModel):
     @model_validator(mode="after")
     def validate_supported_monitoring(self) -> SeriesSetupRequest:
         GuidedSeriesSetup(
-            request_id=self.request_id, series=self.series,
-            expectation=self.schedule, disposition=self.disposition,
+            request_id=self.request_id,
+            series=self.series,
+            expectation=self.schedule,
+            disposition=self.disposition,
         )
         return self
 
@@ -727,9 +729,7 @@ class ExternalSignalRelationshipUpdate(ContractModel):
             raise ValueError("series links require a source link")
         if self.resolution == "linked" and self.source_correspondent_id is None:
             raise ValueError("linked relationships require a source")
-        if self.resolution in {"not_expected", "unresolved"} and (
-            self.series_ids
-        ):
+        if self.resolution in {"not_expected", "unresolved"} and (self.series_ids):
             raise ValueError(f"{self.resolution} relationships cannot link series")
         if self.resolution == "deferred" and self.revisit_date is None:
             raise ValueError("deferred relationships require revisit_date")

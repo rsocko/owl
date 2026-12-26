@@ -1644,12 +1644,12 @@ async def dismiss_source_series_candidate(
 
 
 @router.post("/series/setup", response_model=SeriesSetupResult, status_code=201)
-async def setup_document_series(
-    request: Request, body: SeriesSetupRequest
-) -> SeriesSetupResult:
+async def setup_document_series(request: Request, body: SeriesSetupRequest) -> SeriesSetupResult:
     setup = GuidedSeriesSetup(
-        request_id=body.request_id, series=body.series,
-        expectation=body.schedule, disposition=body.disposition,
+        request_id=body.request_id,
+        series=body.series,
+        expectation=body.schedule,
+        disposition=body.disposition,
     )
     database = _database(request)
     try:
@@ -1826,14 +1826,21 @@ def _public_series_correction_preview(preview: dict) -> dict:
     schedules = preview["expectations"]
     schedule_series = {item["id"]: item["series_id"] for item in schedules}
     return {
-        **{key: value for key, value in preview.items()
-           if key not in {"expectations", "affected_schedule_matches"}},
-        "schedules": [{key: value for key, value in item.items() if key != "id"}
-                      for item in schedules],
+        **{
+            key: value
+            for key, value in preview.items()
+            if key not in {"expectations", "affected_schedule_matches"}
+        },
+        "schedules": [
+            {key: value for key, value in item.items() if key != "id"} for item in schedules
+        ],
         "affected_schedule_matches": [
             {
-                **{key: value for key, value in match.items()
-                   if key not in {"expectation_id", "expectation_name", "expectation_status"}},
+                **{
+                    key: value
+                    for key, value in match.items()
+                    if key not in {"expectation_id", "expectation_name", "expectation_status"}
+                },
                 "series_id": schedule_series[match["expectation_id"]],
                 "schedule_name": match["expectation_name"],
                 "schedule_status": match["expectation_status"],
@@ -1851,7 +1858,9 @@ async def preview_series_correction(
     try:
         try:
             await _validate_correction_source(request, database, series_id, body)
-            return _public_series_correction_preview(database.preview_series_correction(series_id, body))
+            return _public_series_correction_preview(
+                database.preview_series_correction(series_id, body)
+            )
         except (KeyError, ValueError) as exc:
             _domain_error(exc)
     finally:
@@ -1876,12 +1885,14 @@ async def apply_series_correction(
             for item in body.resolutions:
                 if item.series_id is not None and item.series_id not in schedule_ids:
                     raise ValueError("The selected series has no schedule in this preview.")
-                resolutions.append(SeriesMatchResolution(
-                    document_id=item.document_id,
-                    action=item.action,
-                    expectation_id=schedule_ids[item.series_id] if item.series_id else None,
-                    period_key=item.period_key,
-                ))
+                resolutions.append(
+                    SeriesMatchResolution(
+                        document_id=item.document_id,
+                        action=item.action,
+                        expectation_id=schedule_ids[item.series_id] if item.series_id else None,
+                        period_key=item.period_key,
+                    )
+                )
             return database.apply_series_correction(
                 series_id, body.correction, preview, resolutions
             )
@@ -2126,7 +2137,9 @@ async def apply_series_schedule_policy(
     operations = []
     for selected in body.operations:
         if selected.operation.series_id != series_id:
-            raise_api_error(409, "policy_series_mismatch", "Policy operation belongs to another series.")
+            raise_api_error(
+                409, "policy_series_mismatch", "Policy operation belongs to another series."
+            )
         data = selected.model_dump(mode="json")
         data["operation"].pop("series_id")
         data["operation"]["expectation_id"] = expectation.id
