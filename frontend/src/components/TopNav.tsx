@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { NavLink, useLocation } from 'react-router-dom';
+import { Link, NavLink, useLocation } from 'react-router-dom';
 import { FileText, Menu, Moon, Sun, X } from 'lucide-react';
 import { useTheme } from '../hooks/useTheme';
+import { endpoints } from '../lib/api';
 import GlobalDocumentSearch from './GlobalDocumentSearch';
 
 interface NavGroup {
@@ -25,7 +26,7 @@ const NAV_ENTRIES: NavEntry[] = [
   {
     label: 'Documents',
     items: [
-      { to: '/document-views', label: 'Document Views' },
+      { to: '/document-views', label: 'All documents' },
       { to: '/series', label: 'Series' },
       { to: '/correspondents-home', label: 'Correspondents' },
       { to: '/attention', label: 'All attention' },
@@ -60,6 +61,43 @@ function isNavGroup(entry: NavEntry): entry is NavGroup {
   return 'items' in entry;
 }
 
+type PinnedView = { id: number; name: string; show_on_dashboard?: boolean | null; show_in_sidebar?: boolean | null };
+
+function PinnedViewShortcuts({ onNavigate }: { onNavigate: () => void }) {
+  const location = useLocation();
+  const [views, setViews] = useState<PinnedView[] | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [revision, setRevision] = useState(0);
+
+  useEffect(() => {
+    let active = true;
+    setViews(null);
+    setError(null);
+    void endpoints.documentViews.browseCatalog()
+      .then((response) => {
+        const catalog = response as { views?: PinnedView[] };
+        if (!Array.isArray(catalog?.views)) throw new Error('Invalid view catalog.');
+        if (active) setViews(catalog.views);
+      })
+      .catch((reason: unknown) => { if (active) setError(reason instanceof Error ? reason.message : 'Please try again.'); });
+    return () => { active = false; };
+  }, [revision]);
+
+  const pinned = views?.filter((view) => view.show_on_dashboard || view.show_in_sidebar) ?? [];
+  const incomplete = views?.some((view) => view.show_on_dashboard == null || view.show_in_sidebar == null);
+  return <section className="topnav-pinned" aria-label="Pinned views">
+    <span className="topnav-section-label">Pinned views</span>
+    {!views && !error ? <p role="status">Loading views…</p> : null}
+    {error ? <div role="alert"><p>Views could not load. {error}</p><button type="button" onClick={() => setRevision((value) => value + 1)}>Retry views</button></div> : null}
+    {views && !pinned.length && !incomplete ? <p>No pinned views.</p> : null}
+    {pinned.map((view) => {
+      const active = location.pathname === '/document-views' && new URLSearchParams(location.search).get('saved_view') === String(view.id);
+      return <Link key={view.id} className={`topnav-link ${active ? 'active' : ''}`} aria-current={active ? 'page' : undefined} to={`/document-views?saved_view=${encodeURIComponent(view.id)}`} onClick={onNavigate}>{view.name}</Link>;
+    })}
+    {incomplete ? <p>Some pin visibility is unavailable. Open All documents to see every saved view.</p> : null}
+  </section>;
+}
+
 export function TopNav() {
   const { theme, toggle } = useTheme();
   const location = useLocation();
@@ -79,6 +117,7 @@ export function TopNav() {
   }, [location.pathname]);
 
   const isGroupActive = useCallback((group: NavGroup) => group.items.some(isItemActive), [isItemActive]);
+  const isMenuItemActive = (item: NavItem) => isItemActive(item) && !(item.to === '/document-views' && location.search);
 
   const closeMenus = useCallback(() => {
     setOpenGroup(null);
@@ -178,16 +217,18 @@ export function TopNav() {
               </button>
               {isOpen ? (
                 <div className="topnav-dropdown">
-                  {entry.items.map((item) => (
-                    <NavLink
-                      key={item.to}
+                  {entry.items.map((item, index) => (
+                    <div key={item.to}>
+                    <Link
                       to={item.to}
-                      end
-                      className={() => `topnav-link ${isItemActive(item) ? 'active' : ''}`}
+                      className={`topnav-link ${isMenuItemActive(item) ? 'active' : ''}`}
+                      aria-current={isMenuItemActive(item) ? 'page' : undefined}
                       onClick={closeMenus}
                     >
                       {item.label}
-                    </NavLink>
+                    </Link>
+                    {entry.label === 'Documents' && index === 0 ? <PinnedViewShortcuts onNavigate={closeMenus} /> : null}
+                    </div>
                   ))}
                 </div>
               ) : null}
@@ -257,16 +298,18 @@ export function TopNav() {
                   </button>
                   {isExpanded ? (
                     <div className="topnav-mobile-submenu">
-                      {entry.items.map((item) => (
-                        <NavLink
-                          key={item.to}
+                      {entry.items.map((item, index) => (
+                        <div key={item.to}>
+                        <Link
                           to={item.to}
-                          end
-                          className={() => `topnav-link ${isItemActive(item) ? 'active' : ''}`}
+                          className={`topnav-link ${isMenuItemActive(item) ? 'active' : ''}`}
+                          aria-current={isMenuItemActive(item) ? 'page' : undefined}
                           onClick={closeMenus}
                         >
                           {item.label}
-                        </NavLink>
+                        </Link>
+                        {entry.label === 'Documents' && index === 0 ? <PinnedViewShortcuts onNavigate={closeMenus} /> : null}
+                        </div>
                       ))}
                     </div>
                   ) : null}

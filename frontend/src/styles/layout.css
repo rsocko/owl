@@ -58,11 +58,18 @@
   flex-direction: column;
   gap: 2px;
   z-index: 240;
+  max-height: calc(100dvh - var(--topnav-height) - 20px);
+  overflow-y: auto;
 }
-.topnav-dropdown .topnav-link {
+.topnav-dropdown .topnav-link, .topnav-mobile-submenu .topnav-link {
   width: 100%;
   display: block;
 }
+.topnav-pinned { margin: 4px 0; padding: 8px 0; border-top: 1px solid var(--border); border-bottom: 1px solid var(--border); }
+.topnav-section-label { display: block; padding: 0 10px 4px; color: var(--text-muted); font-size: .75rem; font-weight: 700; }
+.topnav-pinned p { margin: 4px 10px; color: var(--text-muted); font-size: .8rem; line-height: 1.4; max-width: 24rem; }
+.topnav-pinned button { margin: 2px 10px; padding: 0; border: 0; background: none; color: var(--accent); cursor: pointer; text-decoration: underline; }
+.topnav-pinned .topnav-link { overflow-wrap: anywhere; white-space: normal; }
 .topnav-actions { display: flex; align-items: center; gap: 10px; margin-left: auto; }
 .topnav-hamburger,
 .topnav-mobile-close {
