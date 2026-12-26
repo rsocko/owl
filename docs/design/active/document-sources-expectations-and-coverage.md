@@ -29,6 +29,14 @@ must not be read as the new user-facing design. Migration needs an explicit,
 lossless plan for existing standalone expectations and multiple policies;
 do not silently discard or merge them.
 
+Existing standalone schedules appear as series needing review. Multiple
+existing schedules remain separately reviewable within their current series;
+neither case is automatically merged or deleted.
+
+A missing period becomes skipped only through an explicit, reversible user
+decision. A skipped period remains visible, is not counted as received, and
+does not raise a missing-document warning.
+
 The directory shows older correspondents by default, after more recent ones
 within each group. Correspondents explicitly marked no series expected are
 hidden by default but remain discoverable by filter. Correspondent review
