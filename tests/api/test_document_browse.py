@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from types import SimpleNamespace
+
 import httpx
 import pytest
 
@@ -171,6 +173,71 @@ def test_browse_server_side_filters_and_pagination(client, paperless_transport):
         "tags__id__all": "4",
         "ordering": "-added",
     }
+
+
+def test_series_browse_filters_before_pagination_and_keeps_paperless_order(
+    client, paperless_transport, monkeypatch
+):
+    responses, requests = paperless_transport
+    series = SimpleNamespace(source_correspondent_id=2, document_ids=[3, 104, 201], membership_revision=4)
+    monkeypatch.setattr(document_views, "source_database", lambda _: SimpleNamespace(
+        get_series=lambda _: series, close=lambda: None
+    ))
+    for page, start, end in [(1, 1, 101), (2, 101, 201), (3, 201, 202)]:
+        responses["/api/documents/", page] = (
+            200,
+            _page(
+                [{"id": item, "title": f"Document {item}"} for item in range(start, end)],
+                count=201,
+                next="next" if page < 3 else None,
+            ),
+        )
+    result = client.get("/api/document-views/browse/documents", params={
+        "series": "s1", "correspondent": 2, "search": "invoice",
+        "ordering": "title", "page": 2, "page_size": 1, "include_custom_fields": "false",
+    })
+    assert result.status_code == 200
+    assert result.json() == {
+        "results": [{"id": 104, "title": "Document 104"}],
+        "count": 3,
+        "next_page": 3,
+        "custom_fields_available": None,
+    }
+    assert len(requests) == 3
+    assert all(request.url.params["correspondent__id"] == "2" for request in requests)
+    assert all(request.url.params["query"] == "invoice" for request in requests)
+    assert all(request.url.params["ordering"] == "title,id" for request in requests)
+
+
+def test_series_browse_rejects_mismatched_correspondent_and_changed_results(
+    client, paperless_transport, monkeypatch
+):
+    responses, requests = paperless_transport
+    series = SimpleNamespace(source_correspondent_id=2, document_ids=[1], membership_revision=4)
+    monkeypatch.setattr(document_views, "source_database", lambda _: SimpleNamespace(
+        get_series=lambda _: series, close=lambda: None
+    ))
+    mismatch = client.get("/api/document-views/browse/documents", params={"series": "s1", "correspondent": 3})
+    assert mismatch.status_code == 409
+    assert not requests
+    responses["/api/documents/", 1] = (200, _page([{"id": 1}], count=2, next="next"))
+    responses["/api/documents/", 2] = (200, _page([{"id": 1}], count=2))
+    changed = client.get("/api/document-views/browse/documents", params={"series": "s1"})
+    assert changed.status_code == 409
+    assert changed.json()["error"]["code"] == "series_filter_unavailable"
+
+
+def test_series_browse_rejects_membership_change(client, paperless_transport, monkeypatch):
+    responses, _ = paperless_transport
+    revisions = iter([1, 2])
+    monkeypatch.setattr(document_views, "source_database", lambda _: SimpleNamespace(
+        get_series=lambda _: SimpleNamespace(source_correspondent_id=2, document_ids=[1], membership_revision=next(revisions)),
+        close=lambda: None,
+    ))
+    responses["/api/documents/", 1] = (200, _page([{"id": 1}]))
+    result = client.get("/api/document-views/browse/documents", params={"series": "s1"})
+    assert result.status_code == 409
+    assert result.json()["error"]["code"] == "series_membership_changed"
 
 
 def test_browse_indicators_include_only_ready_open_actions(client):

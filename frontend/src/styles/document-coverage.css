@@ -97,6 +97,13 @@
 .series-policy-boundary strong { font-size: .78rem; }
 .series-policy-boundary p { margin: .25rem 0; color: var(--text-muted); font-size: .68rem; line-height: 1.5; }
 .series-policy-boundary span { color: var(--accent); font-size: .62rem; font-weight: 800; }
+.series-coverage-periods { margin-top: 1.5rem; }
+.series-coverage-periods > p { color: var(--text-muted); line-height: 1.5; }
+.series-coverage-periods ul { list-style: none; margin: .75rem 0 0; padding: 0; border-top: 1px solid var(--border); }
+.series-coverage-periods li { border-bottom: 1px solid var(--border); }
+.series-coverage-periods li a { display: grid; grid-template-columns: minmax(5rem, .7fr) minmax(8rem, 2fr) minmax(5rem, 1fr) minmax(9rem, 1fr); gap: .75rem; align-items: center; padding: .7rem .25rem; color: var(--text); text-decoration: none; }
+.series-coverage-periods li a:hover { background: var(--card); }
+@media (max-width: 560px) { .series-coverage-periods li a { grid-template-columns: 1fr 1fr; } }
 .series-correction-preview { display: grid; gap: .75rem; }
 .series-correction-preview p, .series-correction-preview li, .series-correction-preview label { font-size: .875rem; line-height: 1.5; }
 .series-correction-preview ul { margin: .25rem 0; padding-inline-start: 1.25rem; overflow-wrap: anywhere; }

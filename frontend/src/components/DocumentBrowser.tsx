@@ -192,7 +192,9 @@ export default function DocumentBrowser() {
   const [saveUncertain, setSaveUncertain] = useState(false);
   const [saveStale, setSaveStale] = useState(false);
   const [saveNotice, setSaveNotice] = useState('');
+  const [seriesLabel, setSeriesLabel] = useState<{ id: string; label: string } | null>(null);
   const selectedView = params.get('saved_view') || '';
+  const selectedSeries = params.get('series') || '';
   const selectedPage = Number(params.get('page') || '1');
   const filter = viewSearch.trim().toLocaleLowerCase();
   const view = catalog?.views.find((item) => String(item.id) === selectedView);
@@ -210,6 +212,18 @@ export default function DocumentBrowser() {
   const splitLoadSequence = useRef(0);
   const pageSize = Number(params.get('page_size') || 25);
   const totalPages = page ? Math.ceil(page.count / pageSize) : 0;
+
+  useEffect(() => {
+    if (!selectedSeries) return undefined;
+    let active = true;
+    setSeriesLabel(null);
+    void endpoints.documentSources.series()
+      .then((response) => {
+        if (active) setSeriesLabel({ id: selectedSeries, label: (response as DocumentSeries[]).find((item) => item.id === selectedSeries)?.name ?? 'Reviewed series' });
+      })
+      .catch(() => { if (active) setSeriesLabel({ id: selectedSeries, label: 'Series details unavailable' }); });
+    return () => { active = false; };
+  }, [selectedSeries]);
 
   useEffect(() => {
     let active = true;
@@ -337,6 +351,7 @@ export default function DocumentBrowser() {
   }, [groupingDocuments, indicatorRevision]);
 
   const previewSave = async (mode: 'create' | 'update') => {
+    if (selectedSeries) return;
     const refinements: ViewRefinements = {};
     for (const key of ['saved_view', 'correspondent', 'document_type', 'tag'] as const) {
       const value = params.get(key);
@@ -364,7 +379,7 @@ export default function DocumentBrowser() {
     }
   };
   const saveView = async () => {
-    if (!saveMode || !saveState || saveState.query !== requestQuery || saveBusy || saveUncertain || saveStale) return;
+    if (selectedSeries || !saveMode || !saveState || saveState.query !== requestQuery || saveBusy || saveUncertain || saveStale) return;
     if (detailDirty) {
       setSaveError('Save or discard your document changes before saving a view.');
       return;
@@ -408,6 +423,7 @@ export default function DocumentBrowser() {
   const update = (changes: Record<string, string>, resetPage = true) => {
     const next = new URLSearchParams(params);
     Object.entries(changes).forEach(([key, value]) => value ? next.set(key, value) : next.delete(key));
+    if ('correspondent' in changes && changes.correspondent !== params.get('correspondent')) next.delete('series');
     if (resetPage) next.delete('page');
     if (next.toString() === requestQuery) return true;
     if (!canLeaveDetail()) return false;
@@ -645,15 +661,17 @@ export default function DocumentBrowser() {
             </select></label>
             </> : null}
             <button type="button" className="btn" onClick={() => selectView(selectedView)}>Reset refinements</button>
-            <button type="button" className="btn" disabled={saveBusy} onClick={() => void previewSave('create')}>Save as view</button>
-            {selectedView ? <button type="button" className="btn" disabled={saveBusy} onClick={() => void previewSave('update')}>Update view</button> : null}
+            <button type="button" className="btn" disabled={saveBusy || Boolean(selectedSeries)} onClick={() => void previewSave('create')}>Save as view</button>
+            {selectedView ? <button type="button" className="btn" disabled={saveBusy || Boolean(selectedSeries)} onClick={() => void previewSave('update')}>Update view</button> : null}
           </div>
+          {selectedSeries ? <p>Series membership is an OWL filter and cannot be saved in a Paperless view. Clear it to save a view.</p> : null}
           <div className="browser-active-filters" aria-label="Active refinements">
-            {(['search', 'correspondent', 'document_type', 'tag', 'ordering'] as const).map((key) => {
-              if (layout === 'split' && key !== 'search' && key !== 'ordering') return null;
+            {(['search', 'correspondent', 'series', 'document_type', 'tag', 'ordering'] as const).map((key) => {
+              if (layout === 'split' && key !== 'search' && key !== 'ordering' && key !== 'series') return null;
               const value = params.get(key);
               if (!value) return null;
-              const label = key === 'correspondent' ? names.correspondents.get(Number(value))
+              const label = key === 'series' ? (seriesLabel?.id === value ? seriesLabel.label : 'Loading series…')
+                : key === 'correspondent' ? names.correspondents.get(Number(value))
                 : key === 'document_type' ? names.types.get(Number(value))
                   : key === 'tag' ? names.tags.get(Number(value)) : value;
               return <button type="button" className="browser-filter-chip" key={key}
@@ -766,7 +784,7 @@ export default function DocumentBrowser() {
                     const value = params.get(key);
                     return value ? [{ key, label: `${label}: ${items.find((item) => String(item.id) === value)?.name || `#${value}`}`, onRemove: () => update({ [key]: '' }) }] : [];
                   })}
-                  onClearFilters={() => update({ correspondent: '', document_type: '', tag: '' })}
+                  onClearFilters={() => update({ correspondent: '', series: '', document_type: '', tag: '' })}
                   sort={{ value: params.get('ordering') || '', options: [
                     { value: '', label: 'Default' }, { value: '-created', label: 'Created · newest' }, { value: 'created', label: 'Created · oldest' },
                     { value: '-added', label: 'Added · newest' }, { value: 'added', label: 'Added · oldest' },

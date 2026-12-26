@@ -33,6 +33,7 @@ from doc_intelligence_hub.modules.document_sources.models import (
     SeriesCorrection,
     SeriesMatchResolution,
     SourceCategoryUpdate,
+    SourceMetadataUpdate,
     SourceReopenRequest,
     SourceSeriesAnalysisResult,
     requires_schedule_review,
@@ -43,7 +44,7 @@ from doc_intelligence_hub.modules.document_sources.series_tag_projection_schema 
 )
 from doc_intelligence_hub.modules.statements.correspondent_models import ExpectationPolicySuggestion
 
-SOURCE_SCHEMA_VERSION = 5
+SOURCE_SCHEMA_VERSION = 6
 
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS document_source_schema_version (
@@ -65,6 +66,8 @@ CREATE TABLE IF NOT EXISTS document_sources (
     waiting_revisit_date TEXT,
     aliases_json TEXT NOT NULL DEFAULT '[]',
     category TEXT,
+    website_url TEXT,
+    icon TEXT,
     waiting_monitoring_enabled INTEGER NOT NULL DEFAULT 0,
     notes TEXT,
     last_evidence_at TEXT,
@@ -406,7 +409,7 @@ class SourceDatabase:
                     "PRAGMA table_info(document_sources)"
                 ).fetchall()
             }
-            if not {"category", "waiting_monitoring_enabled"}.issubset(source_columns):
+            if not {"category", "waiting_monitoring_enabled", "website_url", "icon"}.issubset(source_columns):
                 self._connection.execute("BEGIN IMMEDIATE")
                 source_columns = {
                     row["name"]
@@ -423,6 +426,10 @@ class SourceDatabase:
                         "ALTER TABLE document_sources ADD COLUMN "
                         "waiting_monitoring_enabled INTEGER NOT NULL DEFAULT 0"
                     )
+                if "website_url" not in source_columns:
+                    self._connection.execute("ALTER TABLE document_sources ADD COLUMN website_url TEXT")
+                if "icon" not in source_columns:
+                    self._connection.execute("ALTER TABLE document_sources ADD COLUMN icon TEXT")
             expectation_columns = {
                 row["name"]
                 for row in self._connection.execute(
@@ -458,6 +465,7 @@ class SourceDatabase:
                         2,
                         3,
                         4,
+                        5,
                         SOURCE_SCHEMA_VERSION,
                     }:
                         raise RuntimeError(
@@ -480,6 +488,11 @@ class SourceDatabase:
                         )
                     elif row["version"] in {2, 3, 4}:
                         self._snapshot_schedule_documents(self._connection, include_legacy=False)
+                        self._connection.execute(
+                            "UPDATE document_source_schema_version SET version = ?",
+                            (SOURCE_SCHEMA_VERSION,),
+                        )
+                    elif row["version"] == 5:
                         self._connection.execute(
                             "UPDATE document_source_schema_version SET version = ?",
                             (SOURCE_SCHEMA_VERSION,),
@@ -795,6 +808,8 @@ class SourceDatabase:
             waiting_revisit_date=row["waiting_revisit_date"],
             aliases=json.loads(row["aliases_json"]),
             category=row["category"],
+            website_url=row["website_url"],
+            icon=row["icon"],
             waiting_monitoring_enabled=bool(row["waiting_monitoring_enabled"]),
             notes=row["notes"],
             last_evidence_at=row["last_evidence_at"],
@@ -1033,6 +1048,38 @@ class SourceDatabase:
         result = self.get_source(correspondent_id)
         assert result is not None
         return result
+
+    def update_source_metadata(
+        self, correspondent_id: int, update: SourceMetadataUpdate
+    ) -> DocumentSource:
+        conn = self.connect()
+        with conn:
+            conn.execute("BEGIN IMMEDIATE")
+            source = self.get_source(correspondent_id)
+            if source is None:
+                raise KeyError("document_source_not_found")
+            if source.updated_at != update.expected_updated_at:
+                raise ValueError("Correspondent settings changed; reload them before saving.")
+            conn.execute(
+                """UPDATE document_sources SET category = ?, website_url = ?, icon = ?, updated_at = ?
+                   WHERE deployment_id = ? AND correspondent_id = ?""",
+                (update.category, update.website_url, update.icon, _now(), self.deployment_id, correspondent_id),
+            )
+            self._event(conn, correspondent_id, "source_metadata_updated")
+        result = self.get_source(correspondent_id)
+        assert result is not None
+        return result
+
+    def update_source_name_from_paperless(self, correspondent_id: int, name: str) -> None:
+        with self.connect() as conn:
+            cursor = conn.execute(
+                """UPDATE document_sources SET current_name = ?, review_state = 'needs_review',
+                   updated_at = ? WHERE deployment_id = ? AND correspondent_id = ?
+                   AND current_name != ?""",
+                (name, _now(), self.deployment_id, correspondent_id, name),
+            )
+            if cursor.rowcount:
+                self._event(conn, correspondent_id, "source_name_updated")
 
     def reopen_source(self, correspondent_id: int, request: SourceReopenRequest) -> DocumentSource:
         conn = self.connect()

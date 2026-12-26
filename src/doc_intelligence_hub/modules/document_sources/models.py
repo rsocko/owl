@@ -1,9 +1,11 @@
 from __future__ import annotations
 
 from datetime import date, datetime
+import re
 from typing import Any, Literal
+from urllib.parse import urlsplit
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictInt, field_validator, model_validator
 
 from doc_intelligence_hub.modules.statements.correspondent_models import (
     AvailabilityWindow,
@@ -109,6 +111,59 @@ class SourceCategoryUpdate(ContractModel):
     category: str | None = Field(max_length=80, min_length=1)
 
 
+class SourceMetadataUpdate(ContractModel):
+    category: str | None = Field(max_length=80, min_length=1)
+    website_url: str | None = Field(max_length=2048, min_length=1)
+    icon: str | None = Field(max_length=120, min_length=1)
+    expected_updated_at: datetime
+
+    @field_validator("website_url")
+    @classmethod
+    def validate_website(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        try:
+            parsed = urlsplit(value)
+            if parsed.scheme not in {"http", "https"} or not parsed.hostname or parsed.username or parsed.password or any(ord(char) < 33 for char in value):
+                raise ValueError
+            _ = parsed.port
+        except ValueError as exc:
+            raise ValueError("Website must be a complete HTTP or HTTPS URL without credentials.") from exc
+        return value
+
+    @field_validator("icon")
+    @classmethod
+    def validate_icon(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        if re.fullmatch(r"lucide:[a-z0-9]+(?:-[a-z0-9]+)*", value):
+            return value
+        if any(ord(char) > 127 for char in value) and all(
+            (ord(char) > 127 and not char.isspace()) or char in "0123456789#*"
+            for char in value
+        ):
+            return value
+        raise ValueError("Choose a Lucide icon or emoji.")
+
+
+class PaperlessCorrespondentFields(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    name: str = Field(min_length=1, max_length=500, pattern=r".*\S.*")
+    match: str = Field(max_length=255)
+    matching_algorithm: StrictInt = Field(ge=0, le=6)
+    is_insensitive: StrictBool
+
+
+class PaperlessCorrespondentUpdate(PaperlessCorrespondentFields):
+    expected_revision: str = Field(min_length=64, max_length=64, pattern=r"^[a-f0-9]+$")
+
+
+class PaperlessCorrespondentSettings(PaperlessCorrespondentFields):
+    revision: str
+    writes_enabled: bool
+
+
 class DocumentSource(ContractModel):
     correspondent_id: int = Field(gt=0)
     current_name: str = Field(min_length=1, max_length=500)
@@ -119,6 +174,8 @@ class DocumentSource(ContractModel):
     waiting_revisit_date: date | None = None
     aliases: list[str] = Field(default_factory=list)
     category: str | None = None
+    website_url: str | None = None
+    icon: str | None = None
     waiting_monitoring_enabled: bool = False
     notes: str | None = None
     last_evidence_at: datetime | None = None

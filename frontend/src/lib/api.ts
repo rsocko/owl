@@ -189,6 +189,12 @@ export const endpoints = {
     get: (correspondentId: number) => api.get(`/api/sources/${correspondentId}`),
     setCategory: (correspondentId: number, category: string | null) =>
       api.put<import('./documentSources').DocumentSource>(`/api/sources/${correspondentId}/category`, { category }),
+    setMetadata: (correspondentId: number, body: { category: string | null; website_url: string | null; icon: string | null; expected_updated_at: string }) =>
+      api.put<import('./documentSources').DocumentSource>(`/api/sources/${correspondentId}/metadata`, body),
+    paperlessSettings: (correspondentId: number) =>
+      api.get<import('./documentSources').PaperlessCorrespondentSettings>(`/api/sources/${correspondentId}/paperless-settings`),
+    updatePaperlessSettings: (correspondentId: number, body: Omit<import('./documentSources').PaperlessCorrespondentSettings, 'revision' | 'writes_enabled'> & { expected_revision: string }) =>
+      api.put<import('./documentSources').PaperlessCorrespondentSettings>(`/api/sources/${correspondentId}/paperless-settings`, body),
     documents: (correspondentId: number) => api.get(`/api/sources/${correspondentId}/documents`),
     activity: (correspondentId: number) => api.get<import('./documentSources').CorrespondentActivity>(`/api/sources/${correspondentId}/activity`),
     setDisposition: (correspondentId: number, body: unknown) =>
