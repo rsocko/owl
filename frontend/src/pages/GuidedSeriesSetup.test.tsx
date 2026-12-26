@@ -102,7 +102,9 @@ describe('Guided series setup', () => {
 
   it('reviews unassigned documents and saves membership separately from period confirmation', async () => {
     renderSetup();
-    fireEvent.change(await screen.findByLabelText('What document do you expect?'), { target: { value: 'Checking statements' } });
+    const name = await screen.findByLabelText('What document do you expect?');
+    expect(name).toHaveAccessibleDescription(/series name.*correspondent is shown separately/i);
+    fireEvent.change(name, { target: { value: 'Checking statements' } });
     fireEvent.click(screen.getByRole('button', { name: 'Find possible matches' }));
     expect(screen.getByText('Checking statement')).toBeInTheDocument();
     expect(screen.queryByText('Assigned document')).not.toBeInTheDocument();
