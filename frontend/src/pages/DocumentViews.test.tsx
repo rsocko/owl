@@ -95,62 +95,24 @@ describe('DocumentViews', () => {
     });
   });
 
-  it('shows Paperless view counts in navigation and keeps only OWL workflows below the browser', async () => {
+  it('shows Paperless view counts in navigation without OWL workflow shortcuts', async () => {
     render(
       <MemoryRouter>
         <DocumentViews />
       </MemoryRouter>,
     );
 
-    expect(await screen.findByRole('heading', { name: 'Needs Review' })).toBeInTheDocument();
+    expect(await screen.findByLabelText('12 documents')).toBeInTheDocument();
     expect(screen.getByLabelText('12 documents')).toBeInTheDocument();
     expect(screen.getByRole('link', { name: 'Open Inbox in Paperless' })).toHaveAttribute(
       'href',
       'https://paperless.test/view/7',
     );
-    expect(screen.getByRole('link', { name: /Open OWL review/ })).toHaveAttribute('href', '/needs-review');
+    expect(screen.queryByRole('heading', { name: 'OWL workflow shortcuts' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('heading', { name: 'Needs Review' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: /Open OWL review/ })).not.toBeInTheDocument();
     expect(screen.queryByRole('heading', { name: 'Inbox' })).not.toBeInTheDocument();
     expect(screen.queryByText('Paperless', { exact: true })).not.toBeInTheDocument();
-    expect(screen.getByText('OWL')).toBeInTheDocument();
-  });
-
-  it('keeps OWL workflow groups and omits Paperless shortcut cards', async () => {
-    vi.mocked(endpoints.documentViews.list).mockResolvedValue({
-      ...catalog,
-      groups: [{
-        id: 'owl-cleanup',
-        label: 'OWL Cleanup',
-        description: null,
-        default_expanded: false,
-        views: [{
-          id: 'owl-orphans',
-          label: 'Orphan review',
-          description: null,
-          provider: 'owl',
-          source_id: 'triage.orphan-document',
-          launch: 'owl',
-          href: '/needs-review?type=orphan_document',
-          count: 4,
-          availability: 'ready',
-          checked_at: '2026-08-19T19:00:00Z',
-          error: null,
-        }],
-      }, ...catalog.groups],
-    });
-    render(
-      <MemoryRouter>
-        <DocumentViews />
-      </MemoryRouter>,
-    );
-
-    const cleanup = await screen.findByRole('button', { name: /OWL Cleanup/ });
-    expect(cleanup).toHaveAttribute('aria-expanded', 'false');
-    fireEvent.click(cleanup);
-
-    expect(screen.getByRole('heading', { name: 'Orphan review' })).toBeInTheDocument();
-    expect(screen.queryByRole('heading', { name: 'Unsupported count' })).not.toBeInTheDocument();
-    expect(screen.getAllByRole('link', { name: 'Open OWL review' })
-      .some((link) => link.getAttribute('href') === '/needs-review?type=orphan_document')).toBe(true);
   });
 
   it('refreshes counts on demand', async () => {
@@ -160,7 +122,7 @@ describe('DocumentViews', () => {
       </MemoryRouter>,
     );
 
-    await screen.findByRole('heading', { name: 'Needs Review' });
+    await screen.findByLabelText('12 documents');
     fireEvent.click(screen.getByRole('button', { name: 'Refresh counts' }));
 
     await waitFor(() => expect(endpoints.documentViews.list).toHaveBeenCalledTimes(2));
