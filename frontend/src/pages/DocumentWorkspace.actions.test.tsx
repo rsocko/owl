@@ -54,6 +54,7 @@ const {
   reviewDocumentPaymentMock,
   documentRelationshipsMock,
   relationshipCandidatesMock,
+  relationshipMetadataMock,
   relationshipDismissalsMock,
   seriesContextMock,
   seriesSuggestionsMock,
@@ -90,6 +91,7 @@ const {
   reviewDocumentPaymentMock: vi.fn(),
   documentRelationshipsMock: vi.fn(),
   relationshipCandidatesMock: vi.fn(),
+  relationshipMetadataMock: vi.fn().mockResolvedValue({ amount: null }),
   relationshipDismissalsMock: vi.fn(),
   seriesContextMock: vi.fn(),
   seriesSuggestionsMock: vi.fn(),
@@ -134,6 +136,7 @@ vi.mock('../lib/api', async (importOriginal) => ({
       createAction: createActionMock,
       documentRelationships: documentRelationshipsMock,
       relationshipCandidates: relationshipCandidatesMock,
+      relationshipMetadata: relationshipMetadataMock,
       relationshipDismissals: relationshipDismissalsMock,
       duplicateSuggestions: vi.fn().mockResolvedValue({ matches: null, fetched_at: null, stale: false, limited: false, last_check_failed: false }),
       dismissRelationship: dismissRelationshipMock,
@@ -254,6 +257,19 @@ function renderWorkspace() {
 }
 
 describe('DocumentWorkspace actions mode', () => {
+  it('shows a shared document amount once for sibling actions', async () => {
+    actionsMock.mockResolvedValue({
+      actions: actions.slice(0, 2).map((action) => ({
+        ...action, amount: 82.45, document_amount: 82.45,
+      })),
+      total: 2,
+    });
+    renderWorkspace();
+    const item = await screen.findByRole('button', { name: /Utility bill/ });
+    expect(within(item).getByText('$82.45')).toBeInTheDocument();
+    expect(within(item).queryByText('$164.90')).not.toBeInTheDocument();
+  });
+
   it('adds an ordinary boolean field from Other fields without touching unrelated data', async () => {
     documentCoreMock.mockResolvedValue({
       document: {
@@ -379,6 +395,10 @@ describe('DocumentWorkspace actions mode', () => {
       bill_date: '2026-10-10',
       idempotency_key: 'owl-document-payment-check:404:1',
     })));
+    expect(await screen.findByText('8 days after document date')).toBeInTheDocument();
+    expect(screen.getByText('8 days after document date').parentElement).toHaveTextContent('10/18/2026');
+    fireEvent.change(screen.getByLabelText('Document date'), { target: { value: '2026-10-17' } });
+    expect(screen.getByText('8 days after document date')).toBeInTheDocument();
     fireEvent.click(await screen.findByRole('button', { name: 'Confirm evidence' }));
     await waitFor(() => expect(reviewDocumentPaymentMock).toHaveBeenCalledWith(404, expect.objectContaining({
       action: 'confirm',
@@ -386,6 +406,7 @@ describe('DocumentWorkspace actions mode', () => {
       revision: 2,
     })));
     expect(await screen.findByText('Confirmed evidence links')).toBeInTheDocument();
+    expect(screen.getByText(/City Utilities · \$82.45 · 10\/18\/2026 · posted/)).toBeInTheDocument();
     expect(createActionMock).not.toHaveBeenCalled();
   });
 
@@ -537,6 +558,7 @@ describe('DocumentWorkspace actions mode', () => {
     saveDocumentMock.mockResolvedValue({ filed: false });
     documentRelationshipsMock.mockResolvedValue({ relationships: [] });
     relationshipCandidatesMock.mockResolvedValue({ candidates: [] });
+    relationshipMetadataMock.mockResolvedValue({ amount: null });
     relationshipDismissalsMock.mockResolvedValue({ document_ids: [] });
     seriesContextMock.mockResolvedValue({ correspondent_id: null, series: [] });
     seriesSuggestionsMock.mockResolvedValue({ candidates: [], limited: false });
@@ -587,6 +609,7 @@ describe('DocumentWorkspace actions mode', () => {
       document_payment_check: {
         state: 'posted_match',
         revision: 2,
+        criteria: { bill_date: '2026-10-10' },
         candidates: [{
           id: 'transaction-document-only',
           payee: 'City Utilities',
@@ -610,6 +633,7 @@ describe('DocumentWorkspace actions mode', () => {
       document_payment_check: {
         state: 'posted_match',
         revision: 3,
+        criteria: { bill_date: '2026-10-10' },
         candidates: [{
           id: 'transaction-document-only',
           payee: 'City Utilities',
@@ -893,7 +917,7 @@ describe('DocumentWorkspace actions mode', () => {
     expect(suggestedCard).not.toHaveClass('payment-receipt-linked');
     expect(within(linkedCard).getByText('Linked')).toBeInTheDocument();
     expect(within(linkedCard).getByText('Invoice: 1048')).toBeInTheDocument();
-    expect(within(linkedCard).getByText('Amount: 24.50')).toBeInTheDocument();
+    expect(within(linkedCard).getByText('Amount: $24.50')).toBeInTheDocument();
     expect(screen.queryByText(/Receipts are supporting evidence/)).not.toBeInTheDocument();
     expect(screen.queryByText('Receipt 405')).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'View Linked receipt' }));
@@ -924,8 +948,8 @@ describe('DocumentWorkspace actions mode', () => {
     const card = (title: string) => screen.getByText(title).closest('article')!;
     expect(within(card('Receipt 404')).getByText('Invoice: INV-42')).toBeInTheDocument();
     expect(within(card('Receipt 406')).queryByText(/Invoice:/)).not.toBeInTheDocument();
-    expect(within(card('Receipt 404')).getByText('Amount: 24.50')).toBeInTheDocument();
-    expect(within(card('Receipt 405')).getByText('Amount: 0')).toBeInTheDocument();
+    expect(within(card('Receipt 404')).getByText('Amount: $24.50')).toBeInTheDocument();
+    expect(within(card('Receipt 405')).getByText('Amount: $0.00')).toBeInTheDocument();
     expect(within(card('Receipt 406')).queryByText(/Amount:/)).not.toBeInTheDocument();
   });
 
@@ -1154,7 +1178,7 @@ describe('DocumentWorkspace actions mode', () => {
   it('formats transaction dates and expands long account names without hiding pending status', async () => {
     actionsMock.mockResolvedValue({ actions: actions.map((action) => action.id === 1 ? { ...action, obligation_id: 'obligation-1' } : action), total: actions.length });
     const accountName = 'Example Financial Cooperative Rewards Credit Card';
-    paymentCheckMock.mockResolvedValue({ payment_check: { state: 'partial_payment', revision: 'v1', candidates: [
+    paymentCheckMock.mockResolvedValue({ payment_check: { state: 'partial_payment', revision: 'v1', search_context: { due_date: '2026-11-17', bill_date: '2026-10-01' }, candidates: [
       { id: 'posted', payee: 'Posted purchase', transaction_date: '2026-12-17', status: 'posted', account_display_name: accountName, account_last_four: '0000' },
       { id: 'pending', payee: 'Pending purchase', transaction_date: '2026-01-02', status: 'pending', account_display_name: 'Checking' },
       { id: 'missing', payee: 'Unknown purchase', status: null },
@@ -1163,6 +1187,7 @@ describe('DocumentWorkspace actions mode', () => {
     fireEvent.click(await screen.findByText('Review 3 transactions'));
     const results = screen.getByRole('region', { name: 'Payment candidates' });
     expect(within(results).getByText('12/17/2026')).toBeInTheDocument();
+    expect(within(results).getByText('30 days after due date')).toHaveClass('caution');
     expect(within(results).queryByText('posted')).not.toBeInTheDocument();
     expect(within(results).getByText(/1\/2\/2026/)).toHaveTextContent('pending');
     expect(within(results).getByText(/unknown/)).toHaveTextContent('Not provided');
@@ -1239,7 +1264,7 @@ describe('DocumentWorkspace actions mode', () => {
       const evidence = await screen.findByRole('region', { name: 'Linked payment evidence' });
       expect(within(evidence).getByText('Links are evidence, not proof of payment.')).toBeVisible();
       expect(within(evidence).getByRole('button', { name: 'Utility receipt' })).toBeVisible();
-      expect(within(evidence).getByText(/95 \(currency unknown\).*Linked amount: 50 \(currency unknown\).*User-linked.*Source status: paid/)).toBeVisible();
+      expect(within(evidence).getByText(/\$95\.00 \(assumed\).*Linked amount: \$50\.00 \(assumed\).*User-linked.*Source status: paid/)).toBeVisible();
       expect(within(evidence).getByText(/Other merchant/)).toBeVisible();
       expect(within(evidence).getByText(/\$20\.00.*Automatically linked.*Source status: pending.*Checking.*1234/)).toBeVisible();
       if (state === 'partial_payment') {
@@ -1617,6 +1642,7 @@ describe('DocumentWorkspace actions mode', () => {
   });
 
   it('shows a completed related payment in payment evidence without completing until asked', async () => {
+    relationshipMetadataMock.mockResolvedValue({ amount: 82.45 });
     documentRelationshipsMock.mockResolvedValue({ relationships: [{
       id: 'r1', source_document_id: 101, target_document_id: 202,
       relationship_type: 'related', provenance: 'user', reason_codes: [], direction: 'outgoing',
@@ -1637,7 +1663,7 @@ describe('DocumentWorkspace actions mode', () => {
     expect(await within(evidence).findByText('In Inbox · review metadata')).toBeInTheDocument();
     expect(within(evidence).getByRole('link', { name: /PAY action done/ })).toHaveAttribute('href', '/actions/8');
     expect(within(evidence).getByText(/Bill copy/)).toBeInTheDocument();
-    expect(within(evidence).getByText('· $82.45')).toBeInTheDocument();
+    expect(await within(evidence).findByText('· $82.45')).toBeInTheDocument();
     expect(within(evidence).queryByText(/PAID tag ·/)).not.toBeInTheDocument();
     expect(within(evidence).queryByText('Obligation settled')).not.toBeInTheDocument();
     fireEvent.click(within(evidence).getByRole('button', { name: 'View Bill copy' }));

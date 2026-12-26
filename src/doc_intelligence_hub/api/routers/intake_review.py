@@ -973,19 +973,30 @@ def _relationship_document_payload(
     metadata = metadata if metadata is not None else _relationship_metadata(document, taxonomies)
     invoice_number = metadata.get("invoice_number")
     currency_fields = {
-        field["id"]
+        field["id"]: field
         for field in taxonomies.get("custom_fields", [])
         if str(field.get("name") or "").strip().casefold().replace("_", " ")
         in {"currency", "currency code"}
     }
-    currency = next(
-        (
-            field.get("value")
-            for field in document.get("custom_fields") or []
-            if field.get("field") in currency_fields and field.get("value") is not None
-        ),
-        None,
-    )
+    currency = None
+    for field in document.get("custom_fields") or []:
+        if not isinstance(field, dict) or not isinstance(field.get("field"), int):
+            continue
+        definition = currency_fields.get(field.get("field"))
+        value = field.get("value")
+        if definition is None or value is None:
+            continue
+        if definition.get("data_type") == "select":
+            value = next(
+                (
+                    option["label"]
+                    for option in _ordinary_select_options(definition)
+                    if str(option["id"]) == str(value)
+                ),
+                value,
+            )
+        currency = value
+        break
     return {
         "id": document_id,
         "title": document.get("title") or f"Document #{document_id}",
@@ -1519,6 +1530,21 @@ async def get_intake_document_core(
             content=content if isinstance(content, str) else None,
         )
         return {**payload, "action_versions": action_versions}
+    finally:
+        await client.aclose()
+
+
+@router.get("/documents/{document_id}/relationship-metadata")
+async def get_relationship_document_metadata(request: Request, document_id: int) -> dict[str, Any]:
+    client = make_paperless_client(request, timeout=20.0)
+    try:
+        try:
+            document, taxonomies = await asyncio.gather(
+                client.get_document(document_id), _load_taxonomies(client)
+            )
+        except Exception as exc:
+            _raise_paperless_error(exc, "loading related document metadata")
+        return _relationship_document_payload(document, taxonomies)
     finally:
         await client.aclose()
 

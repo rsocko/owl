@@ -30,7 +30,8 @@ import { ocrTab } from '../OcrTabLabel';
 import { useOcrSummary } from '../../../hooks/useOcrSummary';
 import WorkspaceQueueControls from '../WorkspaceQueueControls';
 import CurrencyInput from '../../CurrencyInput';
-import { formatUsdCurrency } from '../../../lib/currency';
+import { formatDocumentCurrency } from '../../../lib/currency';
+import { useCurrencySettings } from '../../CurrencySettings';
 import '../../../styles/document-workspace-review.css';
 import '../../../styles/document-workspace.css';
 
@@ -415,6 +416,7 @@ function ActionCorrectionEditor({
 // ------------------------------------------------------------------
 
 export default function ReviewWorkflow() {
+  const { defaultCurrency } = useCurrencySettings();
   const [searchParams, setSearchParams] = useSearchParams();
   const queryTypeFilter = itemTypeFilterFromQuery(searchParams.get('type'));
   const queryItemId = searchParams.get('item');
@@ -1312,7 +1314,12 @@ export default function ReviewWorkflow() {
                       </div>
                       <div className="triage-detail-row">
                         <span>Amount</span>
-                        <strong>{formatUsdCurrency(selectedItem.metadata?.amount) || '—'}</strong>
+                        <strong>{formatDocumentCurrency(
+                          typeof selectedItem.metadata?.amount === 'number' || typeof selectedItem.metadata?.amount === 'string'
+                            ? selectedItem.metadata.amount : null,
+                          typeof selectedItem.metadata?.currency === 'string' ? selectedItem.metadata.currency : null,
+                          defaultCurrency,
+                        ) || '—'}</strong>
                       </div>
                     </div>
                     {selectedReviewCanResolve && actionCorrection && (

@@ -4,7 +4,7 @@ from typing import Any
 
 from fastapi import APIRouter, Request
 from fastapi.responses import Response
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from doc_intelligence_hub.api.document_access import (
     DOCUMENT_ACCESS_ERRORS,
@@ -32,6 +32,25 @@ class LLMSettingsUpdate(BaseModel):
 class LLMTestRequest(BaseModel):
     base_url: str
     model: str | None = None
+
+
+class CurrencySettingsUpdate(BaseModel):
+    default_currency: str = Field(pattern=r"^[A-Z]{3}$")
+
+
+@router.get("/currency-settings")
+async def get_currency_settings() -> dict[str, str]:
+    from doc_intelligence_hub.modules.triage.database import get_triage_setting
+
+    return {"default_currency": get_triage_setting("default_currency", "USD") or "USD"}
+
+
+@router.put("/currency-settings")
+async def update_currency_settings(body: CurrencySettingsUpdate) -> dict[str, str]:
+    from doc_intelligence_hub.modules.triage.database import set_triage_setting
+
+    set_triage_setting("default_currency", body.default_currency)
+    return {"default_currency": body.default_currency}
 
 
 async def _paperless_status(request: Request) -> dict[str, Any]:

@@ -56,6 +56,8 @@ from .lifecycle import (
     action_has_critical_details,
     action_has_human_classification,
     mark_action_ready,
+    recalculate_action_risk,
+    refresh_recommended_cta,
     route_action_to_review,
     transition_action_status,
 )
@@ -1106,6 +1108,10 @@ class Pipeline:
                 )
                 for document_action in document_actions:
                     document_action.document_amount = document_amount
+                    if document_amount_overridden and document_action.amount != document_amount:
+                        document_action.amount = document_amount
+                        recalculate_action_risk(document_action)
+                        refresh_recommended_cta(document_action)
                     document_action.document_due_date = document_due_date
                     document_action.document_amount_overridden = document_amount_overridden
                     document_action.document_due_date_overridden = document_due_date_overridden
@@ -1525,7 +1531,9 @@ class Pipeline:
                 "urgency": action_data["urgency"],
             }
             for field, value in inferred_values.items():
-                if field not in corrected_fields:
+                if field == "amount" and existing.document_amount_overridden:
+                    existing.amount = existing.document_amount
+                elif field not in corrected_fields:
                     setattr(existing, field, value)
             existing.severity = urgency_to_severity(existing.urgency)
             existing.confidence = action_data.get("confidence", 0)

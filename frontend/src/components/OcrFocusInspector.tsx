@@ -100,6 +100,7 @@ export default function OcrFocusInspector({
   const [actionError, setActionError] = useState<string | null>(null);
   const [actorName, setActorName] = useState(() => window.localStorage.getItem(ACTOR_STORAGE_KEY) ?? '');
   const [correctableFields, setCorrectableFields] = useState<CorrectableField[]>([]);
+  const [metadataRevision, setMetadataRevision] = useState<string | undefined>();
   const [pendingCorrection, setPendingCorrection] = useState<DrawnBox | null>(null);
   const [correctionField, setCorrectionField] = useState('');
   const [correctionValue, setCorrectionValue] = useState('');
@@ -159,8 +160,13 @@ export default function OcrFocusInspector({
 
   useEffect(() => {
     loadAnnotations();
+    setMetadataRevision(undefined);
     void endpoints.metadata.get(documentId)
-      .then((response) => setCorrectableFields((response as { extracted_fields?: CorrectableField[] }).extracted_fields ?? []))
+      .then((response) => {
+        const metadata = response as { extracted_fields?: CorrectableField[]; source_modified?: string };
+        setCorrectableFields(metadata.extracted_fields ?? []);
+        setMetadataRevision(metadata.source_modified);
+      })
       .catch(() => setCorrectableFields([]));
   }, [documentId, loadAnnotations]);
 
@@ -310,7 +316,13 @@ export default function OcrFocusInspector({
                       corrected_value: correctionValue.trim(),
                       source_region: { page, ...pendingCorrection },
                       notes: 'Submitted from OCR focus inspector',
+                      expected_modified: correctionField === 'document_amount' ? metadataRevision : undefined,
                     });
+                    if (correctionField === 'document_amount') {
+                      const metadata = await endpoints.metadata.get(documentId) as { extracted_fields?: CorrectableField[]; source_modified?: string };
+                      setCorrectableFields(metadata.extracted_fields ?? []);
+                      setMetadataRevision(metadata.source_modified);
+                    }
                     setPendingCorrection(null);
                     setCorrectionField('');
                     setCorrectionValue('');

@@ -1,10 +1,20 @@
 """Tests for registry-backed metadata correction API behavior."""
 
-from unittest.mock import AsyncMock
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, Mock
 
 import pytest
+from fastapi import HTTPException
 
 from doc_intelligence_hub.api.routers import metadata
+
+
+def _writable_request():
+    return SimpleNamespace(
+        app=SimpleNamespace(
+            state=SimpleNamespace(hub_settings=SimpleNamespace(write_to_paperless=True))
+        )
+    )
 
 
 @pytest.mark.asyncio
@@ -72,7 +82,7 @@ async def test_writeback_targets_canonical_field_only(monkeypatch) -> None:
             expected_modified="2026-10-18T10:00:00Z",
             base_values={"claim_number": "OLD-100"},
         ),
-        object(),
+        _writable_request(),
     )
 
     client.update_custom_fields.assert_awaited_once_with(
@@ -85,9 +95,7 @@ async def test_writeback_targets_canonical_field_only(monkeypatch) -> None:
 
 @pytest.mark.asyncio
 async def test_document_amount_and_due_date_are_correctable(monkeypatch) -> None:
-    """DOCUMENT_AMOUNT/DOCUMENT_DUE_DATE are in the canonical registry but were
-    previously missing from the API allowlist — verify /correct accepts them
-    and /writeback pushes them to their canonical Paperless custom fields."""
+    """Amounts write through immediately; later writeback must not replay them."""
     assert "document_amount" in metadata.VALID_FIELD_NAMES
     assert "document_due_date" in metadata.VALID_FIELD_NAMES
 
@@ -97,15 +105,37 @@ async def test_document_amount_and_due_date_are_correctable(monkeypatch) -> None
         lambda **kwargs: {"id": "c1", **kwargs},
     )
     client = AsyncMock()
-    client.get_document.return_value = {"id": 100, "correspondent": None, "content": None}
+    client.get_document.return_value = {
+        "id": 100,
+        "correspondent": None,
+        "content": None,
+        "modified": "2026-10-18T11:00:00Z",
+        "custom_fields": [{"field": 30, "value": 100.0}],
+    }
+    client.list_custom_fields.return_value = [
+        {"id": 30, "name": "Document Amount", "data_type": "float"},
+        {"id": 31, "name": "Document Due Date", "data_type": "date"},
+    ]
     client.list_correspondents.return_value = []
     monkeypatch.setattr(metadata, "make_paperless_client", lambda request: client)
+    monkeypatch.setattr(metadata, "_update_action_amount_cache", lambda document_id, amount: None)
     correct_result = await metadata.correct_field(
         100,
-        metadata.CorrectFieldRequest(field_name="document_amount", corrected_value="125.00"),
-        object(),
+        metadata.CorrectFieldRequest(
+            field_name="document_amount",
+            corrected_value="125.00",
+            expected_modified="2026-10-18T11:00:00Z",
+        ),
+        _writable_request(),
     )
     assert correct_result["correction"]["field_name"] == "document_amount"
+    client.update_custom_fields_verified.assert_awaited_once_with(
+        100,
+        [{"field": 30, "value": 125.0}],
+        numeric_field_ids={30},
+        expected_modified="2026-10-18T11:00:00Z",
+    )
+    client.update_custom_fields.reset_mock()
 
     client.list_custom_fields.return_value = [
         {"id": 30, "name": "Document Amount", "data_type": "float"},
@@ -147,9 +177,201 @@ async def test_document_amount_and_due_date_are_correctable(monkeypatch) -> None
     client.update_custom_fields.assert_awaited_once()
     written = client.update_custom_fields.await_args.args[1]
     values = {update["field"]: update["value"] for update in written}
-    assert values[30] == 125.0
+    assert 30 not in values
     assert values[31] == "2026-08-15"
-    assert set(result["written_fields"]) == {"document_amount", "document_due_date"}
+    assert set(result["written_fields"]) == {"document_due_date"}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("failure", ["conflict", "write_failure"])
+async def test_amount_correction_does_not_save_locally_when_paperless_rejects(monkeypatch, failure):
+    client = AsyncMock()
+    client.get_document.return_value = {
+        "id": 100,
+        "modified": "revision-2" if failure == "conflict" else "revision-1",
+        "custom_fields": [{"field": 30, "value": 20.0}],
+    }
+    client.list_custom_fields.return_value = [
+        {"id": 30, "name": "Document Amount", "data_type": "float"},
+    ]
+    if failure == "write_failure":
+        client.update_custom_fields_verified.side_effect = RuntimeError("unavailable")
+    monkeypatch.setattr(metadata, "make_paperless_client", lambda request: client)
+    history = Mock()
+    cache = Mock()
+    monkeypatch.setattr(metadata, "create_extraction_correction", history)
+    monkeypatch.setattr(metadata, "_update_action_amount_cache", cache)
+    with pytest.raises(HTTPException) as error:
+        await metadata.correct_field(
+            100,
+            metadata.CorrectFieldRequest(
+                field_name="document_amount",
+                corrected_value="25",
+                original_value="20",
+                expected_modified="revision-1",
+            ),
+            _writable_request(),
+        )
+    assert error.value.status_code == (409 if failure == "conflict" else 502)
+    history.assert_not_called()
+    cache.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_amount_correction_requires_paperless_writes(monkeypatch):
+    history = Mock()
+    monkeypatch.setattr(metadata, "create_extraction_correction", history)
+    request = SimpleNamespace(
+        app=SimpleNamespace(
+            state=SimpleNamespace(hub_settings=SimpleNamespace(write_to_paperless=False))
+        )
+    )
+    with pytest.raises(HTTPException) as error:
+        await metadata.correct_field(
+            100,
+            metadata.CorrectFieldRequest(
+                field_name="document_amount", corrected_value="25", expected_modified="revision-1"
+            ),
+            request,
+        )
+    assert error.value.status_code == 409
+    history.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_amount_correction_rejects_a_paperless_race(monkeypatch):
+    client = AsyncMock()
+    client.get_document.return_value = {
+        "id": 100,
+        "modified": "revision-1",
+        "custom_fields": [{"field": 30, "value": 20.0}],
+    }
+    client.list_custom_fields.return_value = [
+        {"id": 30, "name": "Document Amount", "data_type": "float"},
+    ]
+    client.update_custom_fields_verified.side_effect = metadata.PaperlessRevisionConflict(
+        expected_modified="revision-1",
+        current_document={
+            "modified": "revision-2",
+            "custom_fields": [{"field": 30, "value": 30.0}],
+        },
+    )
+    monkeypatch.setattr(metadata, "make_paperless_client", lambda request: client)
+    history = Mock()
+    monkeypatch.setattr(metadata, "create_extraction_correction", history)
+    with pytest.raises(HTTPException) as error:
+        await metadata.correct_field(
+            100,
+            metadata.CorrectFieldRequest(
+                field_name="document_amount", corrected_value="25", expected_modified="revision-1"
+            ),
+            _writable_request(),
+        )
+    assert error.value.status_code == 409
+    assert error.value.detail["current_modified"] == "revision-2"
+    history.assert_not_called()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("value", "expected"), [("0", 0.0), ("", None), ("-12.5", -12.5)])
+async def test_amount_correction_writes_zero_or_clear(monkeypatch, value, expected):
+    client = AsyncMock()
+    client.get_document.return_value = {
+        "id": 100,
+        "modified": "revision-1",
+        "custom_fields": [{"field": 30, "value": 20.0}],
+    }
+    client.list_custom_fields.return_value = [
+        {"id": 30, "name": "Document Amount", "data_type": "float"},
+    ]
+    monkeypatch.setattr(metadata, "make_paperless_client", lambda request: client)
+    monkeypatch.setattr(metadata, "_update_action_amount_cache", Mock())
+    monkeypatch.setattr(metadata, "create_extraction_correction", lambda **kwargs: kwargs)
+
+    await metadata.correct_field(
+        100,
+        metadata.CorrectFieldRequest(
+            field_name="document_amount", corrected_value=value, expected_modified="revision-1"
+        ),
+        _writable_request(),
+    )
+    client.update_custom_fields_verified.assert_awaited_once_with(
+        100,
+        [{"field": 30, "value": expected}],
+        numeric_field_ids={30},
+        expected_modified="revision-1",
+    )
+
+
+@pytest.mark.asyncio
+async def test_amount_retry_after_cache_failure_preserves_history_without_duplicate(monkeypatch):
+    client = AsyncMock()
+    client.get_document.return_value = {
+        "id": 100,
+        "modified": "revision-1",
+        "custom_fields": [{"field": 30, "value": 20.0}],
+    }
+    client.list_custom_fields.return_value = [
+        {"id": 30, "name": "Document Amount", "data_type": "float"},
+    ]
+    monkeypatch.setattr(metadata, "make_paperless_client", lambda request: client)
+    history = []
+
+    def record(**kwargs):
+        history.insert(0, {"id": "c1", **kwargs})
+        return history[0]
+
+    monkeypatch.setattr(metadata, "create_extraction_correction", record)
+    monkeypatch.setattr(metadata, "get_corrections_for_document", lambda document_id: history)
+    cache = Mock(side_effect=[RuntimeError("database unavailable"), None])
+    monkeypatch.setattr(metadata, "_update_action_amount_cache", cache)
+    body = metadata.CorrectFieldRequest(
+        field_name="document_amount",
+        corrected_value="25.00",
+        original_value="20",
+        expected_modified="revision-1",
+    )
+
+    with pytest.raises(HTTPException) as error:
+        await metadata.correct_field(100, body, _writable_request())
+    assert error.value.status_code == 503
+    assert len(history) == 1
+    client.get_document.return_value = {
+        "id": 100,
+        "modified": "revision-2",
+        "custom_fields": [{"field": 30, "value": "25.0"}],
+    }
+    result = await metadata.correct_field(100, body, _writable_request())
+    assert result["idempotent_replay"] is True
+    assert len(history) == 1
+    client.update_custom_fields_verified.assert_awaited_once()
+    assert cache.call_count == 2
+
+
+@pytest.mark.asyncio
+async def test_latest_paperless_amount_wins_over_historical_correction(monkeypatch):
+    client = AsyncMock()
+    client.get_document.return_value = {
+        "id": 100,
+        "modified": "revision-2",
+        "custom_fields": [{"field": 30, "value": 30.0}],
+    }
+    client.list_custom_fields.return_value = [
+        {"id": 30, "name": "Document Amount", "data_type": "float"},
+    ]
+    monkeypatch.setattr(metadata, "make_paperless_client", lambda request: client)
+    monkeypatch.setattr(
+        metadata,
+        "get_corrections_for_document",
+        lambda document_id: [{"field_name": "document_amount", "corrected_value": "25"}],
+    )
+    result = await metadata.get_document_metadata(100, object())
+    assert (
+        next(f["value"] for f in result["extracted_fields"] if f["field_name"] == "document_amount")
+        == 30
+    )
+    assert "document_amount" not in result["latest_corrections"]
+    assert result["corrections"][0]["corrected_value"] == "25"
 
 
 def test_writeback_rejects_external_field_change_with_diff(
@@ -252,7 +474,12 @@ async def test_correct_field_resolves_correspondent_and_label_anchor(monkeypatch
         "id": 100,
         "correspondent": 7,
         "content": "Statement Summary\nTotal Due: $142.50\nThank you.",
+        "modified": "revision-1",
+        "custom_fields": [{"field": 30, "value": 50.0}],
     }
+    client.list_custom_fields.return_value = [
+        {"id": 30, "name": "Document Amount", "data_type": "float"}
+    ]
     client.list_correspondents.return_value = [
         {"id": 7, "name": "City Utilities"},
         {"id": 9, "name": "Other Co"},
@@ -266,13 +493,15 @@ async def test_correct_field_resolves_correspondent_and_label_anchor(monkeypatch
         return {"id": "abc123", **kwargs}
 
     monkeypatch.setattr(metadata, "create_extraction_correction", fake_create_extraction_correction)
+    monkeypatch.setattr(metadata, "_update_action_amount_cache", lambda document_id, amount: None)
 
     body = metadata.CorrectFieldRequest(
         field_name="document_amount",
         corrected_value="$142.50",
         original_value="$50.00",
+        expected_modified="revision-1",
     )
-    await metadata.correct_field(100, body, object())
+    await metadata.correct_field(100, body, _writable_request())
 
     assert captured["correspondent"] == "City Utilities"
     assert captured["label_anchor"] == "Total Due:"

@@ -839,12 +839,11 @@ class TestListActions:
 
 
 class TestCanonicalCorrectionOverlay:
-    """A correction recorded via the Metadata Correction API (including the
-    OCR region viewer) is authoritative -- _serialize_action must surface
-    the corrected value and flag it via `corrected_fields`, rather than
-    exposing the original, possibly-stale extracted value."""
+    """Correction history does not override the current Paperless amount snapshot."""
 
-    def test_corrected_document_amount_overrides_extracted_value(self, seeded_client, monkeypatch):
+    def test_old_amount_correction_does_not_override_current_snapshot(
+        self, seeded_client, monkeypatch
+    ):
         from doc_intelligence_hub.modules.triage import database as triage_db
 
         monkeypatch.setattr(
@@ -866,8 +865,8 @@ class TestCanonicalCorrectionOverlay:
         action = resp.json()["actions"][0]
 
         assert action["document_id"] == 42
-        assert action["document_amount"] == 999.99
-        assert action["corrected_fields"] == {"document_amount": True}
+        assert action["document_amount"] is None
+        assert action["corrected_fields"] == {}
 
     def test_corrected_account_identifier_is_omitted_from_general_action_response(
         self, seeded_client, monkeypatch
@@ -1330,6 +1329,7 @@ class TestUpdateAction:
             assert "amount" in corrected.human_corrected_fields
             assert "amount" not in untouched.human_corrected_fields
             assert all(action.document_amount_overridden for action in siblings)
+            assert untouched.version == 2
         finally:
             db.close()
 
@@ -1896,6 +1896,8 @@ class TestRefreshAction:
             ),
         ):
             resp = seeded_client.get("/api/queue/actions/1/refresh")
+            mock_get_doc.return_value["custom_fields"][0]["value"] = 200.0
+            latest_resp = seeded_client.get("/api/queue/actions/1/refresh")
 
         assert resp.status_code == 200
         action = resp.json()
@@ -1907,6 +1909,9 @@ class TestRefreshAction:
         assert action["document_amount"] == 123.45
         assert action["document_due_date"] == "2026-02-15"
         assert action["version"] == 2
+        assert latest_resp.status_code == 200
+        assert latest_resp.json()["document_amount"] == 200.0
+        assert latest_resp.json()["amount"] == 200.0
 
     def test_refresh_action_clears_removed_metadata(self, seeded_client):
         from unittest.mock import AsyncMock, patch
