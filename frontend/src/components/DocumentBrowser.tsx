@@ -1,6 +1,7 @@
 import { Fragment, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
-import { ChevronDown, ChevronLeft, ChevronRight, Columns2, FileText, Grid2X2, List, X } from 'lucide-react';
+import * as Popover from '@radix-ui/react-popover';
+import { ChevronDown, ChevronLeft, ChevronRight, Columns2, ExternalLink, FileText, Grid2X2, List, X } from 'lucide-react';
 import Select from 'react-select';
 import { ApiError, endpoints } from '../lib/api';
 import { BrowseDocument } from '../pages/BrowseDocumentDetail';
@@ -15,6 +16,13 @@ type SavedView = Named & { show_on_dashboard?: boolean | null; show_in_sidebar?:
 type Tag = Named & { colour?: string | null; color?: string | null };
 type Catalog = { views: SavedView[]; correspondents: Named[]; document_types: Named[]; tags: Tag[] };
 type Group = { id: string; name: string; view_ids: number[] };
+export type SavedViewNavigationMetadata = {
+  count: number | null;
+  availability: 'ready' | 'unavailable' | 'unsupported';
+  checked_at: string;
+  paperlessHref: string | null;
+};
+type SavedViewNavigationMetadataMap = Record<number, SavedViewNavigationMetadata>;
 type Document = { id: number; title: string; created?: string; correspondent?: number | null; document_type?: number | null; tags?: number[]; display_fields?: Array<{ label: string; value: string | number | boolean }> };
 type Page = { results: Document[]; count: number; next_page: number | null; custom_fields_available?: boolean };
 type SplitPage = Page & { pageNumber: number };
@@ -150,7 +158,7 @@ function DocumentQueueItem({ document, selected, correspondent, documentType, ta
   </button>;
 }
 
-export default function DocumentBrowser() {
+export default function DocumentBrowser({ viewMetadata = {} }: { viewMetadata?: SavedViewNavigationMetadataMap }) {
   const [params, setParams] = useSearchParams();
   const [catalog, setCatalog] = useState<Catalog | null>(null);
   const [groups, setGroups] = useState<Group[]>([]);
@@ -528,13 +536,54 @@ export default function DocumentBrowser() {
     return () => observer.disconnect();
   }, [layout, loading, splitLoadingMore, splitLoadMoreError, splitNextPage, loadSplitPage]);
   const groupedIds = new Set(groups.flatMap((group) => group.view_ids));
+  const pinnedIds = new Set(catalog?.views
+    .filter((item) => item.show_on_dashboard || item.show_in_sidebar)
+    .map((item) => item.id) ?? []);
   const matchingViews = (items: SavedView[]) => items.filter((item) => item.name.toLocaleLowerCase().includes(filter));
-  const viewButton = (item: SavedView) => (
-    <button type="button" className={`browser-rail-item${selectedView === String(item.id) ? ' selected' : ''}`}
-      aria-pressed={selectedView === String(item.id)} key={item.id} onClick={() => selectView(String(item.id))}>
-      {item.name}
-    </button>
-  );
+  const navigationView = (item: SavedView) => {
+    const metadata = viewMetadata[item.id];
+    const countLabel = metadata?.count === null
+      ? metadata.availability === 'unsupported' ? 'Count unsupported' : 'Count unavailable'
+      : metadata ? `${metadata.count} ${metadata.count === 1 ? 'document' : 'documents'} · Count checked ${metadata.checked_at}`
+        : undefined;
+    return <div className="browser-view-row" key={item.id}>
+      <button type="button" className={`browser-rail-item${selectedView === String(item.id) ? ' selected' : ''}`}
+        aria-pressed={selectedView === String(item.id)} onClick={() => selectView(String(item.id))}>
+        <span className="browser-view-name">{item.name}</span>
+        {metadata ? <span className="browser-view-count" title={metadata.count === null ? countLabel : `Count checked ${metadata.checked_at}`}
+          aria-label={metadata.count === null ? countLabel : `${metadata.count} ${metadata.count === 1 ? 'document' : 'documents'}`}>
+          {metadata.count ?? '—'}
+        </span> : null}
+      </button>
+      {metadata?.paperlessHref ? <a className="browser-view-paperless" href={metadata.paperlessHref}
+        target="_blank" rel="noreferrer" aria-label={`Open ${item.name} in Paperless`} title="Open in Paperless">
+        <ExternalLink size={14} aria-hidden="true" />
+      </a> : null}
+    </div>;
+  };
+  const renderViewOptions = () => {
+    const pinnedViews = matchingViews(catalog?.views.filter((item) => pinnedIds.has(item.id) && !groupedIds.has(item.id)) ?? []);
+    const ungroupedViews = matchingViews(catalog?.views.filter((item) => !groupedIds.has(item.id) && !pinnedIds.has(item.id)) ?? []);
+    return <>
+      {pinnedViews.length ? <section className="browser-view-option-group">
+        <h3>Pinned views</h3>{pinnedViews.map(navigationView)}
+      </section> : null}
+      {groups.map((group) => {
+        const allMembers = catalog?.views.filter((item) => group.view_ids.includes(item.id)) ?? [];
+        const members = matchingViews(allMembers);
+        const matchesGroup = Boolean(filter && group.name.toLocaleLowerCase().includes(filter));
+        const visibleMembers = matchesGroup ? allMembers : members;
+        if (!visibleMembers.length) return null;
+        return <details className="browser-view-option-group" key={group.id} open>
+          <summary>{group.name}</summary>
+          {visibleMembers.map(navigationView)}
+        </details>;
+      })}
+      {ungroupedViews.length ? <section className="browser-view-option-group">
+        <h3>Other saved views</h3>{ungroupedViews.map(navigationView)}
+      </section> : null}
+    </>;
+  };
   const groupContentId = (key: string) => `${groupIdPrefix}-group-${encodeURIComponent(`${groupBy}:${key}`)}`;
   const groupCollapsed = (key: string) => collapsedGroupKeys.has(`${groupBy}:${key}`);
   const toggleGroup = (key: string) => {
@@ -556,6 +605,15 @@ export default function DocumentBrowser() {
     ...(catalog?.tags ?? []).map((tag) => ({ value: String(tag.id), label: tag.name, colour: tagColour(tag) })),
   ];
   const selectedTag = params.get('tag') || '';
+  const showAllDocumentsCount = Boolean(page && loadedQuery === requestQuery && !selectedView
+    && !['search', 'correspondent', 'document_type', 'tag'].some((key) => params.has(key)));
+  const allDocumentsOption = (
+    <button type="button" className={`browser-rail-item${!selectedView ? ' selected' : ''}`}
+      aria-pressed={!selectedView} onClick={() => selectView('')}>
+      <span className="browser-view-name">All documents</span>
+      {showAllDocumentsCount ? <span className="browser-view-count" aria-label={`${page?.count} documents`}>{page?.count}</span> : null}
+    </button>
+  );
 
   return (
     <section className={`document-browser${viewsCollapsed ? ' browser-views-collapsed' : ''}${layout === 'split' ? ' browser-split-mode' : ''}`} aria-label="Browse documents">
@@ -573,26 +631,13 @@ export default function DocumentBrowser() {
         <label className="browser-label">Find a saved view
           <input type="search" value={viewSearch} onChange={(event) => setViewSearch(event.target.value)} placeholder="Find a view…" />
         </label>
-        <button type="button" className={`browser-rail-item${!selectedView ? ' selected' : ''}`} aria-pressed={!selectedView} onClick={() => selectView('')}>All documents</button>
+        {allDocumentsOption}
         {catalogError ? <div role="alert"><p>{catalogError}</p><button className="btn" onClick={() => setCatalogRevision((current) => current + 1)}>Retry views</button></div> : null}
         {groupError ? <div role="alert"><p>View groups: {groupError}</p><button className="btn" onClick={() => setCatalogRevision((current) => current + 1)}>Retry groups</button></div> : null}
         {catalog ? <>
           {catalog.views.some((item) => item.show_on_dashboard === null || item.show_in_sidebar === null)
             ? <p>Paperless pin visibility is unavailable; all saved views are still listed below.</p> : null}
-          {matchingViews(catalog.views.filter((item) => item.show_on_dashboard || item.show_in_sidebar)).length ? <>
-            <h3>Pinned Paperless views</h3>
-            {matchingViews(catalog.views.filter((item) => item.show_on_dashboard || item.show_in_sidebar)).map(viewButton)}
-          </> : null}
-          {groups.map((group) => {
-            const members = matchingViews(catalog.views.filter((item) => group.view_ids.includes(item.id)));
-            if (filter && !members.length && !group.name.toLocaleLowerCase().includes(filter)) return null;
-            return <details key={group.id} open>
-              <summary>{group.name}</summary>
-              {members.map(viewButton)}
-            </details>;
-          })}
-          <h3>Other saved views</h3>
-          {matchingViews(catalog.views.filter((item) => !groupedIds.has(item.id))).map(viewButton)}
+          {renderViewOptions()}
           <h3>Browse by</h3>
           <Link className="browser-rail-item" to="/sources">Correspondents</Link>
           <Link className="browser-rail-settings" to="/settings#view-groups">Manage view groups in Settings</Link>
@@ -601,7 +646,34 @@ export default function DocumentBrowser() {
       </aside>
       <div className="browser-main">
         <div className="browser-toolbar">
-          <p className="browser-crumb">Documents / {view?.name || (selectedView ? 'Saved view' : 'All documents')}</p>
+          <div className="browser-crumb">
+            <span>Documents /</span>
+            <Popover.Root>
+              <Popover.Trigger asChild>
+                <button type="button" className="browser-view-picker-trigger"
+                  aria-label={`Choose document view: ${view?.name || (selectedView ? 'Saved view' : 'All documents')}`}>
+                  {view?.name || (selectedView ? 'Saved view' : 'All documents')}
+                  <ChevronDown size={14} aria-hidden="true" />
+                </button>
+              </Popover.Trigger>
+              <Popover.Portal>
+                <Popover.Content className="browser-view-picker" sideOffset={6} align="start" collisionPadding={12}
+                  aria-label="Choose a saved view">
+                  <label className="browser-label">Find a view
+                    <input type="search" aria-label="Find a view" value={viewSearch}
+                      onChange={(event) => setViewSearch(event.target.value)} placeholder="Find a view…" />
+                  </label>
+                  <Popover.Close asChild>
+                    {allDocumentsOption}
+                  </Popover.Close>
+                  {catalog ? renderViewOptions() : <p role="status">Loading views…</p>}
+                  {catalog && !catalog.views.some((item) => item.name.toLocaleLowerCase().includes(filter))
+                    && !groups.some((group) => group.name.toLocaleLowerCase().includes(filter))
+                    ? <p>No saved views match “{viewSearch}”.</p> : null}
+                </Popover.Content>
+              </Popover.Portal>
+            </Popover.Root>
+          </div>
           <h2>{view?.name || (selectedView ? 'Saved view' : 'All documents')}</h2>
           <p>Paperless documents{selectedView ? ' · temporary refinements do not change this saved view' : ''}</p>
           {layout !== 'split' ? <form className="browser-search" onSubmit={(event) => { event.preventDefault(); update({ search: query.trim() }); }}>
@@ -639,7 +711,7 @@ export default function DocumentBrowser() {
               />
             </div>
             <label>Sort <select value={params.get('ordering') || ''} onChange={(event) => update({ ordering: event.target.value })}>
-              <option value="">Default</option><option value="-created">Created · newest</option><option value="created">Created · oldest</option>
+              <option value="">Created · newest (Default)</option><option value="-created">Created · newest</option><option value="created">Created · oldest</option>
               <option value="-added">Added · newest</option><option value="added">Added · oldest</option><option value="title">Title · A–Z</option><option value="-title">Title · Z–A</option>
               <option value="due-unavailable" disabled>Due date · unavailable</option>
             </select></label>
@@ -768,7 +840,7 @@ export default function DocumentBrowser() {
                   })}
                   onClearFilters={() => update({ correspondent: '', document_type: '', tag: '' })}
                   sort={{ value: params.get('ordering') || '', options: [
-                    { value: '', label: 'Default' }, { value: '-created', label: 'Created · newest' }, { value: 'created', label: 'Created · oldest' },
+                    { value: '', label: 'Created · newest (Default)' }, { value: '-created', label: 'Created · newest' }, { value: 'created', label: 'Created · oldest' },
                     { value: '-added', label: 'Added · newest' }, { value: 'added', label: 'Added · oldest' },
                     { value: 'title', label: 'Title · A–Z' }, { value: '-title', label: 'Title · Z–A' },
                   ], onChange: (value) => update({ ordering: value }) }}
