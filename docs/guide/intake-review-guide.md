@@ -187,6 +187,14 @@ and machine-extraction scores, scorer freshness, candidate state, top reasons,
 page profile, and searchable text. The older action-pipeline text-quality
 score is not presented as the overall OCR score.
 
+The OCR tab displays **Review** when its assessment is uncertain, recommends
+review, failed, or is stale after accepting a candidate. The Inbox queue and
+Document Views grid, list, and split layouts also show **OCR needs review** for
+existing assessments; this is separate from an open OWL action. Unassessed
+documents are not treated as good or flagged solely by the list indicator.
+Populate Needs Review to include uncertain, review-recommended, and failed
+assessments. Completing that review does not itself replace OCR.
+
 If the corpus inventory has not reached the selected document yet, opening the
 OCR tab automatically creates the inexpensive text-only assessment from the
 searchable OCR already stored in Paperless. Deeper PDF geometry and overlay

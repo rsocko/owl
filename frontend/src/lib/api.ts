@@ -639,6 +639,10 @@ export const endpoints = {
       api.post('/api/extraction/account-numbers/backfill', body),
   },
   ocrQuality: {
+    indicators: (documentIds: number[]) =>
+      api.post<{ assessments: import('../hooks/useOcrSummary').OcrIndicatorAssessment[] }>(
+        '/api/ocr-quality/indicators', { document_ids: documentIds },
+      ),
     distribution: () => api.get('/api/ocr-quality/distribution'),
     calibrationSummary: () => api.get('/api/ocr-quality/calibration/summary'),
     documents: (params?: string) => api.get(`/api/ocr-quality/documents${params ? `?${params}` : ''}`),
