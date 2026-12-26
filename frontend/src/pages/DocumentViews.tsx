@@ -1,9 +1,9 @@
 import { parseApiDate } from '../lib/dateTime';
 import { useCallback, useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { Badge, Button, EmptyState, ErrorState, PageHeader, SkeletonLoader } from '../components/ui';
+import { Badge, Button, ErrorState, PageHeader, SkeletonLoader } from '../components/ui';
 import { endpoints } from '../lib/api';
-import DocumentBrowser from '../components/DocumentBrowser';
+import DocumentBrowser, { type SavedViewNavigationMetadata } from '../components/DocumentBrowser';
 import '../styles/document-views.css';
 
 type ViewProvider = 'paperless' | 'owl';
@@ -46,6 +46,12 @@ function checkedLabel(value: string): string {
   const checked = parseApiDate(value);
   if (Number.isNaN(checked.getTime())) return 'Freshness unavailable';
   return `Checked ${checked.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}`;
+}
+
+function checkedTime(value: string): string {
+  const checked = parseApiDate(value);
+  if (Number.isNaN(checked.getTime())) return 'Freshness unavailable';
+  return checked.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
 }
 
 function availabilityLabel(view: DocumentView): string {
@@ -134,27 +140,25 @@ export default function DocumentViews() {
         }
       />
 
-      <DocumentBrowser />
-      <h2>Configured workflow shortcuts</h2>
+      <DocumentBrowser viewMetadata={Object.fromEntries(
+        (catalog?.groups.flatMap((group) => group.views) ?? [])
+          .filter((view) => view.provider === 'paperless')
+          .map((view) => [Number(view.source_id), {
+            count: view.count,
+            availability: view.availability,
+            checked_at: checkedTime(view.checked_at),
+            paperlessHref: view.launch === 'paperless' ? view.href : null,
+          } satisfies SavedViewNavigationMetadata]),
+      )} />
       {loading ? <SkeletonLoader variant="cards" /> : null}
       {!loading && error ? <ErrorState message={error} onRetry={() => void loadCatalog()} /> : null}
 
-      {!loading && !error && catalog && catalog.groups.length === 0 ? (
-        <EmptyState
-          icon="📂"
-          title={catalog.configured ? 'No views are allowlisted' : 'Document Views is not configured'}
-          desc={
-            catalog.configured
-              ? 'Add at least one view to the configured catalog.'
-              : 'Set DOCUMENT_VIEWS_CONFIG to a validated view catalog to enable this launcher.'
-          }
-        />
-      ) : null}
-
-      {!loading && !error && catalog && catalog.groups.length > 0 ? (
+      {!loading && !error && catalog && catalog.groups.some((group) => group.views.some((view) => view.provider === 'owl')) ? <>
+        <h2>OWL workflow shortcuts</h2>
         <div className="document-view-groups">
-          {catalog.groups.map((group) => {
+          {catalog.groups.filter((group) => group.views.some((view) => view.provider === 'owl')).map((group) => {
             const expanded = expandedGroups.has(group.id);
+            const owlViews = group.views.filter((view) => view.provider === 'owl');
             return (
               <section className="document-view-group" key={group.id}>
                 <button
@@ -171,7 +175,7 @@ export default function DocumentViews() {
                     ) : null}
                   </span>
                   <span className="document-view-group-meta">
-                    {group.views.length} {group.views.length === 1 ? 'view' : 'views'}
+                    {owlViews.length} {owlViews.length === 1 ? 'view' : 'views'}
                     <span className={`document-view-chevron ${expanded ? 'open' : ''}`} aria-hidden="true">
                       ▾
                     </span>
@@ -180,43 +184,37 @@ export default function DocumentViews() {
 
                 {expanded ? (
                   <div className="document-view-list" id={`document-view-group-${group.id}`}>
-                    {group.views.length === 0 ? (
-                      <EmptyState title="No views in this group" />
-                    ) : (
-                      group.views.map((view) => (
-                        <article className="document-view-card" key={view.id}>
-                          <div className="document-view-count" aria-label={`${view.count ?? 'Unavailable'} documents`}>
-                            {view.count ?? '—'}
+                    {owlViews.map((view) => (
+                      <article className="document-view-card" key={view.id}>
+                        <div className="document-view-count" aria-label={`${view.count ?? 'Unavailable'} documents`}>
+                          {view.count ?? '—'}
+                        </div>
+                        <div className="document-view-content">
+                          <div className="document-view-heading">
+                            <h2>{view.label}</h2>
+                            <Badge tone="info">OWL</Badge>
                           </div>
-                          <div className="document-view-content">
-                            <div className="document-view-heading">
-                              <h2>{view.label}</h2>
-                              <Badge tone={view.provider === 'paperless' ? 'muted' : 'info'}>
-                                {view.provider === 'paperless' ? 'Paperless' : 'OWL'}
-                              </Badge>
-                            </div>
-                            {view.description ? <p>{view.description}</p> : null}
-                            <div className="document-view-status">
-                              <span className={`document-view-status-dot ${view.availability}`} aria-hidden="true" />
-                              {availabilityLabel(view)}
-                            </div>
-                            {view.error ? (
-                              <div className="document-view-error" role="status">
-                                {view.error.message}
-                              </div>
-                            ) : null}
+                          {view.description ? <p>{view.description}</p> : null}
+                          <div className="document-view-status">
+                            <span className={`document-view-status-dot ${view.availability}`} aria-hidden="true" />
+                            {availabilityLabel(view)}
                           </div>
-                          <ViewDestination view={view} />
-                        </article>
-                      ))
-                    )}
+                          {view.error ? (
+                            <div className="document-view-error" role="status">
+                              {view.error.message}
+                            </div>
+                          ) : null}
+                        </div>
+                        <ViewDestination view={view} />
+                      </article>
+                    ))}
                   </div>
                 ) : null}
               </section>
             );
           })}
         </div>
-      ) : null}
+      </> : null}
     </>
   );
 }
