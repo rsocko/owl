@@ -57,6 +57,8 @@ hidden by default but remain discoverable by filter. Correspondent review
 supports a note, revisit date, impact review and manual reopening. The Tyrion
 relationships view illustrates account and obligation review, source-only or
 multiple series links, deferral and no-relationship decisions.
+Waiting for more history leaves existing monitored schedules active; an explicit
+no-series-expected decision stops their monitoring after impact confirmation.
 
 All attention defaults to actionable items; its Show filter also exposes the
 illustrative coverage states, including matched, late, upcoming, unmonitored
