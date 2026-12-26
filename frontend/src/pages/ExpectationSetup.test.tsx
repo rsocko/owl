@@ -215,6 +215,7 @@ describe('Expectation Setup', () => {
     renderSetup('/sources/41/expectations/new');
     await screen.findByRole('heading', { name: 'Identify the document' });
 
+    expect(screen.getByText(/cannot currently verify the required document kind or covered period/i)).toBeInTheDocument();
     expect(screen.getByText(/define the expectation now/i)).toBeInTheDocument();
     fireEvent.change(screen.getByLabelText('Expectation name'), { target: { value: 'Annual account tax form' } });
     fireEvent.change(screen.getByLabelText('Document kind'), { target: { value: 'tax_document' } });
@@ -265,6 +266,7 @@ describe('Expectation Setup', () => {
     renderSetup('/sources/41/expectations/new?expectation=expectation-existing');
 
     expect(await screen.findByRole('heading', { name: 'Edit expectation' })).toBeInTheDocument();
+    expect(screen.getByText('Existing requirements are preserved')).toBeInTheDocument();
     expect(screen.getByLabelText('Expectation name')).toHaveValue('Expected renewal notice');
     expect(screen.getByLabelText('Document kind')).toHaveValue('renewal');
     expect(screen.getByLabelText('Document kind')).toBeDisabled();

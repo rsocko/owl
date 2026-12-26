@@ -263,6 +263,7 @@ export default function GuidedSeriesSetup() {
             <p>Your document grouping and missing-document alert are separate decisions.</p>
             <div className="guided-series-context"><strong>{name}</strong> · {schedule}. {selected.length} selected {selected.length === 1 ? 'document' : 'documents'}.</div>
             {mode !== 'irregular' && mode !== 'none' ? <label className="guided-series-check"><input type="checkbox" checked={monitor} onChange={(event) => setMonitor(event.target.checked)} /> Monitor for a missing document</label> : <p>No missing-document alerts will be created.</p>}
+            {mode !== 'none' ? <p className="guided-series-hint">This schedule requires document kind{monitoring ? ' and covered-period' : ''} recognition. OWL cannot currently verify {monitoring ? 'either requirement' : 'document kind'} from authoritative metadata. A proposed period match remains unverified and open for review, not fulfilled or missing.</p> : null}
             {mode === 'recurring' ? <div className="guided-series-fields"><label>Expected near day of the month<input type="number" min="1" max="31" value={day} onChange={(event) => setDay(event.target.value)} /></label><label>Extra days before alert<input type="number" min="0" max="90" value={grace} onChange={(event) => setGrace(event.target.value)} /></label></div> : null}
             {mode === 'recurring' && frequency !== 'monthly' ? <div>
               <label>First due month<select value={anchorMonth} onChange={(event) => setAnchorMonth(event.target.value)}>

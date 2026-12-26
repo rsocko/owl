@@ -387,7 +387,7 @@ export default function ExpectationSetup() {
               </div>
               <details>
                 <summary>Advanced monitoring behavior <ChevronDown /></summary>
-                <p>OWL will require {selectedSeries ? 'series, ' : ''}kind, and calendar-period agreement before a document fulfills an occurrence. Coverage eligibility still requires this source to remain active and disposed as expectations configured.</p>
+                <p>Period confirmation reviews the schedule’s recognition requirements. Coverage eligibility still requires this source to remain active and disposed as expectations configured.</p>
               </details>
             </>
           ) : deadlineMonitored ? (
@@ -405,8 +405,9 @@ export default function ExpectationSetup() {
           {step === 3 ? (
             <>
               <label>Paperless title convention<input value={titleTemplate} onChange={(event) => setTitleTemplate(event.target.value)} /></label>
-              <div className="expectation-note">Allowed fields include <code>{'{correspondent}'}</code>, <code>{'{period}'}</code>, and <code>{'{kind}'}</code>. Tag and document-type IDs remain optional. {selectedSeries ? 'The reviewed series is also required.' : 'Until a series is attached, source and document kind provide the recognition boundary.'}</div>
-              <div className="expectation-evidence"><FileCheck2 /><span><strong>Recognition policy</strong><small>Match {selectedSeries ? 'the reviewed series, ' : `${source.current_name}, `}{humanize(kind).toLowerCase()} kind, and {monitored ? 'calendar period' : selectedSeries ? 'series identity' : 'source identity'}.</small></span></div>
+              <div className="expectation-note">Allowed fields include <code>{'{correspondent}'}</code>, <code>{'{period}'}</code>, and <code>{'{kind}'}</code>. Tag and document-type IDs remain optional. {selectedSeries ? 'The document must already belong to the reviewed series before a period is confirmed.' : 'The document’s Paperless correspondent is checked when reviewing a period match.'}</div>
+              <div className="expectation-evidence"><FileCheck2 /><span><strong>Recognition policy</strong><small>{existingExpectation ? 'Existing recognition requirements are preserved when you save this editor.' : `This schedule requires document kind${monitored || deadlineMonitored ? ' and covered-period' : ''} recognition.`}</small></span></div>
+              <div className="expectation-note">OWL cannot currently verify document kind or covered period from authoritative metadata. If either is required, a proposed period match remains unverified and open for review, not fulfilled or missing. Known tag or document-type conflicts require an explicit override.</div>
             </>
           ) : null}
           {step === 4 ? (
@@ -442,12 +443,13 @@ export default function ExpectationSetup() {
             <div><dt>Expectation</dt><dd>{summary.expectation}</dd></div>
             <div><dt>Monitoring</dt><dd>{summary.monitoring}</dd></div>
             <div><dt>Importance</dt><dd>{humanize(importance)}</dd></div>
-            <div><dt>Recognition</dt><dd>{selectedSeries ? `${selectedSeries.name} and ` : `${source.current_name} and `}{humanize(kind).toLowerCase()} kind</dd></div>
+            <div><dt>Recognition</dt><dd>{existingExpectation ? 'Existing requirements are preserved' : `Document kind${monitored || deadlineMonitored ? ' and covered period' : ''} required`}</dd></div>
             <div><dt>Filing</dt><dd>{summary.filing}</dd></div>
             <div><dt>Acquisition</dt><dd>{summary.acquisition}</dd></div>
             <div><dt>Tyrion context</dt><dd>{tyrionSignalId ? signals.find((item) => item.id === tyrionSignalId)?.display_hint : 'No expectation-scoped relationship'}</dd></div>
           </dl>
         </article>
+        {!existingExpectation ? <p className="expectation-summary-warning">OWL cannot currently verify the required document kind{monitored || deadlineMonitored ? ' or covered period' : ''}. Proposed period matches remain unverified and open for review, not fulfilled or missing.</p> : null}
         <div className="expectation-summary-warning"><strong>Not active until confirmed.</strong> Coverage evaluates only confirmed monitored expectations on an active source disposed as expectations configured. {existingExpectation ? 'Saving an existing expectation does not change the source disposition.' : null}</div>
       </aside>
     </div>

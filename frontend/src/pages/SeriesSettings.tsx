@@ -223,12 +223,13 @@ function ScheduleEditor({ expectation, acquisitionSources, onSaved }: {
         </section>
         <section>
           <h3>Recognition</h3>
-          <p>These choices are stored as policy but are not currently enforced by coverage evaluation. Confirm period matches separately.</p>
+          <p>Period confirmation checks this schedule’s recognition requirements. Known tag or document-type conflicts need an explicit override. A document must already belong to this series before its period can be confirmed, regardless of the series matching setting.</p>
           {rule ? <div className="series-settings-checks">
-            <label><input type="checkbox" checked={rule.match_series} onChange={(event) => update({ fulfillment_rule: { ...rule, match_series: event.target.checked } })} /> Record series matching preference</label>
-            <label><input type="checkbox" checked={rule.match_kind} onChange={(event) => update({ fulfillment_rule: { ...rule, match_kind: event.target.checked } })} /> Record document kind matching preference</label>
-            <label><input type="checkbox" checked={rule.match_calendar_period} onChange={(event) => update({ fulfillment_rule: { ...rule, match_calendar_period: event.target.checked } })} /> Record calendar period matching preference</label>
+            <label><input type="checkbox" checked={rule.match_series} onChange={(event) => update({ fulfillment_rule: { ...rule, match_series: event.target.checked } })} /> Record series recognition requirement</label>
+            <label><input type="checkbox" checked={rule.match_kind} onChange={(event) => update({ fulfillment_rule: { ...rule, match_kind: event.target.checked } })} /> Require matching document kind</label>
+            <label><input type="checkbox" checked={rule.match_calendar_period} onChange={(event) => update({ fulfillment_rule: { ...rule, match_calendar_period: event.target.checked } })} /> Require matching covered period</label>
           </div> : <p>No recognition rule is recorded.</p>}
+          {rule && (rule.match_kind || rule.match_calendar_period) ? <p>OWL cannot currently verify {rule.match_kind && rule.match_calendar_period ? 'document kind or covered period' : rule.match_kind ? 'document kind' : 'covered period'} from authoritative metadata. Proposed period matches remain unverified and open for review; they are not counted as fulfilled or missing.</p> : null}
           <p>Other recognition and filing rules remain unchanged. Saving does not rewrite Paperless documents.</p>
         </section>
         <section>

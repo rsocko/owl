@@ -47,6 +47,7 @@ describe('Guided series setup', () => {
     expect(screen.getByRole('button', { name: 'Continue to settings' })).toBeDisabled();
     fireEvent.click(screen.getByRole('checkbox', { name: /I reviewed the selected documents/i }));
     fireEvent.click(screen.getByRole('button', { name: 'Continue to settings' }));
+    expect(screen.getByText(/cannot currently verify either requirement/i)).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Create series' }));
     await waitFor(() => expect(mocks.setupSeries).toHaveBeenCalledWith(expect.objectContaining({
       series: expect.objectContaining({ source_correspondent_id: 41, document_ids: [1] }),
@@ -83,6 +84,7 @@ describe('Guided series setup', () => {
     fireEvent.change(await screen.findByLabelText('What document do you expect?'), { target: { value: 'Records' } });
     fireEvent.change(screen.getByLabelText('What should happen?'), { target: { value: 'none' } });
     fireEvent.click(screen.getByRole('button', { name: 'Continue without history' }));
+    expect(screen.queryByText(/proposed period match remains unverified/i)).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Create series' }));
     await waitFor(() => expect(mocks.setupSeries).toHaveBeenCalledWith(expect.objectContaining({
       series: expect.objectContaining({ document_ids: [] }), expectation: null,

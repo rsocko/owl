@@ -51,7 +51,8 @@ describe('Series settings', () => {
     expect(within(annual).getByText(/Needs schedule review/)).toBeInTheDocument();
     expect(within(annual).getByLabelText('First due month')).toHaveValue('');
     fireEvent.change(within(annual).getByLabelText('Expected near day'), { target: { value: '20' } });
-    fireEvent.click(within(annual).getByLabelText('Record document kind matching preference'));
+    expect(within(annual).getByText(/cannot currently verify document kind or covered period/i)).toBeInTheDocument();
+    fireEvent.click(within(annual).getByLabelText('Require matching document kind'));
     fireEvent.click(within(annual).getByRole('button', { name: 'Save this schedule' }));
     await waitFor(() => expect(endpoints.documentSources.updateExpectation).toHaveBeenCalledWith('second', {
       cadence: { frequency: 'annual', expected_day: 20, availability_delay_days: 4, grace_period_days: 9 },
