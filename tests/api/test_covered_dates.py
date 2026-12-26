@@ -169,8 +169,14 @@ def test_precomputed_model_response_requires_visible_source_and_never_calls_gate
     gateway.assert_not_awaited()
 
 
-def test_background_keeps_cursor_before_failed_document(client, mock_paperless, configured):
+def test_background_queues_fetch_failure_without_losing_document(
+    client, mock_paperless, configured, monkeypatch
+):
     gateway, _ = configured
+    monkeypatch.setattr(
+        "doc_intelligence_hub.modules.document_sources.covered_dates_store.BACKGROUND_RETRY_DELAYS",
+        (0, 0),
+    )
     mock_paperless.list_documents.return_value = [{"id": 100}]
     client.post("/api/covered-date-evidence/background")
     mock_paperless.list_documents.return_value = [{"id": 101}, {"id": 102}]
@@ -182,13 +188,15 @@ def test_background_keeps_cursor_before_failed_document(client, mock_paperless, 
 
     mock_paperless.get_document.side_effect = content
     mock_paperless.get_document_content.return_value = None
-    failed = client.post("/api/covered-date-evidence/background")
-    assert failed.status_code == 502
-    mock_paperless.list_documents.return_value = [{"id": 102}]
+    failed = client.post("/api/covered-date-evidence/background").json()
+    assert failed["last_document_id"] == 102
+    assert failed["new_failures"] == [{"document_id": 102, "code": "document_error"}]
+    mock_paperless.list_documents.return_value = []
     mock_paperless.get_document_content.return_value = ""
     retried = client.post("/api/covered-date-evidence/background")
     assert retried.json()["last_document_id"] == 102
-    assert mock_paperless.list_documents.await_args.kwargs["id_after"] == 102
+    assert retried.json()["retry_processed"] == 2
+    assert mock_paperless.list_documents.await_args.kwargs["id_after"] == 103
     gateway.assert_not_awaited()
 
 
@@ -495,5 +503,309 @@ def test_running_lease_prevents_second_run(client, app, configured):
         assert response.status_code == 409
         assert response.json()["error"]["code"] == "analysis_running"
         gateway.assert_not_awaited()
+    finally:
+        store.close()
+
+
+def test_background_retries_survive_restart_and_do_not_block_new_documents(
+    client, mock_paperless, configured, monkeypatch
+):
+    gateway, path = configured
+    monkeypatch.setattr(
+        "doc_intelligence_hub.modules.document_sources.covered_dates_store.BACKGROUND_RETRY_DELAYS",
+        (0, 0),
+    )
+    mock_paperless.list_documents.return_value = [{"id": 100}]
+    client.post("/api/covered-date-evidence/background")
+    gateway.side_effect = [None, {"candidates": []}, {"candidates": []}]
+    mock_paperless.list_documents.return_value = [{"id": 101}]
+    first = client.post("/api/covered-date-evidence/background").json()
+    assert first["last_document_id"] == 101
+    assert first["results"][0]["ai_status"] == "unavailable"
+    queued = client.get("/api/covered-date-evidence/101").json()["background_retry"]
+    assert queued["state"] == "pending" and queued["attempts"] == 1
+
+    from doc_intelligence_hub.modules.document_sources.covered_dates_store import CoveredDatesStore
+    from doc_intelligence_hub.modules.statements.correspondent_models import (
+        paperless_deployment_identity,
+    )
+
+    restarted = CoveredDatesStore(path, paperless_deployment_identity("http://paperless.test"))
+    assert restarted.get_retry(101)["attempts"] == 1
+    restarted.close()
+    mock_paperless.list_documents.return_value = [{"id": 102}]
+    second = client.post("/api/covered-date-evidence/background").json()
+    assert second["retry_processed"] == 1
+    assert second["retry_results"][0]["document_id"] == 101
+    assert second["last_document_id"] == 102
+    assert gateway.await_count == 3
+    assert client.get("/api/covered-date-evidence/101").json()["background_retry"] is None
+
+
+def test_background_retry_is_bounded_and_manual_success_clears_exhaustion(
+    client, mock_paperless, configured, monkeypatch
+):
+    gateway, _ = configured
+    monkeypatch.setattr(
+        "doc_intelligence_hub.modules.document_sources.covered_dates_store.BACKGROUND_RETRY_DELAYS",
+        (0, 0),
+    )
+
+    def document(item):
+        text = "No covered dates." if item == 101 else "Statement period: 2026-01-01 to 2026-01-31"
+        return {"id": item, "content": text, "custom_fields": []}
+
+    mock_paperless.get_document.side_effect = document
+    mock_paperless.list_documents.return_value = [{"id": 100}]
+    client.post("/api/covered-date-evidence/background")
+    gateway.return_value = None
+    for item in (101, 102, 103):
+        mock_paperless.list_documents.return_value = [{"id": item}]
+        response = client.post("/api/covered-date-evidence/background").json()
+        assert response["last_document_id"] == item
+    retry = client.get("/api/covered-date-evidence/retries").json()["retries"][0]
+    assert retry["document_id"] == 101
+    assert retry["state"] == "exhausted"
+    assert retry["attempts"] == retry["max_attempts"] == 3
+    assert retry["next_attempt_at"] is None
+    mock_paperless.list_documents.return_value = []
+    assert client.post("/api/covered-date-evidence/background").json()["retry_processed"] == 0
+    assert gateway.await_count == 3
+    gateway.return_value = {"candidates": []}
+    manual = client.post("/api/covered-date-evidence/analyze", json={"document_ids": [101]}).json()
+    assert manual["complete"] is True
+    assert client.get("/api/covered-date-evidence/retries").json()["retries"] == []
+
+
+def test_retry_fetch_failure_is_visible_and_does_not_block_new_documents(
+    client, mock_paperless, configured, monkeypatch
+):
+    gateway, _ = configured
+    monkeypatch.setattr(
+        "doc_intelligence_hub.modules.document_sources.covered_dates_store.BACKGROUND_RETRY_DELAYS",
+        (0, 0),
+    )
+    mock_paperless.list_documents.return_value = [{"id": 100}]
+    client.post("/api/covered-date-evidence/background")
+    mock_paperless.list_documents.return_value = [{"id": 101}]
+    gateway.return_value = None
+    client.post("/api/covered-date-evidence/background")
+
+    def document(item):
+        if item == 101:
+            raise RuntimeError("synthetic Paperless failure")
+        return {"id": item, "content": "", "custom_fields": []}
+
+    mock_paperless.get_document.side_effect = document
+    mock_paperless.list_documents.return_value = [{"id": 102}]
+    response = client.post("/api/covered-date-evidence/background").json()
+    assert response["last_document_id"] == 102
+    assert response["retry_failures"] == [{"document_id": 101, "code": "document_error"}]
+    retry = client.get("/api/covered-date-evidence/retries").json()["retries"][0]
+    assert retry["attempts"] == 2 and retry["last_error"] == "document_error"
+
+
+def test_crash_after_persistence_does_not_repeat_failed_provider_call(
+    client, mock_paperless, configured, monkeypatch
+):
+    from doc_intelligence_hub.modules.document_sources.covered_dates_store import (
+        CoveredDatesStore,
+        LeaseLostError,
+    )
+
+    gateway, _ = configured
+    mock_paperless.list_documents.return_value = [{"id": 100}]
+    client.post("/api/covered-date-evidence/background")
+    mock_paperless.list_documents.return_value = [{"id": 101}]
+    gateway.return_value = None
+    advance = CoveredDatesStore.advance_cursor
+
+    def interrupted(*args, **kwargs):
+        raise LeaseLostError("simulated crash before cursor advance")
+
+    monkeypatch.setattr(CoveredDatesStore, "advance_cursor", interrupted)
+    assert client.post("/api/covered-date-evidence/background").status_code == 409
+    monkeypatch.setattr(CoveredDatesStore, "advance_cursor", advance)
+    assert client.post("/api/covered-date-evidence/background").json()["last_document_id"] == 101
+    assert gateway.await_count == 1
+    retry = client.get("/api/covered-date-evidence/retries").json()["retries"][0]
+    assert retry["attempts"] == 1
+
+
+def test_due_retries_pause_while_ai_is_disabled(client, mock_paperless, configured, monkeypatch):
+    gateway, _ = configured
+    monkeypatch.setattr(
+        "doc_intelligence_hub.modules.document_sources.covered_dates_store.BACKGROUND_RETRY_DELAYS",
+        (0, 0),
+    )
+    mock_paperless.list_documents.return_value = [{"id": 100}]
+    client.post("/api/covered-date-evidence/background")
+    gateway.return_value = None
+    mock_paperless.list_documents.return_value = [{"id": 101}]
+    client.post("/api/covered-date-evidence/background")
+    client.put("/api/settings", json={"covered_date_ai_enabled": False})
+    mock_paperless.list_documents.return_value = [{"id": 102}]
+    response = client.post("/api/covered-date-evidence/background").json()
+    assert response["last_document_id"] == 102
+    assert response["retry_processed"] == 0
+    assert gateway.await_count == 1
+    client.put("/api/settings", json={"covered_date_ai_enabled": True})
+    mock_paperless.list_documents.return_value = []
+    gateway.return_value = {"candidates": []}
+    assert client.post("/api/covered-date-evidence/background").json()["retry_processed"] == 1
+    assert client.get("/api/covered-date-evidence/101").json()["background_retry"] is None
+
+
+def test_retry_queue_paginates_and_new_failures_wait_for_backoff(
+    client, mock_paperless, configured
+):
+    gateway, path = configured
+    gateway.return_value = None
+    mock_paperless.list_documents.return_value = [{"id": 100}]
+    client.post("/api/covered-date-evidence/background")
+    mock_paperless.list_documents.return_value = [{"id": 101}]
+    client.post("/api/covered-date-evidence/background")
+    mock_paperless.list_documents.return_value = []
+    assert client.post("/api/covered-date-evidence/background").json()["retry_processed"] == 0
+    assert gateway.await_count == 1
+
+    import sqlite3
+
+    with sqlite3.connect(path) as connection:
+        deployment = connection.execute(
+            "SELECT deployment_id FROM covered_date_background_retry LIMIT 1"
+        ).fetchone()[0]
+        connection.executemany(
+            "INSERT INTO covered_date_background_retry VALUES (?, ?, ?, ?, ?, ?)",
+            [(deployment, item, 3, None, "invalid", f"token-{item}") for item in range(200, 300)],
+        )
+    first = client.get("/api/covered-date-evidence/retries").json()
+    assert len(first["retries"]) == 100
+    assert first["truncated"] is True and first["next_offset"] == 100
+    second = client.get("/api/covered-date-evidence/retries?offset=100").json()
+    assert len(second["retries"]) == 1
+    assert second["truncated"] is False and second["next_offset"] is None
+
+
+def test_invalid_model_output_and_missing_ocr_have_distinct_retry_reasons(
+    client, mock_paperless, configured
+):
+    gateway, _ = configured
+    gateway.return_value = {"unexpected": True}
+    mock_paperless.list_documents.return_value = [{"id": 100}]
+    client.post("/api/covered-date-evidence/background")
+    mock_paperless.get_document.side_effect = lambda item: {
+        "id": item,
+        "content": "No covered dates." if item == 101 else "",
+        "custom_fields": [],
+    }
+    mock_paperless.list_documents.return_value = [{"id": 101}, {"id": 102}]
+    assert client.post("/api/covered-date-evidence/background").json()["processed"] == 2
+    reasons = {
+        item["document_id"]: item["last_error"]
+        for item in client.get("/api/covered-date-evidence/retries").json()["retries"]
+    }
+    assert reasons == {101: "invalid", 102: "ocr_unavailable"}
+
+
+def test_interrupted_provider_attempts_are_reserved_and_bounded(
+    client, mock_paperless, configured, monkeypatch
+):
+    gateway, _ = configured
+    monkeypatch.setattr(
+        "doc_intelligence_hub.modules.document_sources.covered_dates_store.BACKGROUND_RETRY_DELAYS",
+        (0, 0),
+    )
+    mock_paperless.list_documents.return_value = [{"id": 100}]
+    client.post("/api/covered-date-evidence/background")
+    gateway.side_effect = RuntimeError("synthetic interrupted request")
+    mock_paperless.list_documents.return_value = [{"id": 101}]
+    response = client.post("/api/covered-date-evidence/background").json()
+    assert response["last_document_id"] == 101
+    assert response["new_failures"] == [{"document_id": 101, "code": "document_error"}]
+    mock_paperless.list_documents.return_value = []
+    client.post("/api/covered-date-evidence/background")
+    client.post("/api/covered-date-evidence/background")
+    assert client.post("/api/covered-date-evidence/background").json()["retry_processed"] == 0
+    assert gateway.await_count == 3
+    retry = client.get("/api/covered-date-evidence/retries").json()["retries"][0]
+    assert retry["state"] == "exhausted" and retry["attempts"] == 3
+
+
+def test_restart_after_reserved_attempt_defers_cursor_to_durable_queue(
+    client, mock_paperless, configured
+):
+    from doc_intelligence_hub.modules.document_sources.covered_dates_store import CoveredDatesStore
+    from doc_intelligence_hub.modules.statements.correspondent_models import (
+        paperless_deployment_identity,
+    )
+
+    gateway, path = configured
+    mock_paperless.list_documents.return_value = [{"id": 100}]
+    client.post("/api/covered-date-evidence/background")
+    store = CoveredDatesStore(path, paperless_deployment_identity("http://paperless.test"))
+    assert store.claim_lease("crashed-process", 300)
+    assert store.reserve_attempt(101, "crashed-process", due_only=False)
+    store.release_lease("crashed-process")
+    store.close()
+
+    mock_paperless.list_documents.return_value = [{"id": 101}]
+    response = client.post("/api/covered-date-evidence/background").json()
+    assert response["last_document_id"] == 101
+    assert response["retry_deferred"] == [101]
+    gateway.assert_not_awaited()
+    retry = client.get("/api/covered-date-evidence/retries").json()["retries"][0]
+    assert retry["attempts"] == 1 and retry["last_error"] == "analysis_interrupted"
+    assert client.get("/api/covered-date-evidence/101").json() is None
+
+
+def test_retry_processing_is_capped_and_new_documents_continue(client, mock_paperless, configured):
+    import sqlite3
+
+    gateway, path = configured
+    mock_paperless.list_documents.return_value = [{"id": 100}]
+    client.post("/api/covered-date-evidence/background")
+    with sqlite3.connect(path) as connection:
+        deployment = connection.execute(
+            "SELECT deployment_id FROM covered_date_background_cursor LIMIT 1"
+        ).fetchone()[0]
+        connection.executemany(
+            "INSERT INTO covered_date_background_retry VALUES (?, ?, ?, ?, ?, ?)",
+            [(deployment, item, 1, 0, "unavailable", f"token-{item}") for item in range(1, 7)],
+        )
+    mock_paperless.list_documents.return_value = [{"id": 101}]
+    response = client.post("/api/covered-date-evidence/background").json()
+    assert response["retry_processed"] == 5
+    assert response["processed"] == 1 and response["last_document_id"] == 101
+    assert gateway.await_count == 6
+    assert len(client.get("/api/covered-date-evidence/retries").json()["retries"]) == 1
+
+
+def test_shared_producer_save_clears_background_retry(client, mock_paperless, configured):
+    from doc_intelligence_hub.modules.document_sources.covered_dates import extract_covered_dates
+    from doc_intelligence_hub.modules.document_sources.covered_dates_store import CoveredDatesStore
+    from doc_intelligence_hub.modules.statements.correspondent_models import (
+        paperless_deployment_identity,
+    )
+
+    gateway, path = configured
+    mock_paperless.list_documents.return_value = [{"id": 100}]
+    client.post("/api/covered-date-evidence/background")
+    gateway.return_value = None
+    mock_paperless.list_documents.return_value = [{"id": 101}]
+    client.post("/api/covered-date-evidence/background")
+    assert len(client.get("/api/covered-date-evidence/retries").json()["retries"]) == 1
+
+    store = CoveredDatesStore(path, paperless_deployment_identity("http://paperless.test"))
+    try:
+        assert store.claim_lease("producer", 300)
+        document = {"id": 101}
+        result = asyncio.run(
+            extract_covered_dates(
+                document, [], "Statement period: 2026-01-01 to 2026-01-31", "revision"
+            )
+        )
+        store.save(result, lease_owner="producer")
+        assert store.get_retry(101) is None
     finally:
         store.close()

@@ -6,7 +6,7 @@ import logging
 from datetime import date
 from typing import Any
 
-from fastapi import APIRouter, HTTPException, Request
+from fastapi import APIRouter, HTTPException, Query, Request
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from doc_intelligence_hub.api.routers import (
@@ -124,6 +124,8 @@ async def _analyze_document(
     reuse_fresh: bool = False,
     lease_owner: str,
     ai_enabled: bool,
+    queue_failure: bool = False,
+    attempt_token: str | None = None,
 ) -> CoveredDateResult:
     document = await client.get_document(document_id)
     if document.get("id") != document_id:
@@ -166,12 +168,19 @@ async def _analyze_document(
     if reuse_fresh:
         existing = store.get(document_id)
         if existing and existing.source_revision == revision:
+            if queue_failure:
+                store.reconcile_retry(existing, lease_owner, attempt_token)
             return existing
     store.assert_lease(lease_owner)
     result = await extract_covered_dates(
         document, definitions, content, revision, ai_enabled=ai_enabled
     )
-    return store.save(result, lease_owner=lease_owner)
+    return store.save(
+        result,
+        lease_owner=lease_owner,
+        queue_failure=queue_failure,
+        attempt_token=attempt_token,
+    )
 
 
 @router.post("/preview")
@@ -317,6 +326,34 @@ async def analyze_new_covered_dates(request: Request) -> dict[str, Any]:
                     )
                 store.advance_cursor(None, cursor, owner)
                 return {"initialized": True, "processed": 0, "last_document_id": cursor}
+            ai_enabled = request.app.state.hub_settings.covered_date_ai_enabled
+            due_retries = store.list_retries(due_only=True, limit=5) if ai_enabled else []
+            retry_results = []
+            retry_failures = []
+            retry_definitions = await client.list_custom_fields() if due_retries else None
+            for retry in due_retries:
+                document_id = retry["document_id"]
+                token = store.reserve_attempt(document_id, owner, due_only=True)
+                if token is None:
+                    continue
+                try:
+                    result = await _analyze_document(
+                        client,
+                        store,
+                        document_id,
+                        retry_definitions or [],
+                        lease_owner=owner,
+                        ai_enabled=ai_enabled,
+                        queue_failure=True,
+                        attempt_token=token,
+                    )
+                    retry_results.append(result.model_dump(mode="json"))
+                except LeaseLostError:
+                    raise
+                except Exception:
+                    logger.exception("Covered-date retry failed for document %s", document_id)
+                    store.record_retry_error(document_id, owner, token)
+                    retry_failures.append({"document_id": document_id, "code": "document_error"})
             documents = await client.list_documents(id_after=cursor + 1, ordering="id", limit=20)
             previous_id = cursor
             if len(documents) > 20:
@@ -332,21 +369,47 @@ async def analyze_new_covered_dates(request: Request) -> dict[str, Any]:
                         "Paperless returned an invalid document order.",
                     )
                 previous_id = document_id
-            definitions = await client.list_custom_fields() if documents else []
+            definitions = (
+                retry_definitions
+                if retry_definitions is not None
+                else (await client.list_custom_fields() if documents else [])
+            )
             results = []
+            new_failures = []
+            retry_deferred = []
             for item in documents:
                 document_id = item["id"]
-                results.append(
-                    await _analyze_document(
+                if store.get_retry(document_id) is not None:
+                    retry_deferred.append(document_id)
+                    store.advance_cursor(cursor, document_id, owner)
+                    cursor = document_id
+                    continue
+                token = (
+                    store.reserve_attempt(document_id, owner, due_only=False)
+                    if ai_enabled
+                    else None
+                )
+                try:
+                    result = await _analyze_document(
                         client,
                         store,
                         document_id,
                         definitions,
                         reuse_fresh=True,
                         lease_owner=owner,
-                        ai_enabled=request.app.state.hub_settings.covered_date_ai_enabled,
+                        ai_enabled=ai_enabled,
+                        queue_failure=True,
+                        attempt_token=token,
                     )
-                )
+                    results.append(result)
+                except LeaseLostError:
+                    raise
+                except Exception:
+                    if token is None:
+                        raise
+                    logger.exception("Covered-date analysis failed for document %s", document_id)
+                    store.record_retry_error(document_id, owner, token)
+                    new_failures.append({"document_id": document_id, "code": "document_error"})
                 store.advance_cursor(cursor, document_id, owner)
                 cursor = document_id
             return {
@@ -354,12 +417,34 @@ async def analyze_new_covered_dates(request: Request) -> dict[str, Any]:
                 "processed": len(results),
                 "last_document_id": cursor,
                 "results": [result.model_dump(mode="json") for result in results],
+                "retry_processed": len(due_retries),
+                "retry_results": retry_results,
+                "retry_failures": retry_failures,
+                "new_failures": new_failures,
+                "retry_deferred": retry_deferred,
             }
     except LeaseLostError:
         raise_api_error(409, "analysis_lease_lost", "Analysis stopped; retry the run.")
     finally:
         store.close()
         await client.aclose()
+
+
+@router.get("/retries")
+async def list_covered_date_retries(
+    request: Request, offset: int = Query(default=0, ge=0)
+) -> dict[str, Any]:
+    store = _store(request)
+    try:
+        retries = store.list_retries(limit=101, offset=offset)
+        truncated = len(retries) > 100
+        return {
+            "retries": retries[:100],
+            "truncated": truncated,
+            "next_offset": offset + 100 if truncated else None,
+        }
+    finally:
+        store.close()
 
 
 @router.get("/{document_id}")
@@ -378,6 +463,7 @@ async def get_covered_date_evidence(request: Request, document_id: int) -> dict[
             return {
                 **result.model_dump(mode="json"),
                 "stale": source_revision(document, definitions) != result.source_revision,
+                "background_retry": store.get_retry(document_id),
             }
         finally:
             await client.aclose()

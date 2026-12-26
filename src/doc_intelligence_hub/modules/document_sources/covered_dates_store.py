@@ -9,6 +9,7 @@ import time
 import uuid
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager, suppress
+from datetime import UTC, datetime
 from typing import Any
 
 from doc_intelligence_hub.modules.analysis_invalidation.fingerprint import stable_digest
@@ -17,6 +18,8 @@ from doc_intelligence_hub.modules.document_sources.covered_dates import CoveredD
 logger = logging.getLogger(__name__)
 LEASE_SECONDS = 300.0
 LEASE_HEARTBEAT_SECONDS = 30.0
+MAX_BACKGROUND_ATTEMPTS = 3
+BACKGROUND_RETRY_DELAYS = (300, 1800)
 
 
 class LeaseLostError(RuntimeError):
@@ -82,6 +85,13 @@ class CoveredDatesStore:
         self.connection.execute(
             """CREATE TABLE IF NOT EXISTS covered_date_analysis_lease (
                 deployment_id TEXT PRIMARY KEY, owner TEXT NOT NULL, expires_at REAL NOT NULL
+            )"""
+        )
+        self.connection.execute(
+            """CREATE TABLE IF NOT EXISTS covered_date_background_retry (
+                deployment_id TEXT NOT NULL, document_id INTEGER NOT NULL,
+                attempts INTEGER NOT NULL, next_retry_at REAL, last_error TEXT NOT NULL,
+                attempt_token TEXT NOT NULL, PRIMARY KEY (deployment_id, document_id)
             )"""
         )
         self.connection.commit()
@@ -153,9 +163,134 @@ class CoveredDatesStore:
                 (self.deployment_id, document_id),
             )
 
+    def get_retry(self, document_id: int) -> dict[str, Any] | None:
+        row = self.connection.execute(
+            """SELECT attempts, next_retry_at, last_error
+               FROM covered_date_background_retry WHERE deployment_id=? AND document_id=?""",
+            (self.deployment_id, document_id),
+        ).fetchone()
+        if row is None:
+            return None
+        attempts, next_retry_at, last_error = row
+        return {
+            "document_id": document_id,
+            "state": "pending" if next_retry_at is not None else "exhausted",
+            "attempts": attempts,
+            "max_attempts": MAX_BACKGROUND_ATTEMPTS,
+            "next_attempt_at": (
+                datetime.fromtimestamp(next_retry_at, UTC).isoformat()
+                if next_retry_at is not None
+                else None
+            ),
+            "last_error": last_error,
+        }
+
+    def list_retries(
+        self, *, due_only: bool = False, limit: int = 100, offset: int = 0
+    ) -> list[dict[str, Any]]:
+        sql = """SELECT document_id FROM covered_date_background_retry WHERE deployment_id=?"""
+        params: list[Any] = [self.deployment_id]
+        if due_only:
+            sql += " AND next_retry_at IS NOT NULL AND next_retry_at<=?"
+            params.append(time.time())
+        sql += " ORDER BY COALESCE(next_retry_at, 1e100), document_id LIMIT ? OFFSET ?"
+        params.extend((limit, offset))
+        rows = self.connection.execute(sql, params).fetchall()
+        return [retry for (doc_id,) in rows if (retry := self.get_retry(doc_id)) is not None]
+
+    def _record_retry(self, document_id: int, error: str, attempt_token: str) -> None:
+        row = self.connection.execute(
+            """SELECT attempts, attempt_token FROM covered_date_background_retry
+               WHERE deployment_id=? AND document_id=?""",
+            (self.deployment_id, document_id),
+        ).fetchone()
+        if row and row[1] == attempt_token:
+            self.connection.execute(
+                """UPDATE covered_date_background_retry SET last_error=?
+                   WHERE deployment_id=? AND document_id=?""",
+                (error, self.deployment_id, document_id),
+            )
+            return
+        attempts = min((row[0] if row else 0) + 1, MAX_BACKGROUND_ATTEMPTS)
+        next_retry = (
+            time.time() + BACKGROUND_RETRY_DELAYS[attempts - 1]
+            if attempts < MAX_BACKGROUND_ATTEMPTS
+            else None
+        )
+        self.connection.execute(
+            """INSERT INTO covered_date_background_retry VALUES (?, ?, ?, ?, ?, ?)
+               ON CONFLICT(deployment_id, document_id) DO UPDATE SET attempts=excluded.attempts,
+               next_retry_at=excluded.next_retry_at, last_error=excluded.last_error,
+               attempt_token=excluded.attempt_token""",
+            (self.deployment_id, document_id, attempts, next_retry, error, attempt_token),
+        )
+
+    def _reconcile_retry(
+        self, result: CoveredDateResult, *, queue_failure: bool, attempt_token: str | None = None
+    ) -> None:
+        existing = self.get_retry(result.document_id)
+        if result.ai_status == "disabled":
+            return
+        failed = result.ai_status in {"unavailable", "invalid"}
+        if failed and (queue_failure or existing):
+            error = (
+                "ocr_unavailable"
+                if result.ai_status == "unavailable"
+                and result.status == "unavailable"
+                and not result.candidates
+                else result.ai_status
+            )
+            self._record_retry(
+                result.document_id, error, attempt_token or result.analyzed_at.isoformat()
+            )
+        elif not failed and existing:
+            self.connection.execute(
+                "DELETE FROM covered_date_background_retry WHERE deployment_id=? AND document_id=?",
+                (self.deployment_id, result.document_id),
+            )
+
+    def reconcile_retry(
+        self, result: CoveredDateResult, owner: str, attempt_token: str | None = None
+    ) -> None:
+        with self.connection:
+            self.connection.execute("BEGIN IMMEDIATE")
+            self.assert_lease(owner)
+            self._reconcile_retry(result, queue_failure=True, attempt_token=attempt_token)
+
+    def reserve_attempt(self, document_id: int, owner: str, *, due_only: bool) -> str | None:
+        with self.connection:
+            self.connection.execute("BEGIN IMMEDIATE")
+            self.assert_lease(owner)
+            existing = self.get_retry(document_id)
+            if due_only:
+                if (
+                    existing is None
+                    or existing["state"] != "pending"
+                    or datetime.fromisoformat(existing["next_attempt_at"]).timestamp() > time.time()
+                ):
+                    return None
+            elif existing is not None:
+                return None
+            token = uuid.uuid4().hex
+            self._record_retry(document_id, "analysis_interrupted", token)
+            return token
+
+    def record_retry_error(self, document_id: int, owner: str, attempt_token: str) -> None:
+        with self.connection:
+            self.connection.execute("BEGIN IMMEDIATE")
+            self.assert_lease(owner)
+            self._record_retry(document_id, "document_error", attempt_token)
+
     def save(
-        self, result: CoveredDateResult, *, lease_owner: str | None = None
+        self,
+        result: CoveredDateResult,
+        *,
+        lease_owner: str | None = None,
+        queue_failure: bool = False,
+        attempt_token: str | None = None,
     ) -> CoveredDateResult:
+        if queue_failure and lease_owner is None:
+            raise ValueError("A lease is required to queue background retries.")
         with self.connection:
             self.connection.execute("BEGIN IMMEDIATE")
             if lease_owner is not None:
@@ -178,4 +313,8 @@ class CoveredDatesStore:
                    DO UPDATE SET result_json = excluded.result_json""",
                 (self.deployment_id, result.document_id, result.model_dump_json()),
             )
+            if lease_owner is not None:
+                self._reconcile_retry(
+                    result, queue_failure=queue_failure, attempt_token=attempt_token
+                )
         return result

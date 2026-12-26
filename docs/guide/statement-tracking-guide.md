@@ -210,10 +210,18 @@ save this evidence.
 The `covered_date_analysis` scheduled job initializes its cursor to the
 highest existing Paperless ID on its first run; subsequent runs process at most
 20 new IDs. Documents present before that initialization are historical and
-are not automatically analyzed by that job. A failure fetching a document stops that run
-before the cursor passes it; an unsuccessful model call is recorded and may be
-retried manually. Fresh evidence already stored for the same document is
-reused. Background, historical, and combined Action Queue runs share a renewable, deployment-scoped
+are not automatically analyzed. With covered-date AI enabled, each new-document
+attempt is durably reserved before processing. A failure fetching the document,
+model failure, unavailable OCR, or interrupted attempt stays queued even if the
+new-document cursor advances. At most three analysis attempts are reserved,
+including the initial attempt, with delays of at least five and 30 minutes.
+The shared gateway client may retry a transient request within each attempt.
+A crash can consume an attempt without making a model call. Each run processes at most
+five due retries in addition to new documents; exhausted failures remain visible
+for manual review. Retries pause when covered-date AI is disabled. A successful
+manual or combined Action Queue analysis clears the retry entry. Fresh evidence
+already stored for the same document is reused. Background, historical, and
+combined Action Queue runs share a renewable, deployment-scoped
 SQLite lease. An expired owner cannot save evidence or advance the cursor.
 After a crash or a frozen process, an in-flight model request may still overlap
 with a retry: model calls are not exactly-once.
@@ -233,7 +241,12 @@ prevent a response; use the individual evidence endpoint to check persisted
 results. Each result identifies `ai_status`, `ocr_truncated` and
 `model_input_truncated`; a disabled model can be retried after enabling it.
 `GET /api/covered-date-evidence/{document_id}` returns the
-persisted candidates and extraction status or `null` if not analyzed. A
+persisted candidates, extraction status, and `background_retry` state or
+`null` if no evidence was saved. `GET /api/covered-date-evidence/retries` lists up to
+100 pending or exhausted background retry entries at a time; pass the returned
+`next_offset` as `offset` to see the rest.
+Failures recorded by older versions cannot automatically be identified as
+background versus historical work; review and retry those manually. A
 `stale` result must not be used until reanalyzed. `input_revision` changes
 when the source, candidates, status, or model outcome changes; it supports
 review snapshot checks but does not indicate human confirmation.
