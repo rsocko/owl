@@ -63,6 +63,61 @@ describe('Guided series setup', () => {
     expect(await screen.findByText('Series saved')).toBeInTheDocument();
   });
 
+  it('filters evidence groups without changing selection and saves only explicitly selected documents', async () => {
+    mocks.documents.mockResolvedValue([
+      { id: 1, title: 'Checking statement', created: '2026-10-31', document_type: 'Statement', tags: [], account_identifier_display: '•••• 4821', account_identifier_source: 'stored' },
+      { id: 3, title: 'Savings statement', created: '2026-10-30', document_type: 'Statement', tags: [], account_identifier_display: '•••• 1394', account_identifier_source: 'extracted' },
+      { id: 4, title: 'Unknown statement', created: '2026-10-29', document_type: 'Statement', tags: [], account_identifier_source: 'extraction_failed' },
+      { id: 5, title: 'Deposit receipt', created: '2026-11-01', document_type: 'Receipt', tags: [], account_identifier_display: '•••• 4821', account_identifier_source: 'extracted' },
+    ]);
+    renderSetup();
+    fireEvent.change(await screen.findByLabelText('What document do you expect?'), { target: { value: 'Statements' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Find possible matches' }));
+    expect(screen.getByRole('heading', { name: /Matching document type · Account evidence: •••• 4821/ })).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: /Matching document type · Unresolved or ambiguous/ })).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: /Receipts and other lower-priority documents/ })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Select Checking statement' }));
+    fireEvent.click(screen.getByRole('checkbox', { name: /Account evidence: •••• 4821 \(2\)/ }));
+    expect(screen.queryByText('Checking statement')).not.toBeInTheDocument();
+    expect(screen.getByText(/1 selected document is not currently shown/)).toBeInTheDocument();
+    expect(screen.getByRole('checkbox', { name: 'Select Savings statement' })).not.toBeChecked();
+    fireEvent.click(screen.getByRole('checkbox', { name: /Account evidence: •••• 4821 \(2\)/ }));
+    expect(screen.getByRole('checkbox', { name: 'Select Checking statement' })).toBeChecked();
+    fireEvent.click(screen.getByRole('button', { name: 'View document: Savings statement' }));
+    expect(screen.getByRole('complementary', { name: 'Document preview' })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Close document preview' }));
+    fireEvent.change(screen.getByLabelText('Find documents'), { target: { value: 'Savings' } });
+    expect(screen.getByText(/1 selected document is not currently shown/)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('checkbox', { name: /I reviewed the selected documents/i }));
+    fireEvent.click(screen.getByRole('button', { name: 'Continue to settings' }));
+    fireEvent.change(screen.getByLabelText('How should a covered date range be labeled?'), { target: { value: 'start_date' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Create series' }));
+    await waitFor(() => expect(mocks.setupSeries).toHaveBeenCalledWith(expect.objectContaining({
+      series: expect.objectContaining({ document_ids: [1] }),
+    })));
+  });
+
+  it('allows showing several or no account evidence groups without selecting documents', async () => {
+    mocks.documents.mockResolvedValue([
+      { id: 1, title: 'First', created: '2026-10-01', document_type: 'Statement', tags: [], account_identifier_display: 'ending 1234' },
+      { id: 3, title: 'Second', created: '2026-10-02', document_type: 'Statement', tags: [], account_identifier_display: 'ending 5678' },
+      { id: 4, title: 'Unresolved', created: '2026-10-03', document_type: 'Statement', tags: [] },
+    ]);
+    renderSetup();
+    fireEvent.change(await screen.findByLabelText('What document do you expect?'), { target: { value: 'Statements' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Find possible matches' }));
+    fireEvent.click(screen.getByRole('checkbox', { name: /Account evidence: ending 1234 \(1\)/ }));
+    fireEvent.click(screen.getByRole('checkbox', { name: /Account evidence: ending 5678 \(1\)/ }));
+    fireEvent.click(screen.getByRole('checkbox', { name: /Unresolved or ambiguous account evidence \(1\)/ }));
+    expect(screen.getByText(/No unassigned documents match the search and account filters/)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('checkbox', { name: /Account evidence: ending 1234 \(1\)/ }));
+    fireEvent.click(screen.getByRole('checkbox', { name: /Account evidence: ending 5678 \(1\)/ }));
+    expect(screen.getByRole('checkbox', { name: 'Select First' })).not.toBeChecked();
+    expect(screen.getByRole('checkbox', { name: 'Select Second' })).not.toBeChecked();
+    expect(screen.getByText('0 selected · 2 matching documents')).toBeInTheDocument();
+    expect(mocks.setupSeries).not.toHaveBeenCalled();
+  });
+
   it('supports an empty one-time series and retains choices after a failed save', async () => {
     mocks.setupSeries.mockRejectedValueOnce(new Error('Save failed'));
     renderSetup();
