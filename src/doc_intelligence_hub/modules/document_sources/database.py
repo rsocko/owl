@@ -1186,7 +1186,9 @@ class SourceDatabase:
 
     @staticmethod
     def _expectation(row: sqlite3.Row) -> DocumentExpectation:
-        cadence = Cadence.model_validate(json.loads(row["cadence_json"])) if row["cadence_json"] else None
+        cadence = (
+            Cadence.model_validate(json.loads(row["cadence_json"])) if row["cadence_json"] else None
+        )
         calendar_rule = (
             CalendarRule.model_validate(json.loads(row["calendar_rule_json"]))
             if row["calendar_rule_json"]
@@ -1285,19 +1287,27 @@ class SourceDatabase:
         return result
 
     def get_guided_setup(self, request_id: str) -> GuidedSeriesSetupResult | None:
-        row = self.connect().execute(
-            """SELECT result_json FROM guided_series_setup_requests
+        row = (
+            self.connect()
+            .execute(
+                """SELECT result_json FROM guided_series_setup_requests
                WHERE deployment_id = ? AND request_id = ?""",
-            (self.deployment_id, request_id),
-        ).fetchone()
+                (self.deployment_id, request_id),
+            )
+            .fetchone()
+        )
         return GuidedSeriesSetupResult.model_validate_json(row["result_json"]) if row else None
 
     def find_guided_setup(self, setup: GuidedSeriesSetup) -> GuidedSeriesSetupResult | None:
-        row = self.connect().execute(
-            """SELECT request_json, result_json FROM guided_series_setup_requests
+        row = (
+            self.connect()
+            .execute(
+                """SELECT request_json, result_json FROM guided_series_setup_requests
                WHERE deployment_id = ? AND request_id = ?""",
-            (self.deployment_id, setup.request_id),
-        ).fetchone()
+                (self.deployment_id, setup.request_id),
+            )
+            .fetchone()
+        )
         if row is None:
             return None
         if GuidedSeriesSetup.model_validate_json(row["request_json"]) != setup:
@@ -1341,7 +1351,12 @@ class SourceDatabase:
             conn.execute(
                 """INSERT INTO guided_series_setup_requests
                    (deployment_id, request_id, request_json, result_json) VALUES (?, ?, ?, ?)""",
-                (self.deployment_id, setup.request_id, setup.model_dump_json(), result.model_dump_json()),
+                (
+                    self.deployment_id,
+                    setup.request_id,
+                    setup.model_dump_json(),
+                    result.model_dump_json(),
+                ),
             )
         return result
 
@@ -1696,18 +1711,21 @@ class SourceDatabase:
             .fetchone()
         )
 
-    def _uses_stored_fulfillment(
-        self, expectation: DocumentExpectation, period_key: str
-    ) -> bool:
+    def _uses_stored_fulfillment(self, expectation: DocumentExpectation, period_key: str) -> bool:
         if expectation.series_id is None:
             return True
-        return self.connect().execute(
-            """SELECT 1 FROM standalone_occurrence_attachments a
+        return (
+            self.connect()
+            .execute(
+                """SELECT 1 FROM standalone_occurrence_attachments a
                JOIN coverage_occurrences o ON o.id = a.occurrence_id
                WHERE o.deployment_id = ? AND o.expectation_id = ?
                  AND o.period_key = ? AND a.series_id = ?""",
-            (self.deployment_id, expectation.id, period_key, expectation.series_id),
-        ).fetchone() is not None
+                (self.deployment_id, expectation.id, period_key, expectation.series_id),
+            )
+            .fetchone()
+            is not None
+        )
 
     @staticmethod
     def _periods(
@@ -1861,9 +1879,7 @@ class SourceDatabase:
             )
         return self._recalculate_occurrence(occurrence_id, date.today())
 
-    def set_occurrence_skipped(
-        self, occurrence_id: str, skipped: bool
-    ) -> CoverageOccurrence:
+    def set_occurrence_skipped(self, occurrence_id: str, skipped: bool) -> CoverageOccurrence:
         row = self._occurrence_row(occurrence_id)
         if skipped:
             if not self._occurrence_is_skipped(occurrence_id):

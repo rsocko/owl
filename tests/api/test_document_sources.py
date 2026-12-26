@@ -406,23 +406,33 @@ def test_guided_setup_attaches_standalone_and_retry_is_idempotent(
     assert client.get("/api/series/setup-requests/attach-existing").json() == result
     assert len(client.get("/api/series?correspondent_id=42").json()) == 1
     assert len(client.get("/api/expectations?correspondent_id=42").json()) == 1
-    assert client.post(
-        "/api/series/setup", json={**body, "standalone_expectation_id": "other"}
-    ).status_code == 409
-    assert client.post(
-        "/api/series/setup",
-        json={**body, "expectation": {
-            "name": "Extra",
-            "expectation_mode": "irregular",
-            "evidence": {"source": "user"},
-        }},
-    ).status_code == 422
+    assert (
+        client.post(
+            "/api/series/setup", json={**body, "standalone_expectation_id": "other"}
+        ).status_code
+        == 409
+    )
+    assert (
+        client.post(
+            "/api/series/setup",
+            json={
+                **body,
+                "expectation": {
+                    "name": "Extra",
+                    "expectation_mode": "irregular",
+                    "evidence": {"source": "user"},
+                },
+            },
+        ).status_code
+        == 422
+    )
 
 
 def test_guided_setup_attachment_failures_leave_no_series(client, app, mock_paperless, tmp_path):
     _configure_database(app, tmp_path)
     mock_paperless.list_correspondents.return_value = [
-        {"id": 42, "name": "Bank"}, {"id": 84, "name": "Other"}
+        {"id": 42, "name": "Bank"},
+        {"id": 84, "name": "Other"},
     ]
     client.post("/api/sources/sync")
     expectation = client.post(
@@ -454,10 +464,13 @@ def test_guided_setup_attachment_failures_leave_no_series(client, app, mock_pape
         "/api/series",
         json={"source_correspondent_id": 42, "name": "Original", "kind": "record"},
     ).json()
-    assert client.post(
-        f"/api/series/{original['id']}/attach-expectation",
-        json={"expectation_id": expectation["id"]},
-    ).status_code == 200
+    assert (
+        client.post(
+            f"/api/series/{original['id']}/attach-expectation",
+            json={"expectation_id": expectation["id"]},
+        ).status_code
+        == 200
+    )
     body["standalone_expectation_id"] = expectation["id"]
     assert client.post("/api/series/setup", json=body).status_code == 409
     assert [item["id"] for item in client.get("/api/series").json()] == [original["id"]]
@@ -1681,9 +1694,10 @@ def test_coverage_skip_api_is_reversible_and_rejects_nonmissing_occurrences(
     assert skipped.json()["state"] == repeated.json()["state"] == "skipped"
     assert skipped.json()["fulfilled_document_id"] is None
     assert skipped.json()["expectation_id"] == expectation["id"]
-    assert client.get(f"/api/coverage/occurrences/{september['id']}").json()[
-        "occurrence"
-    ]["state"] == "skipped"
+    assert (
+        client.get(f"/api/coverage/occurrences/{september['id']}").json()["occurrence"]["state"]
+        == "skipped"
+    )
 
     refreshed = client.post(
         "/api/coverage/evaluate",

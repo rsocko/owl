@@ -828,7 +828,9 @@ async def dismiss_source_series_candidate(
 
 
 @router.post("/series/setup", response_model=GuidedSeriesSetupResult, status_code=201)
-async def setup_document_series(request: Request, body: GuidedSeriesSetup) -> GuidedSeriesSetupResult:
+async def setup_document_series(
+    request: Request, body: GuidedSeriesSetup
+) -> GuidedSeriesSetupResult:
     database = _database(request)
     try:
         try:
@@ -864,9 +866,7 @@ async def get_series_setup_request(request: Request, request_id: str) -> GuidedS
         database.close()
 
 
-@router.post(
-    "/series/{series_id}/attach-expectation", response_model=DocumentExpectation
-)
+@router.post("/series/{series_id}/attach-expectation", response_model=DocumentExpectation)
 async def attach_standalone_expectation(
     request: Request, series_id: str, body: AttachStandaloneExpectation
 ) -> DocumentExpectation:
@@ -1329,6 +1329,7 @@ async def extend_coverage_occurrence_grace(
             _domain_error(exc)
     finally:
         database.close()
+
 
 @router.post(
     "/coverage/occurrences/{occurrence_id}/skip",

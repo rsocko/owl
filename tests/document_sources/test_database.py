@@ -688,11 +688,15 @@ def test_coverage_reassignment_preserves_membership_in_other_series(tmp_path) ->
 
         assert 501 in database.get_series(existing_series.id).document_ids
         assert 501 not in database.get_series(target_series.id).document_ids
-        member = database.connect().execute(
-            """SELECT period_key FROM document_series_members_v2
+        member = (
+            database.connect()
+            .execute(
+                """SELECT period_key FROM document_series_members_v2
                WHERE series_id = ? AND document_id = ?""",
-            (existing_series.id, 501),
-        ).fetchone()
+                (existing_series.id, 501),
+            )
+            .fetchone()
+        )
         assert member["period_key"] == "2026-08"
     finally:
         database.close()
@@ -1140,9 +1144,12 @@ def test_guided_setup_attachment_rollback_and_history(tmp_path, monkeypatch) -> 
         assert database.get_expectation(standalone.id) == standalone
         assert database.get_occurrence_detail(fulfilled.id).occurrence == fulfilled
         assert database.get_guided_setup(setup.request_id) is None
-        assert database.connect().execute(
-            "SELECT COUNT(*) FROM standalone_occurrence_attachments"
-        ).fetchone()[0] == 0
+        assert (
+            database.connect()
+            .execute("SELECT COUNT(*) FROM standalone_occurrence_attachments")
+            .fetchone()[0]
+            == 0
+        )
 
         monkeypatch.setattr(database, "_event", original_event)
         result = database.create_guided_setup(setup)
@@ -1276,7 +1283,12 @@ def test_guided_setup_replays_previously_committed_unmonitored_annual_policy(tmp
             conn.execute(
                 """INSERT INTO guided_series_setup_requests
                    (deployment_id, request_id, request_json, result_json) VALUES (?, ?, ?, ?)""",
-                (DEPLOYMENT_ID, setup.request_id, setup.model_dump_json(), result.model_dump_json()),
+                (
+                    DEPLOYMENT_ID,
+                    setup.request_id,
+                    setup.model_dump_json(),
+                    result.model_dump_json(),
+                ),
             )
         assert database.create_guided_setup(setup) == result
         assert database.get_guided_setup(setup.request_id) == result
@@ -1331,7 +1343,10 @@ def test_attach_standalone_preserves_policy_links_and_coverage_history(tmp_path)
         reevaluated = database.evaluate_coverage(
             as_of=date(2026, 12, 1), horizon_start=date(2026, 1, 1)
         )
-        assert next(item for item in reevaluated if item.id == fulfilled.id).fulfilled_document_id == 501
+        assert (
+            next(item for item in reevaluated if item.id == fulfilled.id).fulfilled_document_id
+            == 501
+        )
         assert database.connect().execute(
             "SELECT period_key, document_date FROM document_series_members_v2 WHERE series_id = ?",
             (series.id,),
@@ -1342,13 +1357,19 @@ def test_attach_standalone_preserves_policy_links_and_coverage_history(tmp_path)
         reevaluated = database.evaluate_coverage(
             as_of=date(2026, 12, 1), horizon_start=date(2026, 1, 1)
         )
-        assert next(item for item in reevaluated if item.id == fulfilled.id).fulfilled_document_id == 501
+        assert (
+            next(item for item in reevaluated if item.id == fulfilled.id).fulfilled_document_id
+            == 501
+        )
         with pytest.raises(ValueError, match="confirmed document"):
             database.reassign_occurrence_document(
                 fulfilled.id, 102, date(2026, 1, 17), as_of=date(2026, 12, 1)
             )
         reassigned = database.reassign_occurrence_document(
-            fulfilled.id, 102, date(2026, 1, 17), as_of=date(2026, 12, 1),
+            fulfilled.id,
+            102,
+            date(2026, 1, 17),
+            as_of=date(2026, 12, 1),
             replace_existing=True,
         )
         assert reassigned.fulfilled_document_id == 102
