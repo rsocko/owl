@@ -54,7 +54,7 @@ be retired. Unknown fields are user-owned and are always preserved.
 | Outcome | Fields |
 |---|---|
 | Keep — durable archive metadata | `Account Identifier`, `Patient Name`, `Provider Name`, `Date of Service`, `Patient Responsibility`, `Claim Number`, `Invoice Number`, `Series Name`, `Document Amount`, `Document Due Date` |
-| Keep — OWL projection | `OWL Related Documents`, `Related Documents`, `Action Status` |
+| Keep — OWL projection | `Related Documents`, `Action Status` |
 | No longer projected | `Relationship Summary`, `Obligation ID`, `Obligation Role` |
 | Migrate, then retire when empty | `di_account_id`, `di_patient_name`, `di_provider_name`, `di_date_of_service`, `di_patient_resp`, `di_claim_number`, `di_invoice_number`, `Action Amount` |
 | Retire when empty | `Related Document IDs`, `Action Analyzed`, `Action Type`, `Action Due Date`, `Action Urgency`, `Action Summary`, `Action Count`, `EOB Match Status`, `EOB Match Score`, `EOB Match Confidence`, `EOB Matched Document`, `EOB Document Type`, `EOB Patient Responsibility`, `EOB Analyzed` |
@@ -66,33 +66,24 @@ projection written during enrichment; `ProcessingHistory.processed_at` and actio
 `created_at` remain the authoritative timestamps. The retired EOB fields contain match
 analytics or duplicate metadata that now remains OWL-local or uses canonical durable fields.
 
-## OWL obligation projection
+## Related-document projection
 
-OWL projects one Paperless custom field for obligation navigation:
+`Related Documents` is the single OWL-owned document-link projection. It contains
+direct, projection-enabled OWL relationships, not every pair of documents sharing
+an obligation. Manually linked Action Queue documents create direct relationships;
+obligation membership, payment evidence and action state remain in their OWL stores.
+The relationship and obligation reconciliation paths rebuild the same field.
 
-| Field | Paperless type | Purpose |
-|---|---|---|
-| `Related Documents` | Document Link | Multi-value links to every other active document in the obligation |
-
-`OWL Related Documents` describes generic typed document relationships, while
-`Related Documents` provides obligation membership navigation. OWL no longer reads,
-writes, or provisions `Obligation ID`, `Obligation Role`, or `Relationship Summary`.
-Existing field values are not automatically removed. OWL remains authoritative for confidence, provenance,
-rejected-link tombstones, action suppression, and completion state.
-
-Link and unlink operations rebuild the projection on every affected document. The
-projection merges only the owned link value into each document's custom fields, so
-unrelated Paperless metadata is preserved. A removed or rejected link clears stale OWL
-values without deleting the document. Operators can idempotently backfill or repair all
-known obligations with:
+Link and unlink operations preserve other custom fields. To repair known relationships:
 
 ```text
-POST /api/queue/obligations/reconcile-projections
+POST /api/relationships/reconcile-projections
 ```
 
-The response reports per-document successes and failures. When Paperless writes are
-disabled, OWL still records the authoritative relationship and returns an explicit
-`Paperless writes are disabled` projection result for later reconciliation.
+The Action Queue obligation reconciliation endpoint uses the same direct-link writer.
+Failed cross-store manual-link updates are durable and retried by either reconciliation
+endpoint. When Paperless writes are disabled, the authoritative OWL records are retained
+and projection is deferred.
 
 ## Output classes
 

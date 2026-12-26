@@ -118,6 +118,14 @@
   grid-template-columns: minmax(0, 1fr) auto;
 }
 
+.workspace-control-row.without-primary {
+  grid-template-columns: minmax(0, 1fr) auto auto;
+}
+
+.workspace-control-row.without-primary.without-filters {
+  grid-template-columns: minmax(0, 1fr) auto;
+}
+
 .workspace-control {
   min-width: 0;
   min-height: 2.15rem;
@@ -217,6 +225,13 @@
   padding: .35rem;
 }
 
+.workspace-queue-menu,
+.workspace-queue-filter-popover {
+  max-height: min(34rem, var(--radix-popover-content-available-height, calc(100dvh - 1.5rem)));
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
 .workspace-queue-menu button {
   width: 100%;
   min-height: 2.1rem;
@@ -259,8 +274,6 @@
 
 .workspace-queue-filter-popover {
   width: min(22rem, calc(100vw - 2rem));
-  max-height: min(34rem, calc(100vh - 3rem));
-  overflow-y: auto;
 }
 
 .workspace-filter-popover-heading {
@@ -1595,6 +1608,25 @@
   border-radius: 0 var(--radius-sm) var(--radius-sm) 0;
 }
 
+.save-split-button {
+  display: inline-flex;
+}
+
+.save-split-button > button:first-child {
+  border-radius: var(--radius-sm) 0 0 var(--radius-sm);
+}
+
+.save-split-button > button + button {
+  width: 2.2rem;
+  padding-inline: .35rem;
+  border-radius: 0 var(--radius-sm) var(--radius-sm) 0;
+}
+
+.save-split-menu button:disabled {
+  opacity: .5;
+  cursor: not-allowed;
+}
+
 .workspace-popover {
   z-index: 100;
   width: 14rem;
@@ -2037,6 +2069,39 @@
   min-height: 0;
 }
 
+.intake-inline-error.document-check-extraction-error {
+  display: block;
+  color: var(--text);
+  overflow-wrap: anywhere;
+}
+
+.document-check-extraction-error > p {
+  margin: 0 0 0.6rem;
+}
+
+.document-check-extraction-error details {
+  margin-bottom: 0.6rem;
+}
+
+.document-check-extraction-error summary {
+  cursor: pointer;
+}
+
+.document-check-extraction-error dl {
+  margin: 0.6rem 0;
+}
+
+.document-check-extraction-error dl > div {
+  display: grid;
+  grid-template-columns: minmax(0, 8rem) minmax(0, 1fr);
+  gap: 0.4rem;
+  margin-top: 0.25rem;
+}
+
+.document-check-extraction-error dd {
+  margin: 0;
+}
+
 .document-workspace-frame-panel {
   min-width: 0;
   min-height: 0;
@@ -2111,6 +2176,22 @@
 .document-workspace-tab-count.is-resolved {
   background: var(--success-bg);
   color: color-mix(in srgb, var(--success) 60%, var(--text));
+}
+
+.document-workspace-review-summary {
+  padding: .5rem 1rem;
+  background: var(--warning-bg);
+  color: var(--text);
+  font-size: .875rem;
+}
+
+.document-workspace-review-summary summary {
+  cursor: pointer;
+  font-weight: 600;
+}
+
+.document-workspace-review-summary p {
+  margin: .4rem 0;
 }
 
 .document-workspace-frame-tab-content {

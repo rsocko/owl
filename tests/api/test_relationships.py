@@ -29,6 +29,7 @@ from doc_intelligence_hub.modules.triage.database import (
     get_session as get_triage_session,
 )
 from doc_intelligence_hub.modules.triage.relationship_projection import (
+    _projection_values,
     project_relationships_to_paperless,
 )
 from doc_intelligence_hub.modules.triage.relationship_scans import (
@@ -133,6 +134,26 @@ def test_retry_projection_rejects_unknown_or_disabled_relationships(client):
     assert (
         client.post(f"/api/relationships/{relationship['id']}/retry-projection").status_code == 400
     )
+
+
+def test_projection_excludes_opted_out_relationships_when_rebuilding(client):
+    create_document_relationship(
+        source_document_id=101,
+        target_document_id=202,
+        relationship_type="related",
+        provenance="user",
+        project_to_paperless=False,
+    )
+    create_document_relationship(
+        source_document_id=101,
+        target_document_id=303,
+        relationship_type="related",
+        provenance="user",
+        project_to_paperless=True,
+    )
+
+    assert _projection_values(101) == [303]
+    assert _projection_values(202) == []
 
 
 def test_propose_second_notice(client):
@@ -702,20 +723,14 @@ def test_interrupted_sync_keeps_completed_items_visible(client):
 @pytest.mark.asyncio
 async def test_projection_uses_injected_runtime_client_without_loading_statement_config():
     client = MagicMock()
+    client.list_custom_fields = AsyncMock(
+        return_value=[
+            {"id": 1, "name": "Related Documents", "data_type": "documentlink"},
+        ]
+    )
     client.update_custom_fields_verified = AsyncMock()
     resolver = MagicMock()
     resolver.ensure = AsyncMock(return_value=MagicMock())
-    db = MagicMock()
-    (db.query.return_value.filter.return_value.distinct.return_value.all).return_value = []
-    obligation_projection = {
-        "synced": True,
-        "attempted": 0,
-        "succeeded": 0,
-        "failed": 0,
-        "documents": [],
-        "errors": [],
-        "error": None,
-    }
     with (
         patch(
             "doc_intelligence_hub.modules.triage.relationship_projection.PaperlessMetadataResolver",
@@ -723,25 +738,11 @@ async def test_projection_uses_injected_runtime_client_without_loading_statement
         ),
         patch(
             "doc_intelligence_hub.modules.triage.relationship_projection._projection_values",
-            return_value=([], ""),
+            return_value=[],
         ),
         patch(
             "doc_intelligence_hub.modules.triage.relationship_projection.build_metadata_update",
             return_value={"field": 1, "value": ""},
-        ),
-        patch(
-            "doc_intelligence_hub.modules.triage.relationship_projection.get_action_queue_session",
-            return_value=db,
-        ),
-        patch(
-            "doc_intelligence_hub.modules.triage.relationship_projection."
-            "obligation_projection_document_ids",
-            return_value=set(),
-        ),
-        patch(
-            "doc_intelligence_hub.modules.triage.relationship_projection."
-            "project_obligations_to_paperless",
-            new=AsyncMock(return_value=obligation_projection),
         ),
     ):
         result = await project_relationships_to_paperless(client, {1})
@@ -754,22 +755,16 @@ async def test_projection_uses_injected_runtime_client_without_loading_statement
 @pytest.mark.asyncio
 async def test_projection_isolates_one_failed_paperless_document():
     client = MagicMock()
+    client.list_custom_fields = AsyncMock(
+        return_value=[
+            {"id": 1, "name": "Related Documents", "data_type": "documentlink"},
+        ]
+    )
     client.update_custom_fields_verified = AsyncMock(
         side_effect=[None, RuntimeError("private Paperless response")]
     )
     resolver = MagicMock()
     resolver.ensure = AsyncMock(return_value=MagicMock())
-    db = MagicMock()
-    (db.query.return_value.filter.return_value.distinct.return_value.all).return_value = []
-    obligation_projection = {
-        "synced": True,
-        "attempted": 2,
-        "succeeded": 2,
-        "failed": 0,
-        "documents": [1, 2],
-        "errors": [],
-        "error": None,
-    }
     with (
         patch(
             "doc_intelligence_hub.modules.triage.relationship_projection.PaperlessMetadataResolver",
@@ -777,25 +772,11 @@ async def test_projection_isolates_one_failed_paperless_document():
         ),
         patch(
             "doc_intelligence_hub.modules.triage.relationship_projection._projection_values",
-            return_value=([], ""),
+            return_value=[],
         ),
         patch(
             "doc_intelligence_hub.modules.triage.relationship_projection.build_metadata_update",
             return_value={"field": 1, "value": ""},
-        ),
-        patch(
-            "doc_intelligence_hub.modules.triage.relationship_projection.get_action_queue_session",
-            return_value=db,
-        ),
-        patch(
-            "doc_intelligence_hub.modules.triage.relationship_projection."
-            "obligation_projection_document_ids",
-            return_value=set(),
-        ),
-        patch(
-            "doc_intelligence_hub.modules.triage.relationship_projection."
-            "project_obligations_to_paperless",
-            new=AsyncMock(return_value=obligation_projection),
         ),
     ):
         result = await project_relationships_to_paperless(client, {1, 2})

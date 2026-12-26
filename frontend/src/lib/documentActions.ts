@@ -1,6 +1,11 @@
 export type DocumentActionType = 'PAY' | 'RESPOND' | 'REVIEW' | 'SCHEDULE' | 'SHARE' | 'SIGN' | 'CANCEL' | 'RENEW' | 'DISPUTE' | 'TASK';
 export type DocumentActionStatus = 'completed' | 'dismissed' | 'pending' | 'acknowledged' | 'snoozed' | 'not_an_action';
 
+export interface PaymentReviewSummary {
+  document: { state: string; needs_review: boolean };
+  actions: Array<{ action_id: number; title: string; state: string; needs_review: boolean }>;
+}
+
 export interface DocumentAction {
   id: number;
   document_id?: number | null;

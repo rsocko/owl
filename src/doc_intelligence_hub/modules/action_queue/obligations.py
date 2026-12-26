@@ -11,7 +11,13 @@ from typing import Any
 
 from sqlalchemy.orm import Session
 
-from .database import Action, Obligation, ObligationDocument, ObligationEvent
+from .database import (
+    Action,
+    ManualRelationshipIntent,
+    Obligation,
+    ObligationDocument,
+    ObligationEvent,
+)
 from .risk_scoring import compute_risk_score
 
 ACTIVE_ACTION_STATUSES = {"pending", "acknowledged", "snoozed"}
@@ -929,6 +935,7 @@ def manually_link_actions(db: Session, primary: Action, related: Action) -> Obli
         confidence=1.0,
         source="user_link",
     )
+    _queue_manual_relationship(db, primary.document_id, related.document_id, "create", "related")
     primary_obligation.primary_action_id = primary.id
     db.flush()
     return primary_obligation
@@ -1026,22 +1033,79 @@ def manually_link_document(
             manual=True,
             explicit_user_link=True,
         )
-        from doc_intelligence_hub.modules.triage.relationships import (
-            create_document_relationship,
-        )
-
-        create_document_relationship(
-            source_document_id=document_id,
-            target_document_id=action.document_id,
-            relationship_type="supports",
-            provenance="user",
-            confidence=1.0,
-            reason_codes=["payment_evidence", "manual_receipt_match"],
-            priority_explanation="No relationship priority adjustment",
-            reconcile_action_queue=False,
-        )
+        _queue_manual_relationship(db, document_id, action.document_id, "create", "supports")
+    else:
+        _queue_manual_relationship(db, action.document_id, document_id, "create", "related")
     db.flush()
     return linked
+
+
+def _queue_manual_relationship(
+    db: Session, source: int, target: int, operation: str, relationship_type: str
+) -> None:
+    db.add(
+        ManualRelationshipIntent(
+            source_document_id=source,
+            target_document_id=target,
+            operation=operation,
+            relationship_type=relationship_type,
+        )
+    )
+
+
+def process_manual_relationship_intents(db: Session) -> int:
+    """Apply committed cross-store link intents in order, retrying failures safely."""
+    from doc_intelligence_hub.modules.triage.relationships import (
+        create_document_relationship,
+        list_document_relationships,
+        remove_document_relationship,
+    )
+
+    try:
+        if db.bind.dialect.name == "sqlite":
+            db.connection().exec_driver_sql("BEGIN IMMEDIATE")
+        query = (
+            db.query(ManualRelationshipIntent)
+            .filter_by(processed=False)
+            .order_by(ManualRelationshipIntent.id)
+        )
+        if db.bind.dialect.name != "sqlite":
+            query = query.with_for_update()
+        intents = query.all()
+        for intent in intents:
+            left, right = intent.source_document_id, intent.target_document_id
+            existing = [
+                item
+                for item in list_document_relationships(left)
+                if {item["source_document_id"], item["target_document_id"]} == {left, right}
+            ]
+            if intent.operation == "create":
+                if intent.relationship_type == "supports" or not existing:
+                    reason_codes = ["action_queue_manual_link"]
+                    if intent.relationship_type == "supports":
+                        reason_codes += ["payment_evidence", "manual_receipt_match"]
+                    create_document_relationship(
+                        source_document_id=left,
+                        target_document_id=right,
+                        relationship_type=intent.relationship_type,
+                        provenance="user",
+                        confidence=1.0,
+                        reason_codes=reason_codes,
+                        priority_explanation="No relationship priority adjustment",
+                        reconcile_action_queue=False,
+                    )
+            elif intent.operation == "remove":
+                for item in existing:
+                    if "action_queue_manual_link" in item["reason_codes"]:
+                        remove_document_relationship(item["id"])
+            else:
+                raise ValueError(f"Unknown manual relationship operation: {intent.operation}")
+            intent.processed = True
+        db.commit()
+        return len(intents)
+    except Exception:
+        db.rollback()
+        raise
 
 
 def associate_pay_action(db: Session, action: Action, document: dict[str, Any]) -> Obligation:
@@ -1312,6 +1376,7 @@ def unlink_document(db: Session, action: Action, document_id: int) -> list[Actio
     if not obligation or not linked:
         raise ValueError("The related document link was not found")
 
+    _queue_manual_relationship(db, action.document_id, document_id, "remove", "related")
     linked.excluded = True
     linked.excluded_at = datetime.utcnow()
     if linked.role == "receipt":

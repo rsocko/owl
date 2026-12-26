@@ -77,7 +77,7 @@ are created during Action Queue analysis, attach the receipt to the existing obl
 as payment evidence, set payment-detected state, and suggest completion without settling
 the obligation. Ambiguous matches remain review proposals. Manual relationship controls
 offer **Payment receipt / evidence**, **Add to recurring series**, **Possible duplicate**,
-**Related document**, and **Replacement / supersedes**. OWL can retain inferred `follows`
+and **Related document**. OWL can retain inferred `follows`, `supersedes`,
 or `supports` semantics when a suggested link is accepted, so the simpler choice list
 does not discard notice chronology or payment-evidence behavior. After a successful
 payment-evidence match, OWL offers to mark the payable obligation done as a separate
@@ -129,10 +129,10 @@ records before/after audit events, including the triggering relationship ID.
 
 The metadata registry defines an operational field:
 
-- **OWL Related Documents** (`documentlink`) contains all currently related Paperless
+- **Related Documents** (`documentlink`) contains directly related Paperless
   documents. Paperless renders these links bidirectionally, while OWL remains
-  authoritative for relationship type and direction. The dedicated OWL-owned field can
-  be rebuilt without replacing links maintained by users or other automation.
+  authoritative for relationship type and direction. It does not imply links between
+  every pair of documents in the same obligation.
 OWL no longer projects **Relationship Summary**, **Obligation ID**, or **Obligation Role**.
 Existing values are left unchanged and the fields are not recreated by metadata setup.
 
@@ -150,13 +150,9 @@ OWL's active graph. Projection failure is explicit in the API response and audit
 it does not roll back the authoritative OWL relationship. The next sync can safely retry
 because projection is rebuilt, not incrementally appended.
 
-When the legacy OWL-owned **Related Document IDs** text field exists, successful
-projection clears its stale value after writing the native links. OWL does not delete the
-field or modify any user-owned document-link field.
-
-When Admin Setup creates **OWL Related Documents** for the first time, OWL marks every
+When Admin Setup creates **Related Documents** for the first time, OWL marks every
 active relationship projection pending so the existing relationship-sync repair action
-can repopulate native links and clear legacy text values. Already-compatible deployments
+can repopulate native links. Already-compatible deployments
 are not requeued on every setup check.
 
 When **automatic duplicate detection** is enabled, Paperless post-consumption automation
@@ -207,14 +203,14 @@ relationships created with `project_to_paperless=false` are excluded from reconc
 idempotently and returns attempted, succeeded, failed, remaining, and per-relationship
 errors. Projection work uses the API's canonical request-scoped Paperless client rather
 than loading a separate statements configuration. Each document update is isolated, so
-a failure marks only relationships in the affected document or obligation scope while
+a failure marks relationships touching the affected document while
 successful relationship projections remain synced. Stable categories distinguish
-missing runtime configuration, incompatible custom-field schema, document update, and
-obligation projection failures; detailed exceptions remain in server logs. OWL remains
+missing runtime configuration, incompatible custom-field schema,
+and document update failures; detailed exceptions remain in server logs. OWL remains
 authoritative when any Paperless retry fails.
 
-Action Queue Operations validates the active projection schema, including **OWL Related
-Documents** (`documentlink`) and **Related Documents** (`documentlink`). Missing
+Action Queue Operations validates the active projection schema, including **Related
+Documents** (`documentlink`). Missing
 fields/options can be provisioned when Paperless writes are enabled. Incompatible
 existing fields, disabled writes, permission failures, and custom-field endpoint
 failures are reported without exposing connector details. Legacy `RelatedDoc` is not a

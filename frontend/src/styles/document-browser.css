@@ -102,6 +102,49 @@
 .browser-tag-select-swatch { flex: 0 0 .7rem; width: .7rem; height: .7rem; border: 1px solid rgba(127, 127, 127, .4); border-radius: 50%; }
 .browser-resultbar { display: flex; justify-content: space-between; align-items: end; gap: 12px; margin-bottom: 16px; flex-wrap: wrap; }
 .browser-documents.grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(195px, 1fr)); gap: 14px; }
+.browser-group-heading {
+  grid-column: 1 / -1;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin: 14px 0 3px;
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: color-mix(in srgb, var(--accent-bg) 70%, var(--card));
+  color: var(--text);
+  font-size: .9rem;
+  font-weight: 750;
+}
+.browser-group-heading:first-child { margin-top: 0; }
+.browser-group-heading button {
+  min-width: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.browser-group-heading button span { overflow-wrap: anywhere; }
+.browser-group-heading button svg { flex: 0 0 auto; color: var(--accent); transition: transform .15s ease; }
+.browser-group-heading button svg.is-collapsed { transform: rotate(-90deg); }
+.browser-group-count {
+  flex: 0 0 auto;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: var(--card);
+  color: var(--text-muted);
+  font-size: .74rem;
+  font-weight: 700;
+}
+.browser-group-items { display: contents; }
+.browser-group-items[hidden] { display: none; }
 .browser-documents.grid.small { grid-template-columns: repeat(auto-fill, minmax(145px, 1fr)); }
 .browser-documents.grid.large { grid-template-columns: repeat(auto-fill, minmax(245px, 1fr)); }
 .browser-document { border: 1px solid var(--border); border-radius: var(--radius-sm); overflow: hidden; min-width: 0; }
@@ -133,7 +176,16 @@
 .document-workspace-search-submit { padding: .2rem; border: 0; background: transparent; color: var(--accent); font-size: .7rem; font-weight: 700; cursor: pointer; }
 .browser-split-detail { min-width: 0; padding: 12px; container-type: inline-size; }
 .browser-split-placeholder { padding: 1rem; color: var(--text-muted); }
-.browser-split-list .browser-pagination { flex-wrap: wrap; margin: 12px; }
+.browser-split-load-status {
+  display: grid;
+  justify-items: center;
+  gap: .4rem;
+  padding: .65rem;
+  border-top: 1px solid var(--border);
+  color: var(--text-muted);
+  font-size: .72rem;
+}
+.browser-split-load-status p { margin: 0; color: var(--danger); text-align: center; }
 .browse-document-detail--embedded { height: max(42rem, calc(100dvh - var(--topnav-height) - 100px)); }
 @container (max-width: 820px) {
   .browse-document-detail--embedded { height: auto; }
@@ -149,13 +201,23 @@
 .browser-save-view p { color: var(--text-muted); }
 .browser-save-view .browser-label { max-width: 24rem; margin-bottom: 12px; }
 .document-browser :focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
-.browser-back { display: inline-block; margin-bottom: 16px; color: var(--accent-hover); font-weight: 650; }
-.browser-detail-navigation { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .5rem; margin-bottom: 1rem; }
-.browser-detail-navigation .browser-back { margin-bottom: 0; }
-.browser-detail-navigation-controls { display: flex; flex-wrap: wrap; gap: .5rem; margin-left: auto; }
+.browser-back { color: var(--accent-hover); font-size: .75rem; font-weight: 650; letter-spacing: normal; text-transform: none; }
+.browse-document-detail .document-workspace-frame-title > span { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; }
+.browser-detail-navigation { display: flex; flex-direction: column; align-items: flex-end; gap: .35rem; min-width: 0; max-width: min(22rem, 100%); }
+.browser-detail-navigation-controls { display: flex; gap: .25rem; }
+.browser-detail-navigation-button { display: inline-flex; align-items: center; justify-content: center; min-width: 2.5rem; min-height: 2.5rem; padding: .5rem; }
+.browser-detail-navigation-warning { display: flex; align-items: flex-start; gap: .4rem; width: min(100%, 22rem); padding: .4rem .55rem; border: 1px solid color-mix(in srgb, var(--warning) 45%, var(--border)); border-radius: var(--radius-sm); background: var(--warning-bg); color: var(--text); font-size: .75rem; line-height: 1.4; overflow-wrap: anywhere; }
+.browser-detail-navigation-warning svg { flex: 0 0 auto; color: var(--warning); }
+.browser-detail-navigation-warning a, .browser-detail-navigation-warning button { color: var(--accent-hover); font: inherit; font-weight: 700; text-decoration: underline; text-underline-offset: .15em; }
+.browser-detail-navigation-warning button { padding: 0; border: 0; background: transparent; cursor: pointer; }
+.browser-detail-navigation-warning :focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
 .app-main:has(> .browse-document-detail) { max-width: none; }
 .browse-document-detail { display: flex; flex-direction: column; min-width: 0; height: max(42rem, calc(100dvh - var(--topnav-height) - 40px)); }
-.browse-document-detail .browser-back { align-self: flex-start; }
+@container (max-width: 560px) {
+  .browse-document-detail--embedded .document-workspace-frame-header { grid-template-columns: minmax(0, 1fr); gap: .5rem; }
+  .browse-document-detail--embedded .document-workspace-frame-metadata { grid-column: auto; grid-row: auto; grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .browse-document-detail--embedded .document-workspace-frame-header-actions { justify-content: flex-start; flex-wrap: wrap; }
+}
 @media (max-width: 1080px) {
   .browse-document-detail { height: auto; }
   .browser-split { grid-template-columns: 1fr; }
@@ -168,4 +230,7 @@
   .browser-rail { border-right: 0; border-bottom: 1px solid var(--border); }
   .browser-toolbar, .browser-results, .browser-group-editor, .browser-save-view { padding: 16px; }
   .browser-documents.grid, .browser-documents.grid.large { grid-template-columns: repeat(auto-fill, minmax(145px, 1fr)); }
+  .browse-document-detail:not(.browse-document-detail--embedded) .document-workspace-frame-header { grid-template-columns: minmax(0, 1fr); gap: .5rem; }
+  .browse-document-detail:not(.browse-document-detail--embedded) .document-workspace-frame-metadata { grid-column: auto; grid-row: auto; grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .browse-document-detail:not(.browse-document-detail--embedded) .document-workspace-frame-header-actions { justify-content: flex-start; flex-wrap: wrap; }
 }

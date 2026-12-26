@@ -6,6 +6,7 @@
  */
 
 import type { RecognitionConflict, RecognitionReview } from './documentSources';
+import { streamCheckExtraction, type CheckExtractionProgress } from './checkExtraction';
 
 export class ApiError extends Error {
   status: number;
@@ -106,6 +107,11 @@ export const endpoints = {
     browseDocuments: (query: string) => api.get(`/api/document-views/browse/documents?${query}`),
     browseIndicators: (documentIds: number[]) =>
       api.post<{ needs_attention: number[] }>('/api/document-views/browse/indicators', { document_ids: documentIds }),
+    browseGroupingValues: (documentIds: number[], groupBy: 'obligation' | 'review_state') =>
+      api.post<{ values: Record<string, { key: string; label: string }> }>('/api/document-views/browse/grouping-values', {
+        document_ids: documentIds,
+        group_by: groupBy,
+      }),
     previewView: (body: unknown) => api.post('/api/document-views/browse/views/preview', body),
     createView: (body: unknown) => api.post('/api/document-views/browse/views', body),
     updateView: (id: number, body: unknown) => api.put(`/api/document-views/browse/views/${id}`, body),
@@ -162,6 +168,12 @@ export const endpoints = {
   documentSources: {
     seriesContext: (documentId: number, signal?: AbortSignal) =>
       api.get(`/api/documents/${documentId}/series-context`, signal),
+    seriesSuggestions: (documentId: number, signal?: AbortSignal) =>
+      api.get<import('./documentSources').SeriesSuggestions>(`/api/documents/${documentId}/series-suggestions`, signal),
+    dismissSeriesSuggestion: (documentId: number, seriesId: string, fingerprint: string) =>
+      api.post(`/api/documents/${documentId}/series-suggestions/${encodeURIComponent(seriesId)}/dismiss`, { fingerprint }),
+    confirmSeriesSuggestion: (documentId: number, seriesId: string, fingerprint: string) =>
+      api.post<import('./documentSources').DocumentSeries>(`/api/documents/${documentId}/series-suggestions/${encodeURIComponent(seriesId)}/confirm`, { fingerprint }),
     recentSeriesDocuments: (seriesId: string, signal?: AbortSignal) =>
       api.get(`/api/series/${encodeURIComponent(seriesId)}/recent-documents`, signal),
     sync: () => api.post('/api/sources/sync'),
@@ -214,15 +226,28 @@ export const endpoints = {
   coverage: {
     list: (asOf: string, horizonStart?: string) =>
       api.get(`/api/coverage?as_of=${asOf}${horizonStart ? `&horizon_start=${horizonStart}` : ''}`),
+    seriesPeriods: (seriesId: string, asOf: string, horizonStart: string, evaluationDate: string) =>
+      api.get<import('./documentSources').CoveragePeriodReview[]>(`/api/series/${encodeURIComponent(seriesId)}/coverage-periods?as_of=${encodeURIComponent(asOf)}&horizon_start=${encodeURIComponent(horizonStart)}&evaluation_date=${encodeURIComponent(evaluationDate)}`),
     detail: (occurrenceId: string) => api.get(`/api/coverage/occurrences/${occurrenceId}`),
     nearMatches: (occurrenceId: string) =>
       api.get(`/api/coverage/occurrences/${occurrenceId}/near-matches`),
+    confirmPeriod: (occurrenceId: string, documentId: number, primaryDocumentId: number, expectedPrimaryDocumentId: number | null, expectedPeriodDocumentIds: number[], reviewedRecognitions: Record<number, RecognitionReview>, acknowledgedConflicts: Record<number, RecognitionConflict[]>) =>
+      api.post<import('./documentSources').CoverageOccurrence>(`/api/coverage/occurrences/${encodeURIComponent(occurrenceId)}/confirm-period`, {
+        document_id: documentId,
+        primary_document_id: primaryDocumentId,
+        expected_primary_document_id: expectedPrimaryDocumentId,
+        expected_period_document_ids: expectedPeriodDocumentIds,
+        reviewed_recognitions: reviewedRecognitions,
+        acknowledged_conflicts: acknowledgedConflicts,
+      }),
     extendGrace: (occurrenceId: string, extendUntil: string) =>
       api.post(`/api/coverage/occurrences/${occurrenceId}/extend-grace`, {
         extend_until: extendUntil,
       }),
     recognition: (occurrenceId: string, documentId: number, documentDate: string | null) =>
       api.get(`/api/coverage/occurrences/${occurrenceId}/recognition/${documentId}${documentDate ? `?document_date=${encodeURIComponent(documentDate)}` : ''}`),
+    recognitionWithDocumentDate: (occurrenceId: string, documentId: number) =>
+      api.get<RecognitionReview>(`/api/coverage/occurrences/${encodeURIComponent(occurrenceId)}/recognition/${documentId}?use_document_date=true`),
     discardRecognition: (occurrenceId: string) =>
       api.delete(`/api/coverage/occurrences/${occurrenceId}/recognition`),
     reassign: (occurrenceId: string, documentId: number, documentDate: string | null, acknowledgedConflicts: RecognitionConflict[], reviewedRecognition: RecognitionReview, confirmation?: { confirm_by_user: boolean; covered_start: string | null; covered_end: string | null }) =>
@@ -313,6 +338,8 @@ export const endpoints = {
       api.get(`/api/payment-reconciliation/v2/actions/${id}`),
     documentPaymentCheck: (documentId: number) =>
       api.get(`/api/payment-reconciliation/v2/documents/${documentId}`),
+    paymentReviewSummary: (documentId: number, signal?: AbortSignal) =>
+      api.get<import('./documentActions').PaymentReviewSummary>(`/api/payment-reconciliation/v2/documents/${documentId}/review-summary`, signal),
     refreshPaymentTag: (id: string) =>
       api.post<{
         payment_tag: import('./documentActions').PaymentTagEvidence;
@@ -439,6 +466,15 @@ export const endpoints = {
     },
     documentSuggestions: (id: string | number, refresh = false) =>
       api.get(`/api/intake/documents/${id}/suggestions${refresh ? '?refresh=true' : ''}`),
+    extractCheck: (
+      id: string | number, expectedModified: string,
+      onProgress?: (progress: CheckExtractionProgress) => void, signal?: AbortSignal,
+    ) =>
+      streamCheckExtraction(
+        `/api/intake/documents/${id}/extract-check/stream`,
+        { expected_modified: expectedModified, send_to_ai: true },
+        onProgress, signal,
+      ),
     documentActions: (id: string | number) => api.get(`/api/intake/documents/${id}/actions`),
     documentOcr: (id: string | number) => api.get(`/api/intake/documents/${id}/ocr`),
     saveDocument: (id: string | number, body: unknown) =>

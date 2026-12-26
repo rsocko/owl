@@ -1,23 +1,32 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { ScanLine } from 'lucide-react';
 import { Button, ErrorState, Modal, SkeletonLoader } from '../ui';
 import { endpoints } from '../../lib/api';
+import { CheckExtractionFailure, type CheckExtractionDiagnostics, type CheckExtractionProgress } from '../../lib/checkExtraction';
 import type { AccountIdentifierClass } from '../../lib/accountIdentifier';
 import DocumentDetailsFields, { type MetadataCheck } from './DocumentDetailsFields';
+import SaveSplitButton from './SaveSplitButton';
 import {
-  errorMessage, formatConflictValue, initialMetadata, omitConflictField,
+  applyMetadataSuggestion, errorMessage, formatConflictValue, initialMetadata, omitConflictField,
   sourceConflictDetails, sparseMetadataPatch,
   type IntakeCore, type IntakeSavePayload, type MetadataDraft, type PendingWriteConflict,
-  type Suggestion, type TaxonomyKind, type TaxonomyValue,
+  type CheckExtractionResult, type Suggestion, type TaxonomyKind, type TaxonomyValue,
 } from './documentDetailsModel';
+
+const CHECK_EXTRACTION_TRUST_STORAGE_KEY = 'owl_check_extraction_trusted_route';
 
 export default function DocumentDetailsEditor({
   documentId,
   onDirtyChange,
   onSaved,
+  onSaveAndNext,
+  canSaveAndNext = false,
 }: {
   documentId: number;
   onDirtyChange: (dirty: boolean) => void;
   onSaved: () => void;
+  onSaveAndNext?: () => void;
+  canSaveAndNext?: boolean;
 }) {
   const [core, setCore] = useState<IntakeCore | null>(null);
   const [metadata, setMetadata] = useState<MetadataDraft | null>(null);
@@ -26,6 +35,8 @@ export default function DocumentDetailsEditor({
   const [suggestions, setSuggestions] = useState<Suggestion[]>([]);
   const [sources, setSources] = useState<Record<string, { available: boolean; error?: string | null }>>({});
   const [cached, setCached] = useState(false);
+  const [suggestionsAvailable, setSuggestionsAvailable] = useState(false);
+  const [suggestionsStale, setSuggestionsStale] = useState(false);
   const [loading, setLoading] = useState(true);
   const [loadingSuggestions, setLoadingSuggestions] = useState(true);
   const [error, setError] = useState('');
@@ -33,6 +44,19 @@ export default function DocumentDetailsEditor({
   const [busy, setBusy] = useState('');
   const [message, setMessage] = useState('');
   const [conflict, setConflict] = useState<PendingWriteConflict | null>(null);
+  const [confirmExtraction, setConfirmExtraction] = useState(false);
+  const [checkExtraction, setCheckExtraction] = useState<CheckExtractionResult | null>(null);
+  const [checkError, setCheckError] = useState('');
+  const [checkDiagnostics, setCheckDiagnostics] = useState<CheckExtractionDiagnostics | null>(null);
+  const [checkProgress, setCheckProgress] = useState<CheckExtractionProgress | null>(null);
+  const [elapsedSeconds, setElapsedSeconds] = useState(0);
+  const [trustedCheckExtractionRoute, setTrustedCheckExtractionRoute] = useState(
+    () => window.localStorage.getItem(CHECK_EXTRACTION_TRUST_STORAGE_KEY) === 'true',
+  );
+  const [trustCheckExtractionRouteOnConfirm, setTrustCheckExtractionRouteOnConfirm] = useState(false);
+  const extractionController = useRef<AbortController | null>(null);
+  const extractionGeneration = useRef(0);
+  const saveAndNext = useRef(false);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -46,8 +70,10 @@ export default function DocumentDetailsEditor({
       setAccountClass(next.document.review_fields?.find(
         (field) => field.field_key === 'account_identifier',
       )?.identifier_class || 'service_account');
+      return true;
     } catch (loadError) {
       setError(errorMessage(loadError));
+      return false;
     } finally {
       setLoading(false);
     }
@@ -62,10 +88,14 @@ export default function DocumentDetailsEditor({
         suggestions: Suggestion[];
         suggestion_sources: Record<string, { available: boolean; error?: string | null }>;
         cached: boolean;
+        has_snapshot: boolean;
+        stale: boolean;
       };
       setSuggestions(result.suggestions);
       setSources(result.suggestion_sources);
       setCached(result.cached);
+      setSuggestionsAvailable(result.has_snapshot);
+      setSuggestionsStale(result.stale);
     } catch (suggestionsError) {
       setSuggestionError(errorMessage(suggestionsError));
     } finally {
@@ -74,8 +104,18 @@ export default function DocumentDetailsEditor({
   }, [documentId]);
 
   useEffect(() => {
+    setCheckExtraction(null);
+    setCheckError('');
+    setConfirmExtraction(false);
+    setBusy('');
+    setCheckDiagnostics(null);
+    setCheckProgress(null);
     void load();
     void loadSuggestions();
+    return () => {
+      extractionGeneration.current += 1;
+      extractionController.current?.abort();
+    };
   }, [load, loadSuggestions]);
 
   const dirty = Boolean(metadata && baseline && JSON.stringify(metadata) !== JSON.stringify(baseline));
@@ -83,6 +123,66 @@ export default function DocumentDetailsEditor({
     onDirtyChange(dirty || Boolean(busy));
   }, [busy, dirty, onDirtyChange]);
   useEffect(() => () => onDirtyChange(false), [onDirtyChange]);
+  useEffect(() => {
+    if (busy !== 'check-extraction') return;
+    const started = Date.now();
+    setElapsedSeconds(0);
+    const timer = window.setInterval(() => setElapsedSeconds(Math.floor((Date.now() - started) / 1000)), 1000);
+    return () => window.clearInterval(timer);
+  }, [busy]);
+
+  const extractCheck = async () => {
+    if (!core) return;
+    const generation = ++extractionGeneration.current;
+    setConfirmExtraction(false);
+    setBusy('check-extraction');
+    setCheckError('');
+    setCheckDiagnostics(null);
+    setCheckProgress({ stage: 'connecting', message: 'Connecting to OWL to start check extraction.' });
+    setCheckExtraction(null);
+    const controller = new AbortController();
+    extractionController.current = controller;
+    try {
+      const result = await endpoints.intake.extractCheck(documentId, core.document.modified, (progress) => {
+        if (generation === extractionGeneration.current) setCheckProgress(progress);
+      }, controller.signal);
+      if (generation !== extractionGeneration.current) return;
+      if (result.document_id !== documentId || result.source_modified !== core.document.modified) {
+        throw new Error('The check extraction does not match this document. Reload and try again.');
+      }
+      setCheckExtraction(result);
+    } catch (extractionError) {
+      if (generation === extractionGeneration.current) {
+        setCheckError(errorMessage(extractionError));
+        if (extractionError instanceof CheckExtractionFailure) {
+          setCheckDiagnostics({ ...extractionError.diagnostics, code: extractionError.code });
+        }
+      }
+    } finally {
+      if (generation === extractionGeneration.current) {
+        setBusy('');
+        setCheckProgress(null);
+        extractionController.current = null;
+      }
+    }
+  };
+
+  const requestCheckExtraction = () => {
+    if (trustedCheckExtractionRoute) {
+      void extractCheck();
+      return;
+    }
+    setTrustCheckExtractionRouteOnConfirm(false);
+    setConfirmExtraction(true);
+  };
+
+  const confirmCheckExtraction = () => {
+    if (trustCheckExtractionRouteOnConfirm) {
+      window.localStorage.setItem(CHECK_EXTRACTION_TRUST_STORAGE_KEY, 'true');
+      setTrustedCheckExtractionRoute(true);
+    }
+    void extractCheck();
+  };
 
   const checkMetadata = async (check: MetadataCheck) => {
     if (check === 'paperless') {
@@ -94,6 +194,8 @@ export default function DocumentDetailsEditor({
       return;
     }
     setBusy('refresh');
+    setCheckExtraction(null);
+    setCheckError('');
     setMessage('');
     try {
       const response = await endpoints.intake.refresh(documentId, core.document.modified, check === 'both') as {
@@ -111,7 +213,11 @@ export default function DocumentDetailsEditor({
         setSuggestions(response.suggestions);
         setSources(response.suggestion_sources);
         setCached(false);
+        setSuggestionsAvailable(true);
+        setSuggestionsStale(false);
         setSuggestionError('');
+      } else if (suggestionsAvailable && response.core.document.modified !== core.document.modified) {
+        await loadSuggestions();
       }
       setMessage('Metadata analysis refreshed.');
       onSaved();
@@ -149,12 +255,7 @@ export default function DocumentDetailsEditor({
       await createTaxonomy(suggestion.field === 'tags' ? 'tag' : suggestion.field as TaxonomyKind, suggestion.name);
       return;
     }
-    setMetadata((current) => current ? {
-      ...current,
-      [suggestion.field]: suggestion.field === 'tags'
-        ? Array.from(new Set([...current.tags, String(suggestion.id)]))
-        : suggestion.id != null ? String(suggestion.id) : suggestion.value || suggestion.name,
-    } : current);
+    setMetadata((current) => current ? applyMetadataSuggestion(current, suggestion) : current);
   };
 
   const performSave = async (payload: IntakeSavePayload) => {
@@ -165,11 +266,14 @@ export default function DocumentDetailsEditor({
         warnings?: Array<{ message: string }>;
       };
       setConflict(null);
+      setCheckExtraction(null);
       setMessage(response.warnings?.length
-        ? `Changes saved. ${response.warnings.map((warning) => warning.message).join(' ')}`
+        ? `Changes saved. ${response.warnings.map((warning) => warning.message).join(' ')}${saveAndNext.current ? ' Review the warnings before moving to the next document.' : ''}`
         : 'Changes saved.');
-      await load();
+      const loaded = await load();
+      await loadSuggestions();
       onSaved();
+      if (loaded && saveAndNext.current && !response.warnings?.length) onSaveAndNext?.();
     } catch (saveError) {
       const details = sourceConflictDetails(saveError);
       if (details) {
@@ -186,8 +290,9 @@ export default function DocumentDetailsEditor({
     }
   };
 
-  const save = () => {
+  const save = (advance = false) => {
     if (!core || !metadata || !baseline) return;
+    saveAndNext.current = advance;
     try {
       void performSave({
         expected_modified: core.document.modified,
@@ -225,10 +330,54 @@ export default function DocumentDetailsEditor({
   }
   return (
     <div className="document-workspace-metadata-tab">
+      <div className="workspace-panel-heading">
+        <div>
+          <h3>Check details</h3>
+          <p>Read handwriting from the first page and review suggestions before saving.</p>
+        </div>
+        <Button disabled={Boolean(busy)} onClick={requestCheckExtraction}>
+          <ScanLine size={16} aria-hidden="true" className={busy === 'check-extraction' ? 'intake-spin' : undefined} />
+          {busy === 'check-extraction' ? 'Extracting check details…' : 'Extract check details'}
+        </Button>
+      </div>
+      {busy === 'check-extraction' ? (
+        <div role="status">
+          <p>{checkProgress?.message} <span aria-hidden="true">{elapsedSeconds}s elapsed.</span></p>
+          <p>No metadata is being changed. OWL limits extraction to 120 seconds; the AI request has a separate timeout.</p>
+        </div>
+      ) : null}
+      {checkError ? (
+        <div className="intake-inline-error document-check-extraction-error" role="alert">
+          <p><strong>Check extraction did not finish.</strong> {checkError}</p>
+          {checkDiagnostics ? <details>
+            <summary>Diagnostic details</summary>
+            <dl>
+              {checkDiagnostics.code ? <div><dt>Error code</dt><dd>{checkDiagnostics.code}</dd></div> : null}
+              {checkDiagnostics.reference ? <div><dt>OWL log reference</dt><dd>{checkDiagnostics.reference}</dd></div> : null}
+              {checkDiagnostics.model ? <div><dt>Model</dt><dd>{checkDiagnostics.model}</dd></div> : null}
+              {checkDiagnostics.gateway ? <div><dt>Gateway</dt><dd>{checkDiagnostics.gateway}</dd></div> : null}
+              {checkDiagnostics.upstream_status ? <div><dt>Gateway HTTP status</dt><dd>{checkDiagnostics.upstream_status}</dd></div> : null}
+              {checkDiagnostics.upstream_request_id ? <div><dt>Gateway request ID</dt><dd>{checkDiagnostics.upstream_request_id}</dd></div> : null}
+            </dl>
+          </details> : null}
+          <Button disabled={Boolean(busy)} onClick={requestCheckExtraction}>Try extraction again</Button>
+        </div>
+      ) : null}
+      {checkExtraction ? (
+        <div role="status">
+          <p>{checkExtraction.suggestions.length
+            ? 'Check suggestions appear below their fields. Choose each value to add it to your draft, then save changes.'
+            : 'No new readable check details were found to suggest.'} Check direction: {checkExtraction.direction}.</p>
+          {checkExtraction.warnings.map((warning) => <p key={warning}>{warning}</p>)}
+          <p>A check copy does not prove payment cleared and never marks an action done.</p>
+        </div>
+      ) : null}
       <DocumentDetailsFields
         core={{ ...core, write_enabled: core.write_enabled && !busy }} metadata={metadata} setMetadata={setMetadata}
         accountIdentifierClass={accountClass} setAccountIdentifierClass={setAccountClass}
-        suggestions={suggestions} suggestionSources={sources} suggestionsCached={cached}
+        recognizedCorrespondent={checkExtraction?.recognized_correspondent}
+        suggestions={[...suggestions, ...(checkExtraction?.suggestions || [])]} suggestionSources={sources} suggestionsCached={cached}
+        suggestionsAvailable={suggestionsAvailable} suggestionsStale={suggestionsStale}
         loadingSuggestions={loadingSuggestions} suggestionError={suggestionError} busyKey={busy ? 'suggestion-busy' : ''}
         createTaxonomy={createTaxonomy} applySuggestion={applySuggestion} onRefreshSuggestions={(check) => void checkMetadata(check)}
       />
@@ -240,10 +389,39 @@ export default function DocumentDetailsEditor({
           setConflict(null);
           setMessage('');
         }}>Discard changes</Button>
-        <Button variant="primary" disabled={!dirty || !core.write_enabled || Boolean(busy)} onClick={save}>
+        {onSaveAndNext ? <SaveSplitButton variant="primary"
+          disabled={!dirty || !core.write_enabled || Boolean(busy)}
+          canNext={canSaveAndNext}
+          onSave={(choice) => save(choice === 'next')}
+        /> : <Button variant="primary" disabled={!dirty || !core.write_enabled || Boolean(busy)} onClick={() => save()}>
           Save changes
-        </Button>
+        </Button>}
       </div>
+      {confirmExtraction ? (
+        <Modal title="Extract check details" onClose={() => setConfirmExtraction(false)} footer={(
+          <>
+            <Button onClick={() => {
+              setConfirmExtraction(false);
+              setTrustCheckExtractionRouteOnConfirm(false);
+            }}>Cancel</Button>
+            <Button variant="primary" onClick={confirmCheckExtraction}>Send first page to AI</Button>
+          </>
+        )}>
+          <p>This sends the saved document&apos;s first-page image, including any sensitive information visible on it,
+            to OWL&apos;s configured AI gateway and its model provider. Only use a route you trust.</p>
+          <p>Use a page containing one check. Results are suggestions only: nothing is saved to Paperless,
+            no payment is confirmed, and no action is completed.</p>
+          <p>Suggested title format: Payee - Check #1234.</p>
+          <label>
+            <input
+              type="checkbox"
+              checked={trustCheckExtractionRouteOnConfirm}
+              onChange={(event) => setTrustCheckExtractionRouteOnConfirm(event.currentTarget.checked)}
+            />
+            Don&apos;t show this warning again on this device
+          </label>
+        </Modal>
+      ) : null}
       {conflict ? (
         <Modal title="Paperless changed while you were reviewing" onClose={() => setConflict(null)} footer={(
           <>

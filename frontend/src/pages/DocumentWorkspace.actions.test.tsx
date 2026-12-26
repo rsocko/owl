@@ -56,6 +56,7 @@ const {
   relationshipCandidatesMock,
   relationshipDismissalsMock,
   seriesContextMock,
+  seriesSuggestionsMock,
   recentSeriesDocumentsMock,
   addSeriesMembersMock,
   dismissRelationshipMock,
@@ -91,6 +92,7 @@ const {
   relationshipCandidatesMock: vi.fn(),
   relationshipDismissalsMock: vi.fn(),
   seriesContextMock: vi.fn(),
+  seriesSuggestionsMock: vi.fn(),
   recentSeriesDocumentsMock: vi.fn(),
   addSeriesMembersMock: vi.fn(),
   dismissRelationshipMock: vi.fn(),
@@ -105,7 +107,7 @@ const {
 vi.mock('../lib/api', async (importOriginal) => ({
   ...await importOriginal<typeof import('../lib/api')>(),
   endpoints: {
-    documentSources: { seriesContext: seriesContextMock, recentSeriesDocuments: recentSeriesDocumentsMock, addSeriesMembers: addSeriesMembersMock },
+    documentSources: { seriesContext: seriesContextMock, seriesSuggestions: seriesSuggestionsMock, recentSeriesDocuments: recentSeriesDocumentsMock, addSeriesMembers: addSeriesMembersMock },
     actionQueue: {
       status: statusMock,
       actions: actionsMock,
@@ -536,6 +538,7 @@ describe('DocumentWorkspace actions mode', () => {
     relationshipCandidatesMock.mockResolvedValue({ candidates: [] });
     relationshipDismissalsMock.mockResolvedValue({ document_ids: [] });
     seriesContextMock.mockResolvedValue({ correspondent_id: null, series: [] });
+    seriesSuggestionsMock.mockResolvedValue({ candidates: [], limited: false });
     recentSeriesDocumentsMock.mockResolvedValue([]);
     dismissRelationshipMock.mockResolvedValue({});
     restoreRelationshipMock.mockResolvedValue({});
@@ -893,7 +896,7 @@ describe('DocumentWorkspace actions mode', () => {
     expect(screen.queryByText(/Receipts are supporting evidence/)).not.toBeInTheDocument();
     expect(screen.queryByText('Receipt 405')).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'View Linked receipt' }));
-    expect(screen.getByRole('link', { name: 'PDF in new tab' })).toHaveAttribute('href', '/preview/303');
+    expect(screen.getByRole('link', { name: 'PDF in new tab' })).toHaveAttribute('href', '/preview/303#page=1&view=FitH');
     expect(screen.getByRole('link', { name: 'Open in OWL' })).toHaveAttribute('href', '/document-views/303');
     expect(await screen.findByRole('link', { name: 'Open in Paperless' })).toHaveAttribute(
       'href', 'https://paperless.test/documents/303/details',
@@ -933,11 +936,11 @@ describe('DocumentWorkspace actions mode', () => {
     }] });
     const workspace = renderWorkspace();
     fireEvent.click(await screen.findByText('Review documents (1 linked, 0 suggested)'));
-    expect(screen.getByText('Linked receipt').closest('article')).toHaveClass('payment-receipt-linked');
+    expect((await screen.findByText('Linked receipt')).closest('article')).toHaveClass('payment-receipt-linked');
     workspace.unmount();
     renderWorkspace();
     fireEvent.click(await screen.findByText('Review documents (1 linked, 0 suggested)'));
-    const card = screen.getByText('Linked receipt').closest('article')!;
+    const card = (await screen.findByText('Linked receipt')).closest('article')!;
     expect(card).toHaveClass('payment-receipt-linked');
     expect(within(card).getByText('Linked')).toBeInTheDocument();
   });
@@ -1386,9 +1389,9 @@ describe('DocumentWorkspace actions mode', () => {
     renderWorkspace();
     await screen.findByRole('heading', { name: 'Utility bill' });
     fireEvent.click(screen.getByRole('tab', { name: /^Related(?:,|$)/ }));
-    fireEvent.click(await screen.findByText('Choose or manage a series'));
+    fireEvent.click(await screen.findByText('Choose another series'));
     fireEvent.change(await screen.findByLabelText('Recurring series for current document'), { target: { value: 's1' } });
-    fireEvent.click(screen.getByRole('button', { name: 'Add document' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Confirm membership' }));
     await waitFor(() => expect(addSeriesMembersMock).toHaveBeenCalledWith('s1', [101]));
     expect(await screen.findByRole('link', { name: 'Utility statements' })).toHaveAttribute('href', '#/coverage/series/s1');
   });
@@ -1481,13 +1484,13 @@ describe('DocumentWorkspace actions mode', () => {
     })));
   });
 
-  it('offers the simplified relationship choices and preserves inferred notice direction', async () => {
+  it.each(['follows', 'supersedes'])('offers simplified choices and preserves inferred %s direction', async (inferredType) => {
     relationshipCandidatesMock.mockResolvedValue({
       candidates: [{
         document: { id: 202, title: 'Later notice', created: '2026-10-20', thumbnail_url: '/thumb/202', preview_url: '/preview/202' },
         suggested: true,
         recommendation: {
-          source_document_id: 202, target_document_id: 101, relationship_type: 'follows',
+          source_document_id: 202, target_document_id: 101, relationship_type: inferredType,
           confidence: 0.9, reason_codes: ['notice_stage_progression'], priority_adjustment: 12,
           priority_explanation: 'Later notice.',
         },
@@ -1505,7 +1508,6 @@ describe('DocumentWorkspace actions mode', () => {
       'Add to recurring series',
       'Possible duplicate',
       'Related document',
-      'Replacement / supersedes',
     ]);
     fireEvent.keyDown(relationshipType, { key: 'Escape', code: 'Escape' });
 
@@ -1513,7 +1515,7 @@ describe('DocumentWorkspace actions mode', () => {
     await waitFor(() => expect(createRelationshipMock).toHaveBeenCalledWith(expect.objectContaining({
       source_document_id: 202,
       target_document_id: 101,
-      relationship_type: 'follows',
+      relationship_type: inferredType,
     })));
   });
 
@@ -1538,11 +1540,9 @@ describe('DocumentWorkspace actions mode', () => {
     renderWorkspace();
     await screen.findByRole('heading', { name: 'Utility bill' });
     fireEvent.click(screen.getByRole('tab', { name: /^Related(?:,|$)/ }));
-    expect(await screen.findByText(/Possible series:/)).toHaveTextContent('Utility statements');
     await runDuplicateScan();
     const type = await screen.findByLabelText('Relationship type for Prior bill');
     await waitFor(() => expect(type.closest('.related-relationship-select')).toHaveTextContent('Possible duplicate'));
-    expect(screen.queryByText(/Possible series:/)).not.toBeInTheDocument();
     fireEvent.keyDown(type, { key: 'ArrowDown', code: 'ArrowDown' });
     fireEvent.click(screen.getByRole('option', { name: 'Add to recurring series' }));
     fireEvent.click(screen.getByRole('button', { name: 'Add to series' }));
@@ -1640,7 +1640,7 @@ describe('DocumentWorkspace actions mode', () => {
     expect(within(evidence).queryByText(/PAID tag ·/)).not.toBeInTheDocument();
     expect(within(evidence).queryByText('Obligation settled')).not.toBeInTheDocument();
     fireEvent.click(within(evidence).getByRole('button', { name: 'View Bill copy' }));
-    expect(await screen.findByRole('link', { name: 'PDF in new tab' })).toHaveAttribute('href', '/preview/202');
+    expect(await screen.findByRole('link', { name: 'PDF in new tab' })).toHaveAttribute('href', '/preview/202#page=1&view=FitH');
     fireEvent.click(screen.getByTitle('Close (Esc)'));
     expect(updateActionMock).not.toHaveBeenCalled();
     fireEvent.click(within(evidence).getByRole('button', { name: 'Mark done' }));

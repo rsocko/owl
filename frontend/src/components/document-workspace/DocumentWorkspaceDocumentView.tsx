@@ -9,6 +9,8 @@ import {
   type DocumentWorkspaceTab,
 } from '../DocumentWorkspace';
 import DocumentPreviewPane from './DocumentPreviewPane';
+import { SeriesReviewContext, useSeriesReview } from './seriesReview';
+import { usePaymentReview } from './paymentReview';
 
 export interface DocumentWorkspaceIdentity {
   id: number;
@@ -46,6 +48,8 @@ export default function DocumentWorkspaceDocumentView({
   children,
   countActions,
   relatedEvidence,
+  seriesRevision,
+  onReviewPayment,
   showCounts = false,
 }: {
   document: DocumentWorkspaceIdentity;
@@ -70,11 +74,32 @@ export default function DocumentWorkspaceDocumentView({
   children?: ReactNode;
   countActions?: readonly DocumentAction[];
   relatedEvidence?: readonly { document_id: number }[];
+  seriesRevision?: string;
+  onReviewPayment?: (actionId: number | null) => void;
   showCounts?: boolean;
 }) {
   const [counts, setCounts] = useState<{ documentId: number; related?: number[]; notes?: number; relatedError?: boolean; notesError?: boolean } | null>(null);
   const hasRelatedTab = tabs.some((tab) => tab.key === 'related');
   const hasNotesTab = tabs.some((tab) => tab.key === 'notes');
+  const seriesReview = useSeriesReview(document.id, showCounts && hasRelatedTab, seriesRevision);
+  const seriesNeedsReview = seriesReview.status === 'ready' && Boolean(seriesReview.result?.candidates.length);
+  const actionRevision = JSON.stringify(countActions?.map((action) => [
+    action.id, action.status, action.action_type, action.obligation_id, action.title, action.version,
+  ]) ?? null);
+  const paymentReview = usePaymentReview(document.id, showCounts && Boolean(onReviewPayment), actionRevision);
+  const paymentItems = paymentReview.result ? [
+    ...(paymentReview.result.document.needs_review || ['stale', 'source_unavailable'].includes(paymentReview.result.document.state)
+      ? [{ actionId: null, title: 'Document payment evidence', state: paymentReview.result.document.state, needsReview: paymentReview.result.document.needs_review }] : []),
+    ...paymentReview.result.actions.filter((item) => item.needs_review || ['stale', 'source_unavailable'].includes(item.state))
+      .map((item) => ({ actionId: item.action_id, title: item.title, state: item.state, needsReview: item.needs_review })),
+  ] : [];
+  const paymentCount = paymentItems.filter((item) => item.needsReview).length;
+  const reviewSummary = [
+    ...(seriesNeedsReview ? ['1 series decision to review'] : []),
+    ...(paymentCount ? [`${paymentCount} payment ${paymentCount === 1 ? 'review' : 'reviews'}`] : []),
+    ...(!seriesNeedsReview && (seriesReview.status === 'unavailable' || seriesReview.result?.limited) ? ['Series check needs attention'] : []),
+    ...(!paymentCount && (paymentItems.length > 0 || paymentReview.error) ? ['Payment status needs attention'] : []),
+  ].join(' · ');
   useEffect(() => {
     if (!showCounts) return;
     const controller = new AbortController();
@@ -133,15 +158,17 @@ export default function DocumentWorkspaceDocumentView({
   const countedTabs = showCounts ? tabs.map((tab) => {
     const count = tab.key === 'actions' ? countActions?.length : tab.key === 'related' ? relatedCount : tab.key === 'notes' ? currentCounts?.notes : undefined;
     const unavailable = tab.key === 'related' ? currentCounts?.relatedError : tab.key === 'notes' ? currentCounts?.notesError : false;
-    if (!count && !unavailable) return tab.key === 'actions' ? { ...tab, label: 'Actions', className: '' } : tab;
+    const review = tab.key === 'related' && seriesNeedsReview;
+    const payment = tab.key === 'actions' ? paymentCount : 0;
+    if (!count && !unavailable && !review && !payment) return tab.key === 'actions' ? { ...tab, label: 'Actions', className: '' } : tab;
     const label = tab.key === 'actions' ? 'Actions' : tab.key === 'related' ? 'Related' : 'Notes';
     const description = tab.key === 'actions' ? `${count} ${count === 1 ? 'action' : 'actions'}, ${openActions} open`
       : tab.key === 'related' ? `${count} linked ${count === 1 ? 'document' : 'documents'}`
         : `${count} ${count === 1 ? 'note' : 'notes'}`;
     return {
       ...tab,
-      label: <>{label}{count || unavailable ? <span className={`document-workspace-tab-count${tab.key === 'actions' ? openActions ? ' is-open' : ' is-resolved' : ''}`} title={unavailable ? 'Count unavailable; open the tab to retry.' : undefined} aria-hidden="true">{unavailable ? '!' : count}</span> : null}</>,
-      ariaLabel: unavailable ? `${label}, count unavailable` : `${label}, ${description}`,
+      label: <>{label}{count || unavailable ? <span className={`document-workspace-tab-count${tab.key === 'actions' ? openActions ? ' is-open' : ' is-resolved' : ''}`} title={unavailable ? 'Count unavailable; open the tab to retry.' : undefined} aria-hidden="true">{unavailable ? '!' : count}</span> : null}{review ? <span className="document-workspace-tab-count is-open" title="1 series decision to review" aria-hidden="true">1</span> : null}{payment ? <span className="document-workspace-tab-count is-open" title={`${payment} payment ${payment === 1 ? 'review' : 'reviews'}`} aria-hidden="true">{payment} payment</span> : null}</>,
+      ariaLabel: `${unavailable ? `${label}, count unavailable` : count ? `${label}, ${description}` : label}${review ? ', 1 series decision to review' : ''}${payment ? `, ${payment} payment ${payment === 1 ? 'review' : 'reviews'}` : ''}`,
       className: '',
     };
   }) : tabs;
@@ -159,6 +186,7 @@ export default function DocumentWorkspaceDocumentView({
   );
 
   return (
+    <SeriesReviewContext.Provider value={seriesReview}>
     <div className={`document-workspace-document${className ? ` ${className}` : ''}`}>
       <DocumentWorkspaceHeader
         className={headerClassName}
@@ -174,6 +202,20 @@ export default function DocumentWorkspaceDocumentView({
         ]}
         actions={headerActions}
       />
+      {showCounts && ((hasRelatedTab && (seriesNeedsReview || seriesReview.status === 'unavailable' || seriesReview.result?.limited)) || paymentItems.length > 0 || paymentReview.error) ? (
+        <details className="document-workspace-review-summary">
+          <summary>{reviewSummary}</summary>
+          {seriesNeedsReview ? <button type="button" className="btn ghost" onClick={() => onTabChange('related')}>Review series suggestion</button> : null}
+          {seriesReview.status === 'unavailable' ? <p role="status">Series suggestions unavailable. <button type="button" className="intake-series-link" onClick={seriesReview.refresh}>Retry</button></p> : null}
+          {seriesReview.result?.limited ? <p role="status">The series check was limited; other matches may exist.</p> : null}
+          {paymentItems.map((item) => <p key={item.actionId ?? 'document'}>
+            <button type="button" className="intake-series-link" onClick={() => onReviewPayment?.(item.actionId)}>
+              {item.needsReview ? 'Review payment' : 'Open payment status'}: {item.title}
+            </button>{' · '}{item.state === 'source_unavailable' ? 'Payment source unavailable' : item.state === 'stale' ? 'Results stale' : item.state.replaceAll('_', ' ')}
+          </p>)}
+          {paymentReview.error ? <p role="status">Payment review status unavailable. <button type="button" className="intake-series-link" onClick={paymentReview.retry}>Retry</button></p> : null}
+        </details>
+      ) : null}
       <DocumentWorkspaceBody
         className={bodyClassName}
         previewClassName={previewClassName}
@@ -198,5 +240,6 @@ export default function DocumentWorkspaceDocumentView({
       </DocumentWorkspaceBody>
       {footer}
     </div>
+    </SeriesReviewContext.Provider>
   );
 }

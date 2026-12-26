@@ -6,6 +6,7 @@ Environment variables:
     LLM_BASE_URL: Endpoint URL (default: local Ollama OpenAI compatibility API)
     LLM_API_KEY: Provider API key (the local default is non-secret)
     LLM_MODEL: Model identifier (default: phi3:mini)
+    LLM_VISION_MODEL: Optional image-capable model for check extraction
     LLM_TIMEOUT: Request timeout in seconds (default: 120)
 """
 
@@ -34,6 +35,7 @@ class LLMSettings(BaseSettings):
     base_url: str = "http://localhost:11434/v1"
     api_key: str = "local-development"
     model: str = "phi3:mini"
+    vision_model: str | None = None
     timeout: float = 120.0
     temperature: float = 0.1
 

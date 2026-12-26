@@ -7,7 +7,6 @@ import {
   FileClock,
   Minimize2,
   RefreshCw,
-  Save,
 } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useParams, useSearchParams } from 'react-router-dom';
@@ -18,9 +17,10 @@ import DocumentActionsTab from '../tabs/DocumentActionsTab';
 import DocumentNotesHistory from '../../DocumentNotesHistory';
 import DocumentMetadataTab from '../tabs/DocumentMetadataTab';
 import DocumentDetailsFields, { type MetadataCheck } from '../DocumentDetailsFields';
+import SaveSplitButton from '../SaveSplitButton';
 import useUnsavedWorkspaceWarning from '../useUnsavedWorkspaceWarning';
 import {
-  errorMessage, formatConflictValue, formatDate, initialMetadata, omitConflictField,
+  applyMetadataSuggestion, errorMessage, formatConflictValue, formatDate, initialMetadata, omitConflictField,
   optionName, sourceConflictDetails, sparseMetadataPatch,
   type Disposition, type IntakeCore, type IntakeSavePayload, type MetadataDraft,
   type PendingWriteConflict, type Suggestion, type TaxonomyKind, type TaxonomyValue,
@@ -125,8 +125,11 @@ export default function InboxWorkflow() {
   const [suggestions, setSuggestions] = useState<Suggestion[]>([]);
   const [suggestionSources, setSuggestionSources] = useState<Record<string, { available: boolean; error?: string | null }>>({});
   const [suggestionsCached, setSuggestionsCached] = useState(false);
+  const [suggestionsAvailable, setSuggestionsAvailable] = useState(false);
+  const [suggestionsStale, setSuggestionsStale] = useState(false);
   const [actions, setActions] = useState<IntakeAction[]>([]);
   const [selectedActionId, setSelectedActionId] = useState<number | null>(null);
+  const [paymentFocus, setPaymentFocus] = useState<{ actionId: number | null; revision: number } | null>(null);
   const [actionEditorDirty, setActionPanelDirty] = useState(false);
   const [noteDirty, setNoteDirty] = useState(false);
   const actionPanelDirty = actionEditorDirty || noteDirty;
@@ -154,10 +157,12 @@ export default function InboxWorkflow() {
   const queueButtonRefs = useRef(new Map<number, HTMLButtonElement>());
   const queueRequestId = useRef(0);
   const requestId = useRef(0);
+  const saveAndNext = useRef(false);
   const queueViewRef = useRef({ queueLength: queue.length, queueQuery, queueFilter, queueSort });
   queueViewRef.current = { queueLength: queue.length, queueQuery, queueFilter, queueSort };
 
   const dirty = useMemo(() => Boolean(metadata && baseline && JSON.stringify(metadata) !== JSON.stringify(baseline)), [baseline, metadata]);
+  const saving = ['save', 'file_only', 'confirm_and_file', 'resolve-conflict'].includes(busyKey);
   useUnsavedWorkspaceWarning(dirty || actionPanelDirty);
   const pendingActions = actions.filter((action) => !['completed', 'not_an_action', 'dismissed'].includes(action.status));
   const selectedQueueItem = queue.find((item) => item.id === selectedId);
@@ -255,6 +260,10 @@ export default function InboxWorkflow() {
     setBaseline(null);
     setAccountIdentifierClass('service_account');
     setSuggestions([]);
+    setSuggestionsCached(false);
+    setSuggestionsAvailable(false);
+    setSuggestionsStale(false);
+    setSuggestionSources({});
     setActions([]);
     setCoreError('');
     setSuggestionError('');
@@ -289,10 +298,14 @@ export default function InboxWorkflow() {
           suggestions: Suggestion[];
           suggestion_sources: Record<string, { available: boolean; error?: string | null }>;
           cached: boolean;
+          has_snapshot: boolean;
+          stale: boolean;
         };
         setSuggestions(result.suggestions);
         setSuggestionSources(result.suggestion_sources);
         setSuggestionsCached(result.cached);
+        setSuggestionsAvailable(result.has_snapshot);
+        setSuggestionsStale(result.stale);
       })
       .catch((error) => {
         if (requestId.current === currentRequest) setSuggestionError(errorMessage(error));
@@ -394,6 +407,7 @@ export default function InboxWorkflow() {
   };
 
   const activateDocument = (id: number) => {
+    setPaymentFocus(null);
     setPinnedFilteredId(null);
     setSelectedId(id);
     setFocusedId(id);
@@ -401,6 +415,7 @@ export default function InboxWorkflow() {
   };
 
   const selectDocument = (id: number) => {
+    if (saving) return;
     if (actionPanelDirty) {
       showToast('Save or discard action edits before opening another document.', 'error');
       return;
@@ -485,18 +500,15 @@ export default function InboxWorkflow() {
       }
       return;
     }
-    setMetadata({
-      ...metadata,
-      [suggestion.field]: suggestion.field === 'tags'
-        ? Array.from(new Set([...metadata.tags, String(suggestion.id)]))
-        : suggestion.id != null ? String(suggestion.id) : suggestion.value || suggestion.name,
-    });
+    setMetadata(applyMetadataSuggestion(metadata, suggestion));
   };
 
-  const performSave = async (payload: IntakeSavePayload) => {
+  const performSave = async (payload: IntakeSavePayload, advance = false) => {
     if (!core) return;
     const currentIndex = queue.findIndex((item) => item.id === core.document.id);
     const nextDocument = queue[currentIndex + 1] || queue[currentIndex - 1];
+    const visibleIndex = filteredQueue.findIndex((item) => item.id === core.document.id);
+    const nextVisible = visibleIndex >= 0 ? filteredQueue[visibleIndex + 1] : undefined;
     try {
       const response = await endpoints.intake.saveDocument(
         core.document.id,
@@ -510,7 +522,7 @@ export default function InboxWorkflow() {
         response.warnings?.length ? 'error' : 'success',
       );
       const refreshedQueue = await loadQueue(
-        Math.max(1, Math.ceil(queue.length / QUEUE_PAGE_SIZE)),
+        Math.max(1, Math.ceil(queue.length / QUEUE_PAGE_SIZE)) + (advance && !nextVisible && nextQueueCursor ? 1 : 0),
         queueQuery,
         queueFilter,
         queueSort,
@@ -525,6 +537,17 @@ export default function InboxWorkflow() {
           setSelectedId(null);
           updateUrl(null);
           setCore(null);
+        }
+      } else if (advance && (nextVisible || nextQueueCursor)) {
+        const refreshedIndex = refreshedQueue.findIndex((item) => item.id === core.document.id);
+        const target = nextVisible
+          ? refreshedQueue.find((item) => item.id === nextVisible.id)
+          : refreshedIndex >= 0 ? refreshedQueue[refreshedIndex + 1] : undefined;
+        if (target) {
+          activateDocument(target.id);
+        } else {
+          await loadDocument(core.document.id);
+          showToast('Changes saved, but the next document is unavailable. Refresh the queue and try again.', 'error');
         }
       } else {
         const refreshedCurrent = refreshedQueue.find((item) => item.id === core.document.id);
@@ -552,8 +575,9 @@ export default function InboxWorkflow() {
     }
   };
 
-  const save = async (disposition: Disposition) => {
+  const save = async (disposition: Disposition, advance = false) => {
     if (!core || !metadata || !baseline) return;
+    saveAndNext.current = advance;
     setBusyKey(disposition);
     try {
       const patches = sparseMetadataPatch(metadata, baseline, core, accountIdentifierClass);
@@ -565,7 +589,7 @@ export default function InboxWorkflow() {
           ? Object.fromEntries(pendingActions.map((action) => [action.id, action.version]))
           : {},
         initiated_by: 'owl-intake-review',
-      });
+      }, advance);
     } catch (error) {
       showToast(errorMessage(error), 'error');
     } finally {
@@ -590,7 +614,7 @@ export default function InboxWorkflow() {
         expected_modified: writeConflict.details.current_modified,
         metadata: metadataPatch,
         base_metadata: basePatch,
-      });
+      }, saveAndNext.current);
     } finally {
       setBusyKey('');
     }
@@ -659,11 +683,15 @@ export default function InboxWorkflow() {
           suggestions: Suggestion[];
           suggestion_sources: Record<string, { available: boolean; error?: string | null }>;
           cached: boolean;
+          has_snapshot: boolean;
+          stale: boolean;
         };
         if (requestId.current !== currentRequest) return;
         setSuggestions(response.suggestions);
         setSuggestionSources(response.suggestion_sources);
         setSuggestionsCached(response.cached);
+        setSuggestionsAvailable(response.has_snapshot);
+        setSuggestionsStale(response.stale);
       } catch (error) {
         if (requestId.current === currentRequest) setSuggestionError(errorMessage(error));
       } finally {
@@ -709,7 +737,12 @@ export default function InboxWorkflow() {
         setSuggestions(response.suggestions);
         setSuggestionSources(response.suggestion_sources);
         setSuggestionsCached(false);
+        setSuggestionsAvailable(true);
+        setSuggestionsStale(false);
         setSuggestionError('');
+      } else if (suggestionsAvailable && response.core.document.modified !== core.document.modified) {
+        setSuggestionsCached(true);
+        setSuggestionsStale(true);
       }
       ocrSummary.reload();
       setRelationshipRefreshKey((current) => current + 1);
@@ -722,7 +755,7 @@ export default function InboxWorkflow() {
   };
 
   const previewUrl = selectedId
-    ? `${core?.preview_url || `/api/statements/documents/${selectedId}/preview`}#page=1&zoom=page-fit`
+    ? `${core?.preview_url || `/api/statements/documents/${selectedId}/preview`}#page=1&view=FitH`
     : '';
   const title = metadata?.title || core?.document.title || selectedQueueItem?.title || 'Loading document…';
   const analysisLabel = core?.analysis.status === 'fresh'
@@ -840,6 +873,7 @@ export default function InboxWorkflow() {
                   else queueButtonRefs.current.delete(item.id);
                 }}
                 type="button"
+                disabled={saving}
                 className={`intake-queue-item${item.id === selectedId ? ' active' : ''}`}
                 aria-current={item.id === selectedId ? 'true' : undefined}
                 onFocus={() => setFocusedId(item.id)}
@@ -891,7 +925,17 @@ export default function InboxWorkflow() {
               }}
               activeTab={tab}
               showCounts
+              seriesRevision={`${core?.document.modified ?? ''}:${relationshipRefreshKey}`}
               countActions={loadingActions || actionError ? undefined : actions.filter((action) => action.document_id === selectedId)}
+              onReviewPayment={(actionId) => {
+                if (actionPanelDirty) {
+                  showToast('Save or discard action edits before reviewing payment.', 'error');
+                  return;
+                }
+                if (actionId !== null) setSelectedActionId(actionId);
+                setPaymentFocus((current) => ({ actionId, revision: (current?.revision ?? 0) + 1 }));
+                chooseTab('actions');
+              }}
               onTabChange={(value) => chooseTab(value as ReviewTab)}
               headerClassName="intake-document-header"
               titleClassName="intake-document-title"
@@ -940,10 +984,11 @@ export default function InboxWorkflow() {
                     loadingCore || !core || !metadata ? <SkeletonLoader variant="detail-panel" /> : (
                       <DocumentMetadataTab>
                       <DocumentDetailsFields
-                        core={{ ...core, write_enabled: core.write_enabled && busyKey !== 'refresh' }} metadata={metadata} setMetadata={setMetadata}
+                        core={{ ...core, write_enabled: core.write_enabled && !saving && busyKey !== 'refresh' }} metadata={metadata} setMetadata={setMetadata}
                         accountIdentifierClass={accountIdentifierClass} setAccountIdentifierClass={setAccountIdentifierClass}
                         suggestions={suggestions} suggestionSources={suggestionSources}
-                        suggestionsCached={suggestionsCached} loadingSuggestions={loadingSuggestions}
+                        suggestionsCached={suggestionsCached} suggestionsAvailable={suggestionsAvailable}
+                        suggestionsStale={suggestionsStale} loadingSuggestions={loadingSuggestions}
                         suggestionError={suggestionError} busyKey={busyKey}
                         createTaxonomy={createTaxonomy} applySuggestion={applySuggestion}
                         onRefreshSuggestions={(check) => void refreshAnalysis(check)}
@@ -957,7 +1002,8 @@ export default function InboxWorkflow() {
                       documentId={selectedId}
                       actions={actions}
                       selectedActionId={selectedActionId}
-                      onSelectAction={setSelectedActionId}
+                      onSelectAction={(id) => { setPaymentFocus(null); setSelectedActionId(id); }}
+                      paymentFocus={paymentFocus}
                       busy={Boolean(busyKey)}
                       error={actionError}
                       loading={loadingActions}
@@ -1003,7 +1049,12 @@ export default function InboxWorkflow() {
                 {core && !core.write_enabled ? <span className="intake-write-warning">Paperless writes are disabled.</span> : null}
               </div>
               <div className="intake-footer-actions">
-                <Button disabled={!core?.write_enabled || Boolean(busyKey) || actionPanelDirty} onClick={() => void save('save')}><Save size={16} /> Save changes</Button>
+                <SaveSplitButton
+                  disabled={!core?.write_enabled || Boolean(busyKey) || actionPanelDirty}
+                  canNext={filteredQueue.findIndex((item) => item.id === selectedId) >= 0
+                    && (filteredQueue.findIndex((item) => item.id === selectedId) < filteredQueue.length - 1 || Boolean(nextQueueCursor))}
+                  onSave={(choice) => void save('save', choice === 'next')}
+                />
                 {pendingActions.length ? (
                   <>
                     <Button disabled={!core?.write_enabled || Boolean(busyKey) || actionPanelDirty} onClick={() => void save('file_only')}><FileCheck2 size={16} /> File only</Button>

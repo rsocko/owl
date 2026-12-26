@@ -123,15 +123,39 @@ without excluding older recurring documents.
 
 Use **Add to recurring series** to add the current document and a candidate to a
 reviewed series in Sources. A series already containing either document is suggested
-when unambiguous; review it before adding. A different-period related suggestion
-already in one reviewed series can also suggest that series for the current document.
-The compact series summary shows recent members for preview and links to the full
-series; no membership is added without confirmation. Existing memberships in another series
-must be resolved in the Sources membership editor. The Related tab also shows the
+when unambiguous; review it before adding. Separately, **Recurring series**
+suggests matches for the current document using a matching masked account identifier
+or a matching document type and normalized title. Conflicting known account identifiers
+or document types do not match. These are suggestions, not proof: choose **Confirm
+membership**, **Choose another series**, or **Dismiss suggestion**. Dismissal applies
+to that candidate and is reconsidered when the relevant evidence changes. The check
+uses a bounded sample and reports when it is limited or unavailable.
+
+The review summary and a separate Related-tab badge flag a series decision even when
+another tab is open; the existing Related count still means linked documents. The
+same summary links to known payment candidates and conflicts, including the relevant
+PAY action or document-level evidence. A separate payment badge is not an action
+count. Payment results that are stale or unavailable are labeled accordingly;
+opening a document does not start a financial search.
+compact series summary shows recent members and links to the full series. Existing
+memberships in another series must be resolved in the Sources membership editor. The Related tab also shows the
 current document's reviewed series and links to its full history. Create and manage
 series in Sources. **Related document** is the general-purpose link; OWL can retain a
 more specific inferred relationship, such as a later notice or supporting evidence.
-Use **Replacement / supersedes** when the new document explicitly replaces the old one.
+
+Membership and coverage are separate. After confirming membership, **Choose period**
+shows a timeline of periods from confirmed, actively monitored expectations near the
+document date. Select an expectation if needed, navigate earlier or later periods,
+and select a period before confirming it explicitly. Coverage states use the current
+date; selecting a period does not automatically confirm it. If other documents are already assigned to it, compare
+or check for possible duplicates and choose the primary document; all remain in the
+series and coverage counts the period once. A changed primary or set of assigned
+documents requires refreshing and reviewing again. Neither choice deletes a document
+or changes expectation policy.
+
+**Compare documents** opens both actual PDF previews side by side, with available
+key metadata below. Missing previews and metadata are reported independently. Comparing
+does not automatically compare file contents, prove a duplicate, or change membership.
 
 Select **Payment receipt / evidence** to link each receipt to the invoice. OWL
 stores the relationship and attempts to project it to Paperless. Linking evidence
@@ -160,6 +184,131 @@ prevent matches from appearing. Exact duplicate invoice actions are consolidated
 when the existing conservative invoice identity requirements are met.
 
 ### Check for payment
+
+#### Extract handwritten check details
+
+In a document's **Details** tab, choose **Extract check details** and confirm
+**Send first page to AI**. To skip this confirmation in future on the same
+device, select **Don't show this warning again on this device** before sending.
+OWL renders the saved PDF's first page and sends its image to the configured
+OpenAI-compatible gateway (`LLM_BASE_URL` / `LLM_API_KEY`). Use a trusted route:
+the image includes any visible sensitive information.
+Set `LLM_VISION_MODEL` to a vision-capable model available through that gateway,
+or use a vision-capable `LLM_MODEL`. This workflow does not use text-only OCR
+to guess handwriting and does not change the stored OCR text.
+
+The request sends a high-detail page image with check-reading instructions and
+structured JSON output, not a conversational agent task. It omits both tool
+definitions and `tool_choice` (Azure can reject `tool_choice` without tools)
+and sends Bifrost's empty `x-bf-mcp-include-clients` and
+`x-bf-mcp-include-tools` filters to opt this request out of automatic MCP
+injection. This does not change MCP access for other OWL workflows. See
+[Bifrost request-level tool filtering](https://docs.getbifrost.ai/mcp/filtering).
+After deployment, verify the provider request in Bifrost has no injected
+Paperless MCP tools or server instructions; older gateways or proxies may
+require configuration changes if they do not honor these filters.
+
+Use a first page containing one check or check copy. Results appear as
+**Suggested** values below title, correspondent, document date, Document Amount
+(or an existing numeric Amount / Check Amount field),
+and an existing editable **Check Number** (or **Cheque Number**) field.
+The suggested title is `{payee} - Check #{number}` only when both are legible.
+Check numbers are best stored in a text field to preserve leading zeroes.
+Missing custom fields are reported rather than created automatically.
+
+Choose suggestions individually, review the scan, and **Save changes** to apply
+your draft through the normal metadata conflict checks. A new correspondent is
+created only when you explicitly choose its `(new)` suggestion. Unclear fields
+are not suggested; conflicting numeric/written amounts suppress the amount
+suggestion. Date differences and an unverified written amount are called out
+for review. Issued/received/unknown direction is advisory, not an automatic tag.
+For received checks, a legible payer is suggested as the correspondent.
+The name read from the check remains visible alongside up to three possible
+matches from existing correspondents. Similarity is not proof of identity:
+compare the choices with the check before selecting one. Selecting an existing
+match updates the draft; it does not create a correspondent.
+
+Check identification is separate from field legibility: an identifiable check
+can produce partial suggestions even when its payee or number is unreadable.
+An AI response saying it could not identify one check is not a gateway failure
+or proof that the page contains no check; review the image and scan quality.
+
+Extraction does not create an action, confirm payment, or mark anything done.
+A written check copy is evidence of issuance, not proof that the payment cleared.
+After saving, use the existing payment-evidence workflow to review transaction
+matches.
+
+##### Layout hints and OCR zones
+
+The vision prompt includes approximate label/layout hints for the date, number,
+payee, and amount lines, but reads the entire first page. No template setup in
+Paperless is required, and this workflow does not currently consume reusable
+zone templates. Handwritten fields are read independently rather than inferring
+one amount from the other or guessing from a fixed position.
+
+For consistently repeated check layouts, optional field-labeled regions could
+provide larger close-ups and reduce irrelevant context. Regions should be
+relative to the check's edges, not the PDF page, with generous padding above
+and below each printed line to retain off-line handwriting. They should
+accompany the whole-check image and use reviewer-confirmed positions, since
+scan offsets, rotation, receipt margins, and different check stock make fixed
+crops brittle. The current prompt also explicitly allows handwriting to extend
+beyond printed boxes and baselines.
+A reusable zone editor is a separate enhancement, not part of this extraction
+workflow.
+
+##### Troubleshooting check extraction
+
+Extraction streams its actual stages (Paperless loading, page rendering, AI
+request, response validation, and suggestion matching). An elapsed timer and
+five-second connection heartbeats keep long requests visible. The AI stage
+shows the selected model and gateway hostname: OWL uses `LLM_VISION_MODEL` when
+set, otherwise `LLM_MODEL`. Bifrost's allowed-model list does not choose the
+model for OWL.
+
+An AI request has an absolute timeout of at most 90 seconds (`LLM_TIMEOUT` can
+reduce it), and the entire extraction has a 120-second deadline. A dropped
+connection or incomplete stream is an error, never a successful extraction.
+Nothing is retried automatically or saved on failure.
+
+Errors distinguish connection/DNS/TLS failures, timeouts, authentication or
+model-access denial, missing models/endpoints, quota, unsupported image input,
+and other rejected requests. Expand **Diagnostic details** for the model,
+gateway, upstream HTTP status, and OWL log reference. Search the OWL container
+logs for that reference and inspect the corresponding Bifrost request; a
+gateway request ID is included when supplied by the gateway. Provider response
+text, prompts, images, and API keys are not copied into these diagnostics.
+
+Check the settings **in the running OWL container**, not just on your host.
+For example, this command reports the model selection without printing keys:
+replace `doc-intelligence-hub` with your actual container name (for example,
+`owl`) if different.
+
+```bash
+docker exec doc-intelligence-hub python -c "from doc_intelligence_hub.core.llm import get_llm_settings; from urllib.parse import urlsplit; s=get_llm_settings(); print('Gateway host:', urlsplit(s.base_url).hostname); print('LLM_MODEL:', s.model); print('LLM_VISION_MODEL:', s.vision_model); print('API key configured:', bool(s.api_key) and s.api_key != 'local-development')"
+```
+
+For a Bifrost virtual key that permits Azure `gpt-4o-mini`, use the corresponding
+gateway model identifier in `LLM_VISION_MODEL` (Bifrost supports provider-agnostic
+`gpt-4o-mini` routing through the virtual key). Ensure the virtual key permits
+that model **and** the Azure provider key/deployment supports it. The provider's
+allowlist and the virtual key's allowlist are separate. `gpt-4o` also supports
+images but must be explicitly permitted on the virtual key before using it.
+
+Every fallback on the selected Bifrost route must also accept image input.
+A text-only fallback such as `ollama/llama3.2:3b` will reject this request and
+can obscure the original Azure failure. Inspect the routing events as well as
+the final provider error; after a fallback, the log may be listed under Ollama
+rather than the Azure model OWL requested. Use no fallback or a permitted
+vision-capable fallback for this route.
+
+`LLM_API_KEY` must be the client credential accepted by the gateway, not a
+provider key copied from Azure. Bifrost supports virtual keys via the existing
+`Authorization: Bearer` header. Restart/recreate the OWL container after changing
+its environment. Do not paste keys or personal document contents into logs,
+issues, or chat. See [Bifrost virtual-key documentation](https://docs.getbifrost.ai/features/governance/virtual-keys).
+
+#### Search transaction evidence
 
 Action Review shows **Check for payment** for eligible `PAY` actions with a payee,
 amount, obligation, and due or bill date. OWL asks Tyrion Bill Matching to search only

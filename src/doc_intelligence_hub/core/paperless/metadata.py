@@ -38,7 +38,6 @@ class MetadataFieldKey(str, Enum):
     EOB_ANALYZED = "eob_analyzed"
     RELATED_DOCUMENTS = "related_documents"
     RELATIONSHIP_SUMMARY = "relationship_summary"
-    OBLIGATION_RELATED_DOCUMENTS = "obligation_related_documents"
     OBLIGATION_ID = "obligation_id"
     OBLIGATION_ROLE = "obligation_role"
 
@@ -282,7 +281,7 @@ _REGISTRY_ENTRIES = (
     ),
     _spec(
         MetadataFieldKey.RELATED_DOCUMENTS,
-        "OWL Related Documents",
+        "Related Documents",
         PaperlessFieldType.DOCUMENT_LINK,
         MetadataNormalization.DOCUMENT_LINK,
         projection_policy=_OPERATIONAL,
@@ -296,15 +295,6 @@ _REGISTRY_ENTRIES = (
         MetadataNormalization.TEXT,
         projection_policy=_OPERATIONAL,
         write_policy=MetadataWritePolicy.DISABLED,
-    ),
-    _spec(
-        MetadataFieldKey.OBLIGATION_RELATED_DOCUMENTS,
-        "Related Documents",
-        PaperlessFieldType.DOCUMENT_LINK,
-        MetadataNormalization.DOCUMENT_LINK,
-        projection_policy=_OPERATIONAL,
-        create_policy=_CREATE,
-        create_type=PaperlessFieldType.DOCUMENT_LINK,
     ),
     _spec(
         MetadataFieldKey.OBLIGATION_ID,

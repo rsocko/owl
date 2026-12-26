@@ -72,6 +72,7 @@ from doc_intelligence_hub.modules.action_queue.obligations import (
     linked_documents,
     manually_link_actions,
     manually_link_document,
+    process_manual_relationship_intents,
     replace_action_source,
     suggest_related_actions,
     sync_obligation_status,
@@ -2409,6 +2410,14 @@ async def link_action_document(
             db.commit()
         primary.version = (primary.version or 1) + 1
         db.commit()
+        try:
+            process_manual_relationship_intents(db)
+        except Exception as exc:
+            logger.exception("Could not sync saved manual relationship")
+            raise HTTPException(
+                status_code=503,
+                detail="Link saved, but document relationship synchronization is pending.",
+            ) from exc
         db.refresh(primary)
         projection_ids = obligation_projection_document_ids(
             db,
@@ -2447,6 +2456,14 @@ async def unlink_action_document(
 
         primary.version = (primary.version or 1) + 1
         db.commit()
+        try:
+            process_manual_relationship_intents(db)
+        except Exception as exc:
+            logger.exception("Could not sync removed manual relationship")
+            raise HTTPException(
+                status_code=503,
+                detail="Unlink saved, but document relationship synchronization is pending.",
+            ) from exc
         for restored in restored_actions:
             await sync_action_status(
                 db,
@@ -2476,6 +2493,7 @@ async def reconcile_obligation_projections(request: Request) -> dict[str, Any]:
     init_db()
     db = get_session()
     try:
+        process_manual_relationship_intents(db)
         document_ids = obligation_projection_document_ids(db)
         return await _project_obligation_documents(request, db, document_ids)
     finally:

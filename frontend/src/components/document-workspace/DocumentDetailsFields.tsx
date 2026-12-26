@@ -1,5 +1,5 @@
 import { Check, ChevronRight, Pencil, Plus, RefreshCw, Search, X } from 'lucide-react';
-import { useEffect, useRef, useState, type Dispatch, type ReactNode, type SetStateAction } from 'react';
+import { useEffect, useId, useRef, useState, type Dispatch, type ReactNode, type SetStateAction } from 'react';
 import CurrencyInput from '../CurrencyInput';
 import { ACCOUNT_IDENTIFIER_CLASSES, type AccountIdentifierClass } from '../../lib/accountIdentifier';
 import { formatUsdCurrency } from '../../lib/currency';
@@ -64,16 +64,19 @@ function SuggestionLinks({
   suggestions,
   busy,
   onApply,
+  customFieldId,
 }: {
   field: Suggestion['field'];
   suggestions: Suggestion[];
   busy: boolean;
   onApply: (suggestion: Suggestion) => void;
+  customFieldId?: number;
 }) {
-  const matches = suggestions.filter((suggestion) => suggestion.field === field);
+  const matches = suggestions.filter((suggestion) => suggestion.field === field
+    && (field !== 'custom_fields' || suggestion.id === customFieldId));
   if (!matches.length) return null;
   return (
-    <div className="intake-field-suggestions" aria-label={`Suggestions for ${field.replace('_', ' ')}`}>
+    <div className="intake-field-suggestions" aria-label={`Suggestions for ${field === 'custom_fields' ? matches[0].label || 'document field' : field.replace('_', ' ')}`}>
       <span>Suggested:</span>
       {matches.map((suggestion) => (
         <button
@@ -81,9 +84,10 @@ function SuggestionLinks({
           key={`${suggestion.source}-${suggestion.id ?? suggestion.name}`}
           disabled={busy}
           onClick={() => onApply(suggestion)}
-          title={suggestion.source === 'paperless_ai' ? 'Paperless AI suggestion' : 'Paperless suggestion'}
+          title={suggestion.source === 'check_extraction' ? 'OWL check extraction suggestion'
+            : suggestion.source === 'paperless_ai' ? 'Paperless AI suggestion' : 'Paperless suggestion'}
         >
-          {suggestion.name}{suggestion.create ? ' (new)' : ''}
+          {suggestion.name}{suggestion.create ? ' (new)' : suggestion.possible_match ? ' (possible match)' : ''}
         </button>
       ))}
     </div>
@@ -105,14 +109,35 @@ function CreatableCombobox({
   onChange: (value: string) => void;
   onCreate: (name: string) => Promise<void>;
 }) {
+  const listboxId = useId();
   const [query, setQuery] = useState('');
   const [open, setOpen] = useState(false);
   const [creating, setCreating] = useState(false);
+  const [activeIndex, setActiveIndex] = useState(-1);
   const selected = values.find((item) => String(item.id) === value);
   const filtered = values
     .filter((item) => item.name.toLocaleLowerCase().includes(query.toLocaleLowerCase()))
     .slice(0, 30);
   const exact = values.some((item) => item.name.trim().toLocaleLowerCase() === query.trim().toLocaleLowerCase());
+  const canCreate = Boolean(query.trim() && !exact);
+  const optionCount = filtered.length + Number(canCreate);
+  const optionId = (index: number) => `${listboxId}-option-${index}`;
+  const chooseValue = (item: TaxonomyValue) => {
+    onChange(String(item.id));
+    setQuery('');
+    setActiveIndex(-1);
+    setOpen(false);
+  };
+  const createValue = () => {
+    if (creating || !canCreate) return;
+    setCreating(true);
+    void onCreate(query.trim()).finally(() => {
+      setCreating(false);
+      setOpen(false);
+      setQuery('');
+      setActiveIndex(-1);
+    });
+  };
   return (
     <div className="intake-field intake-combobox">
       <label>
@@ -122,24 +147,61 @@ function CreatableCombobox({
           <input
             role="combobox"
             aria-label={label}
+            aria-autocomplete="list"
+            aria-controls={listboxId}
+            aria-activedescendant={open && activeIndex >= 0 ? optionId(activeIndex) : undefined}
             aria-expanded={open}
-            aria-controls={`${label.replaceAll(' ', '-').toLowerCase()}-options`}
+            aria-haspopup="listbox"
             value={open ? query : selected?.name || ''}
             placeholder={`Search ${label.toLowerCase()}…`}
             disabled={disabled}
             onFocus={() => {
               setQuery('');
+              setActiveIndex(-1);
               setOpen(true);
             }}
             onChange={(event) => {
               setQuery(event.target.value);
+              setActiveIndex(-1);
               setOpen(true);
             }}
             onBlur={(event) => {
               const input = event.currentTarget;
-              window.setTimeout(() => { if (document.activeElement !== input) setOpen(false); }, 120);
+              window.setTimeout(() => {
+                if (document.activeElement !== input) {
+                  setOpen(false);
+                  setActiveIndex(-1);
+                }
+              }, 120);
             }}
             onClick={() => setOpen(true)}
+            onKeyDown={(event) => {
+              if ((event.key === 'ArrowDown' || event.key === 'ArrowUp') && open && optionCount) {
+                event.preventDefault();
+                const direction = event.key === 'ArrowDown' ? 1 : -1;
+                setActiveIndex((current) => {
+                  if (current < 0) return direction > 0 ? 0 : optionCount - 1;
+                  return (current + direction + optionCount) % optionCount;
+                });
+              } else if (
+                event.key === 'Enter'
+                && open
+                && !creating
+                && optionCount
+                && (query.trim() || activeIndex >= 0)
+              ) {
+                event.preventDefault();
+                let index = activeIndex;
+                if (index < 0) index = filtered.length ? 0 : canCreate ? filtered.length : -1;
+                if (index >= 0 && index < filtered.length) chooseValue(filtered[index]);
+                else if (index === filtered.length && canCreate) createValue();
+              } else if (event.key === 'Escape' && open) {
+                event.preventDefault();
+                setOpen(false);
+                setQuery('');
+                setActiveIndex(-1);
+              }
+            }}
           />
           {value ? (
             <button
@@ -155,18 +217,17 @@ function CreatableCombobox({
         </div>
       </label>
       {open ? (
-        <div className="intake-combobox-menu" id={`${label.replaceAll(' ', '-').toLowerCase()}-options`} role="listbox">
-          {filtered.map((item) => (
+        <div className="intake-combobox-menu" id={listboxId} role="listbox">
+          {filtered.map((item, index) => (
             <button
               type="button"
               role="option"
-              aria-selected={String(item.id) === value}
+              id={optionId(index)}
+              aria-selected={activeIndex === index}
+              className={activeIndex === index ? 'is-active' : undefined}
               key={item.id}
               onMouseDown={(event) => event.preventDefault()}
-              onClick={() => {
-                onChange(String(item.id));
-                setOpen(false);
-              }}
+              onClick={() => chooseValue(item)}
             >
               <span>{item.name}</span>
               {String(item.id) === value ? <Check size={16} /> : null}
@@ -175,16 +236,13 @@ function CreatableCombobox({
           {query.trim() && !exact ? (
             <button
               type="button"
-              className="intake-create-option"
+              id={optionId(filtered.length)}
+              role="option"
+              aria-selected={activeIndex === filtered.length}
+              className={`intake-create-option${activeIndex === filtered.length ? ' is-active' : ''}`}
               disabled={creating}
               onMouseDown={(event) => event.preventDefault()}
-              onClick={() => {
-                setCreating(true);
-                void onCreate(query.trim()).finally(() => {
-                  setCreating(false);
-                  setOpen(false);
-                });
-              }}
+              onClick={createValue}
             >
               <Plus size={16} />
               {creating ? 'Creating…' : `Create “${query.trim()}”`}
@@ -210,28 +268,47 @@ function TagPicker({
   onChange: (values: string[]) => void;
   onCreate: (name: string) => Promise<void>;
 }) {
+  const listboxId = useId();
   const [query, setQuery] = useState('');
   const [open, setOpen] = useState(false);
   const [creating, setCreating] = useState(false);
+  const [activeIndex, setActiveIndex] = useState(-1);
   const available = values
     .filter((tag) => !selectedIds.includes(String(tag.id)))
     .filter((tag) => tag.name.toLocaleLowerCase().includes(query.toLocaleLowerCase()))
     .slice(0, 40);
   const exact = values.some((tag) => tag.name.trim().toLocaleLowerCase() === query.trim().toLocaleLowerCase());
-  const renderOption = (tag: TaxonomyValue) => {
+  const canCreate = Boolean(query.trim() && !exact);
+  const optionCount = available.length + Number(canCreate);
+  const optionId = (index: number) => `${listboxId}-option-${index}`;
+  const chooseTag = (tag: TaxonomyValue) => {
+    onChange([...selectedIds, String(tag.id)]);
+    setQuery('');
+    setActiveIndex(-1);
+  };
+  const createTag = () => {
+    if (creating || !canCreate) return;
+    setCreating(true);
+    void onCreate(query.trim()).finally(() => {
+      setCreating(false);
+      setOpen(false);
+      setQuery('');
+      setActiveIndex(-1);
+    });
+  };
+  const renderOption = (tag: TaxonomyValue, index?: number) => {
     const hierarchy = tagHierarchy(tag.name);
     const colour = normalizeTagColour(tag);
     return (
       <button
         type="button"
         role="option"
-        aria-selected="false"
+        id={index == null ? undefined : optionId(index)}
+        aria-selected={index != null && activeIndex === index}
+        className={index != null && activeIndex === index ? 'is-active' : undefined}
         key={tag.id}
         onMouseDown={(event) => event.preventDefault()}
-        onClick={() => {
-          onChange([...selectedIds, String(tag.id)]);
-          setQuery('');
-        }}
+        onClick={() => chooseTag(tag)}
       >
         <i style={{ backgroundColor: colour || undefined }} />
         <span className="intake-tag-option">
@@ -279,6 +356,9 @@ function TagPicker({
           <input
             role="combobox"
             aria-label="Add tag"
+            aria-autocomplete="list"
+            aria-controls={listboxId}
+            aria-activedescendant={open && query.trim() && activeIndex >= 0 ? optionId(activeIndex) : undefined}
             aria-expanded={open}
             value={query}
             placeholder="Find or create a tag…"
@@ -286,6 +366,7 @@ function TagPicker({
             onFocus={() => setOpen(true)}
             onChange={(event) => {
               setQuery(event.target.value);
+              setActiveIndex(-1);
               setOpen(true);
             }}
             onBlur={(event) => {
@@ -293,35 +374,53 @@ function TagPicker({
               window.setTimeout(() => { if (document.activeElement !== input) setOpen(false); }, 120);
             }}
             onClick={() => setOpen(true)}
+            onKeyDown={(event) => {
+              if ((event.key === 'ArrowDown' || event.key === 'ArrowUp') && query.trim() && optionCount) {
+                event.preventDefault();
+                const direction = event.key === 'ArrowDown' ? 1 : -1;
+                setActiveIndex((current) => {
+                  if (current < 0) return direction > 0 ? 0 : optionCount - 1;
+                  return (current + direction + optionCount) % optionCount;
+                });
+              } else if (event.key === 'Enter' && query.trim()) {
+                event.preventDefault();
+                let index = activeIndex;
+                if (index < 0) index = available.length ? 0 : canCreate ? available.length : -1;
+                if (index >= 0) {
+                  if (index < available.length) chooseTag(available[index]);
+                  else createTag();
+                }
+              } else if (event.key === 'Escape' && open) {
+                event.preventDefault();
+                setOpen(false);
+                setActiveIndex(-1);
+              }
+            }}
           />
         </div>
         {open ? (
-          <div className="intake-combobox-menu" role="listbox">
+          <div className="intake-combobox-menu" id={listboxId} role="listbox">
             {query.trim() ? available.map(renderOption) : (
               <>
-                {available.filter((tag) => !tagHierarchy(tag.name).parents.length).map(renderOption)}
+                {available.filter((tag) => !tagHierarchy(tag.name).parents.length).map((tag) => renderOption(tag))}
                 {roots.map((root) => (
                   <details key={root} onMouseDown={(event) => event.preventDefault()}>
                     <summary>{root}</summary>
-                    {available.filter((tag) => tagHierarchy(tag.name).parents[0] === root).map(renderOption)}
+                    {available.filter((tag) => tagHierarchy(tag.name).parents[0] === root).map((tag) => renderOption(tag))}
                   </details>
                 ))}
               </>
             )}
-            {query.trim() && !exact ? (
+            {canCreate ? (
               <button
                 type="button"
-                className="intake-create-option"
+                id={optionId(available.length)}
+                role="option"
+                aria-selected={activeIndex === available.length}
+                className={`intake-create-option${activeIndex === available.length ? ' is-active' : ''}`}
                 disabled={creating}
                 onMouseDown={(event) => event.preventDefault()}
-                onClick={() => {
-                  setCreating(true);
-                  void onCreate(query.trim()).finally(() => {
-                    setCreating(false);
-                    setOpen(false);
-                    setQuery('');
-                  });
-                }}
+                onClick={createTag}
               >
                 <Plus size={16} />
                 {creating ? 'Creating…' : `Create “${query.trim()}”`}
@@ -336,7 +435,7 @@ function TagPicker({
 
 export default function DocumentDetailsFields({
   core, metadata, setMetadata, accountIdentifierClass, setAccountIdentifierClass,
-  suggestions, suggestionSources, suggestionsCached, loadingSuggestions, suggestionError,
+  suggestions, recognizedCorrespondent, suggestionSources, suggestionsCached, suggestionsAvailable, suggestionsStale, loadingSuggestions, suggestionError,
   busyKey, createTaxonomy, applySuggestion, onRefreshSuggestions,
 }: {
   core: IntakeCore;
@@ -345,8 +444,11 @@ export default function DocumentDetailsFields({
   accountIdentifierClass: AccountIdentifierClass;
   setAccountIdentifierClass: Dispatch<SetStateAction<AccountIdentifierClass>>;
   suggestions: Suggestion[];
+  recognizedCorrespondent?: string | null;
   suggestionSources: Record<string, { available: boolean; error?: string | null }>;
   suggestionsCached: boolean;
+  suggestionsAvailable: boolean;
+  suggestionsStale: boolean;
   loadingSuggestions: boolean;
   suggestionError: string;
   busyKey: string;
@@ -358,7 +460,7 @@ export default function DocumentDetailsFields({
   const [check, setCheck] = useState<MetadataCheck>('both');
   const fields = core.document.review_fields || [];
   const documentType = core.taxonomies.document_types.find((item) => String(item.id) === metadata.document_type)?.name || '';
-  const financialDocument = /invoice|bill|statement/i.test(documentType);
+  const financialDocument = /invoice|bill|statement|check|cheque/i.test(documentType);
   const medicalDocument = /eob|medical|insurance|hospital|provider/i.test(documentType);
   const isFocused = (field: typeof fields[number]) => field.field_key === 'account_identifier'
     || (financialDocument && ['document_amount', 'document_due_date', 'invoice_number'].includes(field.field_key || ''))
@@ -372,6 +474,7 @@ export default function DocumentDetailsFields({
     || (/\b(?:check|cheque)\b/i.test(documentType) && /\b(?:check|cheque)\s*(?:number|no\.?|#)/i.test(field.name));
   const visibleField = (field: typeof fields[number]) => isFocused(field)
     || Boolean(metadata.customFields[String(field.field)])
+    || suggestions.some((suggestion) => suggestion.field === 'custom_fields' && suggestion.id === field.field)
     || addedFields.includes(String(field.field));
   const addable = fields.filter((field) => field.editable && !visibleField(field));
   const nameFor = (values: TaxonomyValue[], id: string) => values.find((item) => String(item.id) === id)?.name || '';
@@ -397,12 +500,19 @@ export default function DocumentDetailsFields({
                             <RefreshCw size={15} /> {busyKey === 'refresh' ? 'Checking metadata…' : 'Re-check metadata'}
                           </button>
                         </div> : null}
-                        {loadingSuggestions ? <div className="intake-inline-state"><RefreshCw className="intake-spin" size={15} /> Loading Paperless suggestions in the background…</div> : null}
+                        {loadingSuggestions ? <div className="intake-inline-state"><RefreshCw className="intake-spin" size={15} /> Loading Paperless suggestions…</div> : null}
                         {suggestionError ? <div className="intake-inline-error">Suggestions unavailable: {suggestionError}</div> : null}
-                        {!loadingSuggestions && !suggestionError && !suggestions.length ? (
+                        {!loadingSuggestions && !suggestionError && !suggestionsAvailable ? (
+                          <div className="intake-inline-state">No saved Paperless suggestions. Select Paperless and re-check metadata to get suggestions.</div>
+                        ) : null}
+                        {!loadingSuggestions && !suggestionError && suggestionsAvailable && suggestionsCached ? (
+                          <div className="intake-inline-state">
+                            {suggestionsStale ? 'Saved Paperless suggestions may be out of date. Re-check metadata to update them.' : 'Showing saved Paperless suggestions.'}
+                          </div>
+                        ) : null}
+                        {!loadingSuggestions && !suggestionError && suggestionsAvailable && !suggestions.length ? (
                           <div className="intake-inline-state">
                             No unapplied suggestions.
-                            {suggestionsCached ? ' Checked from the saved analysis.' : ''}
                           </div>
                         ) : null}
                         {!loadingSuggestions && !suggestionError && Object.values(suggestionSources).some((state) => !state.available)
@@ -435,6 +545,7 @@ export default function DocumentDetailsFields({
                             <InlineField label="Correspondent" value={nameFor(core.taxonomies.correspondents, metadata.correspondent)} disabled={!core.write_enabled}>
                             <CreatableCombobox label="Correspondent" value={metadata.correspondent} values={core.taxonomies.correspondents} disabled={!core.write_enabled} onChange={(value) => setMetadata({ ...metadata, correspondent: value })} onCreate={(name) => createTaxonomy('correspondent', name)} />
                             </InlineField>
+                            {recognizedCorrespondent ? <div className="intake-field-suggestions"><span>Read from check: {recognizedCorrespondent}</span></div> : null}
                             <SuggestionLinks field="correspondent" suggestions={suggestions} busy={!core.write_enabled || busyKey.startsWith('suggestion-')} onApply={(suggestion) => void applySuggestion(suggestion)} />
                           </div>
                         </div>
@@ -466,7 +577,10 @@ export default function DocumentDetailsFields({
                             { title: '', fields: fields.filter((field) => isFocused(field)) },
                             { title: 'Other fields', fields: fields.filter((field) => !isFocused(field) && visibleField(field)) },
                           ].map((group) => (
-                          <details className="intake-field-group" key={group.title || 'focused'} open={!group.title || undefined}>
+                          <details className="intake-field-group" key={group.title || 'focused'}
+                            open={!group.title || group.fields.some((field) => suggestions.some(
+                              (suggestion) => suggestion.field === 'custom_fields' && suggestion.id === field.field,
+                            )) || undefined}>
                             <summary><span>{group.title || 'Document fields'}</span>
                             {group.title && addable.length ? (
                               <label className="intake-add-field" onClick={(event) => event.stopPropagation()}>
@@ -486,7 +600,8 @@ export default function DocumentDetailsFields({
                             </summary>
                           <div className="intake-form-grid intake-review-fields">
                             {group.fields.map((field) => field.editable ? (
-                              <InlineField key={field.field} label={field.name} value={customDisplay(field)} disabled={!core.write_enabled}>
+                              <div key={field.field}>
+                              <InlineField label={field.name} value={customDisplay(field)} disabled={!core.write_enabled}>
                               {field.field_key === 'account_identifier' ? (
                                 <div className="intake-field" key={field.field}>
                                   <label className="intake-field-label" htmlFor={`review-field-${field.field}`}>
@@ -565,6 +680,10 @@ export default function DocumentDetailsFields({
                                 </label>
                               )}
                               </InlineField>
+                              <SuggestionLinks field="custom_fields" customFieldId={field.field}
+                                suggestions={suggestions} busy={!core.write_enabled || busyKey.startsWith('suggestion-')}
+                                onApply={(suggestion) => void applySuggestion(suggestion)} />
+                              </div>
                             ) : (
                               <div className="intake-readonly-field" key={field.field}>
                                 <span>{field.name}{field.audit ? ' · audit' : ''}</span>

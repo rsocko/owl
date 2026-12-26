@@ -58,6 +58,14 @@ existing payment-review safeguards; opening Mobile Triage never starts it.
 
 ## Review workflow
 
+The shared review summary surfaces known payment reviews and possible
+recurring-series decisions across tabs. Payment review links open the relevant
+action or document evidence without running a new transaction search. The
+Related-tab review badge separately identifies a series decision. Confirming membership, confirming a
+coverage period, reviewing possible duplicates, and comparing documents remain
+separate decisions. See [Document relationships and series](action-queue-guide.md)
+for details.
+
 The workspace keeps the live document date, correspondent, and document type
 visible above the preview. The right panel contains:
 
@@ -84,7 +92,10 @@ can be bookmarked or shared, for example
 
 Paperless remains authoritative. OWL loads the current `modified` revision and
 compares it again immediately before writeback. OWL sends only fields changed
-in the workspace, so unrelated Paperless edits are preserved.
+in the workspace. For **Save changes**, OWL applies a draft over a newer
+revision when the edited fields still match their loaded values, preserving
+unrelated Paperless edits, including background updates. Filing decisions
+still require review on a changed revision unless the request is a replay.
 
 If the same field changed in both places, OWL shows the loaded, current
 Paperless, and reviewed OWL values. Choose **Keep Paperless** or **Apply OWL**
@@ -95,6 +106,7 @@ treated as an idempotent replay rather than written again.
 | Control | Result |
 |---|---|
 | **Save changes** | Persist metadata without changing Inbox disposition |
+| **Save & next** | Persist metadata, keep the `Inbox` tag, and open the next document in the current queue |
 | **Defer & next** | Discard unsaved metadata changes, keep the `Inbox` tag, and advance |
 | **Save & file** | Persist metadata, remove the `Inbox` tag, and advance |
 | **File only** | File the document while leaving proposed actions pending |
@@ -103,6 +115,10 @@ treated as an idempotent replay rather than written again.
 Saving in place keeps the current document selected and visible, even when an
 edit means it no longer matches the active queue filter. The item leaves that
 filtered list after the reviewer selects another document, defers, or files it.
+Use the arrow beside **Save changes** to choose **Save & next**. The most
+recent choice becomes the main button for this browser session; choose
+**Save changes** from the arrow to switch back. At the end of the queue, the
+main button saves in place until another document is available.
 
 Tags, correspondents, document types, and storage paths use one searchable
 combobox for selection and creation. Typing a value that does not exist offers
@@ -120,6 +136,13 @@ Tag suggestions are restricted to tags that already exist in Paperless. Novel
 AI-generated tag names are not offered as suggestions; reviewers can still
 create a new tag explicitly by typing it into the tag control. This is enforced
 by OWL and does not require a Paperless setting change.
+
+Paperless suggestions are loaded from saved results when a document is opened;
+OWL does not run Paperless AI or ML automatically. If there are no saved
+results, choose **Paperless AI/ML only** (or **Paperless AI/ML and OWL AI**)
+and select **Re-check metadata** to request them. Saved results are marked
+potentially out of date after six hours or when the Paperless document changes.
+Re-checking explicitly replaces them with new results.
 
 Durable review fields such as Document Amount, Document Due Date, and Account
 Identifier are editable in the metadata panel. Account Identifier shows the
@@ -163,9 +186,9 @@ searchable OCR already stored in Paperless. Deeper PDF geometry and overlay
 analysis remain explicit through **Inspect OCR**. The searchable-text preview
 is collapsed by default so assessment evidence and actions stay above the fold.
 
-Suggestions are cached by document ID and Paperless `modified` revision for up
-to six hours. Changing the source revision or re-checking with Paperless
-bypasses the snapshot.
+Suggestions remain saved by document ID until Paperless is explicitly
+re-checked. OWL flags the snapshot as potentially stale after six hours or a
+change to the Paperless document.
 
 In Details, **Re-check metadata** can run Paperless AI/ML suggestions, OWL AI
 action analysis, or both. OWL analysis can update extracted metadata and
@@ -214,7 +237,7 @@ available in the document header and expanded viewer.
 | `GET /api/intake/documents` | List documents tagged `Inbox` |
 | `GET /api/intake/documents/{id}` | Load the review contract |
 | `GET /api/intake/documents/{id}/core` | Load source metadata and taxonomies |
-| `GET /api/intake/documents/{id}/suggestions` | Load revision-cached suggestions |
+| `GET /api/intake/documents/{id}/suggestions` | Load saved suggestions; `?refresh=true` requests new Paperless suggestions |
 | `GET /api/intake/documents/{id}/actions` | Load actions and analysis state |
 | `GET /api/intake/documents/{id}/ocr` | Load current searchable text (legacy quality fields remain compatibility-only) |
 | `GET /api/ocr-quality/documents/{id}` | Load the authoritative multidimensional OCR assessment |

@@ -167,13 +167,31 @@ describe('mobile triage', () => {
     const type = await screen.findByLabelText('Relationship type');
     expect(within(type).getAllByRole('option').map((option) => option.textContent)).toEqual([
       'Choose a relationship', 'Payment receipt / evidence', 'Add to recurring series',
-      'Possible duplicate', 'Related document', 'Replacement / supersedes',
+      'Possible duplicate', 'Related document',
     ]);
     fireEvent.change(type, { target: { value: 'series_membership' } });
     await waitFor(() => expect(screen.getByLabelText('Recurring series')).toHaveValue('s1'));
     fireEvent.click(screen.getByRole('button', { name: 'Add to series' }));
     await waitFor(() => expect(mocks.addSeriesMembers).toHaveBeenCalledWith('s1', [1, 2]));
     expect(mocks.link).not.toHaveBeenCalled();
+  });
+
+  it('shows a supersedes suggestion as related while retaining its direction', async () => {
+    mocks.queue.mockResolvedValue({
+      related: [{ ...related, candidate: { ...related.candidate, recommendation: {
+        ...related.candidate.recommendation, source_document_id: 2, target_document_id: 1,
+        relationship_type: 'supersedes',
+      } } }],
+      payments: [], actions: [], prefetch_failures: 0,
+    });
+    render(<MemoryRouter><MobileTriage /></MemoryRouter>);
+    const type = await screen.findByLabelText('Relationship type');
+    expect(type).toHaveValue('related');
+    expect(within(type).queryByRole('option', { name: /supersedes/i })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Link documents' }));
+    await waitFor(() => expect(mocks.link).toHaveBeenCalledWith(expect.objectContaining({
+      source_document_id: 2, target_document_id: 1, relationship_type: 'supersedes',
+    })));
   });
 
   it('uses the receipt workflow for a suggested payment and preserves an explicitly changed type', async () => {

@@ -253,9 +253,9 @@ candidate-scoped, not a declaration that no series is relevant.
 Membership confirmation does not fulfill coverage. A separate **Confirm period
 match** step chooses a confirmed qualifying member as primary evidence for one
 occurrence. Overlapping evidence can remain, while the period counts once.
-Primary designation and multi-document coverage are proposed UX semantics,
-not claims about the current backend. Document-first and multi-document review
-remain different entry points, with shared verbs and consequences.
+Primary designation and multi-document coverage are stored per schedule.
+Document-first and multi-document review remain different entry points, with
+shared verbs and consequences.
 
 ## Why the current model must change
 
@@ -427,17 +427,21 @@ extensions remain independent and unchanged.
 Period matching does not add, move, or remove series membership. A coverage
 match requires the document to already be a member of the expectation's
 series; cross-series membership conflicts require separate membership review.
-Each schedule requires its own period confirmation. Schema version 2 snapshots
-the legacy shared series-period matches for schedules that existed at migration,
-without changing their membership, occurrence history, or policy. Schedules added
-later do not inherit those matches. Stop all older OWL instances before upgrading;
+Each schedule requires its own period confirmation. The migration snapshots
+legacy shared series-period matches only for schedules that existed at migration,
+without changing membership, occurrence history, or policy. Schema version 5
+stores all period documents per schedule and preserves existing primary choices
+and human-confirmation evidence. If legacy records contain multiple candidates
+without a recorded primary, they remain available for review without choosing one.
+Schedules added later do not inherit those matches. Stop all older OWL instances before upgrading;
 an already-running older instance does not understand the new match storage.
 Replacing a schedule's confirmed document
 requires `replace_existing: true` on coverage reassignment; the confirmation
 history remains recorded. The series-period endpoint cannot confirm a schedule,
 and membership correction requires explicit resolution of each affected schedule
-match. Moving a document between periods of the same schedule is also blocked
-pending that workflow.
+match, including additional documents that are not primary. Removing a primary
+does not automatically promote another document. Moving a document between
+periods of the same schedule is also blocked pending that workflow.
 
 New period confirmations review current Paperless metadata. Required tag and
 document type IDs are compared directly; known conflicts require explicit
@@ -464,6 +468,9 @@ snapshot and are shown during review. The drawer summarizes the saved
 evidence as it appeared at confirmation and offers an optional document
 preview; opening the preview does not confirm a match. Existing confirmations
 are not reinterpreted. Schema version 4 adds human-confirmation storage.
+When adding another document or changing the primary, review and explicitly
+confirm each selected document for that schedule; acknowledge its conflicts
+separately. The period still counts only once.
 
 Recurring policies may carry grace in both the cadence window and the
 expectation-level field. Existing policies keep their additive evaluation,

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import json
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from unittest.mock import AsyncMock, patch
 
 import httpx
@@ -15,7 +15,11 @@ from doc_intelligence_hub.core.paperless.client import (
     PaperlessPage,
     PaperlessRevisionConflict,
 )
-from doc_intelligence_hub.modules.action_queue.database import Action, PaymentTagEvidence
+from doc_intelligence_hub.modules.action_queue.database import (
+    Action,
+    IntakeSuggestionSnapshot,
+    PaymentTagEvidence,
+)
 from doc_intelligence_hub.modules.action_queue.database import get_session as get_action_session
 from doc_intelligence_hub.modules.triage.database import (
     DocumentRelationship,
@@ -316,6 +320,7 @@ def test_document_detail_combines_metadata_suggestions_actions_and_ocr(client, m
     }
     mock_paperless.get_document_content.return_value = "Searchable OCR text"
 
+    client.get("/api/intake/documents/42/suggestions?refresh=true")
     response = client.get("/api/intake/documents/42")
 
     assert response.status_code == 200
@@ -1050,20 +1055,87 @@ def test_relationship_search_reports_bounded_scan(client, mock_paperless):
     assert response.json()["results_truncated"] is True
 
 
-def test_suggestions_are_cached_for_the_document_revision(client, mock_paperless):
+def test_suggestions_are_only_fetched_on_explicit_refresh(client, mock_paperless):
     mock_paperless.get_document.return_value = _document()
     mock_paperless.get_document_suggestions.return_value = {"correspondents": [2]}
     mock_paperless.get_document_ai_suggestions.return_value = {}
 
     first = client.get("/api/intake/documents/42/suggestions")
+    assert first.json()["has_snapshot"] is False
+    assert first.json()["suggestions"] == []
+    detail = client.get("/api/intake/documents/42")
+    assert detail.json()["suggestions"] == []
+    assert detail.json()["suggestions_cached"] is False
+    mock_paperless.get_document_suggestions.assert_not_awaited()
+    mock_paperless.get_document_ai_suggestions.assert_not_awaited()
+
+    refreshed = client.get("/api/intake/documents/42/suggestions?refresh=true")
     second = client.get("/api/intake/documents/42/suggestions")
 
-    assert first.status_code == 200
-    assert first.json()["cached"] is False
+    assert refreshed.status_code == 200
+    assert refreshed.json()["has_snapshot"] is True
+    assert refreshed.json()["cached"] is False
     assert second.status_code == 200
     assert second.json()["cached"] is True
+    assert second.json()["stale"] is False
+    assert second.json()["suggestions"] == refreshed.json()["suggestions"]
     mock_paperless.get_document_suggestions.assert_awaited_once_with(42)
     mock_paperless.get_document_ai_suggestions.assert_awaited_once_with(42)
+
+
+@pytest.mark.parametrize("reason", ["expired", "revision", "unavailable"])
+def test_cached_suggestions_are_reused_without_retry(client, mock_paperless, reason):
+    mock_paperless.get_document.return_value = _document()
+    mock_paperless.get_document_suggestions.return_value = {"correspondents": [2]}
+    if reason == "unavailable":
+        mock_paperless.get_document_ai_suggestions.side_effect = RuntimeError("unavailable")
+    else:
+        mock_paperless.get_document_ai_suggestions.return_value = {}
+    client.get("/api/intake/documents/42/suggestions?refresh=true")
+    if reason == "revision":
+        mock_paperless.get_document.return_value = _document(modified="new-revision")
+    if reason == "expired":
+        db = get_action_session()
+        try:
+            snapshot = db.get(IntakeSuggestionSnapshot, 42)
+            snapshot.fetched_at = datetime.now(UTC).replace(tzinfo=None) - timedelta(hours=7)
+            db.commit()
+        finally:
+            db.close()
+    mock_paperless.get_document_suggestions.reset_mock()
+    mock_paperless.get_document_ai_suggestions.reset_mock()
+
+    response = client.get("/api/intake/documents/42/suggestions")
+    detail = client.get("/api/intake/documents/42")
+
+    assert response.json()["cached"] is True
+    assert response.json()["stale"] is (reason != "unavailable")
+    assert response.json()["suggestions"][0]["name"] == "Aetna"
+    assert detail.json()["suggestions_cached"] is True
+    mock_paperless.get_document_suggestions.assert_not_awaited()
+    mock_paperless.get_document_ai_suggestions.assert_not_awaited()
+
+    client.get("/api/intake/documents/42/suggestions?refresh=true")
+    mock_paperless.get_document_suggestions.assert_awaited_once_with(42)
+    mock_paperless.get_document_ai_suggestions.assert_awaited_once_with(42)
+
+
+def test_cached_suggestions_hide_values_already_applied(client, mock_paperless):
+    mock_paperless.get_document.return_value = _document()
+    mock_paperless.get_document_suggestions.return_value = {"correspondents": [2]}
+    mock_paperless.get_document_ai_suggestions.return_value = {
+        "suggested_title": "New title",
+    }
+    client.get("/api/intake/documents/42/suggestions?refresh=true")
+    mock_paperless.get_document.return_value = _document(
+        correspondent=2, title="New title", modified="new-revision"
+    )
+
+    response = client.get("/api/intake/documents/42/suggestions")
+
+    assert response.json()["stale"] is True
+    assert response.json()["suggestions"] == []
+    mock_paperless.get_document_suggestions.assert_awaited_once()
 
 
 def test_queue_resolves_names_and_includes_action_state(client, mock_paperless):
@@ -1235,7 +1307,7 @@ def test_refresh_returns_updated_document_metadata(
         "run_pipeline",
         AsyncMock(return_value={"status": "completed"}),
     )
-    suggestions = AsyncMock(return_value=([], {}, False))
+    suggestions = AsyncMock(return_value=([], {}, False, False))
     monkeypatch.setattr(
         intake_review,
         "_suggestions_for_document",
@@ -1291,6 +1363,175 @@ def test_save_rejects_external_edit_conflict(client, mock_paperless):
     assert response.status_code == 409
     assert response.json()["error"]["code"] == "source_revision_conflict"
     mock_paperless.update_document.assert_not_awaited()
+
+
+def test_save_rebases_unrelated_revision_change(client, mock_paperless, monkeypatch):
+    monkeypatch.setattr(intake_review, "spawn_debounced_reanalysis", lambda **_kwargs: None)
+    mock_paperless.get_document.return_value = _document(
+        modified="2026-10-17T09:00:00Z",
+        custom_fields=[{"field": 9, "value": "A-123"}, {"field": 20, "value": "analysis"}],
+    )
+
+    response = client.put(
+        "/api/intake/documents/42",
+        json={
+            "expected_modified": "2026-10-16T12:00:00Z",
+            "metadata": {"title": "Updated title"},
+            "base_metadata": {"title": "Utility bill"},
+            "disposition": "save",
+        },
+    )
+
+    assert response.status_code == 200
+    mock_paperless.update_document.assert_awaited_once_with(
+        42, {"title": "Updated title"}, expected_modified="2026-10-17T09:00:00Z"
+    )
+
+
+def test_consecutive_saves_after_background_update(client, mock_paperless, monkeypatch):
+    monkeypatch.setattr(intake_review, "spawn_debounced_reanalysis", lambda **_kwargs: None)
+    document = _document()
+
+    async def get_document(_document_id):
+        return dict(document)
+
+    async def update_document(_document_id, patch, *, expected_modified):
+        assert expected_modified == document["modified"]
+        document.update(
+            patch, modified=f"revision-{len(mock_paperless.update_document.await_args_list)}"
+        )
+        return dict(document)
+
+    mock_paperless.get_document.side_effect = get_document
+    mock_paperless.update_document.side_effect = update_document
+    first = client.put(
+        "/api/intake/documents/42",
+        json={
+            "expected_modified": document["modified"],
+            "metadata": {"title": "First edit"},
+            "base_metadata": {"title": "Utility bill"},
+            "disposition": "save",
+        },
+    )
+    assert first.status_code == 200
+    loaded_revision = first.json()["document"]["modified"]
+    document.update(modified="background-revision", custom_fields=[{"field": 9, "value": "new"}])
+    second = client.put(
+        "/api/intake/documents/42",
+        json={
+            "expected_modified": loaded_revision,
+            "metadata": {"storage_path": 2},
+            "base_metadata": {"storage_path": 1},
+            "disposition": "save",
+        },
+    )
+    assert second.status_code == 200
+    assert document["title"] == "First edit"
+    assert document["storage_path"] == 2
+    assert document["custom_fields"] == [{"field": 9, "value": "new"}]
+
+
+@pytest.mark.parametrize(
+    ("metadata", "base_metadata", "disposition"),
+    [
+        ({"title": "Updated title", "storage_path": 2}, {"title": "Utility bill"}, "save"),
+        ({}, {}, "save"),
+        ({"title": "Updated title"}, {"title": "Utility bill"}, "file_only"),
+    ],
+)
+def test_save_does_not_rebase_without_complete_baseline_or_for_filing(
+    client, mock_paperless, metadata, base_metadata, disposition
+):
+    mock_paperless.get_document.return_value = _document(modified="2026-10-17T09:00:00Z")
+    response = client.put(
+        "/api/intake/documents/42",
+        json={
+            "expected_modified": "2026-10-16T12:00:00Z",
+            "metadata": metadata,
+            "base_metadata": base_metadata,
+            "disposition": disposition,
+        },
+    )
+    assert response.status_code == 409
+    mock_paperless.update_document.assert_not_awaited()
+
+
+def test_save_rebases_custom_field_without_overwriting_other_fields(client, mock_paperless):
+    mock_paperless.get_document.return_value = _document(
+        modified="2026-10-17T09:00:00Z",
+        custom_fields=[{"field": 9, "value": "new background value"}, {"field": 10, "value": 80.0}],
+    )
+    mock_paperless.list_custom_fields.return_value = [
+        {"id": 9, "name": "Other", "data_type": "string"},
+        {"id": 10, "name": "Document Amount", "data_type": "float"},
+    ]
+    response = client.put(
+        "/api/intake/documents/42",
+        json={
+            "expected_modified": "2026-10-16T12:00:00Z",
+            "metadata": {"custom_fields": [{"field": 10, "value": 84.2}]},
+            "base_metadata": {"custom_fields": [{"field": 10, "value": 80.0}]},
+            "disposition": "save",
+        },
+    )
+    assert response.status_code == 200
+    mock_paperless.update_document.assert_awaited_once_with(
+        42,
+        {
+            "custom_fields": [
+                {"field": 9, "value": "new background value"},
+                {"field": 10, "value": 84.2},
+            ]
+        },
+        expected_modified="2026-10-17T09:00:00Z",
+    )
+
+
+def test_save_rejects_rebase_when_edited_custom_field_changed(client, mock_paperless):
+    mock_paperless.get_document.return_value = _document(
+        modified="2026-10-17T09:00:00Z",
+        custom_fields=[{"field": 10, "value": 90.0}],
+    )
+    mock_paperless.list_custom_fields.return_value = [
+        {"id": 10, "name": "Document Amount", "data_type": "float"},
+    ]
+    response = client.put(
+        "/api/intake/documents/42",
+        json={
+            "expected_modified": "2026-10-16T12:00:00Z",
+            "metadata": {"custom_fields": [{"field": 10, "value": 84.2}]},
+            "base_metadata": {"custom_fields": [{"field": 10, "value": 80.0}]},
+            "disposition": "save",
+        },
+    )
+    assert response.status_code == 409
+    assert response.json()["error"]["conflicts"][0]["field"] == "custom_fields.10"
+    mock_paperless.update_document.assert_not_awaited()
+
+
+def test_rebased_save_rechecks_revision_before_patch(client, mock_paperless):
+    current = _document(modified="revision-2")
+    raced = _document(title="External title", modified="revision-3")
+    mock_paperless.get_document.return_value = current
+    mock_paperless.update_document.side_effect = PaperlessRevisionConflict(
+        expected_modified="revision-2",
+        current_document=raced,
+    )
+    response = client.put(
+        "/api/intake/documents/42",
+        json={
+            "expected_modified": "revision-1",
+            "metadata": {"title": "OWL title"},
+            "base_metadata": {"title": "Utility bill"},
+            "disposition": "save",
+        },
+    )
+    assert response.status_code == 409
+    assert response.json()["error"]["current_modified"] == "revision-3"
+    assert response.json()["error"]["conflicts"][0]["paperless_value"] == "External title"
+    mock_paperless.update_document.assert_awaited_once_with(
+        42, {"title": "OWL title"}, expected_modified="revision-2"
+    )
 
 
 def test_save_conflict_reports_field_level_values_without_logging_them(

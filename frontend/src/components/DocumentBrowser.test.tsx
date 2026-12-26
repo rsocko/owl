@@ -25,7 +25,8 @@ vi.mock('../lib/api', () => ({
     }
   },
   endpoints: {
-    documentViews: { browseCatalog: vi.fn(), browseDocuments: vi.fn(), browseIndicators: vi.fn(), groups: vi.fn(), saveGroups: vi.fn(), previewView: vi.fn(), createView: vi.fn(), updateView: vi.fn() },
+    documentViews: { browseCatalog: vi.fn(), browseDocuments: vi.fn(), browseIndicators: vi.fn(), browseGroupingValues: vi.fn(), groups: vi.fn(), saveGroups: vi.fn(), previewView: vi.fn(), createView: vi.fn(), updateView: vi.fn() },
+    documentSources: { series: vi.fn() },
     documents: { thumbnailUrl: (id: number) => `/thumb/${id}` },
   },
 }));
@@ -39,6 +40,8 @@ describe('DocumentBrowser', () => {
     });
     vi.mocked(endpoints.documentViews.groups).mockResolvedValue({ groups: [{ id: 'one', name: 'Household', view_ids: [7] }] });
     vi.mocked(endpoints.documentViews.browseIndicators).mockResolvedValue({ needs_attention: [42] });
+    vi.mocked(endpoints.documentViews.browseGroupingValues).mockResolvedValue({ values: {} });
+    vi.mocked(endpoints.documentSources.series).mockResolvedValue([]);
     vi.mocked(endpoints.documentViews.browseDocuments).mockResolvedValue({
       results: [{ id: 42, title: 'Bill', correspondent: 3 }], count: 21, next_page: 2,
     });
@@ -211,8 +214,8 @@ describe('DocumentBrowser', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Split view' }));
     fireEvent.click(screen.getByRole('button', { name: /Statement/ }));
     expect(screen.getByText('Document details 43')).toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: 'Saved view' }));
-    fireEvent.click(screen.getByRole('radio', { name: 'Invoices' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Expand saved views' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Invoices' }));
     expect(await screen.findByText('Document details 42')).toBeInTheDocument();
     fireEvent.change(screen.getByRole('textbox', { name: 'Search documents' }), { target: { value: 'nothing' } });
     fireEvent.click(screen.getByRole('button', { name: 'Search' }));
@@ -220,7 +223,136 @@ describe('DocumentBrowser', () => {
     expect(screen.queryByText(/Document details/)).not.toBeInTheDocument();
   });
 
-  it('protects unsaved split-view edits when changing documents, filters, pages, or layout', async () => {
+  it('groups List results in their existing sort order without applying groups to Grid', async () => {
+    vi.mocked(endpoints.documentViews.browseDocuments).mockResolvedValue({
+      results: [
+        { id: 42, title: 'A bill', correspondent: 4 },
+        { id: 43, title: 'B bill', correspondent: 3 },
+        { id: 44, title: 'C bill', correspondent: 3 },
+        { id: 45, title: 'D bill' },
+      ],
+      count: 4, next_page: null,
+    });
+    vi.mocked(endpoints.documentViews.browseCatalog).mockResolvedValue({
+      views: [], correspondents: [{ id: 3, name: 'Energy' }, { id: 4, name: 'Water' }], document_types: [], tags: [],
+    });
+    render(<MemoryRouter><DocumentBrowser /></MemoryRouter>);
+    await screen.findByRole('link', { name: 'A bill' });
+    fireEvent.click(screen.getByRole('button', { name: 'List view' }));
+    fireEvent.change(screen.getByRole('combobox', { name: 'Group by' }), { target: { value: 'correspondent' } });
+    const results = document.querySelector('.browser-documents');
+    expect(results).toHaveTextContent('Energy2');
+    expect(results).toHaveTextContent('Water1');
+    const headings = [...results!.querySelectorAll('.browser-group-heading button span')].map((label) => label.textContent);
+    expect(headings).toEqual(['Energy', 'Water', 'No correspondent']);
+    const titles = [...results!.querySelectorAll('.browser-document-title')].map((link) => link.textContent);
+    expect(titles).toEqual(['B bill', 'C bill', 'A bill', 'D bill']);
+    fireEvent.click(screen.getByRole('button', { name: 'Collapse Energy' }));
+    expect(screen.queryByRole('link', { name: 'C bill' })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Expand Energy' }));
+    expect(screen.getByRole('link', { name: 'C bill' })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Grid view' }));
+    expect(document.querySelector('.browser-group-heading')).not.toBeInTheDocument();
+  });
+
+  it.each([
+    ['', ['January 2026', 'December 2025', 'February 2024', 'No date']],
+    ['?ordering=created', ['February 2024', 'December 2025', 'January 2026', 'No date']],
+  ])('orders month groups chronologically for %s', async (query, expected) => {
+    vi.mocked(endpoints.documentViews.browseDocuments).mockResolvedValue({
+      results: [
+        { id: 42, title: 'Old', created: '2024-02-01' },
+        { id: 43, title: 'No date' },
+        { id: 44, title: 'Recent', created: '2026-01-02' },
+        { id: 45, title: 'Middle', created: '2025-12-01' },
+        { id: 46, title: 'Invalid date', created: '2026-13-01' },
+      ], count: 5, next_page: null,
+    });
+    render(<MemoryRouter initialEntries={[`/${query}`]}><DocumentBrowser /></MemoryRouter>);
+    await screen.findByRole('link', { name: 'Old' });
+    fireEvent.click(screen.getByRole('button', { name: 'List view' }));
+    fireEvent.change(screen.getByRole('combobox', { name: 'Group by' }), { target: { value: 'month' } });
+    const headings = [...document.querySelectorAll('.browser-group-heading button span')].map((label) => label.textContent);
+    expect(headings).toEqual(expected);
+    expect(screen.getByRole('button', { name: 'Collapse No date' }).parentElement).toHaveTextContent('2');
+  });
+
+  it.each([
+    ['series', 'No series'],
+    ['obligation', 'No linked obligation'],
+    ['review_state', 'No OWL action'],
+  ])('sorts %s group labels alphabetically with missing values last', async (groupBy, missing) => {
+    vi.mocked(endpoints.documentViews.browseDocuments).mockResolvedValue({
+      results: [{ id: 42, title: 'First' }, { id: 43, title: 'Second' }, { id: 44, title: 'Third' }],
+      count: 3, next_page: null,
+    });
+    vi.mocked(endpoints.documentViews.browseGroupingValues).mockResolvedValue({
+      values: { 42: { key: 'z', label: 'Zulu' }, 43: { key: 'a', label: 'Alpha' } },
+    });
+    vi.mocked(endpoints.documentSources.series).mockResolvedValue([
+      { id: 'z', name: 'Zulu', document_ids: [42], source_correspondent_id: 3, kind: 'statement', membership_revision: 1, created_at: '', updated_at: '' },
+      { id: 'a', name: 'Alpha', document_ids: [43], source_correspondent_id: 3, kind: 'statement', membership_revision: 1, created_at: '', updated_at: '' },
+    ]);
+    render(<MemoryRouter><DocumentBrowser /></MemoryRouter>);
+    await screen.findByRole('link', { name: 'First' });
+    fireEvent.click(screen.getByRole('button', { name: 'List view' }));
+    fireEvent.change(screen.getByRole('combobox', { name: 'Group by' }), { target: { value: groupBy } });
+    await screen.findByRole('button', { name: `Collapse ${missing}` });
+    const headings = [...document.querySelectorAll('.browser-group-heading button span')].map((label) => label.textContent);
+    expect(headings).toEqual(['Alpha', 'Zulu', missing]);
+  });
+
+  it('groups Split results and navigates in the flattened grouped order', async () => {
+    vi.mocked(endpoints.documentViews.browseDocuments).mockResolvedValue({
+      results: [{ id: 42, title: 'A bill' }, { id: 43, title: 'B bill' }, { id: 44, title: 'C bill' }],
+      count: 3, next_page: null,
+    });
+    vi.mocked(endpoints.documentViews.browseGroupingValues).mockResolvedValue({
+      values: {
+        42: { key: 'obligation-2', label: 'Utilities' },
+        43: { key: 'obligation-1', label: 'Mortgage' },
+        44: { key: 'obligation-1', label: 'Mortgage' },
+      },
+    });
+    render(<MemoryRouter><DocumentBrowser /></MemoryRouter>);
+    await screen.findByRole('link', { name: 'A bill' });
+    fireEvent.click(screen.getByRole('button', { name: 'Split view' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Group by: None' }));
+    fireEvent.click(screen.getByRole('radio', { name: 'Obligation' }));
+    await waitFor(() => expect(endpoints.documentViews.browseGroupingValues)
+      .toHaveBeenCalledWith([42, 43, 44], 'obligation'));
+    expect(await screen.findByText('Document details 42')).toBeInTheDocument();
+    const list = document.querySelector('.document-workspace-queue');
+    expect(list).toHaveTextContent('Mortgage2');
+    expect(list).toHaveTextContent('Utilities1');
+    expect([...list!.querySelectorAll('.browser-group-heading button span')].map((label) => label.textContent))
+      .toEqual(['Mortgage', 'Utilities']);
+    fireEvent.click(screen.getByRole('button', { name: 'Previous document' }));
+    expect(screen.getByText('Document details 44')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Previous document' }));
+    expect(screen.getByText('Document details 43')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Next document' }));
+    expect(screen.getByText('Document details 44')).toBeInTheDocument();
+  });
+
+  it('removes the duplicate saved-view picker and continuously loads Split results', async () => {
+    vi.mocked(endpoints.documentViews.browseDocuments).mockImplementation(async (query) => query.includes('page=2')
+      ? { results: [{ id: 43, title: 'B bill' }], count: 2, next_page: null }
+      : { results: [{ id: 42, title: 'A bill' }], count: 2, next_page: 2 });
+    render(<MemoryRouter><DocumentBrowser /></MemoryRouter>);
+    await screen.findByRole('link', { name: 'A bill' });
+    fireEvent.click(screen.getByRole('button', { name: 'Split view' }));
+    expect(screen.queryByRole('button', { name: 'Saved view' })).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Expand saved views' })).toBeInTheDocument();
+    expect(screen.getByText('Showing 1 of 2 documents')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Load more' }));
+    expect(await screen.findByText('Showing 2 of 2 documents')).toBeInTheDocument();
+    expect(screen.queryByText(/Page \d+ of \d+/)).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Next document' }));
+    expect(screen.getByText('Document details 43')).toBeInTheDocument();
+  });
+
+  it('protects unsaved split-view edits when changing documents, views, filters, or layout', async () => {
     vi.mocked(endpoints.documentViews.browseDocuments).mockResolvedValue({
       results: [{ id: 42, title: 'Bill' }, { id: 43, title: 'Statement' }], count: 21, next_page: 2,
     });
@@ -230,9 +362,10 @@ describe('DocumentBrowser', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Split view' }));
     fireEvent.click(screen.getByRole('button', { name: 'Edit document' }));
     fireEvent.click(screen.getByRole('button', { name: /Statement/ }));
-    fireEvent.click(screen.getByRole('button', { name: 'Saved view' }));
-    fireEvent.click(screen.getByRole('radio', { name: 'Invoices' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Next' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Expand saved views' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Invoices' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Filter documents' }));
+    fireEvent.click(screen.getByRole('radio', { name: 'Energy' }));
     fireEvent.click(screen.getByRole('button', { name: 'Grid view' }));
     expect(confirm).toHaveBeenCalledTimes(4);
     expect(screen.getByRole('button', { name: 'Split view' })).toHaveAttribute('aria-pressed', 'true');

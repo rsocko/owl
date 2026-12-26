@@ -25,6 +25,7 @@ from doc_intelligence_hub.modules.action_queue.database import (
 from doc_intelligence_hub.modules.action_queue.obligations import (
     completion_suggestion,
     manually_link_document,
+    process_manual_relationship_intents,
 )
 from doc_intelligence_hub.modules.action_queue.relationship_graph import (
     RelationshipGraphNotFoundError,
@@ -364,6 +365,14 @@ async def create_payment_evidence_relationship(
         )
         primary.version = (primary.version or 1) + 1
         db.commit()
+        try:
+            process_manual_relationship_intents(db)
+        except Exception as exc:
+            logger.exception("Could not sync saved payment relationship")
+            raise HTTPException(
+                status_code=503,
+                detail="Payment evidence saved, but relationship synchronization is pending.",
+            ) from exc
         db.refresh(primary)
         suggestion = completion_suggestion(db, primary)
         completion_offer = (
@@ -413,6 +422,12 @@ async def reconcile_relationship_projections(
     limit: int = Query(default=100, ge=1, le=1000),
 ) -> dict[str, Any]:
     """Retry durable Paperless projections that did not previously sync."""
+    init_action_queue_db()
+    db = get_action_queue_session()
+    try:
+        process_manual_relationship_intents(db)
+    finally:
+        db.close()
     relationships = list_pending_projection_relationships(limit)
     run_id = start_sync_run()
 

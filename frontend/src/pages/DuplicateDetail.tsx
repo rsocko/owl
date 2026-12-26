@@ -130,7 +130,8 @@ export default function DuplicateDetail({ pairId, onResolved }: DuplicateDetailP
         setPrimaryDocId(data.primary_doc_id);
       } else if (data.relationship_proposal) {
         setPrimaryDocId(data.relationship_proposal.source_document_id);
-        setRelationshipType(data.relationship_proposal.relationship_type);
+        setRelationshipType(data.relationship_proposal.relationship_type === 'supersedes'
+          ? 'follows' : data.relationship_proposal.relationship_type);
       } else {
         setPrimaryDocId(data.doc_a_id);
       }
@@ -321,7 +322,6 @@ export default function DuplicateDetail({ pairId, onResolved }: DuplicateDetailP
                 onChange={(event) => setRelationshipType(event.target.value)}
               >
                 <option value="follows">Follows (later notice)</option>
-                <option value="supersedes">Supersedes (replacement)</option>
                 <option value="supports">Supports (additional evidence)</option>
                 <option value="same_sequence">Same sequence</option>
               </select>

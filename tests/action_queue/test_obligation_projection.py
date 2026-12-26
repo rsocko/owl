@@ -28,6 +28,10 @@ from doc_intelligence_hub.modules.triage.database import (
 from doc_intelligence_hub.modules.triage.database import (
     set_db_url as set_triage_db_url,
 )
+from doc_intelligence_hub.modules.triage.relationship_projection import (
+    project_relationships_to_paperless,
+)
+from doc_intelligence_hub.modules.triage.relationships import create_document_relationship
 
 
 @pytest.fixture()
@@ -59,6 +63,7 @@ def _action(document_id: int = 10) -> Action:
 
 def _client() -> AsyncMock:
     client = AsyncMock()
+    client.base_url = "https://paperless.example"
     client.list_custom_fields.return_value = [
         {"id": 101, "name": "Related Documents", "data_type": "documentlink"},
         {"id": 102, "name": "Obligation ID", "data_type": "string"},
@@ -88,7 +93,43 @@ def _updates_by_document(client: AsyncMock) -> dict[int, list[dict]]:
 
 
 @pytest.mark.asyncio
-async def test_projects_only_navigation_to_every_obligation_document(db):
+async def test_projection_creates_missing_related_field_without_migration(db):
+    create_document_relationship(
+        source_document_id=10,
+        target_document_id=20,
+        relationship_type="related",
+        provenance="user",
+        reconcile_action_queue=False,
+    )
+    client = _client()
+    client.list_custom_fields.side_effect = [
+        [],
+        [{"id": 101, "name": "Related Documents", "data_type": "documentlink"}],
+    ]
+
+    result = await project_relationships_to_paperless(client, {10})
+
+    assert result["synced"] is True
+    client.create_custom_field.assert_awaited_once()
+    assert _updates_by_document(client)[10] == [{"field": 101, "value": [20]}]
+
+
+@pytest.mark.asyncio
+async def test_projection_rejects_incompatible_related_field(db):
+    client = _client()
+    client.list_custom_fields.return_value = [
+        {"id": 101, "name": "Related Documents", "data_type": "string"},
+    ]
+
+    result = await project_relationships_to_paperless(client, {10})
+
+    assert result["error_code"] == "paperless_schema_incompatible"
+    client.create_custom_field.assert_not_awaited()
+    client.update_custom_fields_verified.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_projects_only_direct_relationships_not_all_obligation_members(db):
     action = _action()
     db.add(action)
     db.flush()
@@ -121,7 +162,29 @@ async def test_projects_only_navigation_to_every_obligation_document(db):
         confidence=0.95,
         source="relationship",
     )
+    add_document(
+        db,
+        obligation,
+        document_id=30,
+        role="supporting",
+        title="Supporting",
+        document_type=None,
+        correspondent=None,
+        document_date=None,
+        amount=None,
+        reference_number=None,
+        confidence=1,
+        source="relationship",
+    )
     db.commit()
+    for other in (20, 30):
+        create_document_relationship(
+            source_document_id=10,
+            target_document_id=other,
+            relationship_type="related",
+            provenance="user",
+            reconcile_action_queue=False,
+        )
     client = _client()
     client.list_custom_fields.return_value = client.list_custom_fields.return_value[:1]
 
@@ -130,11 +193,12 @@ async def test_projects_only_navigation_to_every_obligation_document(db):
     assert result["synced"] is True
     updates = _updates_by_document(client)
     assert updates[10] == [
-        {"field": 101, "value": [20]},
+        {"field": 101, "value": [20, 30]},
     ]
     assert updates[20] == [
         {"field": 101, "value": [10]},
     ]
+    assert updates[30] == [{"field": 101, "value": [10]}]
     assert {update["field"] for values in updates.values() for update in values} == {101}
     client.create_custom_field.assert_not_awaited()
 
@@ -251,8 +315,8 @@ async def test_partial_paperless_failure_reports_failed_document_and_continues(d
     assert result["errors"] == [
         {
             "document_id": 10,
-            "code": "paperless_obligation_projection_failed",
-            "message": "Paperless obligation fields could not be updated.",
+            "code": "paperless_document_update_failed",
+            "message": "Paperless relationship fields could not be updated.",
         }
     ]
     assert "Paperless permission denied" not in str(result)

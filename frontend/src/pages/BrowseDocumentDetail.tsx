@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { ChevronLeft, ChevronRight, TriangleAlert } from 'lucide-react';
 import { Link, useLocation, useNavigate, useParams } from 'react-router-dom';
 import DocumentWorkspaceDocumentView from '../components/document-workspace/DocumentWorkspaceDocumentView';
 import DocumentDetailsEditor from '../components/document-workspace/DocumentDetailsEditor';
@@ -20,6 +21,7 @@ import '../styles/document-workspace-inbox.css';
 type Tab = 'details' | 'actions' | 'related' | 'notes' | 'history' | 'ocr';
 type Navigation = { previous: boolean; next: boolean; onPrevious: () => void; onNext: () => void };
 type BrowsePage = { results: Array<{ id: number }>; next_page: number | null };
+type NavigationError = { kind: 'missing' | 'empty-page' } | { kind: 'failed'; message: string; direction?: -1 | 1 };
 const errorMessage = (error: unknown) => error instanceof Error ? error.message : 'The request failed.';
 
 export default function BrowseDocumentDetail() {
@@ -40,6 +42,7 @@ export function BrowseDocument({ documentId, embedded = false, onDirtyChange, na
   const [core, setCore] = useState<IntakeCore | null>(null);
   const [actions, setActions] = useState<DocumentAction[]>([]);
   const [selectedAction, setSelectedAction] = useState<number | null>(null);
+  const [paymentFocus, setPaymentFocus] = useState<{ actionId: number | null; revision: number } | null>(null);
   const [tab, setTab] = useState<Tab>('details');
   const [detailsDirty, setDetailsDirty] = useState(false);
   const [actionDirty, setActionDirty] = useState(false);
@@ -51,9 +54,10 @@ export function BrowseDocument({ documentId, embedded = false, onDirtyChange, na
   const [message, setMessage] = useState('');
   const [busy, setBusy] = useState(false);
   const [browsePage, setBrowsePage] = useState<BrowsePage | null>(null);
-  const [navigationError, setNavigationError] = useState('');
+  const [navigationError, setNavigationError] = useState<NavigationError | null>(null);
   const [navigationBusy, setNavigationBusy] = useState(false);
   const [navigationRevision, setNavigationRevision] = useState(0);
+  const [advanceAfterSave, setAdvanceAfterSave] = useState(false);
   const active = useRef(true);
   const dirtyRef = useRef(false);
   const dirty = detailsDirty || actionDirty || noteDirty || busy;
@@ -72,17 +76,17 @@ export function BrowseDocument({ documentId, embedded = false, onDirtyChange, na
     if (embedded) return;
     let current = true;
     setBrowsePage(null);
-    setNavigationError('');
+    setNavigationError(null);
     endpoints.documentViews.browseDocuments(search.replace(/^\?/, ''))
       .then((response) => {
         if (!current) return;
         const result = response as BrowsePage;
         setBrowsePage(result);
         if (!result.results.some((item) => item.id === documentId)) {
-          setNavigationError('This document is no longer on this results page. Return to documents to refresh the list.');
+          setNavigationError({ kind: 'missing' });
         }
       })
-      .catch((reason: unknown) => { if (current) setNavigationError(`Document navigation unavailable: ${errorMessage(reason)}`); });
+      .catch((reason: unknown) => { if (current) setNavigationError({ kind: 'failed', message: errorMessage(reason) }); });
     return () => { current = false; };
   }, [documentId, embedded, search, navigationRevision]);
   useEffect(() => {
@@ -151,14 +155,17 @@ export function BrowseDocument({ documentId, embedded = false, onDirtyChange, na
     const params = new URLSearchParams(search);
     params.set('page', String(targetPage));
     setNavigationBusy(true);
-    setNavigationError('');
+    setNavigationError(null);
     try {
       const result = await endpoints.documentViews.browseDocuments(params.toString()) as BrowsePage;
       const target = direction === -1 ? result.results.at(-1) : result.results[0];
-      if (!target) throw new Error('The adjacent page has no documents. Return to documents to refresh the list.');
+      if (!target) {
+        if (active.current) setNavigationError({ kind: 'empty-page' });
+        return;
+      }
       if (active.current && !dirtyRef.current) void navigate(`/document-views/${target.id}?${params.toString()}`);
     } catch (reason) {
-      if (active.current) setNavigationError(`Document navigation unavailable: ${errorMessage(reason)}`);
+      if (active.current) setNavigationError({ kind: 'failed', message: errorMessage(reason), direction });
     } finally {
       if (active.current) setNavigationBusy(false);
     }
@@ -169,35 +176,47 @@ export function BrowseDocument({ documentId, embedded = false, onDirtyChange, na
     onPrevious: () => void moveDocument(-1),
     onNext: () => void moveDocument(1),
   };
+  const nextControl = useRef(controls);
+  nextControl.current = controls;
+  useEffect(() => {
+    if (!advanceAfterSave || dirty) return;
+    const timer = window.setTimeout(() => {
+      if (!dirtyRef.current && nextControl.current?.next) nextControl.current.onNext();
+      setAdvanceAfterSave(false);
+    }, 0);
+    return () => window.clearTimeout(timer);
+  }, [advanceAfterSave, dirty]);
 
   if (loading && !core) return <SkeletonLoader variant="detail-panel" />;
   if (!core || error) return <ErrorState message={`Document unavailable: ${error}`} onRetry={() => void loadCore()} />;
   const correspondent = core.taxonomies.correspondents.find((item) => item.id === core.document.correspondent);
   const documentType = core.taxonomies.document_types.find((item) => item.id === core.document.document_type);
   return <div className={`browse-document-detail${embedded ? ' browse-document-detail--embedded' : ''}`}>
-    <div className="browser-detail-navigation">
-      {!embedded ? <Link className="browser-back" to={`/document-views${location.search}`}>Back to documents</Link> : null}
-      {controls ? <nav aria-label="Document navigation" className="browser-detail-navigation-controls">
-        <button type="button" className="btn" disabled={dirty || navigationBusy || !controls.previous} onClick={controls.onPrevious}>Previous document</button>
-        <button type="button" className="btn" disabled={dirty || navigationBusy || !controls.next} onClick={controls.onNext}>Next document</button>
-      </nav> : null}
-    </div>
     {dirty && controls ? <p role="status">Save or discard your changes before moving to another document.</p> : null}
-    {navigationError ? <div role="alert">{navigationError}{' '}
-      {!embedded ? <button type="button" className="btn" onClick={() => setNavigationRevision((value) => value + 1)}>Retry navigation</button> : null}
-    </div> : null}
     {message ? <p role="status">{message}</p> : null}
     <DocumentWorkspaceDocumentView
       document={{
         id: documentId,
         title: core.document.title,
+        context: <>{!embedded ? <Link className="browser-back" to={`/document-views${location.search}`}>Back to documents</Link> : null}<span>Document #{documentId}</span></>,
         date: core.document.created || 'Not set',
         correspondent: correspondent ? <Link to={`/sources/${correspondent.id}`}>{correspondent.name}</Link> : 'Not set',
         documentType: documentType?.name || 'Not set',
       }}
       activeTab={tab}
       showCounts
+      seriesRevision={core.document.modified}
       countActions={actionsLoading || actionError ? undefined : actions}
+      onReviewPayment={(actionId) => {
+        if (detailsDirty || actionDirty || noteDirty || busy) {
+          setMessage('Save or discard your changes before reviewing payment.');
+          return;
+        }
+        if (actionId !== null) setSelectedAction(actionId);
+        setPaymentFocus((current) => ({ actionId, revision: (current?.revision ?? 0) + 1 }));
+        setMessage('');
+        setTab('actions');
+      }}
       onTabChange={(value) => {
         if ((detailsDirty || actionDirty || noteDirty || busy) && value !== tab) {
           setMessage('Save or discard your changes before switching tabs.');
@@ -206,13 +225,40 @@ export function BrowseDocument({ documentId, embedded = false, onDirtyChange, na
         setMessage('');
         setTab(value as Tab);
       }}
-      previewUrl={`${core.preview_url || endpoints.documents.previewUrl(documentId)}#page=1&zoom=page-fit`}
-      headerActions={core.paperless_url ? <a className="btn" href={core.paperless_url} target="_blank" rel="noreferrer">Open in Paperless</a> : undefined}
+      previewUrl={`${core.preview_url || endpoints.documents.previewUrl(documentId)}#page=1&view=FitH`}
+      headerActions={controls || core.paperless_url ? <>
+        {controls ? <div className="browser-detail-navigation">
+          <nav aria-label="Document navigation" className="browser-detail-navigation-controls">
+            <button type="button" className="btn browser-detail-navigation-button" aria-label="Previous document" title="Previous document" disabled={dirty || navigationBusy || !controls.previous} onClick={controls.onPrevious}><ChevronLeft size={18} aria-hidden="true" /></button>
+            <button type="button" className="btn browser-detail-navigation-button" aria-label="Next document" title="Next document" disabled={dirty || navigationBusy || !controls.next} onClick={controls.onNext}><ChevronRight size={18} aria-hidden="true" /></button>
+          </nav>
+          {navigationError ? <div role="alert" className="browser-detail-navigation-warning">
+            <TriangleAlert size={16} aria-hidden="true" />
+            <div>
+              <strong>Navigation unavailable.</strong>{' '}
+              {navigationError.kind !== 'failed' ? <>
+                {navigationError.kind === 'missing' ? 'This document is no longer on this results page.' : 'The adjacent results page is empty.'}{' '}
+                <Link to={`/document-views${location.search}`}>Back to documents</Link>
+              </> : <>
+                {navigationError.message}{' '}
+                <button type="button" onClick={() => {
+                  if (navigationError.direction) void moveDocument(navigationError.direction);
+                  else setNavigationRevision((value) => value + 1);
+                }}>Retry navigation</button>
+              </>}
+            </div>
+          </div> : null}
+        </div> : null}
+        {core.paperless_url ? <a className="btn" href={core.paperless_url} target="_blank" rel="noreferrer">Open in Paperless</a> : null}
+      </> : undefined}
       tabs={[{ key: 'details', label: 'Details' }, { key: 'actions', label: 'Actions' }, { key: 'related', label: 'Related' }, { key: 'notes', label: 'Notes' }, { key: 'history', label: 'History' }, { key: 'ocr', label: 'OCR' }]}
     >
-      {tab === 'details' ? <DocumentDetailsEditor documentId={documentId} onDirtyChange={setDetailsDirty} onSaved={() => void loadCore()} /> : null}
+      {tab === 'details' ? <DocumentDetailsEditor documentId={documentId} onDirtyChange={setDetailsDirty}
+        onSaved={() => void loadCore()} onSaveAndNext={controls ? () => setAdvanceAfterSave(true) : undefined}
+        canSaveAndNext={Boolean(controls?.next) && !navigationBusy} /> : null}
       {tab === 'actions' ? <DocumentActionsTab
-        documentId={documentId} actions={actions} selectedActionId={selectedAction} onSelectAction={setSelectedAction}
+        documentId={documentId} actions={actions} selectedActionId={selectedAction}
+        onSelectAction={(id) => { setPaymentFocus(null); setSelectedAction(id); }} paymentFocus={paymentFocus}
         onDirtyChange={setActionDirty} loading={actionsLoading} error={actionError} busy={busy}
         onOpenNotes={() => {
           if (actionDirty || busy) { setMessage('Save or discard your changes before switching tabs.'); return; }

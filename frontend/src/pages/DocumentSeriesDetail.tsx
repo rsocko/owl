@@ -132,7 +132,7 @@ export default function DocumentSeriesDetail() {
           document_id: item.document_id, action: resolutions[`legacy:${item.document_id}`],
         })), ...correctionPreview.affected_schedule_matches.map((item) => ({
           document_id: item.document_id, expectation_id: item.expectation_id,
-          period_key: item.period_key, action: resolutions[JSON.stringify([item.expectation_id, item.period_key])],
+          period_key: item.period_key, action: resolutions[JSON.stringify([item.expectation_id, item.period_key, item.document_id])],
         }))],
       });
       setCorrectionPreview(null);
@@ -177,7 +177,7 @@ export default function DocumentSeriesDetail() {
             <div><strong>Resolve each affected schedule match</strong>
               <p>Matches cannot transfer between schedules. Clear each one here; confirm a new match separately in coverage if needed. Other matches remain unchanged.</p>
               {correctionPreview.affected_schedule_matches.map((item) => {
-                const key = JSON.stringify([item.expectation_id, item.period_key]);
+                const key = JSON.stringify([item.expectation_id, item.period_key, item.document_id]);
                 const title = documents.find((document) => document.id === item.document_id)?.title ?? `Document #${item.document_id}`;
                 return <label key={key}>{title} · {item.expectation_name} ({item.expectation_status}) · {item.period_key}{item.document_date ? ` · ${item.document_date}` : ''}
                   <select value={resolutions[key] ?? ''} onChange={(event) => setResolutions((current) => ({ ...current, [key]: event.target.value as 'unmatch' }))}>
@@ -210,7 +210,7 @@ export default function DocumentSeriesDetail() {
             </div>
           ) : null}
           {!correctionPreview.affected_matches.length && !correctionPreview.affected_schedule_matches.length ? <p>No selected document has a period match. All other matches remain unchanged.</p> : null}
-          <div className="series-correction-actions"><Button variant="primary" disabled={busy || !correctionPreview.can_apply || correctionPreview.affected_matches.some((item) => !resolutions[`legacy:${item.document_id}`]) || correctionPreview.affected_schedule_matches.some((item) => !resolutions[JSON.stringify([item.expectation_id, item.period_key])])} onClick={() => void applyCorrection()}>Apply reviewed change</Button>
+          <div className="series-correction-actions"><Button variant="primary" disabled={busy || !correctionPreview.can_apply || correctionPreview.affected_matches.some((item) => !resolutions[`legacy:${item.document_id}`]) || correctionPreview.affected_schedule_matches.some((item) => !resolutions[JSON.stringify([item.expectation_id, item.period_key, item.document_id])])} onClick={() => void applyCorrection()}>Apply reviewed change</Button>
             <Button disabled={busy} onClick={() => setCorrectionPreview(null)}>Cancel preview</Button></div>
         </section>
       ) : null}
