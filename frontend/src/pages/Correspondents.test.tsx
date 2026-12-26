@@ -31,6 +31,28 @@ beforeEach(() => {
 });
 
 describe('Correspondents', () => {
+  it('sorts by latest activity or name without grouping correspondents by activity', async () => {
+    mocks.list.mockResolvedValue([
+      { ...sources[0], correspondent_id: 3, current_name: 'Beta', last_evidence_at: '2026-09-01' },
+      { ...sources[0], correspondent_id: 4, current_name: 'Gamma', last_evidence_at: '2026-12-01' },
+      { ...sources[0], correspondent_id: 5, current_name: 'Alpha', last_evidence_at: '2026-10-01' },
+    ]);
+    mocks.series.mockResolvedValue([]);
+    mocks.expectations.mockResolvedValue([]);
+    mocks.coverage.mockResolvedValue([]);
+    render(<MemoryRouter><Correspondents /></MemoryRouter>);
+
+    const getNames = () => Array.from(document.querySelectorAll('.correspondents-row .correspondents-name'), (link) => link.textContent);
+    await screen.findByText('Gamma');
+    expect(getNames()).toEqual(['Gamma', 'Alpha', 'Beta']);
+    expect(screen.queryByRole('heading', { level: 2, name: 'Correspondents' })).not.toBeInTheDocument();
+
+    fireEvent.change(screen.getByLabelText('Sort by'), { target: { value: 'name' } });
+    expect(getNames()).toEqual(['Alpha', 'Beta', 'Gamma']);
+    fireEvent.change(screen.getByLabelText('Group by'), { target: { value: 'review' } });
+    expect(screen.getByRole('heading', { level: 2, name: 'Needs review' })).toBeInTheDocument();
+  });
+
   it('groups and filters using OWL categories including uncategorized sources', async () => {
     mocks.list.mockResolvedValue([...sources, { ...sources[0], correspondent_id: 3, current_name: 'Water Works', category: null }]);
     render(<MemoryRouter><Correspondents /></MemoryRouter>);
