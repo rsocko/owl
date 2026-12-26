@@ -61,12 +61,25 @@ def test_catalog_fetches_all_pages_independent_of_launcher(client, paperless_tra
     responses["/api/tags/", 1] = (200, _page([{"id": 9, "name": "tags", "colour": "#127722"}]))
     result = client.get("/api/document-views/browse/catalog")
     assert result.status_code == 200
+    assert result.json()["paperless_browser_url"] == "https://paperless.browser.test"
     assert [v["id"] for v in result.json()["views"]] == [1, 2]
     assert result.json()["tags"] == [{"id": 9, "name": "tags", "colour": "#127722", "color": None}]
     assert [r.url.params["page"] for r in requests if r.url.path == "/api/saved_views/"] == [
         "1",
         "2",
     ]
+
+
+def test_catalog_omits_paperless_browser_url_when_unconfigured(client, paperless_transport):
+    responses, _ = paperless_transport
+    responses["/api/saved_views/", 1] = (200, _page([]))
+    for path in ("correspondents", "document_types", "tags"):
+        responses[f"/api/{path}/", 1] = (200, _page([]))
+    client.app.state.hub_settings.paperless_browser_url = None
+
+    result = client.get("/api/document-views/browse/catalog")
+    assert result.status_code == 200
+    assert result.json()["paperless_browser_url"] is None
 
 
 def test_catalog_uses_new_paperless_user_visibility(client, paperless_transport):

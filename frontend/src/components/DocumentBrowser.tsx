@@ -15,13 +15,12 @@ import '../styles/document-browser.css';
 type Named = { id: number; name: string };
 type SavedView = Named & { show_on_dashboard?: boolean | null; show_in_sidebar?: boolean | null };
 type Tag = Named & { colour?: string | null; color?: string | null };
-type Catalog = { views: SavedView[]; correspondents: Named[]; document_types: Named[]; tags: Tag[] };
+type Catalog = { views: SavedView[]; correspondents: Named[]; document_types: Named[]; tags: Tag[]; paperless_browser_url?: string | null };
 type Group = { id: string; name: string; view_ids: number[] };
 export type SavedViewNavigationMetadata = {
   count: number | null;
   availability: 'ready' | 'unavailable' | 'unsupported';
   checked_at: string;
-  paperlessHref: string | null;
 };
 type SavedViewNavigationMetadataMap = Record<number, SavedViewNavigationMetadata>;
 type Document = { id: number; title: string; created?: string; correspondent?: number | null; document_type?: number | null; tags?: number[]; currency?: string | null; display_fields?: Array<{ label: string; value: string | number | boolean }> };
@@ -547,21 +546,17 @@ export default function DocumentBrowser({ viewMetadata = {} }: { viewMetadata?: 
     const metadata = viewMetadata[item.id];
     const countLabel = metadata?.count === null
       ? metadata.availability === 'unsupported' ? 'Count unsupported' : 'Count unavailable'
-      : metadata ? `${metadata.count} ${metadata.count === 1 ? 'document' : 'documents'} · Count checked ${metadata.checked_at}`
+      : metadata ? `${metadata.count.toLocaleString('en-US')} ${metadata.count === 1 ? 'document' : 'documents'} · Count checked ${metadata.checked_at}`
         : undefined;
     return <div className="browser-view-row" key={item.id}>
       <button type="button" className={`browser-rail-item${selectedView === String(item.id) ? ' selected' : ''}`}
         aria-pressed={selectedView === String(item.id)} onClick={() => selectView(String(item.id))}>
         <span className="browser-view-name">{item.name}</span>
         {metadata ? <span className="browser-view-count" title={metadata.count === null ? countLabel : `Count checked ${metadata.checked_at}`}
-          aria-label={metadata.count === null ? countLabel : `${metadata.count} ${metadata.count === 1 ? 'document' : 'documents'}`}>
-          {metadata.count ?? '—'}
+          aria-label={metadata.count === null ? countLabel : `${metadata.count.toLocaleString('en-US')} ${metadata.count === 1 ? 'document' : 'documents'}`}>
+          {metadata.count?.toLocaleString('en-US') ?? '—'}
         </span> : null}
       </button>
-      {metadata?.paperlessHref ? <a className="browser-view-paperless" href={metadata.paperlessHref}
-        target="_blank" rel="noreferrer" aria-label={`Open ${item.name} in Paperless`} title="Open in Paperless">
-        <ExternalLink size={14} aria-hidden="true" />
-      </a> : null}
     </div>;
   };
   const renderViewOptions = () => {
@@ -611,10 +606,10 @@ export default function DocumentBrowser({ viewMetadata = {} }: { viewMetadata?: 
   const showAllDocumentsCount = Boolean(page && loadedQuery === requestQuery && !selectedView
     && !['search', 'correspondent', 'document_type', 'tag'].some((key) => params.has(key)));
   const allDocumentsOption = (
-    <button type="button" className={`browser-rail-item${!selectedView ? ' selected' : ''}`}
+    <button type="button" className={`browser-rail-item browser-all-documents${!selectedView ? ' selected' : ''}`}
       aria-pressed={!selectedView} onClick={() => selectView('')}>
       <span className="browser-view-name">All documents</span>
-      {showAllDocumentsCount ? <span className="browser-view-count" aria-label={`${page?.count} documents`}>{page?.count}</span> : null}
+      {showAllDocumentsCount && page ? <span className="browser-view-count" aria-label={`${page.count.toLocaleString('en-US')} ${page.count === 1 ? 'document' : 'documents'}`}>{page.count.toLocaleString('en-US')}</span> : null}
     </button>
   );
 
@@ -679,6 +674,11 @@ export default function DocumentBrowser({ viewMetadata = {} }: { viewMetadata?: 
           </div>
           <h2>{view?.name || (selectedView ? 'Saved view' : 'All documents')}</h2>
           <p>Paperless documents{selectedView ? ' · temporary refinements do not change this saved view' : ''}</p>
+          {view && catalog?.paperless_browser_url ? <a className="browser-open-paperless"
+            href={`${catalog.paperless_browser_url}/view/${view.id}`} target="_blank" rel="noreferrer"
+            title="Open the saved view without temporary refinements">
+            Open in Paperless <ExternalLink size={14} aria-hidden="true" />
+          </a> : null}
           {layout !== 'split' ? <form className="browser-search" onSubmit={(event) => { event.preventDefault(); update({ search: query.trim() }); }}>
             <label className="browser-label">Search {view ? `within ${view.name}` : 'all documents'}
               <input type="search" value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Search documents…" />
@@ -742,7 +742,7 @@ export default function DocumentBrowser({ viewMetadata = {} }: { viewMetadata?: 
           <h3>{saveMode === 'create' ? 'Save as a new Paperless view' : `Update ${view?.name || 'saved view'}`}</h3>
           {saveBusy && !saveState ? <p role="status">Checking Paperless view…</p> : null}
           {saveState?.query === requestQuery ? <>
-            <p>{saveState.preview.filter_rules.length} saved rules · Sort: {saveState.preview.sort_field} ({saveState.preview.sort_reverse ? 'descending' : 'ascending'}). Existing rules are preserved.</p>
+            <p>{saveState.preview.filter_rules.length.toLocaleString('en-US')} saved rules · Sort: {saveState.preview.sort_field} ({saveState.preview.sort_reverse ? 'descending' : 'ascending'}). Existing rules are preserved.</p>
             {saveMode === 'create' ? <>
               <p>New views use your Paperless account’s default sharing and display settings.</p>
               <label className="browser-label">View name <input value={saveName} maxLength={128} onChange={(event) => setSaveName(event.target.value)} /></label>
@@ -758,7 +758,7 @@ export default function DocumentBrowser({ viewMetadata = {} }: { viewMetadata?: 
           {saveError ? <p role="alert">{saveError}{saveUncertain ? ' Check Paperless before trying again.' : ' Adjust the selection or preview again.'}</p> : null}
         </section> : null}
         <div className="browser-results">
-          <div className="browser-resultbar"><strong>{loading ? 'Loading documents…' : page ? `${page.count} ${page.count === 1 ? 'document' : 'documents'}` : 'Documents unavailable'}</strong>
+          <div className="browser-resultbar"><strong>{loading ? 'Loading documents…' : page ? `${page.count.toLocaleString('en-US')} ${page.count === 1 ? 'document' : 'documents'}` : 'Documents unavailable'}</strong>
             <div className="browser-controls">
               {layout !== 'split' ? <label>Preview size <select value={size} onChange={(event) => setSize(event.target.value)}><option value="small">Small</option><option value="medium">Medium</option><option value="large">Large</option></select></label> : null}
               {layout === 'list' ? <label>Group by <select aria-label="Group by" value={groupBy} onChange={(event) => {
@@ -797,7 +797,7 @@ export default function DocumentBrowser({ viewMetadata = {} }: { viewMetadata?: 
                   <ChevronDown className={groupCollapsed(group.key) ? 'is-collapsed' : ''} size={17} aria-hidden="true" />
                   <span>{group.label}</span>
                 </button>
-                <span className="browser-group-count">{group.documents.length}</span>
+                <span className="browser-group-count">{group.documents.length.toLocaleString('en-US')}</span>
               </h3> : null}
               <div id={activeGroupBy !== 'none' ? groupContentId(group.key) : undefined}
                 className="browser-group-items" hidden={activeGroupBy !== 'none' && groupCollapsed(group.key)}>
@@ -865,7 +865,7 @@ export default function DocumentBrowser({ viewMetadata = {} }: { viewMetadata?: 
                     <ChevronDown className={groupCollapsed(group.key) ? 'is-collapsed' : ''} size={17} aria-hidden="true" />
                     <span>{group.label}</span>
                   </button>
-                  <span className="browser-group-count">{group.documents.length}</span>
+                  <span className="browser-group-count">{group.documents.length.toLocaleString('en-US')}</span>
                 </h3> : null}
                 <div id={activeGroupBy !== 'none' ? groupContentId(group.key) : undefined}
                   className="browser-group-items" hidden={activeGroupBy !== 'none' && groupCollapsed(group.key)}>
@@ -881,7 +881,7 @@ export default function DocumentBrowser({ viewMetadata = {} }: { viewMetadata?: 
               </Fragment>) : null}
               </div>
               {!loading && page ? <div className="browser-split-load-status">
-                <span>Showing {splitDocuments.length} of {page.count} documents</span>
+                <span>Showing {splitDocuments.length.toLocaleString('en-US')} of {page.count.toLocaleString('en-US')} documents</span>
                 {splitLoadMoreError ? <p role="alert">{splitLoadMoreError}</p> : null}
                 {splitNextPage ? <button ref={splitLoadMoreRef} type="button" className="btn" disabled={splitLoadingMore}
                   onClick={() => void loadSplitPage('next')}>{splitLoadingMore ? 'Loading…' : splitLoadMoreError ? 'Retry loading' : 'Load more'}</button> : null}
@@ -901,7 +901,7 @@ export default function DocumentBrowser({ viewMetadata = {} }: { viewMetadata?: 
           </div> : null}
           {layout !== 'split' && !loading && page ? <nav className="browser-pagination" aria-label="Document pages">
             <button className="btn" disabled={selectedPage <= 1} onClick={() => update({ page: String(selectedPage - 1) }, false)}>Previous</button>
-            <span>{totalPages ? `Page ${selectedPage} of ${totalPages}` : 'No pages'}</span>
+            <span>{totalPages ? `Page ${selectedPage.toLocaleString('en-US')} of ${totalPages.toLocaleString('en-US')}` : 'No pages'}</span>
             <button className="btn" disabled={!page.next_page} onClick={() => update({ page: String(page.next_page) }, false)}>Next</button>
           </nav> : null}
         </div>

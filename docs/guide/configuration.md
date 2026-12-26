@@ -60,7 +60,8 @@ Set `DOCUMENT_VIEWS_CONFIG` to a deployment-managed YAML file. Start from
 `config/document-views.example.yaml`, replace its synthetic Paperless IDs, and
 mount the resulting untracked file into the OWL container. Set
 `PAPERLESS_BROWSER_URL` to the origin users open in a browser; do not use an
-internal Docker service URL such as `http://paperless:8000`.
+internal Docker service URL such as `http://paperless:8000`. When configured,
+each selected saved view includes an **Open in Paperless** link.
 
 ```yaml
 groups:
@@ -80,7 +81,7 @@ groups:
 ```
 
 Paperless view names are presentation labels, not identifiers. The Documents
-page uses Paperless entries for saved-view count metadata and Paperless links.
+page uses Paperless entries for saved-view count metadata.
 OWL-native entries remain supported by the catalog API but do not appear on the
 Documents page. Open **Needs Review** from the main navigation to access the
 pending queue and filter it to EOB, Groups, or Orphans. See
