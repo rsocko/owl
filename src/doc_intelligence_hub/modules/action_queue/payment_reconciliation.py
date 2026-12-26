@@ -2425,11 +2425,11 @@ class PaymentReconciliationService:
                 "tyrion_bill_match_search_limit_exceeded",
             }:
                 message += (
-                    " Use Refine transaction search to try a shorter period or a more specific "
+                    " Use Advanced search to try a shorter period or a more specific "
                     "amount and tolerance. If it still fails, check Tyrion logs."
                     if discovery_available
-                    else " Check Tyrion's version and logs, then retry the payment check. "
-                    "Advanced search requires Tyrion v3 and OWL's payee connector configuration."
+                    else " Check Tyrion's version and logs, then use Retry search. "
+                    "Advanced search requires a supported Tyrion v3 deployment."
                 )
         if (
             latest_run
@@ -2489,6 +2489,7 @@ class PaymentReconciliationService:
                 "result_limit": raw_search_context.get("resultLimit"),
                 "results_truncated": raw_search_context.get("resultsTruncated"),
             }
+        last_search = (latest_run.request_payload or {}).get("search", {}) if latest_run else {}
         return {
             "state": state,
             "checked_at": checked_at,
@@ -2505,6 +2506,22 @@ class PaymentReconciliationService:
             "linked_evidence": linked_evidence,
             "coverage": coverage,
             "search_context": search_context,
+            "last_search": (
+                {
+                    key: last_search[source_key]
+                    for key, source_key in (
+                        ("mode", "mode"),
+                        ("start_date", "startDate"),
+                        ("end_date", "endDate"),
+                        ("amount_minor", "amountMinor"),
+                        ("amount_tolerance_minor", "amountToleranceMinor"),
+                        ("candidate_limit", "candidateLimit"),
+                    )
+                    if last_search.get(source_key) is not None
+                }
+                if last_search.get("mode") == "discovery"
+                else None
+            ),
             "discovery_available": discovery_available,
             "search_error_code": search_error_code,
             "mapping_notice": raw_run_result.get("mapping_notice"),
