@@ -245,7 +245,7 @@ export default function CorrespondentWorkspace() {
         <CorrespondentLifecycle key={`lifecycle:${source.correspondent_id}`} source={source} onChanged={(updated, message) => { replaceSource(updated); setLifecycleMessage(message); retry(); }} />
       </section>
       <p className="correspondent-context-links"><Link to="/tyrion-relationships">Tyrion relationships</Link> · <Link to={`/sources/${sourceId}`}>Open source review</Link></p>
-      {preview ? <SourceDocumentInspector document={preview} documents={orderedDocuments} onChange={setPreview} onClose={() => setPreview(null)} /> : null}
+      {preview ? <SourceDocumentInspector document={preview} documents={orderedDocuments.some((document) => document.id === preview.id) ? orderedDocuments : [...orderedDocuments, preview]} onChange={setPreview} onClose={() => setPreview(null)} /> : null}
     </> : null}
   </div>;
 }

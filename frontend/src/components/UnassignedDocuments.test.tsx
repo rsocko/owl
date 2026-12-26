@@ -3,10 +3,10 @@ import { MemoryRouter } from 'react-router-dom';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import UnassignedDocuments from './UnassignedDocuments';
 
-const mocks = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn(), delete: vi.fn(), add: vi.fn() }));
+const mocks = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn(), delete: vi.fn(), add: vi.fn(), suggestions: vi.fn(), confirm: vi.fn(), dismiss: vi.fn() }));
 vi.mock('../lib/api', () => ({
   api: { get: mocks.get, post: mocks.post, delete: mocks.delete },
-  endpoints: { documentSources: { addSeriesMembers: mocks.add }, statements: { documentThumb: (id: string) => `/thumb/${id}` } },
+  endpoints: { documentSources: { addSeriesMembers: mocks.add, seriesSuggestions: mocks.suggestions, confirmSeriesSuggestion: mocks.confirm, dismissSeriesSuggestion: mocks.dismiss }, statements: { documentThumb: (id: string) => `/thumb/${id}` } },
 }));
 
 const documents = [
@@ -26,6 +26,9 @@ beforeEach(() => {
   mocks.post.mockReset().mockResolvedValue(undefined);
   mocks.delete.mockReset().mockResolvedValue({ restored: 1 });
   mocks.add.mockReset().mockResolvedValue({});
+  mocks.suggestions.mockReset().mockResolvedValue({ candidates: [], limited: false });
+  mocks.confirm.mockReset().mockResolvedValue({});
+  mocks.dismiss.mockReset().mockResolvedValue(undefined);
 });
 
 describe('Unassigned document review', () => {
@@ -72,5 +75,71 @@ describe('Unassigned document review', () => {
     expect(screen.queryByRole('button', { name: 'Assign selected' })).not.toBeInTheDocument();
     fireEvent.click(within(alert).getByRole('button', { name: 'Refresh correspondent' }));
     expect(onChanged).toHaveBeenCalledWith(false);
+  });
+
+  it('checks one document on demand, previews evidence, and confirms only membership', async () => {
+    mocks.suggestions.mockResolvedValue({ candidates: [{
+      series_id: 's1', fingerprint: 'reviewed-evidence', reasons: ['Same document type and title pattern'],
+      evidence_document: { id: 1, title: 'Reviewed statement', created: '2026-01-01' },
+    }], limited: true });
+    const { onChanged, onPreview } = renderReview();
+    fireEvent.click(await screen.findByRole('checkbox', { name: 'Select Notice' }));
+    expect(mocks.suggestions).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: 'Check possible series' }));
+    expect(await screen.findByText('Same document type and title pattern')).toBeInTheDocument();
+    expect(screen.getByText('The check was limited; other matches may exist.')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'View Reviewed statement' }));
+    expect(onPreview).toHaveBeenCalledWith(documents[0]);
+    fireEvent.click(screen.getByRole('button', { name: 'Confirm membership' }));
+    await waitFor(() => expect(mocks.confirm).toHaveBeenCalledWith(2, 's1', 'reviewed-evidence'));
+    expect(onChanged).toHaveBeenCalledWith(true);
+    expect(mocks.add).not.toHaveBeenCalled();
+  });
+
+  it('dismisses suggestions and refreshes the evidence', async () => {
+    mocks.suggestions.mockResolvedValueOnce({ candidates: [{
+      series_id: 's1', fingerprint: 'f', reasons: ['Matching account'],
+      evidence_document: { id: 42, title: 'Earlier statement', created: '2025-12-01' },
+      possible_overlap: true,
+    }], limited: false }).mockResolvedValue({ candidates: [], limited: false });
+    const { onPreview } = renderReview();
+    fireEvent.click(await screen.findByRole('checkbox', { name: 'Select Notice' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Check possible series' }));
+    expect(await screen.findByText(/may be duplicates/)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'View Earlier statement' }));
+    expect(onPreview).toHaveBeenCalledWith({ id: 42, title: 'Earlier statement', created: '2025-12-01', tags: [] });
+    fireEvent.click(screen.getByRole('button', { name: 'Dismiss suggestion' }));
+    await waitFor(() => expect(mocks.dismiss).toHaveBeenCalledWith(2, 's1', 'f'));
+    expect(await screen.findByText('No series suggestion identified for this document.')).toBeInTheDocument();
+  });
+
+  it('requires refresh after an uncertain suggestion decision', async () => {
+    mocks.suggestions.mockResolvedValue({ candidates: [{
+      series_id: 's1', fingerprint: 'f', reasons: ['Matching account'],
+      evidence_document: { id: 1, title: 'Reviewed statement', created: '2026-01-01' },
+    }], limited: false });
+    mocks.confirm.mockRejectedValue(new Error('Connection lost'));
+    const { onChanged } = renderReview();
+    fireEvent.click(await screen.findByRole('checkbox', { name: 'Select Notice' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Check possible series' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Confirm membership' }));
+    const alert = await screen.findByRole('alert');
+    expect(alert).toHaveTextContent('The decision could not be confirmed');
+    expect(screen.queryByRole('button', { name: 'Confirm membership' })).not.toBeInTheDocument();
+    fireEvent.click(within(alert).getByRole('button', { name: 'Refresh correspondent' }));
+    expect(onChanged).toHaveBeenCalledWith(false);
+  });
+
+  it('retries a failed suggestion lookup without changing membership', async () => {
+    mocks.suggestions.mockRejectedValueOnce(new Error('Offline')).mockResolvedValue({ candidates: [], limited: false });
+    renderReview();
+    fireEvent.click(await screen.findByRole('checkbox', { name: 'Select Notice' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Check possible series' }));
+    const alert = await screen.findByRole('alert');
+    expect(alert).toHaveTextContent('Series suggestions unavailable: Offline');
+    fireEvent.click(within(alert).getByRole('button', { name: 'Retry suggestions' }));
+    expect(await screen.findByText('No series suggestion identified for this document.')).toBeInTheDocument();
+    expect(mocks.confirm).not.toHaveBeenCalled();
+    expect(mocks.add).not.toHaveBeenCalled();
   });
 });

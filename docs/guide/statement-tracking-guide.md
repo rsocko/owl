@@ -195,7 +195,10 @@ source-review decisions, from the same panel. A not-recurring decision is
 specific to the document; it does not automatically exclude similar future
 documents. Assigning a document does not confirm a covered period. Review
 coverage separately, and restore all applicable exclusions before using that
-document in AI analysis.
+document in AI analysis. Select one document and choose **Check possible
+series** to review suggestions against existing series. Preview the compared
+document and confirm or dismiss each suggestion; a limited check may not
+include every match.
 
 The correspondent overview links to recent document previews, filtered document
 views, series, coverage, and associated Tyrion signals. A series page shows

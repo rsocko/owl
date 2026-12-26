@@ -3,9 +3,9 @@ import { Link, MemoryRouter, Route, Routes } from 'react-router-dom';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import CorrespondentWorkspace from './CorrespondentWorkspace';
 
-const mocks = vi.hoisted(() => ({ list: vi.fn(), series: vi.fn(), expectations: vi.fn(), documents: vi.fn(), activity: vi.fn(), signals: vi.fn(), coverage: vi.fn(), get: vi.fn(), post: vi.fn(), setMetadata: vi.fn(), paperlessSettings: vi.fn(), updatePaperlessSettings: vi.fn(), getSource: vi.fn(), eligibility: vi.fn(), setDisposition: vi.fn(), reopen: vi.fn() }));
+const mocks = vi.hoisted(() => ({ list: vi.fn(), series: vi.fn(), suggestions: vi.fn(), expectations: vi.fn(), documents: vi.fn(), activity: vi.fn(), signals: vi.fn(), coverage: vi.fn(), get: vi.fn(), post: vi.fn(), setMetadata: vi.fn(), paperlessSettings: vi.fn(), updatePaperlessSettings: vi.fn(), getSource: vi.fn(), eligibility: vi.fn(), setDisposition: vi.fn(), reopen: vi.fn() }));
 vi.mock('../lib/api', () => ({ endpoints: {
-  documentSources: { list: mocks.list, series: mocks.series, expectations: mocks.expectations, documents: mocks.documents, activity: mocks.activity, externalSignals: mocks.signals, setMetadata: mocks.setMetadata, paperlessSettings: mocks.paperlessSettings, updatePaperlessSettings: mocks.updatePaperlessSettings, get: mocks.getSource, coverageEligibility: mocks.eligibility, setDisposition: mocks.setDisposition, reopen: mocks.reopen },
+  documentSources: { list: mocks.list, series: mocks.series, seriesSuggestions: mocks.suggestions, expectations: mocks.expectations, documents: mocks.documents, activity: mocks.activity, externalSignals: mocks.signals, setMetadata: mocks.setMetadata, paperlessSettings: mocks.paperlessSettings, updatePaperlessSettings: mocks.updatePaperlessSettings, get: mocks.getSource, coverageEligibility: mocks.eligibility, setDisposition: mocks.setDisposition, reopen: mocks.reopen },
   coverage: { list: mocks.coverage },
   statements: { documentThumb: (id: string) => `/thumb/${id}`, documentPreview: (id: string) => `/preview/${id}` },
 }, api: { get: mocks.get, post: mocks.post } }));
@@ -26,6 +26,7 @@ function renderWorkspace(path = '/correspondents-home/1') {
 beforeEach(() => {
   mocks.list.mockReset().mockResolvedValue([source]);
   mocks.series.mockReset().mockResolvedValue([series]);
+  mocks.suggestions.mockReset().mockResolvedValue({ candidates: [], limited: false });
   mocks.expectations.mockReset().mockResolvedValue(policies);
   mocks.coverage.mockReset().mockResolvedValue(occurrences);
   mocks.get.mockReset().mockImplementation((path: string) => Promise.resolve(path.includes('ai-disclosure') ? { disclosure: 'Selected OCR excerpts may be sent to a configured provider.' } : []));
@@ -170,6 +171,22 @@ describe('Correspondent workspace', () => {
     expect(within(review).queryByRole('checkbox', { name: 'Select October statement' })).not.toBeInTheDocument();
     fireEvent.click(within(review).getByRole('button', { name: 'View Unassigned notice' }));
     expect(screen.getByTitle('Preview of Unassigned notice')).toHaveAttribute('src', '/preview/102');
+  });
+
+  it('previews suggestion evidence outside the loaded correspondent document list', async () => {
+    mocks.suggestions.mockResolvedValue({ candidates: [{
+      series_id: 's1', fingerprint: 'f', reasons: ['Matching account'],
+      evidence_document: { id: 99, title: 'Earlier statement', created: '2025-01-01' },
+    }], limited: true });
+    renderWorkspace();
+    await screen.findByRole('button', { name: 'View Unassigned notice' });
+    fireEvent.click(screen.getByText('Documents not assigned to a series'));
+    const review = await screen.findByRole('region', { name: 'Documents not assigned to a series' });
+    fireEvent.click(await within(review).findByRole('checkbox', { name: 'Select Unassigned notice' }));
+    fireEvent.click(within(review).getByRole('button', { name: 'Check possible series' }));
+    fireEvent.click(await within(review).findByRole('button', { name: 'View Earlier statement' }));
+    expect(screen.getByTitle('Preview of Earlier statement')).toHaveAttribute('src', '/preview/99');
+    expect(screen.getByLabelText('Preview navigation')).toHaveTextContent('3 of 3');
   });
 
   it('shows only this correspondent’s linked Tyrion context and provides a scoped review link', async () => {
