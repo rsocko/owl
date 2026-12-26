@@ -129,12 +129,11 @@ class TestRunSingleExtraction:
 
     @pytest.mark.asyncio
     async def test_validation_failure(self):
-        # Missing provider_name triggers validation failure
         mock_response = {
             "provider_name": None,
             "patient_name": "John Doe",
-            "date_of_service": "2024-01-15",
-            "total_billed": 500.00,
+            "date_of_service": None,
+            "total_billed": None,
             "services": [],
         }
 
@@ -151,7 +150,7 @@ class TestRunSingleExtraction:
 
         assert result.success is False
         assert result.validation_error is not None
-        assert "provider_name" in result.validation_error
+        assert "service date and amounts" in result.validation_error
 
     @pytest.mark.asyncio
     async def test_exception_handling(self):

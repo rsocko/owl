@@ -96,6 +96,21 @@ describe('document relationship UX', () => {
     expect(screen.getByRole('button', { name: 'About document suggestions' })).toBeInTheDocument();
   });
 
+  it('explains a medical suggestion without presenting its score as link confidence', async () => {
+    candidates.mockResolvedValue({ candidates: [{
+      ...candidate(301),
+      document: other(301, 'Statement'),
+      medical_match: { score: 45, breakdown: { date: 100, amount: 100, provider: null } },
+      recommendation: { ...candidate(301).recommendation, reason_codes: ['possible_medical_bill'] },
+    }] });
+    render(<DocumentRelationshipsPanel document={current} onToast={vi.fn()} />);
+    const card = (await screen.findByRole('button', { name: 'View Statement 301' })).closest('article')!;
+    expect(within(card).getByText('Possible medical bill')).toBeInTheDocument();
+    expect(within(card).getByText('Medical match score 45% · review required')).toBeInTheDocument();
+    expect(within(card).getByText('Provider: Unavailable (25%)')).toBeInTheDocument();
+    expect(within(card).queryByLabelText('Match confidence 90 percent')).not.toBeInTheDocument();
+  });
+
   it('keeps active filters clearable after a refresh drops the collection below four items', async () => {
     linked.mockResolvedValue({ relationships: [relationship(201), relationship(202), relationship(203), relationship(204, 'Invoice')] });
     const { rerender } = render(<DocumentRelationshipsPanel document={current} onToast={vi.fn()} />);

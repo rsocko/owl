@@ -7,6 +7,7 @@ import contextlib
 import json
 import logging
 import re
+import sqlite3
 import time
 from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal, InvalidOperation
@@ -19,6 +20,7 @@ from fastapi.encoders import jsonable_encoder
 from pydantic import BaseModel, Field, field_validator, model_validator
 from sqlalchemy import delete, func, or_, select
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
+from sqlalchemy.exc import SQLAlchemyError
 
 from doc_intelligence_hub.api.document_summary import build_document_summary
 from doc_intelligence_hub.api.routers import make_paperless_client
@@ -90,6 +92,11 @@ from doc_intelligence_hub.modules.analysis_invalidation.service import (
 from doc_intelligence_hub.modules.analysis_invalidation.targeted_reanalysis import (
     TargetedReanalysisService,
     spawn_debounced_reanalysis,
+)
+from doc_intelligence_hub.modules.eob_matching.related_candidates import (
+    load_medical_records,
+    medical_pair_score,
+    medical_role,
 )
 from doc_intelligence_hub.modules.triage.database import (
     DismissedPaymentEvidenceSuggestion,
@@ -1727,6 +1734,8 @@ async def get_intake_relationship_candidates(
     client = make_paperless_client(request, timeout=20.0)
     bounded_limit = max(1, min(limit, 25))
     scan_truncated = False
+    medical_categories_unavailable = False
+    medical_records_unavailable = False
     started = time.monotonic()
     try:
         try:
@@ -1735,6 +1744,8 @@ async def get_intake_relationship_candidates(
                 asyncio.gather(client.get_document(document_id), _load_taxonomies(client)),
             )
             current_relationship_metadata = _relationship_metadata(current, taxonomies)
+            medical_categories: dict[int, str | None] = {}
+            medical_current_role = medical_role(current_relationship_metadata)
             query = (q or "").strip()
             logger.info(
                 "Relationship lookup metadata stage=%s duration_ms=%d",
@@ -1905,9 +1916,78 @@ async def get_intake_relationship_candidates(
                     and not isinstance(document.get("id"), bool)
                 }
                 documents = list(documents_by_id.values())
+
+            if (
+                not query
+                and not search
+                and stage != "references"
+                and purpose == "related"
+                and medical_current_role
+            ):
+                from doc_intelligence_hub.api.routers.document_sources import _database
+
+                try:
+                    source_db = _database(request)
+                    try:
+                        medical_categories = {
+                            source.correspondent_id: source.category
+                            for source in source_db.list_sources()
+                        }
+                    finally:
+                        source_db.close()
+                except (sqlite3.Error, OSError, HTTPException):
+                    logger.exception("Medical correspondent categories unavailable")
+                    medical_categories_unavailable = True
+                category = medical_categories.get(current.get("correspondent"))
+                is_medical_bill = medical_current_role == "bill" and (
+                    not category or str(category).strip().casefold() == "medical"
+                )
+                if medical_current_role == "eob" or is_medical_bill:
+                    wanted_role = "bill" if medical_current_role == "eob" else "eob"
+                    type_names = [
+                        str(item["name"])
+                        for item in taxonomies["document_types"]
+                        if item.get("name")
+                        and medical_role({"document_type_name": item["name"]}) == wanted_role
+                    ]
+                    if len(type_names) > 10:
+                        scan_truncated = True
+                    batches = await _await_relationship_check(
+                        request,
+                        asyncio.gather(
+                            *(
+                                client.list_documents(document_type=name, limit=201)
+                                for name in type_names[:10]
+                            )
+                        ),
+                    )
+                    scan_truncated = scan_truncated or any(len(batch) > 200 for batch in batches)
+                    combined = {
+                        item["id"]: item for item in documents if isinstance(item.get("id"), int)
+                    }
+                    for type_name, batch in zip(type_names[:10], batches, strict=True):
+                        for item in batch[:200]:
+                            actual_type = _relationship_metadata(item, taxonomies).get(
+                                "document_type_name"
+                            )
+                            if str(actual_type or "").casefold() != type_name.casefold():
+                                continue
+                            item_category = medical_categories.get(item.get("correspondent"))
+                            if (
+                                wanted_role == "bill"
+                                and item_category
+                                and str(item_category).strip().casefold() != "medical"
+                            ):
+                                continue
+                            if isinstance(item.get("id"), int):
+                                combined[item["id"]] = item
+                    documents = list(combined.values())
+                else:
+                    medical_current_role = None
         except HTTPException:
             raise
         except Exception as exc:
+            logger.exception("Relationship candidate discovery failed")
             _raise_paperless_error(exc, "finding related documents")
 
         linked_ids = {
@@ -1920,6 +2000,30 @@ async def get_intake_relationship_candidates(
             _dismissed_relationship_ids(document_id) if not query and not search else set()
         )
         base_current_metadata = current_relationship_metadata
+        medical_records: dict[tuple[int, str], dict[str, Any]] = {}
+        if (
+            medical_current_role
+            and not query
+            and not search
+            and stage != "references"
+            and purpose == "related"
+        ):
+            try:
+                medical_records = load_medical_records(
+                    {document_id}
+                    | {item["id"] for item in documents if isinstance(item.get("id"), int)}
+                )
+            except (SQLAlchemyError, OSError, ValueError):
+                logger.exception("Extracted medical records unavailable")
+                medical_records_unavailable = True
+
+        def medical_metadata(metadata: dict[str, Any], doc_id: int, role: str) -> dict[str, Any]:
+            merged = dict(metadata)
+            for key, value in medical_records.get((doc_id, role), {}).items():
+                if merged.get(key) in (None, "", []):
+                    merged[key] = value
+            return merged
+
         candidates = []
         eligible_payment_ids: set[int] = set()
         for document in documents:
@@ -1934,6 +2038,34 @@ async def get_intake_relationship_candidates(
                 continue
             current_metadata = dict(base_current_metadata)
             candidate_metadata = _relationship_metadata(document, taxonomies)
+            medical_score = None
+            candidate_role = medical_role(candidate_metadata)
+            candidate_category = medical_categories.get(document.get("correspondent"))
+            if (
+                medical_current_role
+                and {medical_current_role, candidate_role} == {"eob", "bill"}
+                and not query
+                and not search
+                and stage != "references"
+                and purpose == "related"
+                and (
+                    candidate_role != "bill"
+                    or not candidate_category
+                    or str(candidate_category).strip().casefold() == "medical"
+                )
+            ):
+                current_medical = medical_metadata(
+                    current_metadata, document_id, medical_current_role
+                )
+                candidate_medical = medical_metadata(
+                    candidate_metadata, candidate_id, candidate_role
+                )
+                eob, bill = (
+                    (current_medical, candidate_medical)
+                    if medical_current_role == "eob"
+                    else (candidate_medical, current_medical)
+                )
+                medical_score = medical_pair_score(eob, bill)
             candidate_type_name = str(candidate_metadata.get("document_type_name") or "").strip()
             is_paid_check = candidate_type_name.casefold() == "check - paid"
             is_received_check = candidate_type_name.casefold() == "check - received"
@@ -2015,6 +2147,20 @@ async def get_intake_relationship_candidates(
                     "priority_explanation": "No relationship priority adjustment",
                     "auto_create": False,
                 }
+            if medical_score is not None:
+                recommendation["relationship_type"] = "supports"
+                recommendation["source_document_id"] = (
+                    document_id if medical_current_role == "eob" else candidate_id
+                )
+                recommendation["target_document_id"] = (
+                    candidate_id if medical_current_role == "eob" else document_id
+                )
+                recommendation["auto_create"] = False
+                recommendation["priority_adjustment"] = 0
+                recommendation["priority_explanation"] = "No relationship priority adjustment"
+                recommendation["reason_codes"].append(
+                    "possible_medical_bill" if medical_current_role == "eob" else "possible_eob"
+                )
             reference_amount = (
                 amount
                 if search
@@ -2110,9 +2256,11 @@ async def get_intake_relationship_candidates(
                     "suggested": not bool(query),
                     "recommendation": recommendation,
                     "payment_evidence_rank": payment_rank,
+                    "medical_match": medical_score,
                     "related_evidence_rank": (
                         int("amount_match" in recommendation["reason_codes"])
                         + int(possible_receipt)
+                        + (1 + medical_score["score"] / 100 if medical_score else 0)
                         + 3 * int("check_number_match" in recommendation["reason_codes"])
                         + 3
                         * int(
@@ -2176,6 +2324,8 @@ async def get_intake_relationship_candidates(
                 "created_after": str(current_relationship_metadata.get("document_date") or "")[:10],
             },
             "scan_truncated": scan_truncated,
+            "medical_categories_unavailable": medical_categories_unavailable,
+            "medical_records_unavailable": medical_records_unavailable,
             "results_truncated": len(candidates) > bounded_limit,
         }
         if not query and not search and stage in {"quick", "references"}:

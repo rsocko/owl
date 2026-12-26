@@ -16,6 +16,7 @@ class MetadataFieldKey(str, Enum):
     PATIENT_NAME = "patient_name"
     PROVIDER_NAME = "provider_name"
     DATE_OF_SERVICE = "date_of_service"
+    DATE_OF_SERVICE_END = "date_of_service_end"
     PATIENT_RESPONSIBILITY = "patient_responsibility"
     CLAIM_NUMBER = "claim_number"
     INVOICE_NUMBER = "invoice_number"
@@ -220,6 +221,19 @@ _REGISTRY_ENTRIES = (
         PaperlessFieldType.DATE,
         MetadataNormalization.DATE,
         aliases=("di_date_of_service",),
+        sensitivity=MetadataSensitivity.MEDICAL,
+        projection_policy=_DURABLE,
+        create_policy=_CREATE,
+        create_type=PaperlessFieldType.DATE,
+        compatibility_read=True,
+        eligible_document_types=frozenset({"EOB", "BILL"}),
+        auto_projection_min_confidence=0.85,
+    ),
+    _spec(
+        MetadataFieldKey.DATE_OF_SERVICE_END,
+        "Date of Service End",
+        PaperlessFieldType.DATE,
+        MetadataNormalization.DATE,
         sensitivity=MetadataSensitivity.MEDICAL,
         projection_policy=_DURABLE,
         create_policy=_CREATE,

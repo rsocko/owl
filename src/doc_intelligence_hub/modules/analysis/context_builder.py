@@ -12,6 +12,7 @@ from typing import Any
 from doc_intelligence_hub.core.paperless import PaperlessClient
 from doc_intelligence_hub.modules.action_queue.config import settings as action_queue_settings
 from doc_intelligence_hub.modules.analysis.models import ContextData, RuleConfig
+from doc_intelligence_hub.modules.analysis.related_evidence import get_related_evidence
 
 logger = logging.getLogger(__name__)
 
@@ -47,9 +48,11 @@ async def build_context(rule: RuleConfig, *, document_id: int | None = None) -> 
     if field_reqs and ctx.current_document:
         ctx.extracted_fields = _extract_fields(ctx.current_document, field_reqs)
 
-    # Fetch related EOB matches if needed
-    if "related_matches" in context_reqs and document_id:
-        ctx.related_matches = await _fetch_related_matches(document_id)
+    if document_id and ("related_matches" in context_reqs or "related_evidence" in context_reqs):
+        ctx.related_evidence, ctx.unavailable_evidence_sources = get_related_evidence(document_id)
+        ctx.related_matches = [
+            item for item in ctx.related_evidence if item["source"] == "eob_matching"
+        ]
 
     # Pass through rule params as extra context
     ctx.extra = dict(rule.params)
@@ -89,6 +92,17 @@ async def build_batch_context(rule: RuleConfig) -> list[ContextData]:
         if ctx.series_history:
             ctx.current_document = ctx.series_history[0]
             ctx.extracted_fields = _extract_fields(ctx.current_document, [])
+            document_id = ctx.current_document.get("id")
+            if isinstance(document_id, int) and (
+                "related_matches" in (rule.context or [])
+                or "related_evidence" in (rule.context or [])
+            ):
+                ctx.related_evidence, ctx.unavailable_evidence_sources = get_related_evidence(
+                    document_id
+                )
+                ctx.related_matches = [
+                    item for item in ctx.related_evidence if item["source"] == "eob_matching"
+                ]
 
         contexts.append(ctx)
 
@@ -181,17 +195,6 @@ async def _fetch_all_series(doc_type_filter: str | None = None) -> list[dict[str
         return all_series
     except Exception as exc:
         logger.debug("Could not fetch series catalog: %s", exc)
-    return []
-
-
-async def _fetch_related_matches(document_id: int) -> list[dict[str, Any]]:
-    """Fetch EOB matches related to a document."""
-    try:
-        from doc_intelligence_hub.modules.eob_matching.database import get_matches_for_document
-
-        return get_matches_for_document(document_id) or []
-    except Exception as exc:
-        logger.debug("Could not fetch matches for doc %d: %s", document_id, exc)
     return []
 
 
