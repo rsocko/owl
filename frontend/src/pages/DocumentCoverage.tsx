@@ -18,6 +18,7 @@ import { Link, useSearchParams } from 'react-router-dom';
 import DocumentViewerModal from '../components/DocumentViewerModal';
 import { Button, Toast } from '../components/ui';
 import { endpoints } from '../lib/api';
+import { scheduleLink } from '../lib/correspondentWorkspace';
 import { suggestCoveredPeriod } from '../lib/coveredPeriod';
 import {
   formatDate,
@@ -70,12 +71,6 @@ function horizonStart(): string {
 
 function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : 'Document Coverage could not complete the request.';
-}
-
-function scheduleReviewHref(expectation: DocumentExpectation): string {
-  return expectation.series_id
-    ? `/coverage/series/${encodeURIComponent(expectation.series_id)}/settings`
-    : `/sources/${expectation.source_correspondent_id}/series/review/${encodeURIComponent(expectation.id)}`;
 }
 
 function stateLabel(state: CoverageState): string {
@@ -428,9 +423,9 @@ function OccurrenceDrawer({
           </section>
           <section>
             <h3>Correct the policy</h3>
-            <p className="coverage-help">Change cadence, recognition, acquisition guidance, or retire the expectation in the existing source flow. This is separate from document membership.</p>
+            <p className="coverage-help">Review schedule settings or retire the expectation. This is separate from document membership.</p>
             <div className="coverage-policy-actions">
-              <Link className="coverage-primary-link" to={`/sources/${occurrence.source_correspondent_id}/expectations/new?expectation=${occurrence.expectation_id}`}>Open expectation policy</Link>
+              <Link className="coverage-primary-link" to={scheduleLink(occurrence.source_correspondent_id, detail.expectation, Boolean(detail.series))}>Review schedule</Link>
               <Button variant="danger" disabled={busy} onClick={() => void retireExpectation()}>Retire expectation</Button>
             </div>
           </section>
@@ -560,7 +555,7 @@ export default function DocumentCoverage() {
         </div>
         <div>
           <Button onClick={() => void load(true)} disabled={refreshing}><RefreshCw className={refreshing ? 'spin' : ''} /> {refreshing ? 'Refreshing…' : 'Refresh coverage'}</Button>
-          <Link className="coverage-primary-link" to="/sources">Manage sources</Link>
+          <Link className="coverage-primary-link" to="/correspondents-home">Manage correspondents</Link>
         </div>
       </header>
       <section className="coverage-summary" aria-label="Coverage summary">
@@ -599,7 +594,7 @@ export default function DocumentCoverage() {
                 <Link
                   aria-label={`Review schedule for ${expectation.name}`}
                   className="coverage-text-link"
-                  to={scheduleReviewHref(expectation)}
+                  to={scheduleLink(expectation.source_correspondent_id, expectation)}
                 >
                   Review schedule <ExternalLink />
                 </Link>

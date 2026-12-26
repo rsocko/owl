@@ -1,6 +1,8 @@
 import { useMemo, useState } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
 import { Button } from '../components/ui';
+import { endpoints } from '../lib/api';
+import { correspondentTarget } from '../lib/routeTargets';
 import { formatDate, humanize, type CoverageOccurrence, type DocumentExpectation, type DocumentSeries } from '../lib/documentSources';
 import { isActionable, isActiveSchedule, needsScheduleReview, scheduleLink, scheduleMonitoringEligible, seriesHealth, useCorrespondentData, type CorrespondentData } from '../lib/correspondentWorkspace';
 import '../styles/correspondents.css';
@@ -15,7 +17,10 @@ export function Status({ data, loading, error, coverageError, retry }: {
 
 export default function Correspondents({ attention = false }: { attention?: boolean }) {
   const { data, loading, error, coverageError, retry } = useCorrespondentData();
-  const [search, setSearch] = useState('');
+  const [params] = useSearchParams();
+  const [search, setSearch] = useState(() => params.get('q') ?? '');
+  const [syncing, setSyncing] = useState(false);
+  const [syncStatus, setSyncStatus] = useState<{ message: string; error: boolean } | null>(null);
   const [show, setShow] = useState('');
   const [group, setGroup] = useState('none');
   const [sort, setSort] = useState('activity');
@@ -25,6 +30,20 @@ export default function Correspondents({ attention = false }: { attention?: bool
   const [activityDate, setActivityDate] = useState('');
   const [category, setCategory] = useState('');
   const categories = useMemo(() => Array.from(new Set((data?.sources ?? []).flatMap((source) => source.category ? [source.category] : []))).sort((a, b) => a.localeCompare(b)), [data]);
+
+  async function syncPaperless() {
+    setSyncing(true);
+    setSyncStatus(null);
+    try {
+      await endpoints.documentSources.sync();
+      retry();
+      setSyncStatus({ message: 'Paperless sync finished.', error: false });
+    } catch (reason) {
+      setSyncStatus({ message: `Paperless sync failed: ${reason instanceof Error ? reason.message : 'Unknown error.'}`, error: true });
+    } finally {
+      setSyncing(false);
+    }
+  }
 
   const visibleSources = useMemo(() => {
     if (!data) return [];
@@ -119,10 +138,11 @@ export default function Correspondents({ attention = false }: { attention?: bool
       <div className="correspondents-links">
         <Link to={attention ? '/correspondents-home' : '/attention'}>{attention ? 'Browse correspondents' : 'All attention'}</Link>
         {!attention ? <Link to="/tyrion-relationships">Tyrion relationships</Link> : null}
-        <Link to="/sources">Open source review</Link>
+        {!attention ? <Button onClick={() => void syncPaperless()} disabled={syncing}>{syncing ? 'Syncing Paperless…' : 'Sync Paperless'}</Button> : null}
         <Link to="/coverage">Document Coverage</Link>
       </div>
     </header>
+    {syncStatus ? <p className="correspondents-notice" role={syncStatus.error ? 'alert' : 'status'}>{syncStatus.message}</p> : null}
     <Status data={data} loading={loading} error={error} coverageError={coverageError} retry={retry} />
     {!loading && !error && data ? attention ? <>
       <div className="correspondents-toolbar">
@@ -131,14 +151,14 @@ export default function Correspondents({ attention = false }: { attention?: bool
         <label>Document kind<select value={kind} onChange={(event) => setKind(event.target.value)}><option value="">All kinds</option>{kinds.map((value) => <option key={value} value={value}>{humanize(value)}</option>)}</select></label>
         <label>Importance<select value={importance} onChange={(event) => setImportance(event.target.value)}><option value="">All importance</option><option value="critical">Critical</option><option value="important">Important</option><option value="routine">Routine</option></select></label>
       </div>
-      <p className="correspondents-hint">Coverage uses the last 12 months and the current evaluation. Source decisions are hidden when filtering by kind or importance; unscheduled series have no importance and are hidden by that filter. Coverage-state filters show periods only. Other suggested matches and overlaps require source review and are not included here.</p>
-      {!show && !kind && !importance && reviews.length > 0 ? <section className="correspondents-group"><h2>Correspondent reviews</h2>{reviews.map((source) => <article key={source.correspondent_id} className="correspondents-row"><div><strong>{source.current_name}</strong><p>{source.reopen_reasons.length ? source.reopen_reasons.map(humanize).join(', ') : 'Manual review'}</p></div><Link to={`/correspondents-home/${source.correspondent_id}`}>Review correspondent</Link></article>)}</section> : null}
+      <p className="correspondents-hint">Coverage uses the last 12 months and the current evaluation. Source decisions are hidden when filtering by kind or importance; unscheduled series have no importance and are hidden by that filter. Coverage-state filters show periods only. Open a correspondent to review its suggested matches.</p>
+      {!show && !kind && !importance && reviews.length > 0 ? <section className="correspondents-group"><h2>Correspondent reviews</h2>{reviews.map((source) => <article key={source.correspondent_id} className="correspondents-row"><div><strong>{source.current_name}</strong><p>{source.reopen_reasons.length ? source.reopen_reasons.map(humanize).join(', ') : 'Manual review'}</p></div><Link to={`${correspondentTarget(source.correspondent_id)}?section=decision`}>Review correspondent</Link></article>)}</section> : null}
       {attentionGroups.map(([key, group]) => <section key={key} className="correspondents-group"><h2>{group.name} · {group.source}</h2>
         {group.unscheduled ? <article className="correspondents-row"><div><strong>No active schedule</strong><p>Review the series before configuring monitoring.</p></div><Link to={`/coverage/series/${encodeURIComponent(group.unscheduled.id)}/settings`}>{data.expectations.some((policy) => policy.source_correspondent_id === group.unscheduled?.source_correspondent_id && policy.series_id === group.unscheduled?.id) ? 'Review schedules' : 'Configure schedule'}</Link></article> : null}
         {group.reviews.map((policy) => {
           const linked = data.series.some((item) => item.id === policy.series_id && item.source_correspondent_id === policy.source_correspondent_id);
           const reason = policy.series_id && !linked ? 'Linked series unavailable' : !policy.series_id ? 'Schedule without a reviewed series' : policy.schedule_review_required ? 'Needs schedule review' : 'Suggested schedule';
-          return <article className="correspondents-row" key={`review:${policy.id}`}><div><strong>{policy.name}</strong><p>{reason}{policy.schedule_review_required && reason !== 'Needs schedule review' ? ' · Needs schedule review' : ''}{policy.status === 'suggested' && reason !== 'Suggested schedule' ? ' · Suggested schedule' : ''}</p></div><Link to={policy.series_id && !linked ? `/sources/${policy.source_correspondent_id}` : scheduleLink(policy.source_correspondent_id, policy)}>Review {policy.name}</Link></article>;
+          return <article className="correspondents-row" key={`review:${policy.id}`}><div><strong>{policy.name}</strong><p>{reason}{policy.schedule_review_required && reason !== 'Needs schedule review' ? ' · Needs schedule review' : ''}{policy.status === 'suggested' && reason !== 'Suggested schedule' ? ' · Suggested schedule' : ''}</p></div><Link to={scheduleLink(policy.source_correspondent_id, policy, linked)}>Review {policy.name}</Link></article>;
         })}
         {group.items.map((item) => {
         const policy = data.expectations.find((candidate) => candidate.id === item.expectation_id);
@@ -177,7 +197,7 @@ export default function Correspondents({ attention = false }: { attention?: bool
                   {!schedules.some(isActiveSchedule) ? <Link to={`/coverage/series/${encodeURIComponent(series.id)}/settings`}>{schedules.length ? 'Review schedules' : 'Configure schedule'}</Link> : null}
                   {schedules.map((policy) => <Link key={policy.id} to={scheduleLink(source.correspondent_id, policy)}>Review {policy.name} ({humanize(policy.status)})</Link>)}</div>;
               })}
-              {policies.filter((policy) => !policy.series_id || !sourceSeries.some((item) => item.id === policy.series_id)).map((policy) => <div className="correspondents-series" key={policy.id}><Link to={policy.series_id ? `/sources/${source.correspondent_id}` : scheduleLink(source.correspondent_id, policy)}>{policy.name}</Link><span>{policy.series_id ? 'Linked series unavailable' : 'Schedule without a reviewed series'} · {humanize(policy.status)}{isActiveSchedule(policy) ? ' · Needs review' : ''}</span></div>)}
+              {policies.filter((policy) => !policy.series_id || !sourceSeries.some((item) => item.id === policy.series_id)).map((policy) => <div className="correspondents-series" key={policy.id}><Link to={scheduleLink(source.correspondent_id, policy, false)}>{policy.name}</Link><span>{policy.series_id ? 'Linked series unavailable' : 'Schedule without a reviewed series'} · {humanize(policy.status)}{isActiveSchedule(policy) ? ' · Needs review' : ''}</span></div>)}
               {!sourceSeries.length && !policies.length ? <p>No reviewed series or schedules</p> : null}
             </div><Link to={`/correspondents-home/${source.correspondent_id}`}>Open workspace</Link>
           </article>;

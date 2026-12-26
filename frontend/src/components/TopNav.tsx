@@ -28,7 +28,6 @@ const NAV_ENTRIES: NavEntry[] = [
       { to: '/correspondents-home', label: 'Correspondents' },
       { to: '/attention', label: 'All attention' },
       { to: '/tyrion-relationships', label: 'Tyrion relationships' },
-      { to: '/sources', label: 'Document Sources' },
       { to: '/coverage', label: 'Document Coverage' },
       { to: '/corrections', label: 'Corrections' },
       { to: '/eob', label: 'EOB Matching' },
