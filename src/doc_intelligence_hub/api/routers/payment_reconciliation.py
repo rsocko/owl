@@ -810,7 +810,9 @@ async def _check_payment(
                     if status in {401, 403}
                     else "OWL could not verify Tyrion bill-match capabilities."
                 )
-                raise HTTPException(status_code=502, detail={"code": code, "message": message}) from exc
+                raise HTTPException(
+                    status_code=502, detail={"code": code, "message": message}
+                ) from exc
             except (httpx.RequestError, httpx.TimeoutException) as exc:
                 raise HTTPException(
                     status_code=503,
@@ -830,9 +832,7 @@ async def _check_payment(
                         "message": "Tyrion returned an invalid capability response.",
                     },
                 ) from exc
-            use_v3 = bool(
-                capabilities and "3.0" in capabilities.bill_match_versions
-            )
+            use_v3 = bool(capabilities and "3.0" in capabilities.bill_match_versions)
             if not use_v3:
                 if body.search.mode == "discovery":
                     raise HTTPException(

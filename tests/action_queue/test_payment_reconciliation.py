@@ -489,9 +489,7 @@ async def test_tyrion_capability_negotiation_only_accepts_exact_legacy_405() -> 
 
     unauthorized = TyrionBillMatchingClient(
         url=endpoint,
-        transport=httpx.MockTransport(
-            lambda _request: httpx.Response(401, text="Not authorized")
-        ),
+        transport=httpx.MockTransport(lambda _request: httpx.Response(401, text="Not authorized")),
     )
     with pytest.raises(httpx.HTTPStatusError):
         await unauthorized.bill_match_capabilities()

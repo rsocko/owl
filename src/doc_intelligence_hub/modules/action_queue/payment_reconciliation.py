@@ -657,8 +657,7 @@ class PaymentSearchOptions(BaseModel):
         ):
             raise ValueError("discovery search cannot exceed 3660 inclusive days")
         if any(
-            value is not None and value > date.today()
-            for value in (self.start_date, self.end_date)
+            value is not None and value > date.today() for value in (self.start_date, self.end_date)
         ):
             raise ValueError("search dates cannot be in the future")
         return self
@@ -955,8 +954,7 @@ class TyrionBillSearchV3(BaseModel):
         ):
             raise ValueError("discovery search cannot exceed 3660 inclusive days")
         if any(
-            value is not None and value > date.today()
-            for value in (self.start_date, self.end_date)
+            value is not None and value > date.today() for value in (self.start_date, self.end_date)
         ):
             raise ValueError("search dates cannot be in the future")
         return self
@@ -1217,9 +1215,7 @@ class TyrionBillMatchingClient:
             try:
                 payload = response.json()
             except ValueError as exc:
-                raise TyrionInvalidResponseError(
-                    "tyrion_capabilities_response_invalid"
-                ) from exc
+                raise TyrionInvalidResponseError("tyrion_capabilities_response_invalid") from exc
             if payload == {
                 "error": {
                     "code": "method_not_allowed",
@@ -1756,8 +1752,7 @@ class PaymentReconciliationService:
                 )
                 state = (
                     "posted_match"
-                    if advisory_candidate
-                    and advisory_candidate.get("transactionState") == "posted"
+                    if advisory_candidate and advisory_candidate.get("transactionState") == "posted"
                     else "pending_match"
                     if advisory_candidate
                     and advisory_candidate.get("transactionState") == "pending"
@@ -1872,11 +1867,7 @@ class PaymentReconciliationService:
                         f"{signal['kind']}_{signal['strength']}".lower()
                         for signal in candidate.get("signals", [])
                     ]
-                    + (
-                        ["reviewed_payee_match"]
-                        if candidate.get("reviewedPayeeMatch")
-                        else []
-                    ),
+                    + (["reviewed_payee_match"] if candidate.get("reviewedPayeeMatch") else []),
                     "receipt_association": candidate.get("receiptAssociation"),
                 }
                 for candidate in visible_raw_candidates
@@ -2438,8 +2429,7 @@ class PaymentReconciliationService:
                 reviewedPayeeRefs=reviewed_refs,
                 search=TyrionBillSearchV3(
                     mode=search.mode,
-                    candidateLimit=search.candidate_limit
-                    or (10 if search.mode == "check" else 50),
+                    candidateLimit=search.candidate_limit or (10 if search.mode == "check" else 50),
                     excludedTransactionRefs=excluded_refs,
                     startDate=search.start_date,
                     endDate=search.end_date,

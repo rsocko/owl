@@ -139,7 +139,9 @@ def test_review_identity_history_and_no_documents_decision_are_durable(tmp_path)
         service.close()
 
 
-def test_reviewed_payee_lookup_returns_multiple_global_refs_and_separates_scoped_ones(tmp_path) -> None:
+def test_reviewed_payee_lookup_returns_multiple_global_refs_and_separates_scoped_ones(
+    tmp_path,
+) -> None:
     service = PayeeReviewService(Database(str(tmp_path / "statements.db")), DEPLOYMENT_ID)
     try:
         payload = _projection().model_dump(by_alias=True)

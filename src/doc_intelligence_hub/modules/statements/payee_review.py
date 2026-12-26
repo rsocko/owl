@@ -497,18 +497,8 @@ class PayeeReviewService:
                ORDER BY candidate.payee_ref""",
             (self.deployment_id, connector_ref, correspondent_id),
         ).fetchall()
-        refs = sorted(
-            {
-                row["payee_ref"]
-                for row in rows
-                if row["account_candidate_id"] is None
-            }
-        )
-        scoped_refs = {
-            row["payee_ref"]
-            for row in rows
-            if row["account_candidate_id"] is not None
-        }
+        refs = sorted({row["payee_ref"] for row in rows if row["account_candidate_id"] is None})
+        scoped_refs = {row["payee_ref"] for row in rows if row["account_candidate_id"] is not None}
         return refs, len(scoped_refs)
 
     def review(self, candidate_id: str, action: PayeeReviewAction) -> PayeeReviewQueueItem:
