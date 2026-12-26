@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
-import { SourceDocumentInspector, SourceDocumentList } from '../components/SourceDocumentEvidence';
+import GuidedSeriesAccountMatches from '../components/GuidedSeriesAccountMatches';
 import CoveredPeriodConventionSelect from '../components/CoveredPeriodConventionSelect';
 import { Button } from '../components/ui';
 import { ApiError, endpoints } from '../lib/api';
@@ -27,6 +27,12 @@ function errorMessage(error: unknown) {
   return error instanceof Error ? error.message : 'The request could not be completed. Please try again.';
 }
 
+function documentPriority(document: SourceDocument, kind: DocumentKind) {
+  const type = document.document_type?.toLowerCase() ?? '';
+  if (type.includes(humanize(kind).toLowerCase())) return 0;
+  return type.includes('receipt') && kind !== 'receipt' ? 2 : 1;
+}
+
 export default function GuidedSeriesSetup() {
   const { correspondentId = '' } = useParams();
   const sourceId = Number(correspondentId);
@@ -47,9 +53,6 @@ export default function GuidedSeriesSetup() {
   const [periodConvention, setPeriodConvention] = useState<'start_date' | 'end_date' | 'ask_me' | ''>('');
   const [selected, setSelected] = useState<number[]>([]);
   const [reviewed, setReviewed] = useState(false);
-  const [search, setSearch] = useState('');
-  const [limit, setLimit] = useState(20);
-  const [preview, setPreview] = useState<SourceDocument | null>(null);
   const [monitor, setMonitor] = useState(true);
   const [day, setDay] = useState('28');
   const [grace, setGrace] = useState('7');
@@ -108,19 +111,11 @@ export default function GuidedSeriesSetup() {
   const assigned = useMemo(() => new Set(series.flatMap((item) => item.document_ids)), [series]);
   const matches = useMemo(() => documents
     .filter((document) => !assigned.has(document.id))
-    .filter((document) => [document.title, document.created, document.document_type, document.account_identifier_display, ...document.tags, String(document.id)]
-      .filter(Boolean).join(' ').toLowerCase().includes(search.trim().toLowerCase()))
-    .sort((a, b) => {
-      const priority = (document: SourceDocument) => {
-        const type = document.document_type?.toLowerCase() ?? '';
-        if (type.includes(humanize(kind).toLowerCase())) return 0;
-        return type.includes('receipt') && kind !== 'receipt' ? 2 : 1;
-      };
-      return priority(a) - priority(b) || b.created.localeCompare(a.created);
-    }), [assigned, documents, kind, search]);
-  const visible = matches.slice(0, limit);
+    .sort((a, b) => documentPriority(a, kind) - documentPriority(b, kind) || b.created.localeCompare(a.created)),
+  [assigned, documents, kind]);
   const selectedDocuments = documents.filter((document) => selected.includes(document.id));
   const accountEvidence = new Set(selectedDocuments.map((document) => document.account_identifier_display).filter(Boolean));
+  const unresolvedSelected = selectedDocuments.some((document) => !document.account_identifier_display?.trim() || document.account_identifier_source === 'extraction_failed');
   const schedule = mode === 'none' ? 'No schedule yet'
     : mode === 'irregular' ? 'Irregular, without missing-document alerts'
       : mode === 'one_off' ? `One document${dueEnd ? ` due by ${dueEnd}` : ''}`
@@ -271,15 +266,11 @@ export default function GuidedSeriesSetup() {
           {!pending && step === 1 ? <>
             <h2>Review possible matches</h2>
             <p>Select only documents that belong to this particular series. Nothing is added until you confirm.</p>
-            <label>Find documents<input type="search" value={search} onChange={(event) => { setSearch(event.target.value); setLimit(20); }} placeholder="Title, date, kind, tag, account or ID" /></label>
-            <p className="guided-series-hint">Showing unassigned documents by document type, newest first within each group. Account suffixes are evidence, not proof of identity. Documents already in a series can be managed in its membership editor.</p>
             <p className="guided-series-hint">OWL checks these assignments again when you save. Later membership changes may affect them.</p>
             {series.length ? <details><summary>Existing series</summary>{series.map((item) => <p key={item.id}><Link to={`/coverage/series/${item.id}`}>{item.name}</Link> · {item.document_ids.length} documents</p>)}</details> : null}
-            <SourceDocumentList documents={visible} selected={selected} onToggle={(id) => { setReviewed(false); setSelected((current) => current.includes(id) ? current.filter((item) => item !== id) : [...current, id]); }} onPreview={setPreview} />
-            {!matches.length ? <p>No unassigned documents match. You can create an empty series and add documents later.</p> : null}
-            {visible.length < matches.length ? <Button onClick={() => setLimit((value) => value + 20)}>Show more documents</Button> : null}
-            <p>{selected.length} selected · {matches.length} matching documents</p>
+            <GuidedSeriesAccountMatches documents={matches} selected={selected} priority={(document) => documentPriority(document, kind)} onToggle={(id) => { setReviewed(false); setSelected((current) => current.includes(id) ? current.filter((item) => item !== id) : [...current, id]); }} />
             {accountEvidence.size > 1 ? <p className="guided-series-warning">Different account identifiers are selected. Only group them if you have verified they belong together.</p> : null}
+            {unresolvedSelected ? <p className="guided-series-warning">Some selected documents have unresolved account evidence. Review each document before adding it to this series.</p> : null}
             <p className="guided-series-hint">Membership does not confirm which period a document fulfills. Review period matches separately in coverage.</p>
             {selected.length ? <label className="guided-series-check"><input type="checkbox" checked={reviewed} onChange={(event) => setReviewed(event.target.checked)} /> I reviewed the selected documents and their account evidence.</label> : null}
             <div className="guided-series-actions"><Button onClick={() => setStep(0)}>Back</Button>{selected.length ? <Button onClick={() => { setProposals(proposeSeries(selectedDocuments, source.current_name)); setStep(3); }}>Propose separate series</Button> : null}<Button variant="primary" disabled={selected.length > 0 && !reviewed} onClick={() => setStep(2)}>Continue to settings</Button></div>
@@ -325,7 +316,6 @@ export default function GuidedSeriesSetup() {
         </section>
         <aside className="guided-series-summary" aria-label="Current choices"><h2>Your choices</h2><p>Updated as you explore.</p><dl><dt>Source</dt><dd>{source.current_name}</dd><dt>Expected document</dt><dd>{name || 'Not described yet'}</dd><dt>Schedule</dt><dd>{schedule}</dd><dt>Selected documents</dt><dd>{selected.length}</dd></dl><p>A series holds documents and settings together. It can start empty; monitoring is optional.</p></aside>
       </div>
-      {preview ? <SourceDocumentInspector document={preview} documents={visible} onChange={setPreview} onClose={() => setPreview(null)} /> : null}
     </main>
   );
 }
