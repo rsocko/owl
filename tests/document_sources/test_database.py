@@ -1861,7 +1861,19 @@ def test_unverified_pending_preserves_confirmations_and_guards_membership(tmp_pa
                 expectation.id,
                 DocumentExpectationUpdate(cadence=Cadence(frequency="annual")),
             )
+        connection = database.connect()
+        stored_review = json.loads(connection.execute(
+            "SELECT review_json FROM coverage_recognition_pending WHERE occurrence_id = ?",
+            (occurrence.id,),
+        ).fetchone()[0])
+        stored_review.pop("evidence")
+        connection.execute(
+            "UPDATE coverage_recognition_pending SET review_json = ? WHERE occurrence_id = ?",
+            (json.dumps(stored_review), occurrence.id),
+        )
+        connection.commit()
         stale_review = database.get_occurrence_detail(occurrence.id).pending_match.recognition
+        assert stale_review.evidence == {}
         with pytest.raises(ValueError, match="evidence changed"):
             _confirm(
                 database,
@@ -1987,7 +1999,40 @@ def test_human_confirmation_requires_current_review_and_acknowledges_conflicts(t
         database.close()
 
 
-def test_recognition_schema_migration_is_transactional(tmp_path, monkeypatch):
+def test_human_confirmation_rechecks_extraction_revision_under_write_lock(tmp_path):
+    database = _database(tmp_path)
+    try:
+        _sync_bank(database)
+        series = _series(database)
+        expectation = _expectation(database, series.id)
+        database.update_source(42, DocumentSourceUpdate(disposition="expectations_configured"))
+        occurrence = database.evaluate_coverage(date(2026, 1, 31), date(2026, 1, 1))[0]
+        document = {"id": 101, "correspondent": 42, "created": "2026-01-05"}
+        evidence = {"input_revision": "old", "freshness": "fresh", "candidates": []}
+        review = review_recognition(
+            expectation, document, date(2026, 1, 5), covered_dates=evidence,
+        )
+        conn = database.connect()
+        conn.execute(
+            "CREATE TABLE covered_date_evidence (deployment_id TEXT, document_id INTEGER, result_json TEXT)"
+        )
+        conn.execute(
+            "INSERT INTO covered_date_evidence VALUES (?, ?, ?)",
+            (database.deployment_id, 101, json.dumps({"input_revision": "new"})),
+        )
+        conn.commit()
+        with pytest.raises(ValueError, match="Covered-date evidence changed"):
+            database.reassign_occurrence_document(
+                occurrence.id, 101, date(2026, 1, 5), document=document,
+                confirm_by_user=True, reviewed_recognition=review, covered_dates=evidence,
+            )
+        assert database._schedule_fulfillment(expectation.id, "2026-01") is None
+    finally:
+        database.close()
+
+
+@pytest.mark.parametrize("version", [2, 3])
+def test_recognition_schema_migration_is_transactional(tmp_path, monkeypatch, version):
     from doc_intelligence_hub.modules.document_sources import database as database_module
 
     database = _database(tmp_path)
@@ -2000,9 +2045,10 @@ def test_recognition_schema_migration_is_transactional(tmp_path, monkeypatch):
     database.close()
     with sqlite3.connect(tmp_path / "sources.db") as conn:
         conn.execute("DROP TABLE coverage_human_confirmations")
-        conn.execute("DROP TABLE coverage_recognition_events")
-        conn.execute("DROP TABLE coverage_recognition_pending")
-        conn.execute("UPDATE document_source_schema_version SET version = 2")
+        if version == 2:
+            conn.execute("DROP TABLE coverage_recognition_events")
+            conn.execute("DROP TABLE coverage_recognition_pending")
+        conn.execute("UPDATE document_source_schema_version SET version = ?", (version,))
 
     original_schema = database_module._RECOGNITION_SCHEMA
     with monkeypatch.context() as patch:
@@ -2010,10 +2056,10 @@ def test_recognition_schema_migration_is_transactional(tmp_path, monkeypatch):
         with pytest.raises(sqlite3.OperationalError):
             _database(tmp_path).connect()
     with sqlite3.connect(tmp_path / "sources.db") as conn:
-        assert conn.execute("SELECT version FROM document_source_schema_version").fetchone()[0] == 2
+        assert conn.execute("SELECT version FROM document_source_schema_version").fetchone()[0] == version
         assert (
             conn.execute(
-                "SELECT count(*) FROM sqlite_master WHERE name LIKE 'coverage_recognition_%'"
+                "SELECT count(*) FROM sqlite_master WHERE name = 'coverage_human_confirmations'"
             ).fetchone()[0]
             == 0
         )

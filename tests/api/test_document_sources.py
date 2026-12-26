@@ -1183,7 +1183,8 @@ def test_series_correction_api_requires_current_preview(client, app, mock_paperl
     assert client.get("/api/series").json()[0]["document_ids"] == [2]
 
 
-def test_series_correction_api_resolves_schedule_matches(client, app, mock_paperless, tmp_path):
+@pytest.mark.parametrize("change", ["revision", "source"])
+def test_series_correction_api_resolves_schedule_matches(client, app, mock_paperless, tmp_path, change):
     from datetime import UTC, datetime
 
     from doc_intelligence_hub.modules.document_sources.covered_dates import CoveredDateResult
@@ -1290,8 +1291,15 @@ def test_series_correction_api_resolves_schedule_matches(client, app, mock_paper
         ).status_code
         == 200
     )
-    result.status = "ambiguous"
-    store.save(result)
+    correction = {"operation": "remove", "document_ids": [1]}
+    old_preview = client.post(
+        f"/api/series/{series['id']}/correction/preview", json=correction
+    ).json()
+    if change == "revision":
+        result.status = "ambiguous"
+        store.save(result)
+    else:
+        mock_paperless.get_document.return_value["content"] = "Changed synthetic content."
     store.close()
     changed = client.get(
         "/api/coverage", params={"as_of": "2026-01-31", "horizon_start": "2026-01-01"}
@@ -1301,7 +1309,13 @@ def test_series_correction_api_resolves_schedule_matches(client, app, mock_paper
     detail = client.get(f"/api/coverage/occurrences/{occurrence['id']}").json()
     assert detail["human_confirmation"]["covered_start"] == "2025-12-01"
     assert detail["human_confirmation"]["evidence"]["review"]["evidence"]["covered_dates"]["status"] == "conclusive"
-    correction = {"operation": "remove", "document_ids": [1]}
+    assert client.post(
+        f"/api/series/{series['id']}/correction/apply",
+        json={"correction": correction, "preview": old_preview, "resolutions": [{
+            "document_id": 1, "expectation_id": expectation["id"],
+            "period_key": occurrence["period_key"], "action": "unmatch",
+        }]},
+    ).status_code == 409
     preview = client.post(f"/api/series/{series['id']}/correction/preview", json=correction).json()
     assert preview["affected_schedule_matches"][0]["expectation_id"] == expectation["id"]
     assert preview["affected_schedule_matches"][0]["human_evidence_json"]

@@ -1517,6 +1517,8 @@ async def _covered_date_snapshot(
         "input_revision": result.input_revision,
         "status": result.status,
         "ai_status": result.ai_status,
+        "ocr_truncated": getattr(result, "ocr_truncated", False),
+        "model_input_truncated": getattr(result, "model_input_truncated", False),
         "candidates": [candidate.model_dump(mode="json") for candidate in result.candidates],
         "freshness": "unavailable",
     }
@@ -1552,34 +1554,41 @@ async def _refresh_confirmation_evidence(
     client = make_paperless_client(request, timeout=30.0)
     semaphore = asyncio.Semaphore(8)
 
-    async def fetch(confirmation: dict) -> tuple[dict | None, dict | None]:
+    async def fetch(document_id: int, needs_covered_dates: bool) -> tuple[dict | None, dict | None]:
         async with semaphore:
             try:
-                document = await client.get_document(confirmation["document_id"])
+                document = await client.get_document(document_id)
             except (httpx.HTTPError, PaperlessError, CircuitOpenError, ValueError) as exc:
                 logger.warning("Paperless confirmation recheck unavailable: %s", type(exc).__name__)
                 document = None
-            if not isinstance(document, dict) or document.get("id") != confirmation["document_id"]:
+            if not isinstance(document, dict) or document.get("id") != document_id:
                 document = None
-            saved = json.loads(confirmation["evidence_json"])
             covered_dates = (
                 await _covered_date_snapshot(
-                    request, database, client, confirmation["document_id"], document
+                    request, database, client, document_id, document
                 )
-                if "covered_dates" in saved["review"]["evidence"] else None
+                if needs_covered_dates else None
             )
             return document, covered_dates
 
-    try:
-        unique = {confirmation["document_id"]: confirmation for _, confirmation in checks}
+    async def bounded_fetch(document_id: int, needs_covered_dates: bool) -> tuple[dict | None, dict | None]:
         try:
-            results = await asyncio.wait_for(
-                asyncio.gather(*(fetch(confirmation) for confirmation in unique.values())),
-                timeout=15,
-            )
+            return await asyncio.wait_for(fetch(document_id, needs_covered_dates), timeout=15)
         except TimeoutError:
-            logger.warning("Paperless confirmation recheck timed out")
-            results = [(None, None)] * len(unique)
+            logger.warning("Paperless confirmation recheck timed out for document %s", document_id)
+            return None, None
+
+    try:
+        unique: dict[int, bool] = {}
+        for _, confirmation in checks:
+            document_id = confirmation["document_id"]
+            saved = json.loads(confirmation["evidence_json"])
+            unique[document_id] = (
+                unique.get(document_id, False) or "covered_dates" in saved["review"]["evidence"]
+            )
+        results = await asyncio.gather(
+            *(bounded_fetch(document_id, needs) for document_id, needs in unique.items())
+        )
         documents = dict(zip(unique, results, strict=True))
         for occurrence, confirmation in checks:
             document, covered_dates = documents[confirmation["document_id"]]

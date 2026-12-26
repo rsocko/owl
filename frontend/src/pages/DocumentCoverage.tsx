@@ -299,10 +299,11 @@ function OccurrenceDrawer({
               <p>Covered period: {detail.human_confirmation.covered_start || 'not entered'} to {detail.human_confirmation.covered_end || 'not entered'}.</p>
               <pre>{JSON.stringify(detail.human_confirmation.evidence, null, 2)}</pre>
             </details> : null}
-            {detail.occurrence.confirmed_by_user && detail.occurrence.fulfilled_document_id ? <Button disabled={busy} onClick={() => void reviewMatch({
+            {detail.occurrence.confirmed_by_user && detail.occurrence.fulfilled_document_id ? <Button disabled={busy || Boolean(detail.pending_match && detail.pending_match.document_id !== detail.occurrence.fulfilled_document_id)} onClick={() => void reviewMatch({
               document_id: detail.occurrence.fulfilled_document_id!, document_date: detail.occurrence.fulfilled_at?.slice(0, 10) ?? null,
               title: `Paperless #${detail.occurrence.fulfilled_document_id}`, already_assigned: false,
             })}>Review your confirmation</Button> : null}
+            {detail.occurrence.confirmed_by_user && detail.pending_match && detail.pending_match.document_id !== detail.occurrence.fulfilled_document_id ? <p>Discard the other pending proposal before reviewing this confirmation.</p> : null}
             {detail.pending_match ? <div role="status">
               <p>Unverified proposal: Paperless #{detail.pending_match.document_id}. It does not confirm this schedule. Any existing confirmation remains unchanged.</p>
               <Button disabled={busy} onClick={() => void reviewMatch({
@@ -335,6 +336,8 @@ function OccurrenceDrawer({
               <h4>Review Paperless #{selectedMatch.document_id}</h4>
               {recognition.evidence?.covered_dates?.freshness === 'fresh' ? <div>
                 <p>Extracted dates are suggestions, not verified evidence. Check the document before using them.</p>
+                {!recognition.evidence.covered_dates.candidates.length ? <p>No extracted dates available ({recognition.evidence.covered_dates.status ?? 'unknown'}).</p> : null}
+                {recognition.evidence.covered_dates.ocr_truncated || recognition.evidence.covered_dates.model_input_truncated ? <p>Analysis used incomplete text; additional dates may be missing.</p> : null}
                 {recognition.evidence.covered_dates.candidates.map((candidate, index) => <div key={`${candidate.source}-${index}`}>
                   <p>{candidate.start_date ?? 'Unknown start'} to {candidate.end_date ?? 'unknown end'} · {candidate.source.toUpperCase()} · {candidate.confidence} confidence: {candidate.evidence}</p>
                   <Button size="sm" onClick={() => {
@@ -348,7 +351,7 @@ function OccurrenceDrawer({
                 <label>Covered period starts<input type="date" value={coveredStart} onChange={(event) => setCoveredStart(event.target.value)} /></label>
                 <label>Covered period ends<input type="date" value={coveredEnd} onChange={(event) => setCoveredEnd(event.target.value)} /></label>
               </div>
-              <p>These dates are used only for this suggestion and are not saved with the match.</p>
+              <p>These dates inform the suggestion and are saved when you confirm receipt.</p>
               {periodSuggestion ? <p>
                 Suggested period: <strong>{periodSuggestion}</strong>. This is advisory; verify the document and choose the correct period yourself.
                 {periodSuggestion !== occurrence.period_key ? ` This differs from the selected period ${occurrence.period_key}; return to Coverage to choose another period if needed.` : null}
@@ -358,16 +361,12 @@ function OccurrenceDrawer({
                 <ul>{recognition.conflicts.map((conflict) => <li key={conflict.code}>
                   {humanize(conflict.code)}: required {JSON.stringify(conflict.expected)}, found {JSON.stringify(conflict.actual)}.
                 </li>)}</ul>
-                <label><input type="checkbox" checked={override} onChange={(event) => setOverride(event.target.checked)} /> Override these specific conflicts for this document and period</label>
+                <label className="coverage-review-checkbox"><input type="checkbox" checked={override} onChange={(event) => setOverride(event.target.checked)} /> Override these specific conflicts for this document and period</label>
               </> : <p>No known recognition conflicts.</p>}
               {recognition.unverified.length ? <>
                 <p>Cannot verify: {recognition.unverified.map(humanize).join(', ')}. You can leave this proposal open or explicitly confirm receipt yourself.</p>
               </> : null}
-              <label><input type="checkbox" checked={confirmByUser} onChange={(event) => setConfirmByUser(event.target.checked)} /> I confirm this document was received for this schedule and period</label>
-              {confirmByUser ? <div className="coverage-grace-control">
-                <label>Covered period starts (optional)<input type="date" value={coveredStart} max={coveredEnd || undefined} onChange={(event) => setCoveredStart(event.target.value)} /></label>
-                <label>Covered period ends (optional)<input type="date" value={coveredEnd} min={coveredStart || undefined} onChange={(event) => setCoveredEnd(event.target.value)} /></label>
-              </div> : null}
+              <label className="coverage-review-checkbox"><input type="checkbox" checked={confirmByUser} onChange={(event) => setConfirmByUser(event.target.checked)} /> I confirm this document was received for this schedule and period</label>
               {coveredStart && coveredEnd && coveredStart > coveredEnd ? <p role="alert">Covered period start must not be after its end.</p> : null}
               <Button disabled={busy || (recognition.conflicts.length > 0 && !override) || (!recognition.unverified.length && !confirmByUser) || Boolean(coveredStart && coveredEnd && coveredStart > coveredEnd)} onClick={() => void reassign()}>
                 {recognition.unverified.length && !confirmByUser ? 'Save unverified proposal' : 'Confirm received by you'}

@@ -59,6 +59,8 @@
 .coverage-drawer section { padding: 1rem 1.1rem; border-bottom: 1px solid var(--border); }
 .coverage-drawer h3 { margin: 0 0 .7rem; font-size: .82rem; }
 .coverage-drawer pre { white-space: pre-wrap; overflow-wrap: anywhere; }
+.coverage-review-checkbox { display: flex; align-items: flex-start; gap: .45rem; margin: .75rem 0; }
+.coverage-review-checkbox input { flex: none; margin-top: .25rem; }
 .coverage-finding { display: flex; gap: .7rem; background: color-mix(in srgb, var(--accent-bg) 65%, var(--card)); }
 .coverage-finding > svg { margin-top: .15rem; color: var(--accent); }
 .coverage-skip-section { background: color-mix(in srgb, var(--surface-hover) 55%, var(--card)); }

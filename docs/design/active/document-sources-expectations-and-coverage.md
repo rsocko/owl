@@ -459,7 +459,8 @@ changes or unavailability in the captured Paperless metadata, rule, or
 covered-date extraction snapshot flag the confirmation for review without
 removing it. Extraction candidates are advisory, not verified; stale or
 unavailable results cannot be selected. A changed extraction revision requires
-a fresh review before confirmation. Existing confirmations are not
+a fresh review before confirmation; truncation warnings remain part of the
+snapshot and are shown during review. Existing confirmations are not
 reinterpreted. Schema version 4 adds human-confirmation storage.
 
 Recurring policies may carry grace in both the cadence window and the

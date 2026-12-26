@@ -282,6 +282,8 @@ export interface RecognitionReview {
       input_revision: string | null;
       freshness: 'not_analyzed' | 'fresh' | 'stale' | 'unavailable';
       status?: 'conclusive' | 'ambiguous' | 'unavailable' | 'error';
+      ocr_truncated?: boolean;
+      model_input_truncated?: boolean;
       candidates: {
         start_date: string | null;
         end_date: string | null;
