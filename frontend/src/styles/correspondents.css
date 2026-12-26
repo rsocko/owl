@@ -12,7 +12,7 @@
 .correspondents-page :focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
 .correspondents-hint { margin: .75rem 0 1.25rem; font-size: .82rem; }
 .correspondents-group { margin-top: 1.5rem; }
-.correspondents-group h2 { margin: 0; padding: .7rem 1rem; background: var(--surface-hover); border: 1px solid var(--border); font-size: .9rem; }
+.correspondents-group h2 { margin: 0; padding: .7rem 1rem; background: var(--surface-hover); border: 1px solid var(--border); font-size: .9rem; overflow-wrap: anywhere; }
 .correspondents-row { display: flex; justify-content: space-between; align-items: flex-start; gap: 1rem; padding: 1rem; border: 1px solid var(--border); border-top: 0; background: var(--card); }
 .correspondents-page > .correspondents-row { border-top: 1px solid var(--border); margin-top: .5rem; }
 .correspondents-row > div { min-width: 0; }
@@ -25,6 +25,13 @@
 .correspondents-status.due_soon, .correspondents-status.fulfilled_late { background: var(--warning-bg); color: var(--warning); }
 .correspondents-notice, .correspondents-empty { margin-top: 1rem; padding: 1rem; background: var(--surface-hover); border: 1px solid var(--border); line-height: 1.5; }
 .correspondent-detail-header { margin-top: 1.2rem; }
+.correspondent-category { margin-top: 1rem; overflow-wrap: anywhere; }
+.correspondent-category > div { display: flex; align-items: center; gap: .55rem; flex-wrap: wrap; }
+.correspondent-category form { max-width: 40rem; margin-top: .75rem; }
+.correspondent-category label { display: grid; gap: .35rem; font-size: .85rem; font-weight: 700; }
+.correspondent-category input { min-height: 2.5rem; padding: .5rem; border: 1px solid var(--border); border-radius: .4rem; color: var(--text); background: var(--card); font: inherit; }
+.correspondent-category p { font-size: .85rem; }
+.correspondent-category-actions { display: flex; gap: .5rem; flex-wrap: wrap; }
 .correspondent-detail h2 { margin: 0 0 .65rem; font-size: 1rem; }
 .correspondent-detail p { color: var(--text-muted); line-height: 1.5; }
 .correspondent-attention, .correspondent-activity, .correspondent-analysis { margin-top: 1.25rem; padding: 1rem 1.15rem; border: 1px solid var(--border); border-radius: .65rem; background: var(--card); }

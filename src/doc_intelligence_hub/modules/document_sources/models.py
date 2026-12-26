@@ -93,6 +93,10 @@ class DocumentSourceUpdate(ContractModel):
         return self
 
 
+class SourceCategoryUpdate(ContractModel):
+    category: str | None = Field(max_length=80, min_length=1)
+
+
 class DocumentSource(ContractModel):
     correspondent_id: int = Field(gt=0)
     current_name: str = Field(min_length=1, max_length=500)
@@ -102,6 +106,7 @@ class DocumentSource(ContractModel):
     reopen_reasons: list[ReopenReason] = Field(default_factory=list)
     waiting_revisit_date: date | None = None
     aliases: list[str] = Field(default_factory=list)
+    category: str | None = None
     notes: str | None = None
     last_evidence_at: datetime | None = None
     last_reviewed_at: datetime | None = None

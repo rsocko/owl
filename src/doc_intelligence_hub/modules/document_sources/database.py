@@ -28,6 +28,7 @@ from doc_intelligence_hub.modules.document_sources.models import (
     GuidedSeriesSetupResult,
     SeriesCorrection,
     SeriesMatchResolution,
+    SourceCategoryUpdate,
     SourceReopenRequest,
     SourceSeriesAnalysisResult,
     requires_schedule_review,
@@ -55,6 +56,7 @@ CREATE TABLE IF NOT EXISTS document_sources (
     reopen_reasons_json TEXT NOT NULL DEFAULT '["new_source"]',
     waiting_revisit_date TEXT,
     aliases_json TEXT NOT NULL DEFAULT '[]',
+    category TEXT,
     notes TEXT,
     last_evidence_at TEXT,
     last_reviewed_at TEXT,
@@ -279,6 +281,24 @@ class SourceDatabase:
             self._connection.row_factory = sqlite3.Row
             self._connection.execute("PRAGMA foreign_keys = ON")
             self._connection.executescript(_SCHEMA)
+            source_columns = {
+                row["name"]
+                for row in self._connection.execute(
+                    "PRAGMA table_info(document_sources)"
+                ).fetchall()
+            }
+            if "category" not in source_columns:
+                self._connection.execute("BEGIN IMMEDIATE")
+                source_columns = {
+                    row["name"]
+                    for row in self._connection.execute(
+                        "PRAGMA table_info(document_sources)"
+                    ).fetchall()
+                }
+                if "category" not in source_columns:
+                    self._connection.execute(
+                        "ALTER TABLE document_sources ADD COLUMN category TEXT"
+                    )
             expectation_columns = {
                 row["name"]
                 for row in self._connection.execute(
@@ -461,6 +481,7 @@ class SourceDatabase:
             reopen_reasons=json.loads(row["reopen_reasons_json"]),
             waiting_revisit_date=row["waiting_revisit_date"],
             aliases=json.loads(row["aliases_json"]),
+            category=row["category"],
             notes=row["notes"],
             last_evidence_at=row["last_evidence_at"],
             last_reviewed_at=row["last_reviewed_at"],
@@ -658,6 +679,22 @@ class SourceDatabase:
                 ),
             )
             self._event(conn, correspondent_id, "source_disposition_recorded", update.disposition)
+        result = self.get_source(correspondent_id)
+        assert result is not None
+        return result
+
+    def update_source_category(
+        self, correspondent_id: int, update: SourceCategoryUpdate
+    ) -> DocumentSource:
+        with self.connect() as conn:
+            cursor = conn.execute(
+                """UPDATE document_sources SET category = ?, updated_at = ?
+                   WHERE deployment_id = ? AND correspondent_id = ?""",
+                (update.category, _now(), self.deployment_id, correspondent_id),
+            )
+            if cursor.rowcount == 0:
+                raise KeyError("document_source_not_found")
+            self._event(conn, correspondent_id, "source_category_updated", detail=update.category)
         result = self.get_source(correspondent_id)
         assert result is not None
         return result

@@ -53,6 +53,7 @@ from doc_intelligence_hub.modules.document_sources.models import (
     SeriesMembersAdd,
     SourceCandidateDismissal,
     SourceCandidateDismissRequest,
+    SourceCategoryUpdate,
     SourceDocumentExclusion,
     SourceDocumentExclusionRequest,
     SourceDocumentExclusionRestoreRequest,
@@ -300,6 +301,20 @@ async def set_source_disposition(
         try:
             return database.update_source(correspondent_id, body)
         except (KeyError, ValueError) as exc:
+            _domain_error(exc)
+    finally:
+        database.close()
+
+
+@router.put("/sources/{correspondent_id}/category", response_model=DocumentSource)
+async def set_source_category(
+    request: Request, correspondent_id: int, body: SourceCategoryUpdate
+) -> DocumentSource:
+    database = _database(request)
+    try:
+        try:
+            return database.update_source_category(correspondent_id, body)
+        except KeyError as exc:
             _domain_error(exc)
     finally:
         database.close()

@@ -10,7 +10,7 @@ vi.mock('../lib/api', () => ({ endpoints: {
 } }));
 
 const sources = [
-  { correspondent_id: 1, current_name: 'Harbor Bank', review_state: 'needs_review', disposition: null, aliases: [], reopen_reasons: ['new_document'], last_evidence_at: '2026-10-01' },
+  { correspondent_id: 1, current_name: 'Harbor Bank', category: 'Financial', review_state: 'needs_review', disposition: null, aliases: [], reopen_reasons: ['new_document'], last_evidence_at: '2026-10-01' },
   { correspondent_id: 2, current_name: 'Old Shop', review_state: 'resolved', disposition: 'no_series_expected', aliases: [], reopen_reasons: [], last_evidence_at: null },
 ];
 const series = [{ id: 's1', source_correspondent_id: 1, name: 'Checking', discriminator: '4821' }];
@@ -31,6 +31,21 @@ beforeEach(() => {
 });
 
 describe('Correspondents', () => {
+  it('groups and filters using OWL categories including uncategorized sources', async () => {
+    mocks.list.mockResolvedValue([...sources, { ...sources[0], correspondent_id: 3, current_name: 'Water Works', category: null }]);
+    render(<MemoryRouter><Correspondents /></MemoryRouter>);
+    await screen.findByText('Water Works');
+    fireEvent.change(screen.getByLabelText('Group by'), { target: { value: 'category' } });
+    expect(within(screen.getByRole('heading', { name: 'Financial' }).parentElement!).getByText('Harbor Bank')).toBeInTheDocument();
+    expect(within(screen.getByRole('heading', { name: 'Uncategorized' }).parentElement!).getByText('Water Works')).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText('Category'), { target: { value: 'uncategorized' } });
+    expect(screen.queryByText('Harbor Bank')).not.toBeInTheDocument();
+    expect(screen.getByText('Water Works')).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText('Category'), { target: { value: 'category:Financial' } });
+    expect(screen.getByText('Harbor Bank')).toBeInTheDocument();
+    expect(screen.queryByText('Water Works')).not.toBeInTheDocument();
+  });
+
   it('keeps every schedule reviewable and hides no-series-expected sources by default', async () => {
     render(<MemoryRouter><Correspondents /></MemoryRouter>);
     expect(await screen.findByText('Checking')).toBeInTheDocument();

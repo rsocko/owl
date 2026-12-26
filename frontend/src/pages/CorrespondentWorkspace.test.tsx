@@ -3,9 +3,9 @@ import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import CorrespondentWorkspace from './CorrespondentWorkspace';
 
-const mocks = vi.hoisted(() => ({ list: vi.fn(), series: vi.fn(), expectations: vi.fn(), documents: vi.fn(), coverage: vi.fn(), get: vi.fn(), post: vi.fn() }));
+const mocks = vi.hoisted(() => ({ list: vi.fn(), series: vi.fn(), expectations: vi.fn(), documents: vi.fn(), coverage: vi.fn(), get: vi.fn(), post: vi.fn(), setCategory: vi.fn() }));
 vi.mock('../lib/api', () => ({ endpoints: {
-  documentSources: { list: mocks.list, series: mocks.series, expectations: mocks.expectations, documents: mocks.documents },
+  documentSources: { list: mocks.list, series: mocks.series, expectations: mocks.expectations, documents: mocks.documents, setCategory: mocks.setCategory },
   coverage: { list: mocks.coverage },
   statements: { documentThumb: (id: string) => `/thumb/${id}`, documentPreview: (id: string) => `/preview/${id}` },
 }, api: { get: mocks.get, post: mocks.post } }));
@@ -29,6 +29,7 @@ beforeEach(() => {
   mocks.expectations.mockReset().mockResolvedValue(policies);
   mocks.coverage.mockReset().mockResolvedValue(occurrences);
   mocks.get.mockReset().mockResolvedValue({ disclosure: 'Selected OCR excerpts may be sent to a configured provider.' });
+  mocks.setCategory.mockReset();
   mocks.documents.mockReset().mockResolvedValue([
     { id: 101, title: 'October statement', created: '2026-10-31', document_type: 'Statement', tags: [] },
     { id: 102, title: 'Unassigned notice', created: '2026-11-01', document_type: 'Notice', tags: [] },
@@ -36,6 +37,29 @@ beforeEach(() => {
 });
 
 describe('Correspondent workspace', () => {
+  it('edits and clears the OWL-only category explicitly, preserving input on failure', async () => {
+    mocks.setCategory.mockRejectedValueOnce(new Error('Offline')).mockResolvedValueOnce({ ...source, category: 'Utilities' }).mockResolvedValueOnce({ ...source, category: null });
+    renderWorkspace();
+    await screen.findByRole('heading', { name: 'Harbor Bank' });
+    const category = screen.getByRole('region', { name: 'Correspondent category' });
+    expect(within(category).getByText('Uncategorized')).toBeInTheDocument();
+    fireEvent.click(within(category).getByRole('button', { name: 'Edit category' }));
+    expect(within(category).getByText(/Paperless tags and documents are not changed/)).toBeInTheDocument();
+    fireEvent.change(within(category).getByLabelText('OWL category'), { target: { value: 'Utilities' } });
+    expect(mocks.setCategory).not.toHaveBeenCalled();
+    fireEvent.click(within(category).getByRole('button', { name: 'Save category' }));
+    expect(await within(category).findByRole('alert')).toHaveTextContent('Offline');
+    expect(within(category).getByLabelText('OWL category')).toHaveValue('Utilities');
+    fireEvent.click(within(category).getByRole('button', { name: 'Save category' }));
+    expect(await within(category).findByText('Utilities')).toBeInTheDocument();
+    expect(mocks.setCategory).toHaveBeenLastCalledWith(1, 'Utilities');
+    fireEvent.click(within(category).getByRole('button', { name: 'Edit category' }));
+    fireEvent.change(within(category).getByLabelText('OWL category'), { target: { value: '' } });
+    fireEvent.click(within(category).getByRole('button', { name: 'Save category' }));
+    expect(await within(category).findByText('Uncategorized')).toBeInTheDocument();
+    expect(mocks.setCategory).toHaveBeenLastCalledWith(1, null);
+  });
+
   it('shows source and series attention and preserves each schedule separately', async () => {
     renderWorkspace();
     expect(await screen.findByRole('heading', { name: 'Harbor Bank' })).toBeInTheDocument();

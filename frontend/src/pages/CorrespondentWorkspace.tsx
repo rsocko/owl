@@ -4,13 +4,45 @@ import { SourceDocumentInspector, SourceDocumentList } from '../components/Sourc
 import CorrespondentAnalysis from '../components/CorrespondentAnalysis';
 import { Button } from '../components/ui';
 import { endpoints } from '../lib/api';
-import { formatDate, humanize, type CoverageOccurrence, type DocumentExpectation, type DocumentSeries, type SourceDocument } from '../lib/documentSources';
+import { formatDate, humanize, type CoverageOccurrence, type DocumentExpectation, type DocumentSeries, type DocumentSource, type SourceDocument } from '../lib/documentSources';
 import { isActionable, scheduleLink, useCorrespondentData } from '../lib/correspondentWorkspace';
 import { Status } from './Correspondents';
 import '../styles/correspondents.css';
 
 function occurrenceLink(item: CoverageOccurrence) {
   return `/coverage?occurrence=${encodeURIComponent(item.id)}`;
+}
+
+function CategoryEditor({ source, categories, onSaved }: { source: DocumentSource; categories: string[]; onSaved: (source: DocumentSource) => void }) {
+  const [editing, setEditing] = useState(false);
+  const [value, setValue] = useState(source.category ?? '');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  async function save() {
+    setBusy(true);
+    setError(null);
+    try {
+      const updated = await endpoints.documentSources.setCategory(source.correspondent_id, value.trim() || null);
+      onSaved(updated);
+      setEditing(false);
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : 'Category could not be saved.');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return <section className="correspondent-category" aria-label="Correspondent category">
+    <div><strong>Category:</strong> {source.category ?? 'Uncategorized'} {!editing ? <Button onClick={() => { setValue(source.category ?? ''); setError(null); setEditing(true); }}>Edit category</Button> : null}</div>
+    {editing ? <form onSubmit={(event) => { event.preventDefault(); void save(); }}>
+      <label>OWL category<input autoFocus list="owl-category-suggestions" value={value} maxLength={80} onChange={(event) => setValue(event.target.value)} disabled={busy} /></label>
+      <datalist id="owl-category-suggestions">{Array.from(new Set([...categories, 'Financial', 'Utilities', 'Insurance'])).map((item) => <option key={item} value={item} />)}</datalist>
+      <p>Leave blank to remove the category. This changes OWL grouping only; Paperless tags and documents are not changed, and no financial relationship is created. Paperless tag updates are not available here.</p>
+      {error ? <p role="alert">Could not save category: {error}</p> : null}
+      <div className="correspondent-category-actions"><Button type="submit" variant="primary" disabled={busy || (value.trim() || null) === (source.category ?? null)}>{busy ? 'Saving…' : 'Save category'}</Button><Button type="button" disabled={busy} onClick={() => { setEditing(false); setError(null); }}>Cancel</Button></div>
+    </form> : null}
+  </section>;
 }
 
 function SeriesBlock({ series, policies, occurrences, coverageError }: {
@@ -39,7 +71,7 @@ function SeriesBlock({ series, policies, occurrences, coverageError }: {
 export default function CorrespondentWorkspace() {
   const { correspondentId } = useParams();
   const sourceId = Number(correspondentId);
-  const { data, error, coverageError, loading, retry } = useCorrespondentData();
+  const { data, error, coverageError, loading, retry, replaceSource } = useCorrespondentData();
   const [documents, setDocuments] = useState<SourceDocument[]>([]);
   const [documentsLoading, setDocumentsLoading] = useState(true);
   const [documentsError, setDocumentsError] = useState<string | null>(null);
@@ -83,6 +115,7 @@ export default function CorrespondentWorkspace() {
         <div><h1>{source.current_name}</h1><p>{source.review_state === 'needs_review' ? 'Correspondent review needed' : humanize(source.disposition ?? 'Reviewed')} · Paperless #{source.correspondent_id}</p></div>
         <div className="correspondents-links"><Link to={`/sources/${sourceId}`}>Open source review</Link><Link to={`/sources/${sourceId}/series/new`}>Set up a series</Link></div>
       </header>
+      <CategoryEditor key={source.correspondent_id} source={source} categories={data?.sources.flatMap((item) => item.category ? [item.category] : []) ?? []} onSaved={replaceSource} />
       <section className="correspondent-attention" aria-label="Items needing attention">
         <h2>Needs attention</h2>
         {source.review_state === 'needs_review' ? <div className="correspondent-attention-line"><span>Correspondent review · {source.reopen_reasons.length ? source.reopen_reasons.map(humanize).join(', ') : 'Manual review'}</span><Link to={`/sources/${sourceId}`}>Review source</Link></div> : null}

@@ -22,6 +22,8 @@ export default function Correspondents({ attention = false }: { attention?: bool
   const [importance, setImportance] = useState('');
   const [sourceId, setSourceId] = useState('');
   const [activityDate, setActivityDate] = useState('');
+  const [category, setCategory] = useState('');
+  const categories = useMemo(() => Array.from(new Set((data?.sources ?? []).flatMap((source) => source.category ? [source.category] : []))).sort((a, b) => a.localeCompare(b)), [data]);
 
   const visibleSources = useMemo(() => {
     if (!data) return [];
@@ -29,6 +31,8 @@ export default function Correspondents({ attention = false }: { attention?: bool
     return data.sources.filter((source) => {
       const sourceSeries = data.series.filter((item) => item.source_correspondent_id === source.correspondent_id);
       const policies = data.expectations.filter((item) => item.source_correspondent_id === source.correspondent_id);
+      if (category === 'uncategorized' && source.category) return false;
+      if (category.startsWith('category:') && source.category !== category.slice(9)) return false;
       if (show !== 'not_expected' && source.disposition === 'no_series_expected') return false;
       if (show === 'not_expected' && source.disposition !== 'no_series_expected') return false;
       if (show === 'review' && source.review_state !== 'needs_review') return false;
@@ -37,9 +41,24 @@ export default function Correspondents({ attention = false }: { attention?: bool
         || sourceSeries.some((item) => !policies.some((policy) => policy.series_id === item.id));
       if (show === 'attention' && source.review_state !== 'needs_review' && !needsSetup && !data.occurrences.some((item) => item.source_correspondent_id === source.correspondent_id && isActionable(item))) return false;
       if (activityDate && (!source.last_evidence_at || source.last_evidence_at.slice(0, 10) < activityDate)) return false;
-      return !query || [source.current_name, ...source.aliases, ...sourceSeries.flatMap((item) => [item.name, item.discriminator ?? ''])].some((value) => value.toLowerCase().includes(query));
+      return !query || [source.current_name, source.category ?? '', ...source.aliases, ...sourceSeries.flatMap((item) => [item.name, item.discriminator ?? ''])].some((value) => value.toLowerCase().includes(query));
     }).sort((a, b) => (b.last_evidence_at ?? '').localeCompare(a.last_evidence_at ?? '') || a.current_name.localeCompare(b.current_name));
-  }, [activityDate, data, search, show]);
+  }, [activityDate, category, data, search, show]);
+
+  const sourceGroups = useMemo(() => {
+    const groups = new Map<string | null, typeof visibleSources>();
+    for (const source of visibleSources) {
+      const key = group === 'category' ? source.category ?? null
+        : group === 'review' ? (source.review_state === 'needs_review' ? 'Needs review' : 'Reviewed')
+          : 'Correspondents';
+      groups.set(key, [...(groups.get(key) ?? []), source]);
+    }
+    return Array.from(groups.entries()).sort(([a], [b]) => {
+      if (a === null) return 1;
+      if (b === null) return -1;
+      return group === 'review' ? (a === 'Needs review' ? -1 : 1) : a.localeCompare(b);
+    });
+  }, [group, visibleSources]);
 
   const visibleOccurrences = useMemo(() => (data?.occurrences ?? [])
     .filter((item) => show === 'all' || (show ? item.state === show : isActionable(item)))
@@ -99,22 +118,21 @@ export default function Correspondents({ attention = false }: { attention?: bool
       {!coverageError && !visibleOccurrences.length && (show !== '' || !setupReviews.length) && (show !== '' || kind || importance || !reviews.length) ? <p className="correspondents-empty">No items match these filters.</p> : null}
     </> : <>
       <div className="correspondents-toolbar">
-        <label>Search correspondents or series<input type="search" value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Name, series or account ending" /></label>
-        <label>Group by<select value={group} onChange={(event) => setGroup(event.target.value)}><option value="activity">Latest activity</option><option value="review">Review state</option><option value="none">No grouping</option></select></label>
+        <label>Search correspondents or series<input type="search" value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Name, category, series or account ending" /></label>
+        <label>Group by<select value={group} onChange={(event) => setGroup(event.target.value)}><option value="activity">Latest activity</option><option value="category">Category</option><option value="review">Review state</option><option value="none">No grouping</option></select></label>
+        <label>Category<select value={category} onChange={(event) => setCategory(event.target.value)}><option value="">All categories</option><option value="uncategorized">Uncategorized</option>{categories.map((value) => <option key={value} value={`category:${value}`}>{value === 'Uncategorized' ? 'Uncategorized (category)' : value}</option>)}</select></label>
         <label>Show correspondents<select value={show} onChange={(event) => setShow(event.target.value)}><option value="">Current and older</option><option value="attention" disabled={Boolean(coverageError)}>With warnings or review</option><option value="review">Correspondent review needed</option><option value="monitored">At least one monitored series</option><option value="not_expected">No series expected</option></select></label>
         <label>Evidence recorded on or after<input type="date" value={activityDate} onChange={(event) => setActivityDate(event.target.value)} /></label>
       </div>
-      <p className="correspondents-hint">Latest activity is the last recorded source evidence, not a payment or notification history. Coverage uses the last 12 months and the current evaluation. Category and payment activity are not available here.</p>
+      <p className="correspondents-hint">Categories are stored in OWL only. Latest activity is the last recorded source evidence, not a payment or notification history. Coverage uses the last 12 months and the current evaluation.</p>
       {visibleSources.length === 0 ? <p className="correspondents-empty">No correspondents match these filters.</p> : null}
-      {(group === 'review' ? ['Needs review', 'Reviewed'] : ['Correspondents']).map((heading) => {
-        const sources = visibleSources.filter((source) => group !== 'review' || (source.review_state === 'needs_review') === (heading === 'Needs review'));
-        if (!sources.length) return null;
-        return <section className="correspondents-group" key={heading}><h2>{heading}</h2>{sources.map((source) => {
+      {sourceGroups.map(([heading, sources]) => {
+        return <section className="correspondents-group" key={heading === null ? 'null' : `value:${heading}`}><h2>{heading === null ? 'Uncategorized' : group === 'category' && heading === 'Uncategorized' ? 'Uncategorized (category)' : heading}</h2>{sources.map((source) => {
           const sourceSeries = data.series.filter((item) => item.source_correspondent_id === source.correspondent_id);
           const policies = data.expectations.filter((item) => item.source_correspondent_id === source.correspondent_id);
           return <article className="correspondents-row" key={source.correspondent_id}>
             <div><Link className="correspondents-name" to={`/correspondents-home/${source.correspondent_id}`}>{source.current_name}</Link>
-              <p>{source.review_state === 'needs_review' ? 'Correspondent review needed' : humanize(source.disposition ?? 'reviewed')} · Last evidence: {formatDate(source.last_evidence_at)}</p>
+              <p>{source.category ?? 'Uncategorized'} · {source.review_state === 'needs_review' ? 'Correspondent review needed' : humanize(source.disposition ?? 'reviewed')} · Last evidence: {formatDate(source.last_evidence_at)}</p>
               {sourceSeries.map((series) => {
                 const schedules = policies.filter((policy) => policy.series_id === series.id);
                 const issues = data.occurrences.filter((item) => schedules.some((policy) => policy.id === item.expectation_id) && isActionable(item));

@@ -164,6 +164,8 @@ export const endpoints = {
     sync: () => api.post('/api/sources/sync'),
     list: (params?: string) => api.get(`/api/sources${params ? `?${params}` : ''}`),
     get: (correspondentId: number) => api.get(`/api/sources/${correspondentId}`),
+    setCategory: (correspondentId: number, category: string | null) =>
+      api.put<import('./documentSources').DocumentSource>(`/api/sources/${correspondentId}/category`, { category }),
     documents: (correspondentId: number) => api.get(`/api/sources/${correspondentId}/documents`),
     setDisposition: (correspondentId: number, body: unknown) =>
       api.put(`/api/sources/${correspondentId}/disposition`, body),

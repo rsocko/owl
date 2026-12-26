@@ -130,7 +130,9 @@ scoped-analysis backend is installed. Optional AI analysis requires disclosure
 and explicit consent. Both expose suggestions for review; selected unassigned
 documents can be explicitly added to an existing same-kind series or used to
 create a series through the idempotent setup endpoint, without a schedule.
-Category, payment and notification activity are not yet available there.
+The workspace provides an explicit, reversible OWL-only category edit.
+The directory can search, group and filter by category, including uncategorized
+correspondents. Payment and notification activity are not yet available there.
 
 The design interview selected:
 
@@ -175,11 +177,10 @@ Issue coverage is documented in the mockup's **Design decisions** view:
 [#454](https://github.com/rsocko/owl/issues/454) user-led setup,
 [#453](https://github.com/rsocko/owl/issues/453) delivery metadata, and
 [#439](https://github.com/rsocko/owl/issues/439) correspondent category.
-The proposed correspondent category affects OWL grouping only by default. A
-separate, explicit option previews adding a named Paperless tag to the
-correspondent's existing documents, without removing tags or automatically
-tagging future documents. The prototype only simulates this writeback. Neither
-category nor tag establishes a payment/payee relationship.
+The production correspondent category affects OWL grouping only. Paperless tag
+writeback is not available in the production workspace; the prototype only
+simulates an optional preview of that operation. A category does not establish
+a payment/payee relationship.
 
 Starting from a Tyrion financial account proposes an account-to-Paperless
 correspondent relationship for review before expectation setup. It is not a
@@ -187,7 +188,7 @@ Tyrion or Monarch payee-to-correspondent mapping; that would be a separate,
 not-yet-modeled relationship.
 
 Production gates remain: preserve period metadata on membership edits, validate
-calendar evaluation and single-counted grace, define durable category/rule and
+calendar evaluation and single-counted grace, define durable rule and
 delivery metadata storage, integrate real Action Review/payment evidence, and
 make multi-series/policy/link mutations recoverable. Navigation links prefill
 the existing wizard but do not share mutable prototype state between pages.

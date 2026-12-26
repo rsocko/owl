@@ -45,7 +45,10 @@ export function useCorrespondentData() {
     return () => { active = false; };
   }, [revision]);
   const retry = useCallback(() => setRevision((value) => value + 1), []);
-  return { data, error, coverageError, loading, retry };
+  const replaceSource = useCallback((source: DocumentSource) => {
+    setData((current) => current ? { ...current, sources: current.sources.map((item) => item.correspondent_id === source.correspondent_id ? source : item) } : current);
+  }, []);
+  return { data, error, coverageError, loading, retry, replaceSource };
 }
 
 export function isActionable(item: CoverageOccurrence) {

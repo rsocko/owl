@@ -1,10 +1,12 @@
 import json
+import sqlite3
 from unittest.mock import AsyncMock
 
 import pytest
 
 from doc_intelligence_hub.core.paperless.client import PaperlessPage
-from doc_intelligence_hub.modules.document_sources.models import SourceSeriesAnalysisResult
+from doc_intelligence_hub.modules.document_sources.database import SourceDatabase
+from doc_intelligence_hub.modules.document_sources.models import SourceCategoryUpdate, SourceSeriesAnalysisResult
 from doc_intelligence_hub.modules.statements.correspondent_models import (
     paperless_deployment_identity,
 )
@@ -1195,7 +1197,7 @@ def test_series_analysis_can_target_a_linked_tyrion_account(
                 "2026-10-19T00:00:00Z",
                 "accountStatementCandidate",
                 1,
-                "Example Bank checking â€¢â€¢â€¢â€¢ 1234",
+                "Example Bank checking Ã¢â‚¬Â¢Ã¢â‚¬Â¢Ã¢â‚¬Â¢Ã¢â‚¬Â¢ 1234",
                 0.9,
                 json.dumps(["account_suffix"]),
                 "Checking",
@@ -1214,7 +1216,7 @@ def test_series_analysis_can_target_a_linked_tyrion_account(
     assert response.status_code == 200, response.text
     payload = response.json()
     assert payload["signal_id"] == "account-1234"
-    assert payload["signal_label"] == "Example Bank checking â€¢â€¢â€¢â€¢ 1234"
+    assert payload["signal_label"] == "Example Bank checking Ã¢â‚¬Â¢Ã¢â‚¬Â¢Ã¢â‚¬Â¢Ã¢â‚¬Â¢ 1234"
     assert [item["id"] for item in payload["documents"]] == [1, 2, 4]
     assert client.get("/api/sources/42/series-analysis?signal_id=account-1234").json() == payload
     selected = client.post(
@@ -1870,3 +1872,59 @@ def test_cadence_anchor_api_create_patch_and_legacy_review_signal(
         },
     )
     assert invalid_anchor_month.status_code == 422
+
+
+def test_source_category_is_local_reversible_and_preserves_source(
+    client, app, mock_paperless, tmp_path
+) -> None:
+    _configure_database(app, tmp_path)
+    mock_paperless.list_correspondents.return_value = [{"id": 42, "name": "Example Bank"}]
+    assert client.post("/api/sources/sync").status_code == 200
+    before = client.get("/api/sources/42").json()
+    assert before["category"] is None
+    mock_paperless.reset_mock()
+
+    updated = client.put("/api/sources/42/category", json={"category": "  Financial  "})
+    assert updated.status_code == 200
+    assert updated.json()["category"] == "Financial"
+    assert {k: v for k, v in updated.json().items() if k not in {"category", "updated_at"}} == {
+        k: v for k, v in before.items() if k not in {"category", "updated_at"}
+    }
+    assert client.get("/api/sources").json()[0]["category"] == "Financial"
+    assert client.put("/api/sources/42/category", json={"category": "  "}).status_code == 422
+    assert client.put("/api/sources/42/category", json={"category": "x" * 81}).status_code == 422
+    assert (
+        client.put("/api/sources/999/category", json={"category": "Financial"}).status_code == 404
+    )
+    assert (
+        client.put("/api/sources/42/category", json={"category": None}).json()["category"] is None
+    )
+    assert client.get("/api/sources/42").json()["category"] is None
+    assert not mock_paperless.mock_calls
+
+
+def test_category_migrates_existing_source_without_losing_review_data(tmp_path) -> None:
+    path = tmp_path / "legacy.db"
+    db = SourceDatabase(path, "deployment-a")
+    db.sync_sources([{"id": 42, "name": "Existing"}])
+    db.close()
+    with sqlite3.connect(path) as connection:
+        connection.execute("ALTER TABLE document_sources DROP COLUMN category")
+    db = SourceDatabase(path, "deployment-a")
+    try:
+        source = db.get_source(42)
+        assert source is not None
+        assert source.category is None
+        assert source.current_name == "Existing"
+        assert source.reopen_reasons == ["new_source"]
+        db.update_source_category(42, SourceCategoryUpdate(category="Utilities"))
+        db.sync_sources([{"id": 42, "name": "Renamed"}])
+        assert db.get_source(42).category == "Utilities"
+    finally:
+        db.close()
+    other = SourceDatabase(path, "deployment-b")
+    try:
+        other.sync_sources([{"id": 42, "name": "Other"}])
+        assert other.get_source(42).category is None
+    finally:
+        other.close()

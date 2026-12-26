@@ -43,6 +43,7 @@ export interface DocumentSource {
   reopen_reasons: ReopenReason[];
   waiting_revisit_date?: string | null;
   aliases: string[];
+  category?: string | null;
   notes?: string | null;
   last_evidence_at?: string | null;
   last_reviewed_at?: string | null;
