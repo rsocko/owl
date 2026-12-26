@@ -1245,11 +1245,11 @@ describe('DocumentWorkspace actions mode', () => {
     });
     paymentCheckMock.mockResolvedValue({ payment_check: {
       state: 'conflict', revision: 'v1', candidates: [
-        { id: 'check', payee: 'Check #1978', amount: 82.45, currency: 'USD', status: 'posted' },
+        { id: 'check', payee: 'CHECK # 1978', amount: 82.45, currency: 'USD', status: 'posted' },
       ],
     } });
     relationshipCandidatesMock.mockImplementation((_id, query) => Promise.resolve({ candidates: query === '1978' ? [{
-      document: { id: 404, title: 'Check 1978', thumbnail_url: '/thumb/404', preview_url: '/preview/404' },
+      document: { id: 404, title: 'Check 1978', document_type_name: 'Check - Paid', thumbnail_url: '/thumb/404', preview_url: '/preview/404' },
       suggested: false, recommendation: { source_document_id: 404, target_document_id: 101, relationship_type: 'supports',
         confidence: 0.35, reason_codes: ['check_number_match'], priority_adjustment: 0, priority_explanation: '' },
     }] : [] }));
@@ -1258,10 +1258,99 @@ describe('DocumentWorkspace actions mode', () => {
     expect(screen.getByText('Possible check')).toBeInTheDocument();
     expect(createPaymentEvidenceMock).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole('button', { name: 'Link check' }));
-    await waitFor(() => expect(createRelationshipMock).toHaveBeenCalledWith(expect.objectContaining({
-      source_document_id: 101, target_document_id: 404, relationship_type: 'supports', reason_codes: ['check_number_match'],
-    })));
+    await waitFor(() => expect(createPaymentEvidenceMock).toHaveBeenCalledWith({
+      left_document_id: 101, right_document_id: 404,
+    }));
     expect(updateActionMock).not.toHaveBeenCalled();
+  });
+
+  it('does not suggest received or untyped checks as outgoing payment evidence', async () => {
+    actionsMock.mockResolvedValue({
+      actions: actions.map((action) => action.id === 1 ? { ...action, obligation_id: 'obligation-1' } : action),
+      total: actions.length,
+    });
+    paymentCheckMock.mockResolvedValue({ payment_check: {
+      state: 'conflict', revision: 'v1', candidates: [
+        { id: 'check', payee: 'Check #1978', amount: 82.45, currency: 'USD', status: 'posted' },
+      ],
+    } });
+    relationshipCandidatesMock.mockImplementation((_id, query) => Promise.resolve({ candidates: query === '1978'
+      ? ['Check - Received', null].map((document_type_name, index) => ({
+        document: { id: 404 + index, title: `Check ${index}`, document_type_name, thumbnail_url: '/thumb', preview_url: '/preview' },
+        suggested: false, recommendation: { source_document_id: 404 + index, target_document_id: 101, relationship_type: 'supports',
+          confidence: 0.35, reason_codes: ['check_number_match'], priority_adjustment: 0, priority_explanation: '' },
+      })) : [] }));
+    renderWorkspace();
+    await waitFor(() => expect(relationshipCandidatesMock).toHaveBeenCalledWith(
+      101, '1978', {}, expect.objectContaining({ signal: expect.any(AbortSignal) }),
+    ));
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Refresh receipts' })).toBeEnabled());
+    fireEvent.click(await screen.findByText('Review documents (1 linked, 0 suggested)'));
+    expect(screen.queryByText('Possible check')).not.toBeInTheDocument();
+    expect(createPaymentEvidenceMock).not.toHaveBeenCalled();
+  });
+
+  it('uses a bank-description check indicator even when the payee has been renamed', async () => {
+    actionsMock.mockResolvedValue({
+      actions: actions.map((action) => action.id === 1 ? { ...action, obligation_id: 'obligation-1' } : action),
+      total: actions.length,
+    });
+    paymentCheckMock.mockResolvedValue({ payment_check: {
+      state: 'conflict', revision: 'v1', candidates: [
+        { id: 'check', payee: 'Utility Company', check_number_indicator: '001978', amount: 82.45, currency: 'USD', status: 'posted' },
+      ],
+    } });
+    renderWorkspace();
+    await waitFor(() => expect(relationshipCandidatesMock).toHaveBeenCalledWith(
+      101, '001978', {}, expect.objectContaining({ signal: expect.any(AbortSignal) }),
+    ));
+    expect(createPaymentEvidenceMock).not.toHaveBeenCalled();
+  });
+
+  it('flags a transaction matching a confirmed paid-check number without recording it', async () => {
+    actionsMock.mockResolvedValue({
+      actions: actions.map((action) => action.id === 1 ? {
+        ...action,
+        obligation_id: 'obligation-1',
+        linked_documents: [{
+          document_id: 404, title: 'Utility - Check #001978', document_type: 'Check - Paid',
+          role: 'receipt', payment_evidence_state: 'active', payment_evidence_manual_precedence: true,
+        }],
+      } : action),
+      total: actions.length,
+    });
+    paymentCheckMock.mockResolvedValue({ payment_check: {
+      state: 'conflict', revision: 'v1', candidates: [
+        { id: 'check', payee: 'Utility Company', check_number_indicator: '001978', amount: 82.45, currency: 'USD', status: 'posted' },
+      ],
+    } });
+    renderWorkspace();
+    expect(await screen.findByText(/Same check number as a linked paid check/)).toBeInTheDocument();
+    expect(reviewPaymentCandidateMock).not.toHaveBeenCalled();
+  });
+
+  it('does not use a received or unconfirmed check as a transaction signal', async () => {
+    actionsMock.mockResolvedValue({
+      actions: actions.map((action) => action.id === 1 ? {
+        ...action,
+        obligation_id: 'obligation-1',
+        linked_documents: [
+          { document_id: 404, title: 'Check #001978', document_type: 'Check - Received',
+            role: 'receipt', payment_evidence_state: 'active', payment_evidence_manual_precedence: true },
+          { document_id: 405, title: 'Check #001978', document_type: 'Check - Paid',
+            role: 'receipt', payment_evidence_state: 'proposed', payment_evidence_manual_precedence: false },
+        ],
+      } : action),
+      total: actions.length,
+    });
+    paymentCheckMock.mockResolvedValue({ payment_check: {
+      state: 'conflict', revision: 'v1', candidates: [
+        { id: 'check', payee: 'Utility Company', check_number_indicator: '001978', amount: 82.45, currency: 'USD', status: 'posted' },
+      ],
+    } });
+    renderWorkspace();
+    expect(await screen.findByText('Utility Company')).toBeInTheDocument();
+    expect(screen.queryByText(/Same check number as a linked paid check/)).not.toBeInTheDocument();
   });
 
   it('refreshes receipt suggestions and check-number searches without completing payment', async () => {
