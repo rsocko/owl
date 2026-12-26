@@ -991,10 +991,8 @@ def test_historical_preview_continues_after_one_hundred_documents(client, monkey
 
 
 def test_payment_priority_requires_fresh_complete_checks_and_no_known_evidence(client) -> None:
-    from doc_intelligence_hub.modules.triage.database import (
-        RelationshipSuggestionSnapshot,
-        get_session as get_triage_session,
-    )
+    from doc_intelligence_hub.modules.triage.database import RelationshipSuggestionSnapshot
+    from doc_intelligence_hub.modules.triage.database import get_session as get_triage_session
 
     action_ids = list(range(850, 856))
     for action_id in action_ids:
