@@ -60,6 +60,7 @@ from doc_intelligence_hub.core.scheduler import (
     DEFAULT_SCHEDULES,
     HubScheduler,
     load_payment_evidence_schedule,
+    load_relationship_prefetch_schedule,
 )
 from doc_intelligence_hub.modules.statements.api import _STATIC_DIR as _STATEMENTS_STATIC_DIR
 from doc_intelligence_hub.modules.statements.config import load_config
@@ -336,6 +337,9 @@ def create_app(settings: HubSettings | None = None) -> FastAPI:
         try:
             schedules = {key: dict(value) for key, value in DEFAULT_SCHEDULES.items()}
             schedules["payment_evidence_refresh"].update(load_payment_evidence_schedule())
+            schedules["relationship_suggestion_prefetch"].update(
+                load_relationship_prefetch_schedule()
+            )
             scheduler.configure(schedules)
             scheduler.start()
             logger.info("Built-in scheduler started with %d jobs.", len(scheduler.get_schedules()))

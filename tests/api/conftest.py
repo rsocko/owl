@@ -153,6 +153,7 @@ def mock_paperless():
         "doc_intelligence_hub.api.routers.ocr_quality_candidates.make_paperless_client",
         "doc_intelligence_hub.api.routers.receipt_intake.make_paperless_client",
         "doc_intelligence_hub.api.routers.intake_review.make_paperless_client",
+        "doc_intelligence_hub.api.routers.duplicates.make_paperless_client",
         "doc_intelligence_hub.api.routers.check_extraction.make_paperless_client",
         "doc_intelligence_hub.api.routers.metadata.make_paperless_client",
         # "doc_intelligence_hub.api.routers.stats.make_paperless_client",  # stats doesn't import this

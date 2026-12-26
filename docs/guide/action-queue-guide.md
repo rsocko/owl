@@ -335,7 +335,8 @@ disabled by default. After configuring Tyrion, enable it in **Settings → Sched
 or with `PUT /api/admin/schedules` and
 `{"payment_evidence_refresh":{"cron":"*/30 * * * *","enabled":true}}`.
 The payment-check schedule is saved in OWL's Action Queue database and survives service
-restarts. Other schedule changes remain session-only. Scheduler status and the existing
+restarts. The related-document suggestion schedule also persists; other schedule changes
+remain session-only. Scheduler status and the existing
 payment-check results show failures and evidence respectively.
 
 The **Payment evidence** section brings Paperless tags, linked and suggested

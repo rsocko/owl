@@ -27,6 +27,7 @@ from doc_intelligence_hub.api.routers.action_queue import (
     _serialize_action_with_siblings,
     _sync_action_queue_settings,
 )
+from doc_intelligence_hub.api.routers.duplicates import _check_single_document
 from doc_intelligence_hub.core.extractors.account_numbers import (
     evaluate_account_identifiers,
     extract_account_numbers,
@@ -2167,6 +2168,32 @@ class RelationshipPrefetchRequest(BaseModel):
     limit: int = Field(default=4, ge=1, le=4)
 
 
+@router.get("/documents/{document_id}/duplicate-suggestions")
+async def cached_duplicate_suggestions(document_id: int) -> dict[str, Any]:
+    """Return the last background duplicate check without starting discovery."""
+    init_triage_db()
+    with get_triage_session() as session:
+        snapshot = session.get(RelationshipSuggestionSnapshot, (document_id, "duplicates"))
+        state = session.get(RelationshipPrefetchState, document_id)
+        failed = bool(state and state.last_error and "duplicates:" in state.last_error)
+        if snapshot is None:
+            return {
+                "matches": None,
+                "fetched_at": None,
+                "stale": False,
+                "limited": False,
+                "last_check_failed": failed,
+            }
+        result = json.loads(snapshot.response_json)
+        return {
+            "matches": result["matches"],
+            "fetched_at": snapshot.fetched_at.isoformat() + "Z",
+            "stale": snapshot.fetched_at < _utcnow_naive() - timedelta(hours=24),
+            "limited": result["limited"],
+            "last_check_failed": failed,
+        }
+
+
 @router.get("/mobile-triage")
 async def mobile_triage_queue() -> dict[str, Any]:
     """Return stored suggestions and payment indicators without running discovery."""
@@ -2248,6 +2275,8 @@ async def mobile_triage_queue() -> dict[str, Any]:
         inbox_error = session.get(TriageSetting, "relationship_prefetch_inbox_error")
         related: dict[tuple[int, int], dict[str, Any]] = {}
         for snapshot in snapshots:
+            if snapshot.stage == "duplicates":
+                continue
             source = json.loads(snapshot.document_json)
             result = json.loads(snapshot.response_json)
             for candidate in result.get("candidates", []):
@@ -2284,6 +2313,53 @@ async def mobile_triage_queue() -> dict[str, Any]:
                     previous["fetched_at"],
                 ):
                     related[pair] = suggestion
+        for snapshot in snapshots:
+            if snapshot.stage != "duplicates":
+                continue
+            source = json.loads(snapshot.document_json)
+            result = json.loads(snapshot.response_json)
+            for match in result["matches"]:
+                other_id = match["document_id"]
+                pair = tuple(sorted((snapshot.document_id, other_id)))
+                if pair in linked or pair in dismissed:
+                    continue
+                existing = related.get(pair)
+                if existing:
+                    existing["candidate"]["duplicate_reasons"] = match["reasons"]
+                    existing["limited"] = existing["limited"] or result["limited"]
+                    existing["stale"] = existing["stale"] or (
+                        snapshot.fetched_at < _utcnow_naive() - timedelta(hours=24)
+                    )
+                    continue
+                related[pair] = {
+                    "document": source,
+                    "candidate": {
+                        "document": {
+                            "id": other_id,
+                            "title": match["title"] or f"Document #{other_id}",
+                            "created": match["document_date"],
+                            "correspondent_name": match.get("correspondent_name"),
+                            "document_type_name": match.get("document_type_name"),
+                        },
+                        "duplicate_reasons": match["reasons"],
+                        "recommendation": {
+                            "source_document_id": snapshot.document_id,
+                            "target_document_id": other_id,
+                            "relationship_type": "possible_duplicate",
+                            "confidence": None,
+                            "reason_codes": [],
+                            "priority_adjustment": 0,
+                            "priority_explanation": "",
+                        },
+                    },
+                    "fetched_at": snapshot.fetched_at.isoformat() + "Z",
+                    "stale": snapshot.fetched_at < _utcnow_naive() - timedelta(hours=24),
+                    "limited": result["limited"],
+                    "due_date": min(
+                        (due_by_document[item] for item in pair if item in due_by_document),
+                        default=None,
+                    ),
+                }
     return {
         "related": list(related.values()),
         "payments": payments,
@@ -2403,6 +2479,60 @@ async def prefetch_relationship_suggestions(
                         "Relationship prefetch failed for document %s (%s)", document_id, stage
                     )
                     errors.append(f"{stage}: {exc}")
+            try:
+                with get_triage_session() as session:
+                    previous_snapshot = session.get(
+                        RelationshipSuggestionSnapshot, (document_id, "duplicates")
+                    )
+                    previous = (
+                        json.loads(previous_snapshot.response_json) if previous_snapshot else {}
+                    )
+                    previous_fetched_at = (
+                        previous_snapshot.fetched_at if previous_snapshot else None
+                    )
+                after_id = previous.get("next_after_id")
+                duplicates = await asyncio.wait_for(
+                    _check_single_document(request, document_id, limit=200, after_id=after_id),
+                    timeout=15,
+                )
+                cycle_matches = {
+                    item["document_id"]: item
+                    for item in (previous.get("cycle_matches", []) if after_id else [])
+                }
+                cycle_matches.update({item["document_id"]: item for item in duplicates["matches"]})
+                if duplicates.get("next_after_id"):
+                    visible = {item["document_id"]: item for item in previous.get("matches", [])}
+                    visible.update(cycle_matches)
+                    duplicates["matches"] = list(visible.values())
+                    duplicates["cycle_matches"] = list(cycle_matches.values())
+                else:
+                    duplicates["matches"] = list(cycle_matches.values())
+                    duplicates["cycle_matches"] = []
+                fetched_at = (
+                    previous_fetched_at if after_id and previous_fetched_at else _utcnow_naive()
+                )
+                with get_triage_session() as session:
+                    insert = sqlite_insert(RelationshipSuggestionSnapshot).values(
+                        document_id=document_id,
+                        stage="duplicates",
+                        document_json=json.dumps(jsonable_encoder(duplicates["current_document"])),
+                        response_json=json.dumps(jsonable_encoder(duplicates)),
+                        fetched_at=fetched_at,
+                    )
+                    session.execute(
+                        insert.on_conflict_do_update(
+                            index_elements=["document_id", "stage"],
+                            set_={
+                                "document_json": insert.excluded.document_json,
+                                "response_json": insert.excluded.response_json,
+                                "fetched_at": insert.excluded.fetched_at,
+                            },
+                        )
+                    )
+                    session.commit()
+            except Exception as exc:
+                logger.exception("Duplicate prefetch failed for document %s", document_id)
+                errors.append(f"duplicates: {exc}")
             with get_triage_session() as session:
                 insert = sqlite_insert(RelationshipPrefetchState).values(
                     document_id=document_id,

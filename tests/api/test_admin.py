@@ -111,6 +111,24 @@ class TestUpdateSchedules:
             saved = restarted.get("/api/admin/schedules").json()["payment_evidence_refresh"]
             assert (saved["enabled"], saved["cron"], saved["limit"]) == (False, "15 * * * *", 3)
 
+    def test_relationship_prefetch_schedule_survives_restart(self, client, app):
+        response = client.put(
+            "/api/admin/schedules",
+            json={
+                "relationship_suggestion_prefetch": {
+                    "cron": "10 * * * *",
+                    "enabled": False,
+                    "limit": 2,
+                }
+            },
+        )
+        assert response.status_code == 200
+        with TestClient(
+            create_app(app.state.hub_settings), raise_server_exceptions=False
+        ) as restarted:
+            saved = restarted.get("/api/admin/schedules").json()["relationship_suggestion_prefetch"]
+            assert (saved["enabled"], saved["cron"], saved["limit"]) == (False, "10 * * * *", 2)
+
     def test_payment_schedule_rejects_invalid_values_without_saving(self, client):
         for update in ({"cron": "99 * * * *"}, {"limit": 6}):
             response = client.put("/api/admin/schedules", json={"payment_evidence_refresh": update})
