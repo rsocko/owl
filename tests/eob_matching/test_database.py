@@ -4,12 +4,14 @@ import json
 from datetime import UTC, datetime
 
 import pytest
+from sqlalchemy import create_engine, text
 
 from doc_intelligence_hub.modules.eob_matching.database import (
     BillRecord,
     EOBRecord,
     MatchingRun,
     MatchRecord,
+    _migrate_missing_columns,
     configure,
     confirmed_matches,
     get_session,
@@ -31,6 +33,25 @@ def db():
     session = get_session()
     yield session
     session.close()
+
+
+def test_service_date_migration_keeps_legacy_values(tmp_path):
+    engine = create_engine(f"sqlite:///{tmp_path / 'old.db'}")
+    with engine.begin() as conn:
+        conn.execute(
+            text("CREATE TABLE eob_records (id INTEGER PRIMARY KEY, date_of_service TEXT)")
+        )
+        conn.execute(
+            text("CREATE TABLE bill_records (id INTEGER PRIMARY KEY, date_of_service TEXT)")
+        )
+        conn.execute(text("INSERT INTO eob_records (id, date_of_service) VALUES (1, '2024-01-15')"))
+    _migrate_missing_columns(engine)
+    with engine.connect() as conn:
+        row = conn.execute(
+            text("SELECT date_of_service, date_of_service_end FROM eob_records WHERE id=1")
+        ).one()
+    assert row == ("2024-01-15", None)
+    engine.dispose()
 
 
 class TestMatchingRun:

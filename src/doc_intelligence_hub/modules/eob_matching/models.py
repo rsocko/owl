@@ -63,6 +63,7 @@ class ExtractedEOB(BaseModel):
     patient_name: str | None = None
     claim_number: str | None = None
     date_of_service: date | None = None
+    date_of_service_end: date | None = None
     provider_name: str | None = None
     services: list[ServiceLine] = Field(default_factory=list)
     total_billed: float | None = None
@@ -78,6 +79,7 @@ class ExtractedBill(BaseModel):
     patient_name: str | None = None
     invoice_number: str | None = None
     date_of_service: date | None = None
+    date_of_service_end: date | None = None
     due_date: date | None = None
     services: list[ServiceLine] = Field(default_factory=list)
     total_amount: float | None = None

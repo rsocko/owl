@@ -131,6 +131,8 @@ class ContextData(BaseModel):
     series_history: list[dict[str, Any]] = Field(default_factory=list)
     extracted_fields: dict[str, Any] = Field(default_factory=dict)
     related_matches: list[dict[str, Any]] = Field(default_factory=list)
+    related_evidence: list[dict[str, Any]] = Field(default_factory=list)
+    unavailable_evidence_sources: list[str] = Field(default_factory=list)
     series_info: dict[str, Any] | None = None
     extra: dict[str, Any] = Field(default_factory=dict)
 

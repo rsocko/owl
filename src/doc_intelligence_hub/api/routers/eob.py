@@ -242,6 +242,7 @@ def _serialize_eob_details(eob: EOBRecord | None) -> dict[str, Any] | None:
         "patient_name": eob.patient_name,
         "insurance_company": eob.insurance_company,
         "date_of_service": eob.date_of_service,
+        "date_of_service_end": eob.date_of_service_end,
         "total_billed": eob.total_billed,
         "total_patient_responsibility": eob.total_patient_responsibility,
         "claim_number": eob.claim_number,
@@ -266,6 +267,7 @@ def _serialize_eob_full(eob: EOBRecord | None) -> dict[str, Any] | None:
         "patient_name": eob.patient_name,
         "claim_number": eob.claim_number,
         "date_of_service": eob.date_of_service,
+        "date_of_service_end": eob.date_of_service_end,
         "provider_name": eob.provider_name,
         "total_billed": eob.total_billed,
         "total_allowed": eob.total_allowed,
@@ -283,6 +285,7 @@ def _serialize_bill_details(bill: BillRecord | None) -> dict[str, Any] | None:
         "provider_name": bill.provider_name,
         "patient_name": bill.patient_name,
         "date_of_service": bill.date_of_service,
+        "date_of_service_end": bill.date_of_service_end,
         "total_amount": bill.total_amount,
         "balance_due": bill.balance_due,
         "invoice_number": bill.invoice_number,
@@ -303,6 +306,7 @@ def _serialize_bill_full(bill: BillRecord | None) -> dict[str, Any] | None:
         "patient_name": bill.patient_name,
         "invoice_number": bill.invoice_number,
         "date_of_service": bill.date_of_service,
+        "date_of_service_end": bill.date_of_service_end,
         "due_date": bill.due_date,
         "total_amount": bill.total_amount,
         "balance_due": bill.balance_due,
@@ -573,6 +577,9 @@ async def run_matching_pipeline(request: Request, body: RunRequest) -> dict[str,
                         date_of_service=str(extracted.date_of_service)
                         if extracted.date_of_service
                         else None,
+                        date_of_service_end=str(extracted.date_of_service_end)
+                        if extracted.date_of_service_end
+                        else None,
                         provider_name=extracted.provider_name,
                         total_billed=extracted.total_billed,
                         total_allowed=extracted.total_allowed,
@@ -605,6 +612,9 @@ async def run_matching_pipeline(request: Request, body: RunRequest) -> dict[str,
                         date_of_service=str(extracted.date_of_service)
                         if extracted.date_of_service
                         else None,
+                        date_of_service_end=str(extracted.date_of_service_end)
+                        if extracted.date_of_service_end
+                        else None,
                         due_date=str(extracted.due_date) if extracted.due_date else None,
                         total_amount=extracted.total_amount,
                         balance_due=extracted.balance_due,
@@ -623,8 +633,8 @@ async def run_matching_pipeline(request: Request, body: RunRequest) -> dict[str,
 
         # Step 3: Match
         matches = match_documents(extracted_eobs, extracted_bills)
-        matched_eob_ids = {match.eob_id for match in matches}
-        matched_bill_ids = {match.bill_id for match in matches}
+        matched_eob_ids = {match.eob_id for match in matches if match.score >= 50}
+        matched_bill_ids = {match.bill_id for match in matches if match.score >= 50}
 
         high = sum(1 for m in matches if m.confidence.value == "HIGH")
         medium = sum(1 for m in matches if m.confidence.value == "MEDIUM")
@@ -1437,12 +1447,7 @@ async def get_candidates(
         elif type == "bill":
             query = db.query(MatchRecord).filter(MatchRecord.bill_document_id == doc_id)
 
-        candidates = (
-            query.filter(MatchRecord.score > 50)
-            .order_by(MatchRecord.score.desc())
-            .limit(max(1, min(limit, 100)))
-            .all()
-        )
+        candidates = query.order_by(MatchRecord.score.desc()).limit(max(1, min(limit, 100))).all()
 
         paperless_url = getattr(request.app.state.hub_settings, "paperless_url", "") or ""
         return {
