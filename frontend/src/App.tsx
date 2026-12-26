@@ -8,6 +8,7 @@ import DashboardView from './pages/DashboardView';
 import CorrectionHistory from './pages/CorrectionHistory';
 import DocumentCoverage from './pages/DocumentCoverage';
 import DocumentSeriesDetail from './pages/DocumentSeriesDetail';
+import Series from './pages/Series';
 import Correspondents from './pages/Correspondents';
 import CorrespondentWorkspace from './pages/CorrespondentWorkspace';
 import CorrespondentRelationships from './pages/CorrespondentRelationships';
@@ -119,6 +120,7 @@ function AppShell() {
             <Route path="/document-views/:documentId" element={<BrowseDocumentDetail />} />
             <Route path="/corrections" element={<CorrectionHistory />} />
             <Route path="/coverage" element={<DocumentCoverage />} />
+            <Route path="/series" element={<Series />} />
             <Route path="/coverage/series/:seriesId" element={<DocumentSeriesDetail />} />
             <Route path="/coverage/series/:seriesId/settings" element={<SeriesSettings />} />
             <Route path="/statements" element={<LegacyStatementsRedirect />} />
