@@ -14,9 +14,11 @@ from pydantic import BaseModel, Field
 
 from doc_intelligence_hub.api.routers import (
     load_statement_config_from_request,
+    make_paperless_client,
     require_mission_control_auth,
     require_receipt_intake_auth,
 )
+from doc_intelligence_hub.core.resilience import CircuitOpenError, PaperlessError
 from doc_intelligence_hub.modules.action_queue.database import (
     Action,
     ObligationPaymentEdge,
@@ -42,6 +44,7 @@ from doc_intelligence_hub.modules.action_queue.payment_reconciliation import (
     PaymentReconciliationService,
     PaymentReviewAction,
     PaymentReviewItem,
+    PaymentSearchLimitError,
     PaymentSnapshotResult,
     RevisionConflictError,
     TyrionBillMatchingClient,
@@ -53,6 +56,7 @@ from doc_intelligence_hub.modules.statements.correspondent_models import (
     paperless_deployment_identity,
 )
 from doc_intelligence_hub.modules.statements.database import Database as StatementsDatabase
+from doc_intelligence_hub.modules.statements.payee_review import PayeeReviewService
 
 router = APIRouter(tags=["payment-reconciliation"])
 logger = logging.getLogger(__name__)
@@ -127,6 +131,84 @@ def _finalize_interrupted_check(
         logger.exception("Could not finalize interrupted payment check for action %s", action_id)
 
 
+def _tyrion_error_code(exc: httpx.HTTPStatusError) -> str | None:
+    try:
+        payload = exc.response.json()
+    except ValueError:
+        return None
+    error = payload.get("error") if isinstance(payload, dict) else None
+    code = error.get("code") if isinstance(error, dict) else None
+    return code if isinstance(code, str) and code.isascii() else None
+
+
+async def _reviewed_payee_mapping_context(
+    request: Request,
+    *,
+    document_id: int,
+    connector_ref: str,
+) -> tuple[list[str], str | None]:
+    settings = request.app.state.hub_settings
+    config = load_statement_config_from_request(request)
+    paperless_url = settings.paperless_url or config.source.paperless_url
+    if not paperless_url:
+        return [], "Reviewed payee mappings were not used because Paperless is not configured."
+
+    client = None
+    try:
+        client = make_paperless_client(request)
+        document = await client.get_document(document_id)
+    except (HTTPException, PaperlessError, httpx.HTTPError, CircuitOpenError):
+        logger.warning(
+            "Could not resolve the Paperless correspondent for payment document %s",
+            document_id,
+            exc_info=True,
+        )
+        return [], (
+            "Reviewed payee mappings were not used because OWL could not verify this "
+            "document's current Paperless correspondent."
+        )
+    finally:
+        if client is not None:
+            await client.aclose()
+
+    correspondent_id = document.get("correspondent")
+    if type(correspondent_id) is not int or correspondent_id <= 0:
+        return [], (
+            "Reviewed payee mappings were not used because this document has no "
+            "authoritative Paperless correspondent ID."
+        )
+
+    database = StatementsDatabase(config.runtime.database_path)
+    service = PayeeReviewService(
+        database,
+        paperless_deployment_identity(paperless_url),
+    )
+    try:
+        refs, account_scoped_count = service.reviewed_payee_refs_for_correspondent(
+            connector_ref,
+            correspondent_id,
+        )
+    finally:
+        service.close()
+
+    if len(refs) > 50:
+        raise PaymentSearchLimitError("payment_too_many_reviewed_payees")
+    if not refs and account_scoped_count:
+        return [], (
+            f"{account_scoped_count} account-specific payee mapping(s) were not used because "
+            "Tyrion did not return a verifiable account identity for each transaction."
+        )
+    if not refs:
+        return [], "No reviewed payee mapping is available for this correspondent."
+    if account_scoped_count:
+        return refs, (
+            f"Used {len(refs)} reviewed global payee mapping(s); {account_scoped_count} "
+            "account-specific mapping(s) were not used because transaction account identity "
+            "is not available."
+        )
+    return refs, None
+
+
 def _raise_service_error(exc: Exception) -> None:
     if isinstance(exc, KeyError):
         raise HTTPException(
@@ -179,6 +261,25 @@ def _raise_service_error(exc: Exception) -> None:
         ),
         "payment_match_not_confirmable": (
             "This payment match can no longer be recorded. Check for payment again."
+        ),
+        "payment_find_more_requires_tyrion_v3": (
+            "Find more requires Tyrion bill-match v3. Upgrade Tyrion, then retry."
+        ),
+        "payment_payee_connector_not_configured": (
+            "Find more and reviewed-payee evidence require OWL's Tyrion payee connector "
+            "reference. Configure it before retrying."
+        ),
+        "payment_too_many_dismissed_transactions": (
+            "Tyrion accepts at most 100 dismissed transaction exclusions. Review or clear "
+            "older dismissed transactions before searching again."
+        ),
+        "payment_too_many_reviewed_payees": (
+            "Tyrion accepts at most 50 reviewed payee mappings. Narrow the mappings for this "
+            "correspondent before searching again."
+        ),
+        "payment_v3_request_too_large": (
+            "The payment search request exceeds Tyrion's 32 KiB limit. Reduce the search "
+            "criteria and retry."
         ),
     }
     raise HTTPException(
@@ -646,13 +747,135 @@ async def _check_payment(
     db = get_session()
     try:
         settings = request.app.state.hub_settings
+        connector_ref = settings.tyrion_bill_matching_connector_ref
         service = PaymentReconciliationService(
             db,
-            bill_matching_connector_ref=settings.tyrion_bill_matching_connector_ref,
+            bill_matching_connector_ref=connector_ref,
         )
         try:
+            credentials = _effective_bill_matching_credentials(request)
+        except Exception as exc:
+            logger.exception("Could not load Tyrion payment settings for action %s", action_id)
+            raise HTTPException(
+                status_code=503,
+                detail={
+                    "code": "tyrion_settings_unavailable",
+                    "message": "OWL could not load Tyrion settings; no payment search was started.",
+                },
+            ) from exc
+
+        bill_matching_url = credentials["url"]
+        payee_connector_ref = settings.tyrion_payee_connector_ref
+        use_v3 = False
+        mapping_notice = None
+        tyrion_client = None
+        if body.search.mode == "discovery" and not bill_matching_url:
+            raise HTTPException(
+                status_code=503,
+                detail={
+                    "code": "tyrion_not_configured",
+                    "message": "Find more requires a configured Tyrion bill-matching endpoint.",
+                },
+            )
+        if body.search.mode == "discovery" and not payee_connector_ref:
+            raise HTTPException(
+                status_code=409,
+                detail={
+                    "code": "payment_payee_connector_not_configured",
+                    "message": (
+                        "Find more requires OWL's Tyrion payee connector reference. "
+                        "Configure it before retrying."
+                    ),
+                },
+            )
+        if bill_matching_url:
+            tyrion_client = TyrionBillMatchingClient(
+                url=bill_matching_url,
+                api_token=credentials["api_token"],
+                verify_ssl=credentials["verify_ssl"],
+                timeout_seconds=credentials["timeout_seconds"],
+            )
+        if bill_matching_url and payee_connector_ref:
+            try:
+                capabilities = await tyrion_client.bill_match_capabilities()
+            except httpx.HTTPStatusError as exc:
+                status = exc.response.status_code
+                code = (
+                    "tyrion_capabilities_auth_failed"
+                    if status in {401, 403}
+                    else f"tyrion_capabilities_http_{status}"
+                )
+                message = (
+                    "Tyrion rejected the capability check; verify the API token."
+                    if status in {401, 403}
+                    else "OWL could not verify Tyrion bill-match capabilities."
+                )
+                raise HTTPException(status_code=502, detail={"code": code, "message": message}) from exc
+            except (httpx.RequestError, httpx.TimeoutException) as exc:
+                raise HTTPException(
+                    status_code=503,
+                    detail={
+                        "code": "tyrion_capabilities_unavailable",
+                        "message": (
+                            "OWL could not verify Tyrion bill-match capabilities. "
+                            "Check the connection and retry."
+                        ),
+                    },
+                ) from exc
+            except TyrionInvalidResponseError as exc:
+                raise HTTPException(
+                    status_code=502,
+                    detail={
+                        "code": "tyrion_capabilities_response_invalid",
+                        "message": "Tyrion returned an invalid capability response.",
+                    },
+                ) from exc
+            use_v3 = bool(
+                capabilities and "3.0" in capabilities.bill_match_versions
+            )
+            if not use_v3:
+                if body.search.mode == "discovery":
+                    raise HTTPException(
+                        status_code=409,
+                        detail={
+                            "code": "payment_find_more_requires_tyrion_v3",
+                            "message": (
+                                "Find more requires Tyrion bill-match v3. Upgrade Tyrion, "
+                                "then retry."
+                            ),
+                        },
+                    )
+                mapping_notice = (
+                    "Tyrion v3 is unavailable. This ordinary check used v2; reviewed payee "
+                    "mappings and Find more require a Tyrion upgrade."
+                )
+        elif not payee_connector_ref:
+            mapping_notice = (
+                "Reviewed payee mappings and Find more are unavailable because OWL's Tyrion "
+                "payee connector reference is not configured."
+            )
+
+        reviewed_payee_refs: list[str] = []
+        if use_v3:
+            action = db.query(Action).filter_by(id=action_id).first()
+            if action is None:
+                _raise_service_error(KeyError("action_not_found"))
+            try:
+                reviewed_payee_refs, mapping_notice = await _reviewed_payee_mapping_context(
+                    request,
+                    document_id=action.document_id,
+                    connector_ref=payee_connector_ref,
+                )
+            except PaymentSearchLimitError as exc:
+                _raise_service_error(exc)
+        try:
             run, tyrion_request, replay = service.start_check(
-                action_id, body, actor="system" if background else "user"
+                action_id,
+                body,
+                actor="system" if background else "user",
+                use_v3=use_v3,
+                payee_connector_ref=payee_connector_ref,
+                reviewed_payee_refs=reviewed_payee_refs,
             )
             if replay:
                 projection = service.payment_projection(action_id)
@@ -663,21 +886,6 @@ async def _check_payment(
                     payment=_public_payment_projection(projection),
                 ).model_dump(mode="json")
 
-            connector_ref = settings.tyrion_bill_matching_connector_ref
-            try:
-                credentials = _effective_bill_matching_credentials(request)
-            except Exception:
-                logger.exception("Could not load Tyrion payment settings for action %s", action_id)
-                _finalize_interrupted_check(
-                    service,
-                    db,
-                    run.id,
-                    action_id=action_id,
-                    connector_ref=connector_ref,
-                    error_code="tyrion_check_failed",
-                )
-                raise
-            bill_matching_url = credentials["url"]
             if not bill_matching_url:
                 projection = service.fail_check(
                     run.id,
@@ -691,12 +899,11 @@ async def _check_payment(
                     payment=_public_payment_projection(projection),
                 ).model_dump(mode="json")
             try:
-                response = await TyrionBillMatchingClient(
-                    url=bill_matching_url,
-                    api_token=credentials["api_token"],
-                    verify_ssl=credentials["verify_ssl"],
-                    timeout_seconds=credentials["timeout_seconds"],
-                ).check(tyrion_request)
+                response = (
+                    await tyrion_client.check_v3(tyrion_request)
+                    if use_v3
+                    else await tyrion_client.check(tyrion_request)
+                )
             except asyncio.CancelledError:
                 logger.warning("Tyrion payment check was cancelled for action %s", action_id)
                 _finalize_interrupted_check(
@@ -728,10 +935,15 @@ async def _check_payment(
                     status,
                     action_id,
                 )
+                upstream_code = _tyrion_error_code(exc)
                 projection = service.fail_check(
                     run.id,
                     connector_ref=connector_ref,
-                    error_code=f"tyrion_http_{status}",
+                    error_code=(
+                        "tyrion_bill_match_query_too_broad"
+                        if upstream_code == "bill_match_query_too_broad"
+                        else f"tyrion_http_{status}"
+                    ),
                 )
                 return PaymentCheckResult(
                     run_id=run.id,
@@ -789,6 +1001,7 @@ async def _check_payment(
                     run.id,
                     response,
                     connector_ref=connector_ref,
+                    mapping_notice=mapping_notice,
                 )
             except ValueError as exc:
                 if str(exc) not in {

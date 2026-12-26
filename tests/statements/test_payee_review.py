@@ -139,6 +139,47 @@ def test_review_identity_history_and_no_documents_decision_are_durable(tmp_path)
         service.close()
 
 
+def test_reviewed_payee_lookup_returns_multiple_global_refs_and_separates_scoped_ones(tmp_path) -> None:
+    service = PayeeReviewService(Database(str(tmp_path / "statements.db")), DEPLOYMENT_ID)
+    try:
+        payload = _projection().model_dump(by_alias=True)
+        second = dict(payload["payees"][0], payeeRef="opaque-payee-2", displayName="Second Utility")
+        third = dict(payload["payees"][0], payeeRef="opaque-payee-3", displayName="Third Utility")
+        payload["payees"].extend([second, third])
+        service.database.reconcile_correspondents(
+            DEPLOYMENT_ID,
+            [{"id": 42, "name": "Example Utility"}],
+        )
+        service.replace_snapshot(PayeePatternProjectionV1.model_validate(payload))
+        candidates = service.list_queue()
+        for item in candidates:
+            service.review(
+                item.id,
+                PayeeReviewAction(
+                    document_decision="documents_expected",
+                    mappings=[{"correspondent_id": 42}],
+                ),
+            )
+        connection = service.database.connect()
+        connection.execute(
+            """UPDATE tyrion_payee_mappings
+               SET account_candidate_id = ?
+               WHERE deployment_id = ? AND candidate_id = ? AND correspondent_id = ?""",
+            ("account-candidate-1", DEPLOYMENT_ID, candidates[2].id, 42),
+        )
+        connection.commit()
+
+        refs, account_scoped_count = service.reviewed_payee_refs_for_correspondent(
+            "opaque-connector",
+            42,
+        )
+
+        assert refs == ["opaque-payee", "opaque-payee-2"]
+        assert account_scoped_count == 1
+    finally:
+        service.close()
+
+
 def test_stale_projection_is_recorded_without_overwriting_current_state(tmp_path) -> None:
     service = PayeeReviewService(Database(str(tmp_path / "statements.db")), DEPLOYMENT_ID)
     try:

@@ -356,7 +356,18 @@ export const endpoints = {
       }>(`/api/queue/actions/${id}/payment-tag/refresh`),
     dismissPaymentTag: (id: string) =>
       api.post<{ payment_tag: import('./documentActions').PaymentTagEvidence }>(`/api/queue/actions/${id}/payment-tag/dismiss`),
-    checkPayment: (id: string, body: { revision: string; idempotency_key: string }) =>
+    checkPayment: (id: string, body: {
+      revision: string;
+      idempotency_key: string;
+      search?: {
+        mode: 'discovery';
+        start_date?: string;
+        end_date?: string;
+        amount_minor?: number;
+        amount_tolerance_minor?: number;
+        candidate_limit?: number;
+      };
+    }) =>
       api.post(`/api/payment-reconciliation/v2/actions/${id}/check-payment`, body),
     checkDocumentPayment: (
       documentId: number,

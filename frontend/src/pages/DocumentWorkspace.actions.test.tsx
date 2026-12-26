@@ -868,6 +868,57 @@ describe('DocumentWorkspace actions mode', () => {
     expect(refreshPaymentTagMock).toHaveBeenCalledTimes(2);
   });
 
+  it('shows advisory mapping evidence and submits advanced discovery criteria', async () => {
+    actionsMock.mockResolvedValue({
+      actions: actions.map((action) => action.id === 1 ? { ...action, obligation_id: 'obligation-1' } : action),
+      total: actions.length,
+    });
+    paymentCheckMock.mockResolvedValue({ payment_check: {
+      state: 'posted_match',
+      revision: 'v1:2:1',
+      candidates: [{
+        id: 'advisory-transaction',
+        payee: 'City Utilities',
+        amount: 82.45,
+        currency: 'USD',
+        status: 'posted',
+        advisory: true,
+        reviewed_payee_match: true,
+        can_reject: true,
+        can_confirm: true,
+      }],
+      search_context: { mode: 'check' },
+    } });
+    checkPaymentMock.mockResolvedValue({
+      payment: { state: 'no_match', revision: 'v1:2:2', candidates: [], search_context: { mode: 'discovery' } },
+    });
+
+    renderWorkspace();
+    fireEvent.click(await screen.findByText('Review 1 transaction'));
+    expect(screen.getByText('Tyrion\'s leading candidate is advisory only. It has not been recorded as a payment; review and confirm it separately if it is correct.')).toBeInTheDocument();
+    expect(screen.getByText('Reviewed mapping')).toBeInTheDocument();
+    expect(screen.getByText('Suggested · advisory')).toBeInTheDocument();
+    fireEvent.click(screen.getByText('Advanced find more'));
+    fireEvent.change(screen.getByLabelText('Start date'), { target: { value: '2026-08-01' } });
+    fireEvent.change(screen.getByLabelText('End date'), { target: { value: '2026-10-20' } });
+    fireEvent.change(screen.getByLabelText('Search amount (optional)'), { target: { value: '125.50' } });
+    fireEvent.change(screen.getByLabelText('Search tolerance (optional)'), { target: { value: '2.50' } });
+    fireEvent.change(screen.getByLabelText('Maximum results'), { target: { value: '25' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Search with these criteria' }));
+
+    await waitFor(() => expect(checkPaymentMock).toHaveBeenCalledWith('1', expect.objectContaining({
+      search: {
+        mode: 'discovery',
+        start_date: '2026-08-01',
+        end_date: '2026-10-20',
+        amount_minor: 12_550,
+        amount_tolerance_minor: 250,
+        candidate_limit: 25,
+      },
+    })));
+    expect(updateActionMock).not.toHaveBeenCalled();
+  });
+
   it('shows linked and suggested receipts, respects dismissals, and opens the actual document', async () => {
     const receipt = (id: number) => ({
       document: { id, title: `Receipt ${id}`, thumbnail_url: `/thumb/${id}`, preview_url: `/preview/${id}` },
