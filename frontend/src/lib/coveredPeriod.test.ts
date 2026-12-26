@@ -24,9 +24,15 @@ describe('covered-period suggestions', () => {
     expect(suggestCoveredPeriod({ ...expectation, cadence: { ...expectation.cadence!, frequency: 'annual' } }, '2026-01-12', '2026-02-11')).toBeNull();
   });
 
-  it('labels anchored quarterly and annual periods without changing their anchors', () => {
-    const cadence = { ...expectation.cadence!, frequency: 'quarterly' as const, anchor: { version: 1 as const, month: 2 } };
-    expect(suggestCoveredPeriod({ ...expectation, cadence, covered_period_convention: 'end_date' }, '2026-02-01', '2026-04-30')).toBe('2026-Q2');
-    expect(suggestCoveredPeriod({ ...expectation, cadence: { ...cadence, frequency: 'annual' }, covered_period_convention: 'end_date' }, '2025-03-01', '2026-02-28')).toBe('2026');
+  it.each([
+    ['quarterly', 2, '2026-02-01', '2026-04-30'],
+    ['quarterly', 12, '2026-12-01', '2027-02-28'],
+    ['annual', 1, '2025-01-01', '2025-12-31'],
+    ['annual', 12, '2025-12-01', '2026-11-30'],
+  ] as const)('does not guess %s cycles anchored in month %i', (frequency, month, start, end) => {
+    const cadence = { ...expectation.cadence!, frequency, anchor: { version: 1 as const, month } };
+    for (const convention of ['start_date', 'end_date'] as const) {
+      expect(suggestCoveredPeriod({ ...expectation, cadence, covered_period_convention: convention }, start, end)).toBeNull();
+    }
   });
 });

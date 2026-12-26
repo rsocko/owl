@@ -22,17 +22,14 @@ export function suggestCoveredPeriod(
 ): string | null {
   const cadence = expectation.cadence;
   const convention = expectation.covered_period_convention;
-  if (!cadence || !convention || convention === 'ask_me' || expectation.calendar_rule
-      || (cadence.frequency !== 'monthly' && !cadence.anchor)) return null;
+  if (!cadence || cadence.frequency !== 'monthly' || !convention
+      || convention === 'ask_me' || expectation.calendar_rule) return null;
   const start = parseDate(coveredStart);
   const end = parseDate(coveredEnd);
   if (!start || !end || start > end) return null;
-  const cycleMonths = cadence.frequency === 'monthly' ? 1 : cadence.frequency === 'quarterly' ? 3 : 12;
-  if (end >= addMonths(start, cycleMonths)) return null;
+  if (end >= addMonths(start, 1)) return null;
   const selected = convention === 'start_date' ? start : end;
   const year = selected.getUTCFullYear();
   const month = selected.getUTCMonth() + 1;
-  return cadence.frequency === 'monthly' ? `${year}-${String(month).padStart(2, '0')}`
-    : cadence.frequency === 'quarterly' ? `${year}-Q${Math.ceil(month / 3)}`
-      : String(year);
+  return `${year}-${String(month).padStart(2, '0')}`;
 }

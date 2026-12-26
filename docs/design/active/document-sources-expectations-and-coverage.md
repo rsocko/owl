@@ -386,9 +386,11 @@ Each schedule can record `covered_period_convention` as `start_date`,
 schedules retain a null convention until reviewed. The convention only suggests
 a period from a manually entered complete covered-date range, never from the
 Paperless document date, and never confirms a match. Suggestions are currently
-limited to monthly or anchored quarterly/annual cadences without a separate
-calendar rule, and ranges shorter than one cadence cycle. The entered dates
-are not yet saved; covered-date extraction and durable confirmation are
+limited to monthly cadences without a separate calendar rule, and ranges
+shorter than one cadence cycle. Quarterly and annual occurrence keys identify
+the anchored due cycle, but the schedule does not specify how that cycle maps
+to covered dates; an operator must select the period manually. The entered
+dates are not yet saved; covered-date extraction and durable confirmation are
 separate integrations.
 
 The guided UI is available alongside the existing editor at

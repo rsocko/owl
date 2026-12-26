@@ -62,7 +62,9 @@ def test_legacy_schedule_convention_migrates_without_inference(tmp_path) -> None
     _sync_bank(database)
     series = _series(database)
     legacy = _expectation(database, series.id, frequency="annual", anchor_month=3)
-    database.connect().execute("ALTER TABLE source_expectations DROP COLUMN covered_period_convention")
+    database.connect().execute(
+        "ALTER TABLE source_expectations DROP COLUMN covered_period_convention"
+    )
     database.connect().commit()
     database.close()
 
@@ -939,6 +941,57 @@ def test_coverage_reassignment_preserves_membership_in_other_series(tmp_path) ->
             .fetchone()
         )
         assert member["period_key"] == "2026-08"
+    finally:
+        database.close()
+
+
+@pytest.mark.parametrize(
+    ("frequency", "anchor_month", "expected"),
+    [
+        (
+            "quarterly",
+            2,
+            [
+                ("2025-Q4", date(2025, 11, 5)),
+                ("2026-Q1", date(2026, 2, 5)),
+                ("2026-Q2", date(2026, 5, 5)),
+                ("2026-Q3", date(2026, 8, 5)),
+                ("2026-Q4", date(2026, 11, 5)),
+                ("2027-Q1", date(2027, 2, 5)),
+            ],
+        ),
+        (
+            "quarterly",
+            12,
+            [
+                ("2025-Q4", date(2025, 12, 5)),
+                ("2026-Q1", date(2026, 3, 5)),
+                ("2026-Q2", date(2026, 6, 5)),
+                ("2026-Q3", date(2026, 9, 5)),
+                ("2026-Q4", date(2026, 12, 5)),
+            ],
+        ),
+        ("annual", 1, [("2026", date(2026, 1, 5)), ("2027", date(2027, 1, 5))]),
+        ("annual", 12, [("2025", date(2025, 12, 5)), ("2026", date(2026, 12, 5))]),
+    ],
+)
+def test_anchored_occurrence_keys_follow_due_cycle_across_years(
+    tmp_path, frequency, anchor_month, expected
+) -> None:
+    database = _database(tmp_path)
+    try:
+        _sync_bank(database)
+        series = _series(database)
+        expectation = _expectation(
+            database, series.id, frequency=frequency, anchor_month=anchor_month
+        )
+        database.update_source(42, DocumentSourceUpdate(disposition="expectations_configured"))
+        occurrences = database.evaluate_coverage(date(2027, 2, 28), horizon_start=date(2025, 11, 1))
+        assert [
+            (item.period_key, item.due_start)
+            for item in occurrences
+            if item.expectation_id == expectation.id
+        ] == expected
     finally:
         database.close()
 

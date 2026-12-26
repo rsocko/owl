@@ -330,7 +330,7 @@ function OccurrenceDrawer({
               {periodSuggestion ? <p>
                 Suggested period: <strong>{periodSuggestion}</strong>. This is advisory; verify the document and choose the correct period yourself.
                 {periodSuggestion !== occurrence.period_key ? ` This differs from the selected period ${occurrence.period_key}; return to Coverage to choose another period if needed.` : null}
-              </p> : <p>No period suggestion yet. Both covered dates and a supported schedule convention are needed; choose the period manually if the range is unknown or spans multiple cycles.</p>}
+              </p> : <p>No period suggestion available. Suggestions require both covered dates and a supported monthly convention. Choose the period manually for quarterly or annual schedules, unknown dates, or ranges spanning multiple cycles.</p>}
               {recognition.conflicts.length ? <>
                 <p>Recognition conflicts with this schedule:</p>
                 <ul>{recognition.conflicts.map((conflict) => <li key={conflict.code}>
