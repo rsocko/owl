@@ -162,6 +162,40 @@
 .correspondent-relationships a:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .correspondent-relationship-review > nav { display: flex; flex-wrap: wrap; gap: .5rem 1rem; }
 .correspondent-relationship-review > nav a[aria-current] { font-weight: 700; }
+.relationship-review-page .signal-workspace { margin-top: 1.25rem; border: 1px solid var(--border); border-radius: .65rem; background: var(--card); overflow: hidden; }
+.relationship-review-page .signal-workspace > header { padding: 1rem 1.15rem; }
+.relationship-review-page .signal-workspace h2 { margin: 0; font-size: 1.1rem; }
+.relationship-review-page .signal-workspace header p { margin: .25rem 0 0; font-size: .85rem; line-height: 1.5; }
+.relationship-review-page .signal-state { font-size: .75rem; }
+.relationship-review-page .signal-evidence, .relationship-review-page .signal-resolution { padding: 1rem 1.15rem; }
+.relationship-review-page .signal-evidence { overflow: visible; }
+.relationship-review-page .signal-resolution { overflow: visible; }
+.relationship-review-page .signal-evidence h3, .relationship-review-page .signal-resolution h3 { font-size: .95rem; }
+.relationship-review-page .signal-evidence dt { font-size: .72rem; }
+.relationship-review-page .signal-evidence dd, .relationship-review-page .signal-basis strong,
+.relationship-review-page .signal-resolution-options strong, .relationship-review-page .signal-check strong { font-size: .85rem; }
+.relationship-review-page .signal-basis ul, .relationship-review-page .source-invariant p,
+.relationship-review-page .signal-activity-note, .relationship-review-page .signal-resolution-options small,
+.relationship-review-page .signal-resolution legend, .relationship-review-page .signal-resolution fieldset > p,
+.relationship-review-page .signal-check small, .relationship-review-page .signal-impact p,
+.relationship-review-page .signal-impact ul { font-size: .8rem; line-height: 1.5; }
+.relationship-review-page .signal-resolution-options button { min-height: 3rem; }
+.relationship-review-page .signal-resolution-options button:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
+.relationship-review-page .source-typeahead > label, .relationship-review-page .signal-resolution > label,
+.relationship-review-page .source-typeahead-hint, .relationship-review-page .source-typeahead-options small,
+.relationship-review-page .source-typeahead-options > p { font-size: .8rem; }
+.relationship-review-page .source-typeahead-control input, .relationship-review-page .signal-resolution > label input,
+.relationship-review-page .source-typeahead-options strong { font-size: .85rem; }
+.relationship-review-page .source-typeahead-options em { font-size: .75rem; }
+.relationship-review-toolbar { display: flex; flex-wrap: wrap; align-items: end; gap: .75rem 1rem; margin-top: 1.25rem; color: var(--text-muted); font-size: .85rem; }
+.relationship-review-toolbar label { display: grid; gap: .35rem; color: var(--text); font-weight: 700; }
+.relationship-review-toolbar select, .relationship-review-toolbar input { min-height: 2.65rem; max-width: 100%; padding: .5rem .7rem; border: 1px solid var(--border); border-radius: .45rem; color: var(--text); background: var(--card); font: inherit; }
+.relationship-review-toolbar > span { padding-bottom: .65rem; }
+.relationship-signal-list { display: flex; flex-wrap: wrap; gap: .5rem; margin-top: 1rem; }
+.relationship-signal-list button { display: grid; gap: .2rem; padding: .6rem .8rem; border: 1px solid var(--border); border-radius: .5rem; background: var(--card); color: var(--text); font: inherit; text-align: left; cursor: pointer; }
+.relationship-signal-list button[aria-current] { border-color: var(--accent); background: var(--selected-bg); }
+.relationship-signal-list button span { color: var(--text-muted); font-size: .8rem; }
+.relationship-signal-list button:disabled { cursor: wait; }
 .activity-header { display: flex; align-items: baseline; justify-content: space-between; gap: .25rem 1.5rem; flex-wrap: wrap; margin-bottom: .8rem; }
 .correspondent-detail .activity-header h2 { margin: 0; }
 .activity-header > span { color: var(--text-muted); font-size: .78rem; line-height: 1.45; }
