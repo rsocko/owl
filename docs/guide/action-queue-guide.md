@@ -165,6 +165,19 @@ require review; they do not become confirmed evidence or change payment coverage
 until confirmed. Existing automatic document relationships remain available for
 review, and reviewing them records the decision in OWL without changing Paperless
 fields.
+
+Related documents and receipts show their current Paperless Document Amount when
+available; missing amounts are omitted. Use **Refresh** to reload receipt amounts.
+OWL uses the document's structured Currency or Currency Code when present; otherwise
+it displays amounts using **Settings → Currency**, initially USD. This display
+assumption does not establish a missing transaction currency or change payment
+coverage. OWL does not extract a new amount or currency just to display these cards.
+
+Correcting Document Amount in OWL writes it to Paperless before saving the
+correction. The current Paperless value is authoritative; a later direct Paperless
+edit takes precedence after refresh, while correction records remain historical.
+Automated enrichment does not overwrite a recorded user correction.
+
 When payment evidence is opened, a user-linked document whose Paperless document
 type is Receipt is also recorded as payment evidence. Previously excluded or
 payment-dismissed documents are not automatically re-linked.
@@ -395,11 +408,17 @@ the document, or link or dismiss a suggestion. The Related tab remains available
 for broader search and restoring dismissed suggestions. The score on a transaction
 is a matching score, not a calibrated probability; open it for the signals.
 Transaction confidence is **Low** below 70%, **Medium** from 70% to below 90%,
-and **High** at 90% or above. Tyrion weights amount at 55%, date at 25%, payee at
-15%, and account at 5%. A high score alone does not prove payment; candidates
+and **High** at 90% or above. Tyrion uses amount, payee, date, and account signals;
+their weights depend on the deployed Tyrion version. A high score alone does not prove payment; candidates
 within five score points can still be ambiguous. Exact payees show a check mark;
 non-exact strong or partial payee similarities show a `~` icon, with the strength
 explained in the score details. Unmatched payees have no match icon.
+Transaction dates show their distance before or after the due date used in the
+check, or the document date when no due date was supplied. Distances of 8–30 days
+are highlighted in amber and those over 30 days in a stronger warning color, in
+either direction. The indicator is advisory: other evidence can still support a
+match, and it does not change the search, score, or action status. If the check's
+reference date or transaction date is unavailable, proximity is unavailable.
 When a transaction payee identifies a check number, OWL also looks for matching
 Paperless check titles and check-number custom fields. These are suggestions to
 review and link, not proof of settlement. Related search uses Paperless full text

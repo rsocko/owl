@@ -998,9 +998,69 @@ class PaperlessClient:
                     and isinstance(item.get("name"), str)
                     and item["name"].strip().casefold() in display_names
                 }
+                currency_definitions = {
+                    item["id"]: item
+                    for item in definitions
+                    if isinstance(item, dict)
+                    and isinstance(item.get("id"), int)
+                    and isinstance(item.get("name"), str)
+                    and item["name"].strip().casefold().replace("_", " ")
+                    in {"currency", "currency code"}
+                }
+                canonical_amount_ids = {
+                    item["id"]
+                    for item in definitions
+                    if isinstance(item, dict)
+                    and isinstance(item.get("id"), int)
+                    and str(item.get("name") or "").strip().casefold() == "document amount"
+                }
+                legacy_amount_ids = {
+                    item["id"]
+                    for item in definitions
+                    if isinstance(item, dict)
+                    and isinstance(item.get("id"), int)
+                    and str(item.get("name") or "").strip().casefold() == "action amount"
+                }
                 for source, target in zip(result["results"], documents, strict=True):
                     fields = []
+                    has_canonical_amount = any(
+                        isinstance(field, dict)
+                        and isinstance(field.get("field"), int)
+                        and field["field"] in canonical_amount_ids
+                        for field in source["custom_fields"]
+                    )
                     for field in source["custom_fields"]:
+                        if (
+                            isinstance(field, dict)
+                            and isinstance(field.get("field"), int)
+                            and field["field"] in currency_definitions
+                        ):
+                            definition = currency_definitions[field["field"]]
+                            value = field.get("value")
+                            if definition.get("data_type") == "select":
+                                extra = definition.get("extra_data")
+                                options = (
+                                    extra.get("select_options") if isinstance(extra, dict) else None
+                                )
+                                value = next(
+                                    (
+                                        option.get("label")
+                                        for option in (options if isinstance(options, list) else [])
+                                        if isinstance(option, dict)
+                                        and str(option.get("id")) == str(value)
+                                    ),
+                                    value,
+                                )
+                            if isinstance(value, str) and value.strip():
+                                target["currency"] = value.strip()
+                            continue
+                        if (
+                            isinstance(field, dict)
+                            and isinstance(field.get("field"), int)
+                            and has_canonical_amount
+                            and field["field"] in legacy_amount_ids
+                        ):
+                            continue
                         if (
                             not isinstance(field, dict)
                             or not isinstance(field.get("field"), int)

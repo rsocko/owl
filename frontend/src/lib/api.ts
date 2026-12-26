@@ -131,6 +131,12 @@ export const endpoints = {
     get: () => api.get('/api/settings'),
     update: (body: unknown) => api.put('/api/settings', body),
   },
+  currencySettings: {
+    get: () => api.get<{ default_currency: string }>('/api/currency-settings'),
+    update: (defaultCurrency: string) => api.put<{ default_currency: string }>(
+      '/api/currency-settings', { default_currency: defaultCurrency },
+    ),
+  },
   llm: {
     test: (body: unknown) => api.post('/api/llm/test', body),
     models: () => api.get('/api/llm/models'),
@@ -433,6 +439,15 @@ export const endpoints = {
     metadataDocumentTypes: () => api.get('/api/queue/metadata/document-types'),
   },
   intake: {
+    relationshipMetadata: (documentId: number) => api.get<{
+      id: number;
+      title: string;
+      amount?: string | number | null;
+      currency?: string | null;
+      invoice_number?: string | null;
+      document_date?: string | null;
+      created?: string | null;
+    }>(`/api/intake/documents/${documentId}/relationship-metadata`),
     mobileTriage: (signal?: AbortSignal) =>
       api.get<import('./mobileTriage').MobileTriageResponse>('/api/intake/mobile-triage', signal),
     documents: (params?: {

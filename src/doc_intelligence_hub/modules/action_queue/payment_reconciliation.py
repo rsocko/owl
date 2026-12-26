@@ -2329,7 +2329,10 @@ class PaymentReconciliationService:
         confirmable = state == "posted_match" and confirmation_case is not None
         search_context = None
         if raw_search_context:
+            request_payload = latest_run.request_payload or {}
             search_context = {
+                "due_date": request_payload.get("dueDate"),
+                "bill_date": request_payload.get("billDate"),
                 "anchor_date": raw_search_context.get("anchorDate"),
                 "window_start": raw_search_context.get("windowStart"),
                 "window_end": raw_search_context.get("windowEnd"),

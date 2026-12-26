@@ -1,8 +1,10 @@
 import { Check, CircleDollarSign, RefreshCw, X } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { endpoints } from '../lib/api';
+import { formatTransactionDate } from '../lib/dateTime';
 import { Button } from './ui';
 import { notifyPaymentReviewChanged } from './document-workspace/paymentReview';
+import PaymentTransactionDate from './PaymentTransactionDate';
 
 interface DocumentPaymentCandidate {
   id: string;
@@ -239,7 +241,7 @@ export default function DocumentPaymentEvidencePanel({
                 <div className="payment-candidate">
                   <span>{candidate.payee}</span>
                   <span>{amountLabel(candidate.amount, candidate.currency)}</span>
-                  <span>{candidate.transaction_date} · {candidate.status}</span>
+                  <span><PaymentTransactionDate value={candidate.transaction_date} dueDate={paymentCheck.criteria?.due_date} documentDate={paymentCheck.criteria?.bill_date}> · {candidate.status}</PaymentTransactionDate></span>
                   <span>{candidate.account_display_name}{candidate.account_last_four ? ` · •••• ${candidate.account_last_four}` : ''}</span>
                   <span>{candidate.confidence} · {candidate.score.toFixed(0)}% match score</span>
                 </div>
@@ -262,7 +264,7 @@ export default function DocumentPaymentEvidencePanel({
               <li key={item.transaction_ref}>
                 <CircleDollarSign size={15} aria-hidden="true" />
                 {item.candidate.payee} · {amountLabel(item.candidate.amountMinor / 100, item.candidate.currency)}
-                {' · '}{item.candidate.transactionDate} · {item.candidate.transactionState}
+                {' · '}{formatTransactionDate(item.candidate.transactionDate)} · {item.candidate.transactionState}
               </li>
             ))}
           </ul>

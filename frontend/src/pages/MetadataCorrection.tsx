@@ -83,7 +83,7 @@ interface SourceConflictDetails {
   conflicts: WriteConflict[];
 }
 
-interface AccountCorrectionRequest {
+interface DirectCorrectionRequest {
   field_name: string;
   corrected_value: string;
   original_value?: string;
@@ -191,11 +191,11 @@ export default function MetadataCorrection() {
   const [showHistory, setShowHistory] = useState(false);
   const [highlightedField, setHighlightedField] = useState<string | null>(null);
   const [writeConflict, setWriteConflict] = useState<{
-    mode: 'writeback' | 'account';
+    mode: 'writeback' | 'direct';
     details: SourceConflictDetails;
     choices: Record<string, 'paperless' | 'owl'>;
     attemptedFields: string[];
-    accountRequest?: AccountCorrectionRequest;
+    directRequest?: DirectCorrectionRequest;
   } | null>(null);
 
   // ------------------------------------------------------------------
@@ -238,8 +238,8 @@ export default function MetadataCorrection() {
     const vals: Record<string, string> = {};
     for (const field of data.extracted_fields) {
       const correction = data.latest_corrections[field.field_name];
-      if (field.field_name === 'account_identifier' && field.value != null) {
-        vals[field.field_name] = String(field.value);
+      if (field.field_name === 'account_identifier' || field.field_name === 'document_amount') {
+        if (field.value != null) vals[field.field_name] = String(field.value);
       } else if (correction?.corrected_value) {
         vals[field.field_name] = correction.corrected_value;
       } else if (field.value != null) {
@@ -257,7 +257,7 @@ export default function MetadataCorrection() {
   const pendingWritebacks = useMemo(() => {
     if (!data) return [];
     return data.extracted_fields.filter((f) => {
-      if (f.field_name === 'account_identifier') return false;
+      if (f.field_name === 'account_identifier' || f.field_name === 'document_amount') return false;
       const corr = data.latest_corrections[f.field_name];
       return corr?.correction_type === 'corrected' || corr?.correction_type === 'added';
     });
@@ -289,7 +289,7 @@ export default function MetadataCorrection() {
       try {
         await endpoints.metadata.correct(
           docId,
-          fieldName === 'account_identifier'
+          fieldName === 'account_identifier' || fieldName === 'document_amount'
             ? correctionRequest
             : {
                 field_name: fieldName,
@@ -307,23 +307,23 @@ export default function MetadataCorrection() {
         });
         setToast({
           message:
-            fieldName === 'account_identifier'
-              ? 'Account Identifier updated in Paperless'
+            fieldName === 'account_identifier' || fieldName === 'document_amount'
+              ? `${fieldLabel(fieldName)} updated in Paperless`
               : `${fieldLabel(fieldName)} corrected`,
           tone: 'success',
         });
         await loadData();
       } catch (err) {
         const conflict = conflictDetails(err);
-        if (fieldName === 'account_identifier' && conflict) {
+        if ((fieldName === 'account_identifier' || fieldName === 'document_amount') && conflict) {
           setWriteConflict({
-            mode: 'account',
+            mode: 'direct',
             details: conflict,
             choices: Object.fromEntries(
               conflict.conflicts.map((item) => [item.field, 'paperless' as const]),
             ),
             attemptedFields: [fieldName],
-            accountRequest: correctionRequest,
+            directRequest: correctionRequest,
           });
         } else {
           setToast({
@@ -414,8 +414,9 @@ export default function MetadataCorrection() {
         .map((item) => item.field),
     );
     const owlFields = writeConflict.attemptedFields.filter((field) => !keepPaperless.has(field));
-    if (writeConflict.mode === 'account') {
-      if (!owlFields.length || !writeConflict.accountRequest || !docId) {
+    if (writeConflict.mode === 'direct') {
+      const request = writeConflict.directRequest;
+      if (!owlFields.length || !request || !docId) {
         setWriteConflict(null);
         setToast({ message: 'Kept the current Paperless value.', tone: 'success' });
         await loadData();
@@ -424,17 +425,17 @@ export default function MetadataCorrection() {
       setWritingBack(true);
       try {
         await endpoints.metadata.correct(docId, {
-          ...writeConflict.accountRequest,
+          ...request,
           expected_modified: writeConflict.details.current_modified,
         });
         setWriteConflict(null);
         setEditingField(null);
         setEditValues((current) => {
           const next = { ...current };
-          delete next.account_identifier;
+          delete next[request.field_name];
           return next;
         });
-        setToast({ message: 'Account Identifier updated in Paperless', tone: 'success' });
+        setToast({ message: `${fieldLabel(request.field_name)} updated in Paperless`, tone: 'success' });
         await loadData();
       } catch (error) {
         setToast({
