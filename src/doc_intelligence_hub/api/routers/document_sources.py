@@ -1726,7 +1726,9 @@ def _recognition_document_date(document: dict | None) -> date | None:
     try:
         return date.fromisoformat(str(raw_date)[:10])
     except ValueError:
-        raise_api_error(502, "invalid_document_date", "Paperless returned an invalid document date.")
+        raise_api_error(
+            502, "invalid_document_date", "Paperless returned an invalid document date."
+        )
 
 
 async def _covered_date_snapshot(
@@ -1795,14 +1797,15 @@ async def _refresh_confirmation_evidence(
             if not isinstance(document, dict) or document.get("id") != document_id:
                 document = None
             covered_dates = (
-                await _covered_date_snapshot(
-                    request, database, client, document_id, document
-                )
-                if needs_covered_dates else None
+                await _covered_date_snapshot(request, database, client, document_id, document)
+                if needs_covered_dates
+                else None
             )
             return document, covered_dates
 
-    async def bounded_fetch(document_id: int, needs_covered_dates: bool) -> tuple[dict | None, dict | None]:
+    async def bounded_fetch(
+        document_id: int, needs_covered_dates: bool
+    ) -> tuple[dict | None, dict | None]:
         try:
             return await asyncio.wait_for(fetch(document_id, needs_covered_dates), timeout=15)
         except TimeoutError:
@@ -1836,7 +1839,10 @@ async def _refresh_confirmation_evidence(
     response_model=RecognitionReview,
 )
 async def preview_coverage_recognition(
-    request: Request, occurrence_id: str, document_id: int, document_date: date | None = None,
+    request: Request,
+    occurrence_id: str,
+    document_id: int,
+    document_date: date | None = None,
     use_document_date: bool = False,
 ) -> RecognitionReview:
     if document_id <= 0:
@@ -1853,9 +1859,14 @@ async def preview_coverage_recognition(
         )
         if use_document_date:
             document_date = _recognition_document_date(document)
-        covered_dates = await _covered_date_snapshot(request, database, client, document_id, document)
+        covered_dates = await _covered_date_snapshot(
+            request, database, client, document_id, document
+        )
         return review_recognition(
-            detail.expectation, document, document_date, covered_dates=covered_dates,
+            detail.expectation,
+            document,
+            document_date,
+            covered_dates=covered_dates,
         )
     finally:
         database.close()

@@ -437,10 +437,15 @@ def test_source_activity_uses_current_document_ids_and_keeps_payment_states_dist
                     updated_at=datetime(2026, 1, 7),
                 ),
                 PaymentTagEvidence(
-                    document_id=101, paid=True, checked_at=datetime(2026, 1, 3), refresh_failed=True,
+                    document_id=101,
+                    paid=True,
+                    checked_at=datetime(2026, 1, 3),
+                    refresh_failed=True,
                 ),
                 PaymentTagEvidence(
-                    document_id=999, paid=True, checked_at=datetime(2026, 2, 1),
+                    document_id=999,
+                    paid=True,
+                    checked_at=datetime(2026, 2, 1),
                 ),
             ]
         )
@@ -613,7 +618,9 @@ def test_guided_setup_persists_explicit_quarterly_and_annual_anchors(
                 "expectation_mode": "recurring",
                 "status": "confirmed",
                 "monitoring_mode": "presence",
-                "covered_period_convention": "start_date" if frequency == "quarterly" else "end_date",
+                "covered_period_convention": "start_date"
+                if frequency == "quarterly"
+                else "end_date",
                 "cadence": {
                     "frequency": frequency,
                     "expected_day": 15,
@@ -641,7 +648,9 @@ def test_guided_setup_persists_explicit_quarterly_and_annual_anchors(
             f"/api/expectations/{expectation['id']}", json={"acquisition_notes": "Portal"}
         )
         assert updated.status_code == 200
-        assert updated.json()["covered_period_convention"] == expectation["covered_period_convention"]
+        assert (
+            updated.json()["covered_period_convention"] == expectation["covered_period_convention"]
+        )
         assert updated.json()["cadence"]["anchor"] == expectation["cadence"]["anchor"]
         changed = client.patch(
             f"/api/expectations/{expectation['id']}", json={"covered_period_convention": "ask_me"}
@@ -649,10 +658,13 @@ def test_guided_setup_persists_explicit_quarterly_and_annual_anchors(
         assert changed.status_code == 200
         assert changed.json()["covered_period_convention"] == "ask_me"
         assert changed.json()["cadence"]["anchor"] == expectation["cadence"]["anchor"]
-        assert client.patch(
-            f"/api/expectations/{expectation['id']}",
-            json={"covered_period_convention": "invented"},
-        ).status_code == 422
+        assert (
+            client.patch(
+                f"/api/expectations/{expectation['id']}",
+                json={"covered_period_convention": "invented"},
+            ).status_code
+            == 422
+        )
 
 
 def test_guided_attachment_accepts_existing_unmonitored_cadence(
@@ -1184,7 +1196,9 @@ def test_series_correction_api_requires_current_preview(client, app, mock_paperl
 
 
 @pytest.mark.parametrize("change", ["revision", "source"])
-def test_series_correction_api_resolves_schedule_matches(client, app, mock_paperless, tmp_path, change):
+def test_series_correction_api_resolves_schedule_matches(
+    client, app, mock_paperless, tmp_path, change
+):
     from datetime import UTC, datetime
 
     from doc_intelligence_hub.modules.document_sources.covered_dates import CoveredDateResult
@@ -1249,13 +1263,15 @@ def test_series_correction_api_resolves_schedule_matches(client, app, mock_paper
     result = CoveredDateResult(
         document_id=1,
         status="conclusive",
-        candidates=[{
-            "start_date": "2025-12-01",
-            "end_date": "2025-12-31",
-            "source": "ocr",
-            "confidence": "medium",
-            "evidence": "Synthetic covered period.",
-        }],
+        candidates=[
+            {
+                "start_date": "2025-12-01",
+                "end_date": "2025-12-31",
+                "source": "ocr",
+                "confidence": "medium",
+                "evidence": "Synthetic covered period.",
+            }
+        ],
         analyzed_at=datetime.now(UTC),
         input_revision="initial",
         source_revision=source_revision(mock_paperless.get_document.return_value, []),
@@ -1310,14 +1326,28 @@ def test_series_correction_api_resolves_schedule_matches(client, app, mock_paper
     assert changed["fulfilled_document_id"] == 1
     detail = client.get(f"/api/coverage/occurrences/{occurrence['id']}").json()
     assert detail["human_confirmation"]["covered_start"] == "2025-12-01"
-    assert detail["human_confirmation"]["evidence"]["review"]["evidence"]["covered_dates"]["status"] == "conclusive"
-    assert client.post(
-        f"/api/series/{series['id']}/correction/apply",
-        json={"correction": correction, "preview": old_preview, "resolutions": [{
-            "document_id": 1, "expectation_id": expectation["id"],
-            "period_key": occurrence["period_key"], "action": "unmatch",
-        }]},
-    ).status_code == 409
+    assert (
+        detail["human_confirmation"]["evidence"]["review"]["evidence"]["covered_dates"]["status"]
+        == "conclusive"
+    )
+    assert (
+        client.post(
+            f"/api/series/{series['id']}/correction/apply",
+            json={
+                "correction": correction,
+                "preview": old_preview,
+                "resolutions": [
+                    {
+                        "document_id": 1,
+                        "expectation_id": expectation["id"],
+                        "period_key": occurrence["period_key"],
+                        "action": "unmatch",
+                    }
+                ],
+            },
+        ).status_code
+        == 409
+    )
     preview = client.post(f"/api/series/{series['id']}/correction/preview", json=correction).json()
     assert preview["affected_schedule_matches"][0]["expectation_id"] == expectation["id"]
     assert preview["affected_schedule_matches"][0]["human_evidence_json"]
@@ -1352,9 +1382,9 @@ def test_series_correction_api_resolves_schedule_matches(client, app, mock_paper
     detail = client.get(f"/api/coverage/occurrences/{occurrence['id']}").json()
     assert detail["occurrence"]["fulfilled_document_id"] is None
     with sqlite3.connect(path) as connection:
-        journal = json.loads(connection.execute(
-            "SELECT preview_json FROM document_series_corrections"
-        ).fetchone()[0])
+        journal = json.loads(
+            connection.execute("SELECT preview_json FROM document_series_corrections").fetchone()[0]
+        )
     assert journal["affected_schedule_matches"][0]["human_evidence_json"]
 
 
@@ -1936,12 +1966,17 @@ def test_period_confirmation_checks_source_membership_and_stale_primary(
         return response.json()
 
     initial_review = review(1)
-    initial = client.post(path, json={
-        "document_id": 1, "primary_document_id": 1,
-        "expected_primary_document_id": None, "expected_period_document_ids": [],
-        "reviewed_recognitions": {"1": initial_review},
-        "acknowledged_conflicts": {"1": initial_review["conflicts"]},
-    })
+    initial = client.post(
+        path,
+        json={
+            "document_id": 1,
+            "primary_document_id": 1,
+            "expected_primary_document_id": None,
+            "expected_period_document_ids": [],
+            "reviewed_recognitions": {"1": initial_review},
+            "acknowledged_conflicts": {"1": initial_review["conflicts"]},
+        },
+    )
     assert initial.status_code == 200, initial.text
     later = client.get(
         f"/api/series/{series['id']}/coverage-periods",
@@ -1964,7 +1999,8 @@ def test_period_confirmation_checks_source_membership_and_stale_primary(
         "expected_period_document_ids": [1],
         "reviewed_recognitions": {"1": initial_review, "2": second_review},
         "acknowledged_conflicts": {
-            "1": initial_review["conflicts"], "2": second_review["conflicts"],
+            "1": initial_review["conflicts"],
+            "2": second_review["conflicts"],
         },
     }
     documents[2]["correspondent"] = 99

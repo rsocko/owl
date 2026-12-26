@@ -433,7 +433,8 @@ class SourceDatabase:
                 if not self._connection.in_transaction:
                     self._connection.execute("BEGIN IMMEDIATE")
                 expectation_columns = {
-                    row["name"] for row in self._connection.execute(
+                    row["name"]
+                    for row in self._connection.execute(
                         "PRAGMA table_info(source_expectations)"
                     ).fetchall()
                 }
@@ -452,7 +453,13 @@ class SourceDatabase:
                     row = self._connection.execute(
                         "SELECT version FROM document_source_schema_version LIMIT 1"
                     ).fetchone()
-                    if row is not None and row["version"] not in {1, 2, 3, 4, SOURCE_SCHEMA_VERSION}:
+                    if row is not None and row["version"] not in {
+                        1,
+                        2,
+                        3,
+                        4,
+                        SOURCE_SCHEMA_VERSION,
+                    }:
                         raise RuntimeError(
                             f"Document source schema {row['version']} is not supported"
                         )
@@ -2167,8 +2174,12 @@ class SourceDatabase:
         )
 
     def _evaluate_coverage_locked(
-        self, as_of: date, horizon_start: date | None = None, *,
-        series_id: str | None = None, horizon_end: date | None = None,
+        self,
+        as_of: date,
+        horizon_start: date | None = None,
+        *,
+        series_id: str | None = None,
+        horizon_end: date | None = None,
     ) -> list[CoverageOccurrence]:
         horizon_start = horizon_start or date(as_of.year - 1, as_of.month, 1)
         results: list[CoverageOccurrence] = []
@@ -2197,8 +2208,16 @@ class SourceDatabase:
                     if status == "cancelled":
                         state = "cancelled"
                     elif fulfilled:
-                        document_date = date.fromisoformat(fulfilled["document_date"]) if fulfilled["document_date"] else None
-                        state = "fulfilled_late" if document_date and document_date > due_end else "fulfilled"
+                        document_date = (
+                            date.fromisoformat(fulfilled["document_date"])
+                            if fulfilled["document_date"]
+                            else None
+                        )
+                        state = (
+                            "fulfilled_late"
+                            if document_date and document_date > due_end
+                            else "fulfilled"
+                        )
                     elif status == "fulfilled":
                         state = "fulfilled"
                     elif pending:
@@ -2212,8 +2231,16 @@ class SourceDatabase:
                     else:
                         state = "upcoming"
                 elif fulfilled:
-                    document_date = date.fromisoformat(fulfilled["document_date"]) if fulfilled["document_date"] else None
-                    state = "fulfilled_late" if document_date and document_date > due_end else "fulfilled"
+                    document_date = (
+                        date.fromisoformat(fulfilled["document_date"])
+                        if fulfilled["document_date"]
+                        else None
+                    )
+                    state = (
+                        "fulfilled_late"
+                        if document_date and document_date > due_end
+                        else "fulfilled"
+                    )
                 elif pending:
                     state = "unverified"
                 elif self._occurrence_is_skipped(occurrence_id):
@@ -2258,11 +2285,15 @@ class SourceDatabase:
         if series_id is None:
             return {}
         if expectation_id is None:
-            rows = self.connect().execute(
-                """SELECT * FROM document_series_members_v2
+            rows = (
+                self.connect()
+                .execute(
+                    """SELECT * FROM document_series_members_v2
                    WHERE series_id = ? AND period_key IS NOT NULL ORDER BY document_id""",
-                (series_id,),
-            ).fetchall()
+                    (series_id,),
+                )
+                .fetchall()
+            )
             return {row["period_key"]: row for row in rows}
         rows = (
             self.connect()
@@ -2468,7 +2499,9 @@ class SourceDatabase:
                     evidence=json.loads(confirmation["evidence_json"]),
                     review_required=bool(confirmation["review_required"]),
                     updated_at=confirmation["updated_at"],
-                ) if confirmation else None
+                )
+                if confirmation
+                else None
             ),
         )
 
@@ -2492,15 +2525,22 @@ class SourceDatabase:
 
     def confirmation_evidence(self, occurrence_id: str) -> dict[str, Any] | None:
         row = self._occurrence_row(occurrence_id)
-        confirmation = self.connect().execute(
-            """SELECT * FROM coverage_human_confirmations
+        confirmation = (
+            self.connect()
+            .execute(
+                """SELECT * FROM coverage_human_confirmations
                WHERE expectation_id = ? AND period_key = ?""",
-            (row["expectation_id"], row["period_key"]),
-        ).fetchone()
+                (row["expectation_id"], row["period_key"]),
+            )
+            .fetchone()
+        )
         return dict(confirmation) if confirmation else None
 
     def observe_confirmation_evidence(
-        self, occurrence_id: str, expected: dict[str, Any], document: dict[str, Any] | None,
+        self,
+        occurrence_id: str,
+        expected: dict[str, Any],
+        document: dict[str, Any] | None,
         covered_dates: dict[str, Any] | None = None,
     ) -> None:
         conn = self.connect()
@@ -2516,12 +2556,17 @@ class SourceDatabase:
             match = self._schedule_fulfillment(expectation.id, row["period_key"])
             document_date = (
                 date.fromisoformat(match["document_date"])
-                if match and match["document_date"] else None
+                if match and match["document_date"]
+                else None
             )
             saved = json.loads(current["evidence_json"])
             latest = review_recognition(
-                expectation, document, document_date,
-                covered_dates=covered_dates if "covered_dates" in saved["review"]["evidence"] else None,
+                expectation,
+                document,
+                document_date,
+                covered_dates=covered_dates
+                if "covered_dates" in saved["review"]["evidence"]
+                else None,
             )
             if latest.evidence == saved["review"]["evidence"]:
                 return
@@ -2535,8 +2580,13 @@ class SourceDatabase:
                 """INSERT INTO coverage_recognition_events
                    (id, occurrence_id, document_id, event_type, decision_json, created_at)
                    VALUES (?, ?, ?, 'evidence_changed', ?, ?)""",
-                (uuid.uuid4().hex, occurrence_id, current["document_id"],
-                 latest.model_dump_json(), now),
+                (
+                    uuid.uuid4().hex,
+                    occurrence_id,
+                    current["document_id"],
+                    latest.model_dump_json(),
+                    now,
+                ),
             )
 
     def extend_occurrence_grace(self, occurrence_id: str, extend_until: date) -> CoverageOccurrence:
@@ -2640,14 +2690,19 @@ class SourceDatabase:
                        WHERE deployment_id = ? AND document_id = ?""",
                     (self.deployment_id, document_id),
                 ).fetchone()
-                current_revision = json.loads(cached["result_json"])["input_revision"] if cached else None
+                current_revision = (
+                    json.loads(cached["result_json"])["input_revision"] if cached else None
+                )
                 if current_revision != covered_dates.get("input_revision"):
                     raise CoverageAssignmentConflict(
                         "recognition_review_changed",
                         "Covered-date evidence changed. Review the document again.",
                     )
             review = review_recognition(
-                expectation, document, document_date, covered_dates=covered_dates,
+                expectation,
+                document,
+                document_date,
+                covered_dates=covered_dates,
             )
             if reviewed_recognition is not None and review != reviewed_recognition:
                 raise CoverageAssignmentConflict(
@@ -2784,11 +2839,17 @@ class SourceDatabase:
                    ON CONFLICT(expectation_id, period_key, document_id) DO UPDATE SET
                        document_date=excluded.document_date, evidence_json=excluded.evidence_json,
                        updated_at=excluded.updated_at""",
-                (expectation.id, row["period_key"], document_id, date_value, json.dumps(evidence), now),
+                (
+                    expectation.id,
+                    row["period_key"],
+                    document_id,
+                    date_value,
+                    json.dumps(evidence),
+                    now,
+                ),
             )
             if current is None or (
-                current["document_id"] != document_id
-                or current["document_date"] != date_value
+                current["document_id"] != document_id or current["document_date"] != date_value
             ):
                 conn.execute(
                     "DELETE FROM coverage_human_confirmations WHERE expectation_id = ? AND period_key = ?",
@@ -2832,8 +2893,15 @@ class SourceDatabase:
                          document_id=excluded.document_id, covered_start=excluded.covered_start,
                          covered_end=excluded.covered_end, evidence_json=excluded.evidence_json,
                          review_required=0, updated_at=excluded.updated_at""",
-                    (expectation.id, row["period_key"], document_id, evidence["covered_start"],
-                     evidence["covered_end"], json.dumps(evidence), now),
+                    (
+                        expectation.id,
+                        row["period_key"],
+                        document_id,
+                        evidence["covered_start"],
+                        evidence["covered_end"],
+                        json.dumps(evidence),
+                        now,
+                    ),
                 )
             return self._recalculate_occurrence(occurrence_id, as_of or date.today())
 
@@ -2910,7 +2978,11 @@ class SourceDatabase:
                        WHERE expectation_id=? AND period_key=? AND document_id=?""",
                     (expectation.id, occurrence["period_key"], item),
                 ).fetchone()
-                evidence = json.loads(previous["evidence_json"]) if previous and previous["evidence_json"] else {}
+                evidence = (
+                    json.loads(previous["evidence_json"])
+                    if previous and previous["evidence_json"]
+                    else {}
+                )
                 self.reassign_occurrence_document(
                     occurrence_id,
                     item,
@@ -2920,8 +2992,12 @@ class SourceDatabase:
                     reviewed_recognition=reviewed_recognitions[item],
                     acknowledged_conflicts=acknowledged_conflicts.get(item, []),
                     confirm_by_user=True,
-                    covered_start=date.fromisoformat(evidence["covered_start"]) if evidence.get("covered_start") else None,
-                    covered_end=date.fromisoformat(evidence["covered_end"]) if evidence.get("covered_end") else None,
+                    covered_start=date.fromisoformat(evidence["covered_start"])
+                    if evidence.get("covered_start")
+                    else None,
+                    covered_end=date.fromisoformat(evidence["covered_end"])
+                    if evidence.get("covered_end")
+                    else None,
                     covered_dates=covered_dates.get(item),
                 )
             return self._recalculate_occurrence_locked(occurrence_id, date.today())
@@ -3007,7 +3083,11 @@ class SourceDatabase:
         ):
             state = "cancelled"
         elif fulfilled:
-            document_date = date.fromisoformat(fulfilled["document_date"]) if fulfilled["document_date"] else None
+            document_date = (
+                date.fromisoformat(fulfilled["document_date"])
+                if fulfilled["document_date"]
+                else None
+            )
             state = "fulfilled_late" if document_date and document_date > due_end else "fulfilled"
         elif (
             expectation.calendar_rule
@@ -3089,8 +3169,12 @@ class SourceDatabase:
             pending_document_id=(
                 pending.document_id if (pending := self._pending_match(row["id"])) else None
             ),
-            confirmed_by_user=bool(fulfillment["confirmed_by_user"]) if (fulfillment := self._schedule_fulfillment(expectation.id, row["period_key"])) else False,
-            confirmation_review_required=bool(fulfillment["confirmation_review_required"]) if fulfillment else False,
+            confirmed_by_user=bool(fulfillment["confirmed_by_user"])
+            if (fulfillment := self._schedule_fulfillment(expectation.id, row["period_key"]))
+            else False,
+            confirmation_review_required=bool(fulfillment["confirmation_review_required"])
+            if fulfillment
+            else False,
             evaluated_at=row["evaluated_at"],
             schedule_review_required=requires_schedule_review(
                 expectation.cadence,
@@ -3126,19 +3210,19 @@ class SourceDatabase:
                        fulfilled_document_id = excluded.fulfilled_document_id,
                        fulfilled_at = excluded.fulfilled_at,
                        evaluated_at = excluded.evaluated_at""",
-            (
-                occurrence_id,
-                self.deployment_id,
-                expectation.id,
-                period_key,
-                due_start.isoformat(),
-                due_end.isoformat(),
-                state,
-                fulfilled_document_id,
-                fulfilled_at,
-                evaluated_at,
-            ),
-        )
+                (
+                    occurrence_id,
+                    self.deployment_id,
+                    expectation.id,
+                    period_key,
+                    due_start.isoformat(),
+                    due_end.isoformat(),
+                    state,
+                    fulfilled_document_id,
+                    fulfilled_at,
+                    evaluated_at,
+                ),
+            )
         return CoverageOccurrence(
             id=occurrence_id,
             expectation_id=expectation.id,
@@ -3159,7 +3243,9 @@ class SourceDatabase:
                 pending.document_id if (pending := self._pending_match(occurrence_id)) else None
             ),
             confirmed_by_user=bool(fulfilled["confirmed_by_user"]) if fulfilled else False,
-            confirmation_review_required=bool(fulfilled["confirmation_review_required"]) if fulfilled else False,
+            confirmation_review_required=bool(fulfilled["confirmation_review_required"])
+            if fulfilled
+            else False,
             evaluated_at=evaluated_at,
             schedule_review_required=requires_schedule_review(
                 expectation.cadence,

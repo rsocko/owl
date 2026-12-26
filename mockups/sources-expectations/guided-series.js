@@ -173,9 +173,9 @@ function renderDocuments() {
   });
   $('#group-proposals').hidden = value('grouping') !== 'separate' || value('destination') !== 'new';
   $('#group-proposals').innerHTML = [...groups].map(([key, members]) => {
-    const review = groupReviews[key] || { name: `${value('source')} ${key.replace('|', ' ')}`, checked: false };
+    const review = groupReviews[key] || { name: `${value('source')} ${key.replaceAll('|', ' ')}`, checked: false };
     groupReviews[key] = review;
-    return `<div class="context"><strong>Proposal: ${escapeHTML(key.replace('|', ' / '))}</strong><p>${members.length} document(s): ${members.map((doc) => `#${doc.id}`).join(', ')}. Suffix alone is not identity proof.</p><label class="field">Series name<input type="text" data-group-name="${escapeHTML(key)}" value="${escapeHTML(review.name)}"></label><label class="decision-check"><input type="checkbox" data-group-review="${escapeHTML(key)}" ${review.checked ? 'checked' : ''}>I verified this group is one account and one document kind</label></div>`;
+    return `<div class="context"><strong>Proposal: ${escapeHTML(key.replaceAll('|', ' / '))}</strong><p>${members.length} document(s): ${members.map((doc) => `#${doc.id}`).join(', ')}. Suffix alone is not identity proof.</p><label class="field">Series name<input type="text" data-group-name="${escapeHTML(key)}" value="${escapeHTML(review.name)}"></label><label class="decision-check"><input type="checkbox" data-group-review="${escapeHTML(key)}" ${review.checked ? 'checked' : ''}>I verified this group is one account and one document kind</label></div>`;
   }).join('');
 }
 function timing() {

@@ -65,10 +65,20 @@ def review_recognition(
     evidence = {
         "rule": rule.model_dump(mode="json"),
         "paperless": (
-            {key: document[key] for key in (
-                "id", "correspondent", "created_date", "created", "tags", "document_type"
-            ) if key in document}
-            if document is not None else None
+            {
+                key: document[key]
+                for key in (
+                    "id",
+                    "correspondent",
+                    "created_date",
+                    "created",
+                    "tags",
+                    "document_type",
+                )
+                if key in document
+            }
+            if document is not None
+            else None
         ),
     }
     if covered_dates is not None:
