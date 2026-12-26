@@ -145,7 +145,15 @@ existing monitoring state, including one-time items; it does not restart
 monitoring previously stopped by a no-series decision. Existing waiting records
 retain their previous unmonitored state on migration. Clearing a no-series
 decision reopens review but does not automatically restart monitoring.
-Payment and notification activity are not yet available there.
+
+The workspace also shows action updates and payment-check evidence for current
+Paperless documents, scoped by document ID rather than correspondent or payee
+names. Possible matches remain unconfirmed; recorded matches do not complete
+actions. The latest shown is by update, observation or recording time, and
+transaction dates are labeled separately. Direct document checks and PAY action
+checks are included, but check availability and freshness are not evaluated;
+evidence may be stale. Other actions, other payment sources and notification
+activity may exist outside this view. Failure to load is shown explicitly.
 
 Tyrion relationship review is exposed alongside the correspondent workspace and
 uses the existing external-signal feed and relationship endpoint. A relationship

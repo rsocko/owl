@@ -3,6 +3,7 @@ import { Link, useParams } from 'react-router-dom';
 import { SourceDocumentInspector, SourceDocumentList } from '../components/SourceDocumentEvidence';
 import CorrespondentAnalysis from '../components/CorrespondentAnalysis';
 import CorrespondentLifecycle from '../components/CorrespondentLifecycle';
+import CorrespondentActivity from '../components/CorrespondentActivity';
 import { Button } from '../components/ui';
 import { endpoints } from '../lib/api';
 import { formatDate, humanize, type CoverageOccurrence, type DocumentExpectation, type DocumentSeries, type DocumentSource, type SourceDocument } from '../lib/documentSources';
@@ -131,7 +132,8 @@ export default function CorrespondentWorkspace() {
         <h2>Latest activity</h2>
         <p>Source evidence recorded: <strong>{formatDate(source.last_evidence_at)}</strong></p>
         {documentsLoading ? <p role="status">Loading documents…</p> : documentsError ? <div role="alert">Documents unavailable: {documentsError} <Button onClick={() => setDocumentRevision((value) => value + 1)}>Retry documents</Button></div> : orderedDocuments.length ? <p>Latest document by document date: <strong>{orderedDocuments[0].title}</strong> · {formatDate(orderedDocuments[0].created)}</p> : <p>No documents returned for this correspondent.</p>}
-        <p>Document date is not necessarily the arrival date. Payment and completed-action activity are not available from this correspondent evidence feed.</p>
+        <p>Document date is not necessarily the arrival date.</p>
+        <CorrespondentActivity correspondentId={sourceId} />
       </section>
       <details className="correspondent-analysis">
         <summary><strong>Analyze documents</strong> <span>Evidence-based or optional AI analysis</span></summary>

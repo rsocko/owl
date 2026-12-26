@@ -112,6 +112,31 @@ export const CALENDAR_MONTHS = [
   'July', 'August', 'September', 'October', 'November', 'December',
 ] as const;
 
+export interface CorrespondentActivity {
+  action: ActivityAction | null;
+  completed_action: ActivityAction | null;
+  possible_payment: ActivityPayment | null;
+  recorded_payment: ActivityPayment | null;
+}
+
+interface ActivityAction {
+  action_id: number;
+  document_id: number;
+  title: string;
+  action_type: string;
+  status: string;
+  observed_at: string | null;
+}
+
+interface ActivityPayment {
+  action_id: number | null;
+  document_id: number;
+  status: string | null;
+  transaction_date: string | null;
+  observed_at: string | null;
+  source: 'action_payment_check' | 'document_payment_check';
+}
+
 export interface DocumentExpectation {
   id: string;
   source_correspondent_id: number;

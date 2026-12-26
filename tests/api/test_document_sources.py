@@ -303,6 +303,170 @@ def _configure_database(app, tmp_path) -> str:
     return database_path
 
 
+def test_source_activity_uses_current_document_ids_and_keeps_payment_states_distinct(
+    client, app, mock_paperless, tmp_path
+):
+    from datetime import date, datetime
+
+    from doc_intelligence_hub.modules.action_queue.database import (
+        Action,
+        DocumentPaymentCheck,
+        DocumentPaymentEvidenceLink,
+        Obligation,
+        ObligationPaymentEdge,
+        PaymentEvidence,
+        get_session,
+    )
+
+    _configure_database(app, tmp_path)
+    mock_paperless.list_correspondents.return_value = [{"id": 42, "name": "Example Bank"}]
+    mock_paperless.list_documents.return_value = [
+        {"id": 101, "correspondent": 42},
+        {"id": 102, "correspondent": 42},
+        {"id": 999, "correspondent": 99},
+    ]
+    assert client.post("/api/sources/sync").status_code == 200
+    with get_session() as db:
+        db.add(Obligation(id="obligation"))
+        db.add_all(
+            [
+                Action(
+                    id=1,
+                    document_id=101,
+                    document_title="Bill",
+                    title="Pay bill",
+                    action_type="PAY",
+                    status="pending",
+                    obligation_id="obligation",
+                    updated_at=datetime(2026, 1, 4),
+                ),
+                Action(
+                    id=2,
+                    document_id=102,
+                    document_title="Notice",
+                    title="Review notice",
+                    action_type="REVIEW",
+                    status="completed",
+                    completed_at=datetime(2026, 1, 3),
+                    updated_at=datetime(2026, 1, 5),
+                ),
+                Action(
+                    id=3,
+                    document_id=999,
+                    document_title="Other",
+                    title="Other action",
+                    correspondent="Example Bank",
+                    action_type="PAY",
+                    status="completed",
+                    completed_at=datetime(2026, 2, 1),
+                    updated_at=datetime(2026, 2, 1),
+                ),
+            ]
+        )
+        for evidence_id, as_of, payment_status in [
+            ("possible", datetime(2026, 1, 6), "pending"),
+            ("recorded", datetime(2026, 1, 7), "paid"),
+        ]:
+            db.add(
+                PaymentEvidence(
+                    id=evidence_id,
+                    source_system="tyrion_bill_match",
+                    connector_ref="synthetic",
+                    evidence_ref=evidence_id,
+                    kind="transaction",
+                    source_state="available",
+                    transaction_ref=evidence_id,
+                    match_state="ambiguous" if evidence_id == "possible" else "matched",
+                    payment_status=payment_status,
+                    source_generation="run",
+                    source_as_of=as_of,
+                    evidence_date=date(2026, 1, 2),
+                    payload_digest=evidence_id,
+                )
+            )
+        db.add_all(
+            [
+                ObligationPaymentEdge(
+                    id="p",
+                    obligation_id="obligation",
+                    evidence_id="possible",
+                    state="proposed",
+                    manual_precedence=False,
+                ),
+                ObligationPaymentEdge(
+                    id="r",
+                    obligation_id="obligation",
+                    evidence_id="recorded",
+                    state="active",
+                    manual_precedence=True,
+                    updated_at=datetime(2026, 1, 8),
+                ),
+                DocumentPaymentCheck(
+                    document_id=102,
+                    status="completed",
+                    checked_at=datetime(2026, 1, 9),
+                    response_payload={
+                        "candidates": [
+                            {
+                                "transactionRef": "candidate",
+                                "transactionState": "posted",
+                                "transactionDate": "2026-01-05",
+                            },
+                            {
+                                "transactionRef": "rejected",
+                                "transactionState": "posted",
+                                "transactionDate": "2026-01-05",
+                            },
+                        ]
+                    },
+                ),
+                DocumentPaymentEvidenceLink(
+                    id="rejected",
+                    document_id=102,
+                    transaction_ref="rejected",
+                    state="rejected",
+                    candidate={},
+                ),
+                DocumentPaymentEvidenceLink(
+                    id="confirmed",
+                    document_id=102,
+                    transaction_ref="confirmed",
+                    state="confirmed",
+                    candidate={"transactionState": "posted", "transactionDate": "2026-01-03"},
+                    updated_at=datetime(2026, 1, 7),
+                ),
+            ]
+        )
+        db.commit()
+    result = client.get("/api/sources/42/activity")
+    assert result.status_code == 200, result.text
+    activity = result.json()
+    assert activity["action"]["title"] == "Review notice"
+    assert activity["completed_action"]["action_id"] == 2
+    assert activity["possible_payment"]["source"] == "document_payment_check"
+    assert activity["possible_payment"]["document_id"] == 102
+    assert activity["recorded_payment"]["status"] == "paid"
+    assert activity["recorded_payment"]["action_id"] == 1
+    with get_session() as db:
+        assert db.get(Action, 1).status == "pending"
+        assert db.get(ObligationPaymentEdge, "p").state == "proposed"
+        db.get(DocumentPaymentCheck, 102).status = "source_unavailable"
+        db.get(DocumentPaymentEvidenceLink, "confirmed").updated_at = datetime(2026, 1, 10)
+        db.commit()
+    activity = client.get("/api/sources/42/activity").json()
+    assert activity["possible_payment"]["action_id"] == 1
+    assert activity["recorded_payment"]["source"] == "document_payment_check"
+    assert activity["recorded_payment"]["status"] == "posted"
+
+
+def test_source_activity_surfaces_paperless_failure(client, app, mock_paperless, tmp_path):
+    _configure_database(app, tmp_path)
+    mock_paperless.list_correspondents.return_value = [{"id": 42, "name": "Example Bank"}]
+    assert client.post("/api/sources/sync").status_code == 200
+    mock_paperless.list_documents.side_effect = RuntimeError("Paperless unavailable")
+    assert client.get("/api/sources/42/activity").status_code != 200
+
+
 def test_guided_series_setup_is_atomic_idempotent_and_recoverable(
     client, app, mock_paperless, tmp_path
 ) -> None:

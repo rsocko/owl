@@ -24,6 +24,7 @@ from doc_intelligence_hub.core.paperless import (
     ResolvedMetadataSchema,
 )
 from doc_intelligence_hub.core.resilience import CircuitOpenError, PaperlessError
+from doc_intelligence_hub.modules.document_sources.activity import source_activity
 from doc_intelligence_hub.modules.document_sources.database import (
     CoverageAssignmentConflict,
     SourceDatabase,
@@ -216,6 +217,24 @@ async def list_source_documents(
             _document_evidence(document)
             for document in await _source_documents(client, correspondent_id)
         ]
+    finally:
+        database.close()
+        await client.aclose()
+
+
+@router.get("/sources/{correspondent_id}/activity")
+async def get_source_activity(request: Request, correspondent_id: int) -> dict:
+    from doc_intelligence_hub.modules.action_queue.database import get_session
+
+    database = _database(request)
+    client = make_paperless_client(request, timeout=60.0)
+    try:
+        if database.get_source(correspondent_id) is None:
+            raise_api_error(404, "document_source_not_found", "Document source not found.")
+        documents = await client.list_documents(correspondent_id=correspondent_id)
+        ids = {item["id"] for item in documents if item.get("correspondent") == correspondent_id}
+        with get_session() as session:
+            return source_activity(session, ids)
     finally:
         database.close()
         await client.aclose()

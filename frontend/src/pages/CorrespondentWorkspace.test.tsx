@@ -3,9 +3,9 @@ import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import CorrespondentWorkspace from './CorrespondentWorkspace';
 
-const mocks = vi.hoisted(() => ({ list: vi.fn(), series: vi.fn(), expectations: vi.fn(), documents: vi.fn(), coverage: vi.fn(), get: vi.fn(), post: vi.fn(), setCategory: vi.fn(), getSource: vi.fn(), eligibility: vi.fn(), setDisposition: vi.fn(), reopen: vi.fn() }));
+const mocks = vi.hoisted(() => ({ list: vi.fn(), series: vi.fn(), expectations: vi.fn(), documents: vi.fn(), activity: vi.fn(), coverage: vi.fn(), get: vi.fn(), post: vi.fn(), setCategory: vi.fn(), getSource: vi.fn(), eligibility: vi.fn(), setDisposition: vi.fn(), reopen: vi.fn() }));
 vi.mock('../lib/api', () => ({ endpoints: {
-  documentSources: { list: mocks.list, series: mocks.series, expectations: mocks.expectations, documents: mocks.documents, setCategory: mocks.setCategory, get: mocks.getSource, coverageEligibility: mocks.eligibility, setDisposition: mocks.setDisposition, reopen: mocks.reopen },
+  documentSources: { list: mocks.list, series: mocks.series, expectations: mocks.expectations, documents: mocks.documents, activity: mocks.activity, setCategory: mocks.setCategory, get: mocks.getSource, coverageEligibility: mocks.eligibility, setDisposition: mocks.setDisposition, reopen: mocks.reopen },
   coverage: { list: mocks.coverage },
   statements: { documentThumb: (id: string) => `/thumb/${id}`, documentPreview: (id: string) => `/preview/${id}` },
 }, api: { get: mocks.get, post: mocks.post } }));
@@ -34,6 +34,7 @@ beforeEach(() => {
   mocks.eligibility.mockReset().mockImplementation((id: string) => Promise.resolve({ eligible: id !== 'p2' }));
   mocks.setDisposition.mockReset().mockResolvedValue({ ...source, disposition: 'no_series_expected', review_state: 'resolved' });
   mocks.reopen.mockReset().mockResolvedValue({ ...source, disposition: null });
+  mocks.activity.mockReset().mockResolvedValue({ action: null, completed_action: null, possible_payment: null, recorded_payment: null });
   mocks.documents.mockReset().mockResolvedValue([
     { id: 101, title: 'October statement', created: '2026-10-31', document_type: 'Statement', tags: [] },
     { id: 102, title: 'Unassigned notice', created: '2026-11-01', document_type: 'Notice', tags: [] },
@@ -155,5 +156,30 @@ describe('Correspondent workspace', () => {
     expect(screen.getByText('Coverage unavailable.')).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Timeline' }));
     expect(screen.getByText('Coverage timeline unavailable.')).toBeInTheDocument();
+  });
+
+  it('distinguishes candidate and recorded payment evidence from completed actions', async () => {
+    mocks.activity.mockResolvedValue({
+      action: { action_id: 7, document_id: 101, title: 'Pay bill', action_type: 'PAY', status: 'pending', observed_at: '2026-11-03T00:00:00' },
+      completed_action: { action_id: 8, document_id: 102, title: 'Review notice', action_type: 'REVIEW', status: 'completed', observed_at: '2026-11-02T00:00:00' },
+      possible_payment: { action_id: 7, document_id: 101, status: 'pending', source: 'action_payment_check', transaction_date: '2026-11-01', observed_at: '2026-11-03T00:00:00' },
+      recorded_payment: { action_id: null, document_id: 102, status: 'posted', source: 'document_payment_check', transaction_date: '2026-10-29', observed_at: '2026-11-04T00:00:00' },
+    });
+    renderWorkspace();
+    const activity = await screen.findByRole('region', { name: 'Latest activity' });
+    expect(await within(activity).findByText(/Possible payment: Pending transaction/)).toHaveTextContent('action payment check');
+    expect(within(activity).getByText(/Recorded payment match: Posted transaction/)).toHaveTextContent('document payment check');
+    expect(within(activity).getByText(/Latest completed action:/)).toHaveTextContent('Review notice');
+    expect(within(activity).getByText(/recorded matches do not complete an action/)).toBeInTheDocument();
+    expect(within(activity).getByRole('link', { name: 'Review action' })).toHaveAttribute('href', '/actions/7');
+  });
+
+  it('reports activity failure and retries rather than displaying absence', async () => {
+    mocks.activity.mockRejectedValueOnce(new Error('Offline')).mockResolvedValueOnce({ action: null, completed_action: null, possible_payment: null, recorded_payment: null });
+    renderWorkspace();
+    expect(await screen.findByText(/Action and payment evidence unavailable: Offline/)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Retry activity' }));
+    expect(await screen.findByText('Possible payment: no evidence returned.')).toBeInTheDocument();
+    expect(mocks.activity).toHaveBeenCalledWith(1);
   });
 });

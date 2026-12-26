@@ -170,6 +170,7 @@ export const endpoints = {
     setCategory: (correspondentId: number, category: string | null) =>
       api.put<import('./documentSources').DocumentSource>(`/api/sources/${correspondentId}/category`, { category }),
     documents: (correspondentId: number) => api.get(`/api/sources/${correspondentId}/documents`),
+    activity: (correspondentId: number) => api.get<import('./documentSources').CorrespondentActivity>(`/api/sources/${correspondentId}/activity`),
     setDisposition: (correspondentId: number, body: unknown) =>
       api.put(`/api/sources/${correspondentId}/disposition`, body),
     reopen: (correspondentId: number, body: unknown) =>
