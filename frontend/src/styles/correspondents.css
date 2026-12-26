@@ -88,6 +88,14 @@
 .activity-details { margin-top: .75rem; color: var(--text-muted); font-size: .8rem; }
 .activity-details summary { width: fit-content; color: var(--accent); cursor: pointer; }
 .activity-details p { max-width: 75ch; }
+.correspondent-attention-controls, .correspondent-attention-controls nav, .correspondent-attention-controls label { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; }
+.correspondent-attention-controls { justify-content: space-between; font-size: .85rem; }
+.correspondent-attention-controls select { padding: .35rem; border: 1px solid var(--border); border-radius: .4rem; background: var(--card); color: var(--text); font: inherit; }
+.correspondent-attention > section > h3 { margin: .85rem 0 .4rem; font-size: .85rem; }
+.correspondent-attention .correspondent-attention-line { gap: .35rem .75rem; padding-block: .45rem; font-size: .875rem; line-height: 1.4; }
+.correspondent-attention-evidence { margin: 0 0 .55rem; font-size: .85rem; }
+.correspondent-attention-evidence summary { width: fit-content; color: var(--accent); cursor: pointer; }
+.correspondent-attention-evidence .source-document-list { margin-top: .5rem; }
 .correspondent-attention-line { display: flex; justify-content: space-between; align-items: center; gap: .75rem; padding: .55rem 0; border-top: 1px solid var(--border); }
 .correspondent-analysis summary { cursor: pointer; }
 .correspondent-analysis summary span { margin-left: .5rem; color: var(--text-muted); font-size: .85rem; }
