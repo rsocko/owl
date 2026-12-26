@@ -195,8 +195,48 @@ edit takes precedence after refresh, while correction records remain historical.
 Automated enrichment does not overwrite a recorded user correction.
 
 When payment evidence is opened, a user-linked document whose Paperless document
-type is Receipt is also recorded as payment evidence. Previously excluded or
-payment-dismissed documents are not automatically re-linked.
+type is Receipt or Check - Paid is also recorded as payment evidence. Check - Received
+is not outgoing payment evidence. Suggestions for paid checks favor matching
+correspondent, amount, and nearby date; missing or conflicting details require
+review. When Tyrion supports bill-match v4, OWL can use a check number inferred
+from the bank's transaction description, including after the payee is renamed.
+Older versions can still recognize a check number in the displayed payee. A
+check number alone does not establish a transaction match. Previously excluded
+or payment-dismissed documents are not automatically re-linked.
+When a confirmed linked paid check has the same number in its title, OWL also
+flags the transaction for review without changing Tyrion's score or recording a
+match. Check reuse, the account, amount, and date still need review.
+
+With a compatible Tyrion deployment, an operator can enable check transaction
+write-back with `OWL_TYRION_CHECK_WRITEBACK_ENABLED=true` (default: disabled).
+Configure the Tyrion bill-matching connection and API token first. On a PAY action,
+open **Update Tyrion transaction from a paid check**, choose a recorded posted
+transaction and a linked, confirmed **Check - Paid**, and review the current
+transaction and check. Updating the Monarch payee and attaching the check are
+separate, explicitly confirmed actions. Payee changes can affect categorization
+or rules. Attachments are copied directly to the chosen transaction; Paperless
+remains the original. Only PDF, JPEG, and PNG files up to 2 MiB are accepted.
+Linking or matching evidence never starts either write.
+OWL does not provide per-user authentication for this interface; restrict access
+to the OWL service with your trusted network or authenticated reverse proxy.
+Browser requests for check write-back must be same-origin. Configure the proxy
+to forward the external scheme and host correctly.
+
+OWL records each operation before sending it. If the result is unknown, check
+the operation's status and inspect Monarch directly; ensure the original request
+is no longer processing before submitting a replacement or recording an outcome.
+An inspection alone cannot prove that a request is no longer in flight. You may
+then record an explicit **operator
+assertion** of the observed outcome. That assertion is not independent
+verification. If Tyrion cannot find the operation, OWL keeps it unresolved:
+a missing record is not proof that an earlier request cannot still arrive.
+A prepared operation that has not been submitted can be cancelled.
+Restoring an earlier OWL or Tyrion journal backup can lose this history, so
+inspect Monarch before sending again after a restore. Changes to the configured
+Tyrion connection require restoring the original connection to reconcile its
+pending operations. Tyrion checks the transaction before writing, but Monarch
+does not provide an atomic compare-and-swap; another editor can still race the
+write. None of these operations completes the PAY action.
 
 Choose **Check for duplicates** in the Related tab's **Suggested** section to compare the current document
 with Paperless documents, including their Action Queue items. Matches use identical
@@ -416,9 +456,13 @@ action. A `PAY` action stays open until the operator marks it complete separatel
 
 An optional `payment_evidence_refresh` schedule checks up to five eligible open,
 ready payment actions at a time, prioritizing those least recently checked and then
-earliest due. It covers overdue actions and those due within 30 days with an amount
-and payee; snoozed actions, deferred reviews, and obligations with manual payment
-decisions are excluded.
+earliest due. It covers payments regardless of due date, including those with no
+due date when a document date is available, provided they have an amount and
+payee. Snoozed actions and deferred reviews are also checked, but newly discovered
+review items remain hidden until the action or review is no longer paused.
+Recording or dismissing a transaction does not exclude the whole obligation from later checks.
+Dismissed transactions remain hidden, and OWL cannot automatically detect edits
+to them; restore a dismissal to review it again.
 Successful checks are refreshed after 24 hours; failed checks retry after six hours.
 The job stops on a source failure, records it, and does not complete an action. It is
 disabled by default. After configuring Tyrion, enable it in **Settings → Schedules**
@@ -428,6 +472,31 @@ The payment-check schedule is saved in OWL's Action Queue database and survives 
 restarts. The related-document suggestion schedule also persists; other schedule changes
 remain session-only. Scheduler status and the existing
 payment-check results show failures and evidence respectively.
+
+In the Actions rail, **Payment scans** previews and explicitly starts a Tyrion
+recheck for the selected payment or all eligible open payments. It bypasses the
+normal freshness interval, not eligibility or an active check. Work is processed
+in batches of five and survives restarts; source failures pause the remaining
+work for six hours. Failed or skipped items can be previewed again. The scan does
+not reset recorded decisions, snoozes, deferrals, or action completion.
+
+**Historical document scan** is separate and never runs automatically. Choose a
+Paperless document-date range and the currency to use for every search, then
+preview each batch before starting it. Each batch examines at most 100 documents
+in ID order; use **Preview next batch** to continue. Only invoices and receipts
+with a structured positive amount, payee, document date, and modification time
+are eligible. Documents with an open PAY action, an in-progress document check,
+or an existing completed document check are skipped. Changed documents are skipped
+and must be previewed again. A failed search is reported and remaining work pauses
+for six hours. Historical suggestions remain available in the scan panel and on
+each document's Actions tab. They do not create an action, obligation, confirmed
+payment, or relationship.
+
+The **Possibly missed payments** order puts overdue and due-within-seven-days
+payments with fresh, complete checks and no known evidence first. Unknown,
+incomplete, truncated, stale, and narrowed searches do not establish absence;
+other items retain due-date ordering. This is a conservative review aid, not
+proof that a payment was missed.
 
 The **Payment evidence** section brings Paperless tags, linked and suggested
 receipts, Tyrion transactions, and relevant evidence from directly linked documents

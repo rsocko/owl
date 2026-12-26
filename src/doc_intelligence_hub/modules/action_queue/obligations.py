@@ -118,6 +118,10 @@ def _amount_score(left: float | None, right: float | None) -> float:
 
 
 def _document_role(title: str, document_type: str | None = None) -> str:
+    if (document_type or "").strip().casefold() == "check - paid":
+        return "receipt"
+    if (document_type or "").strip().casefold() == "check - received":
+        return "invoice"
     text = f"{title} {document_type or ''}"
     if re.search(r"\breceipts?\b", text, re.I):
         return "receipt"

@@ -185,7 +185,10 @@ def test_propose_second_notice(client):
     assert proposal["priority_adjustment"] == 12
 
 
-def test_auto_links_user_related_receipt_once_without_completing_action(client, mock_paperless):
+@pytest.mark.parametrize("evidence_type", ["Receipt", "Check - Paid"])
+def test_auto_links_user_related_receipt_once_without_completing_action(
+    client, mock_paperless, evidence_type
+):
     with get_action_queue_session() as db:
         db.add(
             Action(
@@ -207,7 +210,7 @@ def test_auto_links_user_related_receipt_once_without_completing_action(client, 
     }
     mock_paperless.get_document.side_effect = lambda document_id: documents[document_id]
     mock_paperless.get_document_content.return_value = ""
-    mock_paperless.fetch_all_metadata.return_value = ({}, {}, {1: "Notice", 2: "Receipt"})
+    mock_paperless.fetch_all_metadata.return_value = ({}, {}, {1: "Notice", 2: evidence_type})
     body = {"left_document_id": 10, "right_document_id": 20, "existing_relationship_only": True}
     projection = {"synced": True, "status": "synced", "error": None, "error_code": None}
     with (
@@ -341,6 +344,59 @@ def test_manual_payment_evidence_link_offers_obligation_completion(client, mock_
         assert receipt.role == "receipt"
     finally:
         db.close()
+
+
+def test_paid_check_links_to_pay_obligation_but_received_check_is_rejected(client, mock_paperless):
+    with get_action_queue_session() as db:
+        db.add(
+            Action(
+                document_id=10,
+                document_title="Utility notice",
+                action_type="PAY",
+                title="Pay utility",
+                status="pending",
+                version=1,
+                action_ready=True,
+                review_state="ready",
+                is_primary=True,
+            )
+        )
+        db.commit()
+    documents = {
+        10: {"id": 10, "title": "Utility notice", "document_type": 1},
+        20: {"id": 20, "title": "Check 123", "document_type": 2},
+        21: {"id": 21, "title": "Payment receipt", "document_type": 3},
+    }
+    mock_paperless.get_document.side_effect = lambda document_id: documents[document_id]
+    mock_paperless.get_document_content.return_value = ""
+    mock_paperless.fetch_all_metadata.return_value = (
+        {},
+        {},
+        {1: "Notice", 2: "Check - Paid", 3: "Check - Received"},
+    )
+    with (
+        patch(
+            "doc_intelligence_hub.api.routers.relationships.make_paperless_client",
+            return_value=mock_paperless,
+        ),
+        patch(
+            "doc_intelligence_hub.api.routers.relationships.project_relationships_to_paperless",
+            new=AsyncMock(return_value={"synced": True, "status": "synced", "error": None}),
+        ),
+    ):
+        rejected = client.post(
+            "/api/relationships/payment-evidence",
+            json={"left_document_id": 10, "right_document_id": 21},
+        )
+        assert rejected.status_code == 409
+        response = client.post(
+            "/api/relationships/payment-evidence",
+            json={"left_document_id": 10, "right_document_id": 20},
+        )
+    assert response.status_code == 200
+    with get_action_queue_session() as db:
+        assert db.query(Action).filter_by(document_id=10).one().status == "pending"
+        assert db.query(ObligationDocument).filter_by(document_id=20).one().role == "receipt"
 
 
 def test_projection_failure_is_reported_without_losing_relationship(client):
