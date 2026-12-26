@@ -43,6 +43,7 @@ export default function DocumentDetailsEditor({
   const [suggestionError, setSuggestionError] = useState('');
   const [busy, setBusy] = useState('');
   const [message, setMessage] = useState('');
+  const [metadataCheckFeedback, setMetadataCheckFeedback] = useState<{ text: string; error: boolean } | null>(null);
   const [conflict, setConflict] = useState<PendingWriteConflict | null>(null);
   const [confirmExtraction, setConfirmExtraction] = useState(false);
   const [checkExtraction, setCheckExtraction] = useState<CheckExtractionResult | null>(null);
@@ -96,8 +97,10 @@ export default function DocumentDetailsEditor({
       setCached(result.cached);
       setSuggestionsAvailable(result.has_snapshot);
       setSuggestionsStale(result.stale);
+      return true;
     } catch (suggestionsError) {
       setSuggestionError(errorMessage(suggestionsError));
+      return false;
     } finally {
       setLoadingSuggestions(false);
     }
@@ -110,6 +113,7 @@ export default function DocumentDetailsEditor({
     setBusy('');
     setCheckDiagnostics(null);
     setCheckProgress(null);
+    setMetadataCheckFeedback(null);
     void load();
     void loadSuggestions();
     return () => {
@@ -185,12 +189,26 @@ export default function DocumentDetailsEditor({
   };
 
   const checkMetadata = async (check: MetadataCheck) => {
+    setMetadataCheckFeedback(null);
     if (check === 'paperless') {
-      await loadSuggestions(true);
+      setBusy('refresh');
+      try {
+        if (await loadSuggestions(true)) {
+          setMetadataCheckFeedback({
+            text: 'Paperless metadata checked. Review suggestions below; no metadata changes were saved.',
+            error: false,
+          });
+        }
+      } finally {
+        setBusy('');
+      }
       return;
     }
     if (!core || dirty) {
-      setMessage('Save or discard metadata changes before running OWL AI.');
+      setMetadataCheckFeedback({
+        text: 'Metadata was not re-checked. Save or discard metadata changes before running OWL AI.',
+        error: true,
+      });
       return;
     }
     setBusy('refresh');
@@ -219,10 +237,16 @@ export default function DocumentDetailsEditor({
       } else if (suggestionsAvailable && response.core.document.modified !== core.document.modified) {
         await loadSuggestions();
       }
-      setMessage('Metadata analysis refreshed.');
+      const nextMetadata = initialMetadata(response.core);
+      setMetadataCheckFeedback({
+        text: JSON.stringify(nextMetadata) === JSON.stringify(initialMetadata(response.core, true))
+          ? 'Metadata analysis refreshed. No pending metadata changes.'
+          : 'Metadata analysis refreshed. Review and save or discard the pending metadata changes.',
+        error: false,
+      });
       onSaved();
     } catch (refreshError) {
-      setMessage(`Could not check metadata: ${errorMessage(refreshError)}`);
+      setMetadataCheckFeedback({ text: `Could not check metadata: ${errorMessage(refreshError)}`, error: true });
     } finally {
       setBusy('');
     }
@@ -261,6 +285,7 @@ export default function DocumentDetailsEditor({
   const performSave = async (payload: IntakeSavePayload) => {
     setBusy('save');
     setMessage('');
+    setMetadataCheckFeedback(null);
     try {
       const response = await endpoints.intake.saveDocument(documentId, payload) as {
         warnings?: Array<{ message: string }>;
@@ -328,6 +353,9 @@ export default function DocumentDetailsEditor({
   if (error || !core || !metadata) {
     return <ErrorState message={`${message ? `${message} ` : ''}Document details unavailable: ${error}`} onRetry={() => void load()} />;
   }
+  const pendingRecoveredFields = (core.document.review_fields || []).filter((field) =>
+    field.recovered_from_document && metadata.customFields[String(field.field)] !== baseline?.customFields[String(field.field)],
+  );
   return (
     <div className="document-workspace-metadata-tab">
       <div className="workspace-panel-heading">
@@ -378,7 +406,17 @@ export default function DocumentDetailsEditor({
         recognizedCorrespondent={checkExtraction?.recognized_correspondent}
         suggestions={[...suggestions, ...(checkExtraction?.suggestions || [])]} suggestionSources={sources} suggestionsCached={cached}
         suggestionsAvailable={suggestionsAvailable} suggestionsStale={suggestionsStale}
-        loadingSuggestions={loadingSuggestions} suggestionError={suggestionError} busyKey={busy ? 'suggestion-busy' : ''}
+        loadingSuggestions={loadingSuggestions} suggestionError={suggestionError} busyKey={busy}
+        metadataCheckNotice={<>
+          {pendingRecoveredFields.length ? <p role="status">
+            Recovered from document text, not yet saved: {pendingRecoveredFields.map((field) => field.name).join(', ')}.
+            {' '}Review and save these values, or discard changes, before running OWL AI.
+          </p> : null}
+          {metadataCheckFeedback ? <p role={metadataCheckFeedback.error ? 'alert' : 'status'}
+            className={metadataCheckFeedback.error ? 'intake-inline-error' : 'intake-inline-state'}>
+            {metadataCheckFeedback.text}
+          </p> : null}
+        </>}
         createTaxonomy={createTaxonomy} applySuggestion={applySuggestion} onRefreshSuggestions={(check) => void checkMetadata(check)}
       />
       {message ? <p role="status">{message}</p> : null}
@@ -388,6 +426,7 @@ export default function DocumentDetailsEditor({
           setMetadata(initialMetadata(core, true));
           setConflict(null);
           setMessage('');
+          setMetadataCheckFeedback(null);
         }}>Discard changes</Button>
         {onSaveAndNext ? <SaveSplitButton variant="primary"
           disabled={!dirty || !core.write_enabled || Boolean(busy)}

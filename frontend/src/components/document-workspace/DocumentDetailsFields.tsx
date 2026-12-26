@@ -437,7 +437,7 @@ function TagPicker({
 export default function DocumentDetailsFields({
   core, metadata, setMetadata, accountIdentifierClass, setAccountIdentifierClass,
   suggestions, recognizedCorrespondent, suggestionSources, suggestionsCached, suggestionsAvailable, suggestionsStale, loadingSuggestions, suggestionError,
-  busyKey, createTaxonomy, applySuggestion, onRefreshSuggestions,
+  busyKey, createTaxonomy, applySuggestion, onRefreshSuggestions, metadataCheckNotice,
 }: {
   core: IntakeCore;
   metadata: MetadataDraft;
@@ -456,6 +456,7 @@ export default function DocumentDetailsFields({
   createTaxonomy: (kind: TaxonomyKind, name: string) => Promise<void>;
   applySuggestion: (suggestion: Suggestion) => Promise<void>;
   onRefreshSuggestions?: (check: MetadataCheck) => void;
+  metadataCheckNotice?: ReactNode;
 }) {
   const { defaultCurrency } = useCurrencySettings();
   const [addedFields, setAddedFields] = useState<string[]>([]);
@@ -503,12 +504,17 @@ export default function DocumentDetailsFields({
                             </select>
                           </label>
                           <button type="button" className="btn intake-refresh-suggestions"
+                            aria-busy={busyKey === 'refresh'}
                             disabled={loadingSuggestions || Boolean(busyKey)} onClick={() => onRefreshSuggestions(check)}>
-                            <RefreshCw size={15} /> {busyKey === 'refresh' ? 'Checking metadata…' : 'Re-check metadata'}
+                            <RefreshCw size={15} aria-hidden="true" className={busyKey === 'refresh' ? 'intake-spin' : undefined} />
+                            {busyKey === 'refresh' ? 'Checking metadata…' : 'Re-check metadata'}
                           </button>
                         </div> : null}
-                        {loadingSuggestions ? <div className="intake-inline-state"><RefreshCw className="intake-spin" size={15} /> Loading Paperless suggestions…</div> : null}
-                        {suggestionError ? <div className="intake-inline-error">Suggestions unavailable: {suggestionError}</div> : null}
+                        {busyKey === 'refresh' ? <div className="intake-inline-state" role="status">
+                          Checking metadata. This may take a while; wait for the result before editing.
+                        </div> : metadataCheckNotice}
+                        {loadingSuggestions ? <div className="intake-inline-state" role="status"><RefreshCw className="intake-spin" size={15} aria-hidden="true" /> Loading Paperless suggestions…</div> : null}
+                        {suggestionError ? <div className="intake-inline-error" role="alert">Suggestions unavailable: {suggestionError}</div> : null}
                         {!loadingSuggestions && !suggestionError && !suggestionsAvailable ? (
                           <div className="intake-inline-state">No saved Paperless suggestions. Select Paperless and re-check metadata to get suggestions.</div>
                         ) : null}
