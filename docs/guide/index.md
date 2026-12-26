@@ -10,9 +10,11 @@ OWL is a document intelligence application that turns your [Paperless-ngx](https
 
 ## Search OWL
 
-Use the search field in the navigation (or press Ctrl+K / ⌘K) to search with at least two characters. Suggestions are grouped by documents, correspondents, reviewed series, and actions. Use the arrow keys and Enter to open a suggestion, or Escape to close suggestions. Submit without selecting a suggestion to open all results; choose a type or its “View all” link to narrow the results. Each category has independent pagination and can be retried if its source is unavailable.
+Open Search OWL in the navigation (or press Ctrl+K / ⌘K) to search with at least two characters. Suggestions are grouped by documents, correspondents, reviewed series, and actions; the type buttons filter the suggestions. Use the arrow keys and Enter to open a suggestion, or Escape to close search. Submit without selecting a suggestion to open results for the current search and type; each “View all” link opens matching results of that type. Each category has independent pagination and can be retried if its source is unavailable.
 
-Document matching uses Paperless search. Correspondents come from OWL's source catalog, series match their name or discriminator, and actions use the Action Queue's searchable fields. The Action Queue excludes legacy file/archive action types. Results reflect the underlying services and may change between pages.
+Document matching uses Paperless search. Correspondents come from OWL's source catalog, series match their name or discriminator, and actions use the Action Queue's searchable fields. Counts are returned or calculated for each category's current search; they are snapshots and may change as underlying data changes. The Action Queue excludes legacy file/archive action types. Results reflect the underlying services and may change between pages.
+
+Use **Browse → Documents** to open all documents. Hover over Documents or use its shortcut button to open pinned Paperless views; on mobile, use the button to expand them. Series and Correspondents are separate entries under Browse.
 
 ## Core Capabilities
 

@@ -141,6 +141,9 @@ export default function ExpectationSetup() {
       if (existingExpectation && initialSignalId && tyrionSignalId !== initialSignalId) {
         throw new Error('Changing or removing an existing Tyrion relationship is not supported here. Keep the existing selection.');
       }
+      if (existingExpectation?.cadence && monitored && frequency !== existingExpectation.cadence.frequency) {
+        throw new Error('Change the frequency in Series settings so the first due month can be reviewed. No changes were saved.');
+      }
       const policy = {
         name: name.trim(),
         expectation_mode: mode,

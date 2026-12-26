@@ -109,6 +109,61 @@ describe('Series settings', () => {
     }));
   });
 
+  it.each(['suggested', 'retired'] as const)('explicitly confirms a %s schedule without changing its other policy', async (status) => {
+    const schedule = { ...first, status };
+    vi.mocked(endpoints.documentSources.series).mockResolvedValue([{ ...series, schedule, migration_review_required: true }]);
+    vi.mocked(endpoints.documentSources.updateSeriesSchedule).mockResolvedValue({
+      ...series, schedule: { ...schedule, status: 'confirmed' }, migration_review_required: true,
+    });
+    renderPage();
+    fireEvent.change(await screen.findByLabelText('Schedule status'), { target: { value: 'confirmed' } });
+    expect(screen.getByText(/can resume its configured monitoring/)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Save this schedule' }));
+    await waitFor(() => expect(endpoints.documentSources.updateSeriesSchedule).toHaveBeenCalledWith('series-1', { status: 'confirmed' }));
+    expect(await screen.findByText(/Monitoring is paused/)).toBeInTheDocument();
+    expect(endpoints.documentSources.completeSeriesMigrationReview).not.toHaveBeenCalled();
+  });
+
+  it('requires a cadence to confirm an incomplete suggestion and retains edits after an error', async () => {
+    const schedule = { ...first, status: 'suggested' as const, cadence: null };
+    vi.mocked(endpoints.documentSources.series).mockResolvedValue([{ ...series, schedule }]);
+    vi.mocked(endpoints.documentSources.updateSeriesSchedule)
+      .mockRejectedValueOnce(new Error('Schedule conflicts with a pending review'))
+      .mockResolvedValueOnce({ ...series, schedule: { ...first, status: 'confirmed' } });
+    renderPage();
+    fireEvent.change(await screen.findByLabelText('Schedule status'), { target: { value: 'confirmed' } });
+    expect(screen.getByRole('button', { name: 'Save this schedule' })).toBeDisabled();
+    fireEvent.click(screen.getByRole('button', { name: 'Add cadence' }));
+    fireEvent.change(screen.getByLabelText('Expected near day'), { target: { value: '12' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save this schedule' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('Schedule conflicts with a pending review');
+    expect(screen.getByLabelText('Schedule status')).toHaveValue('confirmed');
+    expect(screen.getByLabelText('Expected near day')).toHaveValue(12);
+    fireEvent.click(screen.getByRole('button', { name: 'Save this schedule' }));
+    expect(await screen.findByText('Schedule saved.')).toBeInTheDocument();
+    expect(endpoints.documentSources.updateSeriesSchedule).toHaveBeenLastCalledWith('series-1', {
+      status: 'confirmed',
+      cadence: { frequency: 'monthly', expected_day: 12, availability_delay_days: 0, grace_period_days: 0 },
+    });
+  });
+
+  it('requires a due window to confirm an incomplete one-off suggestion', async () => {
+    const schedule = { ...first, expectation_mode: 'one_off' as const, status: 'suggested' as const, cadence: null, calendar_rule: null, monitoring_mode: 'none' as const };
+    vi.mocked(endpoints.documentSources.series).mockResolvedValue([{ ...series, schedule }]);
+    vi.mocked(endpoints.documentSources.updateSeriesSchedule).mockResolvedValue({ ...series, schedule });
+    renderPage();
+    fireEvent.change(await screen.findByLabelText('Schedule status'), { target: { value: 'confirmed' } });
+    expect(screen.getByRole('button', { name: 'Save this schedule' })).toBeDisabled();
+    fireEvent.click(screen.getByRole('button', { name: 'Add due window' }));
+    fireEvent.change(screen.getByLabelText('Due window starts'), { target: { value: '2026-03-01' } });
+    fireEvent.change(screen.getByLabelText('Due window ends'), { target: { value: '2026-03-31' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save this schedule' }));
+    await waitFor(() => expect(endpoints.documentSources.updateSeriesSchedule).toHaveBeenCalledWith('series-1', {
+      status: 'confirmed',
+      calendar_rule: { rule_type: 'one_off', occurrence_id: 'series-1-one-off', due_start: '2026-03-01', due_end: '2026-03-31', occurrence_status: 'pending' },
+    }));
+  });
+
   it('loads the series schedule and patches only edited fields', async () => {
     vi.mocked(endpoints.documentSources.series).mockResolvedValue([{ ...series, schedule: second, schedule_review_required: true }]);
     vi.mocked(endpoints.documentSources.updateSeriesSchedule).mockResolvedValue({
@@ -182,8 +237,24 @@ describe('Series settings', () => {
       { ...series, schedule: { ...second, calendar_rule: { rule_type: 'quarter' } }, schedule_review_required: true },
     ]);
     renderPage();
-    expect(await screen.findByText(/legacy quarter rule needs review/i)).toBeInTheDocument();
+    expect(await screen.findByText(/legacy quarter rule is not used/i)).toBeInTheDocument();
     expect(screen.queryByLabelText('First due month')).not.toBeInTheDocument();
+  });
+
+  it('removes a legacy quarter rule only after selecting an explicit anchor', async () => {
+    const schedule = { ...second, calendar_rule: { rule_type: 'quarter', expected_quarter: 1 } };
+    vi.mocked(endpoints.documentSources.series).mockResolvedValue([{ ...series, schedule, schedule_review_required: true }]);
+    vi.mocked(endpoints.documentSources.updateSeriesSchedule).mockResolvedValue({
+      ...series, schedule: { ...schedule, calendar_rule: null, cadence: { ...second.cadence!, anchor: { version: 1, month: 4 } } },
+    });
+    renderPage();
+    fireEvent.click(await screen.findByRole('button', { name: 'Remove legacy quarter rule' }));
+    expect(screen.getByRole('button', { name: 'Save this schedule' })).toBeDisabled();
+    fireEvent.change(screen.getByLabelText('First due month'), { target: { value: '4' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save this schedule' }));
+    await waitFor(() => expect(endpoints.documentSources.updateSeriesSchedule).toHaveBeenCalledWith('series-1', {
+      calendar_rule: null, cadence: { ...second.cadence, anchor: { version: 1, month: 4 } },
+    }));
   });
 
   it('creates a schedule on an unscheduled series with monitoring off', async () => {
@@ -266,12 +337,34 @@ describe('Series settings', () => {
     renderPage();
     const form = (await screen.findByRole('heading', { name: 'Monthly statement' })).closest('form')!;
     expect(within(form).getByText(/stored cadence grace is 9 days; the schedule grace is 7 days/i)).toHaveTextContent(/adds cadence grace.*then adds schedule grace/i);
-    expect(within(form).getByRole('link', { name: 'Open full policy editor' })).toHaveAttribute('href', '/correspondents-home/41/schedule-policy?series=series-1');
+    expect(within(form).getByRole('link', { name: 'Open guided policy setup' })).toHaveAttribute('href', '/correspondents-home/41/schedule-policy?series=series-1');
     fireEvent.change(within(form).getByLabelText('Paperless title convention'), { target: { value: '{kind} - {period}' } });
     fireEvent.click(within(form).getByRole('button', { name: 'Save this schedule' }));
     await waitFor(() => expect(endpoints.documentSources.updateSeriesSchedule).toHaveBeenCalledWith('series-1', {
       title_convention: { template: '{kind} - {period}', date_basis: 'document_date', example: 'Original example', extra: 'preserve me' },
     }));
+  });
+
+  it('adds a missing title convention without touching other policy', async () => {
+    vi.mocked(endpoints.documentSources.updateSeriesSchedule).mockResolvedValue({ ...series, schedule: first });
+    renderPage();
+    fireEvent.click(await screen.findByRole('button', { name: 'Add title convention' }));
+    fireEvent.change(screen.getByLabelText('Paperless title convention'), { target: { value: '{kind} - {period}' } });
+    fireEvent.change(screen.getByLabelText('Example title'), { target: { value: 'Statement - 2026-01' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save this schedule' }));
+    await waitFor(() => expect(endpoints.documentSources.updateSeriesSchedule).toHaveBeenCalledWith('series-1', {
+      title_convention: { template: '{kind} - {period}', date_basis: 'document_date', example: 'Statement - 2026-01' },
+    }));
+  });
+
+  it('does not leave unsaved schedule edits without confirmation', async () => {
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false);
+    renderPage();
+    fireEvent.change(await screen.findByLabelText('Schedule name'), { target: { value: 'Unsaved name' } });
+    fireEvent.click(screen.getByRole('link', { name: 'Open guided policy setup' }));
+    expect(confirm).toHaveBeenCalledOnce();
+    expect(screen.getByLabelText('Schedule name')).toHaveValue('Unsaved name');
+    confirm.mockRestore();
   });
 
   it('retries failed loading and retains failed edits for retry', async () => {

@@ -1265,6 +1265,61 @@ def test_series_owned_schedule_api(client, app, mock_paperless, tmp_path):
     }]
 
 
+def test_series_schedule_status_transitions_preserve_policy(client, app, mock_paperless, tmp_path):
+    _configure_database(app, tmp_path)
+    mock_paperless.list_correspondents.return_value = [{"id": 42, "name": "Example Bank"}]
+    client.post("/api/sources/sync")
+    series = client.post(
+        "/api/series",
+        json={"source_correspondent_id": 42, "name": "Checking", "kind": "statement", "document_ids": []},
+    ).json()
+    url = f"/api/series/{series['id']}/schedule"
+    payload = {
+        "name": "Monthly", "expectation_mode": "recurring", "status": "suggested",
+        "monitoring_mode": "presence", "acquisition_notes": "Portal", "evidence": {"source": "user"},
+    }
+    created = client.post(url, json=payload)
+    assert created.status_code == 201
+    invalid = client.patch(url, json={"status": "confirmed"})
+    assert invalid.status_code == 409
+    assert client.get("/api/series?correspondent_id=42").json()[0]["schedule"]["status"] == "suggested"
+    confirmed = client.patch(url, json={"status": "confirmed", "cadence": {"frequency": "monthly"}})
+    assert confirmed.status_code == 200
+    assert confirmed.json()["schedule"]["acquisition_notes"] == "Portal"
+    retired = client.patch(url, json={"status": "retired"})
+    assert retired.status_code == 200
+    reactivated = client.patch(url, json={"status": "confirmed"})
+    assert reactivated.status_code == 200
+    assert reactivated.json()["schedule"]["cadence"] == confirmed.json()["schedule"]["cadence"]
+    assert reactivated.json()["schedule"]["acquisition_notes"] == "Portal"
+    titled = client.patch(url, json={
+        "title_convention": {
+            "template": "{correspondent} - {period}",
+            "date_basis": "document_date", "example": "Example Bank - 2026-01",
+        }
+    })
+    assert titled.status_code == 200
+    assert titled.json()["schedule"]["title_convention"]["example"] == "Example Bank - 2026-01"
+
+    one_off_series = client.post(
+        "/api/series",
+        json={"source_correspondent_id": 42, "name": "Renewal", "kind": "other", "document_ids": []},
+    ).json()
+    one_off_url = f"/api/series/{one_off_series['id']}/schedule"
+    assert client.post(one_off_url, json={
+        "name": "Renewal", "expectation_mode": "one_off", "status": "suggested",
+        "evidence": {"source": "user"},
+    }).status_code == 201
+    one_off = client.patch(one_off_url, json={
+        "status": "confirmed",
+        "calendar_rule": {
+            "rule_type": "one_off", "occurrence_id": f"{one_off_series['id']}-one-off",
+            "due_start": "2026-03-01", "due_end": "2026-03-31", "occurrence_status": "pending",
+        },
+    })
+    assert one_off.status_code == 200
+
+
 def test_series_schedule_policy_preview_and_apply(client, app, mock_paperless, tmp_path):
     _configure_database(app, tmp_path)
     mock_paperless.list_correspondents.return_value = [{"id": 42, "name": "Example Bank"}]

@@ -6,6 +6,7 @@ import type { DocumentSeries, DocumentSource, ExternalSignal, ExternalSignalRela
 import { correspondentTarget } from '../lib/routeTargets';
 import { accountSeriesSetupTarget, relationshipContext, relationshipLabel, relationshipTarget } from '../lib/tyrionRelationships';
 import { SignalWorkspace } from './DocumentSources';
+import '../styles/correspondents.css';
 
 type RelationshipData = { source: DocumentSource; series: DocumentSeries[]; signals: ExternalSignal[] };
 
@@ -42,7 +43,7 @@ function RelationshipReview({ sourceId }: { sourceId: number }) {
     return () => { active = false; };
   }, [sourceId, revision]);
 
-  const signal = data?.signals.find((item) => item.id === requestedSignal);
+  const signal = requestedSignal ? data?.signals.find((item) => item.id === requestedSignal) : data?.signals[0];
   const context = signal && data ? relationshipContext(signal, data.source, data.series) : null;
   const save = async (body: Omit<ExternalSignalRelationship, 'signal_id' | 'updated_at'>) => {
     if (!signal || !signal.active || saving || body.source_correspondent_id !== sourceId) return;
@@ -60,19 +61,21 @@ function RelationshipReview({ sourceId }: { sourceId: number }) {
   };
 
   const validSource = Number.isSafeInteger(sourceId) && sourceId > 0;
-  return <section className="correspondent-detail correspondent-relationship-review" aria-labelledby="relationship-review-heading">
+  return <section className="correspondents-page correspondent-detail correspondent-relationship-review relationship-review-page" aria-labelledby="relationship-review-heading">
     <Link to={validSource ? `${correspondentTarget(sourceId)}?section=relationships` : correspondentTarget()}>
       {data ? `Back to ${data.source.current_name}` : 'Back to correspondent'}
     </Link>
-    <h1 id="relationship-review-heading">Tyrion relationships</h1>
+    <header className="correspondents-header correspondent-detail-header">
+      <div><h1 id="relationship-review-heading">Tyrion relationships</h1>
+        <p>Relationship records are context, not payment confirmation.</p></div>
+    </header>
     {!validSource ? <p role="alert">The correspondent route is invalid.</p> : loadError
       ? <p role="alert">{loadError} <Button onClick={() => { setLoadError(null); setRevision((value) => value + 1); }}>Retry</Button></p>
       : !data ? <p role="status">Loading relationship evidence...</p> : <>
-        <p>Relationship records are context, not payment confirmation.</p>
         {requestedSignal && !signal ? <p role="status">This signal is not associated with this correspondent.</p> : null}
-        {data.signals.length ? <nav aria-label="Associated Tyrion signals">
+        {data.signals.length > 1 ? <nav aria-label="Associated Tyrion signals">
           {data.signals.map((item) => <Link key={item.id} to={relationshipTarget(sourceId, item.id)} aria-current={signal?.id === item.id ? 'page' : undefined}>{relationshipLabel(item)}</Link>)}
-        </nav> : <p>No associated Tyrion signals.</p>}
+        </nav> : !data.signals.length ? <p>No associated Tyrion signals. <Link to="/tyrion-relationships">Review all Tyrion signals</Link></p> : null}
         {signal && context ? <>
           {context.canStart ? <p><Link to={accountSeriesSetupTarget(sourceId, signal.id)}>Start series for this account</Link></p> : null}
           {feedback?.id === signal.id ? <p role={feedback.error ? 'alert' : 'status'}>{feedback.message}</p> : null}

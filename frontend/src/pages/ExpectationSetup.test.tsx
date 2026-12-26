@@ -65,6 +65,7 @@ function renderSetup(path = '/sources/41/expectations/new?series=series-1') {
     <MemoryRouter initialEntries={[path]}>
       <Routes>
         <Route path="/sources/:correspondentId/expectations/new" element={<ExpectationSetup />} />
+        <Route path="/correspondents-home/:correspondentId/schedule-policy" element={<ExpectationSetup />} />
         <Route path="/sources/:correspondentId" element={<div>Source saved</div>} />
       </Routes>
     </MemoryRouter>,
@@ -201,7 +202,7 @@ describe('Expectation Setup', () => {
       evidence: { source: 'user', reason_codes: ['user_defined_without_series'], sample_size: 0 },
     };
     vi.mocked(endpoints.documentSources.series).mockResolvedValue([{ ...series, kind: existing.kind, schedule: existing }]);
-    renderSetup('/sources/41/expectations/new?series=series-1');
+    renderSetup('/correspondents-home/41/schedule-policy?series=series-1');
 
     expect(await screen.findByRole('heading', { name: 'Edit expectation' })).toBeInTheDocument();
     expect(screen.getByText('Existing requirements are preserved')).toBeInTheDocument();
@@ -309,17 +310,36 @@ describe('Expectation Setup', () => {
     renderSetup('/sources/41/expectations/new?series=series-1');
     await screen.findByRole('heading', { name: 'Edit expectation' });
     fireEvent.click(screen.getByRole('button', { name: /define when it is missing/i }));
-    fireEvent.click(screen.getByRole('button', { name: 'Annual' }));
+    fireEvent.change(screen.getByLabelText('Expected near day'), { target: { value: '18' } });
     fireEvent.change(screen.getByLabelText('Grace period'), { target: { value: '6' } });
     fireEvent.click(screen.getByRole('button', { name: /set filing policy/i }));
     fireEvent.change(screen.getByLabelText('Paperless title convention'), { target: { value: '{kind} - {period}' } });
     fireEvent.click(screen.getByRole('button', { name: /record acquisition/i }));
     fireEvent.click(screen.getByRole('button', { name: /confirm policy/i }));
     await waitFor(() => expect(endpoints.documentSources.updateSeriesSchedule).toHaveBeenCalledWith('series-1', {
-      cadence: { frequency: 'annual', expected_day: null, availability_delay_days: 9, grace_period_days: 12 },
+      cadence: { frequency: 'monthly', expected_day: 18, availability_delay_days: 9, grace_period_days: 12 },
       grace_period_days: 6,
       title_convention: { template: '{kind} - {period}', date_basis: 'document_date', example: 'Old example' },
     }));
+  });
+
+  it('requires frequency changes to be reviewed in Series settings', async () => {
+    const existing: DocumentExpectation = {
+      id: 'existing', source_correspondent_id: 41, series_id: 'series-1', name: 'Statement',
+      kind: 'statement', expectation_mode: 'recurring', status: 'confirmed',
+      cadence: { frequency: 'monthly', expected_day: 15, availability_delay_days: 4, grace_period_days: 9 },
+      importance: 'routine', monitoring_mode: 'presence', grace_period_days: 2,
+      evidence: { source: 'user', reason_codes: [], sample_size: 1 },
+    };
+    vi.mocked(endpoints.documentSources.series).mockResolvedValue([{ ...series, schedule: existing }]);
+    renderSetup('/correspondents-home/41/schedule-policy?series=series-1');
+    await screen.findByRole('heading', { name: 'Edit expectation' });
+    fireEvent.click(screen.getByRole('button', { name: /define when it is missing/i }));
+    fireEvent.click(screen.getByRole('button', { name: 'Annual' }));
+    fireEvent.click(screen.getByRole('button', { name: /record acquisition/i }));
+    fireEvent.click(screen.getByRole('button', { name: /confirm policy/i }));
+    expect(await screen.findByRole('alert')).toHaveTextContent(/Change the frequency in Series settings/);
+    expect(endpoints.documentSources.updateSeriesSchedule).not.toHaveBeenCalled();
   });
 
   it('preserves one-off occurrence identity and status when editing its due window', async () => {

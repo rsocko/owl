@@ -513,12 +513,36 @@ describe('Correspondent workspace', () => {
     expect(screen.queryByRole('link', { name: 'Start series for this account' })).not.toBeInTheDocument();
   });
 
+  it('keeps the scoped correspondent and draft links when changing a relationship decision', async () => {
+    mocks.signals.mockResolvedValue([account('a', 'Harbor checking', 'linked', ['s1'])]);
+    renderWorkspace('/correspondents-home/1/relationships?signal=a');
+    const linkedSeries = await screen.findByRole('checkbox', { name: /Checking/ });
+    expect(linkedSeries).toBeChecked();
+    fireEvent.click(screen.getByRole('button', { name: /No document relationship/ }));
+    expect(screen.getByText(/Remove series link: Checking/)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: /Link document relationship/ }));
+    expect(screen.getByRole('checkbox', { name: /Checking/ })).toBeChecked();
+    const save = screen.getByRole('button', { name: 'Save relationship review' });
+    expect(save).toBeEnabled();
+    fireEvent.click(save);
+    await waitFor(() => expect(saveRelationship).toHaveBeenCalledWith('a', expect.objectContaining({
+      source_correspondent_id: 1, resolution: 'linked', series_ids: ['s1'],
+    })));
+    expect(saveRelationship.mock.calls[0][1]).not.toHaveProperty('expectation_ids');
+  });
+
   it('does not open a different correspondent’s signal through a direct link', async () => {
     mocks.signals.mockResolvedValue([account('b', 'Other account', 'linked', [], 2)]);
     renderWorkspace('/correspondents-home/1/relationships?signal=b');
     expect(await screen.findByText('This signal is not associated with this correspondent.')).toBeInTheDocument();
     expect(screen.queryByText(/Other account/)).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Save relationship review' })).not.toBeInTheDocument();
+  });
+
+  it('opens the first associated signal when no signal is requested', async () => {
+    mocks.signals.mockResolvedValue([account('a', 'Harbor checking')]);
+    renderWorkspace('/correspondents-home/1/relationships');
+    expect(await screen.findByRole('heading', { name: 'Harbor checking · ending 4821' })).toBeInTheDocument();
   });
 
   it('reports unavailable Tyrion relationships rather than an empty result', async () => {

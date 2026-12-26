@@ -339,7 +339,7 @@ function ScheduleEditor({ series, expectation, acquisitionSources, onSaved }: {
   const [saved, setSaved] = useState(false);
   const changed = (key: keyof SeriesSchedule) => JSON.stringify(draft[key]) !== JSON.stringify(expectation[key]);
   const editableKeys: (keyof SeriesSchedule)[] = [
-    'name', 'importance', 'monitoring_mode', 'cadence', 'calendar_rule', 'grace_period_days', 'covered_period_convention',
+    'name', 'status', 'importance', 'monitoring_mode', 'cadence', 'calendar_rule', 'grace_period_days', 'covered_period_convention',
     'fulfillment_rule', 'title_convention', 'acquisition_source_id', 'acquisition_notes',
   ];
   const dirty = editableKeys.some(changed);
@@ -350,7 +350,7 @@ function ScheduleEditor({ series, expectation, acquisitionSources, onSaved }: {
   };
   const save = async (event: React.FormEvent) => {
     event.preventDefault();
-    if (needsAnchor) return;
+    if (needsAnchor || needsTiming) return;
     const patch: Partial<SeriesSchedule> = {};
     for (const key of editableKeys) {
       if (changed(key)) Object.assign(patch, { [key]: draft[key] });
@@ -375,7 +375,12 @@ function ScheduleEditor({ series, expectation, acquisitionSources, onSaved }: {
   const calendar = draft.calendar_rule as CalendarRule | null | undefined;
   const specialCalendar = Boolean(calendar && ['annual_month', 'tax_year', 'quarter'].includes(calendar.rule_type));
   const showAnchor = Boolean(cadence && cadence.frequency !== 'monthly' && !specialCalendar);
-  const needsAnchor = Boolean(showAnchor && cadence?.frequency !== expectation.cadence?.frequency && !cadence?.anchor);
+  const removedQuarterRule = expectation.calendar_rule?.rule_type === 'quarter' && !calendar;
+  const needsAnchor = Boolean(showAnchor && (cadence?.frequency !== expectation.cadence?.frequency || removedQuarterRule) && !cadence?.anchor);
+  const needsTiming = draft.status === 'confirmed' && (
+    (['recurring', 'periodic'].includes(draft.expectation_mode) && !cadence)
+    || (draft.expectation_mode === 'one_off' && calendar?.rule_type !== 'one_off')
+  );
   const updateCalendar = (patch: Partial<CalendarRule>) => {
     if (calendar) update({ calendar_rule: { ...calendar, ...patch } });
   };
@@ -389,13 +394,16 @@ function ScheduleEditor({ series, expectation, acquisitionSources, onSaved }: {
         <div><h2>{expectation.name}</h2><p>{humanize(expectation.expectation_mode)} · {humanize(expectation.status)}</p></div>
       </header>
       {series.schedule_review_required ? <p className="series-settings-warning">Needs schedule review. {calendar?.rule_type === 'quarter'
-        ? 'This legacy quarter rule needs review in the full policy editor; its quarter is not used to calculate recurring due dates.'
+        ? 'This legacy quarter rule is not used to calculate recurring due dates. Remove it and review the schedule timing below.'
         : 'Choose and save the first due month to confirm this schedule.'}</p> : null}
       <fieldset disabled={saving}>
         <section id="schedule-monitoring">
           <h3>Monitoring</h3>
           <div className="series-settings-fields">
             <label>Schedule name<input required maxLength={200} value={draft.name} onChange={(event) => update({ name: event.target.value })} /></label>
+            <label>Schedule status<select value={draft.status} onChange={(event) => update({ status: event.target.value as SeriesSchedule['status'] })}>
+              <option value="suggested">Suggested</option><option value="confirmed">Confirmed</option><option value="dismissed">Dismissed</option><option value="retired">Retired</option>
+            </select></label>
             <label>Monitoring<select value={draft.monitoring_mode} onChange={(event) => update({ monitoring_mode: event.target.value as DocumentExpectation['monitoring_mode'] })}>
               {monitoringOptions.map((option) => <option key={option} value={option}>{option === 'none' ? 'No monitoring' : option === 'presence' ? 'Track presence' : 'Deadline monitoring'}</option>)}
             </select></label>
@@ -436,6 +444,22 @@ function ScheduleEditor({ series, expectation, acquisitionSources, onSaved }: {
               <label>Tax year offset<input type="number" min="-10" max="10" required value={calendar.tax_year_offset ?? ''} onChange={(event) => updateCalendar({ tax_year_offset: event.target.valueAsNumber })} /></label>
             ) : null}
           </div>
+          {draft.status === 'confirmed' && expectation.status !== 'confirmed' ? <p>
+            Confirming this schedule can resume its configured monitoring when the correspondent is eligible. Migration review must also be completed if required.
+          </p> : null}
+          {!cadence && ['recurring', 'periodic'].includes(draft.expectation_mode) ? <p>
+            Add a cadence before confirming this schedule.{' '}
+            <Button type="button" onClick={() => update({ cadence: { frequency: 'monthly', expected_day: null, availability_delay_days: 0, grace_period_days: 0 } })}>Add cadence</Button>
+          </p> : null}
+          {!calendar && draft.expectation_mode === 'one_off' ? <p>
+            Add a due window before confirming this schedule.{' '}
+            <Button type="button" onClick={() => update({ calendar_rule: { rule_type: 'one_off', occurrence_id: `${series.id}-one-off`, due_start: '', due_end: '', occurrence_status: 'pending' } })}>Add due window</Button>
+          </p> : null}
+          {calendar?.rule_type === 'quarter' ? <p>
+            Removing the legacy quarter rule changes the stored policy. Review the frequency and first due month before saving.{' '}
+            <Button type="button" onClick={() => update({ calendar_rule: null })}>Remove legacy quarter rule</Button>
+          </p> : null}
+          {needsAnchor && removedQuarterRule ? <p>Choose the first due month before saving.</p> : null}
           {showAnchor ? <p>Due dates repeat every {cadence?.frequency === 'quarterly' ? 'three months' : 'year'} from the first due month. Unconfirmed legacy schedules retain their existing timing until you choose and save a month.</p> : null}
           {cadence && cadence.grace_period_days > 0 ? (
             <p>
@@ -478,9 +502,12 @@ function ScheduleEditor({ series, expectation, acquisitionSources, onSaved }: {
           {draft.title_convention ? <>
             <div className="series-settings-fields">
               <label>Paperless title convention<input required maxLength={256} value={draft.title_convention.template} onChange={(event) => update({ title_convention: { ...draft.title_convention!, template: event.target.value } })} /></label>
+              {!expectation.title_convention ? <label>Example title<input required maxLength={128} value={draft.title_convention.example ?? ''} onChange={(event) => update({ title_convention: { ...draft.title_convention!, example: event.target.value } })} /></label> : null}
             </div>
             <p>Editing the template preserves its stored date basis and example. Saving does not rewrite Paperless documents.</p>
-          </> : <p>No title convention is recorded. Use the policy editor to configure one.</p>}
+          </> : <p>No title convention is recorded.{' '}
+            <Button type="button" onClick={() => update({ title_convention: { template: '{correspondent} - {period}', date_basis: 'document_date', example: '' } })}>Add title convention</Button>
+          </p>}
         </section>
         <details className="series-settings-record">
           <summary>Review complete stored expectation</summary>
@@ -490,11 +517,13 @@ function ScheduleEditor({ series, expectation, acquisitionSources, onSaved }: {
         {error ? <p className="series-settings-error" role="alert">Could not save this schedule: {error} Your edits are still here; try again.</p> : null}
         {saved ? <p role="status">Schedule saved.</p> : null}
         <div className="series-settings-actions">
-          <Button type="submit" variant="primary" disabled={!dirty || !draft.name.trim() || needsAnchor}>Save this schedule</Button>
+          <Button type="submit" variant="primary" disabled={!dirty || !draft.name.trim() || needsAnchor || needsTiming}>Save this schedule</Button>
           <Button type="button" disabled={!dirty} onClick={() => { setDraft(expectation); setError(null); setSaved(false); }}>Discard changes</Button>
-          <Link to={schedulePolicyTarget(series.source_correspondent_id, `?series=${encodeURIComponent(series.id)}`)}>Open full policy editor</Link>
+          <Link to={schedulePolicyTarget(series.source_correspondent_id, `?series=${encodeURIComponent(series.id)}`)} onClick={(event) => {
+            if (dirty && !window.confirm('Discard unsaved schedule changes and open guided policy setup?')) event.preventDefault();
+          }}>Open guided policy setup</Link>
         </div>
-        <p>Save or discard changes here before opening the full policy editor. Review its settings before saving; it may change additional policy fields.</p>
+        <p>Guided policy setup edits selected schedule fields; other stored policy is preserved. Save or discard changes here first.</p>
       </fieldset>
     </form>
   );

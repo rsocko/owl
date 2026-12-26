@@ -12,7 +12,8 @@ import SeriesList from './pages/SeriesList';
 import Correspondents from './pages/Correspondents';
 import CorrespondentWorkspace from './pages/CorrespondentWorkspace';
 import CorrespondentRelationships from './pages/CorrespondentRelationships';
-import CorrespondentWorkflowUnavailable from './pages/CorrespondentWorkflowUnavailable';
+import TyrionRelationships from './pages/TyrionRelationships';
+import ExpectationSetup from './pages/ExpectationSetup';
 import GuidedSeriesSetup from './pages/GuidedSeriesSetup';
 import SeriesSettings from './pages/SeriesSettings';
 import EobWorkspace from './pages/EobWorkspace';
@@ -132,8 +133,8 @@ function AppShell() {
             <Route path="/correspondents-home" element={<Correspondents />} />
             <Route path="/correspondents-home/:correspondentId" element={<CorrespondentWorkspace />} />
             <Route path="/correspondents-home/:correspondentId/relationships" element={<CorrespondentRelationships />} />
-            <Route path="/correspondents-home/:correspondentId/schedule-policy" element={<CorrespondentWorkflowUnavailable workflow="schedule" />} />
-            <Route path="/tyrion-relationships" element={<CorrespondentWorkflowUnavailable workflow="relationships" />} />
+            <Route path="/correspondents-home/:correspondentId/schedule-policy" element={<ExpectationSetup />} />
+            <Route path="/tyrion-relationships" element={<TyrionRelationships />} />
             <Route path="/attention" element={<Correspondents attention />} />
             <Route path="/sources/:correspondentId/series/new" element={<GuidedSeriesSetup />} />
             <Route path="/sources/:correspondentId/series/review/:expectationId" element={<LegacySourceRedirect />} />

@@ -28,6 +28,7 @@ describe('GlobalDocumentSearch', () => {
 
   function setup() {
     render(<MemoryRouter><GlobalDocumentSearch /><Routes><Route path="*" element={<Location />} /></Routes></MemoryRouter>);
+    fireEvent.click(screen.getByRole('button', { name: /Search OWL/ }));
     return screen.getByRole('combobox', { name: 'Search OWL' });
   }
 
@@ -44,9 +45,10 @@ describe('GlobalDocumentSearch', () => {
     expect(screen.getByRole('option', { name: 'Energy bill' })).toHaveAttribute('aria-selected', 'true');
     fireEvent.keyDown(input, { key: 'Escape' });
     expect(screen.queryByRole('listbox')).not.toBeInTheDocument();
-    fireEvent.focus(input);
-    fireEvent.keyDown(input, { key: 'ArrowDown' });
-    fireEvent.keyDown(input, { key: 'Enter' });
+    fireEvent.click(screen.getByRole('button', { name: /Search OWL/ }));
+    const reopened = screen.getByRole('combobox', { name: 'Search OWL' });
+    fireEvent.keyDown(reopened, { key: 'ArrowDown' });
+    fireEvent.keyDown(reopened, { key: 'Enter' });
     expect(screen.getByTestId('location')).toHaveTextContent('/document-views/8');
   });
 
@@ -54,9 +56,21 @@ describe('GlobalDocumentSearch', () => {
     const input = setup();
     fireEvent.change(input, { target: { value: 'energy' } });
     expect(await screen.findByRole('link', { name: 'View all series' })).toHaveAttribute('href', '/search?q=energy&type=series');
-    fireEvent.mouseEnter(await screen.findByRole('option', { name: 'Energy bill' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Search' }));
+    fireEvent.submit(input.closest('form')!);
     expect(screen.getByTestId('location')).toHaveTextContent('/search?q=energy');
+  });
+
+  it('filters suggestions and preserves the query in filtered results', async () => {
+    const input = setup();
+    fireEvent.change(input, { target: { value: 'energy' } });
+    expect(await screen.findByRole('option', { name: 'Energy series' })).toBeInTheDocument();
+    expect(screen.getByText('Series (1)')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Series' }));
+    expect(screen.queryByRole('option', { name: 'Energy bill' })).not.toBeInTheDocument();
+    expect(screen.getByRole('option', { name: 'Energy series' })).toBeInTheDocument();
+    expect(screen.getAllByRole('link', { name: 'View all series' })[0]).toHaveAttribute('href', '/search?q=energy&type=series');
+    fireEvent.submit(input.closest('form')!);
+    expect(screen.getByTestId('location')).toHaveTextContent('/search?q=energy&type=series');
   });
 
   it('keeps other categories usable when one fails and can retry', async () => {

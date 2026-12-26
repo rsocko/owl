@@ -231,16 +231,24 @@ Paperless view because Paperless does not store OWL series membership.
 
 Use **Sync Paperless** in the Correspondents directory. Review correspondent
 decisions and possible series in the workspace, and edit supported schedule
-settings from the series. Relationship editing and the full schedule policy
-editor show an unavailable message instead of opening the old Document Sources
-screen. Existing Tyrion links are still visible in the workspace.
+settings from the series. Confirm suggested schedules or reactivate retired
+ones explicitly in Series settings; confirming can resume monitoring when the
+correspondent is eligible. A migrated series remains paused until its separate
+migration review is complete. Guided policy setup is also available for
+selected schedule fields; it preserves other stored policy. Tyrion links are
+visible and editable from the correspondent workspace.
 
 **Needs attention** shows five items at a time, with due or missing items before
 other reviews. Sort by due date or type within each group, and expand **Preview
 evidence** on an item to inspect its documents. On-demand payee suggestions are
 under **Tyrion relationships**, separate from the attention count.
 
-Open a Tyrion relationship by its account or obligation label. Reviewed series
+Open **Documents → Tyrion relationships** to review all signals, including
+unassociated accounts and obligations. Choose an existing Paperless correspondent
+explicitly when linking; a suggested name is not a confirmed match. Filter the
+list to see reviewed or inactive evidence.
+
+From a correspondent, open a Tyrion relationship by its account or obligation label. Reviewed series
 and schedules are linked only from saved relationship records. An active,
 reviewed account without a linked series or applicable no-document decision can
 offer **Start series**. The wizard shows the selected account and can prioritize
