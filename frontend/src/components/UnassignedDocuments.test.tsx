@@ -61,12 +61,24 @@ describe('Unassigned document review', () => {
     fireEvent.click(await screen.findByRole('checkbox', { name: 'Select Notice' }));
     fireEvent.click(screen.getByRole('button', { name: 'Mark selected not recurring' }));
     await waitFor(() => expect(mocks.post).toHaveBeenCalledWith(base, { document_ids: [2] }));
-    fireEvent.click(await screen.findByRole('button', { name: 'Not recurring' }));
-    expect(screen.getByText('Marked not recurring')).toBeInTheDocument();
+    fireEvent.click(await screen.findByRole('button', { name: 'Marked not recurring' }));
+    expect(screen.getByRole('button', { name: 'Marked not recurring' })).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.getByRole('checkbox', { name: 'Select Notice' })).toBeInTheDocument();
     fireEvent.click(screen.getByText(/Restore documents marked not recurring/));
     fireEvent.click(screen.getByRole('button', { name: 'Restore document #2 from legacy decision' }));
     await waitFor(() => expect(mocks.delete).toHaveBeenCalledWith(base, { document_ids: [2], origin: 'legacy' }));
     expect(mocks.add).not.toHaveBeenCalled();
+  });
+
+  it('separates unassigned documents from those marked not recurring', async () => {
+    mocks.get.mockImplementation((path: string) => Promise.resolve(path.endsWith('/exclusion-rules') ? { rules: [], suggestions: [], missing_added: false } : [{ document_id: 2, origin: 'source' }]));
+    renderReview();
+    expect(await screen.findByRole('button', { name: 'Unassigned' })).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.queryByRole('checkbox', { name: 'Select Notice' })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Marked not recurring' }));
+    expect(screen.getByRole('checkbox', { name: 'Select Notice' })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'All' }));
+    expect(screen.getByRole('checkbox', { name: 'Select Notice' })).toBeInTheDocument();
   });
 
   it('requires a correspondent refresh when assignment outcome is uncertain', async () => {

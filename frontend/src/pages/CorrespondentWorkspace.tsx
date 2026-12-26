@@ -21,52 +21,50 @@ function occurrenceLink(item: CoverageOccurrence) {
   return `/coverage?occurrence=${encodeURIComponent(item.id)}`;
 }
 
-function SeriesBlock({ source, series, policies, occurrences, coverageError, documents, activity, onPreview }: {
+function SeriesBlock({ source, series, policies, occurrences, coverageError, documents, onPreview }: {
   source: DocumentSource;
   series: DocumentSeries;
   policies: DocumentExpectation[];
   occurrences: CoverageOccurrence[];
   coverageError: string | null;
   documents: SourceDocument[];
-  activity: Activity | null;
   onPreview: (document: SourceDocument) => void;
 }) {
-  const issues = occurrences.filter(isActionable);
   const latest = documents.find((document) => series.document_ids.includes(document.id));
-  const paymentEvidence = [
-    { label: 'Possible payment (unconfirmed)', payment: activity?.possible_payment },
-    { label: 'Recorded payment match', payment: activity?.recorded_payment },
-  ].filter((item) => item.payment && series.document_ids.includes(item.payment.document_id));
   return <article className="correspondent-series-block">
     <div className="correspondent-series-heading">
       <div><h3><Link to={`/coverage/series/${encodeURIComponent(series.id)}`}>{series.name}</Link></h3><p>{humanize(series.kind)} · {series.document_ids.length} reviewed members{series.discriminator ? ` · ${series.discriminator}` : ''}</p></div>
-      <Link to={`/coverage/series/${encodeURIComponent(series.id)}`}>View series</Link>
     </div>
-    <Link to={`/document-views?correspondent=${series.source_correspondent_id}&series=${encodeURIComponent(series.id)}`}>View all documents in this series</Link>
     <div className="correspondents-series-health">{seriesHealth(source, policies, occurrences, coverageError).map((label) => <span key={label.text} className={`correspondents-status ${label.tone}`}>{label.text}</span>)}</div>
-    {latest ? <p>Latest by document date: <button type="button" className="activity-document-link" onClick={() => onPreview(latest)}>{formatDate(latest.created)} · {latest.title}</button></p> : null}
-    {paymentEvidence.map(({ label, payment }) => payment ? <p key={label}>{label} · document #{payment.document_id} · observed {formatDate(payment.observed_at)} {payment.action_id ? <Link to={`/actions/${payment.action_id}`}>Review action</Link> : documents.some((document) => document.id === payment.document_id) ? <button type="button" className="activity-document-link" onClick={() => { const document = documents.find((item) => item.id === payment.document_id); if (document) onPreview(document); }}>View document</button> : null}</p> : null)}
-    <details><summary>Schedules and coverage</summary>
-    {policies.length ? <ul className="correspondent-schedules">{policies.map((policy) => <li key={policy.id}>
-      <div><strong>{policy.name}</strong><span>{humanize(policy.status)} · {policy.cadence ? humanize(policy.cadence.frequency) : humanize(policy.expectation_mode)} · {policy.monitoring_mode === 'none' ? 'Monitoring off' : `${humanize(policy.monitoring_mode)} monitoring`}</span></div>
-      <Link to={scheduleLink(series.source_correspondent_id, policy)}>Review schedule</Link>
-    </li>)}</ul> : <p>No schedule configured. <Link to={`/coverage/series/${encodeURIComponent(series.id)}/settings`}>Configure schedule</Link></p>}
-    {coverageError ? <p>Coverage unavailable.</p> : issues.length ? <ul className="correspondent-issues">{issues.map((item) => <li key={item.id}>
-      <span className={`correspondents-status ${item.state}`}>{humanize(item.state)}</span>
-      <span>{item.expectation_name} · {item.period_key}</span><Link to={occurrenceLink(item)}>Inspect</Link>
-    </li>)}</ul> : <p>{occurrences.length ? 'No actionable coverage shown in the current evaluation.' : 'No evaluated periods returned for this series.'}</p>}
-    {!coverageError && occurrences.length ? <div className="series-periods">
-      <h4>Evaluated periods</h4>
-      <p>Past 12 months. Open a period to review evidence and confirm coverage; membership alone does not fulfill it.</p>
-      {policies.map((policy) => {
-        const periods = occurrences.filter((item) => item.expectation_id === policy.id).sort((a, b) => a.due_start.localeCompare(b.due_start) || a.id.localeCompare(b.id));
-        return periods.length ? <div className="timeline-schedule" key={policy.id}><h5>{policy.name}</h5>
-          <ol>{periods.map((item) => <li key={item.id}><Link to={occurrenceLink(item)}><strong>{item.period_key}</strong><span className={`correspondents-status ${item.state}`}>{humanize(item.state)}</span>{item.pending_document_id != null ? <small>Proposed #{item.pending_document_id}</small> : null}</Link></li>)}</ol>
-        </div> : null;
-      })}
-    </div> : null}
-    </details>
+    {latest ? <p>Latest: <button type="button" className="activity-document-link" aria-label={`Preview ${latest.title}, ${formatDate(latest.created)}`} onClick={() => onPreview(latest)}>{formatDate(latest.created)}</button></p> : null}
+    <p><Link to={`/coverage/series/${encodeURIComponent(series.id)}`}>Coverage periods</Link> · <Link to={`/coverage/series/${encodeURIComponent(series.id)}/settings`}>{policies.length ? 'Review schedules' : 'Configure schedule'}</Link></p>
   </article>;
+}
+
+function RecentDocumentTiles({ documents, series, activity, onPreview }: {
+  documents: SourceDocument[];
+  series: DocumentSeries[];
+  activity: Activity | null;
+  onPreview: (document: SourceDocument) => void;
+}) {
+  return <div className="correspondent-recent-tiles">{documents.map((document) => {
+    const memberships = series.filter((item) => item.document_ids.includes(document.id));
+    const possible = activity?.payment_reviews?.find((item) => item.document_id === document.id)
+      ?? (activity?.possible_payment?.document_id === document.id ? activity.possible_payment : null);
+    const recorded = activity?.recorded_payment?.document_id === document.id ? activity.recorded_payment : null;
+    return <article className="correspondent-recent-tile" key={document.id}>
+      <button type="button" className="correspondent-recent-preview" aria-label={`View ${document.title}`} onClick={() => onPreview(document)}>
+        <img src={endpoints.statements.documentThumb(String(document.id))} alt="" loading="lazy" />
+        <strong>{document.title}</strong>
+      </button>
+      <div className="correspondent-recent-meta">
+        <span>{formatDate(document.created)} · {document.document_type ?? 'Unknown document type'}</span>
+        {memberships.map((item) => <Link key={item.id} to={`/coverage/series/${encodeURIComponent(item.id)}`}>{item.name}</Link>)}
+        {possible ? <Link to={possible.action_id != null ? `/actions/${possible.action_id}` : `/document-views/${document.id}?reviewPayment=1`}>Possible payment · unconfirmed</Link> : null}
+        {recorded ? <Link to={recorded.action_id != null ? `/actions/${recorded.action_id}` : `/document-views/${document.id}?reviewPayment=1`}>Recorded payment match</Link> : null}
+      </div>
+    </article>;
+  })}</div>;
 }
 
 function documentDateRange(documents: SourceDocument[]) {
@@ -122,8 +120,6 @@ export default function CorrespondentWorkspace() {
   const [documentsError, setDocumentsError] = useState<string | null>(null);
   const [documentRevision, setDocumentRevision] = useState(0);
   const [preview, setPreview] = useState<SourceDocument | null>(null);
-  const [view, setView] = useState<'series' | 'timeline' | 'documents'>('series');
-  const [search, setSearch] = useState('');
   const [analysisMessage, setAnalysisMessage] = useState<string | null>(null);
   const [periodHandoff, setPeriodHandoff] = useState<{ sourceId: number; documentIds: number[]; seriesId: string } | null>(null);
   const [unassignedOpen, setUnassignedOpen] = useState(false);
@@ -140,9 +136,8 @@ export default function CorrespondentWorkspace() {
   const [suggestionRequest, setSuggestionRequest] = useState<{ sourceId: number; suggestion: SeriesAnalysisResult['suggestions'][number] } | null>(null);
   const source = data?.sources.find((item) => item.correspondent_id === sourceId);
   const loadedSourceId = source?.correspondent_id;
-  const jumpTo = (event: MouseEvent<HTMLAnchorElement>, id: string, showSeries = false) => {
+  const jumpTo = (event: MouseEvent<HTMLAnchorElement>, id: string) => {
     event.preventDefault();
-    if (showSeries) setView('series');
     window.requestAnimationFrame(() => document.getElementById(id)?.scrollIntoView?.({ behavior: 'smooth', block: 'start' }));
   };
   const section = params.get('section');
@@ -225,7 +220,6 @@ export default function CorrespondentWorkspace() {
   }, [loadedSourceId, documentRevision, analysisRevision]);
 
   const orderedDocuments = useMemo(() => [...documents].sort((a, b) => (b.created ?? '').localeCompare(a.created ?? '') || b.id - a.id), [documents]);
-  const visibleDocuments = orderedDocuments.filter((document) => [document.title, String(document.id), document.document_type ?? '', document.account_identifier_display ?? ''].some((value) => value.toLowerCase().includes(search.trim().toLowerCase())));
   const series = data?.series.filter((item) => item.source_correspondent_id === sourceId) ?? [];
   const policies = data?.expectations.filter((item) => item.source_correspondent_id === sourceId) ?? [];
   const occurrences = data?.occurrences.filter((item) => item.source_correspondent_id === sourceId) ?? [];
@@ -357,7 +351,7 @@ export default function CorrespondentWorkspace() {
       </header>
       <nav className="correspondent-overview" aria-label="Correspondent overview">
         <Link to={`/document-views?correspondent=${sourceId}`}><strong>{documentsLoading || documentsSourceId !== sourceId ? '—' : documentsError ? 'Unavailable' : currentDocuments.length}</strong><span>Documents</span>{dateRange && !documentsError ? <small><CalendarDays size={14} aria-hidden="true" /> {dateRange}</small> : null}</Link>
-        <a href="#correspondent-series" onClick={(event) => jumpTo(event, 'correspondent-series', true)}><strong>{series.length}</strong><span>Reviewed series</span></a>
+        <a href="#correspondent-series" onClick={(event) => jumpTo(event, 'correspondent-series')}><strong>{series.length}</strong><span>Reviewed series</span></a>
         <a href="#correspondent-attention" onClick={(event) => jumpTo(event, 'correspondent-attention')}><strong>{attentionItems.length}</strong><span>Needs attention</span><small>{coverageError ? 'Partial · coverage unavailable' : 'Partial count · see details'}</small></a>
         <a href="#correspondent-relationships" onClick={(event) => jumpTo(event, 'correspondent-relationships')}><strong>{currentSignals?.signals ? currentSignals.signals.length : '—'}</strong><span>Tyrion relationships</span><small>{currentSignals?.error ? 'Unavailable' : currentSignals?.signals ? 'Associated signals' : 'Loading…'}</small></a>
       </nav>
@@ -374,42 +368,26 @@ export default function CorrespondentWorkspace() {
               <p>Pending actions and unconfirmed payment matches are grouped with coverage and linked relationship reviews. Evidence may be stale. Membership does not fulfill a period.</p>
             </details>
           </section>
-          <div className="correspondent-tabs" id="correspondent-series" role="group" aria-label="Correspondent workspace">
-            {(['series', 'timeline', 'documents'] as const).map((tab) => <button key={tab} type="button" aria-pressed={view === tab} onClick={() => setView(tab)}>{tab === 'documents' ? 'All documents' : humanize(tab)}</button>)}
-          </div>
-          {view === 'series' ? <section aria-label="Series">
+          <div className="correspondent-detail-grid">
+          <section className="correspondent-series-panel" id="correspondent-series" aria-label="Series">
+            <div className="correspondent-recent-heading"><div><h2>Series <span className="correspondent-subcount">{series.length}</span></h2><p>Coverage and recent evidence</p></div><Link to={`/sources/${sourceId}/series/new`}>Set up a series</Link></div>
             {series.length ? series.map((item) => {
               const itemPolicies = policies.filter((policy) => policy.series_id === item.id);
-              return <SeriesBlock key={item.id} source={source} series={item} policies={itemPolicies} coverageError={coverageError} documents={currentDocuments} activity={activityState?.sourceId === sourceId ? activityState.activity : null} onPreview={setPreview} occurrences={occurrences.filter((occurrence) => itemPolicies.some((policy) => policy.id === occurrence.expectation_id))} />;
+              return <SeriesBlock key={item.id} source={source} series={item} policies={itemPolicies} coverageError={coverageError} documents={currentDocuments} onPreview={setPreview} occurrences={occurrences.filter((occurrence) => itemPolicies.some((policy) => policy.id === occurrence.expectation_id))} />;
             }) : <p className="correspondents-empty">No reviewed series yet. Analyze documents or set up a series to get started.</p>}
             {standalone.length ? <section className="correspondents-group"><h2>Series needing review</h2>{standalone.map((policy) => <article className="correspondents-row" key={policy.id}><div><strong>{policy.name}</strong><p>{policy.series_id ? 'Linked series unavailable' : 'Schedule without a reviewed series'} · {humanize(policy.status)}</p></div><Link to={scheduleLink(sourceId, policy, false)}>Review schedule</Link></article>)}</section> : null}
-          </section> : null}
-          {view === 'timeline' ? <section className="correspondent-timeline" aria-label="Coverage timeline">
-            <h2>Coverage timeline</h2><p>Only evaluated periods are shown for the past 12 months. A missing cell is not a missing-document finding; membership and period fulfillment are separate.</p>
-            {coverageError ? <p>Coverage timeline unavailable.</p> : policies.length ? policies.map((policy) => {
-              const periods = occurrences.filter((item) => item.expectation_id === policy.id).sort((a, b) => a.due_start.localeCompare(b.due_start) || a.id.localeCompare(b.id));
-              const linked = series.find((item) => item.id === policy.series_id);
-              return <section className="timeline-schedule" key={policy.id}><h3>{linked?.name ?? 'No reviewed series'} · {policy.name}</h3>
-                <p>{policy.cadence ? humanize(policy.cadence.frequency) : humanize(policy.expectation_mode)} · {humanize(policy.status)}</p>
-                {periods.length ? <ol>{periods.map((item) => <li key={item.id}><Link to={occurrenceLink(item)}><strong>{item.period_key}</strong><span className={`correspondents-status ${item.state}`}>{humanize(item.state)}</span><small>{formatDate(item.due_end)}</small></Link></li>)}</ol> : <p>No evaluated periods returned for this schedule.</p>}
-              </section>;
-            }) : <p>No schedules available for a coverage timeline.</p>}
-          </section> : null}
-          {view === 'documents' ? <section className="correspondent-documents" aria-label="All documents">
-            <h2>All documents</h2><p>These are Paperless documents, not necessarily reviewed series members.</p>
-            <label>Find documents<input type="search" value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Title, ID, type or account" /></label>
-            {documentsLoading ? <p role="status">Loading documents…</p> : documentsError ? <p>Documents are unavailable; retry in Recent documents.</p> : visibleDocuments.length ? <SourceDocumentList documents={visibleDocuments} onPreview={setPreview} /> : <p>No documents match.</p>}
-          </section> : null}
-          <section className="correspondent-recent" aria-label="Recent documents">
-            <div className="correspondent-recent-heading"><div><h2>Recent documents</h2><p>Browse and preview by document date.</p></div><Link to={`/document-views?correspondent=${sourceId}`}>View all documents</Link></div>
-            {documentsLoading || documentsSourceId !== sourceId ? <p role="status">Loading recent documents…</p> : documentsError ? <p role="alert">Documents unavailable: {documentsError} <Button onClick={() => setDocumentRevision((value) => value + 1)}>Retry documents</Button></p> : currentDocuments.length ? <SourceDocumentList documents={currentDocuments.slice(0, 3)} onPreview={setPreview} /> : <p>No documents returned.</p>}
+            <details className="correspondent-assignment" open={unassignedOpen} onToggle={(event) => setUnassignedOpen(event.currentTarget.open)}>
+              <summary>Documents not assigned to a series</summary>
+              {unassignedOpen ? documentsLoading || documentsSourceId !== sourceId ? <p role="status">Loading documents…</p> : documentsError ? <p>Documents are unavailable; retry in Recent documents.</p> :
+                <UnassignedDocuments key={sourceId} correspondentId={sourceId} documents={currentDocuments} series={series} onPreview={setPreview}
+                  onChanged={(saved, documentIds, seriesId) => { setUnassignedOpen(false); setAnalysisMessage(saved ? 'Documents assigned to the series. Membership does not confirm a period.' : null); setPeriodHandoff(saved && documentIds && seriesId ? { sourceId, documentIds, seriesId } : null); retry(); }} /> : null}
+            </details>
           </section>
-          <details className="correspondent-analysis" onToggle={(event) => setUnassignedOpen(event.currentTarget.open)}>
-            <summary><strong>Documents not assigned to a series</strong> <span>Review, assign, or undo not recurring</span></summary>
-            {unassignedOpen ? documentsLoading || documentsSourceId !== sourceId ? <p role="status">Loading documents…</p> : documentsError ? <p>Documents are unavailable; retry in Recent documents.</p> :
-              <UnassignedDocuments key={sourceId} correspondentId={sourceId} documents={currentDocuments} series={series} onPreview={setPreview}
-                onChanged={(saved, documentIds, seriesId) => { setUnassignedOpen(false); setAnalysisMessage(saved ? 'Documents assigned to the series. Membership does not confirm a period.' : null); setPeriodHandoff(saved && documentIds && seriesId ? { sourceId, documentIds, seriesId } : null); retry(); }} /> : null}
-          </details>
+          <section className="correspondent-recent" aria-label="Recent documents">
+            <div className="correspondent-recent-heading"><div><h2>Recent documents <span className="correspondent-subcount">{!documentsLoading && !documentsError && documentsSourceId === sourceId ? `${currentDocuments.length} total` : ''}</span></h2><p>Browse and preview by document date.</p></div><Link to={`/document-views?correspondent=${sourceId}`}>View all documents</Link></div>
+            {documentsLoading || documentsSourceId !== sourceId ? <p role="status">Loading recent documents…</p> : documentsError ? <p role="alert">Documents unavailable: {documentsError} <Button onClick={() => setDocumentRevision((value) => value + 1)}>Retry documents</Button></p> : currentDocuments.length ? <RecentDocumentTiles documents={currentDocuments.slice(0, 3)} series={series} activity={activity} onPreview={setPreview} /> : <p>No documents returned.</p>}
+          </section>
+          </div>
           <details ref={analysisRef} className="correspondent-analysis">
             <summary><strong>Analyze documents</strong> <span>Evidence-based or optional AI analysis</span></summary>
             <p>Every suggestion requires review.</p>
