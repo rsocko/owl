@@ -152,7 +152,6 @@ export interface DocumentExpectation {
   } | null;
   acquisition_source_id?: string | null;
   acquisition_notes?: string | null;
-  schedule_review_required?: boolean;
   evidence: {
     source: string;
     reason_codes: string[];
