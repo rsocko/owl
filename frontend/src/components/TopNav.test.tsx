@@ -2,11 +2,13 @@ import { fireEvent, render, screen } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { TopNav } from './TopNav';
+import { endpoints } from '../lib/api';
 
 describe('TopNav', () => {
   beforeEach(() => {
     vi.stubGlobal('matchMedia', vi.fn().mockReturnValue({ matches: false }));
     localStorage.clear();
+    vi.spyOn(endpoints.documentViews, 'browseCatalog').mockResolvedValue({ views: [] });
   });
 
   it('uses the user-facing Needs Review label and route', () => {
@@ -17,7 +19,7 @@ describe('TopNav', () => {
     );
 
     expect(screen.getByRole('link', { name: 'Needs Review' })).toHaveAttribute('href', '/needs-review');
-    expect(screen.queryByText('Triage')).not.toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Triage' })).toHaveAttribute('href', '/mobile-triage');
   });
 
   it('promotes Inbox and Actions to top-level workflow destinations', () => {
@@ -42,10 +44,63 @@ describe('TopNav', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'Documents' }));
 
-    expect(screen.getByRole('menuitem', { name: 'Document Views' })).toHaveAttribute(
+    expect(screen.getByRole('link', { name: 'All documents' })).toHaveAttribute(
       'href',
       '/document-views',
     );
+    expect(screen.getByRole('link', { name: 'Series' })).toHaveAttribute('href', '/series');
+    expect(screen.getByRole('link', { name: 'Correspondents' })).toHaveAttribute('href', '/correspondents-home');
+  });
+
+  it('shows pinned Paperless views and opens their saved-view URLs', async () => {
+    vi.mocked(endpoints.documentViews.browseCatalog).mockResolvedValue({ views: [
+      { id: 4, name: 'Bills', show_on_dashboard: true, show_in_sidebar: false },
+      { id: 5, name: 'Taxes', show_on_dashboard: false, show_in_sidebar: true },
+      { id: 6, name: 'Unpinned', show_on_dashboard: false, show_in_sidebar: false },
+    ] });
+    render(<MemoryRouter><TopNav /></MemoryRouter>);
+    fireEvent.click(screen.getByRole('button', { name: 'Documents' }));
+    expect(await screen.findByRole('link', { name: 'Bills' })).toHaveAttribute('href', '/document-views?saved_view=4');
+    expect(screen.getByRole('link', { name: 'Taxes' })).toHaveAttribute('href', '/document-views?saved_view=5');
+    expect(screen.queryByRole('link', { name: 'Unpinned' })).not.toBeInTheDocument();
+  });
+
+  it('shows loading and empty states and refreshes pins when reopened', async () => {
+    let finish!: (value: { views: [] }) => void;
+    vi.mocked(endpoints.documentViews.browseCatalog).mockReturnValueOnce(new Promise((resolve) => { finish = resolve; }))
+      .mockResolvedValueOnce({ views: [{ id: 8, name: 'New pin', show_on_dashboard: true, show_in_sidebar: false }] });
+    render(<MemoryRouter><TopNav /></MemoryRouter>);
+    const trigger = screen.getByRole('button', { name: 'Documents' });
+    fireEvent.click(trigger);
+    expect(screen.getByRole('status')).toHaveTextContent('Loading views');
+    finish({ views: [] });
+    expect(await screen.findByText('No pinned views.')).toBeInTheDocument();
+    fireEvent.click(trigger);
+    fireEvent.click(trigger);
+    expect(await screen.findByRole('link', { name: 'New pin' })).toHaveAttribute('href', '/document-views?saved_view=8');
+  });
+
+  it('reports unavailable pins and supports retrying a failed catalog', async () => {
+    vi.mocked(endpoints.documentViews.browseCatalog).mockRejectedValueOnce(new Error('Offline')).mockResolvedValueOnce({
+      views: [{ id: 1, name: 'Unknown', show_on_dashboard: null, show_in_sidebar: null }],
+    });
+    render(<MemoryRouter><TopNav /></MemoryRouter>);
+    fireEvent.click(screen.getByRole('button', { name: 'Documents' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('Offline');
+    fireEvent.click(screen.getByRole('button', { name: 'Retry views' }));
+    expect(await screen.findByText(/pin visibility is unavailable/)).toBeInTheDocument();
+    expect(screen.queryByText('No pinned views.')).not.toBeInTheDocument();
+  });
+
+  it('shows pinned shortcuts in the mobile menu', async () => {
+    vi.mocked(endpoints.documentViews.browseCatalog).mockResolvedValue({ views: [
+      { id: 4, name: 'Bills', show_on_dashboard: true, show_in_sidebar: false },
+    ] });
+    render(<MemoryRouter><TopNav /></MemoryRouter>);
+    fireEvent.click(screen.getByRole('button', { name: 'Open navigation menu' }));
+    const mobileMenu = document.getElementById('topnav-mobile-menu')!;
+    fireEvent.click(Array.from(mobileMenu.querySelectorAll('button')).find((button) => button.textContent === 'Documents')!);
+    expect(await screen.findByRole('link', { name: 'Bills' })).toHaveAttribute('href', '/document-views?saved_view=4');
   });
 
   it('places OCR Quality with analytics rather than operational document queues', () => {
@@ -56,9 +111,28 @@ describe('TopNav', () => {
     );
 
     fireEvent.click(screen.getByRole('button', { name: 'Analytics' }));
-    expect(screen.getByRole('menuitem', { name: 'OCR Quality' })).toHaveAttribute(
+    expect(screen.getByRole('link', { name: 'OCR Quality' })).toHaveAttribute(
       'href',
       '/ocr-quality',
     );
+  });
+
+  it('closes a dropdown with Escape and returns focus to its trigger', () => {
+    render(<MemoryRouter><TopNav /></MemoryRouter>);
+    const trigger = screen.getByRole('button', { name: 'Documents' });
+    fireEvent.click(trigger);
+    fireEvent.keyDown(document, { key: 'Escape' });
+    expect(trigger).toHaveAttribute('aria-expanded', 'false');
+    expect(trigger).toHaveFocus();
+  });
+
+  it('allows the active mobile group to be collapsed', () => {
+    render(<MemoryRouter initialEntries={['/series']}><TopNav /></MemoryRouter>);
+    fireEvent.click(screen.getByRole('button', { name: 'Open navigation menu' }));
+    const mobileMenu = document.getElementById('topnav-mobile-menu')!;
+    const trigger = mobileMenu.querySelector('button[aria-expanded]') as HTMLButtonElement;
+    expect(trigger).toHaveAttribute('aria-expanded', 'true');
+    fireEvent.click(trigger);
+    expect(trigger).toHaveAttribute('aria-expanded', 'false');
   });
 });
