@@ -3,6 +3,7 @@ import { Link } from 'react-router-dom';
 import { api, endpoints } from '../lib/api';
 import { humanize, type DocumentSeries, type SeriesAnalysisResult, type SourceDocument } from '../lib/documentSources';
 import { SourceDocumentList } from './SourceDocumentEvidence';
+import HistoricalPeriodAnalysis from './HistoricalPeriodAnalysis';
 import { SourceSeriesAIAnalysis, type SourceSeriesAIProposal } from './SourceSeriesAIAnalysis';
 import { Button } from './ui';
 
@@ -145,6 +146,7 @@ export default function CorrespondentAnalysis({ correspondentId, documents, seri
   const [decisionBusy, setDecisionBusy] = useState(false);
   const decisionBase = `/api/sources/${correspondentId}/series-analysis`;
   const mounted = useRef(true);
+  const seriesAnalysisRef = useRef<HTMLElement>(null);
   useEffect(() => {
     mounted.current = true;
     return () => { mounted.current = false; };
@@ -295,7 +297,10 @@ export default function CorrespondentAnalysis({ correspondentId, documents, seri
       {recoveryError ? <p role="alert">{recoveryError}</p> : null}
       {pending ? <Button disabled={setupBusy} onClick={() => void sendSetup(pending)}>{setupBusy ? 'Saving…' : 'Retry same setup'}</Button> : null}
     </section> : null}
-    <section aria-label="Evidence-based analysis">
+    <HistoricalPeriodAnalysis correspondentId={correspondentId} documents={documents} onPreview={onPreview}
+      seriesReviewDisabled={decisionDisabled || proposal !== null}
+      onReviewSeries={(ids) => { setScope('selected'); setSelected(ids); setResult(null); setResultScope(null); setError(null); seriesAnalysisRef.current?.focus(); }} />
+    <section aria-label="Evidence-based analysis" ref={seriesAnalysisRef} tabIndex={-1}>
       <h3>Evidence-based analysis</h3>
       <p>Choose the documents to examine. Suggestions do not change series membership or coverage.</p>
       <fieldset className="analysis-fields" disabled={decisionDisabled}>

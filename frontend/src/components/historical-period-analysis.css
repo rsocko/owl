@@ -1,0 +1,105 @@
+.historical-analysis {
+  border-bottom: 1px solid var(--border);
+  padding-bottom: 1.25rem;
+  margin-bottom: 1.25rem;
+  min-width: 0;
+}
+
+.historical-analysis p {
+  max-width: 75ch;
+  overflow-wrap: anywhere;
+}
+
+.historical-fields,
+.historical-document-list {
+  border: 0;
+  margin: 0 0 .75rem;
+  padding: 0;
+  min-width: 0;
+}
+
+.historical-fields label {
+  display: grid;
+  gap: .3rem;
+  font-size: .85rem;
+  font-weight: 700;
+}
+
+.historical-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: .5rem;
+}
+
+.historical-filter-row {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 12rem), 1fr));
+  gap: .75rem;
+  margin-top: .75rem;
+}
+
+.historical-fields input,
+.historical-fields select {
+  min-width: 0;
+  max-width: 100%;
+}
+
+.historical-fields input[type="date"],
+.historical-fields input[type="search"],
+.historical-fields select {
+  min-height: 2.4rem;
+  padding: .5rem;
+  border: 1px solid var(--border);
+  border-radius: .4rem;
+  color: var(--text);
+  background: var(--card);
+  font: inherit;
+}
+
+.historical-preview {
+  margin-top: 1rem;
+  padding-top: .75rem;
+  border-top: 1px solid var(--border);
+}
+
+.historical-document-list {
+  display: grid;
+  gap: .5rem;
+  max-height: 20rem;
+  overflow: auto;
+}
+
+.historical-document-list label {
+  display: flex;
+  align-items: flex-start;
+  gap: .6rem;
+  padding: .5rem;
+  border: 1px solid var(--border);
+  border-radius: .4rem;
+  overflow-wrap: anywhere;
+}
+
+.historical-document-list input {
+  flex: 0 0 auto;
+  margin-top: .25rem;
+}
+
+.historical-document-list span,
+.historical-document-list small {
+  display: block;
+}
+
+.historical-document-list small {
+  color: var(--text-muted);
+}
+
+.historical-result {
+  padding: .75rem 0;
+  border-top: 1px solid var(--border);
+  overflow-wrap: anywhere;
+}
+
+.historical-result h5,
+.historical-result p {
+  margin: .25rem 0;
+}

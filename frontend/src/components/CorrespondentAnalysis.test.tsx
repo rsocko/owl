@@ -39,6 +39,49 @@ beforeEach(() => {
 });
 
 describe('Correspondent analysis integration', () => {
+  it('passes the historical selection into series review without starting analysis or changing membership', async () => {
+    mocks.post.mockImplementation((path: string) => {
+      if (path.endsWith('/preview')) return Promise.resolve({ documents, truncated: false });
+      if (path.endsWith('/analyze')) return Promise.resolve({ results: [{
+        document_id: 2, status: 'ambiguous', candidates: [], analyzed_at: '2026-03-01',
+        input_revision: 'v1', source_revision: 'v1', ai_status: 'unavailable', ocr_truncated: false, model_input_truncated: false,
+      }], failures: [], retry_document_ids: [2], complete: false });
+      return Promise.resolve(scopedResult);
+    });
+    renderAnalysis();
+    fireEvent.click(screen.getByRole('button', { name: 'Preview scope' }));
+    await screen.findByText('Review scope');
+    fireEvent.click(within(screen.getByRole('group', { name: 'Documents included in analysis' })).getByRole('checkbox', { name: /Reviewed statement/ }));
+    fireEvent.click(screen.getByRole('button', { name: 'Analyze 1 selected' }));
+    await screen.findByText('Review period evidence');
+    fireEvent.click(screen.getByRole('button', { name: 'Use these documents for series review' }));
+    expect(screen.getByLabelText('Analysis scope')).toHaveValue('selected');
+    expect(within(screen.getByRole('region', { name: 'Evidence-based analysis' })).getByRole('checkbox', { name: 'Select Unassigned statement' })).toBeChecked();
+    expect(mocks.post).toHaveBeenCalledTimes(2);
+    expect(mocks.add).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: 'Analyze evidence' }));
+    await waitFor(() => expect(mocks.post).toHaveBeenCalledWith('/api/sources/7/series-analysis', { scope: 'selected', document_ids: [2] }));
+  });
+
+  it('does not replace the series scope while a series analysis is in flight', async () => {
+    mocks.post.mockImplementation((path: string) => {
+      if (path.endsWith('/preview')) return Promise.resolve({ documents, truncated: false });
+      if (path.endsWith('/analyze')) return Promise.resolve({ results: [{
+        document_id: 1, status: 'ambiguous', candidates: [], analyzed_at: '2026-03-01',
+        input_revision: 'v1', source_revision: 'v1', ai_status: 'disabled', ocr_truncated: false, model_input_truncated: false,
+      }], failures: [], retry_document_ids: [], complete: true });
+      return new Promise(() => {});
+    });
+    renderAnalysis();
+    fireEvent.click(screen.getByRole('button', { name: 'Preview scope' }));
+    await screen.findByText('Review scope');
+    fireEvent.click(screen.getByRole('button', { name: 'Analyze 2 selected' }));
+    await screen.findByText('Review period evidence');
+    fireEvent.click(screen.getByRole('button', { name: 'Analyze evidence' }));
+    expect(screen.getByRole('button', { name: 'Use these documents for series review' })).toBeDisabled();
+    expect(screen.getByText(/Finish the current series action/)).toBeInTheDocument();
+  });
+
   it('dismisses only the original suggestion with its exact selected scope, then reanalyzes', async () => {
     let dismissed = false;
     mocks.get.mockImplementation((path: string) => Promise.resolve(path.includes('ai-disclosure') ? { disclosure: 'Disclosure' } : path.endsWith('candidate-dismissals') && dismissed ? [{ suggestion_key: 'candidate', kind: 'statement', series_discriminator: 'Checking', document_ids: [2] }] : []));
