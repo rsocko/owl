@@ -7,11 +7,10 @@ import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { ApiError, endpoints } from '../lib/api';
 import { correspondentTarget } from '../lib/routeTargets';
-import type { DocumentSource, PaperlessCorrespondentSettings } from '../lib/documentSources';
+import { matchingAlgorithms, type DocumentSource, type PaperlessCorrespondentSettings } from '../lib/documentSources';
 import { Button } from './ui';
 import CorrespondentWebsiteLookup from './CorrespondentWebsiteLookup';
 
-const algorithms = ['Disabled', 'Any word', 'All words', 'Exact', 'Regular expression', 'Fuzzy', 'Automatic'];
 type LocalDraft = { category: string; website: string; icon: string | null };
 type PaperlessDraft = Pick<PaperlessCorrespondentSettings, 'name' | 'match' | 'matching_algorithm' | 'is_insensitive'>;
 
@@ -34,10 +33,12 @@ function paperlessDraft(settings: PaperlessCorrespondentSettings): PaperlessDraf
   return { name: settings.name, match: settings.match, matching_algorithm: settings.matching_algorithm, is_insensitive: settings.is_insensitive };
 }
 
-export default function CorrespondentSettings({ source, onSaved, onReload }: {
+export default function CorrespondentSettings({ source, onSaved, onReload, onBusyChange, initialEditing = false }: {
   source: DocumentSource;
   onSaved: (source: DocumentSource) => void;
   onReload: () => void;
+  onBusyChange?: (busy: boolean) => void;
+  initialEditing?: boolean;
 }) {
   const [baseline, setBaseline] = useState(source);
   const [local, setLocal] = useState(() => localDraft(source));
@@ -45,8 +46,9 @@ export default function CorrespondentSettings({ source, onSaved, onReload }: {
   const [paperlessValue, setPaperlessValue] = useState<PaperlessDraft | null>(null);
   const [paperlessError, setPaperlessError] = useState('');
   const [revision, setRevision] = useState(0);
-  const [editing, setEditing] = useState(false);
+  const [editing, setEditing] = useState(initialEditing);
   const [busy, setBusy] = useState(false);
+  const [lookupBusy, setLookupBusy] = useState(false);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
   const [localLocked, setLocalLocked] = useState(false);
@@ -56,6 +58,8 @@ export default function CorrespondentSettings({ source, onSaved, onReload }: {
   const [iconError, setIconError] = useState('');
   const [syncFailed, setSyncFailed] = useState(false);
   const [iconFile, setIconFile] = useState<File | null>(null);
+
+  useEffect(() => { onBusyChange?.(busy || lookupBusy); }, [busy, lookupBusy, onBusyChange]);
 
   useEffect(() => {
     let active = true;
@@ -172,7 +176,7 @@ export default function CorrespondentSettings({ source, onSaved, onReload }: {
 
   return <div className="correspondent-settings-editor">
     <div className="correspondent-settings-heading"><div><h2>Correspondent settings</h2>
-      <p>{source.category ?? 'Uncategorized'} · {paperless ? `Matching: ${algorithms[paperless.matching_algorithm]}` : paperlessError ? 'Matching unavailable' : 'Loading matching settings…'}</p>
+      <p>{source.category ?? 'Uncategorized'} · {paperless ? `Matching: ${matchingAlgorithms[paperless.matching_algorithm] ?? 'Unknown'}` : paperlessError ? 'Matching unavailable' : 'Loading matching settings…'}</p>
       {source.website_url ? <p><a href={source.website_url} target="_blank" rel="noreferrer">Open website</a></p> : null}
     </div>{!editing ? <Button onClick={() => { setBaseline(source); setLocal(localDraft(source)); setPaperlessValue(paperless ? paperlessDraft(paperless) : null); setEditing(true); setNotice(''); setError(''); setIconError(''); }}>Edit settings</Button> : null}</div>
     {paperlessError ? <p role="alert">Paperless settings unavailable: {paperlessError} <Button disabled={busy} onClick={() => setRevision((value) => value + 1)}>Retry Paperless settings</Button></p> : null}
@@ -194,7 +198,7 @@ export default function CorrespondentSettings({ source, onSaved, onReload }: {
       {paperless && paperlessValue ? <fieldset disabled={busy || !paperless.writes_enabled || remoteLocked}>
         <legend>Filing and matching</legend>
         <label>Name<input value={paperlessValue.name} maxLength={500} required onChange={(event) => setPaperlessValue({ ...paperlessValue, name: event.target.value })} /></label>
-        <label>Document matching<select value={paperlessValue.matching_algorithm} onChange={(event) => setPaperlessValue({ ...paperlessValue, matching_algorithm: Number(event.target.value) })}>{algorithms.map((label, index) => <option value={index} key={label}>{label}</option>)}</select></label>
+        <label>Document matching<select value={paperlessValue.matching_algorithm} onChange={(event) => setPaperlessValue({ ...paperlessValue, matching_algorithm: Number(event.target.value) })}>{matchingAlgorithms.map((label, index) => <option value={index} key={label}>{label}</option>)}</select></label>
         <label>Match text<input value={paperlessValue.match} maxLength={255} onChange={(event) => setPaperlessValue({ ...paperlessValue, match: event.target.value })} /></label>
         <label className="correspondent-settings-check"><input type="checkbox" checked={paperlessValue.is_insensitive} onChange={(event) => setPaperlessValue({ ...paperlessValue, is_insensitive: event.target.checked })} /> Case-insensitive matching</label>
       </fieldset> : null}
@@ -206,6 +210,6 @@ export default function CorrespondentSettings({ source, onSaved, onReload }: {
       {remoteLocked ? <Button type="button" onClick={() => setRevision((value) => value + 1)}>Reload Paperless settings (discard Paperless draft)</Button> : null}
       <div className="correspondent-category-actions"><Button type="submit" variant="primary" disabled={busy || localLocked || remoteLocked}>{busy ? 'Saving…' : 'Save settings'}</Button><Button type="button" disabled={busy || localLocked || remoteLocked} onClick={() => { setEditing(false); setPickerOpen(false); setPickerConsent(false); setError(''); }}>Cancel</Button></div>
     </form> : null}
-    <CorrespondentWebsiteLookup source={source} disabled={editing || busy} onSaved={onSaved} onReload={onReload} />
+    <CorrespondentWebsiteLookup source={source} disabled={editing || busy} onSaved={onSaved} onReload={onReload} onBusyChange={setLookupBusy} />
   </div>;
 }

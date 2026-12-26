@@ -65,6 +65,8 @@ export interface PaperlessCorrespondentSettings {
   writes_enabled: boolean;
 }
 
+export const matchingAlgorithms = ['Disabled', 'Any word', 'All words', 'Exact', 'Regular expression', 'Fuzzy', 'Automatic'];
+
 export interface DocumentSeries {
   id: string;
   source_correspondent_id: number;
