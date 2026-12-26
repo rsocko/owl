@@ -660,7 +660,14 @@
   padding: .5rem;
   border: 1px solid var(--border);
   border-radius: var(--radius-sm);
+}
+
+.intake-series-period label.intake-period-option {
   cursor: pointer;
+}
+
+.intake-series-period .intake-period-suggested {
+  border-color: var(--accent);
 }
 
 .intake-period-option:has(input:checked) {
