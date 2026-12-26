@@ -1,6 +1,7 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { ApiError } from '../lib/api';
 import GuidedSeriesSetup from './GuidedSeriesSetup';
 
 const mocks = vi.hoisted(() => ({
@@ -196,5 +197,95 @@ describe('Guided series setup', () => {
     expect(await screen.findByText('Series saved')).toBeInTheDocument();
     expect(mocks.getSeriesSetup).toHaveBeenCalledWith('request-1');
     expect(mocks.setupSeries).not.toHaveBeenCalled();
+  });
+
+  it('proposes groups, leaves uncertain evidence unassigned, and saves each series separately', async () => {
+    mocks.documents.mockResolvedValue([
+      { id: 1, title: 'Checking', created: '2026-10-31', document_type: 'Statement', tags: [], account_identifier_display: '4821' },
+      { id: 3, title: 'Savings', created: '2026-10-30', document_type: 'Statement', tags: [], account_identifier_display: '1394' },
+      { id: 4, title: 'Unclear', created: '2026-10-29', document_type: null, tags: [] },
+    ]);
+    mocks.setupSeries.mockResolvedValueOnce({ series: { id: 'checking' } }).mockRejectedValueOnce(new Error('Connection lost')).mockResolvedValueOnce({ series: { id: 'savings' } });
+    renderSetup();
+    fireEvent.change(await screen.findByLabelText('What document do you expect?'), { target: { value: 'Statements' } });
+    fireEvent.change(screen.getByLabelText('What should happen?'), { target: { value: 'none' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Find possible matches' }));
+    for (const title of ['Checking', 'Savings', 'Unclear']) fireEvent.click(screen.getByRole('checkbox', { name: `Select ${title}` }));
+    fireEvent.click(screen.getByRole('button', { name: 'Propose separate series' }));
+    expect(screen.getByText(/1 document is unassigned/)).toBeInTheDocument();
+    const checking = screen.getByRole('region', { name: 'Proposal Harbor Bank Statement 4821' });
+    expect(within(checking).getByRole('button', { name: /Review settings/ })).toBeDisabled();
+    fireEvent.click(within(checking).getByRole('checkbox'));
+    fireEvent.click(within(checking).getByRole('button', { name: /Review settings/ }));
+    fireEvent.click(screen.getByRole('button', { name: 'Create series' }));
+    expect(await screen.findByText('Created ·')).toBeInTheDocument();
+    expect(mocks.setupSeries).toHaveBeenCalledTimes(1);
+    expect(mocks.setupSeries.mock.calls[0][0].series).toEqual(expect.objectContaining({ name: 'Harbor Bank Statement 4821', document_ids: [1] }));
+    const savings = screen.getByRole('region', { name: 'Proposal Harbor Bank Statement 1394' });
+    fireEvent.click(within(savings).getByRole('checkbox'));
+    fireEvent.click(within(savings).getByRole('button', { name: /Review settings/ }));
+    fireEvent.click(screen.getByRole('button', { name: 'Create series' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('Connection lost');
+    fireEvent.click(screen.getByRole('button', { name: 'Retry the same request' }));
+    await waitFor(() => expect(screen.getAllByText('Created ·')).toHaveLength(2));
+    expect(mocks.setupSeries.mock.calls[1][0]).toEqual(mocks.setupSeries.mock.calls[2][0]);
+    expect(mocks.setupSeries.mock.calls[1][0].series.document_ids).toEqual([3]);
+  });
+
+  it('allows manual assignment and invalidates group review when membership changes', async () => {
+    renderSetup();
+    fireEvent.change(await screen.findByLabelText('What document do you expect?'), { target: { value: 'Records' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Find possible matches' }));
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Select Checking statement' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Propose separate series' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Add a group' }));
+    fireEvent.change(screen.getByLabelText('Series name'), { target: { value: 'My records' } });
+    fireEvent.change(screen.getByLabelText(/Checking statement · Account unresolved/), { target: { value: 'manual:1' } });
+    fireEvent.click(screen.getByRole('checkbox', { name: /I reviewed this group/ }));
+    expect(screen.getByRole('button', { name: 'Review settings for My records' })).toBeEnabled();
+    fireEvent.change(screen.getByLabelText(/Checking statement · Account unresolved/), { target: { value: '' } });
+    expect(screen.getByRole('button', { name: 'Review settings for My records' })).toBeDisabled();
+  });
+
+  it('recovers an uncertain proposal save with remaining groups intact', async () => {
+    sessionStorage.setItem('guided-series-request:41', JSON.stringify({
+      requestId: 'request-1', body: { request_id: 'request-1' },
+      proposal: { groupId: 'one', selected: [1], sourceActivated: false, groups: [
+        { id: 'one', name: 'One', kind: 'statement', documentIds: [1], reviewed: true },
+        { id: 'two', name: 'Two', kind: 'statement', documentIds: [], reviewed: false },
+      ] },
+    }));
+    mocks.getSeriesSetup.mockResolvedValue({ series: { id: 'saved-one' } });
+    renderSetup();
+    fireEvent.click(await screen.findByRole('button', { name: 'Check saved result' }));
+    expect(await screen.findByRole('link', { name: 'View series' })).toHaveAttribute('href', '/coverage/series/saved-one');
+    expect(screen.getByRole('region', { name: 'Proposal Two' })).toBeInTheDocument();
+    expect(mocks.setupSeries).not.toHaveBeenCalled();
+  });
+
+  it('keeps already created groups visible after a later save is rejected', async () => {
+    mocks.documents.mockResolvedValue([
+      { id: 1, title: 'Checking', created: '2026-10-31', document_type: 'Statement', tags: [], account_identifier_display: '4821' },
+      { id: 3, title: 'Savings', created: '2026-10-30', document_type: 'Statement', tags: [], account_identifier_display: '1394' },
+    ]);
+    mocks.setupSeries.mockResolvedValueOnce({ series: { id: 'checking' } }).mockRejectedValueOnce(new ApiError('Membership changed', 400));
+    renderSetup();
+    fireEvent.change(await screen.findByLabelText('What document do you expect?'), { target: { value: 'Statements' } });
+    fireEvent.change(screen.getByLabelText('What should happen?'), { target: { value: 'none' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Find possible matches' }));
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Select Checking' }));
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Select Savings' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Propose separate series' }));
+    for (const account of ['4821', '1394']) {
+      const group = screen.getByRole('region', { name: `Proposal Harbor Bank Statement ${account}` });
+      fireEvent.click(within(group).getByRole('checkbox'));
+      fireEvent.click(within(group).getByRole('button', { name: /Review settings/ }));
+      fireEvent.click(screen.getByRole('button', { name: 'Create series' }));
+      if (account === '4821') await screen.findByText('Created ·');
+    }
+    expect(await screen.findByRole('alert')).toHaveTextContent('Membership changed');
+    fireEvent.click(screen.getByRole('button', { name: 'Back' }));
+    expect(screen.getByRole('link', { name: 'View series' })).toHaveAttribute('href', '/coverage/series/checking');
+    expect(screen.getByRole('region', { name: 'Proposal Harbor Bank Statement 1394' })).toBeInTheDocument();
   });
 });
