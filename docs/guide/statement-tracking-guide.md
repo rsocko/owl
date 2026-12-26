@@ -240,6 +240,21 @@ other reviews. Sort by due date or type within each group, and expand **Preview
 evidence** on an item to inspect its documents. On-demand payee suggestions are
 under **Tyrion relationships**, separate from the attention count.
 
+Open a Tyrion relationship by its account or obligation label. Reviewed series
+and schedules are linked only from saved relationship records. An active,
+reviewed account without a linked series or applicable no-document decision can
+offer **Start series**. The wizard shows the selected account and can prioritize
+documents with the same masked ending; that ending does not identify an account.
+Document selection and monitoring require separate confirmation. Series setup
+does not link the relationship: return to its review and select the saved series
+to link it explicitly. This account describes the documents and is separate from
+the **Paid From** funding account in series settings.
+
+To opt out for one signal, open it and save **No document relationship**. This
+does not change the correspondent's overall disposition or delete any series or
+schedules. A correspondent-wide **No series expected** decision separately
+suppresses account setup prompts for that correspondent.
+
 Correspondent settings combine OWL's category, website, and icon with
 Paperless's name and automatic-matching settings. Paperless changes require
 write access and a fresh settings revision; another writer can still change
