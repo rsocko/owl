@@ -9,7 +9,6 @@ export default function CorrespondentPayeeSuggestions({ correspondentId, onCount
   correspondentId: number;
   onCountChange: (count: number | null) => void;
 }) {
-  const [token, setToken] = useState('');
   const [suggestions, setSuggestions] = useState<PayeeSuggestion[] | null>(null);
   const [dismissed, setDismissed] = useState<Array<{ candidate_id: string; basis: 'name_only' | 'linked_account'; display_hint: string }>>([]);
   const [sourceUpdatedAt, setSourceUpdatedAt] = useState('');
@@ -24,16 +23,16 @@ export default function CorrespondentPayeeSuggestions({ correspondentId, onCount
 
   function clear() {
     generation.current += 1;
-    setToken(''); setSuggestions(null); setDismissed([]); setLimited(false); setSourceUpdatedAt(''); setDecisions({}); setError(''); setNotice('');
+    setSuggestions(null); setDismissed([]); setLimited(false); setSourceUpdatedAt(''); setDecisions({}); setError(''); setNotice('');
     setBusy(false); onCountChange(null);
   }
 
   async function load() {
-    if (!token.trim() || busy) return;
+    if (busy) return;
     const request = ++generation.current;
     setBusy(true); setError(''); setNotice('');
     try {
-      const result = await endpoints.documentSources.payeeSuggestions(correspondentId, token.trim());
+      const result = await endpoints.documentSources.payeeSuggestions(correspondentId);
       if (request !== generation.current) return;
       setSuggestions(result.suggestions); setDismissed(result.dismissed); setSourceUpdatedAt(result.source_updated_at);
       setLimited(result.limited); onCountChange(result.suggestions.length);
@@ -50,7 +49,7 @@ export default function CorrespondentPayeeSuggestions({ correspondentId, onCount
     const request = ++generation.current;
     setBusy(true); setError(''); setNotice('');
     try {
-      await endpoints.documentSources.confirmPayeeSuggestion(correspondentId, item.id, token.trim(), {
+      await endpoints.documentSources.confirmPayeeSuggestion(correspondentId, item.id, {
         source_as_of: item.source_as_of, reviewed_at: item.reviewed_at, source_updated_at: sourceUpdatedAt,
         basis: item.basis, document_decision: decision || null,
       });
@@ -69,10 +68,10 @@ export default function CorrespondentPayeeSuggestions({ correspondentId, onCount
     const request = ++generation.current;
     setBusy(true); setError(''); setNotice('');
     try {
-      if (restore) await endpoints.documentSources.restorePayeeSuggestion(correspondentId, item.candidate_id, token.trim(), item.basis);
-      else await endpoints.documentSources.dismissPayeeSuggestion(correspondentId, item.candidate_id, token.trim(), item.basis);
+      if (restore) await endpoints.documentSources.restorePayeeSuggestion(correspondentId, item.candidate_id, item.basis);
+      else await endpoints.documentSources.dismissPayeeSuggestion(correspondentId, item.candidate_id, item.basis);
       if (request !== generation.current) return;
-      const result = await endpoints.documentSources.payeeSuggestions(correspondentId, token.trim());
+      const result = await endpoints.documentSources.payeeSuggestions(correspondentId);
       if (request !== generation.current) return;
       setSuggestions(result.suggestions); setDismissed(result.dismissed); setSourceUpdatedAt(result.source_updated_at);
       setLimited(result.limited); onCountChange(result.suggestions.length);
@@ -85,11 +84,7 @@ export default function CorrespondentPayeeSuggestions({ correspondentId, onCount
 
   return <details onToggle={(event) => { if (!event.currentTarget.open) clear(); }}>
     <summary>Review Tyrion payee suggestions</summary>
-    <p>Payee review uses the Mission Control API token. It stays in this browser tab until you close this section and is sent only to this OWL server.</p>
-    <label>Mission Control API token <input type="password" autoComplete="off" value={token} disabled={busy}
-      onChange={(event) => { setToken(event.target.value); setSuggestions(null); setDismissed([]); setLimited(false); setNotice(''); onCountChange(null); }} /></label>
-    <Button disabled={busy || !token.trim()} onClick={() => void load()}>Load payee suggestions</Button>
-    {token ? <Button disabled={busy} onClick={clear}>Clear access</Button> : null}
+    <Button disabled={busy} onClick={() => void load()}>Load payee suggestions</Button>
     {busy ? <p role="status">Loading or saving payee review…</p> : null}
     {error ? <p role="alert">Payee review unavailable: {error}</p> : null}
     {notice ? <p role="status">{notice}</p> : null}

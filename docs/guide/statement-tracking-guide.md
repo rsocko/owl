@@ -240,9 +240,8 @@ automatic lookup is skipped when an icon is already set.
 The overview groups coverage, action, saved series-analysis, and possible
 payment reviews by urgency. Counts may be partial while data loads or a source
 is unavailable; review each item in its linked workflow. Payment suggestions
-do not complete actions. The optional Tyrion payee review requires the Mission
-Control API token. The token stays in the browser component until it is closed
-or cleared and is sent only to this OWL server. Name-only matches are low
+do not complete actions. The optional Tyrion payee review uses the payee snapshot
+previously synchronized into OWL. Name-only matches are low
 confidence; account-linked matches also require confirmation. Choose whether
 documents are expected if that decision is unknown. Dismiss false matches or
 restore them later; new linked-account evidence can resurface a previously
