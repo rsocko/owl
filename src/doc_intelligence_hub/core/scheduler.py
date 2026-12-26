@@ -73,6 +73,18 @@ DEFAULT_SCHEDULES: dict[str, dict[str, Any]] = {
         "body": {"limit": 5},
         "enabled": False,
     },
+    "payment_scan_drain": {
+        "cron": "* * * * *",
+        "endpoint": "/api/payment-reconciliation/v2/force-scans/drain",
+        "method": "POST",
+        "enabled": True,
+    },
+    "historical_payment_scan_drain": {
+        "cron": "* * * * *",
+        "endpoint": "/api/payment-reconciliation/v2/historical-scans/drain",
+        "method": "POST",
+        "enabled": True,
+    },
     "eob_matching": {
         "cron": "0 10 * * *",
         "endpoint": "/api/eob/run",

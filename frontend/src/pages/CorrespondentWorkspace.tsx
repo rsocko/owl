@@ -8,6 +8,7 @@ import CorrespondentActivity from '../components/CorrespondentActivity';
 import UnassignedDocuments from '../components/UnassignedDocuments';
 import CorrespondentSettings, { CorrespondentIcon } from '../components/CorrespondentSettings';
 import CorrespondentPayeeSuggestions from '../components/CorrespondentPayeeSuggestions';
+import CorrespondentAttentionList, { type AttentionItem } from '../components/CorrespondentAttentionList';
 import { Button } from '../components/ui';
 import { endpoints } from '../lib/api';
 import { formatDate, humanize, matchingAlgorithms, type CorrespondentActivity as Activity, type CoverageOccurrence, type DocumentExpectation, type DocumentSeries, type DocumentSource, type ExternalSignal, type PaperlessCorrespondentSettings, type SeriesAnalysisResult, type SourceDocument } from '../lib/documentSources';
@@ -130,7 +131,6 @@ export default function CorrespondentWorkspace() {
   const [activityState, setActivityState] = useState<{ sourceId: number; activity: Activity | null; error: string | null } | null>(null);
   const [signalsState, setSignalsState] = useState<{ sourceId: number; signals: ExternalSignal[] | null; error: string | null } | null>(null);
   const [signalsRevision, setSignalsRevision] = useState(0);
-  const [payeeCount, setPayeeCount] = useState<number | null>(null);
   const [analysisState, setAnalysisState] = useState<{ sourceId: number; result: SeriesAnalysisResult | null; error: string | null } | null>(null);
   const [analysisRevision, setAnalysisRevision] = useState(0);
   const [settingsOpen, setSettingsOpen] = useState(false);
@@ -163,7 +163,6 @@ export default function CorrespondentWorkspace() {
   useEffect(() => {
     setAnalysisMessage(null);
     setPeriodHandoff(null);
-    setPayeeCount(null);
     setSettingsOpen(false);
   }, [sourceId]);
 
@@ -261,13 +260,16 @@ export default function CorrespondentWorkspace() {
   const unresolvedSignals = currentSignals?.signals?.filter((signal) => signal.active && signal.relationship?.resolution === 'unresolved') ?? [];
   const currentAnalysis = analysisState?.sourceId === sourceId ? analysisState : null;
   const seriesSuggestions = currentAnalysis?.result?.suggestions ?? [];
-  const attentionCount = (source?.review_state === 'needs_review' ? 1 : 0) + reviewSchedules.length + unscheduledSeries.length + actionItems.length + payments.length + standaloneActions.length + unresolvedSignals.length + seriesSuggestions.length + (payeeCount ?? 0);
+  const renderEvidence = (samples: SourceDocument[], status: string) => samples.length ? <details className="correspondent-attention-evidence">
+    <summary>Preview evidence ({samples.length})</summary>
+    <SourceDocumentList documents={samples} onPreview={setPreview} getStatus={() => status} />
+  </details> : null;
   const renderOccurrence = (item: CoverageOccurrence) => {
     const policy = policies.find((candidate) => candidate.id === item.expectation_id);
     const linked = series.find((candidate) => candidate.id === policy?.series_id);
     const proposedDocument = currentDocuments.find((document) => document.id === item.pending_document_id);
     return <div key={item.id}><div className="correspondent-attention-line"><span><span className={`correspondents-status ${item.state}`}>{humanize(item.state)}</span> {linked ? `${linked.name} · ` : ''}{item.expectation_name} · {item.period_key}{item.pending_document_id != null ? ` · Pending proposal: Paperless #${item.pending_document_id}` : ''}</span><Link to={occurrenceLink(item)}>Inspect {item.expectation_name} · {item.period_key}</Link></div>
-      {proposedDocument ? <SourceDocumentList documents={[proposedDocument]} onPreview={setPreview} getStatus={() => 'Proposed evidence · not confirmed for this period'} /> : null}
+      {proposedDocument ? renderEvidence([proposedDocument], 'Proposed evidence · not confirmed for this period') : null}
     </div>;
   };
   const renderAction = (action: typeof actions[number]) => <div className="correspondent-attention-line" key={`action:${action.action_id}`}>
@@ -280,9 +282,53 @@ export default function CorrespondentWorkspace() {
     return <div key={`payment:${payment.action_id ?? `document:${payment.document_id}`}`}>
       <div className="correspondent-attention-line"><span><span className="correspondents-status review">Possible payment</span> Unconfirmed · {paymentAction ? `${paymentAction.title} · ` : ''}document #{payment.document_id}{paymentAction?.due_date ? ` · Due ${formatDate(paymentAction.due_date)}` : ''} · {payment.candidate_count} {payment.candidate_count === 1 ? 'match' : 'matches'}</span>
         {payment.action_id ? <Link to={`/actions/${payment.action_id}`}>Review payment action</Link> : <Link to={`/document-views/${payment.document_id}?reviewPayment=1`}>Review payment</Link>}</div>
-      {paymentDocument ? <SourceDocumentList documents={[paymentDocument]} onPreview={setPreview} getStatus={() => 'Possible payment · unconfirmed'} /> : null}
+      {paymentDocument ? renderEvidence([paymentDocument], 'Possible payment · unconfirmed') : null}
     </div>;
   };
+  const coverageItem = (item: CoverageOccurrence, urgent: boolean): AttentionItem => ({
+    id: `coverage:${item.id}`, type: 'Coverage', dueDate: item.due_end, urgent, content: renderOccurrence(item),
+  });
+  const actionItem = (item: typeof actions[number], urgent: boolean): AttentionItem => ({
+    id: `action:${item.action_id}`, type: 'Action', dueDate: item.due_date, urgent, content: renderAction(item),
+  });
+  const paymentItem = (item: typeof payments[number], urgent: boolean): AttentionItem => ({
+    id: `payment:${item.action_id ?? `document:${item.document_id}`}`, type: 'Payment',
+    dueDate: actions.find((action) => action.action_id === item.action_id)?.due_date,
+    urgent, content: renderPayment(item),
+  });
+  const attentionItems: AttentionItem[] = [
+    ...urgentItems.map((item) => coverageItem(item, true)),
+    ...urgentActions.map((item) => actionItem(item, true)),
+    ...urgentPayments.map((item) => paymentItem(item, true)),
+    ...(source?.review_state === 'needs_review' ? [{
+      id: 'correspondent', type: 'Correspondent',
+      content: <div className="correspondent-attention-line"><span>Correspondent review · {source.reopen_reasons.length ? source.reopen_reasons.map(humanize).join(', ') : 'Manual review'}</span><a href="#correspondent-decision" onClick={(event) => jumpTo(event, 'correspondent-decision')}>Review correspondent</a></div>,
+    }] : []),
+    ...reviewSchedules.map((policy): AttentionItem => ({
+      id: `schedule:${policy.id}`, type: 'Schedule',
+      content: <div className="correspondent-attention-line"><span><span className="correspondents-status review">Review schedule</span> {series.find((item) => item.id === policy.series_id)?.name ?? (policy.series_id ? 'Linked series unavailable' : 'No reviewed series')} · {policy.name} · {policy.schedule_review_required ? 'Needs schedule review' : policy.status === 'suggested' ? 'Suggested schedule' : 'Needs reviewed series'}</span><Link to={scheduleLink(sourceId, policy, series.some((item) => item.id === policy.series_id))}>Review {policy.name}</Link></div>,
+    })),
+    ...unscheduledSeries.map((item): AttentionItem => ({
+      id: `series:${item.id}`, type: 'Schedule',
+      content: <div className="correspondent-attention-line"><span><span className="correspondents-status review">No active schedule</span> {item.name}</span><Link to={`/coverage/series/${encodeURIComponent(item.id)}/settings`}>{policies.some((policy) => policy.series_id === item.id) ? 'Review schedules for' : 'Configure'} {item.name}</Link></div>,
+    })),
+    ...otherCoverageItems.map((item) => coverageItem(item, false)),
+    ...reviewActions.map((item) => actionItem(item, false)),
+    ...reviewPayments.map((item) => paymentItem(item, false)),
+    ...unresolvedSignals.map((signal): AttentionItem => ({
+      id: `signal:${signal.id}`, type: 'Relationship',
+      content: <div className="correspondent-attention-line"><span><span className="correspondents-status review">Relationship review</span> {signal.relationship?.safe_label || signal.display_hint} · unresolved</span><Link to={`${correspondentTarget(sourceId)}/relationships?signal=${encodeURIComponent(signal.id)}`}>Review relationship</Link></div>,
+    })),
+    ...seriesSuggestions.map((suggestion): AttentionItem => {
+      const samples = suggestion.sample_document_ids.map((id) => currentDocuments.find((document) => document.id === id) ?? currentAnalysis?.result?.documents.find((document) => document.id === id)).filter((document): document is SourceDocument => Boolean(document));
+      return {
+        id: `series-suggestion:${suggestion.suggestion_key}`, type: 'Series suggestion',
+        content: <><div className="correspondent-attention-line"><span><span className="correspondents-status review">Possible series</span> {humanize(suggestion.kind)} · {suggestion.document_ids.length} documents · {suggestion.evidence.reason_codes.map(humanize).join(', ') || 'Shared document evidence'} · last analyzed {formatDate(currentAnalysis?.result?.analyzed_at)}</span>
+          <Button onClick={() => openAnalysis(suggestion)}>Review possible series</Button></div>
+          {renderEvidence(samples.slice(0, 2), 'Suggested evidence · not confirmed')}</>,
+      };
+    }),
+  ];
 
   return <div className="correspondents-page correspondent-detail">
     <Link to="/correspondents-home">Back to correspondents</Link>
@@ -296,37 +342,21 @@ export default function CorrespondentWorkspace() {
       <nav className="correspondent-overview" aria-label="Correspondent overview">
         <Link to={`/document-views?correspondent=${sourceId}`}><strong>{documentsLoading || documentsSourceId !== sourceId ? '—' : documentsError ? 'Unavailable' : currentDocuments.length}</strong><span>Documents</span>{dateRange && !documentsError ? <small><CalendarDays size={14} aria-hidden="true" /> {dateRange}</small> : null}</Link>
         <a href="#correspondent-series" onClick={(event) => jumpTo(event, 'correspondent-series', true)}><strong>{series.length}</strong><span>Reviewed series</span></a>
-        <a href="#correspondent-attention" onClick={(event) => jumpTo(event, 'correspondent-attention')}><strong>{attentionCount}</strong><span>Needs attention</span><small>{coverageError ? 'Partial · coverage unavailable' : 'Partial count · see details'}</small></a>
+        <a href="#correspondent-attention" onClick={(event) => jumpTo(event, 'correspondent-attention')}><strong>{attentionItems.length}</strong><span>Needs attention</span><small>{coverageError ? 'Partial · coverage unavailable' : 'Partial count · see details'}</small></a>
         <a href="#correspondent-relationships" onClick={(event) => jumpTo(event, 'correspondent-relationships')}><strong>{currentSignals?.signals ? currentSignals.signals.length : '—'}</strong><span>Tyrion relationships</span><small>{currentSignals?.error ? 'Unavailable' : currentSignals?.signals ? 'Associated signals' : 'Loading…'}</small></a>
       </nav>
       <div className="correspondent-workspace">
         <div className="correspondent-workspace-primary">
           <section className="correspondent-attention" aria-label="Items needing attention" id="correspondent-attention">
             <h2>Needs attention</h2>
-            {urgentItems.length || urgentActions.length || urgentPayments.length ? <section aria-label="Due or missing"><h3>Due or missing</h3>{urgentItems.map(renderOccurrence)}{urgentActions.map(renderAction)}{urgentPayments.map(renderPayment)}</section> : null}
-            {otherCoverageItems.length || source.review_state === 'needs_review' || reviewSchedules.length || unscheduledSeries.length || reviewPayments.length || reviewActions.length || unresolvedSignals.length || seriesSuggestions.length ? <section aria-label="Review"><h3>Review</h3>
-            {source.review_state === 'needs_review' ? <div className="correspondent-attention-line"><span>Correspondent review · {source.reopen_reasons.length ? source.reopen_reasons.map(humanize).join(', ') : 'Manual review'}</span><a href="#correspondent-decision" onClick={(event) => jumpTo(event, 'correspondent-decision')}>Review correspondent</a></div> : null}
-            {reviewSchedules.map((policy) => <div className="correspondent-attention-line" key={`schedule:${policy.id}`}><span><span className="correspondents-status review">Review schedule</span> {series.find((item) => item.id === policy.series_id)?.name ?? (policy.series_id ? 'Linked series unavailable' : 'No reviewed series')} · {policy.name} · {policy.schedule_review_required ? 'Needs schedule review' : policy.status === 'suggested' ? 'Suggested schedule' : 'Needs reviewed series'}</span><Link to={scheduleLink(sourceId, policy, series.some((item) => item.id === policy.series_id))}>Review {policy.name}</Link></div>)}
-            {unscheduledSeries.map((item) => <div className="correspondent-attention-line" key={`series:${item.id}`}><span><span className="correspondents-status review">No active schedule</span> {item.name}</span><Link to={`/coverage/series/${encodeURIComponent(item.id)}/settings`}>{policies.some((policy) => policy.series_id === item.id) ? 'Review schedules for' : 'Configure'} {item.name}</Link></div>)}
-            {otherCoverageItems.map(renderOccurrence)}
-            {reviewActions.map(renderAction)}
-            {reviewPayments.map(renderPayment)}
-            {unresolvedSignals.map((signal) => <div className="correspondent-attention-line" key={`signal:${signal.id}`}><span><span className="correspondents-status review">Relationship review</span> {signal.relationship?.safe_label || signal.display_hint} · unresolved</span><Link to={`${correspondentTarget(sourceId)}/relationships?signal=${encodeURIComponent(signal.id)}`}>Review relationship</Link></div>)}
-            {seriesSuggestions.map((suggestion) => {
-              const samples = suggestion.sample_document_ids.map((id) => currentDocuments.find((document) => document.id === id) ?? currentAnalysis?.result?.documents.find((document) => document.id === id)).filter((document): document is SourceDocument => Boolean(document));
-              return <div key={`series-suggestion:${suggestion.suggestion_key}`}>
-                <div className="correspondent-attention-line"><span><span className="correspondents-status review">Possible series</span> {humanize(suggestion.kind)} · {suggestion.document_ids.length} documents · {suggestion.evidence.reason_codes.map(humanize).join(', ') || 'Shared document evidence'} · last analyzed {formatDate(currentAnalysis?.result?.analyzed_at)}</span>
-                  <Button onClick={() => openAnalysis(suggestion)}>Review possible series</Button></div>
-                {samples.length ? <SourceDocumentList documents={samples.slice(0, 2)} onPreview={setPreview} getStatus={() => 'Suggested evidence · not confirmed'} /> : null}
-              </div>;
-            })}
-            </section> : null}
+            <CorrespondentAttentionList key={sourceId} items={attentionItems} />
             {currentSignals?.error ? <p>Relationship attention is unavailable.</p> : null}
             {activityState?.sourceId === sourceId && activityState.error ? <p>Action and payment attention is unavailable; retry in Recent activity.</p> : null}
             {currentAnalysis?.error ? <p>Saved series suggestions unavailable: {currentAnalysis.error} <Button onClick={() => setDocumentRevision((value) => value + 1)}>Retry suggestions</Button></p> : null}
-            <CorrespondentPayeeSuggestions key={sourceId} correspondentId={sourceId} onCountChange={setPayeeCount} />
-            {!coverageError && !attentionCount && currentSignals?.signals && activity && currentAnalysis && !currentAnalysis.error ? <p>No actionable items shown from the loaded sources. Other activity may exist.</p> : null}
-            <p>Pending actions and unconfirmed payment matches are grouped with coverage and linked relationship reviews. Evidence may be stale. Membership does not fulfill a period.</p>
+            {!coverageError && !attentionItems.length && currentSignals?.signals && activity && currentAnalysis && !currentAnalysis.error ? <p>No actionable items shown from the loaded sources. Other activity may exist.</p> : null}
+            <details className="activity-details"><summary>About attention items</summary>
+              <p>Pending actions and unconfirmed payment matches are grouped with coverage and linked relationship reviews. Evidence may be stale. Membership does not fulfill a period.</p>
+            </details>
           </section>
           <div className="correspondent-tabs" id="correspondent-series" role="group" aria-label="Correspondent workspace">
             {(['series', 'timeline', 'documents'] as const).map((tab) => <button key={tab} type="button" aria-pressed={view === tab} onClick={() => setView(tab)}>{tab === 'documents' ? 'All documents' : humanize(tab)}</button>)}
@@ -397,6 +427,7 @@ export default function CorrespondentWorkspace() {
               {currentSignals.signals.map((signal) => <li key={signal.id}>{signal.relationship?.safe_label || signal.display_hint} · {signal.kind === 'accountStatementCandidate' ? 'Account' : 'Obligation'} · {humanize(signal.relationship?.resolution ?? 'unresolved')} · {signal.active ? 'Active evidence' : 'Inactive evidence'}{signal.relationship?.expectation_ids.length ? ` · ${signal.relationship.expectation_ids.length} linked schedules` : ' · Correspondent context'}</li>)}
             </ul> : <p>No associated Tyrion account or obligation was returned for this correspondent.</p>}
             <p>Relationship records are context, not payment confirmation. <Link to={`${correspondentTarget(sourceId)}/relationships`}>Review this correspondent's relationships</Link></p>
+            <CorrespondentPayeeSuggestions key={sourceId} correspondentId={sourceId} />
           </section>
           <section className="correspondent-activity" aria-label="Latest activity">
             <CorrespondentActivity key={sourceId} correspondentId={sourceId} sourceEvidenceAt={source.last_evidence_at}
