@@ -35,8 +35,9 @@ describe('Correspondents', () => {
     render(<MemoryRouter><Correspondents /></MemoryRouter>);
     expect(await screen.findByText('Checking')).toBeInTheDocument();
     expect(screen.getByText('2 schedules · 1 due or missing')).toBeInTheDocument();
-    expect(screen.getByRole('link', { name: /Review Monthly statement/ })).toHaveAttribute('href', '/sources/1/expectations/new?expectation=p1&series=s1');
-    expect(screen.getByRole('link', { name: /Review Annual statement/ })).toHaveAttribute('href', '/sources/1/expectations/new?expectation=p2&series=s1');
+    expect(screen.getByRole('link', { name: /Review Monthly statement/ })).toHaveAttribute('href', '/coverage/series/s1/settings');
+    expect(screen.getByRole('link', { name: /Review Annual statement/ })).toHaveAttribute('href', '/coverage/series/s1/settings');
+    expect(screen.getByRole('link', { name: 'Standalone notice' })).toHaveAttribute('href', '/sources/1/series/review/p3');
     expect(screen.getByText(/Schedule without a reviewed series/)).toBeInTheDocument();
     expect(screen.queryByText('Old Shop')).not.toBeInTheDocument();
     fireEvent.change(screen.getByLabelText('Show correspondents'), { target: { value: 'not_expected' } });

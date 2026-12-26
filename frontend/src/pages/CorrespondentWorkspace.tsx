@@ -28,7 +28,7 @@ function SeriesBlock({ series, policies, occurrences, coverageError }: {
     {policies.length ? <ul className="correspondent-schedules">{policies.map((policy) => <li key={policy.id}>
       <div><strong>{policy.name}</strong><span>{humanize(policy.status)} · {policy.cadence ? humanize(policy.cadence.frequency) : humanize(policy.expectation_mode)} · {policy.monitoring_mode === 'none' ? 'Monitoring off' : `${humanize(policy.monitoring_mode)} monitoring`}</span></div>
       <Link to={scheduleLink(series.source_correspondent_id, policy)}>Review schedule</Link>
-    </li>)}</ul> : <p>No schedule configured. <Link to={`/sources/${series.source_correspondent_id}/expectations/new?series=${encodeURIComponent(series.id)}`}>Configure schedule</Link></p>}
+    </li>)}</ul> : <p>No schedule configured. <Link to={`/coverage/series/${encodeURIComponent(series.id)}/settings`}>Configure schedule</Link></p>}
     {coverageError ? <p>Coverage unavailable.</p> : issues.length ? <ul className="correspondent-issues">{issues.map((item) => <li key={item.id}>
       <span className={`correspondents-status ${item.state}`}>{humanize(item.state)}</span>
       <span>{item.expectation_name} · {item.period_key}</span><Link to={occurrenceLink(item)}>Inspect</Link>
@@ -81,7 +81,7 @@ export default function CorrespondentWorkspace() {
     {!loading && !error && source ? <>
       <header className="correspondents-header correspondent-detail-header">
         <div><h1>{source.current_name}</h1><p>{source.review_state === 'needs_review' ? 'Correspondent review needed' : humanize(source.disposition ?? 'Reviewed')} · Paperless #{source.correspondent_id}</p></div>
-        <div className="correspondents-links"><Link to={`/sources/${sourceId}`}>Open source review</Link><Link to={`/sources/${sourceId}/expectations/new`}>Set up a schedule</Link></div>
+        <div className="correspondents-links"><Link to={`/sources/${sourceId}`}>Open source review</Link><Link to={`/sources/${sourceId}/series/new`}>Set up a series</Link></div>
       </header>
       <section className="correspondent-attention" aria-label="Items needing attention">
         <h2>Needs attention</h2>

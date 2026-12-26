@@ -53,7 +53,8 @@ export function isActionable(item: CoverageOccurrence) {
 }
 
 export function scheduleLink(sourceId: number, expectation: DocumentExpectation) {
-  const query = new URLSearchParams({ expectation: expectation.id });
-  if (expectation.series_id) query.set('series', expectation.series_id);
-  return `/sources/${sourceId}/expectations/new?${query}`;
+  if (expectation.series_id) {
+    return `/coverage/series/${encodeURIComponent(expectation.series_id)}/settings`;
+  }
+  return `/sources/${sourceId}/series/review/${encodeURIComponent(expectation.id)}`;
 }
