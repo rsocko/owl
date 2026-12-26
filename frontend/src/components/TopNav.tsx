@@ -1,6 +1,7 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { Link, NavLink, useLocation } from 'react-router-dom';
-import { FileText, Menu, Moon, Sun, X } from 'lucide-react';
+import { ChevronDown, ChevronRight, FileText, Menu, Moon, Sun, X } from 'lucide-react';
 import { useTheme } from '../hooks/useTheme';
 import { endpoints } from '../lib/api';
 import GlobalDocumentSearch from './GlobalDocumentSearch';
@@ -24,9 +25,9 @@ const NAV_ENTRIES: NavEntry[] = [
   { to: '/actions', label: 'Actions' },
   { to: '/needs-review', label: 'Needs Review' },
   {
-    label: 'Documents',
+    label: 'Browse',
     items: [
-      { to: '/document-views', label: 'All documents' },
+      { to: '/document-views', label: 'Documents' },
       { to: '/series', label: 'Series' },
       { to: '/correspondents-home', label: 'Correspondents' },
       { to: '/attention', label: 'All attention' },
@@ -62,6 +63,89 @@ function isNavGroup(entry: NavEntry): entry is NavGroup {
 }
 
 type PinnedView = { id: number; name: string; show_on_dashboard?: boolean | null; show_in_sidebar?: boolean | null };
+
+function DocumentShortcuts({ onNavigate, active, mobile, portalTarget }: {
+  onNavigate: () => void;
+  active: boolean;
+  mobile: boolean;
+  portalTarget: HTMLElement | null;
+}) {
+  const [open, setOpen] = useState(false);
+  const [position, setPosition] = useState({ left: 0, top: 0 });
+  const rowRef = useRef<HTMLDivElement>(null);
+  const flyoutRef = useRef<HTMLDivElement>(null);
+  const toggleRef = useRef<HTMLButtonElement>(null);
+  const submenuId = useId();
+
+  useLayoutEffect(() => {
+    if (!open || mobile) return;
+    const updatePosition = () => {
+      const rect = rowRef.current?.getBoundingClientRect();
+      if (!rect) return;
+      const width = Math.min(240, window.innerWidth - 16);
+      const height = Math.min(flyoutRef.current?.getBoundingClientRect().height ?? 0, window.innerHeight - 16);
+      setPosition({
+        left: rect.right + width <= window.innerWidth - 8 ? rect.right : Math.max(8, rect.left - width),
+        top: Math.max(8, Math.min(rect.top, window.innerHeight - height - 8)),
+      });
+    };
+    updatePosition();
+    const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(updatePosition);
+    if (flyoutRef.current) observer?.observe(flyoutRef.current);
+    window.addEventListener('resize', updatePosition);
+    window.addEventListener('scroll', updatePosition, true);
+    return () => {
+      window.removeEventListener('resize', updatePosition);
+      window.removeEventListener('scroll', updatePosition, true);
+      observer?.disconnect();
+    };
+  }, [open, mobile]);
+
+  const submenu = <div ref={flyoutRef} id={submenuId}
+    className={mobile ? 'topnav-document-submenu' : 'topnav-document-flyout'}
+    style={mobile ? undefined : { left: position.left, top: position.top }}
+    onKeyDown={(event) => {
+      if (event.key === 'ArrowLeft' && !mobile) {
+        event.preventDefault();
+        event.stopPropagation();
+        setOpen(false);
+        toggleRef.current?.focus();
+      }
+    }}>
+      <Link to="/document-views" className="topnav-link" onClick={onNavigate}>All documents</Link>
+      <PinnedViewShortcuts onNavigate={onNavigate} />
+    </div>;
+  return <div className="topnav-documents" ref={rowRef}
+    onMouseEnter={() => { if (!mobile) setOpen(true); }}
+    onMouseLeave={() => {
+      if (!mobile && !rowRef.current?.contains(document.activeElement) && !flyoutRef.current?.contains(document.activeElement)) setOpen(false);
+    }}
+    onBlur={(event) => {
+      if (!mobile && !event.currentTarget.contains(event.relatedTarget) && !flyoutRef.current?.contains(event.relatedTarget)) setOpen(false);
+    }}
+    onKeyDown={(event) => {
+      if (event.key === 'Escape' && open) {
+        event.preventDefault();
+        event.stopPropagation();
+        setOpen(false);
+        toggleRef.current?.focus();
+      } else if (event.key === 'ArrowRight' && !mobile) {
+        event.preventDefault();
+        setOpen(true);
+        window.requestAnimationFrame(() => flyoutRef.current?.querySelector<HTMLAnchorElement>('a')?.focus());
+      }
+    }}>
+    <div className="topnav-documents-row">
+      <Link to="/document-views" className={`topnav-link ${active ? 'active' : ''}`} onClick={onNavigate}>Documents</Link>
+      <button ref={toggleRef} type="button" className="topnav-documents-toggle"
+        aria-label="Document shortcuts" aria-expanded={open} aria-controls={open ? submenuId : undefined}
+        onClick={() => setOpen((current) => !current)}>
+        {mobile ? <ChevronDown size={16} aria-hidden="true" /> : <ChevronRight size={16} aria-hidden="true" />}
+      </button>
+    </div>
+    {open && (mobile ? submenu : portalTarget ? createPortal(submenu, portalTarget) : null)}
+  </div>;
+}
 
 function PinnedViewShortcuts({ onNavigate }: { onNavigate: () => void }) {
   const location = useLocation();
@@ -217,7 +301,9 @@ export function TopNav() {
               </button>
               {isOpen ? (
                 <div className="topnav-dropdown">
-                  {entry.items.map((item, index) => (
+                  {entry.items.map((item) => item.to === '/document-views' ? (
+                    <DocumentShortcuts key={item.to} onNavigate={closeMenus} active={isItemActive(item)} mobile={false} portalTarget={navRef.current} />
+                  ) : (
                     <div key={item.to}>
                     <Link
                       to={item.to}
@@ -227,7 +313,6 @@ export function TopNav() {
                     >
                       {item.label}
                     </Link>
-                    {entry.label === 'Documents' && index === 0 ? <PinnedViewShortcuts onNavigate={closeMenus} /> : null}
                     </div>
                   ))}
                 </div>
@@ -298,7 +383,9 @@ export function TopNav() {
                   </button>
                   {isExpanded ? (
                     <div className="topnav-mobile-submenu">
-                      {entry.items.map((item, index) => (
+                      {entry.items.map((item) => item.to === '/document-views' ? (
+                        <DocumentShortcuts key={item.to} onNavigate={closeMenus} active={isItemActive(item)} mobile portalTarget={navRef.current} />
+                      ) : (
                         <div key={item.to}>
                         <Link
                           to={item.to}
@@ -308,7 +395,6 @@ export function TopNav() {
                         >
                           {item.label}
                         </Link>
-                        {entry.label === 'Documents' && index === 0 ? <PinnedViewShortcuts onNavigate={closeMenus} /> : null}
                         </div>
                       ))}
                     </div>

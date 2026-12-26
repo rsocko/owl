@@ -1,4 +1,4 @@
-import { fireEvent, render, screen } from '@testing-library/react';
+import { fireEvent, render, screen, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { TopNav } from './TopNav';
@@ -42,7 +42,10 @@ describe('TopNav', () => {
       </MemoryRouter>,
     );
 
-    fireEvent.click(screen.getByRole('button', { name: 'Documents' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Browse' }));
+    expect(screen.queryByRole('link', { name: 'All documents' })).not.toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Documents' })).toHaveAttribute('href', '/document-views');
+    fireEvent.click(screen.getByRole('button', { name: 'Document shortcuts' }));
 
     expect(screen.getByRole('link', { name: 'All documents' })).toHaveAttribute(
       'href',
@@ -59,7 +62,8 @@ describe('TopNav', () => {
       { id: 6, name: 'Unpinned', show_on_dashboard: false, show_in_sidebar: false },
     ] });
     render(<MemoryRouter><TopNav /></MemoryRouter>);
-    fireEvent.click(screen.getByRole('button', { name: 'Documents' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Browse' }));
+    fireEvent.mouseEnter(screen.getByRole('link', { name: 'Documents' }));
     expect(await screen.findByRole('link', { name: 'Bills' })).toHaveAttribute('href', '/document-views?saved_view=4');
     expect(screen.getByRole('link', { name: 'Taxes' })).toHaveAttribute('href', '/document-views?saved_view=5');
     expect(screen.queryByRole('link', { name: 'Unpinned' })).not.toBeInTheDocument();
@@ -70,13 +74,15 @@ describe('TopNav', () => {
     vi.mocked(endpoints.documentViews.browseCatalog).mockReturnValueOnce(new Promise((resolve) => { finish = resolve; }))
       .mockResolvedValueOnce({ views: [{ id: 8, name: 'New pin', show_on_dashboard: true, show_in_sidebar: false }] });
     render(<MemoryRouter><TopNav /></MemoryRouter>);
-    const trigger = screen.getByRole('button', { name: 'Documents' });
+    const trigger = screen.getByRole('button', { name: 'Browse' });
     fireEvent.click(trigger);
+    fireEvent.click(screen.getByRole('button', { name: 'Document shortcuts' }));
     expect(screen.getByRole('status')).toHaveTextContent('Loading views');
     finish({ views: [] });
     expect(await screen.findByText('No pinned views.')).toBeInTheDocument();
     fireEvent.click(trigger);
     fireEvent.click(trigger);
+    fireEvent.click(screen.getByRole('button', { name: 'Document shortcuts' }));
     expect(await screen.findByRole('link', { name: 'New pin' })).toHaveAttribute('href', '/document-views?saved_view=8');
   });
 
@@ -85,7 +91,8 @@ describe('TopNav', () => {
       views: [{ id: 1, name: 'Unknown', show_on_dashboard: null, show_in_sidebar: null }],
     });
     render(<MemoryRouter><TopNav /></MemoryRouter>);
-    fireEvent.click(screen.getByRole('button', { name: 'Documents' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Browse' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Document shortcuts' }));
     expect(await screen.findByRole('alert')).toHaveTextContent('Offline');
     fireEvent.click(screen.getByRole('button', { name: 'Retry views' }));
     expect(await screen.findByText(/pin visibility is unavailable/)).toBeInTheDocument();
@@ -99,7 +106,9 @@ describe('TopNav', () => {
     render(<MemoryRouter><TopNav /></MemoryRouter>);
     fireEvent.click(screen.getByRole('button', { name: 'Open navigation menu' }));
     const mobileMenu = document.getElementById('topnav-mobile-menu')!;
-    fireEvent.click(Array.from(mobileMenu.querySelectorAll('button')).find((button) => button.textContent === 'Documents')!);
+    fireEvent.click(Array.from(mobileMenu.querySelectorAll('button')).find((button) => button.textContent === 'Browse')!);
+    expect(within(mobileMenu).getByRole('link', { name: 'Documents' })).toHaveAttribute('href', '/document-views');
+    fireEvent.click(within(mobileMenu).getByRole('button', { name: 'Document shortcuts' }));
     expect(await screen.findByRole('link', { name: 'Bills' })).toHaveAttribute('href', '/document-views?saved_view=4');
   });
 
@@ -119,11 +128,35 @@ describe('TopNav', () => {
 
   it('closes a dropdown with Escape and returns focus to its trigger', () => {
     render(<MemoryRouter><TopNav /></MemoryRouter>);
-    const trigger = screen.getByRole('button', { name: 'Documents' });
+    const trigger = screen.getByRole('button', { name: 'Browse' });
     fireEvent.click(trigger);
     fireEvent.keyDown(document, { key: 'Escape' });
     expect(trigger).toHaveAttribute('aria-expanded', 'false');
     expect(trigger).toHaveFocus();
+  });
+
+  it('opens the document flyout with the keyboard and closes it without closing Browse', async () => {
+    render(<MemoryRouter><TopNav /></MemoryRouter>);
+    fireEvent.click(screen.getByRole('button', { name: 'Browse' }));
+    const documents = screen.getByRole('link', { name: 'Documents' });
+    fireEvent.keyDown(documents, { key: 'ArrowRight' });
+    const allDocuments = await screen.findByRole('link', { name: 'All documents' });
+    expect(allDocuments.closest('.topnav-document-flyout')).toBeInTheDocument();
+    fireEvent.keyDown(allDocuments, { key: 'Escape' });
+    expect(screen.queryByRole('link', { name: 'All documents' })).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Browse' })).toHaveAttribute('aria-expanded', 'true');
+    expect(screen.getByRole('button', { name: 'Document shortcuts' })).toHaveFocus();
+  });
+
+  it('keeps the flyout open when moving from Documents to its shortcuts', async () => {
+    render(<MemoryRouter><TopNav /></MemoryRouter>);
+    fireEvent.click(screen.getByRole('button', { name: 'Browse' }));
+    const documents = screen.getByRole('link', { name: 'Documents' });
+    fireEvent.mouseEnter(documents);
+    const allDocuments = await screen.findByRole('link', { name: 'All documents' });
+    fireEvent.mouseLeave(documents.closest('.topnav-documents')!, { relatedTarget: allDocuments });
+    fireEvent.mouseDown(allDocuments);
+    expect(screen.getByRole('link', { name: 'All documents' })).toBeInTheDocument();
   });
 
   it('allows the active mobile group to be collapsed', () => {
