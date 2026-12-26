@@ -9,13 +9,12 @@ from datetime import date, datetime
 from typing import Annotated, Literal
 
 import httpx
-from fastapi import APIRouter, BackgroundTasks, Depends, Query, Request, Response
+from fastapi import APIRouter, BackgroundTasks, Query, Request, Response
 
 from doc_intelligence_hub.api.routers import (
     load_statement_config_from_request,
     make_paperless_client,
     raise_api_error,
-    require_mission_control_auth,
 )
 from doc_intelligence_hub.core.extractors.account_numbers import (
     extract_account_numbers,
@@ -2084,7 +2083,6 @@ async def list_external_signals(
 
 @router.get(
     "/sources/{correspondent_id}/payee-suggestions",
-    dependencies=[Depends(require_mission_control_auth)],
 )
 async def list_source_payee_suggestions(request: Request, correspondent_id: int) -> dict:
     source_database = _database(request)
@@ -2116,7 +2114,6 @@ async def list_source_payee_suggestions(request: Request, correspondent_id: int)
 @router.post(
     "/sources/{correspondent_id}/payee-suggestions/{candidate_id}/dismiss",
     status_code=204,
-    dependencies=[Depends(require_mission_control_auth)],
 )
 async def dismiss_source_payee_suggestion(
     request: Request, correspondent_id: int, candidate_id: str, body: SourcePayeeSuggestionDismiss
@@ -2144,7 +2141,6 @@ async def dismiss_source_payee_suggestion(
 
 @router.delete(
     "/sources/{correspondent_id}/payee-suggestions/{candidate_id}/dismiss/{basis}",
-    dependencies=[Depends(require_mission_control_auth)],
 )
 async def restore_source_payee_suggestion(
     request: Request,
@@ -2165,7 +2161,6 @@ async def restore_source_payee_suggestion(
 
 @router.post(
     "/sources/{correspondent_id}/payee-suggestions/{candidate_id}/confirm",
-    dependencies=[Depends(require_mission_control_auth)],
 )
 async def confirm_source_payee_suggestion(
     request: Request, correspondent_id: int, candidate_id: str, body: SourcePayeeSuggestionConfirm

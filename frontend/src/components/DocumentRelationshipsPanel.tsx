@@ -1634,7 +1634,7 @@ export default function DocumentRelationshipsPanel({
                   </Button>
                 </div>
               ) : null}
-              <a href={`#/sources/${seriesContext.correspondent_id}`}>Manage series in Sources</a>
+              <a href={currentSeries ? `#/coverage/series/${encodeURIComponent(currentSeries.id)}` : `#/correspondents-home/${seriesContext.correspondent_id}`}>Open {currentSeries ? 'series details' : 'correspondent workspace'}</a>
             </details>
           </>
         )}

@@ -6,6 +6,7 @@ import { DynamicIcon, iconNames } from 'lucide-react/dynamic';
 import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { ApiError, endpoints } from '../lib/api';
+import { correspondentTarget } from '../lib/routeTargets';
 import type { DocumentSource, PaperlessCorrespondentSettings } from '../lib/documentSources';
 import { Button } from './ui';
 import CorrespondentWebsiteLookup from './CorrespondentWebsiteLookup';
@@ -175,7 +176,7 @@ export default function CorrespondentSettings({ source, onSaved, onReload }: {
       {source.website_url ? <p><a href={source.website_url} target="_blank" rel="noreferrer">Open website</a></p> : null}
     </div>{!editing ? <Button onClick={() => { setBaseline(source); setLocal(localDraft(source)); setPaperlessValue(paperless ? paperlessDraft(paperless) : null); setEditing(true); setNotice(''); setError(''); setIconError(''); }}>Edit settings</Button> : null}</div>
     {paperlessError ? <p role="alert">Paperless settings unavailable: {paperlessError} <Button disabled={busy} onClick={() => setRevision((value) => value + 1)}>Retry Paperless settings</Button></p> : null}
-    {paperless && paperless.name !== source.current_name ? <p>Paperless calls this correspondent “{paperless.name}”, but OWL has “{source.current_name}”. <Link to="/sources">Sync sources</Link> to update OWL.</p> : null}
+    {paperless && paperless.name !== source.current_name ? <p>Paperless calls this correspondent “{paperless.name}”, but OWL has “{source.current_name}”. Use Sync Paperless in <Link to={correspondentTarget()}>Correspondents</Link> to update OWL.</p> : null}
     {notice ? <p role="status">{notice}</p> : null}
     {editing ? <form onSubmit={(event) => { event.preventDefault(); void save(); }}>
       <fieldset disabled={busy || localLocked}>
@@ -201,7 +202,7 @@ export default function CorrespondentSettings({ source, onSaved, onReload }: {
       <p>Paperless settings affect future matching. OWL checks for changes before saving, but Paperless does not provide an atomic update.</p>
       {error ? <p role="alert">{error}</p> : null}
       {localLocked && !syncFailed ? <Button type="button" onClick={onReload}>Reload correspondent (discard draft)</Button> : null}
-      {syncFailed ? <Link to="/sources">Open source review to sync</Link> : null}
+      {syncFailed ? <Link to={correspondentTarget()}>Open Correspondents to sync</Link> : null}
       {remoteLocked ? <Button type="button" onClick={() => setRevision((value) => value + 1)}>Reload Paperless settings (discard Paperless draft)</Button> : null}
       <div className="correspondent-category-actions"><Button type="submit" variant="primary" disabled={busy || localLocked || remoteLocked}>{busy ? 'Saving…' : 'Save settings'}</Button><Button type="button" disabled={busy || localLocked || remoteLocked} onClick={() => { setEditing(false); setPickerOpen(false); setPickerConsent(false); setError(''); }}>Cancel</Button></div>
     </form> : null}

@@ -89,7 +89,7 @@ export default function CorrespondentLifecycle({ source, onChanged }: {
     }
   }
 
-  return <section className="correspondent-lifecycle" aria-label="Correspondent decision">
+  return <section id="correspondent-decision" className="correspondent-lifecycle" aria-label="Correspondent decision">
     <h2>Correspondent decision</h2>
     <p>{source.disposition ? humanize(source.disposition) : 'No disposition recorded'} · {source.review_state === 'needs_review' ? 'Review needed' : 'Review completed'}</p>
     {source.disposition === 'waiting_for_history' && source.waiting_revisit_date ? <p>Revisit on {source.waiting_revisit_date}. {source.waiting_monitoring_enabled ? 'Existing monitoring remains active where eligible.' : 'Monitoring remains off until configured.'}</p> : null}

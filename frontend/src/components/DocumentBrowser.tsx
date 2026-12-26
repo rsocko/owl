@@ -653,7 +653,7 @@ export default function DocumentBrowser({ viewMetadata = {} }: { viewMetadata?: 
             ? <p>Paperless pin visibility is unavailable; all saved views are still listed below.</p> : null}
           {renderViewOptions()}
           <h3>Browse by</h3>
-          <Link className="browser-rail-item" to="/sources">Correspondents</Link>
+          <Link className="browser-rail-item" to="/correspondents-home">Correspondents</Link>
           <Link className="browser-rail-settings" to="/settings#view-groups">Manage view groups in Settings</Link>
         </> : !catalogError ? <p role="status">Loading views…</p> : null}
         </div>
@@ -828,7 +828,7 @@ export default function DocumentBrowser({ viewMetadata = {} }: { viewMetadata?: 
                 {attention.includes(document.id) ? <p className="browser-attention">Needs attention · Open OWL action</p> : null}
                 {ocrIndicators.attention.has(document.id) ? <p className="browser-attention">OCR needs review</p> : null}
                 <p>{document.created || 'Date not set'}{document.document_type ? ` · ${names.types.get(document.document_type) || `Type #${document.document_type}`}` : ''}</p>
-                {document.correspondent ? <Link to={`/sources/${document.correspondent}`}>{names.correspondents.get(document.correspondent) || `Correspondent #${document.correspondent}`}</Link> : null}
+                {document.correspondent ? <Link to={`/correspondents-home/${document.correspondent}`}>{names.correspondents.get(document.correspondent) || `Correspondent #${document.correspondent}`}</Link> : null}
                 {paidTag ? <p>PAID tag in Paperless</p> : paidField ? <p>Paid · Paperless field</p> : null}
                 {fields.map((field) => (
                   <p key={`${field.label}-${String(field.value)}`}>{field.label}: {field.label === 'Amount'

@@ -70,7 +70,7 @@ export default function GlobalDocumentSearch() {
       <div className="global-document-suggestions" aria-label="Search suggestions">
         {error ? <p role="status">{error}</p> : null}
         {documents.length ? <><strong>Documents</strong>{documents.map((item) => <Link key={item.id} to={`/document-views/${item.id}`} onClick={() => setQuery('')}>{item.name}</Link>)}</> : null}
-        {correspondents.length ? <><strong>Correspondents</strong>{correspondents.map((item) => <Link key={item.id} to={`/sources/${item.id}`} onClick={() => setQuery('')}>{item.name}</Link>)}</> : null}
+        {correspondents.length ? <><strong>Correspondents</strong>{correspondents.map((item) => <Link key={item.id} to={`/correspondents-home/${item.id}`} onClick={() => setQuery('')}>{item.name}</Link>)}</> : null}
       </div> : null}
   </div>;
 }

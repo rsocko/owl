@@ -30,8 +30,8 @@ describe('canonicalActionTarget', () => {
     })).toBe('/actions?action=306&status=pending');
   });
 
-  it('redirects legacy correspondent URLs to canonical Document Sources deep links', () => {
-    expect(legacySourceTarget('41', '?mode=review')).toBe('/sources/41?mode=review');
-    expect(legacySourceTarget(undefined, '?q=bank')).toBe('/sources?q=bank');
+  it('redirects legacy correspondent URLs to the workspace and directory', () => {
+    expect(legacySourceTarget('41', '?mode=review')).toBe('/correspondents-home/41?mode=review');
+    expect(legacySourceTarget(undefined, '?q=bank')).toBe('/correspondents-home?q=bank');
   });
 });
