@@ -1,5 +1,5 @@
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import { MemoryRouter, Route, Routes } from 'react-router-dom';
+import { Link, MemoryRouter, Route, Routes } from 'react-router-dom';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import CorrespondentWorkspace from './CorrespondentWorkspace';
 
@@ -123,7 +123,7 @@ describe('Correspondent workspace', () => {
     expect(within(attention).getByRole('link', { name: 'Inspect' })).toHaveAttribute('href', '/coverage?occurrence=o1');
     expect(screen.getByText('Annual statement')).toBeInTheDocument();
     expect(screen.getByText('Standalone notice')).toBeInTheDocument();
-    expect(await screen.findByText(/Latest document by document date/)).toHaveTextContent('Unassigned notice');
+    expect(await screen.findByRole('button', { name: 'View Unassigned notice' })).toBeInTheDocument();
   });
 
   it('shows actual periods and allows real document previews', async () => {
@@ -141,7 +141,7 @@ describe('Correspondent workspace', () => {
 
   it('exposes selected-document analysis from the real document list', async () => {
     renderWorkspace();
-    await screen.findByText(/Latest document by document date/);
+    await screen.findByRole('button', { name: 'View Unassigned notice' });
     fireEvent.click(screen.getByText('Analyze documents'));
     expect(await screen.findByText('Selected OCR excerpts may be sent to a configured provider.')).toBeInTheDocument();
     expect(screen.getByRole('checkbox', { name: /Select Unassigned notice \(#102\)/ })).toBeInTheDocument();
@@ -168,12 +168,24 @@ describe('Correspondent workspace', () => {
     });
     renderWorkspace();
     const activity = await screen.findByRole('region', { name: 'Latest activity' });
-    expect(await within(activity).findByText(/Possible payment: Pending transaction/)).toHaveTextContent('action payment check');
-    expect(within(activity).getByText(/Recorded payment match: Posted transaction/)).toHaveTextContent('document payment check');
-    expect(within(activity).getByText(/Latest completed action:/)).toHaveTextContent('Review notice');
-    expect(within(activity).getByText(/Cached Paperless PAID tag: document #101/)).toHaveTextContent('latest refresh failed');
-    expect(within(activity).getByText(/recorded matches do not complete an action/)).toBeInTheDocument();
+    const possible = (await within(activity).findByText('Possible payment')).closest('.activity-entry');
+    expect(possible).toHaveTextContent('Pending transaction');
+    expect(possible).toHaveTextContent('action payment check');
+    expect(possible).toHaveTextContent('document #101');
+    expect(possible).toHaveTextContent(/Transaction date .* Observed/);
+    const recorded = within(activity).getByText('Recorded match').closest('.activity-entry');
+    expect(recorded).toHaveTextContent('Posted transaction');
+    expect(recorded).toHaveTextContent('document payment check');
+    expect(recorded).toHaveTextContent(/Transaction date .* Recorded/);
+    expect(within(activity).getByText('Latest completed').closest('.activity-entry')).toHaveTextContent('Review notice');
+    expect(within(activity).getByText('Cached Paperless PAID tag').closest('.activity-entry')).toHaveTextContent('latest refresh failed');
+    expect(within(activity).getByText(/Payment evidence is advisory and may be stale/)).toBeInTheDocument();
+    fireEvent.click(within(activity).getByText('About this evidence'));
+    expect(within(activity).getByText(/recorded matches do not complete an action/)).toBeVisible();
+    expect(within(activity).getByText(/Document date is not necessarily the arrival date/)).toBeVisible();
     expect(within(activity).getByRole('link', { name: 'Review action' })).toHaveAttribute('href', '/actions/7');
+    fireEvent.click(within(activity).getByRole('button', { name: 'View document #102 for recorded match' }));
+    expect(screen.getByTitle('Preview of Unassigned notice')).toHaveAttribute('src', '/preview/102');
   });
 
   it('reports activity failure and retries rather than displaying absence', async () => {
@@ -181,7 +193,31 @@ describe('Correspondent workspace', () => {
     renderWorkspace();
     expect(await screen.findByText(/Action and payment evidence unavailable: Offline/)).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Retry activity' }));
-    expect(await screen.findByText('Possible payment: no evidence returned.')).toBeInTheDocument();
+    expect((await screen.findByText('Possible payment')).closest('.activity-entry')).toHaveTextContent('No evidence returned');
     expect(mocks.activity).toHaveBeenCalledWith(1);
+  });
+
+  it('does not show the previous correspondent’s evidence while the next source loads', async () => {
+    mocks.list.mockResolvedValue([source, { ...source, correspondent_id: 2, current_name: 'Other Bank' }]);
+    mocks.documents.mockImplementation((id: number) => id === 1
+      ? Promise.resolve([{ id: 101, title: 'First source document', created: '2026-10-31', tags: [] }])
+      : new Promise(() => {}));
+    mocks.activity.mockImplementation((id: number) => id === 1 ? Promise.resolve({
+      action: { action_id: 7, document_id: 101, title: 'First source action', action_type: 'PAY', status: 'pending', observed_at: '2026-11-03T00:00:00' },
+      completed_action: null, possible_payment: null, recorded_payment: null, paid_tag: null,
+    }) : new Promise(() => {}));
+    render(<MemoryRouter initialEntries={['/correspondents-home/1']}>
+      <Link to="/correspondents-home/2">Other correspondent</Link>
+      <Routes><Route path="/correspondents-home/:correspondentId" element={<CorrespondentWorkspace />} /></Routes>
+    </MemoryRouter>);
+    await screen.findByRole('button', { name: 'View First source document' });
+    await screen.findByRole('link', { name: 'First source action' });
+    fireEvent.click(screen.getByRole('link', { name: 'Other correspondent' }));
+    await screen.findByRole('heading', { name: 'Other Bank' });
+    const activity = screen.getByRole('region', { name: 'Latest activity' });
+    expect(within(activity).getByText('Loading documents…')).toBeInTheDocument();
+    expect(within(activity).getByText('Loading action and payment evidence…')).toBeInTheDocument();
+    expect(within(activity).queryByText('First source action')).not.toBeInTheDocument();
+    expect(within(activity).queryByText('View First source document')).not.toBeInTheDocument();
   });
 });

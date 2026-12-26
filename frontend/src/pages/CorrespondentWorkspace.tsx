@@ -75,6 +75,7 @@ export default function CorrespondentWorkspace() {
   const sourceId = Number(correspondentId);
   const { data, error, coverageError, loading, retry, replaceSource } = useCorrespondentData();
   const [documents, setDocuments] = useState<SourceDocument[]>([]);
+  const [documentsSourceId, setDocumentsSourceId] = useState<number | null>(null);
   const [documentsLoading, setDocumentsLoading] = useState(true);
   const [documentsError, setDocumentsError] = useState<string | null>(null);
   const [documentRevision, setDocumentRevision] = useState(0);
@@ -94,9 +95,15 @@ export default function CorrespondentWorkspace() {
     setDocumentsLoading(true);
     setDocumentsError(null);
     void endpoints.documentSources.documents(loadedSourceId).then((response) => {
-      if (active) setDocuments(response as SourceDocument[]);
+      if (active) {
+        setDocuments(response as SourceDocument[]);
+        setDocumentsSourceId(loadedSourceId);
+      }
     }).catch((reason: unknown) => {
-      if (active) setDocumentsError(reason instanceof Error ? reason.message : 'Documents could not be loaded.');
+      if (active) {
+        setDocumentsSourceId(loadedSourceId);
+        setDocumentsError(reason instanceof Error ? reason.message : 'Documents could not be loaded.');
+      }
     }).finally(() => { if (active) setDocumentsLoading(false); });
     return () => { active = false; };
   }, [loadedSourceId, documentRevision]);
@@ -129,11 +136,11 @@ export default function CorrespondentWorkspace() {
         <p>Suggested matches and overlaps are not included here. Use source review for suggestions and Coverage to inspect evidence. Membership does not fulfill a period.</p>
       </section>
       <section className="correspondent-activity" aria-label="Latest activity">
-        <h2>Latest activity</h2>
-        <p>Source evidence recorded: <strong>{formatDate(source.last_evidence_at)}</strong></p>
-        {documentsLoading ? <p role="status">Loading documents…</p> : documentsError ? <div role="alert">Documents unavailable: {documentsError} <Button onClick={() => setDocumentRevision((value) => value + 1)}>Retry documents</Button></div> : orderedDocuments.length ? <p>Latest document by document date: <strong>{orderedDocuments[0].title}</strong> · {formatDate(orderedDocuments[0].created)}</p> : <p>No documents returned for this correspondent.</p>}
-        <p>Document date is not necessarily the arrival date.</p>
-        <CorrespondentActivity correspondentId={sourceId} />
+        <CorrespondentActivity key={sourceId} correspondentId={sourceId} sourceEvidenceAt={source.last_evidence_at}
+          documents={documentsSourceId === sourceId ? orderedDocuments : []}
+          latestDocument={documentsSourceId === sourceId ? orderedDocuments[0] : undefined}
+          documentsLoading={documentsLoading || documentsSourceId !== sourceId} documentsError={documentsError}
+          onRetryDocuments={() => setDocumentRevision((value) => value + 1)} onPreview={setPreview} />
       </section>
       <details className="correspondent-analysis">
         <summary><strong>Analyze documents</strong> <span>Evidence-based or optional AI analysis</span></summary>
