@@ -21,7 +21,10 @@ from doc_intelligence_hub.core.paperless import (
     PaperlessMetadataResolver,
     ResolvedMetadataSchema,
 )
-from doc_intelligence_hub.modules.document_sources.database import SourceDatabase
+from doc_intelligence_hub.modules.document_sources.database import (
+    CoverageAssignmentConflict,
+    SourceDatabase,
+)
 from doc_intelligence_hub.modules.document_sources.models import (
     CoverageEvaluationRequest,
     CoverageGraceExtension,
@@ -725,7 +728,10 @@ async def record_series_member_period(
                 document_id,
                 body.document_date,
                 body.period_key,
+                replace_existing=body.replace_existing,
             )
+        except CoverageAssignmentConflict as exc:
+            raise_api_error(409, exc.code, str(exc))
         except (KeyError, ValueError) as exc:
             _domain_error(exc)
         return Response(status_code=204)
@@ -1178,7 +1184,10 @@ async def reassign_coverage_occurrence_document(
                 occurrence_id,
                 body.document_id,
                 body.document_date,
+                replace_existing=body.replace_existing,
             )
+        except CoverageAssignmentConflict as exc:
+            raise_api_error(409, exc.code, str(exc))
         except (KeyError, ValueError) as exc:
             _domain_error(exc)
     finally:

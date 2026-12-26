@@ -297,12 +297,22 @@ recalculates the occurrence. Skipping any state other than `missing` conflicts;
 existing document fulfillment, schedules, series membership and grace
 extensions remain independent and unchanged.
 
+Period matching does not add, move, or remove series membership. A coverage
+match requires the document to already be a member of the expectation's
+series; cross-series membership conflicts require separate membership review.
+An existing period assignment cannot be replaced through coverage matching.
+Replacing a confirmed assignment requires `replace_existing: true` on the
+coverage reassignment or series-period request, after the operator has reviewed
+and confirmed the change.
+
 Recurring policies may carry grace in both the cadence window and the
-expectation-level field. The current setup writes the same selected value to
-both, so coverage counts equal values once; distinct values remain additive
-for compatibility. Stored policy values and history are not rewritten. The
-records do not identify intent when equal values were independently chosen as
-two windows, so that legacy case cannot be distinguished automatically.
+expectation-level field. Existing policies keep their additive evaluation,
+including equal values: the stored data has no provenance to distinguish a
+duplicated value from two independently intended windows, so no automatic
+deduplication or migration is safe. New setup should write a chosen grace to
+only one field (for example, `cadence.grace_period_days = 0` and the chosen
+value in `grace_period_days`). Distinct windows remain additive, and no stored
+policy values or history are rewritten.
 
 ## Source review model
 

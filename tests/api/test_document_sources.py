@@ -1123,6 +1123,11 @@ def test_occurrence_recovery_is_scoped_idempotent_and_preserves_policy(
             "document_type": None,
         }
     ]
+    membership = client.post(
+        f"/api/series/{series['id']}/members",
+        json={"document_ids": [99]},
+    )
+    assert membership.status_code == 200
     reassigned = client.post(
         f"/api/coverage/occurrences/{september['id']}/reassign",
         json={"document_id": 99, "document_date": "2026-09-30"},
@@ -1135,14 +1140,39 @@ def test_occurrence_recovery_is_scoped_idempotent_and_preserves_policy(
     assert reassigned.json()["state"] == repeated.json()["state"] == "fulfilled_late"
     assert reassigned.json()["fulfilled_document_id"] == 99
 
+    period_conflict = client.post(
+        f"/api/coverage/occurrences/{october['id']}/reassign",
+        json={"document_id": 99, "document_date": "2026-09-30"},
+    )
+    assert period_conflict.status_code == 409
+    assert period_conflict.json()["error"]["code"] == "series_period_conflict"
+
+    unconfirmed_period_change = client.put(
+        f"/api/series/{series['id']}/members/99/period",
+        json={"document_date": "2026-09-30", "period_key": "2026-10"},
+    )
+    assert unconfirmed_period_change.status_code == 409
+    assert unconfirmed_period_change.json()["error"]["code"] == "series_period_conflict"
+
+    explicit_period_change = client.put(
+        f"/api/series/{series['id']}/members/99/period",
+        json={
+            "document_date": "2026-09-30",
+            "period_key": "2026-10",
+            "replace_existing": True,
+        },
+    )
+    assert explicit_period_change.status_code == 204
+
     refreshed = client.post(
         "/api/coverage/evaluate",
         json={"as_of": "2026-10-20", "horizon_start": "2026-09-01"},
     ).json()
     refreshed_september = next(item for item in refreshed if item["id"] == september["id"])
     refreshed_october = next(item for item in refreshed if item["id"] == october["id"])
-    assert refreshed_september["state"] == "fulfilled_late"
-    assert refreshed_october["fulfilled_document_id"] is None
+    assert refreshed_september["state"] == "due_soon"
+    assert refreshed_september["fulfilled_document_id"] is None
+    assert refreshed_october["fulfilled_document_id"] == 99
     assert client.get("/api/expectations").json()[0] == original_policy
     assert (
         client.get(f"/api/coverage/occurrences/{september['id']}").json()["expectation"]["id"]
@@ -1219,6 +1249,11 @@ def test_coverage_skip_api_is_reversible_and_rejects_nonmissing_occurrences(
             "document_type": None,
         }
     ]
+    membership = client.post(
+        f"/api/series/{series['id']}/members",
+        json={"document_ids": [99]},
+    )
+    assert membership.status_code == 200
     fulfilled = client.post(
         f"/api/coverage/occurrences/{september['id']}/reassign",
         json={"document_id": 99, "document_date": "2026-09-30"},

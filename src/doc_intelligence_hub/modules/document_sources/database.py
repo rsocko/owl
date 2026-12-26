@@ -200,6 +200,12 @@ def _now() -> str:
     return datetime.now(UTC).isoformat()
 
 
+class CoverageAssignmentConflict(ValueError):
+    def __init__(self, code: str, message: str) -> None:
+        self.code = code
+        super().__init__(message)
+
+
 class SourceDatabase:
     def __init__(self, path: str | Path, deployment_id: str) -> None:
         self.path = str(path)
@@ -1262,10 +1268,9 @@ class SourceDatabase:
                     fulfilled = self._stored_occurrence_fulfillment(expectation.id, period_key)
                 occurrence_id = self._occurrence_id(expectation.id, period_key)
                 grace_extended_until = self._grace_extended_until(occurrence_id)
-                effective_due_end = self._effective_due_end(
-                    due_end,
-                    expectation,
-                    grace_extended_until,
+                effective_due_end = max(
+                    due_end + timedelta(days=expectation.grace_period_days),
+                    grace_extended_until or due_end,
                 )
                 if not eligible:
                     state = "unmonitored"
@@ -1386,38 +1391,59 @@ class SourceDatabase:
             cursor = date(month_index // 12, month_index % 12 + 1, 1)
         return periods
 
-    @staticmethod
-    def _effective_due_end(
-        due_end: date,
-        expectation: DocumentExpectation,
-        grace_extended_until: date | None,
-    ) -> date:
-        additional_grace_days = expectation.grace_period_days
-        if (
-            expectation.cadence
-            and expectation.cadence.grace_period_days == additional_grace_days
-        ):
-            additional_grace_days = 0
-        return max(
-            due_end + timedelta(days=additional_grace_days),
-            grace_extended_until or due_end,
-        )
-
     def record_series_member_period(
-        self, series_id: str, document_id: int, document_date: date, period_key: str
+        self,
+        series_id: str,
+        document_id: int,
+        document_date: date,
+        period_key: str,
+        *,
+        replace_existing: bool = False,
     ) -> None:
         series = self.get_series(series_id)
         if series is None:
             raise KeyError("document_series_not_found")
-        with self.connect() as conn:
+        conn = self.connect()
+        with conn:
+            conn.execute("BEGIN IMMEDIATE")
+            member = conn.execute(
+                """SELECT period_key FROM document_series_members_v2
+                   WHERE series_id = ? AND document_id = ?""",
+                (series_id, document_id),
+            ).fetchone()
+            if member is None:
+                raise CoverageAssignmentConflict(
+                    "series_membership_required",
+                    "Confirm this document's series membership before assigning its period.",
+                )
+            if member["period_key"] == period_key:
+                return
+            if member["period_key"] is not None and not replace_existing:
+                raise CoverageAssignmentConflict(
+                    "series_period_conflict",
+                    "This document already has a confirmed period assignment.",
+                )
+            competing = conn.execute(
+                """SELECT document_id FROM document_series_members_v2
+                   WHERE series_id = ? AND period_key = ? AND document_id != ?""",
+                (series_id, period_key, document_id),
+            ).fetchall()
+            if competing and not replace_existing:
+                raise CoverageAssignmentConflict(
+                    "series_period_conflict",
+                    "This period already has a confirmed document assignment.",
+                )
+            if replace_existing:
+                conn.execute(
+                    """UPDATE document_series_members_v2 SET period_key = NULL
+                       WHERE series_id = ? AND period_key = ? AND document_id != ?""",
+                    (series_id, period_key, document_id),
+                )
             conn.execute(
-                """INSERT INTO document_series_members_v2 (
-                       series_id, document_id, document_date, period_key, created_at
-                   ) VALUES (?, ?, ?, ?, ?)
-                   ON CONFLICT (series_id, document_id) DO UPDATE SET
-                       document_date = excluded.document_date,
-                       period_key = excluded.period_key""",
-                (series_id, document_id, document_date.isoformat(), period_key, _now()),
+                """UPDATE document_series_members_v2
+                   SET document_date = ?, period_key = ?
+                   WHERE series_id = ? AND document_id = ?""",
+                (document_date.isoformat(), period_key, series_id, document_id),
             )
 
     def get_occurrence_detail(self, occurrence_id: str) -> CoverageOccurrenceDetail:
@@ -1491,61 +1517,119 @@ class SourceDatabase:
         document_date: date,
         *,
         as_of: date | None = None,
+        replace_existing: bool = False,
     ) -> CoverageOccurrence:
         row = self._occurrence_row(occurrence_id)
         expectation = self.get_expectation(row["expectation_id"])
         if expectation is None:
             raise KeyError("document_expectation_not_found")
         if expectation.series_id is None:
-            with self.connect() as conn:
-                conn.execute(
-                    """UPDATE coverage_occurrences
-                       SET fulfilled_document_id = ?, fulfilled_at = ?, evaluated_at = ?
+            conn = self.connect()
+            with conn:
+                conn.execute("BEGIN IMMEDIATE")
+                current = conn.execute(
+                    """SELECT fulfilled_document_id FROM coverage_occurrences
                        WHERE deployment_id = ? AND id = ?""",
-                    (
-                        document_id,
-                        document_date.isoformat(),
-                        _now(),
-                        self.deployment_id,
-                        occurrence_id,
-                    ),
-                )
+                    (self.deployment_id, occurrence_id),
+                ).fetchone()
+                if current is None:
+                    raise KeyError("coverage_occurrence_not_found")
+                if (
+                    current["fulfilled_document_id"] is not None
+                    and current["fulfilled_document_id"] != document_id
+                    and not replace_existing
+                ):
+                    raise CoverageAssignmentConflict(
+                        "coverage_occurrence_fulfilled",
+                        "This occurrence already has a confirmed document; resolve it before replacing it.",
+                    )
+                if current["fulfilled_document_id"] != document_id:
+                    conn.execute(
+                        """UPDATE coverage_occurrences
+                           SET fulfilled_document_id = ?, fulfilled_at = ?, evaluated_at = ?
+                           WHERE deployment_id = ? AND id = ?""",
+                        (
+                            document_id,
+                            document_date.isoformat(),
+                            _now(),
+                            self.deployment_id,
+                            occurrence_id,
+                        ),
+                    )
             return self._recalculate_occurrence(occurrence_id, as_of or date.today())
         conn = self.connect()
-        affected = [
-            item["series_id"]
-            for item in conn.execute(
-                """SELECT DISTINCT series_id FROM document_series_members_v2
-                   WHERE document_id = ? AND series_id != ?""",
-                (document_id, expectation.series_id),
-            ).fetchall()
-        ]
         with conn:
-            conn.execute(
-                "DELETE FROM document_series_members_v2 WHERE document_id = ? AND series_id != ?",
-                (document_id, expectation.series_id),
-            )
-            conn.execute(
-                """INSERT INTO document_series_members_v2 (
-                       series_id, document_id, document_date, period_key, created_at
-                   ) VALUES (?, ?, ?, ?, ?)
-                   ON CONFLICT (series_id, document_id) DO UPDATE SET
-                       document_date = excluded.document_date,
-                       period_key = excluded.period_key""",
-                (
-                    expectation.series_id,
-                    document_id,
-                    document_date.isoformat(),
-                    row["period_key"],
-                    _now(),
-                ),
-            )
-            for series_id in [*affected, expectation.series_id]:
+            conn.execute("BEGIN IMMEDIATE")
+            current = conn.execute(
+                """SELECT fulfilled_document_id FROM coverage_occurrences
+                   WHERE deployment_id = ? AND id = ?""",
+                (self.deployment_id, occurrence_id),
+            ).fetchone()
+            if current is None:
+                raise KeyError("coverage_occurrence_not_found")
+            if (
+                current["fulfilled_document_id"] is not None
+                and current["fulfilled_document_id"] != document_id
+                and not replace_existing
+            ):
+                raise CoverageAssignmentConflict(
+                    "coverage_occurrence_fulfilled",
+                    "This occurrence already has a confirmed document; resolve it before replacing it.",
+                )
+            member = conn.execute(
+                """SELECT period_key FROM document_series_members_v2
+                   WHERE series_id = ? AND document_id = ?""",
+                (expectation.series_id, document_id),
+            ).fetchone()
+            if member is None:
+                other_membership = conn.execute(
+                    """SELECT 1 FROM document_series_members_v2 members
+                       JOIN document_series_v2 series ON series.id = members.series_id
+                       WHERE series.deployment_id = ? AND members.document_id = ? LIMIT 1""",
+                    (self.deployment_id, document_id),
+                ).fetchone()
+                if other_membership:
+                    raise CoverageAssignmentConflict(
+                        "series_membership_conflict",
+                        "This document belongs to another series; resolve membership separately.",
+                    )
+                raise CoverageAssignmentConflict(
+                    "series_membership_required",
+                    "Confirm this document's series membership before matching a period.",
+                )
+            if member["period_key"] not in {None, row["period_key"]}:
+                if not replace_existing:
+                    raise CoverageAssignmentConflict(
+                        "series_period_conflict",
+                        "This document already has a confirmed period assignment.",
+                    )
+            competing = conn.execute(
+                """SELECT document_id FROM document_series_members_v2
+                   WHERE series_id = ? AND period_key = ? AND document_id != ?""",
+                (expectation.series_id, row["period_key"], document_id),
+            ).fetchone()
+            if competing and not replace_existing:
+                raise CoverageAssignmentConflict(
+                    "coverage_occurrence_fulfilled",
+                    "This occurrence already has a confirmed document; resolve it before replacing it.",
+                )
+            if replace_existing and competing:
                 conn.execute(
-                    """UPDATE document_series_v2
-                       SET membership_revision = membership_revision + 1, updated_at = ?
-                       WHERE id = ?""",
-                    (_now(), series_id),
+                    """UPDATE document_series_members_v2 SET period_key = NULL
+                       WHERE series_id = ? AND period_key = ? AND document_id != ?""",
+                    (expectation.series_id, row["period_key"], document_id),
+                )
+            if member["period_key"] != row["period_key"]:
+                conn.execute(
+                    """UPDATE document_series_members_v2
+                       SET document_date = ?, period_key = ?
+                       WHERE series_id = ? AND document_id = ? AND period_key IS NULL""",
+                    (
+                        document_date.isoformat(),
+                        row["period_key"],
+                        expectation.series_id,
+                        document_id,
+                    ),
                 )
         return self._recalculate_occurrence(occurrence_id, as_of or date.today())
 
@@ -1597,10 +1681,9 @@ class SourceDatabase:
         due_start = date.fromisoformat(row["due_start"])
         due_end = date.fromisoformat(row["due_end"])
         grace_extended_until = self._grace_extended_until(occurrence_id)
-        effective_due_end = self._effective_due_end(
-            due_end,
-            expectation,
-            grace_extended_until,
+        effective_due_end = max(
+            due_end + timedelta(days=expectation.grace_period_days),
+            grace_extended_until or due_end,
         )
         if not self.expectation_is_coverage_eligible(expectation.id):
             state = "unmonitored"

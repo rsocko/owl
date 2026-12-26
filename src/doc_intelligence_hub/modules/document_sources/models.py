@@ -180,6 +180,7 @@ class SeriesCorrectionApply(ContractModel):
 class SeriesMemberPeriod(ContractModel):
     document_date: date
     period_key: str = Field(min_length=1, max_length=100)
+    replace_existing: bool = False
 
 
 class SeriesAnalysisDismiss(ContractModel):
@@ -448,3 +449,4 @@ class CoverageOccurrenceDetail(ContractModel):
 class CoverageReassignment(ContractModel):
     document_id: int = Field(gt=0)
     document_date: date
+    replace_existing: bool = False
