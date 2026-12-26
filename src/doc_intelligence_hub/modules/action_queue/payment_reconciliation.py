@@ -2676,10 +2676,7 @@ class PaymentReconciliationService:
             )
             if candidate and any(
                 " ".join(candidate.payee.casefold().split()) == " ".join(hint.casefold().split())
-                and (
-                    account_last_four is None
-                    or candidate.account_last_four == account_last_four
-                )
+                and (account_last_four is None or candidate.account_last_four == account_last_four)
                 and (
                     account_last_four is not None
                     or account_name is None

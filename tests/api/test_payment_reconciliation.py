@@ -179,9 +179,7 @@ def test_payment_check_uses_confirmed_payee_mapping_for_action_correspondent(
         review.close()
 
     app = SimpleNamespace(
-        state=SimpleNamespace(
-            hub_settings=SimpleNamespace(paperless_url="http://paperless.test")
-        )
+        state=SimpleNamespace(hub_settings=SimpleNamespace(paperless_url="http://paperless.test"))
     )
     request = Request({"type": "http", "app": app})
     config = SimpleNamespace(

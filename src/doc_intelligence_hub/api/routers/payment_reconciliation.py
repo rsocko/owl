@@ -142,9 +142,7 @@ def _confirmed_payee_hints_for_action(
         ]
         if len(matching_profiles) != 1:
             return []
-        return review_service.list_mapped_payee_hints(
-            matching_profiles[0].correspondent_id
-        )
+        return review_service.list_mapped_payee_hints(matching_profiles[0].correspondent_id)
     finally:
         review_service.close()
 
@@ -1035,9 +1033,7 @@ async def _check_payment(
                 )
                 raise
             try:
-                mapped_payee_hints = _confirmed_payee_hints_for_action(
-                    request, db, action_id
-                )
+                mapped_payee_hints = _confirmed_payee_hints_for_action(request, db, action_id)
                 projection = service.finish_check(
                     run.id,
                     response,

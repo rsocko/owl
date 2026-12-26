@@ -482,8 +482,10 @@ class PayeeReviewService:
     def list_mapped_payee_hints(
         self, correspondent_id: int
     ) -> list[tuple[str, str | None, str | None]]:
-        rows = self.database.connect().execute(
-            """SELECT DISTINCT candidate.display_hint, account.account_name,
+        rows = (
+            self.database.connect()
+            .execute(
+                """SELECT DISTINCT candidate.display_hint, account.account_name,
                               account.account_last_four
                FROM tyrion_payee_candidates AS candidate
                JOIN tyrion_payee_mappings AS mapping
@@ -498,11 +500,12 @@ class PayeeReviewService:
                  AND candidate.document_decision != 'unknown'
                  AND (mapping.account_candidate_id IS NULL OR account.active = 1)
                ORDER BY candidate.display_hint COLLATE NOCASE""",
-            (self.deployment_id, correspondent_id),
-        ).fetchall()
+                (self.deployment_id, correspondent_id),
+            )
+            .fetchall()
+        )
         return [
-            (row["display_hint"], row["account_name"], row["account_last_four"])
-            for row in rows
+            (row["display_hint"], row["account_name"], row["account_last_four"]) for row in rows
         ]
 
     def reviewed_payee_refs_for_correspondent(

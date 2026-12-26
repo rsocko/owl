@@ -1337,7 +1337,9 @@ def test_confirmed_payee_mapping_is_added_as_corroborating_match_reason(db) -> N
     )
 
     selected = next(
-        candidate for candidate in projection["candidates"] if candidate["payee"] == "City Utilities"
+        candidate
+        for candidate in projection["candidates"]
+        if candidate["payee"] == "City Utilities"
     )
     assert "correspondent_payee_mapping" in selected["match_reasons"]
     assert selected["score"] == 96
@@ -1361,9 +1363,9 @@ def test_account_scoped_payee_mapping_requires_the_same_transaction_account(
             idempotency_key=f"payment-check-account-mapping-{mapped_last_four}",
         ),
     )
-    response_payload = _matched_response_with_alternatives(
-        run.id, action.document_id
-    ).model_dump(by_alias=True, mode="json")
+    response_payload = _matched_response_with_alternatives(run.id, action.document_id).model_dump(
+        by_alias=True, mode="json"
+    )
     response_payload["candidates"][0]["accountLastFour"] = "4821"
 
     projection = service.finish_check(
@@ -1374,7 +1376,9 @@ def test_account_scoped_payee_mapping_requires_the_same_transaction_account(
     )
 
     selected = next(
-        candidate for candidate in projection["candidates"] if candidate["payee"] == "City Utilities"
+        candidate
+        for candidate in projection["candidates"]
+        if candidate["payee"] == "City Utilities"
     )
     assert ("correspondent_payee_mapping" in selected["match_reasons"]) is expected
 

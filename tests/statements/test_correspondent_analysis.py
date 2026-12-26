@@ -161,10 +161,14 @@ def test_confirmed_account_correspondent_link_supports_only_matching_account_gro
     )
 
     mapped = next(
-        item for item in result.suggestions if "confirmed_account_correspondent_match" in item.evidence.reason_codes
+        item
+        for item in result.suggestions
+        if "confirmed_account_correspondent_match" in item.evidence.reason_codes
     )
     unmapped = next(
-        item for item in result.suggestions if "confirmed_account_correspondent_match" not in item.evidence.reason_codes
+        item
+        for item in result.suggestions
+        if "confirmed_account_correspondent_match" not in item.evidence.reason_codes
     )
     assert mapped.document_ids == [1, 2]
     assert unmapped.document_ids == [3, 4]
