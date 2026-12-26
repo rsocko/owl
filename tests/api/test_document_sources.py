@@ -1260,6 +1260,7 @@ def test_series_correction_api_resolves_schedule_matches(client, app, mock_paper
         input_revision="initial",
         source_revision=source_revision(mock_paperless.get_document.return_value, []),
         ai_status="not_needed",
+        ocr_truncated=True,
     )
     store.save(result)
     stale_review = client.post(
@@ -1277,6 +1278,7 @@ def test_series_correction_api_resolves_schedule_matches(client, app, mock_paper
         params={"document_date": "2026-01-05"},
     ).json()
     assert review["evidence"]["covered_dates"]["freshness"] == "fresh"
+    assert review["evidence"]["covered_dates"]["ocr_truncated"] is True
     assert (
         client.post(
             f"/api/coverage/occurrences/{occurrence['id']}/reassign",

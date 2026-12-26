@@ -1517,8 +1517,8 @@ async def _covered_date_snapshot(
         "input_revision": result.input_revision,
         "status": result.status,
         "ai_status": result.ai_status,
-        "ocr_truncated": getattr(result, "ocr_truncated", False),
-        "model_input_truncated": getattr(result, "model_input_truncated", False),
+        "ocr_truncated": result.ocr_truncated,
+        "model_input_truncated": result.model_input_truncated,
         "candidates": [candidate.model_dump(mode="json") for candidate in result.candidates],
         "freshness": "unavailable",
     }

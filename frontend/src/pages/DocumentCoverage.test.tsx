@@ -266,7 +266,7 @@ describe('DocumentCoverage', () => {
     mocks.recognition.mockResolvedValue({
       conflicts: [], unverified: ['covered_period'],
       evidence: { covered_dates: {
-        input_revision: 'synthetic', freshness: 'fresh', status: 'conclusive',
+        input_revision: 'synthetic', freshness: 'fresh', status: 'conclusive', ocr_truncated: true,
         candidates: [{ start_date: '2026-01-01', end_date: '2026-01-31', source: 'ocr', confidence: 'medium', evidence: 'Synthetic period' }],
       } },
     });
@@ -274,6 +274,7 @@ describe('DocumentCoverage', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'Inspect near matches' }));
     fireEvent.click(await screen.findByRole('button', { name: 'Review document' }));
     fireEvent.click(await screen.findByRole('button', { name: 'Use these dates' }));
+    expect(screen.getByText(/Analysis used incomplete text/)).toBeInTheDocument();
     expect(screen.getByLabelText('Covered period starts')).toHaveValue('2026-01-01');
     expect(screen.getByLabelText('Covered period ends')).toHaveValue('2026-01-31');
     expect(mocks.reassign).not.toHaveBeenCalled();
