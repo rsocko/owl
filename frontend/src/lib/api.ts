@@ -197,6 +197,32 @@ export const endpoints = {
       api.put<import('./documentSources').DocumentSource>(`/api/sources/${correspondentId}/category`, { category }),
     setMetadata: (correspondentId: number, body: { category: string | null; website_url: string | null; icon: string | null; expected_updated_at: string }) =>
       api.put<import('./documentSources').DocumentSource>(`/api/sources/${correspondentId}/metadata`, body),
+    uploadCustomIcon: (correspondentId: number, expectedUpdatedAt: string, file: File) =>
+      request<import('./documentSources').DocumentSource>(`/api/sources/${correspondentId}/custom-icon?expected_updated_at=${encodeURIComponent(expectedUpdatedAt)}`, {
+        method: 'PUT', body: file, headers: { 'Content-Type': file.type || 'application/octet-stream' },
+      }),
+    websiteLookupSettings: () => api.get<{ enabled: boolean }>('/api/sources/website-lookup/settings'),
+    setWebsiteLookupSettings: (enabled: boolean) => api.put<{ enabled: boolean }>('/api/sources/website-lookup/settings', { enabled }),
+    websiteLookup: (correspondentId: number) => api.get<import('./documentSources').WebsiteLookup | null>(`/api/sources/${correspondentId}/website-lookup`),
+    startWebsiteLookup: (correspondentId: number) => api.post(`/api/sources/${correspondentId}/website-lookup`),
+    applyWebsiteLookup: (correspondentId: number, body: { lookup_id: string; expected_updated_at: string; use_category: boolean; use_icon: boolean }) =>
+      api.post<import('./documentSources').DocumentSource>(`/api/sources/${correspondentId}/website-lookup/apply`, body),
+    payeeSuggestions: (correspondentId: number, token: string) =>
+      request<{ suggestions: import('./documentSources').PayeeSuggestion[]; limited: boolean; source_updated_at: string; dismissed: Array<{ candidate_id: string; basis: 'name_only' | 'linked_account'; display_hint: string }> }>(`/api/sources/${correspondentId}/payee-suggestions`, {
+        headers: { Authorization: `Bearer ${token}` }, cache: 'no-store',
+      }),
+    confirmPayeeSuggestion: (correspondentId: number, candidateId: string, token: string, body: { source_as_of: string; reviewed_at: string | null; source_updated_at: string; basis: 'name_only' | 'linked_account'; document_decision: 'documents_expected' | 'no_documents_expected' | null }) =>
+      request(`/api/sources/${correspondentId}/payee-suggestions/${encodeURIComponent(candidateId)}/confirm`, {
+        method: 'POST', headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' }, body: JSON.stringify(body), cache: 'no-store',
+      }),
+    dismissPayeeSuggestion: (correspondentId: number, candidateId: string, token: string, basis: 'name_only' | 'linked_account') =>
+      request(`/api/sources/${correspondentId}/payee-suggestions/${encodeURIComponent(candidateId)}/dismiss`, {
+        method: 'POST', headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' }, body: JSON.stringify({ basis }), cache: 'no-store',
+      }),
+    restorePayeeSuggestion: (correspondentId: number, candidateId: string, token: string, basis: 'name_only' | 'linked_account') =>
+      request(`/api/sources/${correspondentId}/payee-suggestions/${encodeURIComponent(candidateId)}/dismiss/${basis}`, {
+        method: 'DELETE', headers: { Authorization: `Bearer ${token}` }, cache: 'no-store',
+      }),
     paperlessSettings: (correspondentId: number) =>
       api.get<import('./documentSources').PaperlessCorrespondentSettings>(`/api/sources/${correspondentId}/paperless-settings`),
     updatePaperlessSettings: (correspondentId: number, body: Omit<import('./documentSources').PaperlessCorrespondentSettings, 'revision' | 'writes_enabled'> & { expected_revision: string }) =>

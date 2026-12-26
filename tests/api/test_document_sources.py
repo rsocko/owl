@@ -1,9 +1,11 @@
+import io
 import json
 import sqlite3
 from unittest.mock import AsyncMock
 
 import httpx
 import pytest
+from PIL import Image
 
 from doc_intelligence_hub.core.paperless.client import PaperlessPage
 from doc_intelligence_hub.modules.document_sources.database import SourceDatabase
@@ -362,6 +364,15 @@ def test_source_activity_uses_current_document_ids_and_keeps_payment_states_dist
                     completed_at=datetime(2026, 2, 1),
                     updated_at=datetime(2026, 2, 1),
                 ),
+                Action(
+                    id=4,
+                    document_id=101,
+                    document_title="Bill",
+                    title="Review notice",
+                    action_type="REVIEW",
+                    status="pending",
+                    updated_at=datetime(2026, 1, 2),
+                ),
             ]
         )
         for evidence_id, as_of, payment_status in [
@@ -418,6 +429,11 @@ def test_source_activity_uses_current_document_ids_and_keeps_payment_states_dist
                                 "transactionState": "posted",
                                 "transactionDate": "2026-01-05",
                             },
+                            {
+                                "transactionRef": "candidate-2",
+                                "transactionState": "posted",
+                                "transactionDate": "2026-01-05",
+                            },
                         ]
                     },
                 ),
@@ -461,6 +477,11 @@ def test_source_activity_uses_current_document_ids_and_keeps_payment_states_dist
     assert activity["recorded_payment"]["action_id"] == 1
     assert activity["paid_tag"]["document_id"] == 101
     assert activity["paid_tag"]["refresh_failed"] is True
+    assert [action["action_id"] for action in activity["pending_actions"]] == [1, 4]
+    assert activity["payment_reviews"] == [
+        {"action_id": 1, "document_id": 101, "candidate_count": 1},
+        {"action_id": None, "document_id": 102, "candidate_count": 2},
+    ]
     with get_session() as db:
         assert db.get(Action, 1).status == "pending"
         assert db.get(ObligationPaymentEdge, "p").state == "proposed"
@@ -469,6 +490,9 @@ def test_source_activity_uses_current_document_ids_and_keeps_payment_states_dist
         db.commit()
     activity = client.get("/api/sources/42/activity").json()
     assert activity["possible_payment"]["action_id"] == 1
+    assert activity["payment_reviews"] == [
+        {"action_id": 1, "document_id": 101, "candidate_count": 1}
+    ]
     assert activity["recorded_payment"]["source"] == "document_payment_check"
     assert activity["recorded_payment"]["status"] == "posted"
 
@@ -479,6 +503,69 @@ def test_source_activity_surfaces_paperless_failure(client, app, mock_paperless,
     assert client.post("/api/sources/sync").status_code == 200
     mock_paperless.list_documents.side_effect = RuntimeError("Paperless unavailable")
     assert client.get("/api/sources/42/activity").status_code != 200
+
+
+def test_source_activity_deduplicates_payment_reviews_across_batches(app, tmp_path):
+    from datetime import datetime
+
+    from doc_intelligence_hub.modules.action_queue.database import (
+        Action,
+        Obligation,
+        ObligationPaymentEdge,
+        PaymentEvidence,
+        get_session,
+    )
+    from doc_intelligence_hub.modules.document_sources.activity import source_activity
+
+    _configure_database(app, tmp_path)
+    with get_session() as db:
+        db.add(Obligation(id="shared"))
+        db.add_all(
+            [
+                Action(
+                    id=1,
+                    document_id=1,
+                    document_title="Bill",
+                    title="Pay",
+                    action_type="PAY",
+                    status="pending",
+                    obligation_id="shared",
+                ),
+                Action(
+                    id=2,
+                    document_id=501,
+                    document_title="Bill",
+                    title="Pay",
+                    action_type="PAY",
+                    status="pending",
+                    obligation_id="shared",
+                ),
+                PaymentEvidence(
+                    id="evidence",
+                    source_system="tyrion_bill_match",
+                    connector_ref="test",
+                    evidence_ref="evidence",
+                    kind="transaction",
+                    source_state="available",
+                    transaction_ref="transaction",
+                    match_state="ambiguous",
+                    payment_status="pending",
+                    source_generation="run",
+                    source_as_of=datetime(2026, 1, 1),
+                    payload_digest="digest",
+                ),
+                ObligationPaymentEdge(
+                    id="edge",
+                    obligation_id="shared",
+                    evidence_id="evidence",
+                    state="proposed",
+                    manual_precedence=False,
+                ),
+            ]
+        )
+        db.commit()
+        result = source_activity(db, set(range(1, 502)))
+    assert result["payment_reviews"] == [{"action_id": 1, "document_id": 1, "candidate_count": 1}]
 
 
 def test_guided_series_setup_is_atomic_idempotent_and_recoverable(
@@ -2490,6 +2577,293 @@ def test_candidate_dismissal_and_document_exclusions_are_independent_and_reversi
         == 409
     )
     assert client.get(f"{path}/candidate-dismissals").json() == []
+
+
+def test_not_recurring_rules_suggest_future_matches_without_excluding_them(
+    client, app, mock_paperless, tmp_path
+) -> None:
+    _configure_database(app, tmp_path)
+    mock_paperless.list_correspondents.return_value = [{"id": 42, "name": "Example"}]
+    mock_paperless.list_documents.return_value = [
+        {
+            "id": 1,
+            "title": "Annual notice 2025",
+            "correspondent": 42,
+            "document_type": 3,
+            "added": "2020-01-01T00:00:00Z",
+        },
+        {
+            "id": 2,
+            "title": "Annual notice 2026",
+            "correspondent": 42,
+            "document_type": 3,
+            "added": "2099-01-01T00:00:00Z",
+        },
+        {
+            "id": 3,
+            "title": "Annual notice 2024",
+            "correspondent": 42,
+            "document_type": 3,
+            "added": "2020-01-01T00:00:00Z",
+        },
+        {
+            "id": 4,
+            "title": "Annual notice 2027",
+            "correspondent": 42,
+            "document_type": 4,
+            "added": "2099-01-01T00:00:00Z",
+        },
+        {"id": 5, "title": "Annual notice 2028", "correspondent": 42, "document_type": 3},
+    ]
+    client.post("/api/sources/sync")
+    base = "/api/sources/42/series-analysis"
+    assert (
+        client.post(
+            f"{base}/document-exclusions", json={"document_ids": [1], "create_rule": True}
+        ).status_code
+        == 204
+    )
+    result = client.get(f"{base}/exclusion-rules").json()
+    assert len(result["rules"]) == 1
+    assert result["missing_added"] is True
+    assert [(item["document_id"], item["example_title"]) for item in result["suggestions"]] == [
+        (2, "Annual notice 2025")
+    ]
+    assert [item["document_id"] for item in client.get(f"{base}/document-exclusions").json()] == [1]
+    rule_id = result["rules"][0]["id"]
+    dismissal = f"{base}/exclusion-rules/{rule_id}/dismiss/2"
+    assert client.post(dismissal).status_code == 204
+    dismissed = client.get(f"{base}/exclusion-rules").json()
+    assert dismissed["suggestions"] == []
+    assert dismissed["dismissed"][0]["document_id"] == 2
+    assert [item["document_id"] for item in client.get(f"{base}/document-exclusions").json()] == [1]
+    assert client.delete(dismissal).json() == {"restored": 1}
+    assert client.get(f"{base}/exclusion-rules").json()["suggestions"][0]["document_id"] == 2
+    assert client.post(f"{base}/exclusion-rules/{rule_id}/dismiss/4").status_code == 409
+    assert client.post(dismissal).status_code == 204
+    assert client.delete(f"{base}/exclusion-rules/{rule_id}").json() == {"deleted": 1}
+    after_delete = client.get(f"{base}/exclusion-rules").json()
+    assert after_delete["suggestions"] == []
+    assert after_delete["dismissed"] == []
+    assert [item["document_id"] for item in client.get(f"{base}/document-exclusions").json()] == [1]
+
+
+def test_rule_creation_rejects_missing_evidence_without_saving_exclusion(
+    client, app, mock_paperless, tmp_path
+) -> None:
+    _configure_database(app, tmp_path)
+    mock_paperless.list_correspondents.return_value = [{"id": 42, "name": "Example"}]
+    mock_paperless.list_documents.return_value = [
+        {"id": 1, "title": "Notice", "correspondent": 42, "document_type": None},
+    ]
+    client.post("/api/sources/sync")
+    base = "/api/sources/42/series-analysis"
+    assert (
+        client.post(
+            f"{base}/document-exclusions", json={"document_ids": [1], "create_rule": True}
+        ).status_code
+        == 422
+    )
+    assert client.get(f"{base}/document-exclusions").json() == []
+
+
+def test_source_additive_tables_are_created_on_existing_schema_restart(tmp_path) -> None:
+    path = tmp_path / "source-upgrade.sqlite"
+    original = SourceDatabase(path, "deployment")
+    connection = original.connect()
+    with connection:
+        connection.execute("DROP TABLE source_exclusion_rule_dismissals")
+        connection.execute("DROP TABLE source_exclusion_rules")
+        connection.execute("DROP TABLE source_custom_icons")
+        connection.execute("DROP TABLE source_website_lookups")
+        connection.execute("DROP TABLE source_website_lookup_settings")
+        connection.execute("DROP TABLE source_payee_suggestion_dismissals")
+    original.close()
+
+    reopened = SourceDatabase(path, "deployment")
+    try:
+        tables = {
+            row["name"]
+            for row in reopened.connect().execute(
+                "SELECT name FROM sqlite_master WHERE type='table'"
+            )
+        }
+        assert {
+            "source_exclusion_rules",
+            "source_exclusion_rule_dismissals",
+            "source_custom_icons",
+            "source_website_lookups",
+            "source_website_lookup_settings",
+            "source_payee_suggestion_dismissals",
+        } <= tables
+    finally:
+        reopened.close()
+
+
+def test_website_lookup_is_opt_in_reviewed_and_preserves_existing_icons(
+    client, app, mock_paperless, tmp_path, monkeypatch
+) -> None:
+    from doc_intelligence_hub.modules.document_sources.website_lookup import WebsiteSuggestion
+
+    _configure_database(app, tmp_path)
+    mock_paperless.list_correspondents.return_value = [{"id": 42, "name": "Example"}]
+    client.post("/api/sources/sync")
+    image = io.BytesIO()
+    Image.new("RGB", (4, 4), "red").save(image, format="PNG")
+    lookup = AsyncMock(return_value=WebsiteSuggestion("Example", "Finance", image.getvalue(), None))
+    monkeypatch.setattr("doc_intelligence_hub.api.routers.document_sources.lookup_website", lookup)
+    settings_url = "/api/sources/website-lookup/settings"
+    assert client.get(settings_url).json() == {"enabled": False}
+    source = client.get("/api/sources/42").json()
+
+    def save_website(url, icon=None):
+        nonlocal source
+        response = client.put(
+            "/api/sources/42/metadata",
+            json={
+                "category": source["category"],
+                "website_url": url,
+                "icon": icon,
+                "expected_updated_at": source["updated_at"],
+            },
+        )
+        assert response.status_code == 200, response.text
+        source = response.json()
+
+    save_website("https://example.com")
+    lookup.assert_not_awaited()
+    assert client.put(settings_url, json={"enabled": True}).json() == {"enabled": True}
+    save_website("https://example.org")
+    lookup.assert_awaited_once_with("https://example.org", include_icon=True)
+    suggestion = client.get("/api/sources/42/website-lookup").json()
+    assert suggestion["status"] == "ready" and suggestion["has_icon"]
+    assert source["icon"] is None and source["category"] is None
+    applied = client.post(
+        "/api/sources/42/website-lookup/apply",
+        json={
+            "lookup_id": suggestion["id"],
+            "expected_updated_at": source["updated_at"],
+            "use_category": True,
+            "use_icon": True,
+        },
+    )
+    assert applied.status_code == 200, applied.text
+    source = applied.json()
+    assert source["icon"] == "upload" and source["category"] == "Finance"
+    assert client.get("/api/sources/42/custom-icon").content == image.getvalue()
+    save_website("https://example.net", icon="upload")
+    lookup.assert_awaited_once()
+    assert client.get("/api/sources/42/website-lookup").json() is None
+    manual = client.post("/api/sources/42/website-lookup")
+    assert manual.status_code == 202
+    lookup.assert_awaited_with("https://example.net", include_icon=False)
+    suggestion = client.get("/api/sources/42/website-lookup").json()
+    rejected = client.post(
+        "/api/sources/42/website-lookup/apply",
+        json={
+            "lookup_id": suggestion["id"],
+            "expected_updated_at": source["updated_at"],
+            "use_icon": True,
+        },
+    )
+    assert rejected.status_code == 409
+    assert client.get("/api/sources/42/custom-icon").content == image.getvalue()
+
+
+def test_website_lookup_failure_is_persisted_for_retry(
+    client, app, mock_paperless, tmp_path, monkeypatch
+):
+    from doc_intelligence_hub.modules.document_sources.website_lookup import WebsiteLookupError
+
+    _configure_database(app, tmp_path)
+    mock_paperless.list_correspondents.return_value = [{"id": 42, "name": "Example"}]
+    client.post("/api/sources/sync")
+    source = client.get("/api/sources/42").json()
+    client.put(
+        "/api/sources/42/metadata",
+        json={
+            "category": None,
+            "website_url": "http://127.0.0.1",
+            "icon": None,
+            "expected_updated_at": source["updated_at"],
+        },
+    )
+    monkeypatch.setattr(
+        "doc_intelligence_hub.api.routers.document_sources.lookup_website",
+        AsyncMock(side_effect=WebsiteLookupError("Public address required.")),
+    )
+    assert client.post("/api/sources/42/website-lookup").status_code == 202
+    result = client.get("/api/sources/42/website-lookup").json()
+    assert result["status"] == "failed" and result["error"] == "Public address required."
+
+
+def test_custom_icon_upload_is_validated_scoped_and_removed_with_icon(
+    client, app, mock_paperless, tmp_path
+) -> None:
+    _configure_database(app, tmp_path)
+    mock_paperless.list_correspondents.return_value = [
+        {"id": 42, "name": "Example"},
+        {"id": 43, "name": "Other"},
+    ]
+    client.post("/api/sources/sync")
+    source = client.get("/api/sources/42").json()
+    url = "/api/sources/42/custom-icon"
+    image = io.BytesIO()
+    Image.new("RGB", (4, 4), "red").save(image, format="PNG")
+    query = {"expected_updated_at": source["updated_at"]}
+    assert client.put(url, params=query, content=b"<svg/>").status_code == 422
+    assert client.put(url, params=query, content=b"x" * (1024 * 1024 + 1)).status_code == 413
+    saved = client.put(url, params=query, content=image.getvalue())
+    assert saved.status_code == 200, saved.text
+    assert saved.json()["icon"] == "upload"
+    response = client.get(url)
+    assert response.status_code == 200 and response.headers["content-type"] == "image/png"
+    assert response.headers["x-content-type-options"] == "nosniff"
+    assert client.put(url, params=query, content=image.getvalue()).status_code == 409
+    assert client.get(url).content == response.content
+    assert client.get("/api/sources/43/custom-icon").status_code == 404
+    updated = saved.json()
+    cleared = client.put(
+        "/api/sources/42/metadata",
+        json={
+            "category": None,
+            "website_url": None,
+            "icon": None,
+            "expected_updated_at": updated["updated_at"],
+        },
+    )
+    assert cleared.status_code == 200, cleared.text
+    assert client.get(url).status_code == 404
+
+
+@pytest.mark.parametrize("kind", ["truncated", "animated", "dimensions", "gif"])
+def test_custom_icon_rejects_unsafe_or_unsupported_images(
+    client, app, mock_paperless, tmp_path, kind
+) -> None:
+    _configure_database(app, tmp_path)
+    mock_paperless.list_correspondents.return_value = [{"id": 42, "name": "Example"}]
+    client.post("/api/sources/sync")
+    source = client.get("/api/sources/42").json()
+    image = io.BytesIO()
+    if kind == "truncated":
+        image.write(b"\x89PNG\r\n\x1a\n")
+    elif kind == "animated":
+        first = Image.new("RGB", (4, 4), "red")
+        first.save(
+            image, format="PNG", save_all=True, append_images=[Image.new("RGB", (4, 4), "blue")]
+        )
+    elif kind == "dimensions":
+        Image.new("RGB", (2001, 2000), "red").save(image, format="PNG")
+    else:
+        Image.new("RGB", (4, 4), "red").save(image, format="GIF")
+    result = client.put(
+        "/api/sources/42/custom-icon",
+        params={"expected_updated_at": source["updated_at"]},
+        content=image.getvalue(),
+    )
+    assert result.status_code == 422, result.text
+    assert client.get("/api/sources/42").json()["icon"] is None
+    assert client.get("/api/sources/42/custom-icon").status_code == 404
 
 
 def test_candidate_dismissal_never_suppresses_later_confirmed_membership(

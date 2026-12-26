@@ -83,6 +83,15 @@ describe('BrowseDocumentDetail', () => {
     expect(screen.getByText('Edit action')).toBeInTheDocument();
   });
 
+  it('opens the related tab when following a period-review link', async () => {
+    const router = createMemoryRouter([{
+      path: '/document-views/:documentId', element: <WorkspaceNavigationProvider><BrowseDocumentDetail /></WorkspaceNavigationProvider>,
+    }], { initialEntries: ['/document-views/42?tab=related'] });
+    render(<RouterProvider router={router} />);
+    expect(await screen.findByText('Related content')).toBeInTheDocument();
+    expect(screen.getByRole('tab', { name: 'Related' })).toHaveAttribute('aria-selected', 'true');
+  });
+
   it('prevents tab changes and browser Back while an editor is dirty', async () => {
     const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false);
     const router = openDocument();
