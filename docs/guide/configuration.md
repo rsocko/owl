@@ -80,9 +80,11 @@ groups:
         source_id: triage.pending
 ```
 
-Paperless view names are presentation labels, not identifiers. Paperless-backed
-views open Paperless unless `launch: owl` and an internal `owl_route` are
-configured for a purpose-built workflow. See
+Paperless view names are presentation labels, not identifiers. The Documents
+page uses Paperless entries for saved-view count metadata.
+OWL-native entries remain supported by the catalog API but do not appear on the
+Documents page. Open **Needs Review** from the main navigation to access the
+pending queue and filter it to EOB, Groups, or Orphans. See
 [Document Views and Metadata Quality](../design/active/document-views-and-metadata-quality.md)
 for provider semantics, permissions, freshness, and extension rules.
 
