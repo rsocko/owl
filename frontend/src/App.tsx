@@ -8,8 +8,11 @@ import DashboardView from './pages/DashboardView';
 import CorrectionHistory from './pages/CorrectionHistory';
 import DocumentCoverage from './pages/DocumentCoverage';
 import DocumentSeriesDetail from './pages/DocumentSeriesDetail';
+import Series from './pages/Series';
 import Correspondents from './pages/Correspondents';
 import CorrespondentWorkspace from './pages/CorrespondentWorkspace';
+import CorrespondentRelationships from './pages/CorrespondentRelationships';
+import TyrionRelationships from './pages/TyrionRelationships';
 import CorrespondentWorkflowUnavailable from './pages/CorrespondentWorkflowUnavailable';
 import GuidedSeriesSetup from './pages/GuidedSeriesSetup';
 import SeriesSettings from './pages/SeriesSettings';
@@ -29,6 +32,7 @@ import Settings from './pages/Settings';
 import NotFound from './pages/NotFound';
 import DocumentViews from './pages/DocumentViews';
 import BrowseDocumentDetail from './pages/BrowseDocumentDetail';
+import SearchResults from './pages/SearchResults';
 import OcrQualityDashboard from './pages/OcrQualityDashboard';
 import OcrFocusInspectorPage from './pages/OcrFocusInspectorPage';
 import { endpoints } from './lib/api';
@@ -116,8 +120,10 @@ function AppShell() {
             <Route path="/dashboard-view" element={<DashboardView />} />
             <Route path="/document-views" element={<DocumentViews />} />
             <Route path="/document-views/:documentId" element={<BrowseDocumentDetail />} />
+            <Route path="/search" element={<SearchResults />} />
             <Route path="/corrections" element={<CorrectionHistory />} />
             <Route path="/coverage" element={<DocumentCoverage />} />
+            <Route path="/series" element={<Series />} />
             <Route path="/coverage/series/:seriesId" element={<DocumentSeriesDetail />} />
             <Route path="/coverage/series/:seriesId/settings" element={<SeriesSettings />} />
             <Route path="/statements" element={<LegacyStatementsRedirect />} />
@@ -127,9 +133,9 @@ function AppShell() {
             <Route path="/sources/:correspondentId/expectations/new" element={<LegacyScheduleRedirect />} />
             <Route path="/correspondents-home" element={<Correspondents />} />
             <Route path="/correspondents-home/:correspondentId" element={<CorrespondentWorkspace />} />
-            <Route path="/correspondents-home/:correspondentId/relationships" element={<CorrespondentWorkflowUnavailable workflow="relationships" />} />
+            <Route path="/correspondents-home/:correspondentId/relationships" element={<CorrespondentRelationships />} />
             <Route path="/correspondents-home/:correspondentId/schedule-policy" element={<CorrespondentWorkflowUnavailable workflow="schedule" />} />
-            <Route path="/tyrion-relationships" element={<CorrespondentWorkflowUnavailable workflow="relationships" />} />
+            <Route path="/tyrion-relationships" element={<TyrionRelationships />} />
             <Route path="/attention" element={<Correspondents attention />} />
             <Route path="/sources/:correspondentId/series/new" element={<GuidedSeriesSetup />} />
             <Route path="/sources/:correspondentId/series/review/:expectationId" element={<StandaloneSeriesReview />} />

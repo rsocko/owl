@@ -137,6 +137,20 @@ may be incomplete.
 General related-document suggestions also consider reference and date proximity,
 without excluding older recurring documents.
 
+For an EOB, Related also checks statements and invoices from Medical correspondents
+and correspondents without a category; for a medical or uncategorized bill, it checks
+EOBs from other correspondents. Provider is a scoring signal, not a requirement.
+The medical score compares service dates, provider, patient, patient responsibility
+against the bill amount, and procedure codes when available. It is a ranking aid,
+not proof; review a candidate before linking it. Missing category information or
+bounded searches are reported. Receipt and other softer suggestions remain available.
+
+Medical extraction uses **Date of Service** as the start and **Date of Service End**
+as the optional end. A known one-day service has the same start and end. A missing end
+remains unknown; existing single-date records are not rewritten and are compared
+using their existing date. The new end field is provisioned alongside existing
+medical metadata, subject to the same projection safeguards.
+
 Use **Add to recurring series** to add the current document and a candidate to a
 reviewed series in Sources. A series already containing either document is suggested
 when unambiguous; review it before adding. The Related tab is also available for

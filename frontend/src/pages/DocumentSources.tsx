@@ -22,6 +22,7 @@ import { Link, useNavigate, useParams } from 'react-router-dom';
 import { Button, Toast } from '../components/ui';
 import { SourceDocumentInspector, SourceDocumentList } from '../components/SourceDocumentEvidence';
 import { endpoints } from '../lib/api';
+import { accountSuffix, relationshipLabel } from '../lib/tyrionRelationships';
 import {
   formatDate,
   humanize,
@@ -1047,13 +1048,14 @@ function DispositionPanel({
   );
 }
 
-function SignalWorkspace({
+export function SignalWorkspace({
   signal,
   sources,
   series,
   expectations,
   onSave,
   saving,
+  scopedSourceId,
 }: {
   signal: ExternalSignal;
   sources: DocumentSource[];
@@ -1068,6 +1070,7 @@ function SignalWorkspace({
     revisit_date: string | null;
   }) => Promise<void>;
   saving: boolean;
+  scopedSourceId?: number;
 }) {
   const [sourceId, setSourceId] = useState(signal.relationship?.source_correspondent_id?.toString() ?? '');
   const [seriesIds, setSeriesIds] = useState<string[]>(signal.relationship?.series_ids ?? []);
@@ -1108,7 +1111,7 @@ function SignalWorkspace({
   const canSave = resolution === 'not_expected'
     || (resolution === 'deferred' && Boolean(revisitDate))
     || (resolution === 'linked' && selectedSourceId !== null);
-  const proposedSourceId = resolution === 'linked' ? selectedSourceId : null;
+  const proposedSourceId = scopedSourceId ?? (resolution === 'linked' ? selectedSourceId : null);
   const proposedSeriesIds = resolution === 'linked' ? seriesIds : [];
   const proposedExpectationIds = resolution === 'linked' ? expectationIds : [];
   const sourceName = (id: number | null) =>
@@ -1123,14 +1126,16 @@ function SignalWorkspace({
     ...currentExpectationIds.filter((id) => !proposedExpectationIds.includes(id)).map((id) => `Remove expectation link: ${expectationName(id)}`),
   ];
   const currentResolution = signal.relationship?.resolution ?? 'unresolved';
+  const label = scopedSourceId ? relationshipLabel(signal) : signal.display_hint;
+  const suffix = accountSuffix(signal);
   if (currentResolution !== resolution) changes.unshift(`Resolution: ${humanize(currentResolution)} → ${humanize(resolution)}`);
 
   return (
-    <section className="signal-workspace" aria-label={`Reconcile ${signal.display_hint}`}>
+    <section className="signal-workspace" aria-label={`Reconcile ${label}`}>
       <header>
         <div>
-          <span>Tyrion {signal.kind === 'accountStatementCandidate' ? 'account signal' : 'obligation signal'}</span>
-          <h2>{signal.display_hint}</h2>
+          <h2>{label}</h2>
+          <p>Tyrion {signal.kind === 'accountStatementCandidate' ? 'account signal' : 'obligation signal'}</p>
           <p>This evidence is advisory. Review any correspondent and series links separately; nothing here creates a series or turns on monitoring.</p>
         </div>
         <span className="signal-state">{signal.active ? humanize(currentResolution) : 'Inactive evidence'}</span>
@@ -1142,7 +1147,7 @@ function SignalWorkspace({
             <div><dt>System of record</dt><dd>Tyrion / Monarch</dd></div>
             <div><dt>Confidence</dt><dd>{Math.round(signal.confidence * 100)}%</dd></div>
             <div><dt>Institution</dt><dd>{signal.institution_name ?? 'Not supplied'}</dd></div>
-            <div><dt>Account display</dt><dd>{signal.account_last_four ? `Ending ${signal.account_last_four} · evidence only` : signal.account_name ?? 'Not supplied'}</dd></div>
+            <div><dt>Account display</dt><dd>{suffix ? `Ending ${suffix} · evidence only` : scopedSourceId ? 'No suffix supplied' : signal.account_name ?? 'Not supplied'}</dd></div>
             <div><dt>Tyrion evidence updated</dt><dd>{formatDate(signal.source_as_of)}</dd></div>
           </dl>
           <div className="signal-basis">
@@ -1162,20 +1167,20 @@ function SignalWorkspace({
       <aside className="signal-resolution">
         <h3>Resolve the signal</h3>
         <div className="signal-resolution-options">
-          <button type="button" className={resolution === 'linked' ? 'active' : ''} onClick={() => setResolution('linked')}>
-            <Link2 /><span><strong>Link document relationship</strong><small>Choose a correspondent and optionally one or more existing series.</small></span>
+          <button type="button" aria-pressed={resolution === 'linked'} className={resolution === 'linked' ? 'active' : ''} onClick={() => setResolution('linked')}>
+            <Link2 /><span><strong>Link document relationship</strong><small>{scopedSourceId ? 'Optionally link existing series and expectations for this correspondent.' : 'Choose a correspondent and optionally one or more existing series.'}</small></span>
           </button>
-          <button type="button" className={resolution === 'not_expected' ? 'active' : ''} onClick={() => { setResolution('not_expected'); setSourceId(''); setSeriesIds([]); setExpectationIds([]); }}>
-            <Unlink /><span><strong>No document relationship</strong><small>Resolve this signal without creating an expectation.</small></span>
+          <button type="button" aria-pressed={resolution === 'not_expected'} className={resolution === 'not_expected' ? 'active' : ''} onClick={() => setResolution('not_expected')}>
+            <Unlink /><span><strong>No document relationship</strong><small>{scopedSourceId ? 'Save a decision for this signal only, not the whole correspondent.' : 'Resolve this signal without creating an expectation.'}</small></span>
           </button>
-          <button type="button" className={resolution === 'deferred' ? 'active' : ''} onClick={() => setResolution('deferred')}>
+          <button type="button" aria-pressed={resolution === 'deferred'} className={resolution === 'deferred' ? 'active' : ''} onClick={() => setResolution('deferred')}>
             <LoaderCircle /><span><strong>Defer</strong><small>Keep the evidence unresolved until a chosen date.</small></span>
           </button>
         </div>
         {resolution === 'linked' ? (
           <>
-            <SourceTypeahead signal={signal} sources={sources} sourceId={sourceId} onChange={changeSource} />
-            {selectedSourceId ? <Link to={`/correspondents-home/${selectedSourceId}`}>Open correspondent workspace</Link> : null}
+            {!scopedSourceId ? <SourceTypeahead signal={signal} sources={sources} sourceId={sourceId} onChange={changeSource} /> : null}
+            {!scopedSourceId && selectedSourceId ? <Link to={`/correspondents-home/${selectedSourceId}`}>Open correspondent workspace</Link> : null}
             <fieldset disabled={!sourceId || !signal.active}>
               <legend>Existing series <span>Optional · multiple allowed</span></legend>
               {sourceId && availableSeries.length === 0 ? <p>No reviewed series exist for this correspondent. Linking will not create one.</p> : null}
@@ -1226,7 +1231,7 @@ function SignalWorkspace({
             series_ids: proposedSeriesIds,
             expectation_ids: proposedExpectationIds,
             resolution,
-            safe_label: resolution === 'linked' ? signal.display_hint : null,
+            safe_label: scopedSourceId ? label.slice(0, 200) : resolution === 'linked' ? signal.display_hint : null,
             revisit_date: resolution === 'deferred' ? revisitDate : null,
           })}
         >
@@ -1464,7 +1469,7 @@ export default function DocumentSources({ initialMode = 'review' }: { initialMod
     setSaving(true);
     try {
       const relationship = await endpoints.documentSources.setExternalSignalRelationship(selectedSignal.id, body);
-      setSignals((current) => current.map((signal) => signal.id === selectedSignal.id ? { ...signal, relationship: relationship as ExternalSignal['relationship'] } : signal));
+      setSignals((current) => current.map((signal) => signal.id === selectedSignal.id ? { ...signal, relationship } : signal));
       setToast('Relationship review saved. No series or expectation policy was created or enabled.');
       const next = signals.find((signal) => signal.active && signal.id !== selectedSignal.id && ['unresolved', 'deferred'].includes(signal.relationship?.resolution ?? 'unresolved'));
       if (next) setSelectedSignalId(next.id);

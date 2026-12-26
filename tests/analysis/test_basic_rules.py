@@ -78,6 +78,30 @@ class TestMonthlySpendComparison:
 
 class TestEobMatchReview:
     @pytest.mark.asyncio
+    async def test_latest_review_suppresses_older_candidate(self):
+        rule = EobMatchReview(_make_config("eob-match-review", confidence_threshold=75))
+        ctx = ContextData(
+            current_document={"id": 200},
+            related_matches=[
+                {
+                    "eob_document_id": 200,
+                    "bill_document_id": 300,
+                    "status": "rejected",
+                    "score": 60,
+                },
+                {
+                    "eob_document_id": 200,
+                    "bill_document_id": 300,
+                    "status": "candidate",
+                    "score": 60,
+                },
+            ],
+        )
+        result = await rule.execute(ctx)
+        assert result.success is False
+        assert result.error == "No matches found for document"
+
+    @pytest.mark.asyncio
     async def test_low_confidence_flagged(self):
         config = _make_config("eob-match-review", confidence_threshold=75)
         rule = EobMatchReview(config)

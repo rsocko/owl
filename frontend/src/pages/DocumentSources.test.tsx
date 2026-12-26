@@ -9,9 +9,15 @@ import type {
   ExternalSignal,
 } from '../lib/documentSources';
 import DocumentSources from './DocumentSources';
+import TyrionRelationships from './TyrionRelationships';
 
 vi.mock('../lib/api', () => ({
   endpoints: {
+    documents: {
+      previewUrl: (id: number) => `/preview/${id}`,
+      downloadUrl: (id: number) => `/download/${id}`,
+      metadata: () => Promise.resolve({ paperless_url: null }),
+    },
     documentSources: {
       list: vi.fn(),
       series: vi.fn(),
@@ -33,6 +39,9 @@ vi.mock('../lib/api', () => ({
       documentThumb: (id: string) => `/thumb/${id}`,
     },
   },
+}));
+vi.mock('../components/document-workspace/DocumentPreviewPane', () => ({
+  default: ({ title, previewUrl }: { title: string; previewUrl: string }) => <iframe title={`Preview of ${title}`} src={previewUrl.split('#')[0]} />,
 }));
 
 const sourceOne: DocumentSource = {
@@ -150,6 +159,55 @@ beforeEach(() => {
     { id: 102, title: 'February checking statement', created: '2026-02-28', document_type: 'Statement', tags: ['Credit Card'] },
     { id: 103, title: 'March checking statement', created: '2026-03-31', document_type: 'Statement', tags: ['Credit Card'] },
   ]);
+});
+
+describe('Tyrion relationships', () => {
+  it('reviews an unassociated signal and explicitly links it to a correspondent', async () => {
+    mockLoadedData();
+    vi.mocked(endpoints.documentSources.setExternalSignalRelationship).mockResolvedValue({
+      signal_id: signal.id, source_correspondent_id: 41, series_ids: [], expectation_ids: [],
+      resolution: 'linked', safe_label: signal.display_hint, revisit_date: null, updated_at: '2026-10-18T00:00:00Z',
+    });
+    render(<MemoryRouter><TyrionRelationships /></MemoryRouter>);
+    const sourceInput = await screen.findByRole('combobox', { name: 'Document source' });
+    expect(sourceInput).toHaveValue('');
+    fireEvent.focus(sourceInput);
+    fireEvent.click(screen.getByRole('option', { name: /Harbor Bank/ }));
+    fireEvent.click(screen.getByRole('button', { name: 'Save relationship review' }));
+    await waitFor(() => expect(endpoints.documentSources.setExternalSignalRelationship).toHaveBeenCalledWith(
+      signal.id, expect.objectContaining({ source_correspondent_id: 41, resolution: 'linked', series_ids: [], expectation_ids: [] }),
+    ));
+    expect(await screen.findByText(/Relationship review saved/)).toBeInTheDocument();
+    expect(screen.getByText(/No signals match this view/)).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText('Show relationships'), { target: { value: 'all' } });
+    expect(screen.getByRole('heading', { name: signal.display_hint })).toBeInTheDocument();
+  });
+
+  it('reports load failures and retries', async () => {
+    mockLoadedData();
+    vi.mocked(endpoints.documentSources.externalSignals).mockRejectedValueOnce(new Error('Offline'));
+    render(<MemoryRouter><TyrionRelationships /></MemoryRouter>);
+    expect(await screen.findByRole('alert')).toHaveTextContent('Offline');
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
+    expect(await screen.findByRole('combobox', { name: 'Document source' })).toBeInTheDocument();
+  });
+
+  it('filters reviewed and inactive signals and searches their labels', async () => {
+    mockLoadedData({ signals: [
+      signal,
+      { ...signal, id: 'linked', display_hint: 'Pine account', account_name: 'Pine account', active: false, relationship: {
+        signal_id: 'linked', source_correspondent_id: 88, series_ids: [], expectation_ids: [],
+        resolution: 'linked', updated_at: '2026-10-18T00:00:00Z',
+      } },
+    ] });
+    render(<MemoryRouter><TyrionRelationships /></MemoryRouter>);
+    await screen.findByRole('heading', { name: signal.display_hint });
+    expect(screen.queryByRole('button', { name: /Pine account/ })).not.toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText('Show relationships'), { target: { value: 'all' } });
+    fireEvent.change(screen.getByLabelText('Search signals'), { target: { value: 'Pine' } });
+    expect(screen.getByRole('button', { name: /Pine account.*Inactive evidence/ })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Save relationship review' })).toBeDisabled();
+  });
 });
 
 describe('Document Sources', () => {

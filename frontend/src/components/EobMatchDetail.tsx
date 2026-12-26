@@ -22,6 +22,7 @@ import { endpoints, type DocumentSummaryModel } from '../lib/api';
 import { getToastDuration } from '../lib/toast';
 import ManualMatchModal from './ManualMatchModal';
 import ConfirmModal from './ConfirmModal';
+import { medicalMatchFactors } from '../lib/medicalMatch';
 import DocumentPreview from './DocumentPreview';
 import SideBySideViewerModal from './SideBySideViewerModal';
 import '../styles/eob-pages.css';
@@ -412,15 +413,7 @@ export default function EobMatchDetail({
   // ---- Derived state ----
 
   const factorRows = useMemo(() => {
-    const bd = match?.breakdown;
-    const round = (v?: number | null) => (typeof v === 'number' ? Math.round(v) : null);
-    return [
-      { key: 'date', label: 'Date of service', weight: '30%', pct: round(bd?.date) },
-      { key: 'provider', label: 'Provider', weight: '25%', pct: round(bd?.provider) },
-      { key: 'patient', label: 'Patient', weight: '20%', pct: round(bd?.patient) },
-      { key: 'amount', label: 'Amount', weight: '15%', pct: round(bd?.amount) },
-      { key: 'procedures', label: 'Procedures', weight: '10%', pct: round(bd?.procedures) },
-    ];
+    return medicalMatchFactors(match?.breakdown);
   }, [match]);
 
   const weakestFactor = useMemo(() => {

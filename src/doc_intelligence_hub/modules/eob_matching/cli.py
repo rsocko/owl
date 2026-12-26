@@ -920,6 +920,9 @@ async def _run_pipeline(
                 date_of_service=str(extracted.date_of_service)
                 if extracted.date_of_service
                 else None,
+                date_of_service_end=str(extracted.date_of_service_end)
+                if extracted.date_of_service_end
+                else None,
                 provider_name=extracted.provider_name,
                 total_billed=extracted.total_billed,
                 total_allowed=extracted.total_allowed,
@@ -975,6 +978,9 @@ async def _run_pipeline(
                 invoice_number=extracted.invoice_number,
                 date_of_service=str(extracted.date_of_service)
                 if extracted.date_of_service
+                else None,
+                date_of_service_end=str(extracted.date_of_service_end)
+                if extracted.date_of_service_end
                 else None,
                 due_date=str(extracted.due_date) if extracted.due_date else None,
                 total_amount=extracted.total_amount,
