@@ -178,6 +178,11 @@ CREATE TABLE IF NOT EXISTS coverage_occurrence_overrides (
     updated_at TEXT NOT NULL
 );
 
+CREATE TABLE IF NOT EXISTS coverage_occurrence_skips (
+    occurrence_id TEXT PRIMARY KEY REFERENCES coverage_occurrences(id) ON DELETE CASCADE,
+    skipped_at TEXT NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS source_series_analysis (
     deployment_id TEXT NOT NULL,
     correspondent_id INTEGER NOT NULL,
@@ -1257,9 +1262,10 @@ class SourceDatabase:
                     fulfilled = self._stored_occurrence_fulfillment(expectation.id, period_key)
                 occurrence_id = self._occurrence_id(expectation.id, period_key)
                 grace_extended_until = self._grace_extended_until(occurrence_id)
-                effective_due_end = max(
-                    due_end + timedelta(days=expectation.grace_period_days),
-                    grace_extended_until or due_end,
+                effective_due_end = self._effective_due_end(
+                    due_end,
+                    expectation,
+                    grace_extended_until,
                 )
                 if not eligible:
                     state = "unmonitored"
@@ -1272,6 +1278,8 @@ class SourceDatabase:
                         state = "fulfilled_late" if document_date > due_end else "fulfilled"
                     elif status == "fulfilled":
                         state = "fulfilled"
+                    elif self._occurrence_is_skipped(occurrence_id):
+                        state = "skipped"
                     elif as_of > effective_due_end:
                         state = "missing"
                     elif as_of >= due_start:
@@ -1281,6 +1289,8 @@ class SourceDatabase:
                 elif fulfilled:
                     document_date = date.fromisoformat(fulfilled["document_date"])
                     state = "fulfilled_late" if document_date > due_end else "fulfilled"
+                elif self._occurrence_is_skipped(occurrence_id):
+                    state = "skipped"
                 elif as_of > effective_due_end:
                     state = "missing"
                 elif as_of >= due_start:
@@ -1376,6 +1386,23 @@ class SourceDatabase:
             cursor = date(month_index // 12, month_index % 12 + 1, 1)
         return periods
 
+    @staticmethod
+    def _effective_due_end(
+        due_end: date,
+        expectation: DocumentExpectation,
+        grace_extended_until: date | None,
+    ) -> date:
+        additional_grace_days = expectation.grace_period_days
+        if (
+            expectation.cadence
+            and expectation.cadence.grace_period_days == additional_grace_days
+        ):
+            additional_grace_days = 0
+        return max(
+            due_end + timedelta(days=additional_grace_days),
+            grace_extended_until or due_end,
+        )
+
     def record_series_member_period(
         self, series_id: str, document_id: int, document_date: date, period_key: str
     ) -> None:
@@ -1432,6 +1459,29 @@ class SourceDatabase:
                        updated_at = excluded.updated_at""",
                 (occurrence_id, extend_until.isoformat(), _now()),
             )
+        return self._recalculate_occurrence(occurrence_id, date.today())
+
+    def set_occurrence_skipped(
+        self, occurrence_id: str, skipped: bool
+    ) -> CoverageOccurrence:
+        row = self._occurrence_row(occurrence_id)
+        if skipped:
+            if not self._occurrence_is_skipped(occurrence_id):
+                if row["state"] != "missing":
+                    raise ValueError("only missing occurrences can be skipped")
+                with self.connect() as conn:
+                    conn.execute(
+                        """INSERT OR IGNORE INTO coverage_occurrence_skips (
+                               occurrence_id, skipped_at
+                           ) VALUES (?, ?)""",
+                        (occurrence_id, _now()),
+                    )
+        else:
+            with self.connect() as conn:
+                conn.execute(
+                    "DELETE FROM coverage_occurrence_skips WHERE occurrence_id = ?",
+                    (occurrence_id,),
+                )
         return self._recalculate_occurrence(occurrence_id, date.today())
 
     def reassign_occurrence_document(
@@ -1547,9 +1597,10 @@ class SourceDatabase:
         due_start = date.fromisoformat(row["due_start"])
         due_end = date.fromisoformat(row["due_end"])
         grace_extended_until = self._grace_extended_until(occurrence_id)
-        effective_due_end = max(
-            due_end + timedelta(days=expectation.grace_period_days),
-            grace_extended_until or due_end,
+        effective_due_end = self._effective_due_end(
+            due_end,
+            expectation,
+            grace_extended_until,
         )
         if not self.expectation_is_coverage_eligible(expectation.id):
             state = "unmonitored"
@@ -1568,6 +1619,8 @@ class SourceDatabase:
             and expectation.calendar_rule.occurrence_status == "fulfilled"
         ):
             state = "fulfilled"
+        elif self._occurrence_is_skipped(occurrence_id):
+            state = "skipped"
         elif as_of > effective_due_end:
             state = "missing"
         elif as_of >= due_start:
@@ -1583,6 +1636,17 @@ class SourceDatabase:
             state,
             fulfilled,
             grace_extended_until,
+        )
+
+    def _occurrence_is_skipped(self, occurrence_id: str) -> bool:
+        return (
+            self.connect()
+            .execute(
+                "SELECT 1 FROM coverage_occurrence_skips WHERE occurrence_id = ?",
+                (occurrence_id,),
+            )
+            .fetchone()
+            is not None
         )
 
     def _grace_extended_until(self, occurrence_id: str) -> date | None:

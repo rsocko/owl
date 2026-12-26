@@ -55,6 +55,7 @@ CoverageState = Literal[
     "upcoming",
     "due_soon",
     "missing",
+    "skipped",
     "fulfilled",
     "fulfilled_late",
     "unmonitored",

@@ -288,6 +288,22 @@ qualifying document arrived for a period or deadline and what needs attention.
 **Statements** becomes a category filter within Document Coverage rather than
 the name of the overall monitoring product.
 
+A missing occurrence can be skipped only by an explicit user action.
+`POST /coverage/occurrences/{id}/skip` records that decision; repeating the
+request is safe. The occurrence remains in coverage with state `skipped`, which
+suppresses only its missing-document warning and never represents received
+evidence. `DELETE /coverage/occurrences/{id}/skip` reverses the decision and
+recalculates the occurrence. Skipping any state other than `missing` conflicts;
+existing document fulfillment, schedules, series membership and grace
+extensions remain independent and unchanged.
+
+Recurring policies may carry grace in both the cadence window and the
+expectation-level field. The current setup writes the same selected value to
+both, so coverage counts equal values once; distinct values remain additive
+for compatibility. Stored policy values and history are not rewritten. The
+records do not identify intent when equal values were independently chosen as
+two windows, so that legacy case cannot be distinguished automatically.
+
 ## Source review model
 
 ### Queue modes
@@ -450,8 +466,8 @@ policy in place.
 2. Review missing, late, due-soon, fulfilled, or intentionally unmonitored
    occurrences.
 3. Inspect the expectation and recent documents.
-4. Retrieve the document, extend the grace period, reassign a near match,
-   correct policy, or retire the expectation.
+4. Retrieve the document, explicitly skip a missing period, extend the grace
+   period, reassign a near match, correct policy, or retire the expectation.
 5. Verify that a newly ingested Paperless document fulfills the occurrence.
 
 ## Navigation and route intent

@@ -1150,6 +1150,86 @@ def test_occurrence_recovery_is_scoped_idempotent_and_preserves_policy(
     )
 
 
+def test_coverage_skip_api_is_reversible_and_rejects_nonmissing_occurrences(
+    client, app, mock_paperless, tmp_path
+) -> None:
+    _configure_database(app, tmp_path)
+    mock_paperless.list_correspondents.return_value = [{"id": 42, "name": "Example Bank"}]
+    client.post("/api/sources/sync")
+    series = client.post(
+        "/api/series",
+        json={
+            "source_correspondent_id": 42,
+            "name": "Checking 1234",
+            "kind": "statement",
+            "document_ids": [1],
+        },
+    ).json()
+    expectation = client.post(
+        "/api/expectations",
+        json={
+            "source_correspondent_id": 42,
+            "series_id": series["id"],
+            "name": "Monthly checking statement",
+            "kind": "statement",
+            "expectation_mode": "recurring",
+            "status": "confirmed",
+            "cadence": {"frequency": "monthly", "expected_day": 5},
+            "monitoring_mode": "presence",
+            "importance": "critical",
+            "evidence": {"source": "user"},
+        },
+    ).json()
+    client.put("/api/sources/42/disposition", json={"disposition": "expectations_configured"})
+
+    occurrences = client.post(
+        "/api/coverage/evaluate",
+        json={"as_of": "2026-10-20", "horizon_start": "2026-09-01"},
+    ).json()
+    september = next(item for item in occurrences if item["period_key"] == "2026-09")
+    assert september["state"] == "missing"
+
+    skipped = client.post(f"/api/coverage/occurrences/{september['id']}/skip")
+    repeated = client.post(f"/api/coverage/occurrences/{september['id']}/skip")
+    assert skipped.status_code == repeated.status_code == 200
+    assert skipped.json()["state"] == repeated.json()["state"] == "skipped"
+    assert skipped.json()["fulfilled_document_id"] is None
+    assert skipped.json()["expectation_id"] == expectation["id"]
+    assert client.get(f"/api/coverage/occurrences/{september['id']}").json()[
+        "occurrence"
+    ]["state"] == "skipped"
+
+    refreshed = client.post(
+        "/api/coverage/evaluate",
+        json={"as_of": "2026-10-20", "horizon_start": "2026-09-01"},
+    ).json()
+    assert next(item for item in refreshed if item["id"] == september["id"])["state"] == "skipped"
+
+    restored = client.delete(f"/api/coverage/occurrences/{september['id']}/skip")
+    repeated_restore = client.delete(f"/api/coverage/occurrences/{september['id']}/skip")
+    assert restored.status_code == repeated_restore.status_code == 200
+    assert restored.json()["state"] == repeated_restore.json()["state"] == "missing"
+
+    mock_paperless.list_documents.return_value = [
+        {
+            "id": 99,
+            "title": "September checking statement",
+            "created_date": "2026-09-30",
+            "correspondent": 42,
+            "document_type": None,
+        }
+    ]
+    fulfilled = client.post(
+        f"/api/coverage/occurrences/{september['id']}/reassign",
+        json={"document_id": 99, "document_date": "2026-09-30"},
+    )
+    assert fulfilled.status_code == 200
+    assert fulfilled.json()["state"] == "fulfilled_late"
+    conflict = client.post(f"/api/coverage/occurrences/{september['id']}/skip")
+    assert conflict.status_code == 409
+    assert conflict.json()["error"]["code"] == "policy_conflict"
+
+
 def test_occurrence_near_matches_are_source_scoped(client, app, mock_paperless, tmp_path) -> None:
     _configure_database(app, tmp_path)
     mock_paperless.list_correspondents.return_value = [{"id": 42, "name": "Example Bank"}]

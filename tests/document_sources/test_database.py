@@ -43,7 +43,14 @@ def _series(database: SourceDatabase, *, kind: str = "statement"):
     )
 
 
-def _expectation(database: SourceDatabase, series_id: str, *, kind: str = "statement"):
+def _expectation(
+    database: SourceDatabase,
+    series_id: str,
+    *,
+    kind: str = "statement",
+    cadence_grace_period_days: int = 5,
+    grace_period_days: int = 0,
+):
     return database.create_expectation(
         DocumentExpectationCreate(
             source_correspondent_id=42,
@@ -52,8 +59,13 @@ def _expectation(database: SourceDatabase, series_id: str, *, kind: str = "state
             kind=kind,
             expectation_mode="recurring",
             status="confirmed",
-            cadence=Cadence(frequency="monthly", expected_day=5),
+            cadence=Cadence(
+                frequency="monthly",
+                expected_day=5,
+                grace_period_days=cadence_grace_period_days,
+            ),
             monitoring_mode="presence",
+            grace_period_days=grace_period_days,
             evidence=ExpectationEvidence(source="user"),
         )
     )
@@ -545,6 +557,61 @@ def test_source_defined_expectation_can_monitor_and_be_fulfilled_without_series(
         database.close()
 
 
+def test_skipping_coverage_is_explicit_reversible_and_never_fulfills(tmp_path) -> None:
+    database = _database(tmp_path)
+    try:
+        _sync_bank(database)
+        series = _series(database)
+        expectation = _expectation(database, series.id)
+        database.update_source(
+            42,
+            DocumentSourceUpdate(disposition="expectations_configured"),
+        )
+
+        occurrence = next(
+            item
+            for item in database.evaluate_coverage(
+                date(2026, 10, 20),
+                horizon_start=date(2026, 9, 1),
+            )
+            if item.period_key == "2026-09"
+        )
+        assert occurrence.expectation_id == expectation.id
+        assert occurrence.state == "missing"
+
+        assigned_before = database.occurrence_assigned_document_ids()
+        skipped = database.set_occurrence_skipped(occurrence.id, True)
+        assert skipped.state == "skipped"
+        assert skipped.fulfilled_document_id is None
+        assert database.occurrence_assigned_document_ids() == assigned_before
+        assert database.set_occurrence_skipped(occurrence.id, True).state == "skipped"
+        refreshed = next(
+            item
+            for item in database.evaluate_coverage(
+                date(2026, 10, 20),
+                horizon_start=date(2026, 9, 1),
+            )
+            if item.id == occurrence.id
+        )
+        assert refreshed.state == "skipped"
+
+        restored = database.set_occurrence_skipped(occurrence.id, False)
+        assert restored.state == "missing"
+        assert database.set_occurrence_skipped(occurrence.id, False).state == "missing"
+
+        fulfilled = database.reassign_occurrence_document(
+            occurrence.id,
+            501,
+            date(2026, 9, 30),
+            as_of=date(2026, 10, 20),
+        )
+        assert fulfilled.state == "fulfilled_late"
+        with pytest.raises(ValueError, match="only missing occurrences can be skipped"):
+            database.set_occurrence_skipped(occurrence.id, True)
+    finally:
+        database.close()
+
+
 def test_cross_kind_coverage_evaluates_missing_fulfilled_and_unmonitored(tmp_path) -> None:
     database = _database(tmp_path)
     try:
@@ -592,5 +659,56 @@ def test_cross_kind_coverage_evaluates_missing_fulfilled_and_unmonitored(tmp_pat
         assert by_key[(statement.id, "2026-10")].state == "missing"
         assert by_key[(tax.id, "2026")].state == "unmonitored"
         assert {item.kind for item in coverage} == {"statement", "tax_document"}
+    finally:
+        database.close()
+
+
+def test_equal_grace_values_are_counted_once_and_distinct_values_remain_additive(
+    tmp_path,
+) -> None:
+    database = _database(tmp_path)
+    try:
+        _sync_bank(database)
+        series = _series(database)
+        duplicated = _expectation(
+            database,
+            series.id,
+            cadence_grace_period_days=7,
+            grace_period_days=7,
+        )
+        distinct = _expectation(
+            database,
+            series.id,
+            cadence_grace_period_days=2,
+            grace_period_days=5,
+        )
+        database.update_source(
+            42,
+            DocumentSourceUpdate(disposition="expectations_configured"),
+        )
+
+        grace_boundary = {
+            item.expectation_id: item
+            for item in database.evaluate_coverage(
+                date(2026, 9, 12),
+                horizon_start=date(2026, 9, 1),
+            )
+        }
+        assert grace_boundary[duplicated.id].state == "due_soon"
+        assert grace_boundary[distinct.id].due_end == date(2026, 9, 7)
+        assert grace_boundary[distinct.id].state == "due_soon"
+
+        due = {
+            item.expectation_id: item
+            for item in database.evaluate_coverage(
+                date(2026, 9, 13),
+                horizon_start=date(2026, 9, 1),
+            )
+        }
+        assert due[duplicated.id].due_end == date(2026, 9, 12)
+        assert due[duplicated.id].state == "missing"
+        assert due[distinct.id].state == "missing"
+        assert database.get_expectation(duplicated.id).cadence.grace_period_days == 7
+        assert database.get_expectation(duplicated.id).grace_period_days == 7
     finally:
         database.close()

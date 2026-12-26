@@ -1079,6 +1079,35 @@ async def extend_coverage_occurrence_grace(
     finally:
         database.close()
 
+@router.post(
+    "/coverage/occurrences/{occurrence_id}/skip",
+    response_model=CoverageOccurrence,
+)
+async def skip_coverage_occurrence(request: Request, occurrence_id: str) -> CoverageOccurrence:
+    database = _database(request)
+    try:
+        try:
+            return database.set_occurrence_skipped(occurrence_id, True)
+        except (KeyError, ValueError) as exc:
+            _domain_error(exc)
+    finally:
+        database.close()
+
+
+@router.delete(
+    "/coverage/occurrences/{occurrence_id}/skip",
+    response_model=CoverageOccurrence,
+)
+async def restore_coverage_occurrence(request: Request, occurrence_id: str) -> CoverageOccurrence:
+    database = _database(request)
+    try:
+        try:
+            return database.set_occurrence_skipped(occurrence_id, False)
+        except (KeyError, ValueError) as exc:
+            _domain_error(exc)
+    finally:
+        database.close()
+
 
 @router.get(
     "/coverage/occurrences/{occurrence_id}/near-matches",
