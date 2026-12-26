@@ -6,6 +6,7 @@ import { Badge, Button, Card, ErrorState, PageHeader, SkeletonLoader, StatCard, 
 import { getToastDuration } from '../lib/toast';
 import { CronScheduleEditor } from '../components/CronScheduleEditor';
 import ViewGroupSettings from '../components/ViewGroupSettings';
+import { useCurrencySettings } from '../components/CurrencySettings';
 
 type ToastState = {
   message: string;
@@ -215,6 +216,9 @@ const DEFAULT_RETENTION: RetentionPolicy = {
 };
 
 export default function Settings() {
+  const { defaultCurrency, saveCurrency } = useCurrencySettings();
+  const [currencyDraft, setCurrencyDraft] = useState('');
+  const [currencySaving, setCurrencySaving] = useState(false);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [toast, setToast] = useState<ToastState | null>(null);
@@ -229,6 +233,10 @@ export default function Settings() {
   const [scheduleSaving, setScheduleSaving] = useState(false);
   const [retentionSaving, setRetentionSaving] = useState(false);
   const [cleanupRunning, setCleanupRunning] = useState(false);
+
+  useEffect(() => {
+    if (defaultCurrency) setCurrencyDraft(defaultCurrency);
+  }, [defaultCurrency]);
 
   // Action Queue source settings
   const [aqSourceLoading, setAqSourceLoading] = useState(false);
@@ -414,6 +422,18 @@ export default function Settings() {
       setToast({ message: getErrorMessage(err), tone: 'error' });
     } finally {
       setConnectionSaving(false);
+    }
+  };
+
+  const handleSaveCurrency = async () => {
+    setCurrencySaving(true);
+    try {
+      await saveCurrency(currencyDraft);
+      setToast({ message: 'Default currency saved.', tone: 'success' });
+    } catch (err) {
+      setToast({ message: getErrorMessage(err), tone: 'error' });
+    } finally {
+      setCurrencySaving(false);
     }
   };
 
@@ -683,6 +703,21 @@ export default function Settings() {
             <StatCard title="Tyrion" metric={tyrionConnection.configured ? (tyrionConnection.source === 'configuration' ? 'Configured' : 'Saved') : 'Not configured'} desc={tyrionVerification.message ?? (tyrionConnection.last_synced_at ? `Last synchronized ${parseApiDate(tyrionConnection.last_synced_at).toLocaleString()}` : 'Connection has not been verified in this session.')} status={tyrionStatus} />
             <StatCard title="Enabled schedules" metric={enabledSchedules} desc="The built-in scheduler manages discovery, matching, action processing, and related-document suggestions." />
           </StatGrid>
+
+          <div className="section">
+            <Card title="Currency">
+              <div className="form-group">
+                <label htmlFor="default-currency">Default currency</label>
+                <input id="default-currency" value={currencyDraft} maxLength={3}
+                  onChange={(event) => setCurrencyDraft(event.target.value.toUpperCase())} />
+                <div className="text-muted">Three-letter currency code used when a document has no currency.</div>
+              </div>
+              <Button variant="primary" onClick={() => void handleSaveCurrency()}
+                disabled={currencySaving || !defaultCurrency || !/^[A-Z]{3}$/.test(currencyDraft)}>
+                {currencySaving ? 'Saving…' : 'Save currency'}
+              </Button>
+            </Card>
+          </div>
 
           <div className="section" style={{ marginTop: 20 }}>
             <Card title="Paperless connection" actions={<Badge tone={paperlessHealth?.status === 'ok' ? 'success' : 'warning'}>{paperlessHealth?.status ?? 'unknown'}</Badge>}>

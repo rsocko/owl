@@ -2,7 +2,8 @@ import { Check, ChevronRight, Pencil, Plus, RefreshCw, Search, X } from 'lucide-
 import { useEffect, useId, useRef, useState, type Dispatch, type ReactNode, type SetStateAction } from 'react';
 import CurrencyInput from '../CurrencyInput';
 import { ACCOUNT_IDENTIFIER_CLASSES, type AccountIdentifierClass } from '../../lib/accountIdentifier';
-import { formatUsdCurrency } from '../../lib/currency';
+import { formatDocumentCurrency } from '../../lib/currency';
+import { useCurrencySettings } from '../CurrencySettings';
 import '../../styles/document-workspace-inbox.css';
 
 import type { IntakeCore, MetadataDraft, Suggestion, TaxonomyKind, TaxonomyValue } from './documentDetailsModel';
@@ -456,9 +457,15 @@ export default function DocumentDetailsFields({
   applySuggestion: (suggestion: Suggestion) => Promise<void>;
   onRefreshSuggestions?: (check: MetadataCheck) => void;
 }) {
+  const { defaultCurrency } = useCurrencySettings();
   const [addedFields, setAddedFields] = useState<string[]>([]);
   const [check, setCheck] = useState<MetadataCheck>('both');
   const fields = core.document.review_fields || [];
+  const currencyField = fields.find((field) => ['currency', 'currency code'].includes(field.name.trim().toLowerCase()));
+  const currencyValue = currencyField ? metadata.customFields[String(currencyField.field)] : '';
+  const documentCurrency = currencyField?.data_type === 'select'
+    ? currencyField.options?.find((option) => String(option.id) === currencyValue)?.label || null
+    : currencyValue || null;
   const documentType = core.taxonomies.document_types.find((item) => String(item.id) === metadata.document_type)?.name || '';
   const financialDocument = /invoice|bill|statement|check|cheque/i.test(documentType);
   const medicalDocument = /eob|medical|insurance|hospital|provider/i.test(documentType);
@@ -482,7 +489,7 @@ export default function DocumentDetailsFields({
     const value = metadata.customFields[String(field.field)] || '';
     if (field.data_type === 'select') return field.options?.find((option) => String(option.id) === value)?.label || value;
     if (field.data_type === 'boolean') return value === 'true' ? 'Yes' : value === 'false' ? 'No' : '';
-    if (field.field_key === 'document_amount' && value) return formatUsdCurrency(value) || value;
+    if (field.field_key === 'document_amount' && value) return formatDocumentCurrency(value, documentCurrency, defaultCurrency) || value;
     return value;
   };
   return (
@@ -648,6 +655,7 @@ export default function DocumentDetailsFields({
                                   {field.name === 'Document Amount' ? (
                                     <CurrencyInput
                                       label={field.name}
+                                      currency={documentCurrency}
                                       value={metadata.customFields[String(field.field)] || ''}
                                       disabled={!core.write_enabled}
                                       allowNegative

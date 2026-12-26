@@ -308,6 +308,8 @@ def test_browse_displays_only_supported_custom_fields(client, paperless_transpor
                         {"field": 1, "value": "25.50"},
                         {"field": 2, "value": "2026-03-01"},
                         {"field": 3, "value": "private"},
+                        {"field": 4, "value": 2},
+                        {"field": 5, "value": "99.00"},
                     ],
                 }
             ]
@@ -320,12 +322,20 @@ def test_browse_displays_only_supported_custom_fields(client, paperless_transpor
                 {"id": 1, "name": "Document Amount"},
                 {"id": 2, "name": "Document Due Date"},
                 {"id": 3, "name": "Account Identifier"},
+                {
+                    "id": 4,
+                    "name": "Currency",
+                    "data_type": "select",
+                    "extra_data": {"select_options": [{"id": 2, "label": "EUR"}]},
+                },
+                {"id": 5, "name": "Action Amount"},
             ]
         ),
     )
     result = client.get("/api/document-views/browse/documents")
     assert result.status_code == 200
     assert result.json()["custom_fields_available"] is True
+    assert result.json()["results"][0]["currency"] == "EUR"
     assert result.json()["results"][0]["display_fields"] == [
         {"label": "Amount", "value": "25.50"},
         {"label": "Due date", "value": "2026-03-01"},

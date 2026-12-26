@@ -6,7 +6,8 @@ import { ApiError, endpoints } from '../lib/api';
 import { BrowseDocument } from '../pages/BrowseDocumentDetail';
 import type { DocumentSeries } from '../lib/documentSources';
 import WorkspaceQueueControls from './document-workspace/WorkspaceQueueControls';
-import { formatUsdCurrency } from '../lib/currency';
+import { formatDocumentCurrency } from '../lib/currency';
+import { useCurrencySettings } from './CurrencySettings';
 import '../styles/document-browser.css';
 
 type Named = { id: number; name: string };
@@ -14,7 +15,7 @@ type SavedView = Named & { show_on_dashboard?: boolean | null; show_in_sidebar?:
 type Tag = Named & { colour?: string | null; color?: string | null };
 type Catalog = { views: SavedView[]; correspondents: Named[]; document_types: Named[]; tags: Tag[] };
 type Group = { id: string; name: string; view_ids: number[] };
-type Document = { id: number; title: string; created?: string; correspondent?: number | null; document_type?: number | null; tags?: number[]; display_fields?: Array<{ label: string; value: string | number | boolean }> };
+type Document = { id: number; title: string; created?: string; correspondent?: number | null; document_type?: number | null; tags?: number[]; currency?: string | null; display_fields?: Array<{ label: string; value: string | number | boolean }> };
 type Page = { results: Document[]; count: number; next_page: number | null; custom_fields_available?: boolean };
 type SplitPage = Page & { pageNumber: number };
 type ViewRefinements = { saved_view?: number; search?: string; correspondent?: number; document_type?: number; tag?: number; ordering?: string };
@@ -124,6 +125,7 @@ function DocumentQueueItem({ document, selected, correspondent, documentType, ta
   needsAttention: boolean;
   onSelect: () => void;
 }) {
+  const { defaultCurrency } = useCurrencySettings();
   const [unavailable, setUnavailable] = useState(false);
   const { paidTag, paidField, fields } = documentEvidence(document, tagNames, documentType);
   return <button type="button" className={`document-workspace-queue-item${selected ? ' active' : ''}`}
@@ -139,7 +141,7 @@ function DocumentQueueItem({ document, selected, correspondent, documentType, ta
       {needsAttention ? <small>Needs attention · Open OWL action</small> : null}
       {paidTag ? <small>PAID tag in Paperless</small> : paidField ? <small>Paid · Paperless field</small> : null}
       {fields.map((field) => <small key={`${field.label}-${String(field.value)}`}>{field.label}: {field.label === 'Amount'
-        ? formatUsdCurrency(field.value) || String(field.value) : String(field.value)}</small>)}
+        ? formatDocumentCurrency(String(field.value), document.currency, defaultCurrency) || String(field.value) : String(field.value)}</small>)}
       {document.tags?.length ? <span>{document.tags.map((id) => <span className="browser-tag" key={id}><i aria-hidden="true" style={{ backgroundColor: tagColours.get(id) }} />{tagNames.get(id) || `Tag #${id}`}</span>)}</span> : null}
       {unavailable ? <small>Thumbnail unavailable</small> : null}
     </span>
@@ -148,6 +150,7 @@ function DocumentQueueItem({ document, selected, correspondent, documentType, ta
 }
 
 export default function DocumentBrowser() {
+  const { defaultCurrency } = useCurrencySettings();
   const [params, setParams] = useSearchParams();
   const [catalog, setCatalog] = useState<Catalog | null>(null);
   const [groups, setGroups] = useState<Group[]>([]);
@@ -733,7 +736,7 @@ export default function DocumentBrowser() {
                 {paidTag ? <p>PAID tag in Paperless</p> : paidField ? <p>Paid · Paperless field</p> : null}
                 {fields.map((field) => (
                   <p key={`${field.label}-${String(field.value)}`}>{field.label}: {field.label === 'Amount'
-                    ? formatUsdCurrency(field.value) || String(field.value) : String(field.value)}</p>
+                    ? formatDocumentCurrency(String(field.value), document.currency, defaultCurrency) || String(field.value) : String(field.value)}</p>
                 ))}
                 <div>{document.tags?.map((id) => <span className="browser-tag" key={id}><i aria-hidden="true" style={{ backgroundColor: names.tagColours.get(id) }} />{names.tags.get(id) || `Tag #${id}`}</span>)}</div>
               </div>

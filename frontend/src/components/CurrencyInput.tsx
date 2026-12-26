@@ -1,5 +1,6 @@
 import { useState } from 'react';
-import { formatUsdCurrency } from '../lib/currency';
+import { formatDocumentCurrency } from '../lib/currency';
+import { useCurrencySettings } from './CurrencySettings';
 
 function sanitizeCurrencyInput(value: string, allowNegative: boolean) {
   const negative = allowNegative && value.trimStart().startsWith('-');
@@ -15,6 +16,7 @@ export default function CurrencyInput({
   label = 'Amount',
   disabled = false,
   allowNegative = false,
+  currency,
   className,
   autoFocus = false,
 }: {
@@ -23,10 +25,12 @@ export default function CurrencyInput({
   label?: string;
   disabled?: boolean;
   allowNegative?: boolean;
+  currency?: string | null;
   className?: string;
   autoFocus?: boolean;
 }) {
   const [focused, setFocused] = useState(false);
+  const { defaultCurrency } = useCurrencySettings();
 
   return (
     <input
@@ -34,7 +38,7 @@ export default function CurrencyInput({
       autoFocus={autoFocus}
       className={className}
       inputMode="decimal"
-      value={focused ? value : formatUsdCurrency(value) || value}
+      value={focused ? value : formatDocumentCurrency(value, currency, defaultCurrency) || value}
       disabled={disabled}
       onFocus={() => setFocused(true)}
       onBlur={() => setFocused(false)}

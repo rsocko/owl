@@ -209,4 +209,31 @@ describe('MetadataCorrection account identifier', () => {
       }),
     ));
   });
+
+  it('resolves an amount conflict using the current Paperless revision', async () => {
+    getMock.mockResolvedValue({
+      ...response,
+      extracted_fields: [{ field_name: 'document_amount', paperless_field: 'Document Amount', value: '20', has_value: true }],
+      field_mapping: { document_amount: 'Document Amount' },
+    });
+    correctMock.mockRejectedValueOnce(Object.assign(new Error('Paperless changed'), {
+      details: { error: {
+        code: 'source_revision_conflict', message: 'Paperless changed', current_modified: 'revision-2',
+        conflicts: [{ field: 'document_amount', label: 'Document Amount', loaded_value: '20', paperless_value: '30', owl_value: '25' }],
+      } },
+    })).mockResolvedValueOnce({ written_to_paperless: true });
+
+    render(<MemoryRouter initialEntries={['/metadata/42']}>
+      <Routes><Route path="/metadata/:docId" element={<MetadataCorrection />} /></Routes>
+    </MemoryRouter>);
+    fireEvent.click(await screen.findByTitle('Click to edit'));
+    fireEvent.change(screen.getByLabelText('Document Amount'), { target: { value: '25' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    fireEvent.click(await screen.findByRole('radio', { name: /Apply OWL/ }));
+    fireEvent.click(screen.getByRole('button', { name: 'Resolve & write' }));
+    await waitFor(() => expect(correctMock).toHaveBeenLastCalledWith('42', expect.objectContaining({
+      field_name: 'document_amount', corrected_value: '25', expected_modified: 'revision-2',
+    })));
+    expect(await screen.findByText('Document Amount updated in Paperless')).toBeInTheDocument();
+  });
 });

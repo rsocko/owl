@@ -556,6 +556,38 @@ class TestPipelineErrorIsolation:
         finally:
             session.close()
 
+    def test_reanalysis_keeps_refreshed_paperless_amount_without_claiming_human_edit(self, db):
+        pipeline = Pipeline()
+        pipeline._correspondent_cache = {}
+        pipeline._doc_type_cache = {}
+        pipeline._tag_cache = {}
+        session = get_session()
+        try:
+            doc = {"id": 42, "title": "Statement", "tags": []}
+            action = pipeline._store_action(
+                session,
+                doc,
+                VALID_EXTRACTION["actions"][0],
+                VALID_EXTRACTION["document_assessment"],
+            )
+            action.amount = 200
+            action.document_amount = 200
+            action.document_amount_overridden = True
+            action.human_corrected_fields = []
+            session.commit()
+
+            updated = pipeline._store_action(
+                session,
+                doc,
+                {**VALID_EXTRACTION["actions"][0], "amount": 125},
+                VALID_EXTRACTION["document_assessment"],
+            )
+            assert updated.id == action.id
+            assert updated.amount == updated.document_amount == 200
+            assert "amount" not in updated.human_corrected_fields
+        finally:
+            session.close()
+
     def test_store_action_does_not_transfer_corrections_by_ordinal(self, db):
         pipeline = Pipeline()
         pipeline._correspondent_cache = {}

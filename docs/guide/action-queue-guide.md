@@ -165,6 +165,19 @@ require review; they do not become confirmed evidence or change payment coverage
 until confirmed. Existing automatic document relationships remain available for
 review, and reviewing them records the decision in OWL without changing Paperless
 fields.
+
+Related documents and receipts show their current Paperless Document Amount when
+available; missing amounts are omitted. Use **Refresh** to reload receipt amounts.
+OWL uses the document's structured Currency or Currency Code when present; otherwise
+it displays amounts using **Settings → Currency**, initially USD. This display
+assumption does not establish a missing transaction currency or change payment
+coverage. OWL does not extract a new amount or currency just to display these cards.
+
+Correcting Document Amount in OWL writes it to Paperless before saving the
+correction. The current Paperless value is authoritative; a later direct Paperless
+edit takes precedence after refresh, while correction records remain historical.
+Automated enrichment does not overwrite a recorded user correction.
+
 When payment evidence is opened, a user-linked document whose Paperless document
 type is Receipt is also recorded as payment evidence. Previously excluded or
 payment-dismissed documents are not automatically re-linked.
