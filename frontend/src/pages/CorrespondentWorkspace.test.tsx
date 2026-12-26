@@ -59,7 +59,10 @@ describe('Correspondent workspace', () => {
     expect(await within(settings).findByText('Automatic')).toBeInTheDocument();
     expect(within(settings).getByText('No disposition recorded · Review needed')).toBeInTheDocument();
     expect(within(settings).getByText('Uncategorized')).toBeInTheDocument();
-    expect(within(settings).getByRole('button', { name: 'Review settings' })).toBeInTheDocument();
+    expect(within(settings).getByRole('button', { name: 'Edit' })).toBeInTheDocument();
+    expect(within(settings).queryByRole('button', { name: 'Review settings' })).not.toBeInTheDocument();
+    expect(within(settings).getByRole('link', { name: 'View series' })).toHaveAttribute('href', '#correspondent-series');
+    expect(within(settings).getByRole('link', { name: 'Review series decision' })).toHaveAttribute('href', '#correspondent-decision');
     expect(within(context).getByRole('region', { name: 'Tyrion relationships' })).toBeInTheDocument();
     expect(within(context).getByRole('region', { name: 'Latest activity' })).toBeInTheDocument();
 
@@ -151,11 +154,10 @@ describe('Correspondent workspace', () => {
     expect(screen.queryByRole('dialog', { name: 'Correspondent settings' })).not.toBeInTheDocument();
     expect(trigger).toHaveFocus();
     expect(await within(summary).findByText('Exact')).toBeInTheDocument();
-    within(summary).getByRole('button', { name: 'Review settings' }).focus();
-    fireEvent.click(within(summary).getByRole('button', { name: 'Review settings' }));
+    fireEvent.click(trigger);
     await within(screen.getByRole('dialog', { name: 'Correspondent settings' })).findByText(/Matching: Exact/);
     fireEvent.click(within(screen.getByRole('dialog', { name: 'Correspondent settings' })).getByRole('button', { name: 'Close' }));
-    expect(within(summary).getByRole('button', { name: 'Review settings' })).toHaveFocus();
+    expect(trigger).toHaveFocus();
     await within(summary).findByText('Exact');
   });
 
@@ -201,7 +203,7 @@ describe('Correspondent workspace', () => {
     const summary = await screen.findByRole('region', { name: 'Correspondent settings' });
     expect(await within(summary).findByText('Unavailable')).toBeInTheDocument();
     expect(within(summary).getByText('No disposition recorded · Review needed')).toBeInTheDocument();
-    fireEvent.click(within(summary).getByRole('button', { name: 'Review settings' }));
+    fireEvent.click(within(summary).getByRole('button', { name: 'Edit' }));
     expect(await within(screen.getByRole('dialog', { name: 'Correspondent settings' })).findByRole('alert')).toHaveTextContent('Paperless offline');
   });
 
@@ -256,19 +258,48 @@ describe('Correspondent workspace', () => {
   it('keeps in-page shortcuts from navigating the hash router away', async () => {
     renderWorkspace();
     await screen.findByRole('heading', { name: 'Harbor Bank' });
-    expect(fireEvent.click(screen.getByRole('link', { name: /Needs attention/ }))).toBe(false);
-    expect(fireEvent.click(screen.getByRole('link', { name: 'Review correspondent' }))).toBe(false);
-    expect(screen.getByRole('heading', { name: 'Harbor Bank' })).toBeInTheDocument();
+    const scroll = vi.spyOn(window, 'scrollTo').mockImplementation(() => {});
+    try {
+      expect(fireEvent.click(screen.getByRole('link', { name: /Needs attention/ }))).toBe(false);
+      expect(fireEvent.click(screen.getByRole('link', { name: 'Review correspondent' }))).toBe(false);
+      await waitFor(() => expect(scroll).toHaveBeenCalledTimes(2));
+      expect(screen.getByRole('heading', { name: 'Harbor Bank' })).toBeInTheDocument();
+    } finally {
+      scroll.mockRestore();
+    }
   });
 
-  it('scrolls to the series panel from the overview', async () => {
+  it('scrolls to the series panel below the actual navigation height', async () => {
     renderWorkspace();
     await screen.findByRole('heading', { name: 'Harbor Bank' });
     const panel = screen.getByRole('region', { name: 'Series' });
-    const scroll = vi.fn();
-    Object.defineProperty(panel, 'scrollIntoView', { value: scroll, configurable: true });
-    expect(fireEvent.click(screen.getByRole('link', { name: /Reviewed series/ }))).toBe(false);
-    await waitFor(() => expect(scroll).toHaveBeenCalledWith({ behavior: 'smooth', block: 'start' }));
+    const nav = document.createElement('nav');
+    nav.className = 'topnav';
+    document.body.appendChild(nav);
+    vi.spyOn(nav, 'getBoundingClientRect').mockReturnValue({ height: 70 } as DOMRect);
+    vi.spyOn(panel, 'getBoundingClientRect').mockReturnValue({ top: 250 } as DOMRect);
+    const scroll = vi.spyOn(window, 'scrollTo').mockImplementation(() => {});
+    try {
+      expect(fireEvent.click(screen.getByRole('link', { name: 'View series' }))).toBe(false);
+      await waitFor(() => expect(scroll).toHaveBeenCalledWith({ behavior: 'smooth', top: 164 }));
+    } finally {
+      scroll.mockRestore();
+      nav.remove();
+    }
+  });
+
+  it.each([
+    ['no_series_expected', [], true],
+    [null, [], false],
+    ['no_series_expected', [series], false],
+  ])('only explains zero series for a recorded no-series decision', async (disposition, sourceSeries, expected) => {
+    mocks.list.mockResolvedValue([{ ...source, disposition }]);
+    mocks.series.mockResolvedValue(sourceSeries);
+    renderWorkspace();
+    const overview = await screen.findByRole('navigation', { name: 'Correspondent overview' });
+    const link = within(overview).getByRole('link', { name: /Reviewed series/ });
+    expect(within(link).queryByText('No series expected') !== null).toBe(expected);
+    expect(link).toHaveTextContent(`${sourceSeries.length}Reviewed series`);
   });
 
   it('groups due coverage ahead of review items and includes unresolved linked signals once', async () => {
