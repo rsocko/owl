@@ -276,6 +276,51 @@ def test_source_and_expectation_external_links_are_independent(tmp_path) -> None
         database.close()
 
 
+def test_series_payment_settings_persist_without_changing_membership(tmp_path) -> None:
+    database = _database(tmp_path)
+    _sync_bank(database)
+    series = _series(database)
+    updated = database.update_series(
+        series.id,
+        DocumentSeriesUpdate(paid_from_account_id="account-1", expected_payment_mode="autopay"),
+    )
+    assert updated.membership_revision == series.membership_revision
+    assert updated.document_ids == series.document_ids
+    database.close()
+    database = _database(tmp_path)
+    try:
+        persisted = database.get_series(series.id)
+        assert persisted.paid_from_account_id == "account-1"
+        assert persisted.expected_payment_mode == "autopay"
+        updated = database.update_series(series.id, DocumentSeriesUpdate(expected_payment_mode="manual"))
+        assert updated.paid_from_account_id == "account-1"
+        cleared = database.update_series(
+            series.id, DocumentSeriesUpdate(paid_from_account_id=None, expected_payment_mode=None)
+        )
+        assert cleared.paid_from_account_id is None
+        assert cleared.expected_payment_mode is None
+    finally:
+        database.close()
+
+
+def test_series_payment_settings_migrate_existing_database(tmp_path) -> None:
+    database = _database(tmp_path)
+    _sync_bank(database)
+    series = _series(database)
+    with database.connect() as conn:
+        conn.execute("ALTER TABLE document_series_v2 DROP COLUMN paid_from_account_id")
+        conn.execute("ALTER TABLE document_series_v2 DROP COLUMN expected_payment_mode")
+    database.close()
+    database = _database(tmp_path)
+    try:
+        migrated = database.get_series(series.id)
+        assert migrated.document_ids == series.document_ids
+        assert migrated.paid_from_account_id is None
+        assert migrated.expected_payment_mode is None
+    finally:
+        database.close()
+
+
 def test_series_membership_changes_do_not_rewrite_expectation_policy(tmp_path) -> None:
     database = _database(tmp_path)
     try:

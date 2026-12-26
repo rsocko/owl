@@ -57,6 +57,7 @@ const {
   relationshipMetadataMock,
   relationshipDismissalsMock,
   seriesContextMock,
+  externalSignalsMock,
   seriesSuggestionsMock,
   recentSeriesDocumentsMock,
   addSeriesMembersMock,
@@ -94,6 +95,7 @@ const {
   relationshipMetadataMock: vi.fn().mockResolvedValue({ amount: null }),
   relationshipDismissalsMock: vi.fn(),
   seriesContextMock: vi.fn(),
+  externalSignalsMock: vi.fn(),
   seriesSuggestionsMock: vi.fn(),
   recentSeriesDocumentsMock: vi.fn(),
   addSeriesMembersMock: vi.fn(),
@@ -109,7 +111,7 @@ const {
 vi.mock('../lib/api', async (importOriginal) => ({
   ...await importOriginal<typeof import('../lib/api')>(),
   endpoints: {
-    documentSources: { seriesContext: seriesContextMock, seriesSuggestions: seriesSuggestionsMock, recentSeriesDocuments: recentSeriesDocumentsMock, addSeriesMembers: addSeriesMembersMock },
+    documentSources: { seriesContext: seriesContextMock, externalSignals: externalSignalsMock, seriesSuggestions: seriesSuggestionsMock, recentSeriesDocuments: recentSeriesDocumentsMock, addSeriesMembers: addSeriesMembersMock },
     actionQueue: {
       status: statusMock,
       actions: actionsMock,
@@ -561,6 +563,7 @@ describe('DocumentWorkspace actions mode', () => {
     relationshipMetadataMock.mockResolvedValue({ amount: null });
     relationshipDismissalsMock.mockResolvedValue({ document_ids: [] });
     seriesContextMock.mockResolvedValue({ correspondent_id: null, series: [] });
+    externalSignalsMock.mockResolvedValue([]);
     seriesSuggestionsMock.mockResolvedValue({ candidates: [], limited: false });
     recentSeriesDocumentsMock.mockResolvedValue([]);
     dismissRelationshipMock.mockResolvedValue({});
@@ -724,6 +727,7 @@ describe('DocumentWorkspace actions mode', () => {
       actions: actions.map((action) => action.id === 1 ? { ...action, obligation_id: 'obligation-1' } : action),
       total: actions.length,
     });
+
     refreshPaymentTagMock.mockResolvedValue({ payment_tag: { state: 'fresh', suggested: true, dismissed: false } });
     relationshipCandidatesMock.mockResolvedValue({ candidates: [{
       document: { id: 404, title: 'Possible receipt', thumbnail_url: '/thumb/404', preview_url: '/preview/404' },
@@ -741,6 +745,25 @@ describe('DocumentWorkspace actions mode', () => {
     fireEvent.click(await screen.findByText('Review documents (1 linked, 1 suggested)'));
     fireEvent.click(screen.getByRole('button', { name: 'Not payment evidence' }));
     expect((await within(summary).findByText('Receipts: 1 linked')).parentElement).toHaveClass('present');
+    expect(updateActionMock).not.toHaveBeenCalled();
+  });
+
+  it('prioritizes Paid From details in the visible list without changing the advisory candidate', async () => {
+    actionsMock.mockResolvedValue({ actions: actions.map((action) => action.id === 1 ? { ...action, obligation_id: 'obligation-1' } : action), total: actions.length });
+    seriesContextMock.mockResolvedValue({ correspondent_id: 1, series: [{ id: 's', document_ids: [101], paid_from_account_id: 'a' }] });
+    externalSignalsMock.mockResolvedValue([{ id: 'a', active: true, kind: 'accountStatementCandidate', account_name: 'Checking', account_last_four: '1234' }]);
+    paymentCheckMock.mockResolvedValue({ payment_check: { state: 'multiple_matches', revision: 'v1', candidates: [
+      { id: 'first', payee: 'Tyrion suggestion', advisory: true, account_display_name: 'Other', account_last_four: '9999', can_reject: true },
+      { id: 'second', payee: 'Paid From candidate', account_display_name: 'Checking', account_last_four: '1234', can_reject: true },
+    ] } });
+    renderWorkspace();
+    fireEvent.click(await screen.findByText('Review 2 transactions'));
+    const region = screen.getByRole('region', { name: 'Payment candidates' });
+    const rows = () => region.querySelectorAll(':scope > ol > li');
+    await waitFor(() => expect(rows()[0]).toHaveTextContent('Paid From candidate'));
+    expect(rows()[1]).toHaveTextContent('Tyrion suggestion');
+    expect(within(region).getByText('Suggested · advisory')).toBeInTheDocument();
+    expect(within(region).getByText('Recording a match leaves the action open.')).toBeInTheDocument();
     expect(updateActionMock).not.toHaveBeenCalled();
   });
 

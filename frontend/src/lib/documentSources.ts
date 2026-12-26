@@ -71,6 +71,8 @@ export interface DocumentSeries {
   name: string;
   kind: DocumentKind;
   discriminator?: string | null;
+  paid_from_account_id?: string | null;
+  expected_payment_mode?: 'autopay' | 'manual' | null;
   document_ids: number[];
   membership_revision: number;
   created_at: string;

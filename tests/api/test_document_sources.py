@@ -305,6 +305,41 @@ def _configure_database(app, tmp_path) -> str:
     return database_path
 
 
+def test_series_payment_settings_validate_discovered_accounts(client, app, mock_paperless, tmp_path):
+    database_path = _configure_database(app, tmp_path)
+    mock_paperless.list_correspondents.return_value = [{"id": 42, "name": "Example Bank"}]
+    assert client.post("/api/sources/sync").status_code == 200
+    series = client.post(
+        "/api/series",
+        json={"source_correspondent_id": 42, "name": "Bills", "kind": "bill"},
+    ).json()
+    database = Database(database_path)
+    with database.connect() as connection:
+        for account_id, active, kind in [
+            ("active", 1, "accountStatementCandidate"),
+            ("inactive", 0, "accountStatementCandidate"),
+            ("obligation", 1, "recurringDocumentCandidate"),
+        ]:
+            connection.execute(
+                """INSERT INTO external_document_candidates (
+                    id, deployment_id, connector_ref, series_ref, source_generation,
+                    source_as_of, kind, active, display_hint, confidence, basis_json
+                ) VALUES (?, ?, 'tyrion', ?, 'test', '2026-10-19T00:00:00Z', ?, ?, ?, 0.9, '[]')""",
+                (account_id, paperless_deployment_identity("http://paperless.test"),
+                 account_id, kind, active, account_id),
+            )
+    database.close()
+    url = f"/api/series/{series['id']}"
+    for invalid in ("missing", "inactive", "obligation"):
+        assert client.patch(url, json={"paid_from_account_id": invalid}).status_code == 409
+    assert client.patch(url, json={"expected_payment_mode": "paid"}).status_code == 422
+    response = client.patch(url, json={"paid_from_account_id": "active", "expected_payment_mode": "manual"})
+    assert response.status_code == 200, response.text
+    assert response.json()["paid_from_account_id"] == "active"
+    assert client.get("/api/series").json()[0]["expected_payment_mode"] == "manual"
+    assert client.patch(url, json={"paid_from_account_id": None}).json()["paid_from_account_id"] is None
+
+
 def test_source_activity_uses_current_document_ids_and_keeps_payment_states_distinct(
     client, app, mock_paperless, tmp_path
 ):

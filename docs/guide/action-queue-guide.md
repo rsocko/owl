@@ -473,6 +473,14 @@ A reviewed Tyrion payee-to-correspondent mapping appears as an additional match
 reason when the transaction payee matches the mapped payee. Account-scoped mappings
 also require the transaction account to match. This corroboration does not change
 Tyrion's numeric score or confirm the candidate.
+Series settings can record an optional **Paid From** Tyrion account and expected
+payment mode (Autopay or Manual). The mode records intent, not payment evidence.
+When a document belongs to exactly one series and account name and masked suffix
+uniquely match available Tyrion account details, OWL displays transactions with
+matching details first. This is only a hint: account identity is not verified,
+other accounts remain visible, and Tyrion's scores and suggestions do not change.
+Without usable account details or when membership or account details are ambiguous,
+the original order remains. Tyrion's account signals may not include every account.
 Transaction dates show their distance before or after the due date used in the
 check, or the document date when no due date was supplied. Distances of 8–30 days
 are highlighted in amber and those over 30 days in a stronger warning color, in
