@@ -103,11 +103,7 @@ describe('DocumentViews', () => {
     );
 
     expect(await screen.findByLabelText('12 documents')).toBeInTheDocument();
-    expect(screen.getByLabelText('12 documents')).toBeInTheDocument();
-    expect(screen.getByRole('link', { name: 'Open Inbox in Paperless' })).toHaveAttribute(
-      'href',
-      'https://paperless.test/view/7',
-    );
+    expect(screen.queryByRole('link', { name: /Paperless/ })).not.toBeInTheDocument();
     expect(screen.queryByRole('heading', { name: 'OWL workflow shortcuts' })).not.toBeInTheDocument();
     expect(screen.queryByRole('heading', { name: 'Needs Review' })).not.toBeInTheDocument();
     expect(screen.queryByRole('link', { name: /Open OWL review/ })).not.toBeInTheDocument();

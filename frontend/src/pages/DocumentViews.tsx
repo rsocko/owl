@@ -90,7 +90,6 @@ export default function DocumentViews() {
             count: view.count,
             availability: view.availability,
             checked_at: checkedTime(view.checked_at),
-            paperlessHref: view.launch === 'paperless' ? view.href : null,
           } satisfies SavedViewNavigationMetadata]),
       )} />
       {loading ? <SkeletonLoader variant="cards" /> : null}
