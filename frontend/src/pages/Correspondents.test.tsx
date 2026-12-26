@@ -13,11 +13,11 @@ const sources = [
   { correspondent_id: 1, current_name: 'Harbor Bank', category: 'Financial', lifecycle: 'active', review_state: 'needs_review', disposition: 'expectations_configured', aliases: [], reopen_reasons: ['new_document'], last_evidence_at: '2026-10-01' },
   { correspondent_id: 2, current_name: 'Old Shop', review_state: 'resolved', disposition: 'no_series_expected', aliases: [], reopen_reasons: [], last_evidence_at: null },
 ];
-const series = [{ id: 's1', source_correspondent_id: 1, name: 'Checking', discriminator: '4821' }];
+const series = [{ id: 's1', source_correspondent_id: 1, name: 'Checking', discriminator: '4821', kind: 'statement' }];
 const expectations = [
-  { id: 'p1', source_correspondent_id: 1, series_id: 's1', name: 'Monthly statement', status: 'confirmed', monitoring_mode: 'presence' },
-  { id: 'p2', source_correspondent_id: 1, series_id: 's1', name: 'Annual statement', status: 'suggested', monitoring_mode: 'none' },
-  { id: 'p3', source_correspondent_id: 1, series_id: null, name: 'Standalone notice', status: 'confirmed', monitoring_mode: 'presence' },
+  { id: 'p1', source_correspondent_id: 1, series_id: 's1', name: 'Monthly statement', kind: 'statement', importance: 'routine', status: 'confirmed', monitoring_mode: 'presence' },
+  { id: 'p2', source_correspondent_id: 1, series_id: 's1', name: 'Annual statement', kind: 'statement', importance: 'important', status: 'suggested', monitoring_mode: 'none' },
+  { id: 'p3', source_correspondent_id: 1, series_id: null, name: 'Standalone notice', kind: 'record', importance: 'routine', status: 'confirmed', monitoring_mode: 'presence' },
 ];
 const occurrences = [
   { id: 'o1', expectation_id: 'p1', source_correspondent_id: 1, source_name: 'Harbor Bank', expectation_name: 'Monthly statement', state: 'missing', kind: 'statement', importance: 'routine', period_key: '2026-10', due_start: '2026-10-01', due_end: '2026-10-31' },
@@ -66,9 +66,71 @@ describe('Correspondents', () => {
     expect(within(group.parentElement!).getByText('2026-10', { exact: false })).toBeInTheDocument();
     expect(screen.queryByText('2026-09', { exact: false })).not.toBeInTheDocument();
     expect(screen.getByRole('link', { name: 'Review correspondent' })).toHaveAttribute('href', '/correspondents-home/1');
-    expect(screen.getByRole('heading', { name: 'Schedules needing review' })).toBeInTheDocument();
+    expect(within(group.parentElement!).getByRole('link', { name: 'Review Annual statement' })).toHaveAttribute('href', '/coverage/series/s1/settings');
+    expect(screen.getByRole('link', { name: 'Review Standalone notice' })).toHaveAttribute('href', '/sources/1/series/review/p3');
     fireEvent.change(screen.getByLabelText('Show'), { target: { value: 'all' } });
     expect(screen.getByText('2026-09', { exact: false })).toBeInTheDocument();
+  });
+
+  it('groups schedule reviews and unscheduled series with their correspondent and preserves filters', async () => {
+    mocks.list.mockResolvedValue([sources[0], { ...sources[0], correspondent_id: 3, current_name: 'Other Bank', review_state: 'resolved' }]);
+    mocks.series.mockResolvedValue([
+      ...series,
+      { id: 's2', source_correspondent_id: 1, name: 'Tax documents', kind: 'tax_document' },
+      { id: 's3', source_correspondent_id: 3, name: 'Checking', kind: 'statement' },
+      { id: 's4', source_correspondent_id: 1, name: 'Old series', kind: 'record' },
+    ]);
+    mocks.expectations.mockResolvedValue([
+      { ...expectations[0], schedule_review_required: true },
+      expectations[1], expectations[2],
+      { ...expectations[0], id: 'p4', source_correspondent_id: 3, series_id: 's3', name: 'Other annual', schedule_review_required: true, importance: 'critical' },
+      { ...expectations[0], id: 'p5', series_id: 's4', name: 'Retired policy', status: 'retired', kind: 'record' },
+      { ...expectations[0], id: 'p6', series_id: 'missing', name: 'Orphan policy', kind: 'record' },
+    ]);
+    render(<MemoryRouter><Correspondents attention /></MemoryRouter>);
+    const checking = (await screen.findByRole('heading', { name: 'Checking · Harbor Bank' })).parentElement!;
+    expect(within(checking).getByText('Needs schedule review')).toBeInTheDocument();
+    expect(within(checking).getByText('Suggested schedule')).toBeInTheDocument();
+    expect(within(checking).getByRole('link', { name: 'Review Monthly statement' })).toHaveAttribute('href', '/coverage/series/s1/settings');
+    expect(within(checking).getByText(/2026-10/)).toBeInTheDocument();
+    const tax = screen.getByRole('heading', { name: 'Tax documents · Harbor Bank' }).parentElement!;
+    expect(within(tax).getByText('No active schedule')).toBeInTheDocument();
+    expect(within(tax).getByRole('link', { name: 'Configure schedule' })).toHaveAttribute('href', '/coverage/series/s2/settings');
+    expect(within(screen.getByRole('heading', { name: 'Old series · Harbor Bank' }).parentElement!).getByRole('link', { name: 'Review schedules' })).toHaveAttribute('href', '/coverage/series/s4/settings');
+    expect(within(screen.getByRole('heading', { name: 'Orphan policy · Harbor Bank' }).parentElement!).getByRole('link', { name: 'Review Orphan policy' })).toHaveAttribute('href', '/sources/1');
+    expect(screen.getByRole('heading', { name: 'Checking · Other Bank' })).toBeInTheDocument();
+
+    fireEvent.change(screen.getByLabelText('Correspondent'), { target: { value: '1' } });
+    expect(screen.queryByRole('heading', { name: 'Checking · Other Bank' })).not.toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText('Document kind'), { target: { value: 'tax_document' } });
+    expect(screen.getByRole('heading', { name: 'Tax documents · Harbor Bank' })).toBeInTheDocument();
+    expect(screen.queryByRole('heading', { name: 'Checking · Harbor Bank' })).not.toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText('Importance'), { target: { value: 'critical' } });
+    expect(screen.queryByRole('heading', { name: 'Tax documents · Harbor Bank' })).not.toBeInTheDocument();
+    expect(screen.getByText('No items match these filters.')).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText('Document kind'), { target: { value: 'statement' } });
+    fireEvent.change(screen.getByLabelText('Importance'), { target: { value: 'important' } });
+    const important = screen.getByRole('heading', { name: 'Checking · Harbor Bank' }).parentElement!;
+    expect(within(important).getByRole('link', { name: 'Review Annual statement' })).toBeInTheDocument();
+    expect(within(important).queryByText(/2026-10/)).not.toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText('Importance'), { target: { value: '' } });
+    fireEvent.change(screen.getByLabelText('Document kind'), { target: { value: 'tax_document' } });
+    fireEvent.change(screen.getByLabelText('Show'), { target: { value: 'missing' } });
+    expect(screen.queryByRole('heading', { name: 'Tax documents · Harbor Bank' })).not.toBeInTheDocument();
+  });
+
+  it('retains review items when coverage is unavailable without claiming an empty result', async () => {
+    mocks.series.mockResolvedValue([{ id: 's2', source_correspondent_id: 1, name: 'Tax documents', kind: 'tax_document' }]);
+    mocks.expectations.mockResolvedValue([]);
+    mocks.list.mockResolvedValue([{ ...sources[0], review_state: 'resolved' }]);
+    mocks.coverage.mockRejectedValue(new Error('Evaluation offline'));
+    render(<MemoryRouter><Correspondents attention /></MemoryRouter>);
+    expect(await screen.findByRole('alert')).toHaveTextContent('Coverage is unavailable');
+    expect(screen.getByRole('heading', { name: 'Tax documents · Harbor Bank' })).toBeInTheDocument();
+    expect(screen.queryByText('No items match these filters.')).not.toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText('Show'), { target: { value: 'missing' } });
+    expect(screen.queryByRole('heading', { name: 'Tax documents · Harbor Bank' })).not.toBeInTheDocument();
+    expect(screen.queryByText('No items match these filters.')).not.toBeInTheDocument();
   });
 
   it('does not present coverage as healthy when evaluation fails', async () => {

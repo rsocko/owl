@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { Button } from '../components/ui';
-import { formatDate, humanize, type CoverageOccurrence } from '../lib/documentSources';
+import { formatDate, humanize, type CoverageOccurrence, type DocumentExpectation, type DocumentSeries } from '../lib/documentSources';
 import { isActionable, isActiveSchedule, needsScheduleReview, scheduleLink, scheduleMonitoringEligible, seriesHealth, useCorrespondentData, type CorrespondentData } from '../lib/correspondentWorkspace';
 import '../styles/correspondents.css';
 
@@ -69,27 +69,50 @@ export default function Correspondents({ attention = false }: { attention?: bool
   [data, show, sourceId, kind, importance]);
   const reviews = (data?.sources ?? []).filter((source) => source.review_state === 'needs_review' && (!sourceId || String(source.correspondent_id) === sourceId));
   const setupReviews = (data?.expectations ?? []).filter((policy) =>
-    needsScheduleReview(policy, data?.series ?? [])
+    needsScheduleReview(policy, (data?.series ?? []).filter((item) => item.source_correspondent_id === policy.source_correspondent_id))
     && (!sourceId || String(policy.source_correspondent_id) === sourceId)
     && (!kind || policy.kind === kind)
     && (!importance || policy.importance === importance));
-  const occurrenceGroups = useMemo(() => {
-    const groups = new Map<string, { name: string; source: string; items: CoverageOccurrence[] }>();
-    for (const item of visibleOccurrences) {
-      const policy = data?.expectations.find((candidate) => candidate.id === item.expectation_id);
-      const series = data?.series.find((candidate) => candidate.id === policy?.series_id);
-      const key = series ? `series:${series.id}` : `expectation:${item.expectation_id}`;
-      const current = groups.get(key) ?? { name: series?.name ?? item.expectation_name, source: item.source_name, items: [] };
-      current.items.push(item);
+  const attentionGroups = useMemo(() => {
+    const groups = new Map<string, { name: string; source: string; unscheduled?: DocumentSeries; reviews: DocumentExpectation[]; items: CoverageOccurrence[] }>();
+    if (!data) return [];
+    const sources = data.sources;
+    function getGroup(source: number, series: DocumentSeries | undefined, expectationId: string, fallbackName: string, fallbackSource?: string) {
+      const key = series ? `${source}:series:${series.id}` : `${source}:expectation:${expectationId}`;
+      const current = groups.get(key) ?? {
+        name: series?.name ?? fallbackName,
+        source: sources.find((item) => item.correspondent_id === source)?.current_name ?? fallbackSource ?? `Correspondent #${source}`,
+        reviews: [], items: [],
+      };
       groups.set(key, current);
+      return current;
     }
-    return Array.from(groups.entries());
-  }, [data, visibleOccurrences]);
+    if (!show) {
+      for (const policy of setupReviews) {
+        const linked = data.series.find((item) => item.id === policy.series_id && item.source_correspondent_id === policy.source_correspondent_id);
+        getGroup(policy.source_correspondent_id, linked, policy.id, policy.name).reviews.push(policy);
+      }
+      if (!importance) {
+        for (const item of data.series) {
+          if ((sourceId && String(item.source_correspondent_id) !== sourceId) || (kind && item.kind !== kind)) continue;
+          if (data.expectations.some((policy) => policy.source_correspondent_id === item.source_correspondent_id && policy.series_id === item.id && isActiveSchedule(policy))) continue;
+          getGroup(item.source_correspondent_id, item, '', item.name).unscheduled = item;
+        }
+      }
+    }
+    for (const item of visibleOccurrences) {
+      const policy = data.expectations.find((candidate) => candidate.id === item.expectation_id && candidate.source_correspondent_id === item.source_correspondent_id);
+      const linked = data.series.find((candidate) => candidate.id === policy?.series_id && candidate.source_correspondent_id === item.source_correspondent_id);
+      getGroup(item.source_correspondent_id, linked, item.expectation_id, item.expectation_name, item.source_name).items.push(item);
+    }
+    return Array.from(groups.entries()).sort(([, a], [, b]) => a.source.localeCompare(b.source) || a.name.localeCompare(b.name));
+  }, [data, visibleOccurrences, show, sourceId, kind, importance, setupReviews]);
+  const kinds = Array.from(new Set([...(data?.series ?? []), ...(data?.expectations ?? []), ...(data?.occurrences ?? [])].flatMap((item) => item.kind ? [item.kind] : []))).sort();
 
   return <div className="correspondents-page">
     <header className="correspondents-header">
       <div><h1>{attention ? 'All attention' : 'Correspondents'}</h1>
-        <p>{attention ? 'Review source decisions and actionable coverage, grouped by schedule.' : 'Find a correspondent to review its document series and schedules.'}</p></div>
+        <p>{attention ? 'Review source decisions, series setup and actionable coverage.' : 'Find a correspondent to review its document series and schedules.'}</p></div>
       <div className="correspondents-links">
         <Link to={attention ? '/correspondents-home' : '/attention'}>{attention ? 'Browse correspondents' : 'All attention'}</Link>
         {!attention ? <Link to="/tyrion-relationships">Tyrion relationships</Link> : null}
@@ -100,23 +123,30 @@ export default function Correspondents({ attention = false }: { attention?: bool
     <Status data={data} loading={loading} error={error} coverageError={coverageError} retry={retry} />
     {!loading && !error && data ? attention ? <>
       <div className="correspondents-toolbar">
-        <label>Show<select value={show} onChange={(event) => setShow(event.target.value)}><option value="">Actionable coverage and source reviews</option><option value="all">All coverage periods</option>{['unverified', 'missing', 'due_soon', 'fulfilled', 'fulfilled_late', 'upcoming', 'unmonitored', 'cancelled'].map((state) => <option key={state} value={state}>{humanize(state)}</option>)}</select></label>
+        <label>Show<select value={show} onChange={(event) => setShow(event.target.value)}><option value="">Actionable coverage and reviews</option><option value="all">All coverage periods</option>{['unverified', 'missing', 'due_soon', 'fulfilled', 'fulfilled_late', 'upcoming', 'unmonitored', 'skipped', 'cancelled'].map((state) => <option key={state} value={state}>{humanize(state)}</option>)}</select></label>
         <label>Correspondent<select value={sourceId} onChange={(event) => setSourceId(event.target.value)}><option value="">All correspondents</option>{data.sources.map((source) => <option key={source.correspondent_id} value={source.correspondent_id}>{source.current_name}</option>)}</select></label>
-        <label>Document kind<select value={kind} onChange={(event) => setKind(event.target.value)}><option value="">All kinds</option>{Array.from(new Set(data.occurrences.map((item) => item.kind))).sort().map((value) => <option key={value} value={value}>{humanize(value)}</option>)}</select></label>
+        <label>Document kind<select value={kind} onChange={(event) => setKind(event.target.value)}><option value="">All kinds</option>{kinds.map((value) => <option key={value} value={value}>{humanize(value)}</option>)}</select></label>
         <label>Importance<select value={importance} onChange={(event) => setImportance(event.target.value)}><option value="">All importance</option><option value="critical">Critical</option><option value="important">Important</option><option value="routine">Routine</option></select></label>
       </div>
-      <p className="correspondents-hint">Coverage uses the last 12 months and the current evaluation. Source decisions are hidden when filtering by kind or importance. Suggested matches require review in the source workspace; they are not included here.</p>
+      <p className="correspondents-hint">Coverage uses the last 12 months and the current evaluation. Source decisions are hidden when filtering by kind or importance; unscheduled series have no importance and are hidden by that filter. Coverage-state filters show periods only. Other suggested matches and overlaps require source review and are not included here.</p>
       {!show && !kind && !importance && reviews.length > 0 ? <section className="correspondents-group"><h2>Correspondent reviews</h2>{reviews.map((source) => <article key={source.correspondent_id} className="correspondents-row"><div><strong>{source.current_name}</strong><p>{source.reopen_reasons.length ? source.reopen_reasons.map(humanize).join(', ') : 'Manual review'}</p></div><Link to={`/correspondents-home/${source.correspondent_id}`}>Review correspondent</Link></article>)}</section> : null}
-      {!show && setupReviews.length > 0 ? <section className="correspondents-group"><h2>Schedules needing review</h2>{setupReviews.map((policy) => <article className="correspondents-row" key={policy.id}><div><strong>{policy.name}</strong><p>{data.sources.find((source) => source.correspondent_id === policy.source_correspondent_id)?.current_name ?? `Correspondent #${policy.source_correspondent_id}`} · {policy.schedule_review_required ? 'Needs schedule review' : policy.status === 'suggested' ? 'Suggested schedule' : 'No reviewed series'}</p></div><Link to={`/correspondents-home/${policy.source_correspondent_id}`}>Review in workspace</Link></article>)}</section> : null}
-      {occurrenceGroups.map(([key, group]) => <section key={key} className="correspondents-group"><h2>{group.name} · {group.source}</h2>{group.items.map((item) => {
+      {attentionGroups.map(([key, group]) => <section key={key} className="correspondents-group"><h2>{group.name} · {group.source}</h2>
+        {group.unscheduled ? <article className="correspondents-row"><div><strong>No active schedule</strong><p>Review the series before configuring monitoring.</p></div><Link to={`/coverage/series/${encodeURIComponent(group.unscheduled.id)}/settings`}>{data.expectations.some((policy) => policy.source_correspondent_id === group.unscheduled?.source_correspondent_id && policy.series_id === group.unscheduled?.id) ? 'Review schedules' : 'Configure schedule'}</Link></article> : null}
+        {group.reviews.map((policy) => {
+          const linked = data.series.some((item) => item.id === policy.series_id && item.source_correspondent_id === policy.source_correspondent_id);
+          const reason = policy.series_id && !linked ? 'Linked series unavailable' : !policy.series_id ? 'Schedule without a reviewed series' : policy.schedule_review_required ? 'Needs schedule review' : 'Suggested schedule';
+          return <article className="correspondents-row" key={`review:${policy.id}`}><div><strong>{policy.name}</strong><p>{reason}{policy.schedule_review_required && reason !== 'Needs schedule review' ? ' · Needs schedule review' : ''}{policy.status === 'suggested' && reason !== 'Suggested schedule' ? ' · Suggested schedule' : ''}</p></div><Link to={policy.series_id && !linked ? `/sources/${policy.source_correspondent_id}` : scheduleLink(policy.source_correspondent_id, policy)}>Review {policy.name}</Link></article>;
+        })}
+        {group.items.map((item) => {
         const policy = data.expectations.find((candidate) => candidate.id === item.expectation_id);
+        const linked = data.series.some((candidate) => candidate.id === policy?.series_id && candidate.source_correspondent_id === item.source_correspondent_id);
         return <article key={item.id} className="correspondents-row">
-          <div><strong>{item.expectation_name}</strong><p>{!policy?.series_id ? 'Schedule without a reviewed series · Needs review' : 'Schedule'}</p>
+          <div><strong>{item.expectation_name}</strong><p>{!policy ? 'Schedule details unavailable' : policy.series_id && !linked ? 'Linked series unavailable · Needs review' : !policy.series_id ? 'Schedule without a reviewed series · Needs review' : 'Schedule'}</p>
             <p>{item.period_key} · {formatDate(item.due_start)} – {formatDate(item.due_end)} · {humanize(item.kind)} · {humanize(item.importance)}</p></div>
           <div><span className={`correspondents-status ${item.state}`}>{humanize(item.state)}</span>{item.pending_document_id && item.state !== 'unverified' ? <p>Unverified proposal: Paperless #{item.pending_document_id}</p> : null}<p><Link to={`/coverage?occurrence=${encodeURIComponent(item.id)}`}>Inspect coverage</Link></p></div>
         </article>;
       })}</section>)}
-      {!coverageError && !visibleOccurrences.length && (show !== '' || !setupReviews.length) && (show !== '' || kind || importance || !reviews.length) ? <p className="correspondents-empty">No items match these filters.</p> : null}
+      {!coverageError && !attentionGroups.length && (show !== '' || kind || importance || !reviews.length) ? <p className="correspondents-empty">No items match these filters.</p> : null}
     </> : <>
       <div className="correspondents-toolbar">
         <label>Search correspondents or series<input type="search" value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Name, category, series or account ending" /></label>
