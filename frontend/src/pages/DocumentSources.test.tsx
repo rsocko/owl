@@ -136,7 +136,6 @@ function mockLoadedData({
   vi.mocked(endpoints.documentSources.series).mockResolvedValue(sourceSeries.map((item) => ({
     ...item, schedule: expectations.find((policy) => policy.series_id === item.id) ?? item.schedule,
   })));
-  vi.mocked(endpoints.documentSources.expectations).mockResolvedValue(expectations);
   vi.mocked(endpoints.documentSources.externalSignals).mockResolvedValue(signals);
 }
 
@@ -177,7 +176,6 @@ describe('Document Sources', () => {
     let resolveSources!: (value: DocumentSource[]) => void;
     vi.mocked(endpoints.documentSources.list).mockReturnValue(new Promise((resolve) => { resolveSources = resolve; }));
     vi.mocked(endpoints.documentSources.series).mockResolvedValue(series);
-    vi.mocked(endpoints.documentSources.expectations).mockResolvedValue([expectation]);
     vi.mocked(endpoints.documentSources.externalSignals).mockResolvedValue([signal]);
 
     renderPage();
@@ -665,7 +663,6 @@ describe('Document Sources', () => {
 
     vi.mocked(endpoints.documentSources.list).mockRejectedValue(new Error('Paperless source sync is unavailable.'));
     vi.mocked(endpoints.documentSources.series).mockResolvedValue([]);
-    vi.mocked(endpoints.documentSources.expectations).mockResolvedValue([]);
     vi.mocked(endpoints.documentSources.externalSignals).mockResolvedValue([]);
     renderPage();
     expect(await screen.findByRole('heading', { name: 'Document Sources could not load' })).toBeInTheDocument();

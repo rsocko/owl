@@ -85,6 +85,30 @@ export interface DocumentSeries {
   updated_at: string;
 }
 
+export interface SeriesDocumentAssignment {
+  document_id: number;
+  is_member: boolean;
+  legacy_period: { period_key: string; document_date: string | null } | null;
+  confirmed: SeriesPeriodMatch[];
+  candidates: SeriesPeriodMatch[];
+  pending: { occurrence_id: string; period_key: string; document_date: string | null; schedule_status: DocumentExpectation['status'] }[];
+}
+
+export interface SeriesAssignmentHistory {
+  series_id: string;
+  assignments: SeriesDocumentAssignment[];
+}
+
+export interface SeriesPeriodMatch {
+  occurrence_id: string | null;
+  period_key: string;
+  document_date: string | null;
+  schedule_status: DocumentExpectation['status'];
+  is_primary: boolean;
+  provenance: string | null;
+  review_required: boolean;
+}
+
 export interface SeriesSuggestion {
   series_id: string;
   reasons: string[];
@@ -299,10 +323,10 @@ export interface AcquisitionSource {
 
 export interface CoverageOccurrence {
   id: string;
-  expectation_id: string;
+  series_id: string;
   source_correspondent_id: number;
   source_name: string;
-  expectation_name: string;
+  schedule_name: string;
   kind: DocumentKind;
   period_key: string;
   due_start: string;
@@ -326,8 +350,7 @@ export interface CoveragePeriodReview extends CoverageOccurrence {
 
 export interface CoverageOccurrenceDetail {
   occurrence: CoverageOccurrence;
-  expectation: DocumentExpectation;
-  series?: DocumentSeries | null;
+  series: DocumentSeries;
   recent_document_ids: number[];
   human_confirmation?: {
     document_id: number;

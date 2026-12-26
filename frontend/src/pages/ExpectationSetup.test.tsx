@@ -10,7 +10,6 @@ vi.mock('../lib/api', () => ({
     documentSources: {
       get: vi.fn(),
       series: vi.fn(),
-      expectations: vi.fn(),
       acquisitionSources: vi.fn(),
       externalSignals: vi.fn(),
       createSeriesSchedule: vi.fn(),
@@ -48,7 +47,6 @@ const series: DocumentSeries = {
 function mockSetupData() {
   vi.mocked(endpoints.documentSources.get).mockResolvedValue(source);
   vi.mocked(endpoints.documentSources.series).mockResolvedValue([series]);
-  vi.mocked(endpoints.documentSources.expectations).mockResolvedValue([]);
   vi.mocked(endpoints.documentSources.acquisitionSources).mockResolvedValue([{
     id: 'acq-1',
     channel: 'portal_manual',

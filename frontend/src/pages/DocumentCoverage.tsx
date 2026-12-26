@@ -27,7 +27,7 @@ import {
   type CoverageOccurrence,
   type CoverageOccurrenceDetail,
   type CoverageState,
-  type DocumentExpectation,
+  type DocumentSeries,
   type DocumentKind,
   type RecognitionReview,
   type RecognitionConflict,
@@ -76,7 +76,7 @@ function errorMessage(error: unknown): string {
 function stateLabel(state: CoverageState): string {
   if (state === 'fulfilled_late') return 'Fulfilled late';
   if (state === 'skipped') return 'Skipped by operator';
-  if (state === 'unmonitored') return 'Intentionally unmonitored';
+  if (state === 'unmonitored') return 'Unmonitored';
   return humanize(state);
 }
 
@@ -267,10 +267,10 @@ function OccurrenceDrawer({
     setBusy(true);
     setError(null);
     try {
-      await endpoints.documentSources.updateExpectation(occurrence.expectation_id, {
+      await endpoints.documentSources.updateSeriesSchedule(occurrence.series_id, {
         status: 'retired',
       });
-      onChanged('The expectation was retired and will no longer emit active coverage gaps.');
+      onChanged('The schedule was retired and will no longer emit active coverage gaps.');
     } catch (requestError) {
       setError(errorMessage(requestError));
     } finally {
@@ -278,14 +278,15 @@ function OccurrenceDrawer({
     }
   };
 
-  const periodSuggestion = detail ? suggestCoveredPeriod(detail.expectation, coveredStart, coveredEnd) : null;
+  const periodSuggestion = detail?.series.schedule ? suggestCoveredPeriod(detail.series.schedule, coveredStart, coveredEnd) : null;
+  const migrationPaused = Boolean(detail?.series?.migration_review_required);
 
   return (
-    <aside className="coverage-drawer" aria-label={`Coverage detail for ${occurrence.expectation_name}`}>
+    <aside className="coverage-drawer" aria-label={`Coverage detail for ${occurrence.schedule_name}`}>
       <header>
         <div>
           <span>{humanize(occurrence.kind)} · {occurrence.period_key}</span>
-          <h2>{occurrence.expectation_name}</h2>
+          <h2>{occurrence.schedule_name}</h2>
           <p>{occurrence.source_name}</p>
         </div>
         <button type="button" onClick={onClose} aria-label="Close coverage detail"><X /></button>
@@ -295,13 +296,15 @@ function OccurrenceDrawer({
       {detail ? (
         <div className="coverage-drawer-scroll">
           <section className="coverage-finding">
-            <StateIcon state={occurrence.state} />
+            <StateIcon state={migrationPaused ? 'unmonitored' : occurrence.state} />
             <div>
-              <strong>{stateLabel(occurrence.state)}</strong>
+              <strong>{migrationPaused ? 'Monitoring paused for migration review' : stateLabel(occurrence.state)}</strong>
+              {migrationPaused && occurrence.state !== 'unmonitored' ? <p>Last recorded state: {stateLabel(occurrence.state)}. It may predate the pause.</p> : null}
+              {migrationPaused && detail.series ? <p><Link to={`/coverage/series/${encodeURIComponent(detail.series.id)}/settings`}>Review series settings</Link></p> : null}
               <p>Expected {formatDate(occurrence.due_start)} through {formatDate(occurrence.due_end)}. {detail.occurrence.confirmed_by_user ? 'You confirmed receipt for this period; this is not automatic verification.' : 'Period confirmation is separate from document membership.'}</p>
             </div>
           </section>
-          {occurrence.state === 'missing' || occurrence.state === 'skipped' ? (
+          {!migrationPaused && (occurrence.state === 'missing' || occurrence.state === 'skipped') ? (
             <section className="coverage-skip-section">
               <h3>Period decision</h3>
               <p className="coverage-help">
@@ -322,11 +325,11 @@ function OccurrenceDrawer({
             </section>
           ) : null}
           <section>
-            <h3>Expectation and evidence</h3>
+            <h3>Schedule and evidence</h3>
             <dl className="coverage-detail-list">
-              <div><dt>Importance</dt><dd>{humanize(detail.expectation.importance)}</dd></div>
-              <div><dt>Monitoring</dt><dd>{humanize(detail.expectation.monitoring_mode)}</dd></div>
-              <div><dt>Series</dt><dd>{detail.series?.name ?? 'No reviewed series'}</dd></div>
+              <div><dt>Importance</dt><dd>{detail.series.schedule ? humanize(detail.series.schedule.importance) : 'Schedule unavailable'}</dd></div>
+              <div><dt>Monitoring</dt><dd>{detail.series.schedule ? humanize(detail.series.schedule.monitoring_mode) : 'Schedule unavailable'}</dd></div>
+              <div><dt>Series</dt><dd>{detail.series.name}</dd></div>
               <div><dt>Recent evidence</dt><dd>{detail.recent_document_ids.length ? detail.recent_document_ids.map((id) => `#${id}`).join(', ') : 'No recent series documents'}</dd></div>
             </dl>
             {detail.series ? <Link className="coverage-text-link" to={`/coverage/series/${detail.series.id}`}>Correct series membership <ExternalLink /></Link> : null}
@@ -423,16 +426,16 @@ function OccurrenceDrawer({
           </section>
           <section>
             <h3>Correct the policy</h3>
-            <p className="coverage-help">Review schedule settings or retire the expectation. This is separate from document membership.</p>
+            <p className="coverage-help">Review series settings or retire the schedule. This is separate from document membership.</p>
             <div className="coverage-policy-actions">
-              <Link className="coverage-primary-link" to={scheduleLink(occurrence.source_correspondent_id, detail.expectation, Boolean(detail.series))}>Review schedule</Link>
-              <Button variant="danger" disabled={busy} onClick={() => void retireExpectation()}>Retire expectation</Button>
+              <Link className="coverage-primary-link" to={scheduleLink(detail.series.id)}>Review schedule</Link>
+              <Button variant="danger" disabled={busy || !detail.series.schedule} onClick={() => void retireExpectation()}>Retire schedule</Button>
             </div>
           </section>
           <section className="coverage-acquisition">
             <h3>Acquisition status</h3>
-            <p>{detail.expectation.acquisition_notes
-              ?? 'No automatic retrieval is claimed here. Follow the expectation’s manual or connector guidance, then refresh Coverage after Paperless ingests the document.'}</p>
+            <p>{detail.series.schedule?.acquisition_notes
+              ?? 'No automatic retrieval is claimed here. Follow the schedule’s manual or connector guidance, then refresh Coverage after Paperless ingests the document.'}</p>
           </section>
         </div>
       ) : null}
@@ -447,13 +450,15 @@ function OccurrenceDrawer({
 export default function DocumentCoverage() {
   const [searchParams, setSearchParams] = useSearchParams();
   const [occurrences, setOccurrences] = useState<CoverageOccurrence[]>([]);
-  const [expectations, setExpectations] = useState<DocumentExpectation[]>([]);
+  const [series, setSeries] = useState<DocumentSeries[]>([]);
   const [loading, setLoading] = useState(true);
   const [scheduleReviewLoading, setScheduleReviewLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [scheduleReviewError, setScheduleReviewError] = useState<string | null>(null);
   const [selected, setSelected] = useState<CoverageOccurrence | null>(null);
+  const [linkedOccurrenceLoading, setLinkedOccurrenceLoading] = useState(false);
+  const [linkedOccurrenceError, setLinkedOccurrenceError] = useState<string | null>(null);
   const [toast, setToast] = useState<{ message: string; tone: 'success' | 'error' } | null>(null);
   const [search, setSearch] = useState('');
   const stateFilter = searchParams.get('state') ?? '';
@@ -469,19 +474,19 @@ export default function DocumentCoverage() {
     setScheduleReviewError(null);
     setScheduleReviewLoading(true);
     try {
-      const [coverageResult, expectationsResult] = await Promise.allSettled([
+      const [coverageResult, seriesResult] = await Promise.allSettled([
         endpoints.coverage.list(today(), horizonStart()) as Promise<CoverageOccurrence[]>,
-        endpoints.documentSources.expectations() as Promise<DocumentExpectation[]>,
+        endpoints.documentSources.series() as Promise<DocumentSeries[]>,
       ]);
       if (coverageResult.status === 'fulfilled') {
         setOccurrences(coverageResult.value);
       } else {
         setError(errorMessage(coverageResult.reason));
       }
-      if (expectationsResult.status === 'fulfilled') {
-        setExpectations(expectationsResult.value);
+      if (seriesResult.status === 'fulfilled') {
+        setSeries(seriesResult.value);
       } else {
-        setScheduleReviewError(errorMessage(expectationsResult.reason));
+        setScheduleReviewError(errorMessage(seriesResult.reason));
       }
     } catch (requestError) {
       setError(errorMessage(requestError));
@@ -495,9 +500,25 @@ export default function DocumentCoverage() {
 
   useEffect(() => { void load(); }, [load]);
   useEffect(() => {
-    if (!loading && !error && occurrenceId) {
-      setSelected(occurrences.find((item) => item.id === occurrenceId) ?? null);
+    let active = true;
+    if (loading || !occurrenceId) return () => { active = false; };
+    const occurrence = error ? undefined : occurrences.find((item) => item.id === occurrenceId);
+    setLinkedOccurrenceError(null);
+    if (occurrence) {
+      setLinkedOccurrenceLoading(false);
+      setSelected(occurrence);
+    } else {
+      setSelected(null);
+      setLinkedOccurrenceLoading(true);
+      void (endpoints.coverage.detail(occurrenceId) as Promise<CoverageOccurrenceDetail>).then((detail) => {
+        if (active) setSelected(detail.occurrence);
+      }).catch((reason: unknown) => {
+        if (active) setLinkedOccurrenceError(errorMessage(reason));
+      }).finally(() => {
+        if (active) setLinkedOccurrenceLoading(false);
+      });
     }
+    return () => { active = false; };
   }, [loading, error, occurrenceId, occurrences]);
   useEffect(() => {
     if (!toast) return undefined;
@@ -518,17 +539,17 @@ export default function DocumentCoverage() {
     .filter((item) => !kindFilter || item.kind === kindFilter)
     .filter((item) => !importanceFilter || item.importance === importanceFilter)
     .filter((item) => !sourceFilter || item.source_name === sourceFilter)
-    .filter((item) => !search.trim() || [item.source_name, item.expectation_name, item.kind, item.period_key].some((value) => value.toLowerCase().includes(search.trim().toLowerCase())))
+    .filter((item) => !search.trim() || [item.source_name, item.schedule_name, item.kind, item.period_key].some((value) => value.toLowerCase().includes(search.trim().toLowerCase())))
     .sort((left, right) => {
       const state = STATE_ORDER.indexOf(left.state) - STATE_ORDER.indexOf(right.state);
       return state || left.due_end.localeCompare(right.due_end);
     }), [importanceFilter, kindFilter, occurrences, search, sourceFilter, stateFilter]);
   const counts = useMemo(() => Object.fromEntries(STATE_ORDER.map((state) => [state, occurrences.filter((item) => item.state === state).length])), [occurrences]);
   const schedulesNeedingReview = useMemo(
-    () => expectations
-      .filter((item) => item.schedule_review_required && !['dismissed', 'retired'].includes(item.status))
+    () => series
+      .filter((item) => item.migration_review_required || item.schedule_review_required || item.schedule?.status === 'suggested')
       .sort((left, right) => left.name.localeCompare(right.name)),
-    [expectations],
+    [series],
   );
 
   const changed = async (message: string) => {
@@ -585,16 +606,16 @@ export default function DocumentCoverage() {
             <strong>{schedulesNeedingReview.length}</strong>
           </header>
           <ul>
-            {schedulesNeedingReview.map((expectation) => (
-              <li key={expectation.id}>
+            {schedulesNeedingReview.map((item) => (
+              <li key={item.id}>
                 <div>
-                  <strong>{expectation.name}</strong>
-                  <span>{humanize(expectation.kind)} · Source #{expectation.source_correspondent_id}</span>
+                  <strong>{item.name}</strong>
+                  <span>{humanize(item.kind)} · Source #{item.source_correspondent_id}{item.migration_review_required ? ' · Migration review required' : ''}</span>
                 </div>
                 <Link
-                  aria-label={`Review schedule for ${expectation.name}`}
+                  aria-label={`Review schedule for ${item.name}`}
                   className="coverage-text-link"
-                  to={scheduleLink(expectation.source_correspondent_id, expectation)}
+                  to={scheduleLink(item.id)}
                 >
                   Review schedule <ExternalLink />
                 </Link>
@@ -604,7 +625,7 @@ export default function DocumentCoverage() {
         </section>
       ) : null}
       <section className="coverage-toolbar" aria-label="Coverage filters">
-        <label className="coverage-search"><Search /><input type="search" value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Find source, expectation, period, or kind" /></label>
+        <label className="coverage-search"><Search /><input type="search" value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Find source, schedule, period, or kind" /></label>
         <select aria-label="Coverage state" value={stateFilter} onChange={(event) => setFilter('state', event.target.value)}>
           <option value="">All coverage states</option>
           {STATE_ORDER.map((state) => <option key={state} value={state}>{stateLabel(state)}</option>)}
@@ -620,14 +641,15 @@ export default function DocumentCoverage() {
         </select>
       </section>
       <main className="coverage-ledger">
-        {!loading && !error && occurrenceId && !occurrences.some((item) => item.id === occurrenceId) ? <div className="coverage-state-panel" role="alert">This occurrence is not in the current coverage evaluation. Refresh coverage or inspect its schedule.</div> : null}
-        <div className="coverage-ledger-heading"><span>Source and expectation</span><span>Expected window</span><span>Coverage</span><span>Evidence</span></div>
-        {loading ? <div className="coverage-state-panel" role="status">Evaluating confirmed expectations…</div> : null}
+        {occurrenceId && linkedOccurrenceLoading ? <div className="coverage-state-panel" role="status">Loading linked period…</div> : null}
+        {occurrenceId && linkedOccurrenceError ? <div className="coverage-state-panel" role="alert">This linked period could not be loaded: {linkedOccurrenceError}</div> : null}
+        <div className="coverage-ledger-heading"><span>Source and schedule</span><span>Expected window</span><span>Coverage</span><span>Evidence</span></div>
+        {loading ? <div className="coverage-state-panel" role="status">Evaluating confirmed schedules…</div> : null}
         {!loading && error ? <div className="coverage-state-panel error" role="alert"><strong>Coverage is unavailable</strong><span>{error}</span><Button onClick={() => void load()}>Retry</Button></div> : null}
         {!loading && !error && visible.length === 0 ? <div className="coverage-state-panel"><strong>No occurrences match these filters</strong><span>Clear a filter or manage source expectations to change what Coverage evaluates.</span></div> : null}
         {!loading && !error ? visible.map((item) => (
           <button type="button" className="coverage-row" key={item.id} onClick={() => setSelected(item)}>
-            <span className="coverage-row-title"><strong>{item.source_name}</strong><span>{item.expectation_name} · {humanize(item.kind)} · {humanize(item.importance)}</span></span>
+            <span className="coverage-row-title"><strong>{item.source_name}</strong><span>{item.schedule_name} · {humanize(item.kind)} · {humanize(item.importance)}</span></span>
             <span><strong>{formatDate(item.due_start)} – {formatDate(item.due_end)}</strong><small>{item.period_key}{item.grace_extended_until ? ` · extended to ${formatDate(item.grace_extended_until)}` : ''}</small></span>
             <span className={`coverage-status ${item.state}`}><StateIcon state={item.state} />{stateLabel(item.state)}</span>
             <span><strong>{item.fulfilled_document_id ? `Paperless #${item.fulfilled_document_id}` : item.pending_document_id ? `Unverified: Paperless #${item.pending_document_id}` : 'No qualifying document'}</strong><small>{item.confirmed_by_user ? `Confirmed by you${item.confirmation_review_required ? ' · Evidence changed; review needed' : ''}` : item.fulfilled_document_id && item.pending_document_id ? `Unverified proposal: Paperless #${item.pending_document_id}` : item.fulfilled_at ? formatDate(item.fulfilled_at) : 'Inspect evidence and recovery options'}</small>{item.confirmed_by_user && item.pending_document_id ? <small>Unverified proposal: Paperless #{item.pending_document_id}</small> : null}</span>

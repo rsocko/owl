@@ -16,10 +16,11 @@ function field(core: IntakeCore, key: string): string {
   return ending ? `Ending ${ending[1]}` : 'Not available';
 }
 
-export default function DocumentComparisonDialog({ documentId, otherId, otherPeriod, onClose }: {
+export default function DocumentComparisonDialog({ documentId, otherId, otherPeriod, currentLabel = 'Current', onClose }: {
   documentId: number;
   otherId: number;
   otherPeriod?: string;
+  currentLabel?: string;
   onClose: () => void;
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
@@ -69,8 +70,8 @@ export default function DocumentComparisonDialog({ documentId, otherId, otherPer
       <Button onClick={onClose}>Close comparison</Button>
     </header>
     <div className="document-comparison-previews">
-      {[documentId, otherId].map((id, index) => <section key={id} aria-label={`${index === 0 ? 'Current' : 'Other'} document preview`}>
-        <h3>{index === 0 ? 'Current' : 'Other'} · #{id}</h3>
+      {[documentId, otherId].map((id, index) => <section key={id} aria-label={`${index === 0 ? currentLabel : 'Other'} document preview`}>
+        <h3>{index === 0 ? currentLabel : 'Other'} · #{id}</h3>
         <div className="document-comparison-preview">
           <DocumentPreviewPane title={`document #${id}`} previewUrl={`${endpoints.documents.previewUrl(id)}#page=1&view=FitH`} />
         </div>
@@ -82,7 +83,7 @@ export default function DocumentComparisonDialog({ documentId, otherId, otherPer
         ? <p role="status" key={id}>Metadata for document #{id} unavailable: {state.message}{' '}
           <button type="button" className="intake-series-link" onClick={() => setMetadataRevision((value) => value + 1)}>Retry metadata</button></p> : null)}
       <table>
-        <thead><tr><th>Field</th><th>Current · #{documentId}</th><th>Other · #{otherId}</th></tr></thead>
+        <thead><tr><th>Field</th><th>{currentLabel} · #{documentId}</th><th>Other · #{otherId}</th></tr></thead>
         <tbody>{[
           ['Title', 'title'], ['Document date', 'date'], ['Coverage period', 'period'], ['Account', 'account_identifier'],
           ['Invoice number', 'invoice_number'], ['Amount', 'document_amount'], ['Due date', 'document_due_date'],

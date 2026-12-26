@@ -16,6 +16,25 @@ related:
 
 ## Current prototype direction
 
+The [Series and coverage timeline mockup](../../../mockups/sources-expectations/series-coverage-direction.html)
+explores a global series inventory, a timeline within each series, and source
+and coverage work alongside the existing document review queue. Its data is
+synthetic. The `/series` inventory and series timeline use series-owned
+schedules and coverage. `/needs-review` combines document triage
+with derived correspondent, schedule and coverage reviews; each derived item
+opens its existing workflow rather than creating a second triage task. Coverage
+reviews there are limited to the last 12 months. The earlier
+`/needs-review/series` route redirects to the unified queue. Timeline filters hide periods
+without changing their decisions, and period links open the existing review
+drawer.
+
+Member-period reviews in the series inventory, series detail and global queue
+require the assignment-history APIs from the in-progress schedule cutover.
+They distinguish stored associations needing renewed evidence review from
+suggestions and membership hints, and report unavailable history rather than
+calling a member unassigned. Occurrence-linked decisions already shown as
+coverage reviews are not repeated as member-review tasks.
+
 The connected mockups now present **one series** with documents and optional
 series settings: schedule, alerts, recognition and where to obtain documents.
 A series can start empty, and a one-time expected document uses the same
