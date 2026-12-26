@@ -134,7 +134,9 @@ documents can be explicitly added to an existing same-kind series or used to
 create a series through the idempotent setup endpoint, without a schedule.
 Evidence-based suggestions can be dismissed independently of documents
 marked not recurring; each saved decision can be restored. These decisions do
-not alter reviewed membership or coverage, and do not filter AI analysis.
+not alter reviewed membership or coverage. AI analysis rejects selected
+documents marked not recurring until all applicable exclusions are restored
+or those documents are deselected.
 The workspace provides an explicit, reversible OWL-only category edit.
 The directory can search, group and filter by category, including uncategorized
 correspondents. Source decisions have an impact preview and reject stale source
