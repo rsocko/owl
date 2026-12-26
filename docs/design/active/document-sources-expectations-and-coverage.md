@@ -41,12 +41,40 @@ A series can start empty, and a one-time expected document uses the same
 setup. Membership and matching a document to a period remain separate
 decisions. Users do not create or edit a separate expectation.
 
-The older decision and technical model below describe the previous
-expectation-based implementation and must not be read as the new user-facing
-design. The series-owned API is a breaking cutover. Migration creates separate
-reviewable series for standalone schedules and ambiguous multiple-policy
-series; it does not guess membership or matches. Coverage monitoring is paused
-until migration review is complete.
+The source implementation stores a schedule as internal policy data owned by
+one series. A series may have no schedule, but cannot have multiple schedules.
+The older decision and technical model below describe the earlier separate
+expectation model and must not be read as the current user-facing design.
+
+**Breaking migration:** Existing standalone schedules become empty series needing
+review. If an existing series has multiple schedules, each becomes a separate
+empty series needing review; the original series and its members remain. OWL
+does not guess which documents belong in the new series. Existing schedule
+history is retained, but monitoring is paused until review is completed.
+Historical matches or proposals referring to nonmembers must be resolved before
+review can be completed. Alternatively, the settings page can delete an empty
+migrated series and its schedule history and links after explicit confirmation;
+Paperless documents are not deleted. Back up the SQLite database consistently before
+upgrading. Existing source expectation API workflows need updating;
+the separate legacy statement-tracking subsystem is not migrated by this change.
+Existing signal-to-schedule links migrate to links to the corresponding series.
+
+The source-series `/api/expectations` and standalone attachment routes are
+removed. Create or update schedules with `POST` or `PATCH
+/api/series/{series_id}/schedule`; eligibility and policy preview/apply are
+under the same schedule path. Coverage responses identify `series_id` and
+`schedule_name`, not expectation IDs. Occurrence details return `series`, whose
+`schedule` contains the policy. Correspondent decision preconditions use
+`schedules: [{series_id, updated_at}]`, with the revision from
+`series.schedule_updated_at`.
+
+`GET /api/series/assignments` returns every series with its all-history assignment
+records, including empty series and historical nonmembers. The per-series
+`GET /api/series/{series_id}/assignments` returns the same records for one series.
+Confirmed associations, unverified candidates, legacy hints, and pending proposals
+remain distinct; a confirmed association may still require policy review.
+Pending proposals include their occurrence ID. Confirmed and candidate records
+include an occurrence ID only when that period has a persisted occurrence.
 
 A missing period becomes skipped only through an explicit, reversible user
 decision. A skipped period remains visible, is not counted as received, and
@@ -95,7 +123,7 @@ multiple series links, deferral and no-relationship decisions.
 Waiting for more history leaves existing monitored schedules active; an explicit
 no-series-expected decision stops their monitoring after impact confirmation.
 
-All attention defaults to actionable items; its Show filter also exposes the
+The legacy All attention example defaults to actionable items; its Show filter also exposes the
 illustrative coverage states, including matched, late, upcoming, unmonitored
 and cancelled. Correspondent, kind and importance filters combine with Show.
 Recovery shows where to obtain the document. Membership
@@ -162,7 +190,10 @@ recovery remain separate workspaces.
 The [Correspondents and Series mockup](../../../mockups/sources-expectations/correspondents.html)
 extends that same wizard rather than introducing a competing setup pattern.
 Correspondents is the landing view. Each correspondent shows its own actionable
-attention items; **All attention** aggregates those same items, grouped by series.
+attention items; the directory prototype links **Needs Review** to the unified
+`series-coverage-direction.html#needs-review` destination. The legacy local
+attention scenario remains reachable through older prototype links, not as a
+second navigation entry. The live `/attention` route remains until queue parity.
 Timelines appear only inside a correspondent, with monthly, quarterly, annual and one-time
 scales. The previous Sources and Coverage mockups remain available for comparison.
 Production also offers a real-data directory at `/correspondents-home` and an
@@ -171,6 +202,35 @@ and Coverage routes remain available; the new views do not yet replace them or
 implement all prototype interactions. `/correspondents-home/:correspondentId`
 provides a source workspace with series, individually reviewable schedules,
 actual evaluated coverage periods, document previews and source evidence dates.
+
+The live directory groups each correspondent's linked series into distinct subrows.
+Series settings have one navigation link per series; multiple schedule names and
+statuses remain visible, and standalone schedules or unavailable linked series
+are separate. Search, category, grouping, current/older selection, status filters,
+sync and navigation retain their existing scope. **Latest evidence recorded**
+sorts by `last_evidence_at`; **Evidence recorded on or after** filters that same
+correspondent-wide review/evidence timestamp inclusively. Neither describes the
+latest document, payment event or activity within an individual series.
+
+The live directory retains the four aggregate source, series, expectation and
+coverage requests. The existing activity endpoint is per-correspondent, fetches
+its Paperless documents and returns selected action/payment observations rather
+than a comprehensive document/event feed with series linkage. Calling it for every
+row would add N+1 remote document reads. A bounded aggregate event feed with
+explicit event identities, occurrence dates, series IDs and assignment/freshness
+states is a follow-up requirement, not implemented here. The directory explicitly
+states this gap and shows source evidence separately rather than inventing activity.
+
+The synthetic directory demonstrates that richer feed: only explicitly linked
+events align beside a series. **Correspondent activity** separates an explicitly
+unassigned receipt from unknown/incomplete historical or document linkage. Names,
+dates and account signals never assign an event to a series. Latest activity is
+the newest fixture event for that series; proposed event filters select
+correspondents when the same event matches type and inclusive date range, and
+retain surrounding context while labeling all matching events. These filters are
+separate from the source evidence date filter and do not change sorting.
+Payment evidence never automatically completes a PAY action.
+
 Evidence-based analysis supports all, selected, or recent documents when the
 scoped-analysis backend is installed. Optional AI analysis requires disclosure
 and explicit consent. Both expose suggestions for review; selected unassigned
@@ -202,11 +262,10 @@ activity may exist outside this view. Failure to load is shown explicitly.
 
 Tyrion relationship review is exposed alongside the correspondent workspace and
 uses the existing external-signal feed and relationship endpoint. A relationship
-may link a Paperless correspondent and zero or more existing series and
-expectations independently. `series_ids` and `expectation_ids` are optional
-lists; every selected record must belong to the selected correspondent.
-Saving or removing a link does not create, modify, or enable its series or
-expectation policy. The preview names additions and removals before saving.
+may link a Paperless correspondent and zero or more existing series.
+Every `series_ids` entry must belong to the selected correspondent. Saving or
+removing a link does not create, modify, or enable its series or schedule.
+The preview names additions and removals before saving.
 For a linked Tyrion account, an exact masked account-suffix match adds
 correspondent-relationship evidence to matching source-series suggestions and
 prioritizes those suggestions for review. The suffix alone is not correspondent
@@ -376,13 +435,9 @@ filing without generating missing-document findings.
 #### Guided setup API
 
 `POST /api/series/setup` accepts `request_id`, `series` (the existing series
-create shape), optional `expectation` (expectation policy fields without
-`source_correspondent_id`, `kind`, or `series_id`), optional
-`standalone_expectation_id`, and optional `disposition` (`expectations_configured`
-or null). `expectation` and `standalone_expectation_id` are mutually exclusive.
-When the ID is supplied, the existing standalone expectation is attached to the
-new series in the same transaction, with source and kind checked. It returns 201
-with `{series, expectation}`, including the attached expectation when applicable.
+create shape), optional `schedule` (policy fields without
+`source_correspondent_id`, `kind`, or `series_id`), and optional `disposition`
+(`expectations_configured` or null). It returns 201 with `{series}`.
 The source and kind are inherited from the series. Series, policy, and any
 requested disposition commit together; source disposition is otherwise unchanged.
 Document membership does not confirm a coverage period.
@@ -394,17 +449,10 @@ or returns 404 if no submission committed. IDs are scoped to a Paperless
 deployment. Selected documents must still belong to the source and cannot
 already belong to another reviewed series.
 
-`POST /api/series/{series_id}/attach-expectation` accepts
-`{expectation_id}` and returns the attached expectation. It accepts a standalone
-expectation only when the target has no policies and source and kind match.
-Repeating the same attachment is safe. Policy fields, external links, and
-existing coverage fulfillment remain intact; attachment does not assign members
-or periods. Other schedules are never merged or deleted.
-
 Guided setup requires an explicitly selected first due month for new quarterly
 and annual cadence policies (`cadence.anchor = {version: 1, month: 1..12}`),
 and rejects monitored cadence policies with both cadence and expectation grace
-set (422). Existing standalone policies can be attached unchanged. Unanchored
+set (422). Unanchored
 legacy schedules retain their timing and show that schedule review is needed;
 editing other settings does not infer a month. Legacy quarter calendar rules
 require separate policy review. Previously completed setup requests remain
@@ -422,14 +470,17 @@ to covered dates; an operator must select the period manually. The entered
 dates are not yet saved; covered-date extraction and durable confirmation are
 separate integrations.
 
-The guided UI is available alongside the existing editor at
-`/sources/:correspondentId/series/new`. A standalone schedule can be reviewed
-at `/sources/:correspondentId/series/review/:expectationId`, and individual
-series settings at `/coverage/series/:seriesId/settings`. The submitted request
+The guided UI is available at `/sources/:correspondentId/series/new`, and
+individual series settings at `/coverage/series/:seriesId/settings`. The submitted request
 is retained in the browser tab only while its result is uncertain; unsubmitted
 wizard choices are not saved. Source activation is explicit because it may
 enable other existing schedules. Recognition choices are stored, but the
 current coverage evaluator does not enforce their flags.
+
+Series settings provide section jumps and a series-name editor. Renaming a
+series does not rename its separately stored schedules. Use a short name that
+distinguishes the stream within its correspondent, such as a product or safe
+account nickname; include the document type when needed for clarity.
 
 The guided transaction checks for existing same-source document membership at
 save time. It does not impose global exclusivity: legacy split and merge

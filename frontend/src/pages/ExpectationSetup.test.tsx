@@ -10,11 +10,10 @@ vi.mock('../lib/api', () => ({
     documentSources: {
       get: vi.fn(),
       series: vi.fn(),
-      expectations: vi.fn(),
       acquisitionSources: vi.fn(),
       externalSignals: vi.fn(),
-      createExpectation: vi.fn(),
-      updateExpectation: vi.fn(),
+      createSeriesSchedule: vi.fn(),
+      updateSeriesSchedule: vi.fn(),
       setExternalSignalRelationship: vi.fn(),
       setDisposition: vi.fn(),
     },
@@ -48,7 +47,6 @@ const series: DocumentSeries = {
 function mockSetupData() {
   vi.mocked(endpoints.documentSources.get).mockResolvedValue(source);
   vi.mocked(endpoints.documentSources.series).mockResolvedValue([series]);
-  vi.mocked(endpoints.documentSources.expectations).mockResolvedValue([]);
   vi.mocked(endpoints.documentSources.acquisitionSources).mockResolvedValue([{
     id: 'acq-1',
     channel: 'portal_manual',
@@ -58,7 +56,7 @@ function mockSetupData() {
   vi.mocked(endpoints.documentSources.externalSignals).mockResolvedValue([{
     id: 'signal-1',
     display_hint: 'Harbor Bank checking •••• 4821',
-    relationship: { source_correspondent_id: 41, series_ids: ['series-1'], expectation_ids: [] },
+    relationship: { source_correspondent_id: 41, series_ids: ['series-1'] },
   }]);
 }
 
@@ -67,6 +65,7 @@ function renderSetup(path = '/sources/41/expectations/new?series=series-1') {
     <MemoryRouter initialEntries={[path]}>
       <Routes>
         <Route path="/sources/:correspondentId/expectations/new" element={<ExpectationSetup />} />
+        <Route path="/correspondents-home/:correspondentId/schedule-policy" element={<ExpectationSetup />} />
         <Route path="/sources/:correspondentId" element={<div>Source saved</div>} />
       </Routes>
     </MemoryRouter>,
@@ -93,19 +92,7 @@ describe('Expectation Setup', () => {
   });
 
   it('keeps Tyrion optional and saves recognition, filing, acquisition, and monitoring policy explicitly', async () => {
-    vi.mocked(endpoints.documentSources.createExpectation).mockResolvedValue({
-      id: 'expectation-new',
-      source_correspondent_id: 41,
-      series_id: 'series-1',
-      name: 'Checking ending 4821',
-      kind: 'statement',
-      expectation_mode: 'recurring',
-      status: 'confirmed',
-      importance: 'routine',
-      monitoring_mode: 'presence',
-      grace_period_days: 7,
-      evidence: { source: 'user', reason_codes: ['user_confirmed_series'], sample_size: 3 },
-    });
+    vi.mocked(endpoints.documentSources.createSeriesSchedule).mockResolvedValue(series);
     vi.mocked(endpoints.documentSources.setDisposition).mockResolvedValue({
       ...source,
       review_state: 'resolved',
@@ -126,9 +113,7 @@ describe('Expectation Setup', () => {
     fireEvent.change(screen.getByLabelText('Acquisition guidance'), { target: { value: 'Download after the monthly close.' } });
     fireEvent.click(screen.getByRole('button', { name: /confirm policy/i }));
 
-    await waitFor(() => expect(endpoints.documentSources.createExpectation).toHaveBeenCalledWith(expect.objectContaining({
-      source_correspondent_id: 41,
-      series_id: 'series-1',
+    await waitFor(() => expect(endpoints.documentSources.createSeriesSchedule).toHaveBeenCalledWith('series-1', expect.objectContaining({
       expectation_mode: 'recurring',
       monitoring_mode: 'presence',
       cadence: expect.objectContaining({ expected_day: 27 }),
@@ -144,24 +129,12 @@ describe('Expectation Setup', () => {
   });
 
   it('preserves existing series links when setup adds an expectation-scoped signal link', async () => {
-    vi.mocked(endpoints.documentSources.createExpectation).mockResolvedValue({
-      id: 'expectation-new',
-      source_correspondent_id: 41,
-      series_id: 'series-1',
-      name: 'Checking statement',
-      kind: 'statement',
-      expectation_mode: 'recurring',
-      status: 'confirmed',
-      importance: 'routine',
-      monitoring_mode: 'presence',
-      grace_period_days: 7,
-      evidence: { source: 'user', reason_codes: ['user_confirmed_series'], sample_size: 3 },
-    });
+    vi.mocked(endpoints.documentSources.createSeriesSchedule).mockResolvedValue(series);
     vi.mocked(endpoints.documentSources.setExternalSignalRelationship).mockResolvedValue({
       signal_id: 'signal-1',
       source_correspondent_id: 41,
       series_ids: ['series-1'],
-      expectation_ids: ['expectation-new'],
+
       resolution: 'linked',
       updated_at: '2026-10-18T00:00:00Z',
     });
@@ -184,64 +157,31 @@ describe('Expectation Setup', () => {
     await waitFor(() => expect(endpoints.documentSources.setExternalSignalRelationship).toHaveBeenCalledWith('signal-1', {
       source_correspondent_id: 41,
       series_ids: ['series-1'],
-      expectation_ids: ['expectation-new'],
+
       resolution: 'linked',
       safe_label: 'Harbor Bank checking •••• 4821',
       revisit_date: null,
     }));
   });
 
-  it('creates a confirmed expectation before any reviewed series or documents exist', async () => {
+  it('requires a series before creating a schedule', async () => {
     vi.mocked(endpoints.documentSources.series).mockResolvedValue([]);
-    vi.mocked(endpoints.documentSources.createExpectation).mockResolvedValue({
-      id: 'expectation-without-series',
-      source_correspondent_id: 41,
-      series_id: null,
-      name: 'Annual account tax form',
-      kind: 'tax_document',
-      expectation_mode: 'periodic',
-      status: 'confirmed',
-      cadence: { frequency: 'annual', expected_day: 15, availability_delay_days: 0, grace_period_days: 7 },
-      importance: 'important',
-      monitoring_mode: 'presence',
-      grace_period_days: 7,
-      evidence: { source: 'user', reason_codes: ['user_defined_without_series'], sample_size: 0 },
-    });
-    vi.mocked(endpoints.documentSources.setDisposition).mockResolvedValue({
-      ...source,
-      review_state: 'resolved',
-      disposition: 'expectations_configured',
-    });
     renderSetup('/sources/41/expectations/new');
     await screen.findByRole('heading', { name: 'Identify the document' });
 
-    expect(screen.getByText(/cannot currently verify the required document kind or covered period/i)).toBeInTheDocument();
-    expect(screen.getByText(/define the expectation now/i)).toBeInTheDocument();
+    expect(screen.getByText(/create a series before configuring its schedule/i)).toBeInTheDocument();
     fireEvent.change(screen.getByLabelText('Expectation name'), { target: { value: 'Annual account tax form' } });
-    fireEvent.change(screen.getByLabelText('Document kind'), { target: { value: 'tax_document' } });
-    fireEvent.click(screen.getByRole('button', { name: /continue/i }));
-    fireEvent.click(screen.getByRole('button', { name: /^Periodic/i }));
-    fireEvent.click(screen.getByRole('button', { name: /continue/i }));
-    fireEvent.click(screen.getByRole('button', { name: /annual/i }));
-    fireEvent.click(screen.getByRole('button', { name: /continue/i }));
-    fireEvent.click(screen.getByRole('button', { name: /continue/i }));
-    fireEvent.click(screen.getByRole('button', { name: /confirm policy/i }));
-
-    await waitFor(() => expect(endpoints.documentSources.createExpectation).toHaveBeenCalledWith(expect.objectContaining({
-      series_id: null,
-      name: 'Annual account tax form',
-      kind: 'tax_document',
-      status: 'confirmed',
-      fulfillment_rule: expect.objectContaining({ match_series: false }),
-      evidence: expect.objectContaining({ reason_codes: ['user_defined_without_series'], sample_size: 0 }),
-    })));
+    expect(screen.getByRole('button', { name: /continue/i })).toBeDisabled();
+    expect(screen.getByRole('button', { name: /save draft/i })).toBeDisabled();
+    expect(screen.getByRole('link', { name: /guided series setup/i })).toBeInTheDocument();
+    expect(endpoints.documentSources.createSeriesSchedule).not.toHaveBeenCalled();
   });
 
-  it('loads a specific source-defined expectation for editing', async () => {
+  it('loads a specific series schedule for editing', async () => {
     const existing: DocumentExpectation = {
       id: 'expectation-existing',
       source_correspondent_id: 41,
-      series_id: null,
+      series_id: 'series-1',
       name: 'Expected renewal notice',
       kind: 'renewal',
       expectation_mode: 'recurring',
@@ -261,15 +201,15 @@ describe('Expectation Setup', () => {
       acquisition_notes: 'Request it from the insurer portal.',
       evidence: { source: 'user', reason_codes: ['user_defined_without_series'], sample_size: 0 },
     };
-    vi.mocked(endpoints.documentSources.series).mockResolvedValue([]);
-    vi.mocked(endpoints.documentSources.expectations).mockResolvedValue([existing]);
-    renderSetup('/sources/41/expectations/new?expectation=expectation-existing');
+    vi.mocked(endpoints.documentSources.series).mockResolvedValue([{ ...series, kind: existing.kind, schedule: existing }]);
+    renderSetup('/correspondents-home/41/schedule-policy?series=series-1');
 
     expect(await screen.findByRole('heading', { name: 'Edit expectation' })).toBeInTheDocument();
     expect(screen.getByText('Existing requirements are preserved')).toBeInTheDocument();
     expect(screen.getByLabelText('Expectation name')).toHaveValue('Expected renewal notice');
     expect(screen.getByLabelText('Document kind')).toHaveValue('renewal');
     expect(screen.getByLabelText('Document kind')).toBeDisabled();
+    expect(screen.getByLabelText('Reviewed series')).toBeDisabled();
   });
 
   it('does not replace unedited policy, nulls, or relationships on confirmation', async () => {
@@ -283,36 +223,36 @@ describe('Expectation Setup', () => {
       metadata_policy: { all_of: [9] }, escalation_policy: { max_overdue_reminders: 8 },
       evidence: { source: 'user', reason_codes: ['reviewed'], sample_size: 3 },
     } as DocumentExpectation;
-    vi.mocked(endpoints.documentSources.expectations).mockResolvedValue([existing]);
-    vi.mocked(endpoints.documentSources.externalSignals).mockResolvedValue([{ id: 'signal-1', display_hint: 'Account', relationship: { source_correspondent_id: 41, series_ids: [], expectation_ids: ['existing'] } }]);
-    vi.mocked(endpoints.documentSources.updateExpectation).mockResolvedValue(existing);
-    renderSetup('/sources/41/expectations/new?expectation=existing');
+    vi.mocked(endpoints.documentSources.series).mockResolvedValue([{ ...series, kind: existing.kind, schedule: existing }]);
+    vi.mocked(endpoints.documentSources.externalSignals).mockResolvedValue([{ id: 'signal-1', display_hint: 'Account', relationship: { source_correspondent_id: 41, series_ids: ['series-1'] } }]);
+    vi.mocked(endpoints.documentSources.updateSeriesSchedule).mockResolvedValue(series);
+    renderSetup('/sources/41/expectations/new?series=series-1');
     await screen.findByRole('heading', { name: 'Edit expectation' });
     fireEvent.click(screen.getByRole('button', { name: /record acquisition/i }));
     fireEvent.click(screen.getByRole('button', { name: /confirm policy/i }));
     expect(await screen.findByText('Source saved')).toBeInTheDocument();
-    expect(endpoints.documentSources.updateExpectation).not.toHaveBeenCalled();
+    expect(endpoints.documentSources.updateSeriesSchedule).not.toHaveBeenCalled();
     expect(endpoints.documentSources.setExternalSignalRelationship).not.toHaveBeenCalled();
     expect(endpoints.documentSources.setDisposition).not.toHaveBeenCalled();
   });
 
   it('updates a name without altering untouched fields even when their displayed defaults differ', async () => {
     const existing: DocumentExpectation = {
-      id: 'existing', source_correspondent_id: 41, series_id: null, name: 'Notice',
+      id: 'existing', source_correspondent_id: 41, series_id: 'series-1', name: 'Notice',
       kind: 'statement', expectation_mode: 'recurring', status: 'confirmed',
       cadence: { frequency: 'annual', expected_day: null, availability_delay_days: 4, grace_period_days: 9 },
       importance: 'important', monitoring_mode: 'none', grace_period_days: 2,
       title_convention: null, acquisition_notes: null,
       evidence: { source: 'user', reason_codes: ['reviewed'], sample_size: 1 },
     };
-    vi.mocked(endpoints.documentSources.expectations).mockResolvedValue([existing]);
-    vi.mocked(endpoints.documentSources.updateExpectation).mockResolvedValue({ ...existing, name: 'New notice' });
-    renderSetup('/sources/41/expectations/new?expectation=existing');
+    vi.mocked(endpoints.documentSources.series).mockResolvedValue([{ ...series, kind: existing.kind, schedule: existing }]);
+    vi.mocked(endpoints.documentSources.updateSeriesSchedule).mockResolvedValue(series);
+    renderSetup('/sources/41/expectations/new?series=series-1');
     await screen.findByRole('heading', { name: 'Edit expectation' });
     fireEvent.change(screen.getByLabelText('Expectation name'), { target: { value: 'New notice' } });
     fireEvent.click(screen.getByRole('button', { name: /record acquisition/i }));
     fireEvent.click(screen.getByRole('button', { name: /confirm policy/i }));
-    await waitFor(() => expect(endpoints.documentSources.updateExpectation).toHaveBeenCalledWith('existing', { name: 'New notice' }));
+    await waitFor(() => expect(endpoints.documentSources.updateSeriesSchedule).toHaveBeenCalledWith('series-1', { name: 'New notice' }));
     expect(endpoints.documentSources.setDisposition).not.toHaveBeenCalled();
   });
 
@@ -324,15 +264,15 @@ describe('Expectation Setup', () => {
       importance: 'routine', monitoring_mode: 'presence', grace_period_days: 2,
       evidence: { source: 'user', reason_codes: ['reviewed'], sample_size: 1 },
     };
-    vi.mocked(endpoints.documentSources.expectations).mockResolvedValue([existing]);
-    renderSetup('/sources/41/expectations/new?expectation=existing');
+    vi.mocked(endpoints.documentSources.series).mockResolvedValue([{ ...series, kind: existing.kind, schedule: existing }]);
+    renderSetup('/sources/41/expectations/new?series=series-1');
     await screen.findByRole('heading', { name: 'Edit expectation' });
     fireEvent.click(screen.getByRole('button', { name: /decide whether it returns/i }));
     fireEvent.click(screen.getByRole('button', { name: /^Irregular/i }));
     fireEvent.click(screen.getByRole('button', { name: /record acquisition/i }));
     fireEvent.click(screen.getByRole('button', { name: /confirm policy/i }));
     expect(await screen.findByRole('alert')).toHaveTextContent(/would require clearing or replacing existing cadence, calendar, or monitoring settings/i);
-    expect(endpoints.documentSources.updateExpectation).not.toHaveBeenCalled();
+    expect(endpoints.documentSources.updateSeriesSchedule).not.toHaveBeenCalled();
     expect(endpoints.documentSources.setDisposition).not.toHaveBeenCalled();
   });
 
@@ -344,15 +284,15 @@ describe('Expectation Setup', () => {
       importance: 'routine', monitoring_mode: 'presence', grace_period_days: 2,
       evidence: { source: 'user', reason_codes: [], sample_size: 1 },
     };
-    vi.mocked(endpoints.documentSources.expectations).mockResolvedValue([existing]);
-    vi.mocked(endpoints.documentSources.updateExpectation).mockResolvedValue({ ...existing, expectation_mode: 'periodic' });
-    renderSetup('/sources/41/expectations/new?expectation=existing');
+    vi.mocked(endpoints.documentSources.series).mockResolvedValue([{ ...series, kind: existing.kind, schedule: existing }]);
+    vi.mocked(endpoints.documentSources.updateSeriesSchedule).mockResolvedValue(series);
+    renderSetup('/sources/41/expectations/new?series=series-1');
     await screen.findByRole('heading', { name: 'Edit expectation' });
     fireEvent.click(screen.getByRole('button', { name: /decide whether it returns/i }));
     fireEvent.click(screen.getByRole('button', { name: /^Periodic/i }));
     fireEvent.click(screen.getByRole('button', { name: /record acquisition/i }));
     fireEvent.click(screen.getByRole('button', { name: /confirm policy/i }));
-    await waitFor(() => expect(endpoints.documentSources.updateExpectation).toHaveBeenCalledWith('existing', { expectation_mode: 'periodic' }));
+    await waitFor(() => expect(endpoints.documentSources.updateSeriesSchedule).toHaveBeenCalledWith('series-1', { expectation_mode: 'periodic' }));
     expect(endpoints.documentSources.setDisposition).not.toHaveBeenCalled();
   });
 
@@ -365,22 +305,41 @@ describe('Expectation Setup', () => {
       title_convention: { template: '{correspondent} - {period}', date_basis: 'document_date', example: 'Old example' },
       evidence: { source: 'user', reason_codes: ['reviewed'], sample_size: 3 },
     };
-    vi.mocked(endpoints.documentSources.expectations).mockResolvedValue([existing]);
-    vi.mocked(endpoints.documentSources.updateExpectation).mockResolvedValue(existing);
+    vi.mocked(endpoints.documentSources.series).mockResolvedValue([{ ...series, kind: existing.kind, schedule: existing }]);
+    vi.mocked(endpoints.documentSources.updateSeriesSchedule).mockResolvedValue(series);
     renderSetup('/sources/41/expectations/new?series=series-1');
     await screen.findByRole('heading', { name: 'Edit expectation' });
     fireEvent.click(screen.getByRole('button', { name: /define when it is missing/i }));
-    fireEvent.click(screen.getByRole('button', { name: 'Annual' }));
+    fireEvent.change(screen.getByLabelText('Expected near day'), { target: { value: '18' } });
     fireEvent.change(screen.getByLabelText('Grace period'), { target: { value: '6' } });
     fireEvent.click(screen.getByRole('button', { name: /set filing policy/i }));
     fireEvent.change(screen.getByLabelText('Paperless title convention'), { target: { value: '{kind} - {period}' } });
     fireEvent.click(screen.getByRole('button', { name: /record acquisition/i }));
     fireEvent.click(screen.getByRole('button', { name: /confirm policy/i }));
-    await waitFor(() => expect(endpoints.documentSources.updateExpectation).toHaveBeenCalledWith('existing', {
-      cadence: { frequency: 'annual', expected_day: null, availability_delay_days: 9, grace_period_days: 12 },
+    await waitFor(() => expect(endpoints.documentSources.updateSeriesSchedule).toHaveBeenCalledWith('series-1', {
+      cadence: { frequency: 'monthly', expected_day: 18, availability_delay_days: 9, grace_period_days: 12 },
       grace_period_days: 6,
       title_convention: { template: '{kind} - {period}', date_basis: 'document_date', example: 'Old example' },
     }));
+  });
+
+  it('requires frequency changes to be reviewed in Series settings', async () => {
+    const existing: DocumentExpectation = {
+      id: 'existing', source_correspondent_id: 41, series_id: 'series-1', name: 'Statement',
+      kind: 'statement', expectation_mode: 'recurring', status: 'confirmed',
+      cadence: { frequency: 'monthly', expected_day: 15, availability_delay_days: 4, grace_period_days: 9 },
+      importance: 'routine', monitoring_mode: 'presence', grace_period_days: 2,
+      evidence: { source: 'user', reason_codes: [], sample_size: 1 },
+    };
+    vi.mocked(endpoints.documentSources.series).mockResolvedValue([{ ...series, schedule: existing }]);
+    renderSetup('/correspondents-home/41/schedule-policy?series=series-1');
+    await screen.findByRole('heading', { name: 'Edit expectation' });
+    fireEvent.click(screen.getByRole('button', { name: /define when it is missing/i }));
+    fireEvent.click(screen.getByRole('button', { name: 'Annual' }));
+    fireEvent.click(screen.getByRole('button', { name: /record acquisition/i }));
+    fireEvent.click(screen.getByRole('button', { name: /confirm policy/i }));
+    expect(await screen.findByRole('alert')).toHaveTextContent(/Change the frequency in Series settings/);
+    expect(endpoints.documentSources.updateSeriesSchedule).not.toHaveBeenCalled();
   });
 
   it('preserves one-off occurrence identity and status when editing its due window', async () => {
@@ -391,15 +350,15 @@ describe('Expectation Setup', () => {
       importance: 'routine', monitoring_mode: 'deadline', grace_period_days: 5,
       evidence: { source: 'user', reason_codes: [], sample_size: 0 },
     };
-    vi.mocked(endpoints.documentSources.expectations).mockResolvedValue([existing]);
-    vi.mocked(endpoints.documentSources.updateExpectation).mockResolvedValue(existing);
-    renderSetup('/sources/41/expectations/new?expectation=one-off');
+    vi.mocked(endpoints.documentSources.series).mockResolvedValue([{ ...series, kind: existing.kind, schedule: existing }]);
+    vi.mocked(endpoints.documentSources.updateSeriesSchedule).mockResolvedValue(series);
+    renderSetup('/sources/41/expectations/new?series=series-1');
     await screen.findByRole('heading', { name: 'Edit expectation' });
     fireEvent.click(screen.getByRole('button', { name: /define when it is missing/i }));
     fireEvent.change(screen.getByLabelText('Due window ends'), { target: { value: '2026-02-28' } });
     fireEvent.click(screen.getByRole('button', { name: /record acquisition/i }));
     fireEvent.click(screen.getByRole('button', { name: /confirm policy/i }));
-    await waitFor(() => expect(endpoints.documentSources.updateExpectation).toHaveBeenCalledWith('one-off', {
+    await waitFor(() => expect(endpoints.documentSources.updateSeriesSchedule).toHaveBeenCalledWith('series-1', {
       calendar_rule: { rule_type: 'one_off', occurrence_id: 'original', due_start: '2026-01-01', due_end: '2026-02-28', occurrence_status: 'cancelled' },
     }));
   });
@@ -412,42 +371,28 @@ describe('Expectation Setup', () => {
       importance: 'routine', monitoring_mode: 'deadline', grace_period_days: 5,
       evidence: { source: 'user', reason_codes: [], sample_size: 0 },
     };
-    vi.mocked(endpoints.documentSources.expectations).mockResolvedValue([existing]);
-    renderSetup('/sources/41/expectations/new?expectation=one-off');
+    vi.mocked(endpoints.documentSources.series).mockResolvedValue([{ ...series, kind: existing.kind, schedule: existing }]);
+    renderSetup('/sources/41/expectations/new?series=series-1');
     await screen.findByRole('heading', { name: 'Edit expectation' });
     fireEvent.click(screen.getByRole('button', { name: /decide whether it returns/i }));
     fireEvent.click(screen.getByRole('button', { name: /^Recurring/i }));
     fireEvent.click(screen.getByRole('button', { name: /record acquisition/i }));
     fireEvent.click(screen.getByRole('button', { name: /confirm policy/i }));
     expect(await screen.findByRole('alert')).toHaveTextContent(/no changes were saved/i);
-    expect(endpoints.documentSources.updateExpectation).not.toHaveBeenCalled();
+    expect(endpoints.documentSources.updateSeriesSchedule).not.toHaveBeenCalled();
     expect(endpoints.documentSources.setDisposition).not.toHaveBeenCalled();
   });
 
-  it('saves a source-defined draft without completing the source disposition', async () => {
-    vi.mocked(endpoints.documentSources.series).mockResolvedValue([]);
-    vi.mocked(endpoints.documentSources.createExpectation).mockResolvedValue({
-      id: 'expectation-draft',
-      source_correspondent_id: 41,
-      series_id: null,
-      name: 'Possible annual notice',
-      kind: 'renewal',
-      expectation_mode: 'recurring',
-      status: 'suggested',
-      importance: 'routine',
-      monitoring_mode: 'presence',
-      grace_period_days: 7,
-      evidence: { source: 'user', reason_codes: ['user_defined_without_series'], sample_size: 0 },
-    });
-    renderSetup('/sources/41/expectations/new');
+  it('saves a series draft without completing the source disposition', async () => {
+    vi.mocked(endpoints.documentSources.createSeriesSchedule).mockResolvedValue(series);
+    renderSetup();
     await screen.findByRole('heading', { name: 'Identify the document' });
     fireEvent.change(screen.getByLabelText('Expectation name'), { target: { value: 'Possible annual notice' } });
-    fireEvent.change(screen.getByLabelText('Document kind'), { target: { value: 'renewal' } });
+    expect(screen.getByLabelText('Document kind')).toBeDisabled();
     fireEvent.click(screen.getByRole('button', { name: /save draft/i }));
 
-    await waitFor(() => expect(endpoints.documentSources.createExpectation).toHaveBeenCalledWith(expect.objectContaining({
+    await waitFor(() => expect(endpoints.documentSources.createSeriesSchedule).toHaveBeenCalledWith('series-1', expect.objectContaining({
       name: 'Possible annual notice',
-      series_id: null,
       status: 'suggested',
     })));
     expect(endpoints.documentSources.setDisposition).not.toHaveBeenCalled();

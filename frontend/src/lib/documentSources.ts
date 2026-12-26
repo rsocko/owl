@@ -75,11 +75,12 @@ export interface DocumentSeries {
   discriminator?: string | null;
   paid_from_account_id?: string | null;
   expected_payment_mode?: 'autopay' | 'manual' | null;
-  document_ids: number[];
-  membership_revision: number;
   schedule?: SeriesSchedule | null;
+  schedule_updated_at?: string | null;
   schedule_review_required?: boolean;
   migration_review_required?: boolean;
+  document_ids: number[];
+  membership_revision: number;
   created_at: string;
   updated_at: string;
 }
@@ -237,6 +238,9 @@ export interface DocumentExpectation {
   } | null;
   calendar_rule?: {
     rule_type: string;
+    expected_month?: number | null;
+    expected_quarter?: number | null;
+    tax_year_offset?: number | null;
     occurrence_id?: string | null;
     due_start?: string | null;
     due_end?: string | null;
@@ -270,7 +274,19 @@ export interface DocumentExpectation {
 }
 
 export type SeriesSchedule = Omit<DocumentExpectation,
-  'id' | 'source_correspondent_id' | 'series_id' | 'kind' | 'schedule_review_required' | 'updated_at'>;
+  'id' | 'series_id' | 'source_correspondent_id' | 'kind' | 'updated_at' | 'schedule_review_required'>;
+
+export function seriesScheduleViews(series: DocumentSeries[]): DocumentExpectation[] {
+  return series.flatMap((item) => item.schedule ? [{
+    ...item.schedule,
+    id: item.id,
+    series_id: item.id,
+    source_correspondent_id: item.source_correspondent_id,
+    kind: item.kind,
+    updated_at: item.schedule_updated_at ?? undefined,
+    schedule_review_required: item.schedule_review_required,
+  }] : []);
+}
 
 export interface ExternalSignalRelationship {
   signal_id: string;

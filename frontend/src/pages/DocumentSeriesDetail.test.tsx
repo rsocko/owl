@@ -19,6 +19,11 @@ const mocks = vi.hoisted(() => ({
 
 vi.mock('../lib/api', () => ({
   endpoints: {
+    documents: {
+      previewUrl: (id: number) => `/preview/${id}`,
+      downloadUrl: (id: number) => `/download/${id}`,
+      metadata: () => Promise.resolve({ paperless_url: null }),
+    },
     documentSources: mocks,
     coverage: { seriesPeriods: mocks.periods },
     statements: {
@@ -26,6 +31,9 @@ vi.mock('../lib/api', () => ({
       documentThumb: (id: string) => `/thumb/${id}`,
     },
   },
+}));
+vi.mock('../components/document-workspace/DocumentPreviewPane', () => ({
+  default: ({ title, previewUrl }: { title: string; previewUrl: string }) => <iframe title={`Preview of ${title}`} src={previewUrl.split('#')[0]} />,
 }));
 vi.mock('../components/document-workspace/DocumentComparisonDialog', () => ({
   default: ({ documentId, otherId, onClose }: { documentId: number; otherId: number; onClose: () => void }) =>
@@ -133,7 +141,7 @@ describe('DocumentSeriesDetail', () => {
     expect(screen.queryByText('Savings statement')).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'View document: March checking statement' }));
     expect(screen.getByTitle('Preview of March checking statement')).toHaveAttribute('src', '/preview/4');
-    fireEvent.keyDown(window, { key: 'Escape' });
+    fireEvent(screen.getByRole('dialog'), new Event('cancel', { cancelable: true }));
     expect(screen.queryByTitle('Preview of March checking statement')).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole('checkbox', { name: 'Select March checking statement' }));
     fireEvent.click(screen.getByRole('button', { name: 'Add 1 selected documents' }));

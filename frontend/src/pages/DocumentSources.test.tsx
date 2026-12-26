@@ -9,13 +9,18 @@ import type {
   ExternalSignal,
 } from '../lib/documentSources';
 import DocumentSources from './DocumentSources';
+import TyrionRelationships from './TyrionRelationships';
 
 vi.mock('../lib/api', () => ({
   endpoints: {
+    documents: {
+      previewUrl: (id: number) => `/preview/${id}`,
+      downloadUrl: (id: number) => `/download/${id}`,
+      metadata: () => Promise.resolve({ paperless_url: null }),
+    },
     documentSources: {
       list: vi.fn(),
       series: vi.fn(),
-      expectations: vi.fn(),
       externalSignals: vi.fn(),
       sync: vi.fn(),
       setDisposition: vi.fn(),
@@ -33,6 +38,9 @@ vi.mock('../lib/api', () => ({
       documentThumb: (id: string) => `/thumb/${id}`,
     },
   },
+}));
+vi.mock('../components/document-workspace/DocumentPreviewPane', () => ({
+  default: ({ title, previewUrl }: { title: string; previewUrl: string }) => <iframe title={`Preview of ${title}`} src={previewUrl.split('#')[0]} />,
 }));
 
 const sourceOne: DocumentSource = {
@@ -125,8 +133,9 @@ function mockLoadedData({
   signals?: ExternalSignal[];
 } = {}) {
   vi.mocked(endpoints.documentSources.list).mockResolvedValue(sources);
-  vi.mocked(endpoints.documentSources.series).mockResolvedValue(sourceSeries);
-  vi.mocked(endpoints.documentSources.expectations).mockResolvedValue(expectations);
+  vi.mocked(endpoints.documentSources.series).mockResolvedValue(sourceSeries.map((item) => ({
+    ...item, schedule: expectations.find((policy) => policy.series_id === item.id) ?? item.schedule,
+  })));
   vi.mocked(endpoints.documentSources.externalSignals).mockResolvedValue(signals);
 }
 
@@ -152,9 +161,83 @@ beforeEach(() => {
   ]);
 });
 
+describe('Tyrion relationships', () => {
+  it('reviews an unassociated signal and explicitly links it to a correspondent', async () => {
+    mockLoadedData();
+    vi.mocked(endpoints.documentSources.setExternalSignalRelationship).mockResolvedValue({
+      signal_id: signal.id, source_correspondent_id: 41, series_ids: [],
+      resolution: 'linked', safe_label: signal.display_hint, revisit_date: null, updated_at: '2026-10-18T00:00:00Z',
+    });
+    render(<MemoryRouter><TyrionRelationships /></MemoryRouter>);
+    const sourceInput = await screen.findByRole('combobox', { name: 'Document source' });
+    expect(sourceInput).toHaveValue('');
+    fireEvent.focus(sourceInput);
+    fireEvent.click(screen.getByRole('option', { name: /Harbor Bank/ }));
+    fireEvent.click(screen.getByRole('button', { name: 'Save relationship review' }));
+    await waitFor(() => expect(endpoints.documentSources.setExternalSignalRelationship).toHaveBeenCalledWith(
+      signal.id, expect.objectContaining({ source_correspondent_id: 41, resolution: 'linked', series_ids: [] }),
+    ));
+    expect(vi.mocked(endpoints.documentSources.setExternalSignalRelationship).mock.calls[0][1]).not.toHaveProperty('expectation_ids');
+    expect(await screen.findByText(/Relationship review saved/)).toBeInTheDocument();
+    expect(screen.getByText(/No signals match this view/)).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText('Show relationships'), { target: { value: 'all' } });
+    expect(screen.getByRole('heading', { name: signal.display_hint })).toBeInTheDocument();
+  });
+
+  it('reports load failures and retries', async () => {
+    mockLoadedData();
+    vi.mocked(endpoints.documentSources.externalSignals).mockRejectedValueOnce(new Error('Offline'));
+    render(<MemoryRouter><TyrionRelationships /></MemoryRouter>);
+    expect(await screen.findByRole('alert')).toHaveTextContent('Offline');
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
+    expect(await screen.findByRole('combobox', { name: 'Document source' })).toBeInTheDocument();
+  });
+
+  it('reviews existing series links without changing schedules and retains a draft across decisions', async () => {
+    mockLoadedData();
+    vi.mocked(endpoints.documentSources.setExternalSignalRelationship).mockResolvedValueOnce({
+      signal_id: signal.id, source_correspondent_id: 41, series_ids: ['series-1'],
+      resolution: 'linked', safe_label: signal.display_hint, revisit_date: null, updated_at: '2026-10-18T00:00:00Z',
+    });
+    render(<MemoryRouter><TyrionRelationships /></MemoryRouter>);
+    fireEvent.focus(await screen.findByRole('combobox', { name: 'Document source' }));
+    fireEvent.click(screen.getByRole('option', { name: /Harbor Bank/ }));
+    fireEvent.click(screen.getByRole('checkbox', { name: /Checking ending 4821/ }));
+    fireEvent.click(screen.getByRole('button', { name: /No document relationship/ }));
+    fireEvent.click(screen.getByRole('button', { name: /Link document relationship/ }));
+    expect(screen.getByRole('checkbox', { name: /Checking ending 4821/ })).toBeChecked();
+    fireEvent.click(screen.getByRole('button', { name: 'Save relationship review' }));
+    await waitFor(() => expect(endpoints.documentSources.setExternalSignalRelationship).toHaveBeenCalledWith(
+      signal.id, expect.objectContaining({ source_correspondent_id: 41, series_ids: ['series-1'], resolution: 'linked' }),
+    ));
+    expect(vi.mocked(endpoints.documentSources.setExternalSignalRelationship).mock.calls[0][1]).not.toHaveProperty('expectation_ids');
+    expect(endpoints.documentSources.createSeries).not.toHaveBeenCalled();
+  });
+
+  it('filters reviewed and inactive signals and searches their labels', async () => {
+    mockLoadedData({ signals: [
+      signal,
+      { ...signal, id: 'linked', display_hint: 'Pine account', account_name: 'Pine account', active: false, relationship: {
+        signal_id: 'linked', source_correspondent_id: 88, series_ids: [],
+        resolution: 'linked', updated_at: '2026-10-18T00:00:00Z',
+      } },
+    ] });
+    render(<MemoryRouter><TyrionRelationships /></MemoryRouter>);
+    await screen.findByRole('heading', { name: signal.display_hint });
+    expect(screen.queryByRole('button', { name: /Pine account/ })).not.toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText('Show relationships'), { target: { value: 'all' } });
+    fireEvent.change(screen.getByLabelText('Search signals'), { target: { value: 'Pine' } });
+    expect(screen.getByRole('button', { name: /Pine account.*Inactive evidence/ })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Save relationship review' })).toBeDisabled();
+  });
+});
+
 describe('Document Sources', () => {
-  it('keeps multiple schedules on one series independently reviewable', async () => {
-    mockLoadedData({ expectations: [expectation, { ...expectation, id: 'expectation-2', name: 'Annual statement', status: 'suggested' }] });
+  it('keeps schedules on separate series independently reviewable', async () => {
+    mockLoadedData({
+      sourceSeries: [...series, { ...series[0], id: 'series-2', name: 'Savings' }],
+      expectations: [expectation, { ...expectation, id: 'expectation-2', series_id: 'series-2', name: 'Annual statement', status: 'suggested' }],
+    });
     renderPage('/sources/41');
     expect(await screen.findByRole('button', { name: /Review Checking statement \(Confirmed\)/ })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: /Review Annual statement \(Suggested\)/ })).toBeInTheDocument();
@@ -164,7 +247,6 @@ describe('Document Sources', () => {
     let resolveSources!: (value: DocumentSource[]) => void;
     vi.mocked(endpoints.documentSources.list).mockReturnValue(new Promise((resolve) => { resolveSources = resolve; }));
     vi.mocked(endpoints.documentSources.series).mockResolvedValue(series);
-    vi.mocked(endpoints.documentSources.expectations).mockResolvedValue([expectation]);
     vi.mocked(endpoints.documentSources.externalSignals).mockResolvedValue([signal]);
 
     renderPage();
@@ -378,7 +460,6 @@ describe('Document Sources', () => {
           signal_id: signal.id,
           source_correspondent_id: 41,
           series_ids: [],
-          expectation_ids: [],
           resolution: 'linked',
           safe_label: signal.display_hint,
           revisit_date: null,
@@ -407,7 +488,7 @@ describe('Document Sources', () => {
     expect(await screen.findByText(/Analyzed 0 Paperless documents for Harbor Bank checking/)).toBeInTheDocument();
   });
 
-  it('shows source-defined expectations that do not have a reviewed series', async () => {
+  it('does not show an independent schedule when no series exists', async () => {
     mockLoadedData({
       sourceSeries: [],
       expectations: [{
@@ -421,9 +502,7 @@ describe('Document Sources', () => {
     renderPage();
     await screen.findByRole('heading', { name: 'Harbor Bank' });
 
-    expect(screen.getByText('Annual account tax form')).toBeInTheDocument();
-    expect(screen.getByText(/active source-defined policy/i)).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: /review expectation/i })).toBeEnabled();
+    expect(screen.queryByText('Annual account tax form')).not.toBeInTheDocument();
   });
 
   it('dismisses a candidate series and keeps it out of the current analysis', async () => {
@@ -487,7 +566,6 @@ describe('Document Sources', () => {
       signal_id: 'signal-1',
       source_correspondent_id: 41,
       series_ids: [],
-      expectation_ids: [],
       resolution: 'linked',
       safe_label: signal.display_hint,
       revisit_date: null,
@@ -508,7 +586,6 @@ describe('Document Sources', () => {
     await waitFor(() => expect(endpoints.documentSources.setExternalSignalRelationship).toHaveBeenCalledWith('signal-1', {
       source_correspondent_id: 41,
       series_ids: [],
-      expectation_ids: [],
       resolution: 'linked',
       safe_label: signal.display_hint,
       revisit_date: null,
@@ -532,7 +609,6 @@ describe('Document Sources', () => {
           signal_id: signal.id,
           source_correspondent_id: 41,
           series_ids: ['series-1'],
-          expectation_ids: ['expectation-1'],
           resolution: 'linked',
           updated_at: '2026-10-18T00:00:00Z',
         },
@@ -542,7 +618,6 @@ describe('Document Sources', () => {
       signal_id: signal.id,
       source_correspondent_id: 41,
       series_ids: ['series-1', 'series-2'],
-      expectation_ids: ['expectation-1'],
       resolution: 'linked',
       safe_label: signal.display_hint,
       revisit_date: null,
@@ -557,7 +632,6 @@ describe('Document Sources', () => {
     await waitFor(() => expect(endpoints.documentSources.setExternalSignalRelationship).toHaveBeenCalledWith(signal.id, {
       source_correspondent_id: 41,
       series_ids: ['series-1', 'series-2'],
-      expectation_ids: ['expectation-1'],
       resolution: 'linked',
       safe_label: signal.display_hint,
       revisit_date: null,
@@ -566,7 +640,6 @@ describe('Document Sources', () => {
 
     fireEvent.click(screen.getByRole('button', { name: /no document relationship/i }));
     expect(screen.getByText(/Remove series link: Checking ending 4821/)).toBeInTheDocument();
-    expect(screen.getByText(/Remove expectation link: Checking statement/)).toBeInTheDocument();
   });
 
   it('filters active reconciliation items separately from resolved relationship history', async () => {
@@ -581,7 +654,6 @@ describe('Document Sources', () => {
             signal_id: 'linked-signal',
             source_correspondent_id: 41,
             series_ids: [],
-            expectation_ids: [],
             resolution: 'linked',
             updated_at: '2026-10-18T00:00:00Z',
           },
@@ -594,7 +666,6 @@ describe('Document Sources', () => {
             signal_id: 'unrelated-signal',
             source_correspondent_id: null,
             series_ids: [],
-            expectation_ids: [],
             resolution: 'not_expected',
             updated_at: '2026-10-18T00:00:00Z',
           },
@@ -663,7 +734,6 @@ describe('Document Sources', () => {
 
     vi.mocked(endpoints.documentSources.list).mockRejectedValue(new Error('Paperless source sync is unavailable.'));
     vi.mocked(endpoints.documentSources.series).mockResolvedValue([]);
-    vi.mocked(endpoints.documentSources.expectations).mockResolvedValue([]);
     vi.mocked(endpoints.documentSources.externalSignals).mockResolvedValue([]);
     renderPage();
     expect(await screen.findByRole('heading', { name: 'Document Sources could not load' })).toBeInTheDocument();

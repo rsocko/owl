@@ -476,6 +476,7 @@ export default function DocumentDetailsFields({
       'patient_name',
       'provider_name',
       'date_of_service',
+      'date_of_service_end',
       'patient_responsibility',
       'claim_number',
     ].includes(field.field_key || ''))

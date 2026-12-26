@@ -288,27 +288,24 @@ export const endpoints = {
     getSeriesSetup: (requestId: string) => api.get(`/api/series/setup-requests/${encodeURIComponent(requestId)}`),
     createSeries: (body: unknown) => api.post('/api/series', body),
     updateSeries: (seriesId: string, body: unknown) => api.patch(`/api/series/${seriesId}`, body),
+    createSeriesSchedule: (seriesId: string, body: unknown) =>
+      api.post<import('./documentSources').DocumentSeries>(`/api/series/${encodeURIComponent(seriesId)}/schedule`, body),
+    updateSeriesSchedule: (seriesId: string, body: unknown) =>
+      api.patch<import('./documentSources').DocumentSeries>(`/api/series/${encodeURIComponent(seriesId)}/schedule`, body),
+    seriesScheduleCoverageEligibility: (seriesId: string) =>
+      api.get<{ eligible: boolean }>(`/api/series/${encodeURIComponent(seriesId)}/schedule/coverage-eligibility`),
+    completeSeriesMigrationReview: (seriesId: string) =>
+      api.post<import('./documentSources').DocumentSeries>(`/api/series/${encodeURIComponent(seriesId)}/migration-review`),
+    discardMigratedSeries: (seriesId: string) =>
+      api.delete(`/api/series/${encodeURIComponent(seriesId)}/migration-review`),
     previewSeriesCorrection: (seriesId: string, body: unknown) => api.post(`/api/series/${seriesId}/correction/preview`, body),
     applySeriesCorrection: (seriesId: string, body: unknown) => api.post(`/api/series/${seriesId}/correction/apply`, body),
     addSeriesMembers: (seriesId: string, documentIds: number[]) =>
       api.post(`/api/series/${seriesId}/members`, { document_ids: documentIds }),
-    updateSeriesSchedule: (seriesId: string, body: unknown) =>
-      api.patch(`/api/series/${encodeURIComponent(seriesId)}/schedule`, body),
-    expectations: (correspondentId?: number) =>
-      api.get(`/api/expectations${correspondentId ? `?correspondent_id=${correspondentId}` : ''}`),
-    coverageEligibility: (expectationId: string) =>
-      api.get<{ eligible: boolean }>(`/api/expectations/${encodeURIComponent(expectationId)}/coverage-eligibility`),
-    createExpectation: (body: unknown) => api.post('/api/expectations', body),
-    updateExpectation: (expectationId: string, body: unknown) =>
-      api.patch(`/api/expectations/${expectationId}`, body),
-    previewPolicy: (expectationId: string) =>
-      api.post(`/api/expectations/${expectationId}/policy-preview`),
-    applyPolicy: (expectationId: string, body: unknown) =>
-      api.post(`/api/expectations/${expectationId}/policy-apply`, body),
     externalSignals: (activeOnly = true) =>
       api.get(`/api/external-signals?active_only=${activeOnly}`),
     setExternalSignalRelationship: (signalId: string, body: unknown) =>
-      api.put(`/api/external-signals/${signalId}/relationship`, body),
+      api.put<import('./documentSources').ExternalSignalRelationship>(`/api/external-signals/${encodeURIComponent(signalId)}/relationship`, body),
     acquisitionSources: () => api.get('/api/acquisition-sources'),
     createAcquisitionSource: (body: unknown) => api.post('/api/acquisition-sources', body),
     updateAcquisitionSource: (sourceId: string, body: unknown) =>

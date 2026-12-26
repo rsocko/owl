@@ -21,6 +21,9 @@ _FIELD_ALIASES = {
     "account_identifier": ("account identifier", "account number", "account"),
     "amount": ("amount", "total amount", "balance", "amount due"),
     "date_of_service": ("date of service", "service date"),
+    "date_of_service_end": ("date of service end", "service date end"),
+    "patient_name": ("patient name",),
+    "patient_responsibility": ("patient responsibility",),
     "document_date": ("document date", "notice date"),
 }
 
@@ -85,6 +88,9 @@ def normalize_paperless_document(
         ),
         "provider": provider,
         "correspondent": provider,
+        "provider_name": _first_value(custom, _FIELD_ALIASES["provider"]),
+        "patient_name": _first_value(custom, _FIELD_ALIASES["patient_name"]),
+        "patient_responsibility": _first_value(custom, _FIELD_ALIASES["patient_responsibility"]),
         "invoice_number": _first_value(custom, _FIELD_ALIASES["invoice_number"]),
         "claim_number": _first_value(custom, _FIELD_ALIASES["claim_number"]),
         "account_identifier": _first_value(custom, _FIELD_ALIASES["account_identifier"]),
@@ -96,6 +102,7 @@ def normalize_paperless_document(
             else _first_value(custom, _FIELD_ALIASES["amount"])
         ),
         "date_of_service": _first_value(custom, _FIELD_ALIASES["date_of_service"]),
+        "date_of_service_end": _first_value(custom, _FIELD_ALIASES["date_of_service_end"]),
         "document_date": (
             _first_value(custom, _FIELD_ALIASES["document_date"])
             or document.get("created_date")

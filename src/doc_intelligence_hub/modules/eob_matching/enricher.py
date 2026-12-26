@@ -24,6 +24,7 @@ _EOB_DURABLE_FIELDS = (
     MetadataFieldKey.PATIENT_NAME,
     MetadataFieldKey.PROVIDER_NAME,
     MetadataFieldKey.DATE_OF_SERVICE,
+    MetadataFieldKey.DATE_OF_SERVICE_END,
     MetadataFieldKey.PATIENT_RESPONSIBILITY,
     MetadataFieldKey.CLAIM_NUMBER,
     MetadataFieldKey.INVOICE_NUMBER,
@@ -99,6 +100,7 @@ class EOBEnricher:
             MetadataFieldKey.PATIENT_NAME: _value(eob, "patient_name"),
             MetadataFieldKey.PROVIDER_NAME: _value(eob, "provider_name"),
             MetadataFieldKey.DATE_OF_SERVICE: _value(eob, "date_of_service"),
+            MetadataFieldKey.DATE_OF_SERVICE_END: _value(eob, "date_of_service_end"),
             MetadataFieldKey.PATIENT_RESPONSIBILITY: (
                 _value(eob, "total_patient_responsibility")
                 if eob is not None
@@ -143,6 +145,7 @@ class EOBEnricher:
             MetadataFieldKey.PATIENT_NAME: _value(bill, "patient_name"),
             MetadataFieldKey.PROVIDER_NAME: _value(bill, "provider_name"),
             MetadataFieldKey.DATE_OF_SERVICE: _value(bill, "date_of_service"),
+            MetadataFieldKey.DATE_OF_SERVICE_END: _value(bill, "date_of_service_end"),
             MetadataFieldKey.INVOICE_NUMBER: _value(bill, "invoice_number"),
         }
         records.extend(

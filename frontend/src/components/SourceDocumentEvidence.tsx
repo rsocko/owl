@@ -1,7 +1,8 @@
 import { ChevronLeft, ChevronRight, ExternalLink, X } from 'lucide-react';
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { endpoints } from '../lib/api';
 import { formatDate, type SourceDocument } from '../lib/documentSources';
+import DocumentViewerModal from './DocumentViewerModal';
 import './source-document-evidence.css';
 
 export function SourceDocumentList({
@@ -51,6 +52,36 @@ export function SourceDocumentInspector({
   onChange: (document: SourceDocument) => void;
   onClose: () => void;
 }) {
+  const [sideBySide, setSideBySide] = useState(false);
+  const triggerRef = useRef<Element | null>(window.document.activeElement);
+  useEffect(() => {
+    return () => {
+      if (triggerRef.current instanceof HTMLElement && triggerRef.current.isConnected) triggerRef.current.focus();
+    };
+  }, []);
+  const index = documents.findIndex((item) => item.id === document.id);
+  const navigation = <nav className="doc-viewer-navigation" aria-label="Preview navigation">
+    <button type="button" disabled={index <= 0} onClick={() => onChange(documents[index - 1])}><ChevronLeft /> Previous</button>
+    <span>{index + 1} of {documents.length}</span>
+    <button type="button" disabled={index < 0 || index >= documents.length - 1} onClick={() => onChange(documents[index + 1])}>Next <ChevronRight /></button>
+  </nav>;
+  if (!sideBySide) {
+    return <DocumentViewerModal documentId={document.id} title={document.title} onClose={onClose}
+      showMonarchDelivery={false} preserveContext navigation={navigation} onSideBySide={() => setSideBySide(true)} />;
+  }
+  return <SourceDocumentSideBySide document={document} documents={documents} onChange={onChange}
+    onClose={onClose} onPopup={() => setSideBySide(false)} />;
+}
+
+function SourceDocumentSideBySide({
+  document, documents, onChange, onClose, onPopup,
+}: {
+  document: SourceDocument;
+  documents: SourceDocument[];
+  onChange: (document: SourceDocument) => void;
+  onClose: () => void;
+  onPopup: () => void;
+}) {
   const closeRef = useRef<HTMLButtonElement>(null);
   const onCloseRef = useRef(onClose);
   onCloseRef.current = onClose;
@@ -78,6 +109,7 @@ export function SourceDocumentInspector({
         <button type="button" disabled={index <= 0} onClick={() => onChange(documents[index - 1])}><ChevronLeft /> Previous</button>
         <span>{index + 1} of {documents.length}</span>
         <button type="button" disabled={index < 0 || index >= documents.length - 1} onClick={() => onChange(documents[index + 1])}>Next <ChevronRight /></button>
+        <button type="button" onClick={onPopup}>Open centered preview</button>
         <a href={preview} target="_blank" rel="noreferrer"><ExternalLink /> New tab</a>
       </nav>
       <iframe key={document.id} title={`Preview of ${document.title}`} src={preview} />

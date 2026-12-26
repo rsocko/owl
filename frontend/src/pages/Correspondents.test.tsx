@@ -86,11 +86,20 @@ describe('Correspondents', () => {
     render(<MemoryRouter><Correspondents /></MemoryRouter>);
     expect(await screen.findByText('Checking')).toBeInTheDocument();
     expect(screen.getByText('1 missing')).toBeInTheDocument();
-    expect(screen.getByRole('link', { name: 'Review series settings' })).toHaveAttribute('href', '/coverage/series/s1/settings');
+    expect(screen.getByRole('link', { name: 'Review series settings for Checking' })).toHaveAttribute('href', '/coverage/series/s1/settings');
     expect(mocks.expectations).not.toHaveBeenCalled();
     expect(screen.queryByText('Old Shop')).not.toBeInTheDocument();
     fireEvent.change(screen.getByLabelText('Show correspondents'), { target: { value: 'not_expected' } });
     expect(screen.getByText('Old Shop')).toBeInTheDocument();
+  });
+
+  it('does not present stale missing periods as active while migration review pauses monitoring', async () => {
+    mocks.series.mockResolvedValue([{ ...series[0], migration_review_required: true }]);
+    mocks.expectations.mockResolvedValue([expectations[0]]);
+    render(<MemoryRouter><Correspondents /></MemoryRouter>);
+    const row = (await screen.findByText('Checking')).closest<HTMLElement>('.correspondents-series')!;
+    expect(within(row).getByText('Monitoring paused for migration review')).toBeInTheDocument();
+    expect(within(row).queryByText('1 missing')).not.toBeInTheDocument();
   });
 
   it('shows actionable coverage by default and exposes other states through filters', async () => {
@@ -217,7 +226,7 @@ describe('Correspondents', () => {
     expect(within(savings).getByText('Schedule without evaluated periods')).toBeInTheDocument();
     const tax = screen.getByText('Tax').closest('.correspondents-series') as HTMLElement;
     expect(within(tax).getByText('No active schedule')).toBeInTheDocument();
-    expect(within(tax).getByRole('link', { name: 'Configure schedule' })).toHaveAttribute('href', '/coverage/series/s3/settings');
+    expect(within(tax).getByRole('link', { name: 'Configure schedule for Tax' })).toHaveAttribute('href', '/coverage/series/s3/settings');
     fireEvent.change(screen.getByLabelText('Show correspondents'), { target: { value: 'monitored' } });
     expect(screen.queryByText('Harbor Bank')).not.toBeInTheDocument();
   });
@@ -270,5 +279,39 @@ describe('Correspondents', () => {
     const notExpected = screen.getByText('No statements').closest('.correspondents-series') as HTMLElement;
     expect(within(notExpected).getByText('Not expected')).toBeInTheDocument();
     expect(within(notExpected).queryByText(/without evaluated periods/)).not.toBeInTheDocument();
+  });
+
+  it('keeps source evidence separate from series activity and removes duplicate correspondent links', async () => {
+    mocks.list.mockResolvedValue([sources[0], { ...sources[0], correspondent_id: 3, current_name: 'No evidence', last_evidence_at: null }]);
+    render(<MemoryRouter><Correspondents /></MemoryRouter>);
+    const bank = await screen.findByRole('article', { name: 'Harbor Bank' });
+    expect(within(bank).getAllByRole('link', { name: 'Harbor Bank' })).toHaveLength(1);
+    expect(within(bank).queryByRole('link', { name: 'Open workspace' })).not.toBeInTheDocument();
+    expect(bank.querySelector('.correspondents-evidence time')).toHaveAttribute('datetime', '2026-10-01');
+    expect(bank.querySelector('.correspondents-series time')).toBeNull();
+    expect(screen.getByText(/Latest document and payment events are not available/)).toBeInTheDocument();
+    expect(screen.getByRole('option', { name: 'Latest evidence recorded' })).toBeInTheDocument();
+    expect(within(screen.getByRole('article', { name: 'No evidence' })).getByText('Not recorded')).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText('Evidence recorded on or after'), { target: { value: '2026-10-01' } });
+    expect(screen.getByRole('article', { name: 'Harbor Bank' })).toBeInTheDocument();
+    expect(screen.queryByRole('article', { name: 'No evidence' })).not.toBeInTheDocument();
+    expect(mocks.list).toHaveBeenCalledTimes(1);
+    expect(mocks.series).toHaveBeenCalledTimes(1);
+    expect(mocks.expectations).not.toHaveBeenCalled();
+    expect(mocks.coverage).toHaveBeenCalledTimes(1);
+  });
+
+  it('encodes series navigation and shows the series-owned schedule', async () => {
+    mocks.series.mockResolvedValue([{ ...series[0], id: 'checking/a' }]);
+    mocks.expectations.mockResolvedValue([
+      { ...expectations[0], series_id: 'checking/a', name: 'Checking' },
+      { ...expectations[1], series_id: 'missing-series' },
+      expectations[2],
+    ]);
+    render(<MemoryRouter><Correspondents /></MemoryRouter>);
+    expect(await screen.findByRole('link', { name: 'Checking' })).toHaveAttribute('href', '/coverage/series/checking%2Fa');
+    expect(screen.getByRole('link', { name: 'Review series settings for Checking' })).toHaveAttribute('href', '/coverage/series/checking%2Fa/settings');
+    expect(screen.getByText(/Monthly statement ·/)).toHaveTextContent('Confirmed');
+    expect(screen.queryByText('Standalone schedules / unavailable series')).not.toBeInTheDocument();
   });
 });

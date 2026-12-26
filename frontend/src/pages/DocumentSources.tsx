@@ -22,9 +22,11 @@ import { Link, useNavigate, useParams } from 'react-router-dom';
 import { Button, Toast } from '../components/ui';
 import { SourceDocumentInspector, SourceDocumentList } from '../components/SourceDocumentEvidence';
 import { endpoints } from '../lib/api';
+import { accountSuffix, relationshipLabel } from '../lib/tyrionRelationships';
 import {
   formatDate,
   humanize,
+  seriesScheduleViews,
   sourceDocumentCount,
   type DocumentExpectation,
   type DocumentSeries,
@@ -802,9 +804,9 @@ function SourceEvidence({
                 <article key={signal.id}>
                   <span>Tyrion {signal.kind === 'accountStatementCandidate' ? 'account' : 'obligation'}</span>
                   <strong>{signal.relationship?.safe_label || signal.display_hint}</strong>
-                  <small>{signal.relationship?.expectation_ids.length
-                    ? `Scoped to ${signal.relationship.expectation_ids.length} specific expectation${signal.relationship.expectation_ids.length === 1 ? '' : 's'}`
-                    : 'Source-level context only · no expectation selected'}</small>
+                  <small>{signal.relationship?.series_ids.length
+                    ? `Scoped to ${signal.relationship.series_ids.length} specific series`
+                    : 'Source-level context only · no series selected'}</small>
                   <div className="source-relationship-actions">
                     <Button onClick={() => onAnalyze(signal.id)}>
                       <FolderSearch /> Find historical docs
@@ -822,7 +824,7 @@ function SourceEvidence({
           <header className="source-series-heading">
             <div>
               <h3>Reviewed document series</h3>
-              <p>Analyze history, confirm which documents belong together, then create expectation policy separately.</p>
+              <p>Analyze history, confirm which documents belong together, then configure each series schedule.</p>
             </div>
             <div className="source-series-actions">
               <Button disabled={analyzing} onClick={() => onAnalyze()}>
@@ -960,7 +962,7 @@ function SourceEvidence({
               <FileText />
               <span>
                 <strong>No reviewed series yet</strong>
-                <small>Create an expectation now if you already know what should arrive, or analyze Paperless history to find candidate groupings and attach evidence.</small>
+                <small>Create a series for the documents you expect, or analyze Paperless history to find candidate groupings.</small>
               </span>
             </div>
           )}
@@ -1047,31 +1049,29 @@ function DispositionPanel({
   );
 }
 
-function SignalWorkspace({
+export function SignalWorkspace({
   signal,
   sources,
   series,
-  expectations,
   onSave,
   saving,
+  scopedSourceId,
 }: {
   signal: ExternalSignal;
   sources: DocumentSource[];
   series: DocumentSeries[];
-  expectations: DocumentExpectation[];
   onSave: (body: {
     source_correspondent_id: number | null;
     series_ids: string[];
-    expectation_ids: string[];
     resolution: 'linked' | 'not_expected' | 'deferred';
     safe_label: string | null;
     revisit_date: string | null;
   }) => Promise<void>;
   saving: boolean;
+  scopedSourceId?: number;
 }) {
   const [sourceId, setSourceId] = useState(signal.relationship?.source_correspondent_id?.toString() ?? '');
   const [seriesIds, setSeriesIds] = useState<string[]>(signal.relationship?.series_ids ?? []);
-  const [expectationIds, setExpectationIds] = useState<string[]>(signal.relationship?.expectation_ids ?? []);
   const [resolution, setResolution] = useState<'linked' | 'not_expected' | 'deferred'>(
     signal.relationship?.resolution === 'linked' || signal.relationship?.resolution === 'not_expected' || signal.relationship?.resolution === 'deferred'
       ? signal.relationship.resolution
@@ -1080,15 +1080,12 @@ function SignalWorkspace({
   const [revisitDate, setRevisitDate] = useState(signal.relationship?.revisit_date ?? '');
   const selectedSourceId = sourceId ? Number(sourceId) : null;
   const availableSeries = series.filter((item) => item.source_correspondent_id === selectedSourceId);
-  const availableExpectations = expectations.filter((item) => item.source_correspondent_id === selectedSourceId);
   const currentSourceId = signal.relationship?.source_correspondent_id ?? null;
   const currentSeriesIds = signal.relationship?.series_ids ?? [];
-  const currentExpectationIds = signal.relationship?.expectation_ids ?? [];
 
   useEffect(() => {
     setSourceId(signal.relationship?.source_correspondent_id?.toString() ?? '');
     setSeriesIds(signal.relationship?.series_ids ?? []);
-    setExpectationIds(signal.relationship?.expectation_ids ?? []);
     setResolution(
       signal.relationship?.resolution === 'linked' || signal.relationship?.resolution === 'not_expected' || signal.relationship?.resolution === 'deferred'
         ? signal.relationship.resolution
@@ -1100,7 +1097,6 @@ function SignalWorkspace({
   const changeSource = (nextSourceId: string) => {
     if (nextSourceId !== sourceId) {
       setSeriesIds([]);
-      setExpectationIds([]);
     }
     setSourceId(nextSourceId);
   };
@@ -1108,29 +1104,27 @@ function SignalWorkspace({
   const canSave = resolution === 'not_expected'
     || (resolution === 'deferred' && Boolean(revisitDate))
     || (resolution === 'linked' && selectedSourceId !== null);
-  const proposedSourceId = resolution === 'linked' ? selectedSourceId : null;
+  const proposedSourceId = scopedSourceId ?? (resolution === 'linked' ? selectedSourceId : null);
   const proposedSeriesIds = resolution === 'linked' ? seriesIds : [];
-  const proposedExpectationIds = resolution === 'linked' ? expectationIds : [];
   const sourceName = (id: number | null) =>
     id === null ? 'No correspondent' : sources.find((source) => source.correspondent_id === id)?.current_name ?? `Correspondent #${id}`;
   const seriesName = (id: string) => series.find((item) => item.id === id)?.name ?? `Series ${id}`;
-  const expectationName = (id: string) => expectations.find((item) => item.id === id)?.name ?? `Expectation ${id}`;
   const changes = [
     ...(currentSourceId !== proposedSourceId ? [`Correspondent: ${sourceName(currentSourceId)} → ${sourceName(proposedSourceId)}`] : []),
     ...proposedSeriesIds.filter((id) => !currentSeriesIds.includes(id)).map((id) => `Add series link: ${seriesName(id)}`),
     ...currentSeriesIds.filter((id) => !proposedSeriesIds.includes(id)).map((id) => `Remove series link: ${seriesName(id)}`),
-    ...proposedExpectationIds.filter((id) => !currentExpectationIds.includes(id)).map((id) => `Add expectation link: ${expectationName(id)}`),
-    ...currentExpectationIds.filter((id) => !proposedExpectationIds.includes(id)).map((id) => `Remove expectation link: ${expectationName(id)}`),
   ];
   const currentResolution = signal.relationship?.resolution ?? 'unresolved';
+  const label = scopedSourceId ? relationshipLabel(signal) : signal.display_hint;
+  const suffix = accountSuffix(signal);
   if (currentResolution !== resolution) changes.unshift(`Resolution: ${humanize(currentResolution)} → ${humanize(resolution)}`);
 
   return (
-    <section className="signal-workspace" aria-label={`Reconcile ${signal.display_hint}`}>
+    <section className="signal-workspace" aria-label={`Reconcile ${label}`}>
       <header>
         <div>
-          <span>Tyrion {signal.kind === 'accountStatementCandidate' ? 'account signal' : 'obligation signal'}</span>
-          <h2>{signal.display_hint}</h2>
+          <h2>{label}</h2>
+          <p>Tyrion {signal.kind === 'accountStatementCandidate' ? 'account signal' : 'obligation signal'}</p>
           <p>This evidence is advisory. Review any correspondent and series links separately; nothing here creates a series or turns on monitoring.</p>
         </div>
         <span className="signal-state">{signal.active ? humanize(currentResolution) : 'Inactive evidence'}</span>
@@ -1142,7 +1136,7 @@ function SignalWorkspace({
             <div><dt>System of record</dt><dd>Tyrion / Monarch</dd></div>
             <div><dt>Confidence</dt><dd>{Math.round(signal.confidence * 100)}%</dd></div>
             <div><dt>Institution</dt><dd>{signal.institution_name ?? 'Not supplied'}</dd></div>
-            <div><dt>Account display</dt><dd>{signal.account_last_four ? `Ending ${signal.account_last_four} · evidence only` : signal.account_name ?? 'Not supplied'}</dd></div>
+            <div><dt>Account display</dt><dd>{suffix ? `Ending ${suffix} · evidence only` : scopedSourceId ? 'No suffix supplied' : signal.account_name ?? 'Not supplied'}</dd></div>
             <div><dt>Tyrion evidence updated</dt><dd>{formatDate(signal.source_as_of)}</dd></div>
           </dl>
           <div className="signal-basis">
@@ -1162,20 +1156,20 @@ function SignalWorkspace({
       <aside className="signal-resolution">
         <h3>Resolve the signal</h3>
         <div className="signal-resolution-options">
-          <button type="button" className={resolution === 'linked' ? 'active' : ''} onClick={() => setResolution('linked')}>
-            <Link2 /><span><strong>Link document relationship</strong><small>Choose a correspondent and optionally one or more existing series.</small></span>
+          <button type="button" aria-pressed={resolution === 'linked'} className={resolution === 'linked' ? 'active' : ''} onClick={() => setResolution('linked')}>
+            <Link2 /><span><strong>Link document relationship</strong><small>{scopedSourceId ? 'Optionally link existing series for this correspondent.' : 'Choose a correspondent and optionally one or more existing series.'}</small></span>
           </button>
-          <button type="button" className={resolution === 'not_expected' ? 'active' : ''} onClick={() => { setResolution('not_expected'); setSourceId(''); setSeriesIds([]); setExpectationIds([]); }}>
-            <Unlink /><span><strong>No document relationship</strong><small>Resolve this signal without creating an expectation.</small></span>
+          <button type="button" aria-pressed={resolution === 'not_expected'} className={resolution === 'not_expected' ? 'active' : ''} onClick={() => setResolution('not_expected')}>
+            <Unlink /><span><strong>No document relationship</strong><small>{scopedSourceId ? 'Save a decision for this signal only, not the whole correspondent.' : 'Resolve this signal without creating an expectation.'}</small></span>
           </button>
-          <button type="button" className={resolution === 'deferred' ? 'active' : ''} onClick={() => setResolution('deferred')}>
+          <button type="button" aria-pressed={resolution === 'deferred'} className={resolution === 'deferred' ? 'active' : ''} onClick={() => setResolution('deferred')}>
             <LoaderCircle /><span><strong>Defer</strong><small>Keep the evidence unresolved until a chosen date.</small></span>
           </button>
         </div>
         {resolution === 'linked' ? (
           <>
-            <SourceTypeahead signal={signal} sources={sources} sourceId={sourceId} onChange={changeSource} />
-            {selectedSourceId ? <Link to={`/correspondents-home/${selectedSourceId}`}>Open correspondent workspace</Link> : null}
+            {!scopedSourceId ? <SourceTypeahead signal={signal} sources={sources} sourceId={sourceId} onChange={changeSource} /> : null}
+            {!scopedSourceId && selectedSourceId ? <Link to={`/correspondents-home/${selectedSourceId}`}>Open correspondent workspace</Link> : null}
             <fieldset disabled={!sourceId || !signal.active}>
               <legend>Existing series <span>Optional · multiple allowed</span></legend>
               {sourceId && availableSeries.length === 0 ? <p>No reviewed series exist for this correspondent. Linking will not create one.</p> : null}
@@ -1187,20 +1181,6 @@ function SignalWorkspace({
                     onChange={(event) => setSeriesIds((current) => event.target.checked ? [...current, item.id] : current.filter((id) => id !== item.id))}
                   />
                   <span><strong>{item.name}</strong><small>{humanize(item.kind)} · {item.document_ids.length} reviewed members</small></span>
-                </label>
-              ))}
-            </fieldset>
-            <fieldset disabled={!sourceId || !signal.active}>
-              <legend>Specific expectations <span>Optional</span></legend>
-              {sourceId && availableExpectations.length === 0 ? <p>No expectations exist for this correspondent. Linking will not create one.</p> : null}
-              {availableExpectations.map((expectation) => (
-                <label className="signal-check" key={expectation.id}>
-                  <input
-                    type="checkbox"
-                    checked={expectationIds.includes(expectation.id)}
-                    onChange={(event) => setExpectationIds((current) => event.target.checked ? [...current, expectation.id] : current.filter((id) => id !== expectation.id))}
-                  />
-                  <span><strong>{expectation.name}</strong><small>{humanize(expectation.expectation_mode)} · {humanize(expectation.status)}</small></span>
                 </label>
               ))}
             </fieldset>
@@ -1216,7 +1196,7 @@ function SignalWorkspace({
         <section className="signal-impact" aria-live="polite">
           <h3>Impact preview</h3>
           {changes.length ? <ul>{changes.map((change) => <li key={change}>{change}</li>)}</ul> : <p>No existing relationship links will change.</p>}
-          {currentSeriesIds.length || currentExpectationIds.length ? <p>Removing a relationship link does not delete its series or expectation policy.</p> : null}
+          {currentSeriesIds.length ? <p>Removing a relationship link does not delete its series or schedule.</p> : null}
         </section>
         <Button
           variant="primary"
@@ -1224,9 +1204,8 @@ function SignalWorkspace({
           onClick={() => void onSave({
             source_correspondent_id: proposedSourceId,
             series_ids: proposedSeriesIds,
-            expectation_ids: proposedExpectationIds,
             resolution,
-            safe_label: resolution === 'linked' ? signal.display_hint : null,
+            safe_label: scopedSourceId ? label.slice(0, 200) : resolution === 'linked' ? signal.display_hint : null,
             revisit_date: resolution === 'deferred' ? revisitDate : null,
           })}
         >
@@ -1269,15 +1248,14 @@ export default function DocumentSources({ initialMode = 'review' }: { initialMod
     setLoading(true);
     setError(null);
     try {
-      const [sourceData, seriesData, expectationData, signalData] = await Promise.all([
+      const [sourceData, seriesData, signalData] = await Promise.all([
         endpoints.documentSources.list() as Promise<DocumentSource[]>,
         endpoints.documentSources.series() as Promise<DocumentSeries[]>,
-        endpoints.documentSources.expectations() as Promise<DocumentExpectation[]>,
         endpoints.documentSources.externalSignals(false) as Promise<ExternalSignal[]>,
       ]);
       setSources(sourceData);
       setSeries(seriesData);
-      setExpectations(expectationData);
+      setExpectations(seriesScheduleViews(seriesData));
       setSignals(signalData);
       const requested = routeSourceId && sourceData.some((source) => source.correspondent_id === routeSourceId) ? routeSourceId : null;
       const fallback = sourceData.find((source) => source.review_state === 'needs_review')?.correspondent_id ?? sourceData[0]?.correspondent_id ?? null;
@@ -1455,7 +1433,6 @@ export default function DocumentSources({ initialMode = 'review' }: { initialMod
   const saveSignal = async (body: Parameters<typeof SignalWorkspace>[0] extends never ? never : {
     source_correspondent_id: number | null;
     series_ids: string[];
-    expectation_ids: string[];
     resolution: 'linked' | 'not_expected' | 'deferred';
     safe_label: string | null;
     revisit_date: string | null;
@@ -1464,7 +1441,7 @@ export default function DocumentSources({ initialMode = 'review' }: { initialMod
     setSaving(true);
     try {
       const relationship = await endpoints.documentSources.setExternalSignalRelationship(selectedSignal.id, body);
-      setSignals((current) => current.map((signal) => signal.id === selectedSignal.id ? { ...signal, relationship: relationship as ExternalSignal['relationship'] } : signal));
+      setSignals((current) => current.map((signal) => signal.id === selectedSignal.id ? { ...signal, relationship } : signal));
       setToast('Relationship review saved. No series or expectation policy was created or enabled.');
       const next = signals.find((signal) => signal.active && signal.id !== selectedSignal.id && ['unresolved', 'deferred'].includes(signal.relationship?.resolution ?? 'unresolved'));
       if (next) setSelectedSignalId(next.id);
@@ -1507,7 +1484,7 @@ export default function DocumentSources({ initialMode = 'review' }: { initialMod
       {loading ? (
         <div className="sources-detail-loading" role="status"><LoaderCircle className="spin" /> Loading source evidence…</div>
       ) : mode === 'signals' ? (
-        selectedSignal ? <SignalWorkspace signal={selectedSignal} sources={sources} series={series} expectations={expectations} onSave={saveSignal} saving={saving} /> : <WorkspaceEmpty />
+        selectedSignal ? <SignalWorkspace signal={selectedSignal} sources={sources} series={series} onSave={saveSignal} saving={saving} /> : <WorkspaceEmpty />
       ) : selectedSource ? (
         <>
           <div className={detailLoading ? 'sources-detail is-loading' : 'sources-detail'}>

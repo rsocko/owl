@@ -20,15 +20,15 @@ _LINE_AMOUNT_PATTERN = re.compile(r"\$\s*[\d,]+(?:\.\d{2})?|\b\d[\d,]*\.\d{2}\b"
 
 
 def extract_eob(text: str, document_id: str) -> ExtractedEOB:
+    service_start, service_end = _extract_service_dates(text)
     return ExtractedEOB(
         insurance_company=_extract_insurance_company(text),
         policy_number=_extract_labeled_value(text, ["policy number", "member id", "policy #"]),
         patient_name=_extract_labeled_value(text, ["patient name", "patient"]),
         claim_number=_extract_labeled_value(text, ["claim number", "claim #"]),
-        date_of_service=_extract_labeled_date(text, ["date of service", "service date", "dos"]),
-        provider_name=_extract_labeled_value(
-            text, ["provider name", "provider", "facility", "rendering provider"]
-        ),
+        date_of_service=service_start,
+        date_of_service_end=service_end,
+        provider_name=_extract_provider(text),
         services=_extract_services(text, eob=True),
         total_billed=_extract_labeled_amount(
             text, ["total billed", "amount billed", "billed amount"]
@@ -46,13 +46,15 @@ def extract_eob(text: str, document_id: str) -> ExtractedEOB:
 
 
 def extract_bill(text: str, document_id: str) -> ExtractedBill:
+    service_start, service_end = _extract_service_dates(text)
     return ExtractedBill(
-        provider_name=_extract_labeled_value(text, ["provider", "provider name", "from"]),
+        provider_name=_extract_provider(text, bill=True),
         patient_name=_extract_labeled_value(text, ["patient name", "patient", "bill to"]),
         invoice_number=_extract_labeled_value(
             text, ["invoice number", "invoice #", "account number"]
         ),
-        date_of_service=_extract_labeled_date(text, ["date of service", "service date", "dos"]),
+        date_of_service=service_start,
+        date_of_service_end=service_end,
         due_date=_extract_labeled_date(text, ["due date", "payment due"]),
         services=_extract_services(text, eob=False),
         total_amount=_extract_labeled_amount(
@@ -95,6 +97,51 @@ def _extract_labeled_value(text: str, labels: list[str]) -> str | None:
             if value:
                 return value
     return None
+
+
+def _extract_provider(text: str, *, bill: bool = False) -> str | None:
+    labels = [
+        "rendering provider",
+        "servicing provider",
+        "provider name",
+        "facility name",
+        "provider",
+        "facility",
+    ]
+    if bill:
+        labels.append("from")
+    for label in labels:
+        pattern = re.compile(
+            rf"(?im)^[ \t]*{re.escape(label)}(?:[ \t]*[:#-][ \t]*|[ \t]+)([^\r\n]+)"
+        )
+        for match in pattern.finditer(text):
+            value = _clean_value(match.group(1))
+            if (
+                value
+                and len(value.split()) <= 8
+                and not re.match(r"^(?:number|phone|address|npi|claim|patient)\b", value, re.I)
+                and not re.search(
+                    r"\b(?:number|phone|address|npi|claim|patient)\s*[:#]", value, re.I
+                )
+            ):
+                return value
+    return None
+
+
+def _extract_service_dates(text: str) -> tuple[date | None, date | None]:
+    label = r"(?:dates?\s+of\s+service|service\s+dates?|dos)"
+    match = re.search(
+        rf"(?im)\b{label}[ \t]*[:#]?[ \t]*{_DATE_CAPTURE}"
+        rf"(?:[ \t]*(?:to|through|thru|[-–])[ \t]*{_DATE_CAPTURE})?",
+        text,
+    )
+    if not match:
+        return None, None
+    start = parse_date(match.group(1))
+    end = parse_date(match.group(2)) if match.group(2) else start
+    if start and end and end < start:
+        return start, None
+    return start, end
 
 
 def _extract_labeled_amount(text: str, labels: list[str]) -> float | None:

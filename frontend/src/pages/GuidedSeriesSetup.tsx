@@ -1,10 +1,11 @@
 import { useEffect, useMemo, useState } from 'react';
-import { Link, useNavigate, useParams } from 'react-router-dom';
+import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import GuidedSeriesAccountMatches from '../components/GuidedSeriesAccountMatches';
 import CoveredPeriodConventionSelect from '../components/CoveredPeriodConventionSelect';
 import { Button } from '../components/ui';
 import { ApiError, endpoints } from '../lib/api';
 import { correspondentTarget } from '../lib/routeTargets';
+import { accountSuffix, matchingAccountSuffix, relationshipContext, relationshipLabel, relationshipTarget } from '../lib/tyrionRelationships';
 import SeriesProposals from './SeriesProposals';
 import { proposeSeries, type SeriesProposal } from './seriesProposalGrouping';
 import {
@@ -14,6 +15,7 @@ import {
   type DocumentKind,
   type DocumentSeries,
   type DocumentSource,
+  type ExternalSignal,
   type SourceDocument,
 } from '../lib/documentSources';
 import './guided-series-setup.css';
@@ -35,7 +37,12 @@ function documentPriority(document: SourceDocument, kind: DocumentKind) {
 
 export default function GuidedSeriesSetup() {
   const { correspondentId = '' } = useParams();
-  const sourceId = Number(correspondentId);
+  const [params] = useSearchParams();
+  const signalId = params.get('signal');
+  return <SeriesSetup key={JSON.stringify([correspondentId, signalId])} sourceId={Number(correspondentId)} signalId={signalId} />;
+}
+
+function SeriesSetup({ sourceId, signalId }: { sourceId: number; signalId: string | null }) {
   const navigate = useNavigate();
   const [source, setSource] = useState<DocumentSource | null>(null);
   const [series, setSeries] = useState<DocumentSeries[]>([]);
@@ -44,6 +51,7 @@ export default function GuidedSeriesSetup() {
   const [loading, setLoading] = useState(true);
   const [loadVersion, setLoadVersion] = useState(0);
   const [error, setError] = useState<string | null>(null);
+  const [account, setAccount] = useState<ExternalSignal | null>(null);
   const [step, setStep] = useState(0);
   const [name, setName] = useState('');
   const [kind, setKind] = useState<DocumentKind>('statement');
@@ -53,7 +61,7 @@ export default function GuidedSeriesSetup() {
   const [periodConvention, setPeriodConvention] = useState<'start_date' | 'end_date' | 'ask_me' | ''>('');
   const [selected, setSelected] = useState<number[]>([]);
   const [reviewed, setReviewed] = useState(false);
-  const [monitor, setMonitor] = useState(true);
+  const [monitor, setMonitor] = useState(signalId === null);
   const [day, setDay] = useState('28');
   const [grace, setGrace] = useState('7');
   const [dueStart, setDueStart] = useState('');
@@ -84,7 +92,9 @@ export default function GuidedSeriesSetup() {
     let active = true;
     setLoading(true);
     setError(null);
-    if (!Number.isInteger(sourceId) || sourceId <= 0) {
+    setSource(null);
+    setAccount(null);
+    if (!Number.isSafeInteger(sourceId) || sourceId <= 0) {
       setError('The source route is invalid.');
       setLoading(false);
       return;
@@ -94,8 +104,17 @@ export default function GuidedSeriesSetup() {
       endpoints.documentSources.series(sourceId) as Promise<DocumentSeries[]>,
       endpoints.documentSources.documents(sourceId) as Promise<SourceDocument[]>,
       endpoints.documentSources.acquisitionSources() as Promise<AcquisitionSource[]>,
-    ]).then(([nextSource, nextSeries, nextDocuments, nextAcquisition]) => {
+      signalId === null ? null : endpoints.documentSources.externalSignals(true) as Promise<ExternalSignal[]>,
+    ]).then(([nextSource, nextSeries, nextDocuments, nextAcquisition, evidence]) => {
       if (!active) return;
+      if (evidence) {
+        const signal = evidence.find((item) => item.id === signalId);
+        if (!signal || nextSource.correspondent_id !== sourceId || !relationshipContext(signal, nextSource, nextSeries).canStart) {
+          setError('This Tyrion account is not available for series setup. Review the current relationship before continuing.');
+          return;
+        }
+        setAccount(signal);
+      }
       setSource(nextSource);
       setSeries(nextSeries);
       setDocuments(nextDocuments);
@@ -106,13 +125,16 @@ export default function GuidedSeriesSetup() {
       if (active) setLoading(false);
     });
     return () => { active = false; };
-  }, [sourceId, loadVersion]);
+  }, [sourceId, signalId, loadVersion]);
 
+  const suffix = account && accountSuffix(account);
   const assigned = useMemo(() => new Set(series.flatMap((item) => item.document_ids)), [series]);
   const matches = useMemo(() => documents
     .filter((document) => !assigned.has(document.id))
-    .sort((a, b) => documentPriority(a, kind) - documentPriority(b, kind) || b.created.localeCompare(a.created)),
-  [assigned, documents, kind]);
+    .sort((a, b) => documentPriority(a, kind) - documentPriority(b, kind)
+      || (suffix ? Number(matchingAccountSuffix(b, suffix)) - Number(matchingAccountSuffix(a, suffix)) : 0)
+      || b.created.localeCompare(a.created)),
+  [assigned, documents, kind, suffix]);
   const selectedDocuments = documents.filter((document) => selected.includes(document.id));
   const accountEvidence = new Set(selectedDocuments.map((document) => document.account_identifier_display).filter(Boolean));
   const unresolvedSelected = selectedDocuments.some((document) => !document.account_identifier_display?.trim() || document.account_identifier_source === 'extraction_failed');
@@ -225,20 +247,23 @@ export default function GuidedSeriesSetup() {
     const body = {
       request_id: requestId,
       series: { source_correspondent_id: sourceId, name: targetName, kind: targetKind, document_ids: targetDocuments },
-      expectation: mode === 'none' ? null : policy,
+      schedule: mode === 'none' ? null : policy,
       disposition: needsSourceConfirmation && enableSource ? 'expectations_configured' : null,
     };
     await submit(requestId, body, currentProposal && proposals ? { groups: proposals, groupId: currentProposal.id, selected, sourceActivated: Boolean(needsSourceConfirmation && enableSource) } : undefined);
   };
 
   if (loading) return <div className="guided-series-state" role="status">Loading source and documents…</div>;
-  if (!source) return <div className="guided-series-state" role="alert"><p>{error}</p><Button onClick={() => setLoadVersion((value) => value + 1)}>Retry</Button> <Link to={correspondentTarget()}>Back to correspondents</Link></div>;
+  if (!source) return <div className="guided-series-state" role="alert"><p>{error}</p><Button onClick={() => setLoadVersion((value) => value + 1)}>Retry</Button>{signalId && Number.isSafeInteger(sourceId) && sourceId > 0
+    ? <> <Link to={relationshipTarget(sourceId, signalId)}>Review relationship</Link></>
+    : <> <Link to={correspondentTarget()}>Back to correspondents</Link></>}</div>;
 
   return (
     <main className="guided-series">
       <Link to={correspondentTarget(sourceId)} className="guided-series-back">← Back to {source.current_name}</Link>
       <h1>Set up a series</h1>
       <p>Tell OWL what you expect, then review the documents that may belong together.</p>
+      {account ? <p className="guided-series-context">Tyrion account: <Link to={relationshipTarget(sourceId, account.id)}>{relationshipLabel(account)}</Link>. This is the account the documents describe, not the account used to pay.</p> : null}
       <div className="guided-series-layout">
         <nav aria-label="Setup progress"><ol>{['Describe', 'Review matches', 'Confirm'].map((label, index) => (
           <li key={label} aria-current={(step === 3 ? 1 : step) === index ? 'step' : undefined}><span>{index + 1}</span> {label}</li>
@@ -254,8 +279,8 @@ export default function GuidedSeriesSetup() {
             <h2>What are you looking for?</h2>
             <p>Start with the context you already have. A linked account does not determine what to expect.</p>
             <div className="guided-series-context">Paperless correspondent: <strong>{source.current_name}</strong></div>
-            <label>What document do you expect?<input maxLength={200} value={name} onChange={(event) => setName(event.target.value)} /></label>
-            <p className="guided-series-hint">Use your own words. OWL does not search by meaning.</p>
+            <label>What document do you expect?<input maxLength={200} value={name} onChange={(event) => setName(event.target.value)} aria-describedby="series-name-tip" /></label>
+            <p id="series-name-tip" className="guided-series-hint">This becomes the series name. Try “Credit card” or “Checking · 4821”; the correspondent is shown separately. OWL does not search by meaning.</p>
             <div className="guided-series-fields">
               <label>Document kind<select value={kind} onChange={(event) => setKind(event.target.value as DocumentKind)}>{['statement', 'tax_document', 'renewal', 'invoice', 'bill', 'record', 'receipt', 'other'].map((value) => <option key={value} value={value}>{humanize(value)}</option>)}</select></label>
               <label>What should happen?<select value={mode} onChange={(event) => setMode(event.target.value as Mode)}><option value="recurring">Expect a recurring document</option><option value="one_off">Expect one document by a deadline</option><option value="irregular">Keep an irregular series, without alerts</option><option value="none">Create a series without a schedule</option></select></label>
@@ -266,6 +291,7 @@ export default function GuidedSeriesSetup() {
           {!pending && step === 1 ? <>
             <h2>Review possible matches</h2>
             <p>Select only documents that belong to this particular series. Nothing is added until you confirm.</p>
+            {suffix && matches.some((document) => matchingAccountSuffix(document, suffix)) ? <p className="guided-series-hint">Within each document type, evidence ending in {suffix} appears first. A shared ending does not identify an account; other documents are still available.</p> : null}
             <p className="guided-series-hint">OWL checks these assignments again when you save. Later membership changes may affect them.</p>
             {series.length ? <details><summary>Existing series</summary>{series.map((item) => <p key={item.id}><Link to={`/coverage/series/${item.id}`}>{item.name}</Link> · {item.document_ids.length} documents</p>)}</details> : null}
             <GuidedSeriesAccountMatches documents={matches} selected={selected} priority={(document) => documentPriority(document, kind)} onToggle={(id) => { setReviewed(false); setSelected((current) => current.includes(id) ? current.filter((item) => item !== id) : [...current, id]); }} />
