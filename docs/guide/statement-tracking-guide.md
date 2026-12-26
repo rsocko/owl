@@ -164,7 +164,15 @@ characters of existing OCR to the configured LLM gateway, which may route the
 text to an external provider. The model's low-confidence suggestions are
 advisory. OWL does not send PDFs or images through this path and never assigns
 membership or confirms a covered period. An unavailable gateway or invalid
-response is recorded rather than presented as a successful extraction.
+response is recorded rather than presented as a successful extraction. The
+gateway and model are those used by OWL's shared `LLM_*` client. Changing
+`llm_base_url` or `llm_model` through the current runtime settings endpoint
+does not reconfigure that client. Set
+`COVERED_DATE_AI_ENABLED=false` to disable this feature's model calls while
+retaining local extraction. The `covered_date_ai_enabled` runtime setting can
+also be changed through `/api/settings`, for the current server session.
+OCR labels, validated short model quotations, or field names may be retained
+as evidence in the local database.
 
 The `covered_date_analysis` scheduled job initializes its cursor to the
 highest existing Paperless ID on its first run; subsequent runs process at most
@@ -172,8 +180,10 @@ highest existing Paperless ID on its first run; subsequent runs process at most
 are not automatically analyzed. A failure fetching a document stops that run
 before the cursor passes it; an unsuccessful model call is recorded and may be
 retried manually. Fresh evidence already stored for the same document is
-reused. The job uses OWL's existing `LLM_*` gateway configuration; its in-process
-lock does not prevent duplicate analysis by multiple app processes.
+reused. Background and historical runs share a renewable, deployment-scoped
+SQLite lease. An expired owner cannot save evidence or advance the cursor.
+After a crash or a frozen process, an in-flight model request may still overlap
+with a retry: model calls are not exactly-once.
 
 For historical documents, `POST /api/covered-date-evidence/preview` accepts
 `document_ids`, `correspondent_id`, `document_type`, `created_after`, and
@@ -183,7 +193,13 @@ them, optionally with the same filters, to
 `POST /api/covered-date-evidence/analyze`; no unfiltered historical scan is
 performed. The preview is not a reservation: the selected IDs and filters are
 checked again before analysis. If a batch fails, some earlier results may
-already be stored. `GET /api/covered-date-evidence/{document_id}` returns the
+already be stored. The analysis response contains `results`, per-document
+`failures`, `retry_document_ids`, and `complete`; submit the retry IDs with the
+same filters to retry only those documents. A process interruption can still
+prevent a response; use the individual evidence endpoint to check persisted
+results. Each result identifies `ai_status`, `ocr_truncated` and
+`model_input_truncated`; a disabled model can be retried after enabling it.
+`GET /api/covered-date-evidence/{document_id}` returns the
 persisted candidates and extraction status or `null` if not analyzed. A
 `stale` result must not be used until reanalyzed. `input_revision` changes
 when the source, candidates, status, or model outcome changes; it supports

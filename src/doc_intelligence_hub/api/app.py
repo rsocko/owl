@@ -87,6 +87,7 @@ class HubSettings(BaseSettings):
     # LLM settings (used by admin UI status display; actual LLM config lives in LLM_* env vars)
     llm_base_url: str = "http://localhost:11434/v1"
     llm_model: str = "phi3:mini"
+    covered_date_ai_enabled: bool = True
     # Legacy Ollama settings — kept for backwards compat with existing .env files
     ollama_url: str = "http://localhost:11434"
     ollama_model: str = "phi3:mini"

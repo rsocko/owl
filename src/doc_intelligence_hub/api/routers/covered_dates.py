@@ -2,11 +2,11 @@
 
 from __future__ import annotations
 
-import asyncio
+import logging
 from datetime import date
 from typing import Any
 
-from fastapi import APIRouter, Request
+from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from doc_intelligence_hub.api.routers import (
@@ -20,6 +20,8 @@ from doc_intelligence_hub.modules.document_sources.covered_dates import (
 )
 from doc_intelligence_hub.modules.document_sources.covered_dates_store import (
     CoveredDatesStore,
+    LeaseLostError,
+    analysis_lease,
     source_revision,
 )
 from doc_intelligence_hub.modules.statements.correspondent_models import (
@@ -27,7 +29,7 @@ from doc_intelligence_hub.modules.statements.correspondent_models import (
 )
 
 router = APIRouter(prefix="/api/covered-date-evidence", tags=["covered-date-evidence"])
-_background_lock = asyncio.Lock()
+logger = logging.getLogger(__name__)
 
 
 class AnalysisScope(BaseModel):
@@ -55,6 +57,19 @@ class AnalysisScope(BaseModel):
         if self.created_after and self.created_before and self.created_after > self.created_before:
             raise ValueError("created_after must not be after created_before")
         return self
+
+
+class AnalysisFailure(BaseModel):
+    document_id: int
+    code: str
+    message: str
+
+
+class AnalysisBatchResult(BaseModel):
+    results: list[CoveredDateResult]
+    failures: list[AnalysisFailure]
+    retry_document_ids: list[int]
+    complete: bool
 
 
 def _store(request: Request) -> CoveredDatesStore:
@@ -107,6 +122,8 @@ async def _analyze_document(
     scope: AnalysisScope | None = None,
     document_type_id: int | None = None,
     reuse_fresh: bool = False,
+    lease_owner: str,
+    ai_enabled: bool,
 ) -> CoveredDateResult:
     document = await client.get_document(document_id)
     if document.get("id") != document_id:
@@ -150,8 +167,11 @@ async def _analyze_document(
         existing = store.get(document_id)
         if existing and existing.source_revision == revision:
             return existing
-    result = await extract_covered_dates(document, definitions, content, revision)
-    return store.save(result)
+    store.assert_lease(lease_owner)
+    result = await extract_covered_dates(
+        document, definitions, content, revision, ai_enabled=ai_enabled
+    )
+    return store.save(result, lease_owner=lease_owner)
 
 
 @router.post("/preview")
@@ -170,8 +190,8 @@ async def preview_covered_dates(request: Request, body: AnalysisScope) -> dict[s
         await client.aclose()
 
 
-@router.post("/analyze", response_model=list[CoveredDateResult])
-async def analyze_covered_dates(request: Request, body: AnalysisScope) -> list[CoveredDateResult]:
+@router.post("/analyze", response_model=AnalysisBatchResult)
+async def analyze_covered_dates(request: Request, body: AnalysisScope) -> AnalysisBatchResult:
     if not body.document_ids:
         raise_api_error(
             422, "selection_required", "Select document IDs from the preview before analysis."
@@ -179,7 +199,14 @@ async def analyze_covered_dates(request: Request, body: AnalysisScope) -> list[C
     client = make_paperless_client(request, timeout=60.0)
     store = _store(request)
     try:
-        documents, truncated = await _scope_documents(client, body)
+        has_filter = any(
+            (body.correspondent_id, body.document_type, body.created_after, body.created_before)
+        )
+        documents, truncated = (
+            await _scope_documents(client, body)
+            if has_filter
+            else ([{"id": item} for item in body.document_ids], False)
+        )
         if truncated:
             raise_api_error(409, "scope_too_large", "Narrow the selection to at most 50 documents.")
         if body.document_ids and set(body.document_ids) != {item["id"] for item in documents}:
@@ -195,19 +222,71 @@ async def analyze_covered_dates(request: Request, body: AnalysisScope) -> list[C
             if len(types) != 1:
                 raise_api_error(409, "scope_changed", "The selected document type has changed.")
             document_type_id = types[0]["id"]
-        results = []
-        for item in documents:
-            results.append(
-                await _analyze_document(
-                    client,
-                    store,
-                    item["id"],
-                    definitions,
-                    scope=body,
-                    document_type_id=document_type_id,
+        results: list[CoveredDateResult] = []
+        failures: list[AnalysisFailure] = []
+        retry_ids: list[int] = []
+        async with analysis_lease(store) as owner:
+            if owner is None:
+                raise_api_error(
+                    409, "analysis_running", "Covered-date analysis is already running."
                 )
-            )
-        return results
+            for index, item in enumerate(documents):
+                document_id = item["id"]
+                try:
+                    result = await _analyze_document(
+                        client,
+                        store,
+                        document_id,
+                        definitions,
+                        scope=body,
+                        document_type_id=document_type_id,
+                        lease_owner=owner,
+                        ai_enabled=request.app.state.hub_settings.covered_date_ai_enabled,
+                    )
+                except LeaseLostError:
+                    for pending in documents[index:]:
+                        retry_ids.append(pending["id"])
+                        failures.append(
+                            AnalysisFailure(
+                                document_id=pending["id"],
+                                code="analysis_lease_lost",
+                                message="Analysis stopped; retry this document.",
+                            )
+                        )
+                    break
+                except HTTPException as exc:
+                    detail = exc.detail if isinstance(exc.detail, dict) else {}
+                    failures.append(
+                        AnalysisFailure(
+                            document_id=document_id,
+                            code=detail.get("code", "document_error"),
+                            message=detail.get("message", "Document analysis failed."),
+                        )
+                    )
+                    retry_ids.append(document_id)
+                    continue
+                except Exception:
+                    logger.exception("Covered-date analysis failed for document %s", document_id)
+                    failures.append(
+                        AnalysisFailure(
+                            document_id=document_id,
+                            code="document_error",
+                            message="Document analysis failed. Check the server logs.",
+                        )
+                    )
+                    retry_ids.append(document_id)
+                    continue
+                results.append(result)
+                if result.ai_status in {"unavailable", "invalid"} and (
+                    result.status == "error" or result.candidates
+                ):
+                    retry_ids.append(document_id)
+        return AnalysisBatchResult(
+            results=results,
+            failures=failures,
+            retry_document_ids=retry_ids,
+            complete=not retry_ids,
+        )
     finally:
         store.close()
         await client.aclose()
@@ -215,37 +294,60 @@ async def analyze_covered_dates(request: Request, body: AnalysisScope) -> list[C
 
 @router.post("/background")
 async def analyze_new_covered_dates(request: Request) -> dict[str, Any]:
-    if _background_lock.locked():
-        raise_api_error(
-            409, "analysis_running", "Covered-date background analysis is already running."
-        )
-    async with _background_lock:
-        client = make_paperless_client(request, timeout=60.0)
-        store = _store(request)
-        try:
+    client = make_paperless_client(request, timeout=60.0)
+    store = _store(request)
+    try:
+        async with analysis_lease(store) as owner:
+            if owner is None:
+                raise_api_error(
+                    409, "analysis_running", "Covered-date analysis is already running."
+                )
             cursor = store.get_cursor()
             if cursor is None:
                 latest = await client.list_documents(ordering="-id", limit=1)
                 cursor = latest[0]["id"] if latest else 0
-                store.set_cursor(cursor)
+                if (
+                    len(latest) > 1
+                    or type(cursor) is not int
+                    or cursor < 0
+                    or (latest and cursor == 0)
+                ):
+                    raise_api_error(
+                        502, "invalid_document_order", "Paperless returned an invalid ID."
+                    )
+                store.advance_cursor(None, cursor, owner)
                 return {"initialized": True, "processed": 0, "last_document_id": cursor}
             documents = await client.list_documents(id_after=cursor + 1, ordering="id", limit=20)
-            definitions = await client.list_custom_fields() if documents else []
-            results = []
+            previous_id = cursor
+            if len(documents) > 20:
+                raise_api_error(
+                    502, "invalid_document_order", "Paperless returned too many documents."
+                )
             for item in documents:
-                document_id = item["id"]
-                if type(document_id) is not int or document_id <= cursor:
+                document_id = item.get("id")
+                if type(document_id) is not int or document_id <= previous_id:
                     raise_api_error(
                         502,
                         "invalid_document_order",
                         "Paperless returned an invalid document order.",
                     )
+                previous_id = document_id
+            definitions = await client.list_custom_fields() if documents else []
+            results = []
+            for item in documents:
+                document_id = item["id"]
                 results.append(
                     await _analyze_document(
-                        client, store, document_id, definitions, reuse_fresh=True
+                        client,
+                        store,
+                        document_id,
+                        definitions,
+                        reuse_fresh=True,
+                        lease_owner=owner,
+                        ai_enabled=request.app.state.hub_settings.covered_date_ai_enabled,
                     )
                 )
-                store.set_cursor(document_id)
+                store.advance_cursor(cursor, document_id, owner)
                 cursor = document_id
             return {
                 "initialized": False,
@@ -253,9 +355,11 @@ async def analyze_new_covered_dates(request: Request) -> dict[str, Any]:
                 "last_document_id": cursor,
                 "results": [result.model_dump(mode="json") for result in results],
             }
-        finally:
-            store.close()
-            await client.aclose()
+    except LeaseLostError:
+        raise_api_error(409, "analysis_lease_lost", "Analysis stopped; retry the run.")
+    finally:
+        store.close()
+        await client.aclose()
 
 
 @router.get("/{document_id}")

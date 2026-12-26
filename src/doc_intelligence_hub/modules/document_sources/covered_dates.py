@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import asyncio
+import logging
 import re
 from datetime import UTC, date, datetime
 from typing import Any, Literal
@@ -9,7 +11,9 @@ from typing import Any, Literal
 from dateutil import parser as date_parser
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
 
-from doc_intelligence_hub.core.llm import chat_json
+from doc_intelligence_hub.core.llm import chat_json, get_llm_settings
+
+logger = logging.getLogger(__name__)
 
 Source = Literal["structured", "ocr", "llm"]
 Confidence = Literal["high", "medium", "low"]
@@ -40,7 +44,9 @@ class CoveredDateResult(BaseModel):
     analyzed_at: datetime
     input_revision: str
     source_revision: str
-    ai_status: Literal["not_needed", "used", "unavailable", "invalid"]
+    ai_status: Literal["not_needed", "used", "unavailable", "invalid", "disabled"]
+    ocr_truncated: bool = False
+    model_input_truncated: bool = False
 
 
 _LABEL = re.compile(
@@ -94,7 +100,7 @@ def _structured(
         "covered period start": "start",
         "covered period end": "end",
     }
-    definitions_by_side: dict[str, list[int]] = {"start": [], "end": []}
+    definitions_by_side: dict[str, list[tuple[int, str]]] = {"start": [], "end": []}
     for definition in definitions:
         name = str(definition.get("name", "")).strip().casefold()
         if (
@@ -102,22 +108,24 @@ def _structured(
             and definition.get("data_type") == "date"
             and type(definition.get("id")) is int
         ):
-            definitions_by_side[names[name]].append(definition["id"])
+            definitions_by_side[names[name]].append((definition["id"], definition["name"]))
     if any(len(ids) > 1 for ids in definitions_by_side.values()):
         return []
     values: dict[str, date] = {}
+    used_fields: list[str] = []
     for side, ids in definitions_by_side.items():
         if not ids:
             continue
         matching = [
             item.get("value")
             for item in (document.get("custom_fields") or [])
-            if isinstance(item, dict) and item.get("field") == ids[0]
+            if isinstance(item, dict) and item.get("field") == ids[0][0]
         ]
         if len(matching) != 1 or not isinstance(matching[0], str):
             continue
         try:
             values[side] = date.fromisoformat(matching[0])
+            used_fields.append(ids[0][1])
         except ValueError:
             continue
     if not values or (
@@ -130,12 +138,12 @@ def _structured(
             end_date=values.get("end"),
             source="structured",
             confidence="high" if len(values) == 2 else "medium",
-            evidence="Paperless covered-period custom fields",
+            evidence="Paperless date fields: " + ", ".join(used_fields),
         )
     ]
 
 
-def _ocr_candidates(text: str) -> list[CoveredDateCandidate]:
+def _ocr_candidates(text: str) -> tuple[list[CoveredDateCandidate], bool]:
     candidates = []
     for line in text[:100_000].splitlines():
         label = _LABEL.search(line)
@@ -148,11 +156,51 @@ def _ocr_candidates(text: str) -> list[CoveredDateCandidate]:
                 end_date=period[1],
                 source="ocr",
                 confidence="high",
-                evidence="Explicit labeled date range in OCR",
+                evidence="OCR label: " + label.group(),
             )
             if candidate not in candidates:
                 candidates.append(candidate)
-    return candidates[:20]
+    return candidates[:20], len(text) > 100_000 or len(candidates) > 20
+
+
+def validate_model_candidates(
+    response: object, text: str, model_visible_text: str
+) -> list[CoveredDateCandidate] | None:
+    """Validate a model response against both visible and original OCR."""
+    raw_candidates = response.get("candidates") if isinstance(response, dict) else None
+    if not isinstance(raw_candidates, list) or len(raw_candidates) > 20:
+        return None
+    accepted = []
+    for item in raw_candidates:
+        if not isinstance(item, dict) or set(item) != {"start_date", "end_date", "evidence"}:
+            return None
+        quote = item["evidence"]
+        if (
+            not isinstance(quote, str)
+            or not quote
+            or len(quote) > 300
+            or quote not in model_visible_text
+            or quote not in text
+            or not _LABEL.search(quote)
+        ):
+            return None
+        try:
+            candidate = CoveredDateCandidate(
+                start_date=item["start_date"],
+                end_date=item["end_date"],
+                source="llm",
+                confidence="low",
+                evidence=quote,
+            )
+        except ValidationError:
+            return None
+        parsed = {_parse_date(match.group()) for match in _DATE.finditer(quote)}
+        if any(
+            value not in parsed for value in (candidate.start_date, candidate.end_date) if value
+        ):
+            return None
+        accepted.append(candidate)
+    return accepted
 
 
 async def extract_covered_dates(
@@ -163,66 +211,40 @@ async def extract_covered_dates(
     *,
     model_response: dict[str, Any] | None = None,
     model_visible_text: str | None = None,
+    ai_enabled: bool = True,
 ) -> CoveredDateResult:
-    candidates = _structured(document, definitions) + _ocr_candidates(text)
+    ocr_candidates, ocr_truncated = _ocr_candidates(text)
+    candidates = _structured(document, definitions) + ocr_candidates
     complete = {(c.start_date, c.end_date) for c in candidates if c.start_date and c.end_date}
-    ai_status: Literal["not_needed", "used", "unavailable", "invalid"] = "not_needed"
-    if len(complete) != 1 or any(c.start_date is None or c.end_date is None for c in candidates):
+    ai_status: Literal["not_needed", "used", "unavailable", "invalid", "disabled"] = "not_needed"
+    model_input_truncated = False
+    if (
+        len(complete) != 1
+        or ocr_truncated
+        or any(c.start_date is None or c.end_date is None for c in candidates)
+    ):
         ai_status = "unavailable"
-        if text.strip():
+        if text.strip() and not ai_enabled:
+            ai_status = "disabled"
+        elif text.strip():
             excerpt = text[:12_000] if model_response is None else (model_visible_text or "")
-            response = (
-                await chat_json(excerpt, system=_LLM_SYSTEM, max_tokens=1024, temperature=0)
-                if model_response is None
-                else model_response
-            )
+            model_input_truncated = excerpt != text
+            response = model_response
+            if response is None:
+                try:
+                    timeout = min(300.0, max(1.0, get_llm_settings().timeout * 3 + 30))
+                    response = await asyncio.wait_for(
+                        chat_json(excerpt, system=_LLM_SYSTEM, max_tokens=1024, temperature=0),
+                        timeout=timeout,
+                    )
+                except TimeoutError:
+                    logger.warning("Covered-date model request timed out.")
             if response is not None:
                 ai_status = "invalid"
-                raw_candidates = response.get("candidates") if isinstance(response, dict) else None
-                if isinstance(raw_candidates, list) and len(raw_candidates) <= 20:
-                    accepted = []
-                    valid = True
-                    for item in raw_candidates:
-                        if not isinstance(item, dict) or set(item) != {
-                            "start_date",
-                            "end_date",
-                            "evidence",
-                        }:
-                            valid = False
-                            break
-                        quote = item["evidence"]
-                        if (
-                            not isinstance(quote, str)
-                            or not quote
-                            or quote not in excerpt
-                            or quote not in text
-                            or not _LABEL.search(quote)
-                        ):
-                            valid = False
-                            break
-                        try:
-                            candidate = CoveredDateCandidate(
-                                start_date=item["start_date"],
-                                end_date=item["end_date"],
-                                source="llm",
-                                confidence="low",
-                                evidence="Model-cited OCR text",
-                            )
-                        except ValidationError:
-                            valid = False
-                            break
-                        parsed = {_parse_date(match.group()) for match in _DATE.finditer(quote)}
-                        if any(
-                            value not in parsed
-                            for value in (candidate.start_date, candidate.end_date)
-                            if value
-                        ):
-                            valid = False
-                            break
-                        accepted.append(candidate)
-                    if valid:
-                        candidates.extend(accepted)
-                        ai_status = "used"
+                accepted = validate_model_candidates(response, text, excerpt)
+                if accepted is not None:
+                    candidates.extend(accepted)
+                    ai_status = "used"
     intervals = {(c.start_date, c.end_date) for c in candidates}
     if not candidates:
         status: Status = (
@@ -244,4 +266,6 @@ async def extract_covered_dates(
         input_revision="",
         source_revision=source_revision,
         ai_status=ai_status,
+        ocr_truncated=ocr_truncated,
+        model_input_truncated=model_input_truncated,
     )
