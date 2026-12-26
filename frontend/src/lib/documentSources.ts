@@ -46,12 +46,23 @@ export interface DocumentSource {
   waiting_revisit_date?: string | null;
   aliases: string[];
   category?: string | null;
+  website_url?: string | null;
+  icon?: string | null;
   waiting_monitoring_enabled?: boolean;
   notes?: string | null;
   last_evidence_at?: string | null;
   last_reviewed_at?: string | null;
   created_at: string;
   updated_at: string;
+}
+
+export interface PaperlessCorrespondentSettings {
+  name: string;
+  match: string;
+  matching_algorithm: number;
+  is_insensitive: boolean;
+  revision: string;
+  writes_enabled: boolean;
 }
 
 export interface DocumentSeries {

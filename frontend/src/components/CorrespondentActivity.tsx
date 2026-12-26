@@ -1,29 +1,29 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { endpoints } from '../lib/api';
 import { formatDate, humanize, type CorrespondentActivity as Activity, type SourceDocument } from '../lib/documentSources';
 import { Button } from './ui';
 
-export default function CorrespondentActivity({ correspondentId, sourceEvidenceAt, documents, latestDocument, documentsLoading, documentsError, onRetryDocuments, onPreview }: {
+export default function CorrespondentActivity({ correspondentId, sourceEvidenceAt, documents, onPreview, onActivity }: {
   correspondentId: number;
   sourceEvidenceAt?: string | null;
   documents: SourceDocument[];
-  latestDocument?: SourceDocument;
-  documentsLoading: boolean;
-  documentsError: string | null;
-  onRetryDocuments: () => void;
   onPreview: (document: SourceDocument) => void;
+  onActivity?: (activity: Activity | null) => void;
 }) {
   const [activity, setActivity] = useState<Activity | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [revision, setRevision] = useState(0);
+  const onActivityRef = useRef(onActivity);
+  onActivityRef.current = onActivity;
 
   useEffect(() => {
     let active = true;
     setActivity(null);
+    onActivityRef.current?.(null);
     setError(null);
     void endpoints.documentSources.activity(correspondentId).then((result) => {
-      if (active) setActivity(result);
+      if (active) { setActivity(result); onActivityRef.current?.(result); }
     }).catch((reason: unknown) => {
       if (active) setError(reason instanceof Error ? reason.message : 'Activity could not be loaded.');
     });
@@ -53,23 +53,10 @@ export default function CorrespondentActivity({ correspondentId, sourceEvidenceA
 
   return <>
     <div className="activity-header">
-      <h2>Latest activity</h2>
-      <span>Payment evidence is advisory and may be stale · Activity may be incomplete</span>
+      <h2>Recent activity</h2>
+      <span>Action and payment events · Evidence may be stale or incomplete</span>
     </div>
     <div className="activity-grid">
-      <section className="activity-group" aria-labelledby="activity-documents">
-        <h3 id="activity-documents">Documents</h3>
-        <dl>
-          <div className="activity-entry">
-            <dt>Latest by document date</dt>
-            <dd>{documentsLoading ? <span role="status">Loading documents…</span> : documentsError ? <span role="alert">Documents unavailable: {documentsError} <Button onClick={onRetryDocuments}>Retry documents</Button></span> : latestDocument ? <>
-              <button type="button" className="activity-document-link" onClick={() => onPreview(latestDocument)}>View {latestDocument.title}</button>
-              <span className="activity-meta">Document date {formatDate(latestDocument.created)} · Paperless #{latestDocument.id}</span>
-            </> : <span className="activity-meta">No documents returned</span>}</dd>
-          </div>
-          <div className="activity-entry"><dt>Source evidence recorded</dt><dd>{formatDate(sourceEvidenceAt)}</dd></div>
-        </dl>
-      </section>
       <section className="activity-group" aria-labelledby="activity-actions">
         <h3 id="activity-actions">Actions</h3>
         {error ? <div role="alert">Action and payment evidence unavailable: {error} <Button onClick={() => setRevision((value) => value + 1)}>Retry activity</Button></div> : !activity ? <p role="status">Loading action and payment evidence…</p> : <dl>
@@ -91,7 +78,7 @@ export default function CorrespondentActivity({ correspondentId, sourceEvidenceA
     </div>
     <details className="activity-details">
       <summary>About this evidence</summary>
-      <p>Evidence is limited to current Paperless documents and their direct actions or payment checks. Possible matches and PAID tags are advisory; recorded matches do not complete an action. Times reflect the latest update, observation or recording, not necessarily when a payment occurred. Document date is not necessarily the arrival date. Check availability and freshness are not evaluated here; evidence may be stale and other activity may exist.</p>
+      <p>Evidence is limited to current Paperless documents and their direct actions or payment checks. Possible matches and PAID tags are advisory; recorded matches do not complete an action. Times reflect the latest update, observation or recording, not necessarily when a payment occurred. Document date is not necessarily the arrival date. Source evidence last recorded: {formatDate(sourceEvidenceAt)}. Check availability and freshness are not evaluated here; evidence may be stale and other activity may exist.</p>
     </details>
   </>;
 }

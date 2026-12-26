@@ -3,9 +3,9 @@ import { Link, MemoryRouter, Route, Routes } from 'react-router-dom';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import CorrespondentWorkspace from './CorrespondentWorkspace';
 
-const mocks = vi.hoisted(() => ({ list: vi.fn(), series: vi.fn(), expectations: vi.fn(), documents: vi.fn(), activity: vi.fn(), coverage: vi.fn(), get: vi.fn(), post: vi.fn(), setCategory: vi.fn(), getSource: vi.fn(), eligibility: vi.fn(), setDisposition: vi.fn(), reopen: vi.fn() }));
+const mocks = vi.hoisted(() => ({ list: vi.fn(), series: vi.fn(), expectations: vi.fn(), documents: vi.fn(), activity: vi.fn(), signals: vi.fn(), coverage: vi.fn(), get: vi.fn(), post: vi.fn(), setMetadata: vi.fn(), paperlessSettings: vi.fn(), updatePaperlessSettings: vi.fn(), getSource: vi.fn(), eligibility: vi.fn(), setDisposition: vi.fn(), reopen: vi.fn() }));
 vi.mock('../lib/api', () => ({ endpoints: {
-  documentSources: { list: mocks.list, series: mocks.series, expectations: mocks.expectations, documents: mocks.documents, activity: mocks.activity, setCategory: mocks.setCategory, get: mocks.getSource, coverageEligibility: mocks.eligibility, setDisposition: mocks.setDisposition, reopen: mocks.reopen },
+  documentSources: { list: mocks.list, series: mocks.series, expectations: mocks.expectations, documents: mocks.documents, activity: mocks.activity, externalSignals: mocks.signals, setMetadata: mocks.setMetadata, paperlessSettings: mocks.paperlessSettings, updatePaperlessSettings: mocks.updatePaperlessSettings, get: mocks.getSource, coverageEligibility: mocks.eligibility, setDisposition: mocks.setDisposition, reopen: mocks.reopen },
   coverage: { list: mocks.coverage },
   statements: { documentThumb: (id: string) => `/thumb/${id}`, documentPreview: (id: string) => `/preview/${id}` },
 }, api: { get: mocks.get, post: mocks.post } }));
@@ -29,12 +29,15 @@ beforeEach(() => {
   mocks.expectations.mockReset().mockResolvedValue(policies);
   mocks.coverage.mockReset().mockResolvedValue(occurrences);
   mocks.get.mockReset().mockImplementation((path: string) => Promise.resolve(path.includes('ai-disclosure') ? { disclosure: 'Selected OCR excerpts may be sent to a configured provider.' } : []));
-  mocks.setCategory.mockReset();
+  mocks.setMetadata.mockReset();
+  mocks.paperlessSettings.mockReset().mockResolvedValue({ name: 'Harbor Bank', match: '', matching_algorithm: 6, is_insensitive: true, revision: 'revision', writes_enabled: true });
+  mocks.updatePaperlessSettings.mockReset();
   mocks.getSource.mockReset().mockResolvedValue(source);
   mocks.eligibility.mockReset().mockImplementation((id: string) => Promise.resolve({ eligible: id !== 'p2' }));
   mocks.setDisposition.mockReset().mockResolvedValue({ ...source, disposition: 'no_series_expected', review_state: 'resolved' });
   mocks.reopen.mockReset().mockResolvedValue({ ...source, disposition: null });
   mocks.activity.mockReset().mockResolvedValue({ action: null, completed_action: null, possible_payment: null, recorded_payment: null });
+  mocks.signals.mockReset().mockResolvedValue([]);
   mocks.documents.mockReset().mockResolvedValue([
     { id: 101, title: 'October statement', created: '2026-10-31', document_type: 'Statement', tags: [] },
     { id: 102, title: 'Unassigned notice', created: '2026-11-01', document_type: 'Notice', tags: [] },
@@ -92,27 +95,19 @@ describe('Correspondent workspace', () => {
     await waitFor(() => expect(mocks.reopen).toHaveBeenCalledWith(1, { reason: 'manual', detail: 'Operator reopened source review.', clear_no_series_expected: true }));
   });
 
-  it('edits and clears the OWL-only category explicitly, preserving input on failure', async () => {
-    mocks.setCategory.mockRejectedValueOnce(new Error('Offline')).mockResolvedValueOnce({ ...source, category: 'Utilities' }).mockResolvedValueOnce({ ...source, category: null });
+  it('edits correspondent category and website in the settings area', async () => {
+    mocks.setMetadata.mockResolvedValue({ ...source, category: 'Utilities', website_url: 'https://example.test' });
     renderWorkspace();
     await screen.findByRole('heading', { name: 'Harbor Bank' });
-    const category = screen.getByRole('region', { name: 'Correspondent category' });
-    expect(within(category).getByText('Uncategorized')).toBeInTheDocument();
-    fireEvent.click(within(category).getByRole('button', { name: 'Edit category' }));
-    expect(within(category).getByText(/Paperless tags and documents are not changed/)).toBeInTheDocument();
-    fireEvent.change(within(category).getByLabelText('OWL category'), { target: { value: 'Utilities' } });
-    expect(mocks.setCategory).not.toHaveBeenCalled();
-    fireEvent.click(within(category).getByRole('button', { name: 'Save category' }));
-    expect(await within(category).findByRole('alert')).toHaveTextContent('Offline');
-    expect(within(category).getByLabelText('OWL category')).toHaveValue('Utilities');
-    fireEvent.click(within(category).getByRole('button', { name: 'Save category' }));
-    expect(await within(category).findByText('Utilities')).toBeInTheDocument();
-    expect(mocks.setCategory).toHaveBeenLastCalledWith(1, 'Utilities');
-    fireEvent.click(within(category).getByRole('button', { name: 'Edit category' }));
-    fireEvent.change(within(category).getByLabelText('OWL category'), { target: { value: '' } });
-    fireEvent.click(within(category).getByRole('button', { name: 'Save category' }));
-    expect(await within(category).findByText('Uncategorized')).toBeInTheDocument();
-    expect(mocks.setCategory).toHaveBeenLastCalledWith(1, null);
+    const settings = screen.getByRole('region', { name: 'Correspondent settings' });
+    await within(settings).findByText(/Matching: Automatic/);
+    fireEvent.click(within(settings).getByRole('button', { name: 'Edit settings' }));
+    fireEvent.change(within(settings).getByLabelText('Category'), { target: { value: 'Utilities' } });
+    fireEvent.change(within(settings).getByLabelText('Website'), { target: { value: 'https://example.test' } });
+    fireEvent.click(within(settings).getByRole('button', { name: 'Save settings' }));
+    await waitFor(() => expect(mocks.setMetadata).toHaveBeenCalledWith(1, { category: 'Utilities', website_url: 'https://example.test', icon: null, expected_updated_at: source.updated_at }));
+    expect(await within(settings).findByRole('link', { name: 'Open website' })).toHaveAttribute('href', 'https://example.test');
+    expect(mocks.updatePaperlessSettings).not.toHaveBeenCalled();
   });
 
   it('shows source and series attention and preserves each schedule separately', async () => {
@@ -136,27 +131,65 @@ describe('Correspondent workspace', () => {
     expect(within(attention).getByRole('link', { name: 'Review Monthly statement' })).toHaveAttribute('href', '/coverage/series/s1/settings');
     expect(within(attention).getByRole('link', { name: 'Configure Savings' })).toHaveAttribute('href', '/coverage/series/s2/settings');
     expect(within(attention).getByText(/Pending proposal: Paperless #102/)).toBeInTheDocument();
+    expect(await within(attention).findByText('Proposed evidence · not confirmed for this period')).toBeInTheDocument();
+    fireEvent.click(within(attention).getByRole('button', { name: 'View Unassigned notice' }));
+    expect(screen.getByTitle('Preview of Unassigned notice')).toHaveAttribute('src', '/preview/102');
   });
 
   it('shows actual periods and allows real document previews', async () => {
     renderWorkspace();
     await screen.findByRole('heading', { name: 'Harbor Bank' });
+    const seriesView = screen.getByRole('region', { name: 'Series' });
+    fireEvent.click(within(seriesView).getByText('Schedules and coverage'));
+    expect(within(seriesView).getByRole('link', { name: /2026-10.*Missing/ })).toHaveAttribute('href', '/coverage?occurrence=o1');
+    expect(within(seriesView).getByRole('link', { name: /2026-09.*Fulfilled/ })).toHaveAttribute('href', '/coverage?occurrence=o2');
     fireEvent.click(screen.getByRole('button', { name: 'Timeline' }));
     const timeline = screen.getByRole('region', { name: 'Coverage timeline' });
     expect(within(timeline).getByText('2026-09')).toBeInTheDocument();
     expect(within(timeline).getByText('2026-10')).toBeInTheDocument();
     expect(within(timeline).getAllByText('No evaluated periods returned for this schedule.')).toHaveLength(2);
     fireEvent.click(screen.getByRole('button', { name: 'All documents' }));
-    fireEvent.click(await screen.findByRole('button', { name: 'View document: Unassigned notice' }));
+    fireEvent.click(await within(screen.getByRole('region', { name: 'All documents' })).findByRole('button', { name: 'View document: Unassigned notice' }));
     expect(screen.getByTitle('Preview of Unassigned notice')).toHaveAttribute('src', '/preview/102');
   });
 
   it('exposes selected-document analysis from the real document list', async () => {
     renderWorkspace();
     await screen.findByRole('button', { name: 'View Unassigned notice' });
-    fireEvent.click(screen.getByText('Analyze documents'));
+    fireEvent.click(screen.getByRole('button', { name: 'Analyze documents' }));
     expect(await screen.findByText('Selected OCR excerpts may be sent to a configured provider.')).toBeInTheDocument();
     expect(screen.getByRole('checkbox', { name: /Select Unassigned notice \(#102\)/ })).toBeInTheDocument();
+  });
+
+  it('opens the unassigned review with the correspondent document preview', async () => {
+    renderWorkspace();
+    await screen.findByRole('button', { name: 'View Unassigned notice' });
+    fireEvent.click(screen.getByText('Documents not assigned to a series'));
+    const review = await screen.findByRole('region', { name: 'Documents not assigned to a series' });
+    expect(await within(review).findByRole('checkbox', { name: 'Select Unassigned notice' })).toBeInTheDocument();
+    expect(within(review).queryByRole('checkbox', { name: 'Select October statement' })).not.toBeInTheDocument();
+    fireEvent.click(within(review).getByRole('button', { name: 'View Unassigned notice' }));
+    expect(screen.getByTitle('Preview of Unassigned notice')).toHaveAttribute('src', '/preview/102');
+  });
+
+  it('shows only this correspondent’s linked Tyrion context and provides a scoped review link', async () => {
+    mocks.signals.mockResolvedValue([
+      { id: 'a', kind: 'accountStatementCandidate', active: true, display_hint: 'Checking', relationship: { source_correspondent_id: 1, safe_label: 'Harbor checking', expectation_ids: ['p1'] } },
+      { id: 'b', kind: 'recurringDocumentCandidate', active: true, display_hint: 'Other account', relationship: { source_correspondent_id: 2, expectation_ids: [] } },
+    ]);
+    renderWorkspace();
+    const relationships = await screen.findByRole('region', { name: 'Tyrion relationships' });
+    expect(await within(relationships).findByText(/Harbor checking · Account/)).toBeInTheDocument();
+    expect(within(relationships).queryByText(/Other account/)).not.toBeInTheDocument();
+    expect(within(relationships).getByRole('link', { name: /Review this correspondent/ })).toHaveAttribute('href', '/sources/1');
+    expect(mocks.signals).toHaveBeenCalledWith(false);
+  });
+
+  it('reports unavailable Tyrion relationships rather than an empty result', async () => {
+    mocks.signals.mockRejectedValue(new Error('Offline'));
+    renderWorkspace();
+    expect(await screen.findByText(/Relationships unavailable: Offline/)).toBeInTheDocument();
+    expect(screen.queryByText(/No associated Tyrion account or obligation/)).not.toBeInTheDocument();
   });
 
   it('reports unavailable coverage and document evidence instead of an empty success', async () => {
@@ -191,7 +224,7 @@ describe('Correspondent workspace', () => {
     expect(recorded).toHaveTextContent(/Transaction date .* Recorded/);
     expect(within(activity).getByText('Latest completed').closest('.activity-entry')).toHaveTextContent('Review notice');
     expect(within(activity).getByText('Cached Paperless PAID tag').closest('.activity-entry')).toHaveTextContent('latest refresh failed');
-    expect(within(activity).getByText(/Payment evidence is advisory and may be stale/)).toBeInTheDocument();
+    expect(within(activity).getByText(/Evidence may be stale or incomplete/)).toBeInTheDocument();
     fireEvent.click(within(activity).getByText('About this evidence'));
     expect(within(activity).getByText(/recorded matches do not complete an action/)).toBeVisible();
     expect(within(activity).getByText(/Document date is not necessarily the arrival date/)).toBeVisible();
@@ -227,9 +260,38 @@ describe('Correspondent workspace', () => {
     fireEvent.click(screen.getByRole('link', { name: 'Other correspondent' }));
     await screen.findByRole('heading', { name: 'Other Bank' });
     const activity = screen.getByRole('region', { name: 'Latest activity' });
-    expect(within(activity).getByText('Loading documents…')).toBeInTheDocument();
+    expect(within(screen.getByRole('region', { name: 'Recent documents' })).getByText('Loading recent documents…')).toBeInTheDocument();
     expect(within(activity).getByText('Loading action and payment evidence…')).toBeInTheDocument();
     expect(within(activity).queryByText('First source action')).not.toBeInTheDocument();
     expect(within(activity).queryByText('View First source document')).not.toBeInTheDocument();
+  });
+
+  it('links to correspondent-filtered documents and shows date and monitored-series summaries', async () => {
+    mocks.list.mockResolvedValue([{ ...source, lifecycle: 'active', disposition: 'expectations_configured' }]);
+    renderWorkspace();
+    await screen.findByRole('button', { name: 'View Unassigned notice' });
+    const overview = screen.getByRole('navigation', { name: 'Correspondent overview' });
+    expect(within(overview).getByRole('link', { name: /Documents/ })).toHaveAttribute('href', '/document-views?correspondent=1');
+    expect(within(overview).getByText(/Oct 2026.*Nov 2026/)).toBeInTheDocument();
+    expect(within(screen.getByRole('region', { name: 'Recent documents' })).getByRole('link', { name: 'View all documents' })).toHaveAttribute('href', '/document-views?correspondent=1');
+    expect(screen.getByText(/1 of 1 series monitored/)).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'View all documents in this series' })).toHaveAttribute('href', '/document-views?correspondent=1&series=s1');
+  });
+
+  it('surfaces a possible payment without claiming it is confirmed or completing an action', async () => {
+    mocks.activity.mockResolvedValue({
+      action: null, completed_action: null,
+      possible_payment: { action_id: 7, document_id: 101, status: 'pending', source: 'action_payment_check', transaction_date: '2026-11-01', observed_at: '2026-11-03T00:00:00' },
+      recorded_payment: null, paid_tag: null,
+    });
+    renderWorkspace();
+    const attention = await screen.findByRole('region', { name: 'Items needing attention' });
+    expect(await within(attention).findByText('Possible payment')).toBeInTheDocument();
+    expect(within(attention).getByText(/Unconfirmed/)).toBeInTheDocument();
+    expect(within(attention).getByRole('link', { name: 'Review payment action' })).toHaveAttribute('href', '/actions/7');
+    const seriesView = screen.getByRole('region', { name: 'Series' });
+    expect(await within(seriesView).findByText(/Possible payment \(unconfirmed\)/)).toBeInTheDocument();
+    expect(within(seriesView).getByRole('link', { name: 'Review action' })).toHaveAttribute('href', '/actions/7');
+    expect(mocks.post).not.toHaveBeenCalled();
   });
 });

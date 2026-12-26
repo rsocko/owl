@@ -504,4 +504,6 @@ const initialSource = initial.get('correspondent') || 'harbor';
 if (initial.get('route')==='source' && sources.some((s)=>s.id===initialSource)) {
   openSource(initialSource);
   if (['series','timeline','documents'].includes(initial.get('view'))) { sourceView=initial.get('view');renderSource(); }
+} else if (['attention','accounts'].includes(initial.get('route'))) {
+  route(initial.get('route'));
 }

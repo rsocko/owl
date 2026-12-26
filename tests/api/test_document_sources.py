@@ -3067,3 +3067,132 @@ def test_category_migrates_existing_source_without_losing_review_data(tmp_path) 
         assert other.get_source(42).category is None
     finally:
         other.close()
+
+
+def test_correspondent_metadata_is_local_validated_and_rejects_stale_updates(
+    client, app, mock_paperless, tmp_path
+) -> None:
+    _configure_database(app, tmp_path)
+    mock_paperless.list_correspondents.return_value = [{"id": 42, "name": "Example Bank"}]
+    assert client.post("/api/sources/sync").status_code == 200
+    before = client.get("/api/sources/42").json()
+    mock_paperless.reset_mock()
+    payload = {
+        "category": "Financial",
+        "website_url": "https://example.test/",
+        "icon": "lucide:landmark",
+        "expected_updated_at": before["updated_at"],
+    }
+    saved = client.put("/api/sources/42/metadata", json=payload)
+    assert saved.status_code == 200
+    assert saved.json()["website_url"] == "https://example.test/"
+    assert saved.json()["icon"] == "lucide:landmark"
+    assert saved.json()["category"] == "Financial"
+    stale = client.put("/api/sources/42/metadata", json={**payload, "category": "Other"})
+    assert stale.status_code == 409
+    assert client.get("/api/sources/42").json()["category"] == "Financial"
+    for url in (
+        "javascript:alert(1)",
+        "https://user:password@example.test/",
+        "https://exa mple.test",
+    ):
+        assert (
+            client.put("/api/sources/42/metadata", json={**payload, "website_url": url}).status_code
+            == 422
+        )
+    assert (
+        client.put(
+            "/api/sources/42/metadata", json={**payload, "icon": "https://example.test/icon.svg"}
+        ).status_code
+        == 422
+    )
+    assert not mock_paperless.mock_calls
+
+
+def test_correspondent_metadata_migrates_existing_sources(tmp_path) -> None:
+    path = tmp_path / "legacy-metadata.db"
+    db = SourceDatabase(path, "deployment-a")
+    db.sync_sources([{"id": 42, "name": "Existing"}])
+    db.close()
+    with sqlite3.connect(path) as connection:
+        connection.execute("ALTER TABLE document_sources DROP COLUMN website_url")
+        connection.execute("ALTER TABLE document_sources DROP COLUMN icon")
+        connection.execute("UPDATE document_source_schema_version SET version = 5")
+    db = SourceDatabase(path, "deployment-a")
+    try:
+        source = db.get_source(42)
+        assert source is not None
+        assert source.website_url is None and source.icon is None
+        assert source.current_name == "Existing"
+    finally:
+        db.close()
+
+
+def test_paperless_correspondent_settings_check_revision_and_write_gate(
+    client, app, mock_paperless, tmp_path
+) -> None:
+    _configure_database(app, tmp_path)
+    mock_paperless.list_correspondents.return_value = [{"id": 42, "name": "Example Bank"}]
+    assert client.post("/api/sources/sync").status_code == 200
+    fields = {
+        "id": 42,
+        "name": "Example Bank",
+        "match": "bank",
+        "matching_algorithm": 1,
+        "is_insensitive": True,
+    }
+    mock_paperless.get_correspondent.return_value = fields
+    app.state.hub_settings.write_to_paperless = False
+    response = client.get("/api/sources/42/paperless-settings")
+    assert response.status_code == 200
+    assert response.json()["writes_enabled"] is False
+    payload = {
+        key: fields[key] for key in ("name", "match", "matching_algorithm", "is_insensitive")
+    }
+    payload.update(name="New Name", expected_revision=response.json()["revision"])
+    assert client.put("/api/sources/42/paperless-settings", json=payload).status_code == 403
+    mock_paperless.update_correspondent.assert_not_awaited()
+    app.state.hub_settings.write_to_paperless = True
+    mock_paperless.get_correspondent.return_value = {**fields, "match": "changed elsewhere"}
+    assert client.put("/api/sources/42/paperless-settings", json=payload).status_code == 409
+    mock_paperless.update_correspondent.assert_not_awaited()
+    mock_paperless.get_correspondent.return_value = fields
+    mock_paperless.update_correspondent.return_value = {**fields, "name": "New Name"}
+    saved = client.put("/api/sources/42/paperless-settings", json=payload)
+    assert saved.status_code == 200, saved.text
+    mock_paperless.update_correspondent.assert_awaited_once_with(42, {"name": "New Name"})
+    assert client.get("/api/sources/42").json()["current_name"] == "New Name"
+
+
+def test_paperless_correspondent_reports_uncertain_write_and_invalid_response(
+    client, app, mock_paperless, tmp_path
+) -> None:
+    _configure_database(app, tmp_path)
+    mock_paperless.list_correspondents.return_value = [{"id": 42, "name": "Example Bank"}]
+    assert client.post("/api/sources/sync").status_code == 200
+    app.state.hub_settings.write_to_paperless = True
+    fields = {
+        "id": 42,
+        "name": "Example Bank",
+        "match": "",
+        "matching_algorithm": 6,
+        "is_insensitive": True,
+    }
+    mock_paperless.get_correspondent.return_value = fields
+    revision = client.get("/api/sources/42/paperless-settings").json()["revision"]
+    mock_paperless.update_correspondent.side_effect = httpx.ReadTimeout("timeout")
+    result = client.put(
+        "/api/sources/42/paperless-settings",
+        json={
+            "name": "Changed",
+            "match": "",
+            "matching_algorithm": 6,
+            "is_insensitive": True,
+            "expected_revision": revision,
+        },
+    )
+    assert result.status_code == 502
+    assert result.json()["error"]["code"] == "paperless_write_unconfirmed"
+    assert client.get("/api/sources/42").json()["current_name"] == "Example Bank"
+    mock_paperless.get_correspondent.return_value = {"id": 42, "name": "Incomplete"}
+    assert client.get("/api/sources/42/paperless-settings").status_code == 502

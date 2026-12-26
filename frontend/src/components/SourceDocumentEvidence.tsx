@@ -5,12 +5,13 @@ import { formatDate, type SourceDocument } from '../lib/documentSources';
 import './source-document-evidence.css';
 
 export function SourceDocumentList({
-  documents, selected, onToggle, onPreview,
+  documents, selected, onToggle, onPreview, getStatus,
 }: {
   documents: SourceDocument[];
   selected?: number[];
   onToggle?: (id: number) => void;
   onPreview: (document: SourceDocument) => void;
+  getStatus?: (document: SourceDocument) => string | undefined;
 }) {
   return (
     <div className="source-document-list">
@@ -30,6 +31,7 @@ export function SourceDocumentList({
             <small>{document.account_identifier_display
               ? `Account ${document.account_identifier_display} · ${document.account_identifier_source === 'extracted' ? 'from existing OCR' : 'stored metadata'}`
               : 'Account unresolved'} · Paperless #{document.id}</small>
+            {getStatus?.(document) ? <small>{getStatus(document)}</small> : null}
           </div>
           <button type="button" className="source-document-open" onClick={() => onPreview(document)}
             aria-label={`View document: ${document.title}`}>View</button>

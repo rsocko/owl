@@ -112,6 +112,27 @@ describe('DocumentBrowser', () => {
     await waitFor(() => expect(endpoints.documentViews.browseDocuments).toHaveBeenLastCalledWith('saved_view=7&search=electric&page=2'));
   });
 
+  it('keeps the series filter visible and prevents saving it as a Paperless view', async () => {
+    vi.mocked(endpoints.documentSources.series).mockResolvedValue([{ id: 's1', name: 'Checking' }]);
+    render(<MemoryRouter initialEntries={['/?correspondent=3&series=s1']}><DocumentBrowser /></MemoryRouter>);
+    expect(await screen.findByRole('button', { name: 'Clear series: Checking' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Save as view' })).toBeDisabled();
+    expect(screen.getByText(/cannot be saved in a Paperless view/)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Clear series: Checking' }));
+    await waitFor(() => expect(endpoints.documentViews.browseDocuments).toHaveBeenLastCalledWith('correspondent=3'));
+    expect(screen.getByRole('button', { name: 'Save as view' })).toBeEnabled();
+    expect(endpoints.documentViews.previewView).not.toHaveBeenCalled();
+  });
+
+  it('clears the series filter when changing correspondent', async () => {
+    vi.mocked(endpoints.documentSources.series).mockResolvedValue([{ id: 's1', name: 'Checking' }]);
+    render(<MemoryRouter initialEntries={['/?correspondent=3&series=s1']}><DocumentBrowser /></MemoryRouter>);
+    await screen.findByRole('button', { name: 'Clear series: Checking' });
+    fireEvent.change(screen.getByLabelText('Correspondent'), { target: { value: '' } });
+    await waitFor(() => expect(endpoints.documentViews.browseDocuments).toHaveBeenLastCalledWith(''));
+    expect(screen.queryByRole('button', { name: 'Clear series: Checking' })).not.toBeInTheDocument();
+  });
+
   it('switches views from the breadcrumb picker when the navigation rail is collapsed', async () => {
     render(<MemoryRouter><DocumentBrowser viewMetadata={{
       7: {

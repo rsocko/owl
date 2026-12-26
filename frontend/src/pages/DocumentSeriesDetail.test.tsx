@@ -13,11 +13,13 @@ const mocks = vi.hoisted(() => ({
   addSeriesMembers: vi.fn(),
   previewSeriesCorrection: vi.fn(),
   applySeriesCorrection: vi.fn(),
+  periods: vi.fn(),
 }));
 
 vi.mock('../lib/api', () => ({
   endpoints: {
     documentSources: mocks,
+    coverage: { seriesPeriods: mocks.periods },
     statements: {
       documentPreview: (id: string) => `/preview/${id}`,
       documentThumb: (id: string) => `/thumb/${id}`,
@@ -56,6 +58,7 @@ describe('DocumentSeriesDetail', () => {
       can_apply: true,
     }));
     mocks.applySeriesCorrection.mockReset().mockResolvedValue({});
+    mocks.periods.mockReset().mockResolvedValue([]);
   });
 
   it('previews removal before applying it without rewriting expectation policy', async () => {
@@ -127,5 +130,19 @@ describe('DocumentSeriesDetail', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Add 1 selected documents' }));
     await waitFor(() => expect(mocks.addSeriesMembers).toHaveBeenCalledWith('series-a', [4]));
     expect(mocks.updateExpectation).not.toHaveBeenCalled();
+  });
+
+  it('shows actual period document counts with links to coverage and filtered documents', async () => {
+    mocks.periods.mockResolvedValue([
+      { id: 'period-1', period_key: '2026-01', expectation_name: 'Monthly checking', due_start: '2026-01-01', state: 'missing', period_document_ids: [] },
+      { id: 'period-2', period_key: '2026-02', expectation_name: 'Monthly checking', due_start: '2026-02-01', state: 'fulfilled', period_document_ids: [1, 2] },
+    ]);
+    render(<MemoryRouter initialEntries={['/coverage/series/series-a']}><Routes>
+      <Route path="/coverage/series/:seriesId" element={<DocumentSeriesDetail />} />
+    </Routes></MemoryRouter>);
+    const period = await screen.findByRole('link', { name: /2026-02.*2 associated documents/ });
+    expect(period).toHaveAttribute('href', '/coverage?occurrence=period-2');
+    expect(screen.getByRole('link', { name: /2026-01.*missing.*0 associated documents/i })).toHaveAttribute('href', '/coverage?occurrence=period-1');
+    expect(screen.getByRole('link', { name: 'View all documents in this series' })).toHaveAttribute('href', '/document-views?correspondent=42&series=series-a');
   });
 });

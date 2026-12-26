@@ -4,7 +4,7 @@ import { Link, useParams } from 'react-router-dom';
 import { Button, Toast } from '../components/ui';
 import { SourceDocumentInspector, SourceDocumentList } from '../components/SourceDocumentEvidence';
 import { endpoints } from '../lib/api';
-import { humanize, type DocumentExpectation, type DocumentSeries, type SourceDocument } from '../lib/documentSources';
+import { humanize, type CoveragePeriodReview, type DocumentExpectation, type DocumentSeries, type SourceDocument } from '../lib/documentSources';
 import '../styles/document-coverage.css';
 
 function message(error: unknown): string {
@@ -49,6 +49,9 @@ export default function DocumentSeriesDetail() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [toast, setToast] = useState<string | null>(null);
+  const [periods, setPeriods] = useState<CoveragePeriodReview[] | null>(null);
+  const [periodError, setPeriodError] = useState<string | null>(null);
+  const [periodRevision, setPeriodRevision] = useState(0);
 
   const load = useCallback(async () => {
     setError(null);
@@ -76,6 +79,20 @@ export default function DocumentSeriesDetail() {
   }, [seriesId]);
   useEffect(() => { void load(); }, [load]);
   useEffect(() => { if (correctionPreview) correctionPreviewRef.current?.focus(); }, [correctionPreview]);
+  useEffect(() => {
+    let active = true;
+    const now = new Date();
+    const today = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+    const start = `${now.getFullYear() - 1}-${String(now.getMonth() + 1).padStart(2, '0')}-01`;
+    setPeriods(null);
+    setPeriodError(null);
+    void endpoints.coverage.seriesPeriods(seriesId, today, start, today).then((result) => {
+      if (active) setPeriods(result);
+    }).catch((reason: unknown) => {
+      if (active) setPeriodError(reason instanceof Error ? reason.message : 'Coverage periods could not be loaded.');
+    });
+    return () => { active = false; };
+  }, [seriesId, periodRevision]);
 
   const attached = useMemo(() => expectations.filter((item) => item.series_id === seriesId), [expectations, seriesId]);
   const otherSeries = useMemo(() => allSeries.filter((item) => item.id !== seriesId && item.source_correspondent_id === series?.source_correspondent_id), [allSeries, series, seriesId]);
@@ -98,6 +115,7 @@ export default function DocumentSeriesDetail() {
       setAdding([]);
       setToast('Selected documents added. Existing members and expectation policy were preserved.');
       await load();
+      setPeriodRevision((value) => value + 1);
     } catch (requestError) {
       setError(message(requestError));
     } finally {
@@ -140,6 +158,7 @@ export default function DocumentSeriesDetail() {
       setSelected([]);
       setToast('Membership updated. Unaffected period matches and monitoring policies were preserved.');
       await load();
+      setPeriodRevision((value) => value + 1);
     } catch (requestError) {
       setError(message(requestError));
     } finally {
@@ -161,6 +180,16 @@ export default function DocumentSeriesDetail() {
         <strong>Membership and policy are separate</strong>
         <p>Preview membership changes before applying them. Period assignments and monitoring policy are separate from membership.</p>
         <span>{attached.length ? `${attached.length} expectation${attached.length === 1 ? '' : 's'} reference this series` : 'No expectation currently references this series'}</span>
+      </section>
+      <section className="series-coverage-periods" aria-label="Series coverage periods">
+        <h2>Coverage periods</h2>
+        <p>Past year through today. Open a period to inspect its evidence; series membership does not confirm coverage.</p>
+        <Link to={`/document-views?correspondent=${series.source_correspondent_id}&series=${encodeURIComponent(series.id)}`}>View all documents in this series</Link>
+        {periodError ? <p role="alert">Coverage unavailable: {periodError} <Button onClick={() => setPeriodRevision((value) => value + 1)}>Retry coverage</Button></p> : periods === null ? <p role="status">Loading coverage periods…</p> : periods.length === 0 ? <p>No evaluated periods in this window. Check the series schedule or monitoring settings.</p> :
+          <ul>{[...periods].sort((a, b) => b.due_start.localeCompare(a.due_start) || a.expectation_name.localeCompare(b.expectation_name)).map((period) =>
+            <li key={period.id}><Link to={`/coverage?occurrence=${encodeURIComponent(period.id)}`}>
+              <strong>{period.period_key}</strong><span>{period.expectation_name}</span><span>{humanize(period.state)}</span><span>{period.period_document_ids.length} associated document{period.period_document_ids.length === 1 ? '' : 's'}</span>
+            </Link></li>)}</ul>}
       </section>
       {error ? <div className="coverage-inline-error" role="alert">{error}</div> : null}
       {correctionPreview ? (

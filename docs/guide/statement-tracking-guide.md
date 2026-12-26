@@ -188,6 +188,31 @@ This also applies to an excluded document in a confirmed series: unlike
 deterministic analysis, AI cannot constrain proposals to its existing series.
 Neither rejection nor restoration changes confirmed membership.
 
+On a correspondent's overview, **Documents not assigned to a series** lets
+you preview documents, add selected documents to an existing series, or mark
+them not recurring. You can undo each saved decision, including earlier
+source-review decisions, from the same panel. A not-recurring decision is
+specific to the document; it does not automatically exclude similar future
+documents. Assigning a document does not confirm a covered period. Review
+coverage separately, and restore all applicable exclusions before using that
+document in AI analysis.
+
+The correspondent overview links to recent document previews, filtered document
+views, series, coverage, and associated Tyrion signals. A series page shows
+the past year's evaluated periods and their associated document counts; open
+a period in Coverage to inspect evidence and confirm it. Series membership
+alone is not a period confirmation. A series filter cannot be saved as a
+Paperless view because Paperless does not store OWL series membership.
+
+Correspondent settings combine OWL's category, website, and icon with
+Paperless's name and automatic-matching settings. Paperless changes require
+write access and a fresh settings revision; another writer can still change
+Paperless between OWL's check and the update. If a save cannot be confirmed,
+reload the affected settings before trying again. The icon picker contacts
+public providers only after you choose to continue; do not enter private data
+in its search. OWL currently saves Lucide icons and emoji, but does not support
+custom icon uploads or automatic website lookup.
+
 ### Covered-date evidence
 
 OWL can extract advisory covered dates from Paperless date custom fields named
