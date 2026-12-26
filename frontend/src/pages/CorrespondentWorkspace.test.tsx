@@ -1,0 +1,235 @@
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { Link, MemoryRouter, Route, Routes } from 'react-router-dom';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import CorrespondentWorkspace from './CorrespondentWorkspace';
+
+const mocks = vi.hoisted(() => ({ list: vi.fn(), series: vi.fn(), expectations: vi.fn(), documents: vi.fn(), activity: vi.fn(), coverage: vi.fn(), get: vi.fn(), post: vi.fn(), setCategory: vi.fn(), getSource: vi.fn(), eligibility: vi.fn(), setDisposition: vi.fn(), reopen: vi.fn() }));
+vi.mock('../lib/api', () => ({ endpoints: {
+  documentSources: { list: mocks.list, series: mocks.series, expectations: mocks.expectations, documents: mocks.documents, activity: mocks.activity, setCategory: mocks.setCategory, get: mocks.getSource, coverageEligibility: mocks.eligibility, setDisposition: mocks.setDisposition, reopen: mocks.reopen },
+  coverage: { list: mocks.coverage },
+  statements: { documentThumb: (id: string) => `/thumb/${id}`, documentPreview: (id: string) => `/preview/${id}` },
+}, api: { get: mocks.get, post: mocks.post } }));
+const source = { correspondent_id: 1, current_name: 'Harbor Bank', review_state: 'needs_review', disposition: null, aliases: [], reopen_reasons: ['new_document'], last_evidence_at: '2026-10-10', updated_at: '2026-10-10T00:00:00Z' };
+const series = { id: 's1', source_correspondent_id: 1, name: 'Checking', kind: 'statement', discriminator: '4821', document_ids: [101] };
+const policies = [
+  { id: 'p1', source_correspondent_id: 1, series_id: 's1', name: 'Monthly statement', status: 'confirmed', cadence: { frequency: 'monthly' }, monitoring_mode: 'presence', expectation_mode: 'recurring', updated_at: '2026-10-10T00:00:00Z' },
+  { id: 'p2', source_correspondent_id: 1, series_id: 's1', name: 'Annual statement', status: 'suggested', cadence: { frequency: 'annual' }, monitoring_mode: 'none', expectation_mode: 'recurring', updated_at: '2026-10-10T00:00:00Z' },
+  { id: 'p3', source_correspondent_id: 1, series_id: null, name: 'Standalone notice', status: 'confirmed', expectation_mode: 'one_off', monitoring_mode: 'deadline', updated_at: '2026-10-10T00:00:00Z' },
+];
+const occurrences = [
+  { id: 'o1', expectation_id: 'p1', source_correspondent_id: 1, source_name: 'Harbor Bank', expectation_name: 'Monthly statement', state: 'missing', kind: 'statement', importance: 'routine', period_key: '2026-10', due_start: '2026-10-01', due_end: '2026-10-31' },
+  { id: 'o2', expectation_id: 'p1', source_correspondent_id: 1, source_name: 'Harbor Bank', expectation_name: 'Monthly statement', state: 'fulfilled', kind: 'statement', importance: 'routine', period_key: '2026-09', due_start: '2026-09-01', due_end: '2026-09-30' },
+];
+function renderWorkspace(path = '/correspondents-home/1') {
+  return render(<MemoryRouter initialEntries={[path]}><Routes><Route path="/correspondents-home/:correspondentId" element={<CorrespondentWorkspace />} /></Routes></MemoryRouter>);
+}
+beforeEach(() => {
+  mocks.list.mockReset().mockResolvedValue([source]);
+  mocks.series.mockReset().mockResolvedValue([series]);
+  mocks.expectations.mockReset().mockResolvedValue(policies);
+  mocks.coverage.mockReset().mockResolvedValue(occurrences);
+  mocks.get.mockReset().mockImplementation((path: string) => Promise.resolve(path.includes('ai-disclosure') ? { disclosure: 'Selected OCR excerpts may be sent to a configured provider.' } : []));
+  mocks.setCategory.mockReset();
+  mocks.getSource.mockReset().mockResolvedValue(source);
+  mocks.eligibility.mockReset().mockImplementation((id: string) => Promise.resolve({ eligible: id !== 'p2' }));
+  mocks.setDisposition.mockReset().mockResolvedValue({ ...source, disposition: 'no_series_expected', review_state: 'resolved' });
+  mocks.reopen.mockReset().mockResolvedValue({ ...source, disposition: null });
+  mocks.activity.mockReset().mockResolvedValue({ action: null, completed_action: null, possible_payment: null, recorded_payment: null });
+  mocks.documents.mockReset().mockResolvedValue([
+    { id: 101, title: 'October statement', created: '2026-10-31', document_type: 'Statement', tags: [] },
+    { id: 102, title: 'Unassigned notice', created: '2026-11-01', document_type: 'Notice', tags: [] },
+  ]);
+});
+
+describe('Correspondent workspace', () => {
+  it('previews all monitoring impacts including one-time items before confirming a source decision', async () => {
+    renderWorkspace();
+    await screen.findByRole('heading', { name: 'Harbor Bank' });
+    const lifecycle = screen.getByRole('region', { name: 'Correspondent decision' });
+    fireEvent.click(within(lifecycle).getByRole('button', { name: 'Review source decision' }));
+    fireEvent.change(within(lifecycle).getByLabelText('Decision'), { target: { value: 'no_series_expected' } });
+    fireEvent.change(within(lifecycle).getByLabelText('Review note'), { target: { value: 'No further statements' } });
+    expect(mocks.setDisposition).not.toHaveBeenCalled();
+    fireEvent.click(within(lifecycle).getByRole('button', { name: 'Preview impact' }));
+    const preview = await within(lifecycle).findByLabelText('Decision impact preview');
+    expect(within(preview).getByText(/2 currently eligible schedules will stop monitoring/)).toBeInTheDocument();
+    expect(within(preview).getByText(/Standalone notice/).closest('li')).toHaveTextContent('One Off');
+    expect(mocks.setDisposition).not.toHaveBeenCalled();
+    fireEvent.click(within(preview).getByRole('button', { name: 'Confirm decision' }));
+    await waitFor(() => expect(mocks.setDisposition).toHaveBeenCalledWith(1, {
+      disposition: 'no_series_expected', waiting_revisit_date: null, notes: 'No further statements',
+      if_unchanged: { source_updated_at: source.updated_at, expectations: policies.map((item) => ({ id: item.id, updated_at: item.updated_at })) },
+    }));
+  });
+
+  it('preserves note and revisit input on a stale preview failure and requires a new preview', async () => {
+    mocks.setDisposition.mockRejectedValue(new Error('Source or schedules changed since preview.'));
+    renderWorkspace();
+    await screen.findByRole('heading', { name: 'Harbor Bank' });
+    const lifecycle = screen.getByRole('region', { name: 'Correspondent decision' });
+    fireEvent.click(within(lifecycle).getByRole('button', { name: 'Review source decision' }));
+    fireEvent.change(within(lifecycle).getByLabelText('Decision'), { target: { value: 'waiting_for_history' } });
+    fireEvent.change(within(lifecycle).getByLabelText('Revisit date'), { target: { value: '2027-01-01' } });
+    fireEvent.change(within(lifecycle).getByLabelText('Review note'), { target: { value: 'Review later' } });
+    fireEvent.click(within(lifecycle).getByRole('button', { name: 'Preview impact' }));
+    fireEvent.click(await within(lifecycle).findByRole('button', { name: 'Confirm decision' }));
+    expect(await within(lifecycle).findByRole('alert')).toHaveTextContent(/preview again/i);
+    expect(within(lifecycle).getByLabelText('Revisit date')).toHaveValue('2027-01-01');
+    expect(within(lifecycle).getByLabelText('Review note')).toHaveValue('Review later');
+    expect(within(lifecycle).queryByRole('button', { name: 'Confirm decision' })).not.toBeInTheDocument();
+  });
+
+  it('requires confirmation to clear no-series and explains monitoring remains off', async () => {
+    const stopped = { ...source, disposition: 'no_series_expected', review_state: 'resolved' };
+    mocks.list.mockResolvedValue([stopped]);
+    renderWorkspace();
+    await screen.findByRole('heading', { name: 'Harbor Bank' });
+    const lifecycle = screen.getByRole('region', { name: 'Correspondent decision' });
+    fireEvent.click(within(lifecycle).getByRole('button', { name: 'Clear no-series decision' }));
+    expect(within(lifecycle).getByText(/monitoring stays off/)).toBeInTheDocument();
+    expect(mocks.reopen).not.toHaveBeenCalled();
+    fireEvent.click(within(lifecycle).getByRole('button', { name: 'Confirm reopen' }));
+    await waitFor(() => expect(mocks.reopen).toHaveBeenCalledWith(1, { reason: 'manual', detail: 'Operator reopened source review.', clear_no_series_expected: true }));
+  });
+
+  it('edits and clears the OWL-only category explicitly, preserving input on failure', async () => {
+    mocks.setCategory.mockRejectedValueOnce(new Error('Offline')).mockResolvedValueOnce({ ...source, category: 'Utilities' }).mockResolvedValueOnce({ ...source, category: null });
+    renderWorkspace();
+    await screen.findByRole('heading', { name: 'Harbor Bank' });
+    const category = screen.getByRole('region', { name: 'Correspondent category' });
+    expect(within(category).getByText('Uncategorized')).toBeInTheDocument();
+    fireEvent.click(within(category).getByRole('button', { name: 'Edit category' }));
+    expect(within(category).getByText(/Paperless tags and documents are not changed/)).toBeInTheDocument();
+    fireEvent.change(within(category).getByLabelText('OWL category'), { target: { value: 'Utilities' } });
+    expect(mocks.setCategory).not.toHaveBeenCalled();
+    fireEvent.click(within(category).getByRole('button', { name: 'Save category' }));
+    expect(await within(category).findByRole('alert')).toHaveTextContent('Offline');
+    expect(within(category).getByLabelText('OWL category')).toHaveValue('Utilities');
+    fireEvent.click(within(category).getByRole('button', { name: 'Save category' }));
+    expect(await within(category).findByText('Utilities')).toBeInTheDocument();
+    expect(mocks.setCategory).toHaveBeenLastCalledWith(1, 'Utilities');
+    fireEvent.click(within(category).getByRole('button', { name: 'Edit category' }));
+    fireEvent.change(within(category).getByLabelText('OWL category'), { target: { value: '' } });
+    fireEvent.click(within(category).getByRole('button', { name: 'Save category' }));
+    expect(await within(category).findByText('Uncategorized')).toBeInTheDocument();
+    expect(mocks.setCategory).toHaveBeenLastCalledWith(1, null);
+  });
+
+  it('shows source and series attention and preserves each schedule separately', async () => {
+    renderWorkspace();
+    expect(await screen.findByRole('heading', { name: 'Harbor Bank' })).toBeInTheDocument();
+    const attention = screen.getByRole('region', { name: 'Items needing attention' });
+    expect(within(attention).getByText(/Checking · Monthly statement · 2026-10/)).toBeInTheDocument();
+    expect(within(attention).getByRole('link', { name: 'Inspect Monthly statement · 2026-10' })).toHaveAttribute('href', '/coverage?occurrence=o1');
+    expect(within(attention).getByRole('link', { name: 'Review Annual statement' })).toHaveAttribute('href', '/coverage/series/s1/settings');
+    expect(within(attention).getByRole('link', { name: 'Review Standalone notice' })).toHaveAttribute('href', '/sources/1/series/review/p3');
+    expect(await screen.findByRole('button', { name: 'View Unassigned notice' })).toBeInTheDocument();
+  });
+
+  it('surfaces anchor reviews, unscheduled series and pending period proposals locally', async () => {
+    mocks.series.mockResolvedValue([series, { ...series, id: 's2', name: 'Savings' }]);
+    mocks.expectations.mockResolvedValue([{ ...policies[0], schedule_review_required: true }]);
+    mocks.coverage.mockResolvedValue([{ ...occurrences[0], pending_document_id: 102 }]);
+    renderWorkspace();
+    const attention = await screen.findByRole('region', { name: 'Items needing attention' });
+    expect(within(attention).getByText(/Needs schedule review/)).toBeInTheDocument();
+    expect(within(attention).getByRole('link', { name: 'Review Monthly statement' })).toHaveAttribute('href', '/coverage/series/s1/settings');
+    expect(within(attention).getByRole('link', { name: 'Configure Savings' })).toHaveAttribute('href', '/coverage/series/s2/settings');
+    expect(within(attention).getByText(/Pending proposal: Paperless #102/)).toBeInTheDocument();
+  });
+
+  it('shows actual periods and allows real document previews', async () => {
+    renderWorkspace();
+    await screen.findByRole('heading', { name: 'Harbor Bank' });
+    fireEvent.click(screen.getByRole('button', { name: 'Timeline' }));
+    const timeline = screen.getByRole('region', { name: 'Coverage timeline' });
+    expect(within(timeline).getByText('2026-09')).toBeInTheDocument();
+    expect(within(timeline).getByText('2026-10')).toBeInTheDocument();
+    expect(within(timeline).getAllByText('No evaluated periods returned for this schedule.')).toHaveLength(2);
+    fireEvent.click(screen.getByRole('button', { name: 'All documents' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'View document: Unassigned notice' }));
+    expect(screen.getByTitle('Preview of Unassigned notice')).toHaveAttribute('src', '/preview/102');
+  });
+
+  it('exposes selected-document analysis from the real document list', async () => {
+    renderWorkspace();
+    await screen.findByRole('button', { name: 'View Unassigned notice' });
+    fireEvent.click(screen.getByText('Analyze documents'));
+    expect(await screen.findByText('Selected OCR excerpts may be sent to a configured provider.')).toBeInTheDocument();
+    expect(screen.getByRole('checkbox', { name: /Select Unassigned notice \(#102\)/ })).toBeInTheDocument();
+  });
+
+  it('reports unavailable coverage and document evidence instead of an empty success', async () => {
+    mocks.coverage.mockRejectedValue(new Error('Coverage offline'));
+    mocks.documents.mockRejectedValue(new Error('Paperless offline'));
+    renderWorkspace();
+    expect(await screen.findByText(/Coverage offline/)).toBeInTheDocument();
+    expect(await screen.findByText(/Paperless offline/)).toBeInTheDocument();
+    expect(screen.getByText('Coverage unavailable.')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Timeline' }));
+    expect(screen.getByText('Coverage timeline unavailable.')).toBeInTheDocument();
+  });
+
+  it('distinguishes candidate and recorded payment evidence from completed actions', async () => {
+    mocks.activity.mockResolvedValue({
+      action: { action_id: 7, document_id: 101, title: 'Pay bill', action_type: 'PAY', status: 'pending', observed_at: '2026-11-03T00:00:00' },
+      completed_action: { action_id: 8, document_id: 102, title: 'Review notice', action_type: 'REVIEW', status: 'completed', observed_at: '2026-11-02T00:00:00' },
+      possible_payment: { action_id: 7, document_id: 101, status: 'pending', source: 'action_payment_check', transaction_date: '2026-11-01', observed_at: '2026-11-03T00:00:00' },
+      recorded_payment: { action_id: null, document_id: 102, status: 'posted', source: 'document_payment_check', transaction_date: '2026-10-29', observed_at: '2026-11-04T00:00:00' },
+      paid_tag: { document_id: 101, observed_at: '2026-11-04T00:00:00', refresh_failed: true },
+    });
+    renderWorkspace();
+    const activity = await screen.findByRole('region', { name: 'Latest activity' });
+    const possible = (await within(activity).findByText('Possible payment')).closest('.activity-entry');
+    expect(possible).toHaveTextContent('Pending transaction');
+    expect(possible).toHaveTextContent('action payment check');
+    expect(possible).toHaveTextContent('document #101');
+    expect(possible).toHaveTextContent(/Transaction date .* Observed/);
+    const recorded = within(activity).getByText('Recorded match').closest('.activity-entry');
+    expect(recorded).toHaveTextContent('Posted transaction');
+    expect(recorded).toHaveTextContent('document payment check');
+    expect(recorded).toHaveTextContent(/Transaction date .* Recorded/);
+    expect(within(activity).getByText('Latest completed').closest('.activity-entry')).toHaveTextContent('Review notice');
+    expect(within(activity).getByText('Cached Paperless PAID tag').closest('.activity-entry')).toHaveTextContent('latest refresh failed');
+    expect(within(activity).getByText(/Payment evidence is advisory and may be stale/)).toBeInTheDocument();
+    fireEvent.click(within(activity).getByText('About this evidence'));
+    expect(within(activity).getByText(/recorded matches do not complete an action/)).toBeVisible();
+    expect(within(activity).getByText(/Document date is not necessarily the arrival date/)).toBeVisible();
+    expect(within(activity).getByRole('link', { name: 'Review action' })).toHaveAttribute('href', '/actions/7');
+    fireEvent.click(within(activity).getByRole('button', { name: 'View document #102 for recorded match' }));
+    expect(screen.getByTitle('Preview of Unassigned notice')).toHaveAttribute('src', '/preview/102');
+  });
+
+  it('reports activity failure and retries rather than displaying absence', async () => {
+    mocks.activity.mockRejectedValueOnce(new Error('Offline')).mockResolvedValueOnce({ action: null, completed_action: null, possible_payment: null, recorded_payment: null });
+    renderWorkspace();
+    expect(await screen.findByText(/Action and payment evidence unavailable: Offline/)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Retry activity' }));
+    expect((await screen.findByText('Possible payment')).closest('.activity-entry')).toHaveTextContent('No evidence returned');
+    expect(mocks.activity).toHaveBeenCalledWith(1);
+  });
+
+  it('does not show the previous correspondent’s evidence while the next source loads', async () => {
+    mocks.list.mockResolvedValue([source, { ...source, correspondent_id: 2, current_name: 'Other Bank' }]);
+    mocks.documents.mockImplementation((id: number) => id === 1
+      ? Promise.resolve([{ id: 101, title: 'First source document', created: '2026-10-31', tags: [] }])
+      : new Promise(() => {}));
+    mocks.activity.mockImplementation((id: number) => id === 1 ? Promise.resolve({
+      action: { action_id: 7, document_id: 101, title: 'First source action', action_type: 'PAY', status: 'pending', observed_at: '2026-11-03T00:00:00' },
+      completed_action: null, possible_payment: null, recorded_payment: null, paid_tag: null,
+    }) : new Promise(() => {}));
+    render(<MemoryRouter initialEntries={['/correspondents-home/1']}>
+      <Link to="/correspondents-home/2">Other correspondent</Link>
+      <Routes><Route path="/correspondents-home/:correspondentId" element={<CorrespondentWorkspace />} /></Routes>
+    </MemoryRouter>);
+    await screen.findByRole('button', { name: 'View First source document' });
+    await screen.findByRole('link', { name: 'First source action' });
+    fireEvent.click(screen.getByRole('link', { name: 'Other correspondent' }));
+    await screen.findByRole('heading', { name: 'Other Bank' });
+    const activity = screen.getByRole('region', { name: 'Latest activity' });
+    expect(within(activity).getByText('Loading documents…')).toBeInTheDocument();
+    expect(within(activity).getByText('Loading action and payment evidence…')).toBeInTheDocument();
+    expect(within(activity).queryByText('First source action')).not.toBeInTheDocument();
+    expect(within(activity).queryByText('View First source document')).not.toBeInTheDocument();
+  });
+});

@@ -1,5 +1,5 @@
 import { ArrowLeft, Merge, Scissors, Trash2 } from 'lucide-react';
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { Button, Toast } from '../components/ui';
 import { SourceDocumentInspector, SourceDocumentList } from '../components/SourceDocumentEvidence';
@@ -10,6 +10,24 @@ import '../styles/document-coverage.css';
 function message(error: unknown): string {
   return error instanceof Error ? error.message : 'The series membership change could not be saved.';
 }
+
+type Correction = {
+  operation: 'remove' | 'move' | 'split' | 'merge';
+  document_ids: number[];
+  target_series_id?: string | null;
+  new_series_name?: string | null;
+};
+type CorrectionPreview = {
+  correction: Correction;
+  source: DocumentSeries;
+  target: DocumentSeries | null;
+  source_members: { document_id: number; period_key: string | null }[];
+  target_members: { document_id: number; period_key: string | null }[];
+  expectations: { id: string; series_id: string; name: string; status: string }[];
+  affected_matches: { document_id: number; document_date: string | null; period_key: string }[];
+  affected_schedule_matches: { expectation_id: string; expectation_name: string; expectation_status: string; document_id: number; document_date: string | null; period_key: string }[];
+  can_apply: boolean;
+};
 
 export default function DocumentSeriesDetail() {
   const { seriesId = '' } = useParams();
@@ -24,6 +42,9 @@ export default function DocumentSeriesDetail() {
   const [search, setSearch] = useState('');
   const [visibleLimit, setVisibleLimit] = useState(20);
   const [preview, setPreview] = useState<SourceDocument | null>(null);
+  const [correctionPreview, setCorrectionPreview] = useState<CorrectionPreview | null>(null);
+  const correctionPreviewRef = useRef<HTMLElement>(null);
+  const [resolutions, setResolutions] = useState<Record<string, 'unmatch' | 'move'>>({});
   const [documentsLoading, setDocumentsLoading] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -54,6 +75,7 @@ export default function DocumentSeriesDetail() {
     }
   }, [seriesId]);
   useEffect(() => { void load(); }, [load]);
+  useEffect(() => { if (correctionPreview) correctionPreviewRef.current?.focus(); }, [correctionPreview]);
 
   const attached = useMemo(() => expectations.filter((item) => item.series_id === seriesId), [expectations, seriesId]);
   const otherSeries = useMemo(() => allSeries.filter((item) => item.id !== seriesId && item.source_correspondent_id === series?.source_correspondent_id), [allSeries, series, seriesId]);
@@ -83,13 +105,14 @@ export default function DocumentSeriesDetail() {
     }
   };
 
-  const saveMembers = async (documentIds: number[], success: string) => {
+  const prepareCorrection = async (correction: Correction) => {
     setBusy(true);
+    setError(null);
+    setCorrectionPreview(null);
     try {
-      await endpoints.documentSources.updateSeries(seriesId, { document_ids: documentIds });
-      setSelected([]);
-      setToast(success);
-      await load();
+      const result = await endpoints.documentSources.previewSeriesCorrection(seriesId, correction) as CorrectionPreview;
+      setCorrectionPreview(result);
+      setResolutions({});
     } catch (requestError) {
       setError(message(requestError));
     } finally {
@@ -97,41 +120,25 @@ export default function DocumentSeriesDetail() {
     }
   };
 
-  const split = async () => {
-    if (!series || !newName.trim() || selected.length === 0) return;
+  const applyCorrection = async () => {
+    if (!correctionPreview) return;
     setBusy(true);
+    setError(null);
     try {
-      await endpoints.documentSources.createSeries({
-        source_correspondent_id: series.source_correspondent_id,
-        name: newName.trim(),
-        kind: series.kind,
-        document_ids: selected,
+      await endpoints.documentSources.applySeriesCorrection(seriesId, {
+        correction: correctionPreview.correction,
+        preview: correctionPreview,
+        resolutions: [...correctionPreview.affected_matches.map((item) => ({
+          document_id: item.document_id, action: resolutions[`legacy:${item.document_id}`],
+        })), ...correctionPreview.affected_schedule_matches.map((item) => ({
+          document_id: item.document_id, expectation_id: item.expectation_id,
+          period_key: item.period_key, action: resolutions[JSON.stringify([item.expectation_id, item.period_key, item.document_id])],
+        }))],
       });
-      await endpoints.documentSources.updateSeries(series.id, {
-        document_ids: series.document_ids.filter((id) => !selected.includes(id)),
-      });
+      setCorrectionPreview(null);
       setNewName('');
       setSelected([]);
-      setToast('Series split saved. Expectation policy was not changed.');
-      await load();
-    } catch (requestError) {
-      setError(message(requestError));
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  const merge = async () => {
-    if (!series || !targetId) return;
-    const target = allSeries.find((item) => item.id === targetId);
-    if (!target) return;
-    setBusy(true);
-    try {
-      await endpoints.documentSources.updateSeries(target.id, {
-        document_ids: Array.from(new Set([...target.document_ids, ...series.document_ids])),
-      });
-      await endpoints.documentSources.updateSeries(series.id, { document_ids: [] });
-      setToast('Membership merged into the selected series. Expectation policy was not changed.');
+      setToast('Membership updated. Unaffected period matches and monitoring policies were preserved.');
       await load();
     } catch (requestError) {
       setError(message(requestError));
@@ -148,14 +155,65 @@ export default function DocumentSeriesDetail() {
       <Link to="/coverage" className="coverage-text-link"><ArrowLeft /> Back to Document Coverage</Link>
       <header>
         <div><h1>{series.name}</h1><p>{humanize(series.kind)} series · membership revision {series.membership_revision}</p></div>
-        <Link className="coverage-primary-link" to={`/sources/${series.source_correspondent_id}/expectations/new`}>Configure monitoring policy</Link>
+        <Link className="coverage-primary-link" to={`/coverage/series/${series.id}/settings`}>Series settings</Link>
       </header>
       <section className="series-policy-boundary">
         <strong>Membership and policy are separate</strong>
-        <p>Add, remove, split, merge, or reassign documents here. These corrections recalculate coverage but never silently change cadence, importance, recognition, or acquisition policy.</p>
+        <p>Preview membership changes before applying them. Period assignments and monitoring policy are separate from membership.</p>
         <span>{attached.length ? `${attached.length} expectation${attached.length === 1 ? '' : 's'} reference this series` : 'No expectation currently references this series'}</span>
       </section>
       {error ? <div className="coverage-inline-error" role="alert">{error}</div> : null}
+      {correctionPreview ? (
+        <section ref={correctionPreviewRef} tabIndex={-1} className="series-policy-boundary series-correction-preview" aria-label="Membership correction preview">
+          <h2>Review membership change</h2>
+          <p>{humanize(correctionPreview.correction.operation)} {correctionPreview.correction.document_ids.length} document{correctionPreview.correction.document_ids.length === 1 ? '' : 's'}
+            {correctionPreview.target ? ` to ${correctionPreview.target.name}` : correctionPreview.correction.new_series_name ? ` to new series ${correctionPreview.correction.new_series_name}` : ''}.
+            {' '}{correctionPreview.source_members.length - correctionPreview.correction.document_ids.length} {correctionPreview.source_members.length - correctionPreview.correction.document_ids.length === 1 ? 'member remains' : 'members remain'} in {correctionPreview.source.name}.</p>
+          <ul>{correctionPreview.correction.document_ids.map((id) => <li key={id}>{documents.find((document) => document.id === id)?.title ?? `Document #${id}`}</li>)}</ul>
+          {correctionPreview.expectations.length ? <div><p>Monitoring policies stay attached to their current series. Coverage may change when a match is cleared.</p>
+            <ul>{correctionPreview.expectations.map((item) => <li key={item.id}>{item.name} ({item.status}) — {item.series_id === correctionPreview.source.id ? correctionPreview.source.name : correctionPreview.target?.name}</li>)}</ul>
+          </div> : null}
+          {correctionPreview.affected_schedule_matches.length ? (
+            <div><strong>Resolve each affected schedule match</strong>
+              <p>Matches cannot transfer between schedules. Clear each one here; confirm a new match separately in coverage if needed. Other matches remain unchanged.</p>
+              {correctionPreview.affected_schedule_matches.map((item) => {
+                const key = JSON.stringify([item.expectation_id, item.period_key, item.document_id]);
+                const title = documents.find((document) => document.id === item.document_id)?.title ?? `Document #${item.document_id}`;
+                return <label key={key}>{title} · {item.expectation_name} ({item.expectation_status}) · {item.period_key}{item.document_date ? ` · ${item.document_date}` : ''}
+                  <select value={resolutions[key] ?? ''} onChange={(event) => setResolutions((current) => ({ ...current, [key]: event.target.value as 'unmatch' }))}>
+                    <option value="">Choose a resolution</option>
+                    <option value="unmatch">Clear this schedule match</option>
+                  </select>
+                </label>;
+              })}
+            </div>
+          ) : null}
+          {correctionPreview.affected_matches.length ? (
+            <div><strong>Resolve legacy member period data</strong>
+              <p>This older membership metadata is separate from schedule matches. Choose whether to clear or retain it with the document.</p>
+              {correctionPreview.affected_matches.map((item) => {
+                const title = documents.find((document) => document.id === item.document_id)?.title ?? `Document #${item.document_id}`;
+                const occupied = correctionPreview.target_members.some((member) => member.period_key === item.period_key)
+                  || correctionPreview.affected_matches.some((other) => other.document_id !== item.document_id
+                    && other.period_key === item.period_key && resolutions[`legacy:${other.document_id}`] === 'move');
+                return <label key={item.document_id}>{title} · {item.period_key}{item.document_date ? ` · ${item.document_date}` : ''}
+                  <select value={resolutions[`legacy:${item.document_id}`] ?? ''} onChange={(event) => {
+                    const value = event.target.value as 'unmatch' | 'move';
+                    setResolutions((current) => ({ ...current, [`legacy:${item.document_id}`]: value }));
+                  }}>
+                    <option value="">Choose a resolution</option>
+                    <option value="unmatch">Clear legacy period data</option>
+                    {correctionPreview.correction.operation !== 'remove' ? <option value="move" disabled={occupied}>Move legacy period data with the document{occupied ? ' (destination period occupied)' : ''}</option> : null}
+                  </select>
+                </label>;
+              })}
+            </div>
+          ) : null}
+          {!correctionPreview.affected_matches.length && !correctionPreview.affected_schedule_matches.length ? <p>No selected document has a period match. All other matches remain unchanged.</p> : null}
+          <div className="series-correction-actions"><Button variant="primary" disabled={busy || !correctionPreview.can_apply || correctionPreview.affected_matches.some((item) => !resolutions[`legacy:${item.document_id}`]) || correctionPreview.affected_schedule_matches.some((item) => !resolutions[JSON.stringify([item.expectation_id, item.period_key, item.document_id])])} onClick={() => void applyCorrection()}>Apply reviewed change</Button>
+            <Button disabled={busy} onClick={() => setCorrectionPreview(null)}>Cancel preview</Button></div>
+        </section>
+      ) : null}
       <div className="series-editor-grid">
         <section>
           <h2>Documents in series</h2>
@@ -167,12 +225,12 @@ export default function DocumentSeriesDetail() {
                 <SourceDocumentList documents={[document]} selected={selected}
                   onToggle={(id) => setSelected((current) => current.includes(id) ? current.filter((item) => item !== id) : [...current, id])}
                   onPreview={setPreview} />
-                <Button size="sm" disabled={busy} onClick={() => void saveMembers(series.document_ids.filter((item) => item !== document.id), 'Document removed. Expectation policy was preserved.')}><Trash2 /> Remove</Button>
+                <Button size="sm" disabled={busy} onClick={() => void prepareCorrection({ operation: 'remove', document_ids: [document.id] })}><Trash2 /> Preview removal</Button>
               </div>
             ))}
             {!documentsLoading && unavailableIds.map((id) => (
               <div key={id}><p>Document #{id} is unavailable in this source. Refresh or check Paperless.</p>
-                <Button size="sm" disabled={busy} onClick={() => void saveMembers(series.document_ids.filter((item) => item !== id), 'Unavailable document removed. Expectation policy was preserved.')}><Trash2 /> Remove</Button>
+                <Button size="sm" disabled={busy} onClick={() => void prepareCorrection({ operation: 'remove', document_ids: [id] })}><Trash2 /> Preview removal</Button>
               </div>
             ))}
           </div>
@@ -196,13 +254,14 @@ export default function DocumentSeriesDetail() {
             <h2><Scissors /> Split selected documents</h2>
             <p>Create a second reviewed series from the selected members.</p>
             <label>New series name<input value={newName} onChange={(event) => setNewName(event.target.value)} /></label>
-            <Button variant="primary" disabled={busy || !newName.trim() || selected.length === 0} onClick={() => void split()}>Split {selected.length || ''} document{selected.length === 1 ? '' : 's'}</Button>
+            <Button variant="primary" disabled={busy || !newName.trim() || selected.length === 0} onClick={() => void prepareCorrection({ operation: 'split', document_ids: selected, new_series_name: newName.trim() })}>Preview split of {selected.length || ''} document{selected.length === 1 ? '' : 's'}</Button>
           </section>
           <section>
             <h2><Merge /> Merge membership</h2>
-            <p>Move every member into another series from this source.</p>
+            <p>Move selected or all members to another series from this source. The original series and its monitoring policy remain.</p>
             <label>Target series<select value={targetId} onChange={(event) => setTargetId(event.target.value)}><option value="">Choose a series</option>{otherSeries.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}</select></label>
-            <Button disabled={busy || !targetId} onClick={() => void merge()}>Merge into target</Button>
+            <Button disabled={busy || !targetId || !selected.length} onClick={() => void prepareCorrection({ operation: 'move', document_ids: selected, target_series_id: targetId })}>Preview move of selected documents</Button>
+            <Button disabled={busy || !targetId || !series.document_ids.length} onClick={() => void prepareCorrection({ operation: 'merge', document_ids: series.document_ids, target_series_id: targetId })}>Preview merge into target</Button>
           </section>
         </aside>
       </div>

@@ -6,14 +6,19 @@ import {
   ExternalLink,
   FileSearch,
   RefreshCw,
+  RotateCcw,
   Search,
   ShieldAlert,
+  SkipForward,
   X,
 } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { Link, useSearchParams } from 'react-router-dom';
+import DocumentViewerModal from '../components/DocumentViewerModal';
 import { Button, Toast } from '../components/ui';
 import { endpoints } from '../lib/api';
+import { suggestCoveredPeriod } from '../lib/coveredPeriod';
 import {
   formatDate,
   humanize,
@@ -21,13 +26,18 @@ import {
   type CoverageOccurrence,
   type CoverageOccurrenceDetail,
   type CoverageState,
+  type DocumentExpectation,
   type DocumentKind,
+  type RecognitionReview,
+  type RecognitionConflict,
 } from '../lib/documentSources';
 import { getToastDuration } from '../lib/toast';
 import '../styles/document-coverage.css';
 
 const STATE_ORDER: CoverageState[] = [
+  'unverified',
   'missing',
+  'skipped',
   'due_soon',
   'fulfilled_late',
   'fulfilled',
@@ -62,18 +72,66 @@ function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : 'Document Coverage could not complete the request.';
 }
 
+function scheduleReviewHref(expectation: DocumentExpectation): string {
+  return expectation.series_id
+    ? `/coverage/series/${encodeURIComponent(expectation.series_id)}/settings`
+    : `/sources/${expectation.source_correspondent_id}/series/review/${encodeURIComponent(expectation.id)}`;
+}
+
 function stateLabel(state: CoverageState): string {
   if (state === 'fulfilled_late') return 'Fulfilled late';
+  if (state === 'skipped') return 'Skipped by operator';
   if (state === 'unmonitored') return 'Intentionally unmonitored';
   return humanize(state);
 }
 
 function StateIcon({ state }: { state: CoverageState }) {
   if (state === 'missing') return <ShieldAlert aria-hidden="true" />;
+  if (state === 'skipped') return <SkipForward aria-hidden="true" />;
   if (state === 'due_soon') return <CalendarClock aria-hidden="true" />;
   if (state === 'fulfilled' || state === 'fulfilled_late') return <CheckCircle2 aria-hidden="true" />;
   if (state === 'unmonitored' || state === 'cancelled') return <CircleDashed aria-hidden="true" />;
   return <AlertCircle aria-hidden="true" />;
+}
+
+function conflictValue(value: RecognitionConflict['actual']): string {
+  return Array.isArray(value) ? (value.length ? value.join(', ') : 'none') : value === null ? 'none' : String(value);
+}
+
+function RecordedEvidence({ confirmation }: { confirmation: NonNullable<CoverageOccurrenceDetail['human_confirmation']> }) {
+  const { evidence } = confirmation;
+  const review = evidence.review;
+  const paperless = evidence.paperless;
+  const covered = review?.evidence?.covered_dates;
+  const rule = evidence.rule;
+  const flag = (value: boolean | undefined) => value === undefined ? 'not recorded' : value ? 'on' : 'off';
+  const metadataValue = (value: unknown) =>
+    value === null ? 'none' : typeof value === 'number' ? String(value) : 'unavailable';
+  const recordedDate = paperless?.created_date ?? paperless?.created;
+  return <details className="coverage-recorded-evidence">
+    <summary>Evidence recorded with your confirmation</summary>
+    <p>These details reflect the review at confirmation, not necessarily the document’s current metadata.</p>
+    <dl>
+      <div><dt>Covered period entered</dt><dd>{confirmation.covered_start || 'not entered'} to {confirmation.covered_end || 'not entered'}</dd></div>
+      <div><dt>Paperless metadata</dt><dd>{paperless === null ? 'Unavailable at confirmation' : paperless ? <>
+        Document date: {typeof recordedDate === 'string' ? formatDate(recordedDate) : 'unavailable'}; correspondent ID: {metadataValue(paperless.correspondent)}; type ID: {metadataValue(paperless.document_type)}; tag IDs: {Array.isArray(paperless.tags) && paperless.tags.every((tag) => typeof tag === 'number') ? (paperless.tags.length ? paperless.tags.join(', ') : 'none') : 'unavailable'}.
+      </> : 'Not recorded'}</dd></div>
+      <div><dt>Matching preferences</dt><dd>{rule ? <>
+        Series: {flag(rule.match_series)}; kind: {flag(rule.match_kind)}; covered period: {flag(rule.match_calendar_period)}; required tag IDs: {rule.required_tag_ids ? (rule.required_tag_ids.length ? rule.required_tag_ids.join(', ') : 'none') : 'not recorded'}; required type ID: {rule.required_document_type_id === undefined ? 'not recorded' : metadataValue(rule.required_document_type_id)}.
+      </> : 'Not recorded'}</dd></div>
+      <div><dt>Unverified at confirmation</dt><dd>{review ? (review.unverified.length ? review.unverified.map(humanize).join(', ') : 'None recorded') : 'Not recorded'}</dd></div>
+      <div><dt>Conflicts acknowledged</dt><dd>{evidence.acknowledged_conflicts ? (evidence.acknowledged_conflicts.length ? <ul>
+        {evidence.acknowledged_conflicts.map((conflict) => <li key={conflict.code}>{humanize(conflict.code)}: required {conflictValue(conflict.expected)}, found {conflictValue(conflict.actual)}.</li>)}
+      </ul> : 'None') : 'Not recorded'}</dd></div>
+      <div><dt>Extracted dates at confirmation</dt><dd>{covered ? <>
+        {humanize(covered.freshness)}{covered.status ? ` · ${humanize(covered.status)}` : ''}. These candidates are advisory, not verified.
+        {covered.ocr_truncated || covered.model_input_truncated ? ' Analysis used incomplete text.' : ''}
+        {covered.candidates.length ? <ul>{covered.candidates.map((candidate, index) => <li key={`${candidate.source}-${index}`}>
+          {candidate.start_date ?? 'Unknown start'} to {candidate.end_date ?? 'unknown end'} · {candidate.source.toUpperCase()} · {candidate.confidence} confidence: {candidate.evidence}
+        </li>)}</ul> : null}
+      </> : 'Not recorded'}</dd></div>
+    </dl>
+  </details>;
 }
 
 function OccurrenceDrawer({
@@ -90,11 +148,24 @@ function OccurrenceDrawer({
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [extendUntil, setExtendUntil] = useState(occurrence.grace_extended_until ?? occurrence.due_end);
+  const [selectedMatch, setSelectedMatch] = useState<CoverageNearMatch | null>(null);
+  const [recognition, setRecognition] = useState<RecognitionReview | null>(null);
+  const [override, setOverride] = useState(false);
+  const [confirmByUser, setConfirmByUser] = useState(false);
+  const [coveredStart, setCoveredStart] = useState('');
+  const [coveredEnd, setCoveredEnd] = useState('');
+  const [preview, setPreview] = useState<{ documentId: number; title: string } | null>(null);
 
   useEffect(() => {
     setError(null);
     setDetail(null);
     setMatches(null);
+    setSelectedMatch(null);
+    setRecognition(null);
+    setOverride(false);
+    setCoveredStart('');
+    setCoveredEnd('');
+    setPreview(null);
     void endpoints.coverage.detail(occurrence.id)
       .then((response) => setDetail(response as CoverageOccurrenceDetail))
       .catch((requestError) => setError(errorMessage(requestError)));
@@ -125,16 +196,71 @@ function OccurrenceDrawer({
     }
   };
 
-  const reassign = async (match: CoverageNearMatch) => {
-    if (!match.document_date) {
-      setError('This Paperless document has no usable document date.');
-      return;
-    }
+  const setSkipped = async (skipped: boolean) => {
     setBusy(true);
     setError(null);
     try {
-      await endpoints.coverage.reassign(occurrence.id, match.document_id, match.document_date.slice(0, 10));
-      onChanged('The Paperless document now fulfills this occurrence.');
+      if (skipped) await endpoints.coverage.skip(occurrence.id);
+      else await endpoints.coverage.restore(occurrence.id);
+      onChanged(
+        skipped
+          ? 'This period was skipped. It is not counted as a received document.'
+          : 'This period is active again and may show as missing.',
+      );
+    } catch (requestError) {
+      setError(errorMessage(requestError));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const reviewMatch = async (match: CoverageNearMatch) => {
+    setBusy(true);
+    setError(null);
+    setRecognition(null);
+    setSelectedMatch(match);
+    setOverride(false);
+    setConfirmByUser(false);
+    setCoveredStart(detail?.human_confirmation?.document_id === match.document_id ? detail.human_confirmation.covered_start ?? '' : '');
+    setCoveredEnd(detail?.human_confirmation?.document_id === match.document_id ? detail.human_confirmation.covered_end ?? '' : '');
+    try {
+      setRecognition(await endpoints.coverage.recognition(
+        occurrence.id, match.document_id, match.document_date?.slice(0, 10) ?? null,
+      ) as RecognitionReview);
+    } catch (requestError) {
+      setError(errorMessage(requestError));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const reassign = async () => {
+    if (!selectedMatch || !recognition || (recognition.conflicts.length > 0 && !override)) return;
+    setBusy(true);
+    setError(null);
+    try {
+      const result = await endpoints.coverage.reassign(
+        occurrence.id, selectedMatch.document_id, selectedMatch.document_date?.slice(0, 10) ?? null,
+        recognition.conflicts, recognition,
+        confirmByUser ? { confirm_by_user: true, covered_start: coveredStart || null, covered_end: coveredEnd || null } : undefined,
+      ) as CoverageOccurrence;
+      onChanged(result.pending_document_id
+        ? 'Proposal saved as unverified. It remains open for review.'
+        : result.confirmed_by_user ? 'The period was confirmed by you.' : 'The Paperless document now fulfills this occurrence.');
+    } catch (requestError) {
+      setRecognition(null);
+      setError(`${errorMessage(requestError)} Review the document again.`);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const discardPending = async () => {
+    setBusy(true);
+    setError(null);
+    try {
+      await endpoints.coverage.discardRecognition(occurrence.id);
+      onChanged('The unverified proposal was discarded.');
     } catch (requestError) {
       setError(errorMessage(requestError));
     } finally {
@@ -157,6 +283,8 @@ function OccurrenceDrawer({
     }
   };
 
+  const periodSuggestion = detail ? suggestCoveredPeriod(detail.expectation, coveredStart, coveredEnd) : null;
+
   return (
     <aside className="coverage-drawer" aria-label={`Coverage detail for ${occurrence.expectation_name}`}>
       <header>
@@ -175,9 +303,29 @@ function OccurrenceDrawer({
             <StateIcon state={occurrence.state} />
             <div>
               <strong>{stateLabel(occurrence.state)}</strong>
-              <p>Expected {formatDate(occurrence.due_start)} through {formatDate(occurrence.due_end)}. A qualifying Paperless document is the only event that marks this occurrence fulfilled.</p>
+              <p>Expected {formatDate(occurrence.due_start)} through {formatDate(occurrence.due_end)}. {detail.occurrence.confirmed_by_user ? 'You confirmed receipt for this period; this is not automatic verification.' : 'Period confirmation is separate from document membership.'}</p>
             </div>
           </section>
+          {occurrence.state === 'missing' || occurrence.state === 'skipped' ? (
+            <section className="coverage-skip-section">
+              <h3>Period decision</h3>
+              <p className="coverage-help">
+                Skipping suppresses this period’s missing warning only. It never counts as a received document.
+              </p>
+              {occurrence.state === 'missing' ? (
+                <Button disabled={busy} onClick={() => void setSkipped(true)}>
+                  <SkipForward /> Skip this period
+                </Button>
+              ) : (
+                <div className="coverage-restore-row">
+                  <span className="coverage-status skipped"><SkipForward />Skipped by operator</span>
+                  <Button disabled={busy} onClick={() => void setSkipped(false)}>
+                    <RotateCcw /> Restore missing warning
+                  </Button>
+                </div>
+              )}
+            </section>
+          ) : null}
           <section>
             <h3>Expectation and evidence</h3>
             <dl className="coverage-detail-list">
@@ -191,6 +339,26 @@ function OccurrenceDrawer({
           <section>
             <h3>Recover this occurrence</h3>
             <p className="coverage-help">Use a near match only when the Paperless document belongs to this source and expected period. Membership changes do not rewrite expectation policy.</p>
+            {detail.occurrence.confirmed_by_user ? <p>Confirmed by you.{detail.occurrence.confirmation_review_required ? ' Evidence has changed or is unavailable; review this confirmation.' : ' This is your confirmation, not automatic verification.'}</p> : null}
+            {detail.human_confirmation ? <RecordedEvidence confirmation={detail.human_confirmation} /> : null}
+            <div className="coverage-confirmation-actions">
+              {detail.human_confirmation ? <Button onClick={() => setPreview({ documentId: detail.human_confirmation!.document_id, title: `Paperless #${detail.human_confirmation!.document_id}` })}>Preview confirmed document</Button> : null}
+              {detail.occurrence.confirmed_by_user && detail.occurrence.fulfilled_document_id ? <Button disabled={busy || Boolean(detail.pending_match && detail.pending_match.document_id !== detail.occurrence.fulfilled_document_id)} onClick={() => void reviewMatch({
+                document_id: detail.occurrence.fulfilled_document_id!, document_date: detail.occurrence.fulfilled_at?.slice(0, 10) ?? null,
+                title: `Paperless #${detail.occurrence.fulfilled_document_id}`, already_assigned: false,
+              })}>Review your confirmation</Button> : null}
+            </div>
+            {detail.occurrence.confirmed_by_user && detail.pending_match && detail.pending_match.document_id !== detail.occurrence.fulfilled_document_id ? <p>Discard the other pending proposal before reviewing this confirmation.</p> : null}
+            {detail.pending_match ? <div role="status">
+              <p>Unverified proposal: Paperless #{detail.pending_match.document_id}. It does not confirm this schedule. Any existing confirmation remains unchanged.</p>
+              <Button disabled={busy} onClick={() => void reviewMatch({
+                document_id: detail.pending_match!.document_id,
+                document_date: detail.pending_match!.document_date,
+                title: `Paperless #${detail.pending_match!.document_id}`,
+                already_assigned: false,
+              })}>Review proposal again</Button>{' '}
+              <Button disabled={busy} onClick={() => void discardPending()}>Discard proposal</Button>
+            </div> : null}
             <Button onClick={() => void loadMatches()} disabled={busy}>
               <FileSearch /> {matches ? 'Refresh near matches' : 'Inspect near matches'}
             </Button>
@@ -202,13 +370,54 @@ function OccurrenceDrawer({
                       <strong>{match.title}</strong>
                       <span>Paperless #{match.document_id} · {formatDate(match.document_date)}{match.document_type ? ` · ${match.document_type}` : ''}</span>
                     </div>
-                    <Button size="sm" variant="primary" disabled={busy || match.already_assigned} onClick={() => void reassign(match)}>
-                      {match.already_assigned ? 'Already assigned' : 'Use document'}
+                    <Button size="sm" variant="primary" disabled={busy || match.already_assigned || Boolean(detail.pending_match && detail.pending_match.document_id !== match.document_id)} onClick={() => void reviewMatch(match)}>
+                      {match.already_assigned ? 'Already assigned' : 'Review document'}
                     </Button>
                   </article>
                 ))}
               </div>
             ) : null}
+            {selectedMatch ? <Button onClick={() => setPreview({ documentId: selectedMatch.document_id, title: selectedMatch.title })}>Preview selected document</Button> : null}
+            {recognition && selectedMatch ? <div aria-live="polite">
+              <h4>Review Paperless #{selectedMatch.document_id}</h4>
+              {recognition.evidence?.covered_dates?.freshness === 'fresh' ? <div>
+                <p>Extracted dates are suggestions, not verified evidence. Check the document before using them.</p>
+                {!recognition.evidence.covered_dates.candidates.length ? <p>No extracted dates available ({recognition.evidence.covered_dates.status ?? 'unknown'}).</p> : null}
+                {recognition.evidence.covered_dates.ocr_truncated || recognition.evidence.covered_dates.model_input_truncated ? <p>Analysis used incomplete text; additional dates may be missing.</p> : null}
+                {recognition.evidence.covered_dates.candidates.map((candidate, index) => <div key={`${candidate.source}-${index}`}>
+                  <p>{candidate.start_date ?? 'Unknown start'} to {candidate.end_date ?? 'unknown end'} · {candidate.source.toUpperCase()} · {candidate.confidence} confidence: {candidate.evidence}</p>
+                  <Button size="sm" onClick={() => {
+                    setCoveredStart(candidate.start_date ?? '');
+                    setCoveredEnd(candidate.end_date ?? '');
+                  }}>Use these dates</Button>
+                </div>)}
+              </div> : recognition.evidence?.covered_dates?.freshness === 'stale' || recognition.evidence?.covered_dates?.freshness === 'unavailable' ? <p>Extracted dates are stale or unavailable and cannot be used without a fresh review.</p> : null}
+              <p>Enter the document’s covered dates if known. The Paperless document date is not evidence of coverage.</p>
+              <div className="coverage-grace-control">
+                <label>Covered period starts<input type="date" value={coveredStart} onChange={(event) => setCoveredStart(event.target.value)} /></label>
+                <label>Covered period ends<input type="date" value={coveredEnd} onChange={(event) => setCoveredEnd(event.target.value)} /></label>
+              </div>
+              <p>These optional dates inform the suggestion and are saved when you confirm receipt. They are not saved if you leave a proposal unverified.</p>
+              {periodSuggestion ? <p>
+                Suggested period: <strong>{periodSuggestion}</strong>. This is advisory; verify the document and choose the correct period yourself.
+                {periodSuggestion !== occurrence.period_key ? ` This differs from the selected period ${occurrence.period_key}; return to Coverage to choose another period if needed.` : null}
+              </p> : <p>No period suggestion available. Suggestions require both covered dates and a supported monthly convention. Choose the period manually for quarterly or annual schedules, unknown dates, or ranges spanning multiple cycles.</p>}
+              {recognition.conflicts.length ? <>
+                <p>Recognition conflicts with this schedule:</p>
+                <ul>{recognition.conflicts.map((conflict) => <li key={conflict.code}>
+                  {humanize(conflict.code)}: required {JSON.stringify(conflict.expected)}, found {JSON.stringify(conflict.actual)}.
+                </li>)}</ul>
+                <label className="coverage-review-checkbox"><input type="checkbox" checked={override} onChange={(event) => setOverride(event.target.checked)} /> Override these specific conflicts for this document and period</label>
+              </> : <p>No known recognition conflicts.</p>}
+              {recognition.unverified.length ? <>
+                <p>Cannot verify: {recognition.unverified.map(humanize).join(', ')}. You can leave this proposal open or explicitly confirm receipt yourself.</p>
+              </> : null}
+              <label className="coverage-review-checkbox"><input type="checkbox" checked={confirmByUser} onChange={(event) => setConfirmByUser(event.target.checked)} /> I confirm this document was received for this schedule and period</label>
+              {coveredStart && coveredEnd && coveredStart > coveredEnd ? <p role="alert">Covered period start must not be after its end.</p> : null}
+              <Button disabled={busy || (recognition.conflicts.length > 0 && !override) || (!recognition.unverified.length && !confirmByUser) || Boolean(coveredStart && coveredEnd && coveredStart > coveredEnd)} onClick={() => void reassign()}>
+                {recognition.unverified.length && !confirmByUser ? 'Save unverified proposal' : 'Confirm received by you'}
+              </Button>
+            </div> : null}
           </section>
           <section>
             <h3>Wait for a known delay</h3>
@@ -232,6 +441,10 @@ function OccurrenceDrawer({
           </section>
         </div>
       ) : null}
+      {preview ? createPortal(
+        <DocumentViewerModal documentId={preview.documentId} title={preview.title} onClose={() => setPreview(null)} />,
+        document.body,
+      ) : null}
     </aside>
   );
 }
@@ -239,9 +452,12 @@ function OccurrenceDrawer({
 export default function DocumentCoverage() {
   const [searchParams, setSearchParams] = useSearchParams();
   const [occurrences, setOccurrences] = useState<CoverageOccurrence[]>([]);
+  const [expectations, setExpectations] = useState<DocumentExpectation[]>([]);
   const [loading, setLoading] = useState(true);
+  const [scheduleReviewLoading, setScheduleReviewLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [scheduleReviewError, setScheduleReviewError] = useState<string | null>(null);
   const [selected, setSelected] = useState<CoverageOccurrence | null>(null);
   const [toast, setToast] = useState<{ message: string; tone: 'success' | 'error' } | null>(null);
   const [search, setSearch] = useState('');
@@ -249,22 +465,45 @@ export default function DocumentCoverage() {
   const kindFilter = searchParams.get('kind') ?? '';
   const importanceFilter = searchParams.get('importance') ?? '';
   const sourceFilter = searchParams.get('source') ?? '';
+  const occurrenceId = searchParams.get('occurrence');
 
   const load = useCallback(async (isRefresh = false) => {
     if (isRefresh) setRefreshing(true);
     else setLoading(true);
     setError(null);
+    setScheduleReviewError(null);
+    setScheduleReviewLoading(true);
     try {
-      setOccurrences(await endpoints.coverage.list(today(), horizonStart()) as CoverageOccurrence[]);
+      const [coverageResult, expectationsResult] = await Promise.allSettled([
+        endpoints.coverage.list(today(), horizonStart()) as Promise<CoverageOccurrence[]>,
+        endpoints.documentSources.expectations() as Promise<DocumentExpectation[]>,
+      ]);
+      if (coverageResult.status === 'fulfilled') {
+        setOccurrences(coverageResult.value);
+      } else {
+        setError(errorMessage(coverageResult.reason));
+      }
+      if (expectationsResult.status === 'fulfilled') {
+        setExpectations(expectationsResult.value);
+      } else {
+        setScheduleReviewError(errorMessage(expectationsResult.reason));
+      }
     } catch (requestError) {
       setError(errorMessage(requestError));
+      setScheduleReviewError(errorMessage(requestError));
     } finally {
       setLoading(false);
+      setScheduleReviewLoading(false);
       setRefreshing(false);
     }
   }, []);
 
   useEffect(() => { void load(); }, [load]);
+  useEffect(() => {
+    if (!loading && !error && occurrenceId) {
+      setSelected(occurrences.find((item) => item.id === occurrenceId) ?? null);
+    }
+  }, [loading, error, occurrenceId, occurrences]);
   useEffect(() => {
     if (!toast) return undefined;
     const timeout = window.setTimeout(() => setToast(null), getToastDuration(toast.tone));
@@ -290,11 +529,26 @@ export default function DocumentCoverage() {
       return state || left.due_end.localeCompare(right.due_end);
     }), [importanceFilter, kindFilter, occurrences, search, sourceFilter, stateFilter]);
   const counts = useMemo(() => Object.fromEntries(STATE_ORDER.map((state) => [state, occurrences.filter((item) => item.state === state).length])), [occurrences]);
+  const schedulesNeedingReview = useMemo(
+    () => expectations
+      .filter((item) => item.schedule_review_required && !['dismissed', 'retired'].includes(item.status))
+      .sort((left, right) => left.name.localeCompare(right.name)),
+    [expectations],
+  );
 
   const changed = async (message: string) => {
     setToast({ message, tone: 'success' });
-    setSelected(null);
+    closeDetail();
     await load(true);
+  };
+
+  const closeDetail = () => {
+    setSelected(null);
+    if (occurrenceId) {
+      const next = new URLSearchParams(searchParams);
+      next.delete('occurrence');
+      setSearchParams(next, { replace: true });
+    }
   };
 
   return (
@@ -310,12 +564,50 @@ export default function DocumentCoverage() {
         </div>
       </header>
       <section className="coverage-summary" aria-label="Coverage summary">
-        {(['missing', 'due_soon', 'fulfilled', 'unmonitored'] as CoverageState[]).map((state) => (
+        {(['missing', 'skipped', 'due_soon', 'fulfilled', 'unmonitored'] as CoverageState[]).map((state) => (
           <button key={state} type="button" className={stateFilter === state ? 'active' : ''} onClick={() => setFilter('state', stateFilter === state ? '' : state)}>
             <StateIcon state={state} /><span>{stateLabel(state)}</span><strong>{counts[state]}</strong>
           </button>
         ))}
       </section>
+      {scheduleReviewLoading ? (
+        <div className="coverage-review-state" role="status">Checking schedules that need review…</div>
+      ) : null}
+      {scheduleReviewError ? (
+        <div className="coverage-state-panel error coverage-review-error" role="alert">
+          <strong>Schedule review status is unavailable</strong>
+          <span>{scheduleReviewError}</span>
+          <Button onClick={() => void load()}>Retry</Button>
+        </div>
+      ) : null}
+      {!scheduleReviewLoading && !scheduleReviewError && schedulesNeedingReview.length > 0 ? (
+        <section className="coverage-review-panel" aria-labelledby="coverage-review-heading">
+          <header>
+            <div>
+              <h2 id="coverage-review-heading">Schedules needing review</h2>
+              <p>Confirm these schedule anchors. Existing coverage dates remain unchanged until reviewed.</p>
+            </div>
+            <strong>{schedulesNeedingReview.length}</strong>
+          </header>
+          <ul>
+            {schedulesNeedingReview.map((expectation) => (
+              <li key={expectation.id}>
+                <div>
+                  <strong>{expectation.name}</strong>
+                  <span>{humanize(expectation.kind)} · Source #{expectation.source_correspondent_id}</span>
+                </div>
+                <Link
+                  aria-label={`Review schedule for ${expectation.name}`}
+                  className="coverage-text-link"
+                  to={scheduleReviewHref(expectation)}
+                >
+                  Review schedule <ExternalLink />
+                </Link>
+              </li>
+            ))}
+          </ul>
+        </section>
+      ) : null}
       <section className="coverage-toolbar" aria-label="Coverage filters">
         <label className="coverage-search"><Search /><input type="search" value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Find source, expectation, period, or kind" /></label>
         <select aria-label="Coverage state" value={stateFilter} onChange={(event) => setFilter('state', event.target.value)}>
@@ -333,6 +625,7 @@ export default function DocumentCoverage() {
         </select>
       </section>
       <main className="coverage-ledger">
+        {!loading && !error && occurrenceId && !occurrences.some((item) => item.id === occurrenceId) ? <div className="coverage-state-panel" role="alert">This occurrence is not in the current coverage evaluation. Refresh coverage or inspect its schedule.</div> : null}
         <div className="coverage-ledger-heading"><span>Source and expectation</span><span>Expected window</span><span>Coverage</span><span>Evidence</span></div>
         {loading ? <div className="coverage-state-panel" role="status">Evaluating confirmed expectations…</div> : null}
         {!loading && error ? <div className="coverage-state-panel error" role="alert"><strong>Coverage is unavailable</strong><span>{error}</span><Button onClick={() => void load()}>Retry</Button></div> : null}
@@ -342,12 +635,12 @@ export default function DocumentCoverage() {
             <span className="coverage-row-title"><strong>{item.source_name}</strong><span>{item.expectation_name} · {humanize(item.kind)} · {humanize(item.importance)}</span></span>
             <span><strong>{formatDate(item.due_start)} – {formatDate(item.due_end)}</strong><small>{item.period_key}{item.grace_extended_until ? ` · extended to ${formatDate(item.grace_extended_until)}` : ''}</small></span>
             <span className={`coverage-status ${item.state}`}><StateIcon state={item.state} />{stateLabel(item.state)}</span>
-            <span><strong>{item.fulfilled_document_id ? `Paperless #${item.fulfilled_document_id}` : 'No qualifying document'}</strong><small>{item.fulfilled_at ? formatDate(item.fulfilled_at) : 'Inspect evidence and recovery options'}</small></span>
+            <span><strong>{item.fulfilled_document_id ? `Paperless #${item.fulfilled_document_id}` : item.pending_document_id ? `Unverified: Paperless #${item.pending_document_id}` : 'No qualifying document'}</strong><small>{item.confirmed_by_user ? `Confirmed by you${item.confirmation_review_required ? ' · Evidence changed; review needed' : ''}` : item.fulfilled_document_id && item.pending_document_id ? `Unverified proposal: Paperless #${item.pending_document_id}` : item.fulfilled_at ? formatDate(item.fulfilled_at) : 'Inspect evidence and recovery options'}</small>{item.confirmed_by_user && item.pending_document_id ? <small>Unverified proposal: Paperless #{item.pending_document_id}</small> : null}</span>
           </button>
         )) : null}
       </main>
-      {selected ? <OccurrenceDrawer occurrence={selected} onClose={() => setSelected(null)} onChanged={(message) => void changed(message)} /> : null}
-      {selected ? <button className="coverage-scrim" aria-label="Close coverage detail" onClick={() => setSelected(null)} /> : null}
+      {selected ? <OccurrenceDrawer occurrence={selected} onClose={closeDetail} onChanged={(message) => void changed(message)} /> : null}
+      {selected ? <button className="coverage-scrim" aria-label="Close coverage detail" onClick={closeDetail} /> : null}
       {toast ? <Toast message={toast.message} tone={toast.tone} onDismiss={() => setToast(null)} /> : null}
     </div>
   );

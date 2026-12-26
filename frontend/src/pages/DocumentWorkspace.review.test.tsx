@@ -398,7 +398,7 @@ describe('Needs Review actions', () => {
     expect(screen.queryByRole('button', { name: 'Save corrections' })).toBeNull();
     expect(screen.queryByRole('button', { name: 'Reset to suggested values' })).toBeNull();
 
-    fireEvent.change(screen.getByLabelText('Corrected amount'), { target: { value: '30' } });
+    fireEvent.change(await screen.findByLabelText('Corrected amount'), { target: { value: '30' } });
     expect(screen.getByRole('button', { name: 'Save corrections' })).toBeEnabled();
     fireEvent.click(screen.getByRole('button', { name: 'Reset to suggested values' }));
 

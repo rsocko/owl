@@ -6,6 +6,7 @@ import { Badge, Button, Card, ErrorState, PageHeader, SkeletonLoader, StatCard, 
 import { getToastDuration } from '../lib/toast';
 import { CronScheduleEditor } from '../components/CronScheduleEditor';
 import ViewGroupSettings from '../components/ViewGroupSettings';
+import SeriesTagProjection from '../components/SeriesTagProjection';
 
 type ToastState = {
   message: string;
@@ -742,6 +743,8 @@ export default function Settings() {
               </div>
             </Card>
           </div>
+
+          <div className="section"><SeriesTagProjection /></div>
 
           <div className="section">
             <Card

@@ -897,7 +897,7 @@ describe('DocumentWorkspace actions mode', () => {
     expect(screen.queryByText(/Receipts are supporting evidence/)).not.toBeInTheDocument();
     expect(screen.queryByText('Receipt 405')).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'View Linked receipt' }));
-    expect(screen.getByRole('link', { name: 'PDF in new tab' })).toHaveAttribute('href', '/preview/303');
+    expect(screen.getByRole('link', { name: 'PDF in new tab' })).toHaveAttribute('href', '/preview/303#page=1&view=FitH');
     expect(screen.getByRole('link', { name: 'Open in OWL' })).toHaveAttribute('href', '/document-views/303');
     expect(await screen.findByRole('link', { name: 'Open in Paperless' })).toHaveAttribute(
       'href', 'https://paperless.test/documents/303/details',
@@ -937,11 +937,11 @@ describe('DocumentWorkspace actions mode', () => {
     }] });
     const workspace = renderWorkspace();
     fireEvent.click(await screen.findByText('Review documents (1 linked, 0 suggested)'));
-    expect(screen.getByText('Linked receipt').closest('article')).toHaveClass('payment-receipt-linked');
+    expect((await screen.findByText('Linked receipt')).closest('article')).toHaveClass('payment-receipt-linked');
     workspace.unmount();
     renderWorkspace();
     fireEvent.click(await screen.findByText('Review documents (1 linked, 0 suggested)'));
-    const card = screen.getByText('Linked receipt').closest('article')!;
+    const card = (await screen.findByText('Linked receipt')).closest('article')!;
     expect(card).toHaveClass('payment-receipt-linked');
     expect(within(card).getByText('Linked')).toBeInTheDocument();
   });
@@ -1641,7 +1641,7 @@ describe('DocumentWorkspace actions mode', () => {
     expect(within(evidence).queryByText(/PAID tag ·/)).not.toBeInTheDocument();
     expect(within(evidence).queryByText('Obligation settled')).not.toBeInTheDocument();
     fireEvent.click(within(evidence).getByRole('button', { name: 'View Bill copy' }));
-    expect(await screen.findByRole('link', { name: 'PDF in new tab' })).toHaveAttribute('href', '/preview/202');
+    expect(await screen.findByRole('link', { name: 'PDF in new tab' })).toHaveAttribute('href', '/preview/202#page=1&view=FitH');
     fireEvent.click(screen.getByTitle('Close (Esc)'));
     expect(updateActionMock).not.toHaveBeenCalled();
     fireEvent.click(within(evidence).getByRole('button', { name: 'Mark done' }));

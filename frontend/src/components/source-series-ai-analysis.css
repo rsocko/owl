@@ -1,0 +1,54 @@
+.source-ai {
+  display: grid;
+  gap: 1rem;
+  min-width: 0;
+  color: var(--text);
+}
+.source-ai h2, .source-ai h3, .source-ai h4, .source-ai p { margin: 0; }
+.source-ai-header h2 { font-size: 1rem; }
+.source-ai-header p, .source-ai-selection > p, .source-ai-results > p {
+  margin-top: .35rem;
+  color: var(--text-muted);
+}
+.source-ai-selection { min-width: 0; margin: 0; padding: 0; border: 0; }
+.source-ai-selection legend, .source-ai-consent h3, .source-ai-results h3 {
+  font-size: .9rem;
+  font-weight: 700;
+}
+.source-ai-document-list {
+  display: grid;
+  gap: .35rem;
+  max-height: 18rem;
+  overflow: auto;
+  margin-top: .6rem;
+}
+.source-ai-document {
+  display: flex;
+  align-items: flex-start;
+  gap: .65rem;
+  padding: .6rem .7rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--card);
+  cursor: pointer;
+}
+.source-ai input[type='checkbox'] { flex: 0 0 auto; margin: .2rem 0 0; accent-color: var(--accent); }
+.source-ai-document span { display: grid; min-width: 0; gap: .1rem; overflow-wrap: anywhere; }
+.source-ai-document small { color: var(--text-muted); }
+.source-ai-consent { display: grid; gap: .55rem; padding: .8rem; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--surface-hover); }
+.source-ai-consent label { display: flex; align-items: flex-start; gap: .55rem; font-weight: 600; cursor: pointer; }
+.source-ai-consent [role='alert'] { display: grid; justify-items: start; gap: .5rem; }
+.source-ai-action { display: flex; flex-wrap: wrap; align-items: center; gap: .7rem; }
+.source-ai-action [role='status'] { color: var(--text-muted); }
+.source-ai-error { padding: .7rem; border: 1px solid var(--danger); border-radius: var(--radius-sm); }
+.source-ai-results { display: grid; gap: .65rem; min-width: 0; overflow-wrap: anywhere; }
+.source-ai-results > p { margin: 0; }
+.source-ai-proposal { border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--card); }
+.source-ai-proposal summary { padding: .7rem; cursor: pointer; }
+.source-ai-proposal summary span { color: var(--text-muted); font-size: .85em; }
+.source-ai-proposal-body { display: grid; gap: .4rem; padding: 0 .85rem .85rem; }
+.source-ai-proposal-body h4 { margin-top: .3rem; font-size: .85rem; }
+.source-ai-proposal-body ul { margin: 0; padding-left: 1.25rem; }
+.source-ai-proposal-body li span { color: var(--text-muted); }
+.source-ai-proposal-body button { justify-self: start; margin-top: .4rem; }
+.source-ai :focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }

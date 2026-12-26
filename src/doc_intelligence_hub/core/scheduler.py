@@ -99,6 +99,12 @@ DEFAULT_SCHEDULES: dict[str, dict[str, Any]] = {
         "body": {"page_size": 100, "dry_run": False},
         "enabled": True,
     },
+    "covered_date_analysis": {
+        "cron": "*/15 * * * *",
+        "endpoint": "/api/covered-date-evidence/background",
+        "method": "POST",
+        "enabled": True,
+    },
     "targeted_reanalysis": {
         "cron": "* * * * *",
         "endpoint": "/api/intake/reanalysis/drain",

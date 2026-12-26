@@ -888,7 +888,13 @@ async def _run_targeted_analysis(
             return {"status": "superseded"}
 
     _sync_action_queue_settings(request)
-    result = await run_pipeline(document_id=document_id, force=force, dry_run=False)
+    result = await run_pipeline(
+        document_id=document_id,
+        force=force,
+        dry_run=False,
+        covered_dates_config_path=request.app.state.statement_tracker_config,
+        covered_date_ai_enabled=request.app.state.hub_settings.covered_date_ai_enabled,
+    )
     if result.get("failed") or result.get("fetch_timed_out") or result.get("timed_out"):
         raise RuntimeError("targeted action analysis failed")
     return result
