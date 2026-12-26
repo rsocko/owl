@@ -5,6 +5,7 @@ import { formatTransactionDate } from '../lib/dateTime';
 import { Button } from './ui';
 import { notifyPaymentReviewChanged } from './document-workspace/paymentReview';
 import PaymentTransactionDate from './PaymentTransactionDate';
+import { useSeriesPaymentPriority } from './useSeriesPaymentPriority';
 
 interface DocumentPaymentCandidate {
   id: string;
@@ -100,6 +101,11 @@ export default function DocumentPaymentEvidencePanel({
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  const { priority, priorityError } = useSeriesPaymentPriority(paymentCheck?.candidates.length ? documentId : undefined);
+  const candidates = paymentCheck?.candidates ?? [];
+  const displayCandidates = priority
+    ? [...candidates].sort((a, b) => Number(priority(b)) - Number(priority(a)))
+    : candidates;
 
   const refresh = async () => {
     const response = await endpoints.actionQueue.documentPaymentCheck(documentId) as {
@@ -235,8 +241,10 @@ export default function DocumentPaymentEvidencePanel({
       {paymentCheck?.candidates.length ? (
         <section className="payment-candidate-results" aria-label="Document payment candidates">
           <strong>{paymentCheck.state === 'multiple_matches' ? 'Candidates requiring review' : 'Transaction candidates'}</strong>
+          {priorityError ? <p role="status">Series payment settings are unavailable; transactions retain Tyrion&apos;s order.</p> : null}
+          {priority && displayCandidates.some(priority) ? <p>Paid From account details are shown first as a hint, not proof of account identity. Tyrion&apos;s scores and suggestions are unchanged.</p> : null}
           <ol>
-            {paymentCheck.candidates.map((candidate) => (
+            {displayCandidates.map((candidate) => (
               <li key={candidate.id}>
                 <div className="payment-candidate">
                   <span>{candidate.payee}</span>

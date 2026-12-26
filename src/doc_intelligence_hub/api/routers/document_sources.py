@@ -1707,6 +1707,19 @@ async def update_document_series(
     database = _database(request)
     try:
         try:
+            if body.paid_from_account_id is not None:
+                legacy_database, deployment_id = _legacy_database(request)
+                try:
+                    accounts = legacy_database.list_external_candidates(deployment_id)
+                    if not any(
+                        item.id == body.paid_from_account_id
+                        and item.active
+                        and item.kind == "accountStatementCandidate"
+                        for item in accounts
+                    ):
+                        raise ValueError("Paid From account is unavailable or inactive")
+                finally:
+                    legacy_database.close()
             return database.update_series(series_id, body)
         except (KeyError, ValueError) as exc:
             _domain_error(exc)

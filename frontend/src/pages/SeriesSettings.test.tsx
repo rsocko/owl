@@ -6,7 +6,7 @@ import type { DocumentExpectation, DocumentSeries } from '../lib/documentSources
 import SeriesSettings from './SeriesSettings';
 
 vi.mock('../lib/api', () => ({
-  endpoints: { documentSources: { series: vi.fn(), expectations: vi.fn(), acquisitionSources: vi.fn(), updateExpectation: vi.fn() } },
+  endpoints: { documentSources: { series: vi.fn(), expectations: vi.fn(), acquisitionSources: vi.fn(), updateExpectation: vi.fn(), externalSignals: vi.fn(), updateSeries: vi.fn() } },
 }));
 
 const series: DocumentSeries = {
@@ -36,9 +36,36 @@ beforeEach(() => {
   vi.mocked(endpoints.documentSources.series).mockResolvedValue([series]);
   vi.mocked(endpoints.documentSources.expectations).mockResolvedValue([first, second]);
   vi.mocked(endpoints.documentSources.acquisitionSources).mockResolvedValue([{ id: 'portal', channel: 'portal_manual', delivery_mode: 'pull' }]);
+  vi.mocked(endpoints.documentSources.externalSignals).mockResolvedValue([{ id: 'account-1', active: true, kind: 'accountStatementCandidate', account_name: 'Checking', account_last_four: '1234' }]);
 });
 
 describe('Series settings', () => {
+  it('saves payment intent separately from schedule settings', async () => {
+    vi.mocked(endpoints.documentSources.updateSeries).mockResolvedValue({ ...series, paid_from_account_id: 'account-1', expected_payment_mode: 'autopay' });
+    renderPage();
+    const paidFrom = await screen.findByLabelText('Paid From');
+    await screen.findByRole('option', { name: /checking.*1234/i });
+    fireEvent.change(paidFrom, { target: { value: 'account-1' } });
+    fireEvent.change(screen.getByLabelText('Expected payment mode'), { target: { value: 'autopay' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save payment settings' }));
+    await waitFor(() => expect(endpoints.documentSources.updateSeries).toHaveBeenCalledWith('series-1', {
+      paid_from_account_id: 'account-1', expected_payment_mode: 'autopay',
+    }));
+    expect(await screen.findByText('Payment settings saved.')).toBeInTheDocument();
+    expect(endpoints.documentSources.updateExpectation).not.toHaveBeenCalled();
+  });
+
+  it('preserves a stale account and allows clearing it when discovery fails', async () => {
+    vi.mocked(endpoints.documentSources.series).mockResolvedValue([{ ...series, paid_from_account_id: 'stale' }]);
+    vi.mocked(endpoints.documentSources.externalSignals).mockRejectedValue(new Error('Offline'));
+    vi.mocked(endpoints.documentSources.updateSeries).mockResolvedValue(series);
+    renderPage();
+    expect(await screen.findByText(/Tyrion accounts could not be loaded/)).toHaveTextContent('Offline');
+    expect(screen.getByLabelText('Paid From')).toHaveValue('stale');
+    fireEvent.change(screen.getByLabelText('Paid From'), { target: { value: '' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save payment settings' }));
+    await waitFor(() => expect(endpoints.documentSources.updateSeries).toHaveBeenCalledWith('series-1', { paid_from_account_id: null }));
+  });
   it('records a convention for one schedule without inferring one for the other', async () => {
     vi.mocked(endpoints.documentSources.updateExpectation).mockResolvedValue({
       ...second, covered_period_convention: 'end_date',

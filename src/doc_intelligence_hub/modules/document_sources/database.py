@@ -98,6 +98,8 @@ CREATE TABLE IF NOT EXISTS document_series_v2 (
     name TEXT NOT NULL,
     kind TEXT NOT NULL,
     discriminator TEXT,
+    paid_from_account_id TEXT,
+    expected_payment_mode TEXT,
     membership_revision INTEGER NOT NULL DEFAULT 1,
     created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL,
@@ -524,6 +526,26 @@ class SourceDatabase:
                     self._connection.execute(
                         "ALTER TABLE source_expectations ADD COLUMN covered_period_convention TEXT"
                     )
+            series_columns = {
+                row["name"]
+                for row in self._connection.execute(
+                    "PRAGMA table_info(document_series_v2)"
+                ).fetchall()
+            }
+            if not {"paid_from_account_id", "expected_payment_mode"}.issubset(series_columns):
+                if not self._connection.in_transaction:
+                    self._connection.execute("BEGIN IMMEDIATE")
+                series_columns = {
+                    row["name"]
+                    for row in self._connection.execute(
+                        "PRAGMA table_info(document_series_v2)"
+                    ).fetchall()
+                }
+                for column in ("paid_from_account_id", "expected_payment_mode"):
+                    if column not in series_columns:
+                        self._connection.execute(
+                            f"ALTER TABLE document_series_v2 ADD COLUMN {column} TEXT"
+                        )
             self._connection.commit()
             try:
                 with self._connection:
@@ -1577,6 +1599,8 @@ class SourceDatabase:
             name=row["name"],
             kind=row["kind"],
             discriminator=row["discriminator"],
+            paid_from_account_id=row["paid_from_account_id"],
+            expected_payment_mode=row["expected_payment_mode"],
             document_ids=[item["document_id"] for item in members],
             membership_revision=row["membership_revision"],
             created_at=row["created_at"],
@@ -1644,19 +1668,32 @@ class SourceDatabase:
             if "discriminator" not in update.model_fields_set
             else update.discriminator
         )
+        paid_from_account_id = (
+            update.paid_from_account_id
+            if "paid_from_account_id" in update.model_fields_set
+            else current.paid_from_account_id
+        )
+        expected_payment_mode = (
+            update.expected_payment_mode
+            if "expected_payment_mode" in update.model_fields_set
+            else current.expected_payment_mode
+        )
         membership_changed = (
             update.document_ids is not None and update.document_ids != current.document_ids
         )
         with self.connect() as conn:
             conn.execute(
                 """UPDATE document_series_v2
-                   SET name = ?, discriminator = ?,
+                   SET name = ?, discriminator = ?, paid_from_account_id = ?,
+                       expected_payment_mode = ?,
                        membership_revision = membership_revision + ?,
                        updated_at = ?
                    WHERE deployment_id = ? AND id = ?""",
                 (
                     name,
                     discriminator,
+                    paid_from_account_id,
+                    expected_payment_mode,
                     int(membership_changed),
                     _now(),
                     self.deployment_id,

@@ -31,6 +31,7 @@ import { Badge, Button, EmptyState, ErrorState } from './ui';
 import CurrentDocumentAmount from './CurrentDocumentAmount';
 import { useCurrencySettings } from './CurrencySettings';
 import { formatDocumentCurrency } from '../lib/currency';
+import { useSeriesPaymentPriority } from './useSeriesPaymentPriority';
 
 interface PaymentCandidate {
   id: string;
@@ -363,6 +364,7 @@ export default function DocumentActionsPanel({
   const [paymentError, setPaymentError] = useState('');
   const [paymentBusy, setPaymentBusy] = useState(false);
   const [paymentUndo, setPaymentUndo] = useState<{ actionId: number; rejectionKey: string; all: boolean } | null>(null);
+  const paymentDocumentId = documentId ?? selectedAction?.document_id;
   const [selectionWarning, setSelectionWarning] = useState('');
   const [paymentTag, setPaymentTag] = useState<PaymentTagEvidence | null>(null);
   const [duplicateEvidence, setDuplicateEvidence] = useState<RelatedDuplicateEvidence[]>([]);
@@ -918,6 +920,7 @@ export default function DocumentActionsPanel({
                 {selectedAction.obligation_id ? (
             <PaymentCheckPanel
               paymentCheck={paymentCheck}
+              documentId={paymentDocumentId ?? undefined}
               error={paymentError}
               loading={paymentLoading}
               busy={paymentBusy || dirty}
@@ -1197,6 +1200,7 @@ function ActionOutcomeMenu({
 
 function PaymentCheckPanel({
   paymentCheck,
+  documentId,
   error,
   loading,
   busy,
@@ -1211,6 +1215,7 @@ function PaymentCheckPanel({
   onReviewCandidate,
 }: {
   paymentCheck: PaymentCheck | null;
+  documentId?: number;
   error: string;
   loading: boolean;
   busy: boolean;
@@ -1231,6 +1236,8 @@ function PaymentCheckPanel({
   const [advancedTolerance, setAdvancedTolerance] = useState('');
   const [advancedLimit, setAdvancedLimit] = useState('50');
   const [advancedError, setAdvancedError] = useState('');
+  const [resultsOpen, setResultsOpen] = useState(false);
+  const { priority, priorityError } = useSeriesPaymentPriority(resultsOpen && paymentCheck?.candidates.length ? documentId : undefined);
   const candidates = paymentCheck && !['unchecked', 'checking', 'source_unavailable'].includes(paymentCheck.state)
     ? paymentCheck.candidates
     : [];
@@ -1246,6 +1253,10 @@ function PaymentCheckPanel({
     return number !== null && linkedCheckNumbers.has(number);
   };
   const candidate = candidates[0];
+  const displayCandidates = priority
+    ? [...candidates].sort((a, b) => Number(priority(b)) - Number(priority(a)))
+    : candidates;
+  const prioritized = priority && displayCandidates.some(priority);
   const advisoryCandidate = candidates.find((item) => item.advisory);
   const searchContext = paymentCheck?.search_context;
   const checking = busy || paymentCheck?.state === 'checking';
@@ -1477,7 +1488,7 @@ function PaymentCheckPanel({
           </ul>
         </section>
       ) : null}
-      <details className="payment-review-disclosure">
+      <details className="payment-review-disclosure" onToggle={(event) => setResultsOpen(event.currentTarget.open)}>
         <summary>Review {candidates.length ? `${candidates.length} ${candidates.length === 1 ? 'transaction' : 'transactions'}` : 'results'} <ChevronDown size={15} /></summary>
       {searchContext ? (
         <details className="payment-diagnostics">
@@ -1517,6 +1528,8 @@ function PaymentCheckPanel({
             <span>{candidates.length} {candidates.length === 1 ? 'result' : 'ranked results'}</span>
           </div>
           <p>Recording a match leaves the action open.</p>
+          {priorityError ? <p role="status">Series payment settings are unavailable; transactions retain Tyrion&apos;s order.</p> : null}
+          {prioritized ? <p>Paid From account details are shown first as a hint, not proof of account identity. Tyrion&apos;s scores and suggestions are unchanged.</p> : null}
           <p>Match score: L &lt;70%, M 70–&lt;90%, H ≥90%. A score is not a payment probability. Payee: ✓ exact, ~ similar.</p>
           {advisoryCandidate ? (
             <p className="payment-advisory-note">
@@ -1528,7 +1541,7 @@ function PaymentCheckPanel({
             <p>These are the closest results, but none met Tyrion&apos;s match threshold.</p>
           ) : null}
           <ol>
-            {candidates.map((item, index) => (
+            {displayCandidates.map((item, index) => (
               <li key={item.id}>
                 <div className="payment-candidate-heading">
                 <dl className="payment-candidate">
