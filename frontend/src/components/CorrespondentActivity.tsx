@@ -9,7 +9,7 @@ export default function CorrespondentActivity({ correspondentId, sourceEvidenceA
   sourceEvidenceAt?: string | null;
   documents: SourceDocument[];
   onPreview: (document: SourceDocument) => void;
-  onActivity?: (activity: Activity | null) => void;
+  onActivity?: (activity: Activity | null, error?: string | null) => void;
 }) {
   const [activity, setActivity] = useState<Activity | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -25,7 +25,11 @@ export default function CorrespondentActivity({ correspondentId, sourceEvidenceA
     void endpoints.documentSources.activity(correspondentId).then((result) => {
       if (active) { setActivity(result); onActivityRef.current?.(result); }
     }).catch((reason: unknown) => {
-      if (active) setError(reason instanceof Error ? reason.message : 'Activity could not be loaded.');
+      if (active) {
+        const message = reason instanceof Error ? reason.message : 'Activity could not be loaded.';
+        setError(message);
+        onActivityRef.current?.(null, message);
+      }
     });
     return () => { active = false; };
   }, [correspondentId, revision]);

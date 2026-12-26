@@ -2,10 +2,15 @@ import { fireEvent, render, screen, waitFor, within } from '@testing-library/rea
 import { MemoryRouter } from 'react-router-dom';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import UnassignedDocuments from './UnassignedDocuments';
+import { ApiError } from '../lib/api';
 
 const mocks = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn(), delete: vi.fn(), add: vi.fn(), suggestions: vi.fn(), confirm: vi.fn(), dismiss: vi.fn() }));
 vi.mock('../lib/api', () => ({
   api: { get: mocks.get, post: mocks.post, delete: mocks.delete },
+  ApiError: class ApiError extends Error {
+    status: number;
+    constructor(message: string, status: number) { super(message); this.status = status; }
+  },
   endpoints: { documentSources: { addSeriesMembers: mocks.add, seriesSuggestions: mocks.suggestions, confirmSeriesSuggestion: mocks.confirm, dismissSeriesSuggestion: mocks.dismiss }, statements: { documentThumb: (id: string) => `/thumb/${id}` } },
 }));
 
@@ -22,7 +27,7 @@ function renderReview(onChanged = vi.fn(), onPreview = vi.fn()) {
 }
 
 beforeEach(() => {
-  mocks.get.mockReset().mockResolvedValue([]);
+  mocks.get.mockReset().mockImplementation((path: string) => Promise.resolve(path.endsWith('/exclusion-rules') ? { rules: [], suggestions: [], missing_added: false } : []));
   mocks.post.mockReset().mockResolvedValue(undefined);
   mocks.delete.mockReset().mockResolvedValue({ restored: 1 });
   mocks.add.mockReset().mockResolvedValue({});
@@ -42,13 +47,13 @@ describe('Unassigned document review', () => {
     fireEvent.change(screen.getByLabelText('Assign selected to'), { target: { value: 's1' } });
     fireEvent.click(screen.getByRole('button', { name: 'Assign selected' }));
     await waitFor(() => expect(mocks.add).toHaveBeenCalledWith('s1', [2]));
-    expect(onChanged).toHaveBeenCalledWith(true);
+    expect(onChanged).toHaveBeenCalledWith(true, [2], 's1');
     expect(mocks.post).not.toHaveBeenCalled();
   });
 
   it('marks individual documents and restores only the chosen decision origin', async () => {
     let excluded = false;
-    mocks.get.mockImplementation(() => Promise.resolve(excluded ? [
+    mocks.get.mockImplementation((path: string) => Promise.resolve(path.endsWith('/exclusion-rules') ? { rules: [], suggestions: [], missing_added: false } : excluded ? [
       { document_id: 2, origin: 'source' }, { document_id: 2, origin: 'legacy' },
     ] : []));
     mocks.post.mockImplementation(() => { excluded = true; return Promise.resolve(); });
@@ -92,7 +97,7 @@ describe('Unassigned document review', () => {
     expect(onPreview).toHaveBeenCalledWith(documents[0]);
     fireEvent.click(screen.getByRole('button', { name: 'Confirm membership' }));
     await waitFor(() => expect(mocks.confirm).toHaveBeenCalledWith(2, 's1', 'reviewed-evidence'));
-    expect(onChanged).toHaveBeenCalledWith(true);
+    expect(onChanged).toHaveBeenCalledWith(true, [2], 's1');
     expect(mocks.add).not.toHaveBeenCalled();
   });
 
@@ -141,5 +146,53 @@ describe('Unassigned document review', () => {
     expect(await screen.findByText('No series suggestion identified for this document.')).toBeInTheDocument();
     expect(mocks.confirm).not.toHaveBeenCalled();
     expect(mocks.add).not.toHaveBeenCalled();
+  });
+
+  it('creates an optional rule and presents future matches for review', async () => {
+    let ruleCreated = false;
+    mocks.get.mockImplementation((path: string) => Promise.resolve(path.endsWith('/exclusion-rules')
+      ? { rules: ruleCreated ? [{ id: 'r1', example_title: 'Reviewed statement' }] : [], suggestions: ruleCreated ? [{ document_id: 2, rule_id: 'r1', example_title: 'Reviewed statement' }] : [], missing_added: false }
+      : []));
+    mocks.post.mockImplementation(() => { ruleCreated = true; return Promise.resolve(); });
+    renderReview();
+    fireEvent.click(await screen.findByRole('checkbox', { name: 'Select Notice' }));
+    fireEvent.click(screen.getByRole('checkbox', { name: /Suggest not recurring for future documents/ }));
+    fireEvent.click(screen.getByRole('button', { name: 'Mark selected not recurring' }));
+    await waitFor(() => expect(mocks.post).toHaveBeenCalledWith(base, { document_ids: [2], create_rule: true }));
+    expect(await screen.findByText(/Suggested not recurring: same document type and title pattern/)).toBeInTheDocument();
+    fireEvent.click(screen.getByText('Manage not-recurring rules (1)'));
+    fireEvent.click(screen.getByRole('button', { name: 'Remove rule' }));
+    await waitFor(() => expect(mocks.delete).toHaveBeenCalledWith('/api/sources/7/series-analysis/exclusion-rules/r1'));
+  });
+
+  it('keeps the selection when rule evidence is rejected', async () => {
+    mocks.post.mockRejectedValueOnce(new ApiError('A document type is required.', 422));
+    renderReview();
+    const selected = await screen.findByRole('checkbox', { name: 'Select Notice' });
+    fireEvent.click(selected);
+    fireEvent.click(screen.getByRole('checkbox', { name: /Suggest not recurring for future documents/ }));
+    fireEvent.click(screen.getByRole('button', { name: 'Mark selected not recurring' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('No decision was saved');
+    expect(selected).toBeChecked();
+    fireEvent.click(screen.getByRole('checkbox', { name: /Suggest not recurring for future documents/ }));
+    fireEvent.click(screen.getByRole('button', { name: 'Mark selected not recurring' }));
+    await waitFor(() => expect(mocks.post).toHaveBeenLastCalledWith(base, { document_ids: [2] }));
+  });
+
+  it('dismisses and restores an individual advisory suggestion', async () => {
+    let dismissed = false;
+    const suggestion = { document_id: 2, rule_id: 'r1', example_title: 'Reviewed statement' };
+    mocks.get.mockImplementation((path: string) => Promise.resolve(path.endsWith('/exclusion-rules')
+      ? { rules: [{ id: 'r1', example_title: 'Reviewed statement' }], suggestions: dismissed ? [] : [suggestion], dismissed: dismissed ? [suggestion] : [], missing_added: false }
+      : []));
+    mocks.post.mockImplementation(() => { dismissed = true; return Promise.resolve(); });
+    mocks.delete.mockImplementation(() => { dismissed = false; return Promise.resolve({ restored: 1 }); });
+    renderReview();
+    fireEvent.click(await screen.findByRole('button', { name: 'Dismiss suggestion' }));
+    await waitFor(() => expect(mocks.post).toHaveBeenCalledWith('/api/sources/7/series-analysis/exclusion-rules/r1/dismiss/2'));
+    fireEvent.click(await screen.findByText('Manage not-recurring rules (1)'));
+    fireEvent.click(await screen.findByRole('button', { name: 'Restore suggestion' }));
+    await waitFor(() => expect(mocks.delete).toHaveBeenCalledWith('/api/sources/7/series-analysis/exclusion-rules/r1/dismiss/2'));
+    expect(await screen.findByRole('button', { name: 'Dismiss suggestion' })).toBeInTheDocument();
   });
 });

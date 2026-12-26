@@ -113,12 +113,13 @@ function ProposalReview({ correspondentId, proposal, documents, series, onPrevie
   </section>;
 }
 
-export default function CorrespondentAnalysis({ correspondentId, documents, series, onPreview, onSaved }: {
+export default function CorrespondentAnalysis({ correspondentId, documents, series, onPreview, onSaved, onAnalysisUpdated }: {
   correspondentId: number;
   documents: SourceDocument[];
   series: DocumentSeries[];
   onPreview: (document: SourceDocument) => void;
   onSaved: (message: string) => void;
+  onAnalysisUpdated?: () => void;
 }) {
   const [scope, setScope] = useState<'full' | 'selected' | 'recent'>('full');
   const [selected, setSelected] = useState<number[]>([]);
@@ -235,7 +236,7 @@ export default function CorrespondentAnalysis({ correspondentId, documents, seri
       if (!Array.isArray(response.scope_document_ids) || response.scope !== body.scope) {
         throw new Error('The server does not support scoped analysis yet. Update the server before retrying.');
       }
-      if (mounted.current) { setResult(response); setResultScope(body); }
+      if (mounted.current) { setResult(response); setResultScope(body); if (body.scope === 'full') onAnalysisUpdated?.(); }
     } catch (reason) {
       if (mounted.current) setError(reason instanceof Error ? reason.message : 'Analysis could not be completed.');
     } finally {
@@ -274,7 +275,7 @@ export default function CorrespondentAnalysis({ correspondentId, documents, seri
       if (mounted.current) setDecisionBusy(false);
       return;
     }
-    if (mounted.current) { setDecisionMessage(message); setResult(null); setResultScope(null); setProposal(null); }
+    if (mounted.current) { setDecisionMessage(message); setResult(null); setResultScope(null); setProposal(null); onAnalysisUpdated?.(); }
     try {
       await refreshDecisions();
     } catch (reason) {

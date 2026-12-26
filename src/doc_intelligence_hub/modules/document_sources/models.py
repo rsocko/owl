@@ -152,6 +152,8 @@ class SourceMetadataUpdate(ContractModel):
     def validate_icon(cls, value: str | None) -> str | None:
         if value is None:
             return None
+        if value == "upload":
+            return value
         if re.fullmatch(r"lucide:[a-z0-9]+(?:-[a-z0-9]+)*", value):
             return value
         if any(ord(char) > 127 for char in value) and all(
@@ -159,6 +161,35 @@ class SourceMetadataUpdate(ContractModel):
         ):
             return value
         raise ValueError("Choose a Lucide icon or emoji.")
+
+
+class WebsiteLookupSettingUpdate(ContractModel):
+    enabled: bool = Field(strict=True)
+
+
+class WebsiteLookupApply(ContractModel):
+    lookup_id: str = Field(min_length=1, max_length=100)
+    expected_updated_at: datetime
+    use_category: bool = Field(default=False, strict=True)
+    use_icon: bool = Field(default=False, strict=True)
+
+    @model_validator(mode="after")
+    def require_selection(self) -> WebsiteLookupApply:
+        if not self.use_category and not self.use_icon:
+            raise ValueError("Select a suggestion to apply.")
+        return self
+
+
+class SourcePayeeSuggestionConfirm(ContractModel):
+    source_as_of: str = Field(min_length=1, max_length=100)
+    reviewed_at: str | None = Field(default=None, max_length=100)
+    source_updated_at: datetime
+    basis: Literal["linked_account", "name_only"]
+    document_decision: Literal["documents_expected", "no_documents_expected"] | None = None
+
+
+class SourcePayeeSuggestionDismiss(ContractModel):
+    basis: Literal["linked_account", "name_only"]
 
 
 class PaperlessCorrespondentFields(BaseModel):
@@ -391,6 +422,16 @@ class SourceDocumentExclusionRequest(ContractModel):
     @classmethod
     def normalize_document_ids(cls, value: list[int]) -> list[int]:
         return sorted(set(value))
+
+
+class SourceDocumentExclusionCreateRequest(SourceDocumentExclusionRequest):
+    create_rule: bool = False
+
+    @model_validator(mode="after")
+    def validate_rule_selection(self):
+        if self.create_rule and len(self.document_ids) != 1:
+            raise ValueError("A reusable rule requires exactly one example document.")
+        return self
 
 
 class SourceDocumentExclusionRestoreRequest(SourceDocumentExclusionRequest):

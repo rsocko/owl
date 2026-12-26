@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { api, endpoints } from '../lib/api';
+import { api, ApiError, endpoints } from '../lib/api';
 import type { DocumentSeries, SourceDocument } from '../lib/documentSources';
 import { useSeriesReview } from './document-workspace/seriesReview';
 import { SourceDocumentList } from './SourceDocumentEvidence';
@@ -8,13 +8,19 @@ import { Button } from './ui';
 
 type Exclusion = { document_id: number; origin: 'source' | 'legacy'; updated_at: string };
 type Filter = 'all' | 'review' | 'excluded';
+type ExclusionRules = {
+  rules: { id: string; example_title: string; created_at: string }[];
+  suggestions: { document_id: number; rule_id: string; example_title: string }[];
+  dismissed: { document_id: number; rule_id: string; example_title: string }[];
+  missing_added: boolean;
+};
 
 function SuggestedSeriesReview({ document, documents, series, onPreview, onChanged, busy, setBusy, onFailure }: {
   document: SourceDocument;
   documents: SourceDocument[];
   series: DocumentSeries[];
   onPreview: (document: SourceDocument) => void;
-  onChanged: (saved: boolean) => void;
+  onChanged: (saved: boolean, documentIds?: number[], seriesId?: string) => void;
   busy: boolean;
   setBusy: (busy: boolean) => void;
   onFailure: (message: string) => void;
@@ -27,7 +33,7 @@ function SuggestedSeriesReview({ document, documents, series, onPreview, onChang
     try {
       if (confirm) {
         await endpoints.documentSources.confirmSeriesSuggestion(document.id, seriesId, fingerprint);
-        onChanged(true);
+        onChanged(true, [document.id], seriesId);
       } else {
         await endpoints.documentSources.dismissSeriesSuggestion(document.id, seriesId, fingerprint);
         review.refresh();
@@ -69,7 +75,7 @@ export default function UnassignedDocuments({ correspondentId, documents, series
   documents: SourceDocument[];
   series: DocumentSeries[];
   onPreview: (document: SourceDocument) => void;
-  onChanged: (saved: boolean) => void;
+  onChanged: (saved: boolean, documentIds?: number[], seriesId?: string) => void;
 }) {
   const [exclusions, setExclusions] = useState<Exclusion[] | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -81,7 +87,11 @@ export default function UnassignedDocuments({ correspondentId, documents, series
   const [filter, setFilter] = useState<Filter>('all');
   const [reviewedId, setReviewedId] = useState<number | null>(null);
   const [revision, setRevision] = useState(0);
+  const [createRule, setCreateRule] = useState(false);
+  const [rules, setRules] = useState<ExclusionRules | null>(null);
+  const [rulesError, setRulesError] = useState('');
   const base = `/api/sources/${correspondentId}/series-analysis/document-exclusions`;
+  const rulesBase = `/api/sources/${correspondentId}/series-analysis/exclusion-rules`;
   const assigned = useMemo(() => new Set(series.flatMap((item) => item.document_ids)), [series]);
   const excludedIds = useMemo(() => new Set(exclusions?.map((item) => item.document_id) ?? []), [exclusions]);
   const unassigned = documents.filter((document) => !assigned.has(document.id));
@@ -99,18 +109,58 @@ export default function UnassignedDocuments({ correspondentId, documents, series
     return () => { active = false; };
   }, [load, revision]);
 
+  useEffect(() => {
+    let active = true;
+    setRules(null);
+    setRulesError('');
+    void api.get<ExclusionRules>(rulesBase).then((value) => { if (active) setRules(value); })
+      .catch((reason: unknown) => { if (active) setRulesError(reason instanceof Error ? reason.message : 'Rules could not be loaded.'); });
+    return () => { active = false; };
+  }, [rulesBase, revision]);
+
   async function markNotRecurring() {
     if (!selected.length || selected.length > 500 || busy || !exclusions) return;
     setBusy(true); setError(null); setMessage(null);
     try {
-      await api.post(base, { document_ids: selected });
+      await api.post(base, { document_ids: selected, ...(createRule && selected.length === 1 ? { create_rule: true } : {}) });
       setSelected([]);
+      setCreateRule(false);
       setMessage('Selected documents marked not recurring for evidence-based analysis.');
       setRevision((value) => value + 1);
     } catch (reason) {
+      if (reason instanceof ApiError && reason.status === 422) {
+        setError(`${reason.message} No decision was saved. You can uncheck the rule option and try again.`);
+        return;
+      }
       setError(`Decision outcome could not be confirmed: ${reason instanceof Error ? reason.message : 'Unknown error'}. Reload decisions before trying again.`);
       setSelected([]);
       setExclusions(null);
+    } finally { setBusy(false); }
+  }
+
+  async function deleteRule(id: string) {
+    if (busy) return;
+    setBusy(true); setRulesError('');
+    try {
+      await api.delete(`${rulesBase}/${encodeURIComponent(id)}`);
+      setRevision((value) => value + 1);
+    } catch (reason) {
+      setRules(null);
+      setRulesError(`Rule removal could not be confirmed: ${reason instanceof Error ? reason.message : 'Unknown error'}. Reload rules before trying again.`);
+    } finally { setBusy(false); }
+  }
+
+  async function changeSuggestion(ruleId: string, documentId: number, restore: boolean) {
+    if (busy) return;
+    setBusy(true); setRulesError('');
+    const path = `${rulesBase}/${encodeURIComponent(ruleId)}/dismiss/${documentId}`;
+    try {
+      if (restore) await api.delete(path);
+      else await api.post(path);
+      setRevision((value) => value + 1);
+    } catch (reason) {
+      setRules(null);
+      setRulesError(`Suggestion decision could not be confirmed: ${reason instanceof Error ? reason.message : 'Unknown error'}. Reload rules before trying again.`);
     } finally { setBusy(false); }
   }
 
@@ -136,7 +186,7 @@ export default function UnassignedDocuments({ correspondentId, documents, series
     try {
       await endpoints.documentSources.addSeriesMembers(target, selected);
       setSelected([]);
-      onChanged(true);
+      onChanged(true, selected, target);
     } catch (reason) {
       setError(`Assignment outcome could not be confirmed: ${reason instanceof Error ? reason.message : 'Unknown error'}. Refresh the correspondent before trying again.`);
       setExclusions(null);
@@ -144,7 +194,7 @@ export default function UnassignedDocuments({ correspondentId, documents, series
     } finally { setBusy(false); }
   }
 
-  function changeFilter(next: Filter) { setFilter(next); setSelected([]); setReviewedId(null); }
+  function changeFilter(next: Filter) { setFilter(next); setSelected([]); setReviewedId(null); setCreateRule(false); }
 
   return <section className="unassigned-review" aria-label="Documents not assigned to a series">
     <h3>Documents not assigned to a series</h3>
@@ -158,8 +208,12 @@ export default function UnassignedDocuments({ correspondentId, documents, series
           <button type="button" key={value} disabled={busy} aria-pressed={filter === value} onClick={() => changeFilter(value)}>{label}</button>)}
       </div>
       {visible.length ? <SourceDocumentList documents={visible} selected={selected} disabled={busy}
-        onToggle={(id) => { setReviewedId(null); setSelected((current) => current.includes(id) ? current.filter((value) => value !== id) : [...current, id]); }}
-        onPreview={onPreview} getStatus={(document) => excludedIds.has(document.id) ? 'Marked not recurring' : undefined} /> : <p>No documents in this filter.</p>}
+        onToggle={(id) => { setReviewedId(null); setCreateRule(false); setSelected((current) => current.includes(id) ? current.filter((value) => value !== id) : [...current, id]); }}
+        onPreview={onPreview} getStatus={(document) => {
+          if (excludedIds.has(document.id)) return 'Marked not recurring';
+          const suggestion = rules?.suggestions.find((item) => item.document_id === document.id);
+          return suggestion ? `Suggested not recurring: same document type and title pattern as ${suggestion.example_title}. Review before deciding.` : undefined;
+        }} /> : <p>No documents in this filter.</p>}
       <div className="unassigned-actions">
         <label>Assign selected to <select value={target} onChange={(event) => setTarget(event.target.value)} disabled={busy}>
           <option value="">Choose a series</option>{series.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
@@ -168,6 +222,24 @@ export default function UnassignedDocuments({ correspondentId, documents, series
         <Button disabled={busy || !selected.length || selected.length > 500} onClick={() => void markNotRecurring()}>Mark selected not recurring</Button>
         <Button disabled={busy || selected.length !== 1 || !series.length} onClick={() => setReviewedId(selected[0])}>Check possible series</Button>
       </div>
+      <label><input type="checkbox" checked={createRule} disabled={busy || selected.length !== 1}
+        onChange={(event) => setCreateRule(event.target.checked)} /> Suggest not recurring for future documents with the same document type and title pattern</label>
+      <p>Suggestions are not decisions. A rule needs a document title and type; review each future match before marking it not recurring.</p>
+      {rulesError ? <p role="alert">Not-recurring rules unavailable: {rulesError} <Button disabled={busy} onClick={() => setRevision((value) => value + 1)}>Reload rules</Button></p> : null}
+      {rules?.missing_added ? <p>Some documents lack an arrival date and could not be checked against these rules.</p> : null}
+      {rules?.suggestions.filter((item) => unassigned.some((document) => document.id === item.document_id) && !excludedIds.has(item.document_id)).map((item) => <div className="unassigned-restore" key={`${item.rule_id}:${item.document_id}`}>
+        <span>Suggested not recurring: {documents.find((document) => document.id === item.document_id)?.title} · similar to {item.example_title}</span>
+        <Button disabled={busy} onClick={() => void changeSuggestion(item.rule_id, item.document_id, false)}>Dismiss suggestion</Button>
+      </div>)}
+      {rules?.rules.length ? <details><summary>Manage not-recurring rules ({rules.rules.length})</summary>
+        <p>Removing a rule does not undo decisions already made on documents.</p>
+        {rules.rules.map((rule) => <div className="unassigned-restore" key={rule.id}><span>Example: {rule.example_title}</span>
+          <Button disabled={busy} onClick={() => void deleteRule(rule.id)}>Remove rule</Button></div>)}
+        {rules.dismissed?.map((item) => <div className="unassigned-restore" key={`${item.rule_id}:${item.document_id}`}>
+          <span>Dismissed for {documents.find((document) => document.id === item.document_id)?.title ?? `document #${item.document_id}`} · example {item.example_title}</span>
+          <Button disabled={busy} onClick={() => void changeSuggestion(item.rule_id, item.document_id, true)}>Restore suggestion</Button>
+        </div>)}
+      </details> : null}
       {reviewedDocument && selected.length === 1 && selected[0] === reviewedId ? <SuggestedSeriesReview key={reviewedId}
         document={reviewedDocument} documents={documents} series={series} onPreview={onPreview} onChanged={onChanged}
         busy={busy} setBusy={setBusy} onFailure={(text) => { setError(text); setExclusions(null); setRefreshRequired(true); }} /> : null}

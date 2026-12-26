@@ -4,7 +4,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import CorrespondentSettings from './CorrespondentSettings';
 import type { DocumentSource } from '../lib/documentSources';
 
-const mocks = vi.hoisted(() => ({ read: vi.fn(), update: vi.fn(), metadata: vi.fn(), get: vi.fn() }));
+const mocks = vi.hoisted(() => ({ read: vi.fn(), update: vi.fn(), metadata: vi.fn(), upload: vi.fn(), get: vi.fn(), websiteSettings: vi.fn(), setWebsiteSettings: vi.fn(), website: vi.fn(), startWebsite: vi.fn(), applyWebsite: vi.fn() }));
 vi.mock('@rsocko/icon-picker', () => ({ IconPicker: () => <div>External picker loaded</div> }));
 vi.mock('../lib/api', () => ({
   ApiError: class extends Error {
@@ -16,7 +16,7 @@ vi.mock('../lib/api', () => ({
       this.details = details;
     }
   },
-  endpoints: { documentSources: { paperlessSettings: mocks.read, updatePaperlessSettings: mocks.update, setMetadata: mocks.metadata, get: mocks.get } },
+  endpoints: { documentSources: { paperlessSettings: mocks.read, updatePaperlessSettings: mocks.update, setMetadata: mocks.metadata, uploadCustomIcon: mocks.upload, get: mocks.get, websiteLookupSettings: mocks.websiteSettings, setWebsiteLookupSettings: mocks.setWebsiteSettings, websiteLookup: mocks.website, startWebsiteLookup: mocks.startWebsite, applyWebsiteLookup: mocks.applyWebsite } },
 }));
 
 const source: DocumentSource = {
@@ -41,10 +41,34 @@ beforeEach(() => {
   mocks.read.mockReset().mockResolvedValue(paperless);
   mocks.update.mockReset().mockResolvedValue({ ...paperless, name: 'Updated Bank', revision: 'r2' });
   mocks.metadata.mockReset().mockResolvedValue({ ...source, category: 'Utilities', updated_at: '2026-01-02T00:00:00Z' });
+  mocks.upload.mockReset().mockResolvedValue({ ...source, icon: 'upload', updated_at: '2026-01-02T00:00:00Z' });
   mocks.get.mockReset().mockResolvedValue({ ...source, current_name: 'Updated Bank' });
+  mocks.websiteSettings.mockReset().mockResolvedValue({ enabled: false });
+  mocks.setWebsiteSettings.mockReset().mockResolvedValue({ enabled: true });
+  mocks.website.mockReset().mockResolvedValue(null);
+  mocks.startWebsite.mockReset().mockResolvedValue({});
+  mocks.applyWebsite.mockReset().mockResolvedValue({ ...source, icon: 'upload' });
 });
 
 describe('Correspondent settings', () => {
+  it('reviews website suggestions without replacing an existing icon', async () => {
+    mocks.website.mockResolvedValue({ id: 'lookup', website_url: 'https://example.com', status: 'ready', site_title: 'Example', category: 'Finance', has_icon: true, warning: null, error: null });
+    const { onSaved } = renderSettings({ ...source, website_url: 'https://example.com' });
+    fireEvent.click(screen.getByText('Website metadata lookup'));
+    fireEvent.click(await screen.findByRole('checkbox', { name: /Automatically look up/ }));
+    await waitFor(() => expect(mocks.setWebsiteSettings).toHaveBeenCalledWith(true));
+    fireEvent.click(await screen.findByRole('button', { name: 'Use website icon' }));
+    await waitFor(() => expect(mocks.applyWebsite).toHaveBeenCalledWith(7, { lookup_id: 'lookup', expected_updated_at: source.updated_at, use_icon: true, use_category: false }));
+    expect(onSaved).toHaveBeenCalledWith(expect.objectContaining({ icon: 'upload' }));
+  });
+
+  it('blocks website icon replacement when an icon is already set', async () => {
+    mocks.website.mockResolvedValue({ id: 'lookup', website_url: 'https://example.com', status: 'ready', site_title: null, category: null, has_icon: true, warning: null, error: null });
+    renderSettings({ ...source, website_url: 'https://example.com', icon: 'lucide:building' });
+    fireEvent.click(screen.getByText('Website metadata lookup'));
+    expect(await screen.findByRole('button', { name: 'Use website icon' })).toBeDisabled();
+    expect(screen.getByText('Your existing icon will not be replaced.')).toBeInTheDocument();
+  });
   it('only mounts the external picker after informed consent', async () => {
     renderSettings();
     await edit();
@@ -53,6 +77,30 @@ describe('Correspondent settings', () => {
     expect(screen.queryByText('External picker loaded')).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Continue to external icon picker' }));
     expect(screen.getByText('External picker loaded')).toBeInTheDocument();
+  });
+
+  it('saves an uploaded icon separately while retaining other draft changes', async () => {
+    const { onSaved, container } = renderSettings();
+    await edit();
+    fireEvent.change(screen.getByLabelText('Category'), { target: { value: 'Utilities' } });
+    const file = new File(['image'], 'icon.png', { type: 'image/png' });
+    fireEvent.change(screen.getByLabelText('Custom icon'), { target: { files: [file] } });
+    fireEvent.click(screen.getByRole('button', { name: 'Upload icon now' }));
+    await waitFor(() => expect(mocks.upload).toHaveBeenCalledWith(7, source.updated_at, file));
+    expect(onSaved).toHaveBeenCalledWith(expect.objectContaining({ icon: 'upload' }));
+    expect(screen.getByLabelText('Category')).toHaveValue('Utilities');
+    expect(screen.getByRole('status')).toHaveTextContent('Other changes still need to be saved');
+    expect(container.querySelector('img')).toHaveAttribute('src', expect.stringContaining('/api/sources/7/custom-icon'));
+  });
+
+  it('rejects icons over 1 MB without uploading', async () => {
+    renderSettings();
+    await edit();
+    const file = new File([new Uint8Array(1024 * 1024 + 1)], 'big.png', { type: 'image/png' });
+    fireEvent.change(screen.getByLabelText('Custom icon'), { target: { files: [file] } });
+    fireEvent.click(screen.getByRole('button', { name: 'Upload icon now' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('no larger than 1 MB');
+    expect(mocks.upload).not.toHaveBeenCalled();
   });
 
   it('discards unsaved Paperless changes on cancel', async () => {
