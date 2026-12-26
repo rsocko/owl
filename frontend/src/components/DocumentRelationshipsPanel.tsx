@@ -1565,11 +1565,14 @@ export default function DocumentRelationshipsPanel({
                 {currentSeries ? <div className="intake-series-summary">
                   <span>In series: <a href={`#/coverage/series/${encodeURIComponent(currentSeries.id)}`}>{currentSeries.name}</a> · {currentSeries.document_ids.length} documents</span>
                 </div> : null}
+                {currentSeries ? <SeriesPeriodReview key={`${currentSeries.id}-${document.id}`} documentId={document.id}
+                  documentDate={document.document_date || document.created} seriesId={currentSeries.id}
+                  onCheckDuplicates={() => void checkDuplicates()} onCompare={(id, period) => setComparisonDocument({ id, period })} /> : null}
                 {recentSeriesLoading ? <p className="intake-series-note" role="status">Loading recent series documents…</p> : recentSeriesError ? (
                   <p className="intake-series-note" role="alert">Recent series documents unavailable: {recentSeriesError} <button type="button" className="intake-series-link" onClick={() => setRecentSeriesReload((value) => value + 1)}>Retry</button></p>
                 ) : recentSeriesDocuments.some((item) => item.id !== document.id) ? (
                   <div className="intake-series-recent" aria-label="Recent series documents">
-                    <span>Recent</span>
+                    <span>Recent documents (not coverage)</span>
                     <ol className="intake-series-timeline">
                       {recentSeriesDocuments.filter((item) => item.id !== document.id).slice(0, 3).map((item) => (
                         <li key={item.id}>
@@ -1586,9 +1589,6 @@ export default function DocumentRelationshipsPanel({
                     </ol>
                   </div>
                 ) : <p className="intake-series-note">No other recent documents available.</p>}
-                {currentSeries ? <SeriesPeriodReview key={`${currentSeries.id}-${document.id}`} documentId={document.id}
-                  documentDate={document.document_date || document.created} seriesId={currentSeries.id}
-                  onCheckDuplicates={() => void checkDuplicates()} onCompare={(id, period) => setComparisonDocument({ id, period })} /> : null}
                 {currentSeries && comparisonSeriesDocument ? <Button size="sm"
                   onClick={() => setComparisonDocument({ id: comparisonSeriesDocument.id })}>Compare documents</Button> : null}
               </>
@@ -1613,6 +1613,9 @@ export default function DocumentRelationshipsPanel({
                   <Button size="sm" onClick={() => setComparisonDocument({ id: candidate.evidence_document.id })}>Compare documents</Button>
                   {candidate.possible_overlap ? <Button size="sm" disabled={checkingDuplicates} onClick={() => void checkDuplicates()}>Check possible duplicates</Button> : null}
                 </div>
+                <SeriesPeriodReview key={`${series.id}-${document.id}`} documentId={document.id}
+                  documentDate={document.document_date || document.created} seriesId={series.id} isMember={false}
+                  onCheckDuplicates={() => void checkDuplicates()} onCompare={(id, period) => setComparisonDocument({ id, period })} />
               </div>;
             }) : null}
             <details className="intake-series-manage">
