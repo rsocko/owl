@@ -41,6 +41,12 @@ Membership correction previews affected period matches. Unaffected matches
 remain intact, and the user resolves affected matches rather than having them
 silently moved or deleted.
 
+Existing shared period matches remain valid for the schedules they currently
+fulfill. Future matches require confirmation for each schedule; adding a
+schedule does not inherit a prior match. Recognition conflicts require review
+and an explicit override. When required metadata cannot be verified, record a
+pending unverified match rather than presenting it as fulfilled or missing.
+
 Analysis should offer an optional LLM-assisted mode alongside evidence-based
 matching and user input. LLM output is advisory and requires review; it must
 not automatically establish membership, account identity or period matches.
