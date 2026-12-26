@@ -1037,21 +1037,23 @@ async def test_search_limit_errors_keep_negotiated_recovery(app, use_v3, upstrea
         response=httpx.Response(422, json={"error": {"code": upstream_code}}),
     )
     client_path = (
-        "doc_intelligence_hub.modules.action_queue.payment_reconciliation."
-        "TyrionBillMatchingClient"
+        "doc_intelligence_hub.modules.action_queue.payment_reconciliation.TyrionBillMatchingClient"
     )
     with (
         patch(
             f"{client_path}.bill_match_capabilities",
-            new=AsyncMock(return_value=TyrionBillMatchCapabilities(
-                contractVersion="1.0", billMatchVersions=["2.0", "3.0"] if use_v3 else ["2.0"]
-            )),
+            new=AsyncMock(
+                return_value=TyrionBillMatchCapabilities(
+                    contractVersion="1.0", billMatchVersions=["2.0", "3.0"] if use_v3 else ["2.0"]
+                )
+            ),
         ),
         patch(f"{client_path}.check", new=AsyncMock(side_effect=error)) as check_v2,
         patch(f"{client_path}.check_v3", new=AsyncMock(side_effect=error)) as check_v3,
         patch(
             "doc_intelligence_hub.api.routers.payment_reconciliation."
-            "_reviewed_payee_mapping_context", new=AsyncMock(return_value=([], None)),
+            "_reviewed_payee_mapping_context",
+            new=AsyncMock(return_value=([], None)),
         ),
     ):
         result = await _check_payment(
@@ -1085,24 +1087,33 @@ async def test_refining_after_v3_failure_rechecks_capabilities_without_v2_fallba
         run, _request, _replay = service.start_check(
             action_id,
             PaymentCheckRequest(revision="v1:1:1", idempotency_key="before-downgrade"),
-            use_v3=True, payee_connector_ref="payee-connector",
+            use_v3=True,
+            payee_connector_ref="payee-connector",
         )
         payment = service.fail_check(
-            run.id, connector_ref="bill-connector",
+            run.id,
+            connector_ref="bill-connector",
             error_code="tyrion_bill_match_search_limit_exceeded",
         )
         assert payment["discovery_available"]
     finally:
         db.close()
     client_path = (
-        "doc_intelligence_hub.modules.action_queue.payment_reconciliation."
-        "TyrionBillMatchingClient"
+        "doc_intelligence_hub.modules.action_queue.payment_reconciliation.TyrionBillMatchingClient"
     )
     with (
-        patch(f"{client_path}.bill_match_capabilities", new=AsyncMock(return_value=(
-            TyrionBillMatchCapabilities(contractVersion="1.0", billMatchVersions=legacy_capabilities)
-            if legacy_capabilities else None
-        ))) as capabilities,
+        patch(
+            f"{client_path}.bill_match_capabilities",
+            new=AsyncMock(
+                return_value=(
+                    TyrionBillMatchCapabilities(
+                        contractVersion="1.0", billMatchVersions=legacy_capabilities
+                    )
+                    if legacy_capabilities
+                    else None
+                )
+            ),
+        ) as capabilities,
         patch(f"{client_path}.check", new=AsyncMock()) as check_v2,
         patch(f"{client_path}.check_v3", new=AsyncMock()) as check_v3,
         pytest.raises(HTTPException) as raised,
@@ -1111,7 +1122,8 @@ async def test_refining_after_v3_failure_rechecks_capabilities_without_v2_fallba
             _request_for(app, action_id),
             action_id,
             PaymentCheckRequest(
-                revision=payment["revision"], idempotency_key="after-downgrade",
+                revision=payment["revision"],
+                idempotency_key="after-downgrade",
                 search=PaymentSearchOptions(mode="discovery"),
             ),
         )

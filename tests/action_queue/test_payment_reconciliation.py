@@ -1003,7 +1003,8 @@ def test_search_failure_preserves_recorded_payments_and_dismissals(db) -> None:
     service.review_candidate(
         action.id,
         PaymentCandidateDecisionRequest(
-            action="confirm", revision=projection["revision"],
+            action="confirm",
+            revision=projection["revision"],
             idempotency_key="preserve-evidence-confirm",
             evidence_id=projection["candidates"][0]["id"],
         ),
@@ -1013,7 +1014,8 @@ def test_search_failure_preserves_recorded_payments_and_dismissals(db) -> None:
     service.review_candidate(
         action.id,
         PaymentCandidateDecisionRequest(
-            action="reject", revision=projection["revision"],
+            action="reject",
+            revision=projection["revision"],
             idempotency_key="preserve-evidence-reject",
             evidence_id=projection["candidates"][1]["id"],
         ),
@@ -1024,14 +1026,17 @@ def test_search_failure_preserves_recorded_payments_and_dismissals(db) -> None:
     run, request, _replay = service.start_check(
         action.id,
         PaymentCheckRequest(
-            revision=before["revision"], idempotency_key="preserve-evidence-failure",
+            revision=before["revision"],
+            idempotency_key="preserve-evidence-failure",
             search=PaymentSearchOptions(mode="discovery"),
         ),
-        use_v3=True, payee_connector_ref="payee-connector",
+        use_v3=True,
+        payee_connector_ref="payee-connector",
     )
     assert request.search.excluded_transaction_refs == dismissed
     service.fail_check(
-        run.id, connector_ref="bill-connector",
+        run.id,
+        connector_ref="bill-connector",
         error_code="tyrion_bill_match_search_limit_exceeded",
     )
     after = service.payment_projection(action.id)
