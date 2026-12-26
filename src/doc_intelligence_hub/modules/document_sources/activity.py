@@ -20,6 +20,9 @@ def source_activity(db: Session, document_ids: set[int]) -> dict:
         "recorded_payment": None,
         "paid_tag": None,
     }
+    pending_actions: dict[int, dict] = {}
+    payment_reviews: dict[tuple[str, int], set[str]] = {}
+    obligation_reviews: dict[str, tuple[int, set[str]]] = {}
 
     def consider(kind: str, item: dict) -> None:
         current = latest[kind]
@@ -46,7 +49,12 @@ def source_activity(db: Session, document_ids: set[int]) -> dict:
         obligation_actions = {}
         for action in actions:
             if action.obligation_id and (action.action_type or "").upper() == "PAY":
-                obligation_actions.setdefault(action.obligation_id, action)
+                previous = obligation_actions.get(action.obligation_id)
+                if previous is None or (
+                    previous.status not in ("pending", "acknowledged")
+                    and action.status in ("pending", "acknowledged")
+                ):
+                    obligation_actions[action.obligation_id] = action
             observed = action.updated_at
             item = {
                 "action_id": action.id,
@@ -58,6 +66,12 @@ def source_activity(db: Session, document_ids: set[int]) -> dict:
                 "sort_id": str(action.id),
             }
             consider("action", item)
+            if action.status in ("pending", "acknowledged"):
+                pending_actions[action.id] = {
+                    **{key: value for key, value in item.items() if key != "sort_id"},
+                    "urgency": action.urgency,
+                    "due_date": action.due_date.isoformat() if action.due_date else None,
+                }
             if action.status == "completed" and action.completed_at:
                 consider(
                     "completed_action", {**item, "observed_at": action.completed_at.isoformat()}
@@ -96,6 +110,12 @@ def source_activity(db: Session, document_ids: set[int]) -> dict:
                         "sort_id": str(edge.id),
                     },
                 )
+                if not recorded and action.status in ("pending", "acknowledged"):
+                    representative, refs = obligation_reviews.setdefault(
+                        edge.obligation_id, (action.id, set())
+                    )
+                    refs.add(str(evidence.id))
+                    obligation_reviews[edge.obligation_id] = (min(representative, action.id), refs)
 
         links = (
             db.query(DocumentPaymentEvidenceLink)
@@ -144,6 +164,11 @@ def source_activity(db: Session, document_ids: set[int]) -> dict:
                         "sort_id": str(candidate.get("transactionRef", "")),
                     },
                 )
+                transaction_ref = candidate.get("transactionRef")
+                if isinstance(transaction_ref, str) and transaction_ref:
+                    payment_reviews.setdefault(("document", check.document_id), set()).add(
+                        transaction_ref
+                    )
 
         tags = (
             db.query(PaymentTagEvidence)
@@ -164,4 +189,27 @@ def source_activity(db: Session, document_ids: set[int]) -> dict:
     for item in latest.values():
         if item is not None:
             del item["sort_id"]
-    return latest
+    reviews = [
+        {
+            "action_id": action_id,
+            "document_id": pending_actions[action_id]["document_id"],
+            "candidate_count": len(refs),
+        }
+        for action_id, refs in obligation_reviews.values()
+    ]
+    for (kind, identifier), refs in payment_reviews.items():
+        action = pending_actions.get(identifier) if kind == "action" else None
+        reviews.append(
+            {
+                "action_id": identifier if kind == "action" else None,
+                "document_id": action["document_id"] if action else identifier,
+                "candidate_count": len(refs),
+            }
+        )
+    return {
+        **latest,
+        "pending_actions": sorted(pending_actions.values(), key=lambda item: item["action_id"]),
+        "payment_reviews": sorted(
+            reviews, key=lambda item: (item["document_id"], item["action_id"] or 0)
+        ),
+    }

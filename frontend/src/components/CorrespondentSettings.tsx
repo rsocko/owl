@@ -8,12 +8,15 @@ import { Link } from 'react-router-dom';
 import { ApiError, endpoints } from '../lib/api';
 import type { DocumentSource, PaperlessCorrespondentSettings } from '../lib/documentSources';
 import { Button } from './ui';
+import CorrespondentWebsiteLookup from './CorrespondentWebsiteLookup';
 
 const algorithms = ['Disabled', 'Any word', 'All words', 'Exact', 'Regular expression', 'Fuzzy', 'Automatic'];
 type LocalDraft = { category: string; website: string; icon: string | null };
 type PaperlessDraft = Pick<PaperlessCorrespondentSettings, 'name' | 'match' | 'matching_algorithm' | 'is_insensitive'>;
 
-export function CorrespondentIcon({ value }: { value?: string | null }) {
+export function CorrespondentIcon({ value, correspondentId, revision }: { value?: string | null; correspondentId?: number; revision?: string }) {
+  if (value === 'upload' && correspondentId) return <img className="correspondent-uploaded-icon"
+    src={`/api/sources/${correspondentId}/custom-icon?revision=${encodeURIComponent(revision ?? '')}`} alt="" />;
   const parsed = parseIconValue(value);
   if (parsed?.source === 'lucide') {
     const name = iconNames.find((item) => item === parsed.name);
@@ -51,6 +54,7 @@ export default function CorrespondentSettings({ source, onSaved, onReload }: {
   const [pickerConsent, setPickerConsent] = useState(false);
   const [iconError, setIconError] = useState('');
   const [syncFailed, setSyncFailed] = useState(false);
+  const [iconFile, setIconFile] = useState<File | null>(null);
 
   useEffect(() => {
     let active = true;
@@ -73,6 +77,27 @@ export default function CorrespondentSettings({ source, onSaved, onReload }: {
     setLocal((current) => ({ ...current, icon: parsed.source === 'lucide' ? `lucide:${parsed.name}` : parsed.name }));
     setPickerOpen(false);
     setPickerConsent(false);
+  }
+
+  async function uploadIcon() {
+    if (!iconFile || busy || localLocked) return;
+    if (iconFile.size > 1024 * 1024) { setIconError('Choose an image no larger than 1 MB.'); return; }
+    setBusy(true); setIconError(''); setError('');
+    try {
+      const saved = await endpoints.documentSources.uploadCustomIcon(source.correspondent_id, baseline.updated_at, iconFile);
+      setBaseline(saved);
+      setLocal((current) => ({ ...current, icon: 'upload' }));
+      setIconFile(null);
+      onSaved(saved);
+      setNotice('Uploaded icon saved. Other changes still need to be saved.');
+    } catch (reason) {
+      if (reason instanceof ApiError && (reason.status === 413 || reason.status === 422)) {
+        setIconError(reason.message);
+      } else {
+        setLocalLocked(true);
+        setError(`Icon upload could not be confirmed: ${reason instanceof Error ? reason.message : 'Unknown error'}. Reload the correspondent before trying again.`);
+      }
+    } finally { setBusy(false); }
   }
 
   async function save() {
@@ -156,12 +181,15 @@ export default function CorrespondentSettings({ source, onSaved, onReload }: {
       <fieldset disabled={busy || localLocked}>
       <label>Category<input value={local.category} maxLength={80} onChange={(event) => setLocal({ ...local, category: event.target.value })} /></label>
       <label>Website<input type="url" value={local.website} maxLength={2048} placeholder="https://example.com" onChange={(event) => setLocal({ ...local, website: event.target.value })} /></label>
-      <div className="correspondent-icon-choice"><span>Icon</span><CorrespondentIcon value={local.icon} /><Button type="button" onClick={() => { setPickerOpen((value) => !value); setPickerConsent(false); }}>{pickerOpen ? 'Close icon picker' : 'Choose icon'}</Button>{local.icon ? <Button type="button" onClick={() => setLocal({ ...local, icon: null })}>Clear icon</Button> : null}</div>
+      <div className="correspondent-icon-choice"><span>Icon</span><CorrespondentIcon value={local.icon} correspondentId={source.correspondent_id} revision={baseline.updated_at} /><Button type="button" onClick={() => { setPickerOpen((value) => !value); setPickerConsent(false); }}>{pickerOpen ? 'Close icon picker' : 'Choose icon'}</Button>{local.icon ? <Button type="button" onClick={() => setLocal({ ...local, icon: null })}>Clear icon</Button> : null}</div>
+      <label>Custom icon <input type="file" accept="image/png,image/jpeg,image/webp" onChange={(event) => { setIconFile(event.target.files?.[0] ?? null); setIconError(''); }} /></label>
+      <p>PNG, JPEG, or WebP up to 1 MB. Uploading saves the icon immediately; other settings remain in this draft.</p>
+      <Button type="button" disabled={!iconFile || busy || localLocked} onClick={() => void uploadIcon()}>Upload icon now</Button>
       {pickerOpen ? <div className="correspondent-icon-picker"><p>Icon search contacts Iconify and other public icon providers. Search terms are sent to those providers; do not enter correspondent names or private data.</p>
         {!pickerConsent ? <Button type="button" onClick={() => setPickerConsent(true)}>Continue to external icon picker</Button> : <IconPicker value={local.icon} onChange={chooseIcon} />}</div> : null}
       {iconError ? <p role="alert">{iconError}</p> : null}
       </fieldset>
-      <p>OWL stores the category, website, and selected local Lucide icon or emoji. Website lookup and image uploads are not enabled.</p>
+      <p>OWL stores the category, website, and selected icon locally.</p>
       {paperless && paperlessValue ? <fieldset disabled={busy || !paperless.writes_enabled || remoteLocked}>
         <legend>Filing and matching</legend>
         <label>Name<input value={paperlessValue.name} maxLength={500} required onChange={(event) => setPaperlessValue({ ...paperlessValue, name: event.target.value })} /></label>
@@ -177,5 +205,6 @@ export default function CorrespondentSettings({ source, onSaved, onReload }: {
       {remoteLocked ? <Button type="button" onClick={() => setRevision((value) => value + 1)}>Reload Paperless settings (discard Paperless draft)</Button> : null}
       <div className="correspondent-category-actions"><Button type="submit" variant="primary" disabled={busy || localLocked || remoteLocked}>{busy ? 'Saving…' : 'Save settings'}</Button><Button type="button" disabled={busy || localLocked || remoteLocked} onClick={() => { setEditing(false); setPickerOpen(false); setPickerConsent(false); setError(''); }}>Cancel</Button></div>
     </form> : null}
+    <CorrespondentWebsiteLookup source={source} disabled={editing || busy} onSaved={onSaved} onReload={onReload} />
   </div>;
 }

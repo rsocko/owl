@@ -43,8 +43,13 @@ export function BrowseDocument({ documentId, embedded = false, onDirtyChange, na
   const [core, setCore] = useState<IntakeCore | null>(null);
   const [actions, setActions] = useState<DocumentAction[]>([]);
   const [selectedAction, setSelectedAction] = useState<number | null>(null);
-  const [paymentFocus, setPaymentFocus] = useState<{ actionId: number | null; revision: number } | null>(null);
-  const [tab, setTab] = useState<Tab>('details');
+  const [paymentFocus, setPaymentFocus] = useState<{ actionId: number | null; revision: number } | null>(
+    () => new URLSearchParams(location.search).get('reviewPayment') === '1' ? { actionId: null, revision: 1 } : null,
+  );
+  const [tab, setTab] = useState<Tab>(() => {
+    const params = new URLSearchParams(location.search);
+    return params.get('reviewPayment') === '1' ? 'actions' : params.get('tab') === 'related' ? 'related' : 'details';
+  });
   const [detailsDirty, setDetailsDirty] = useState(false);
   const [actionDirty, setActionDirty] = useState(false);
   const [noteDirty, setNoteDirty] = useState(false);

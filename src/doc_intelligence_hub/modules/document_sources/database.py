@@ -277,6 +277,73 @@ CREATE TABLE IF NOT EXISTS source_document_exclusions (
     FOREIGN KEY (deployment_id, correspondent_id)
         REFERENCES document_sources(deployment_id, correspondent_id) ON DELETE CASCADE
 );
+
+CREATE TABLE IF NOT EXISTS source_exclusion_rules (
+    deployment_id TEXT NOT NULL,
+    correspondent_id INTEGER NOT NULL,
+    id TEXT NOT NULL,
+    example_document_id INTEGER NOT NULL,
+    example_title TEXT NOT NULL,
+    normalized_title TEXT NOT NULL,
+    document_type_id INTEGER NOT NULL,
+    created_at TEXT NOT NULL,
+    PRIMARY KEY (deployment_id, correspondent_id, id),
+    UNIQUE (deployment_id, correspondent_id, normalized_title, document_type_id),
+    FOREIGN KEY (deployment_id, correspondent_id)
+        REFERENCES document_sources(deployment_id, correspondent_id) ON DELETE CASCADE
+);
+
+CREATE TABLE IF NOT EXISTS source_custom_icons (
+    deployment_id TEXT NOT NULL,
+    correspondent_id INTEGER NOT NULL,
+    image BLOB NOT NULL,
+    PRIMARY KEY (deployment_id, correspondent_id),
+    FOREIGN KEY (deployment_id, correspondent_id)
+        REFERENCES document_sources(deployment_id, correspondent_id) ON DELETE CASCADE
+);
+
+CREATE TABLE IF NOT EXISTS source_exclusion_rule_dismissals (
+    deployment_id TEXT NOT NULL,
+    correspondent_id INTEGER NOT NULL,
+    rule_id TEXT NOT NULL,
+    document_id INTEGER NOT NULL,
+    PRIMARY KEY (deployment_id, correspondent_id, rule_id, document_id),
+    FOREIGN KEY (deployment_id, correspondent_id, rule_id)
+        REFERENCES source_exclusion_rules(deployment_id, correspondent_id, id) ON DELETE CASCADE
+);
+
+CREATE TABLE IF NOT EXISTS source_website_lookup_settings (
+    deployment_id TEXT PRIMARY KEY,
+    enabled INTEGER NOT NULL DEFAULT 0
+);
+
+CREATE TABLE IF NOT EXISTS source_website_lookups (
+    deployment_id TEXT NOT NULL,
+    correspondent_id INTEGER NOT NULL,
+    id TEXT NOT NULL,
+    website_url TEXT NOT NULL,
+    status TEXT NOT NULL,
+    site_title TEXT,
+    category TEXT,
+    icon BLOB,
+    warning TEXT,
+    error TEXT,
+    updated_at TEXT NOT NULL,
+    PRIMARY KEY (deployment_id, correspondent_id),
+    FOREIGN KEY (deployment_id, correspondent_id)
+        REFERENCES document_sources(deployment_id, correspondent_id) ON DELETE CASCADE
+);
+
+CREATE TABLE IF NOT EXISTS source_payee_suggestion_dismissals (
+    deployment_id TEXT NOT NULL,
+    correspondent_id INTEGER NOT NULL,
+    candidate_id TEXT NOT NULL,
+    basis TEXT NOT NULL,
+    display_hint TEXT NOT NULL,
+    PRIMARY KEY (deployment_id, correspondent_id, candidate_id, basis),
+    FOREIGN KEY (deployment_id, correspondent_id)
+        REFERENCES document_sources(deployment_id, correspondent_id) ON DELETE CASCADE
+);
 """
 
 _MATCH_SCHEMA = (
@@ -715,7 +782,7 @@ class SourceDatabase:
         ]
 
     def set_source_document_exclusions(
-        self, correspondent_id: int, document_ids: list[int]
+        self, correspondent_id: int, document_ids: list[int], rule: dict | None = None
     ) -> None:
         with self.connect() as conn:
             conn.executemany(
@@ -727,10 +794,121 @@ class SourceDatabase:
                     for document_id in document_ids
                 ],
             )
+            if rule is not None:
+                conn.execute(
+                    """INSERT INTO source_exclusion_rules
+                       (deployment_id, correspondent_id, id, example_document_id, example_title,
+                        normalized_title, document_type_id, created_at)
+                       VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                       ON CONFLICT (deployment_id, correspondent_id, normalized_title, document_type_id)
+                       DO NOTHING""",
+                    (
+                        self.deployment_id,
+                        correspondent_id,
+                        str(uuid.uuid4()),
+                        rule["example_document_id"],
+                        rule["example_title"],
+                        rule["normalized_title"],
+                        rule["document_type_id"],
+                        _now(),
+                    ),
+                )
             conn.execute(
                 "DELETE FROM source_series_analysis WHERE deployment_id = ? AND correspondent_id = ?",
                 (self.deployment_id, correspondent_id),
             )
+
+    def list_source_exclusion_rules(self, correspondent_id: int) -> list[dict]:
+        rows = (
+            self.connect()
+            .execute(
+                """SELECT id, example_document_id, example_title, normalized_title,
+                      document_type_id, created_at
+               FROM source_exclusion_rules
+               WHERE deployment_id = ? AND correspondent_id = ? ORDER BY created_at, id""",
+                (self.deployment_id, correspondent_id),
+            )
+            .fetchall()
+        )
+        return [dict(row) for row in rows]
+
+    def delete_source_exclusion_rule(self, correspondent_id: int, rule_id: str) -> int:
+        with self.connect() as conn:
+            result = conn.execute(
+                """DELETE FROM source_exclusion_rules
+                   WHERE deployment_id = ? AND correspondent_id = ? AND id = ?""",
+                (self.deployment_id, correspondent_id, rule_id),
+            )
+            return result.rowcount
+
+    def list_source_exclusion_rule_dismissals(self, correspondent_id: int) -> list[dict]:
+        rows = (
+            self.connect()
+            .execute(
+                """SELECT d.rule_id, d.document_id, r.example_title
+               FROM source_exclusion_rule_dismissals d JOIN source_exclusion_rules r
+                 ON r.deployment_id = d.deployment_id AND r.correspondent_id = d.correspondent_id
+                 AND r.id = d.rule_id
+               WHERE d.deployment_id = ? AND d.correspondent_id = ?""",
+                (self.deployment_id, correspondent_id),
+            )
+            .fetchall()
+        )
+        return [dict(row) for row in rows]
+
+    def list_payee_suggestion_dismissals(self, correspondent_id: int) -> list[dict]:
+        rows = (
+            self.connect()
+            .execute(
+                """SELECT candidate_id, basis, display_hint FROM source_payee_suggestion_dismissals
+               WHERE deployment_id = ? AND correspondent_id = ?""",
+                (self.deployment_id, correspondent_id),
+            )
+            .fetchall()
+        )
+        return [dict(row) for row in rows]
+
+    def set_payee_suggestion_dismissal(
+        self, correspondent_id: int, candidate_id: str, basis: str, display_hint: str
+    ) -> None:
+        with self.connect() as conn:
+            conn.execute(
+                """INSERT INTO source_payee_suggestion_dismissals
+                   (deployment_id, correspondent_id, candidate_id, basis, display_hint)
+                   VALUES (?, ?, ?, ?, ?) ON CONFLICT DO NOTHING""",
+                (self.deployment_id, correspondent_id, candidate_id, basis, display_hint),
+            )
+
+    def restore_payee_suggestion(self, correspondent_id: int, candidate_id: str, basis: str) -> int:
+        with self.connect() as conn:
+            result = conn.execute(
+                """DELETE FROM source_payee_suggestion_dismissals
+                   WHERE deployment_id = ? AND correspondent_id = ? AND candidate_id = ? AND basis = ?""",
+                (self.deployment_id, correspondent_id, candidate_id, basis),
+            )
+            return result.rowcount
+
+    def dismiss_source_exclusion_rule(
+        self, correspondent_id: int, rule_id: str, document_id: int
+    ) -> None:
+        with self.connect() as conn:
+            conn.execute(
+                """INSERT INTO source_exclusion_rule_dismissals
+                   (deployment_id, correspondent_id, rule_id, document_id)
+                   VALUES (?, ?, ?, ?) ON CONFLICT DO NOTHING""",
+                (self.deployment_id, correspondent_id, rule_id, document_id),
+            )
+
+    def restore_source_exclusion_rule_suggestion(
+        self, correspondent_id: int, rule_id: str, document_id: int
+    ) -> int:
+        with self.connect() as conn:
+            result = conn.execute(
+                """DELETE FROM source_exclusion_rule_dismissals
+                   WHERE deployment_id = ? AND correspondent_id = ? AND rule_id = ? AND document_id = ?""",
+                (self.deployment_id, correspondent_id, rule_id, document_id),
+            )
+            return result.rowcount
 
     def restore_source_document_exclusions(
         self, correspondent_id: int, document_ids: list[int]
@@ -1055,8 +1233,9 @@ class SourceDatabase:
 
     def update_source_metadata(
         self, correspondent_id: int, update: SourceMetadataUpdate
-    ) -> DocumentSource:
+    ) -> tuple[DocumentSource, str | None]:
         conn = self.connect()
+        lookup_id = None
         with conn:
             conn.execute("BEGIN IMMEDIATE")
             source = self.get_source(correspondent_id)
@@ -1064,6 +1243,14 @@ class SourceDatabase:
                 raise KeyError("document_source_not_found")
             if source.updated_at != update.expected_updated_at:
                 raise ValueError("Correspondent settings changed; reload them before saving.")
+            if (
+                update.icon == "upload"
+                and not conn.execute(
+                    "SELECT 1 FROM source_custom_icons WHERE deployment_id = ? AND correspondent_id = ?",
+                    (self.deployment_id, correspondent_id),
+                ).fetchone()
+            ):
+                raise ValueError("The uploaded icon is unavailable; reload the correspondent.")
             conn.execute(
                 """UPDATE document_sources SET category = ?, website_url = ?, icon = ?, updated_at = ?
                    WHERE deployment_id = ? AND correspondent_id = ?""",
@@ -1076,10 +1263,221 @@ class SourceDatabase:
                     correspondent_id,
                 ),
             )
+            if update.icon != "upload":
+                conn.execute(
+                    "DELETE FROM source_custom_icons WHERE deployment_id = ? AND correspondent_id = ?",
+                    (self.deployment_id, correspondent_id),
+                )
+            if source.website_url != update.website_url:
+                conn.execute(
+                    "DELETE FROM source_website_lookups WHERE deployment_id = ? AND correspondent_id = ?",
+                    (self.deployment_id, correspondent_id),
+                )
+                if update.website_url and not update.icon and self.website_lookup_enabled():
+                    lookup_id = self._start_website_lookup(
+                        conn, correspondent_id, update.website_url
+                    )
+            self._event(conn, correspondent_id, "source_metadata_updated")
+        result = self.get_source(correspondent_id)
+        assert result is not None
+        return result, lookup_id
+
+    def website_lookup_enabled(self) -> bool:
+        row = (
+            self.connect()
+            .execute(
+                "SELECT enabled FROM source_website_lookup_settings WHERE deployment_id = ?",
+                (self.deployment_id,),
+            )
+            .fetchone()
+        )
+        return bool(row and row["enabled"])
+
+    def set_website_lookup_enabled(self, enabled: bool) -> None:
+        with self.connect() as conn:
+            conn.execute(
+                """INSERT INTO source_website_lookup_settings (deployment_id, enabled) VALUES (?, ?)
+                   ON CONFLICT (deployment_id) DO UPDATE SET enabled = excluded.enabled""",
+                (self.deployment_id, int(enabled)),
+            )
+
+    def _start_website_lookup(
+        self, conn: sqlite3.Connection, correspondent_id: int, website_url: str
+    ) -> str:
+        lookup_id = uuid.uuid4().hex
+        conn.execute(
+            """INSERT INTO source_website_lookups
+               (deployment_id, correspondent_id, id, website_url, status, updated_at)
+               VALUES (?, ?, ?, ?, 'pending', ?)
+               ON CONFLICT (deployment_id, correspondent_id) DO UPDATE SET
+                 id = excluded.id, website_url = excluded.website_url, status = 'pending',
+                 site_title = NULL, category = NULL, icon = NULL, warning = NULL, error = NULL,
+                 updated_at = excluded.updated_at""",
+            (self.deployment_id, correspondent_id, lookup_id, website_url, _now()),
+        )
+        return lookup_id
+
+    def start_website_lookup(self, correspondent_id: int) -> tuple[str, str, bool]:
+        conn = self.connect()
+        with conn:
+            conn.execute("BEGIN IMMEDIATE")
+            source = self.get_source(correspondent_id)
+            if source is None:
+                raise KeyError("document_source_not_found")
+            if not source.website_url:
+                raise ValueError("Save a website before looking up metadata.")
+            return (
+                self._start_website_lookup(conn, correspondent_id, source.website_url),
+                source.website_url,
+                not bool(source.icon),
+            )
+
+    def finish_website_lookup(
+        self,
+        correspondent_id: int,
+        lookup_id: str,
+        *,
+        title: str | None = None,
+        category: str | None = None,
+        icon: bytes | None = None,
+        warning: str | None = None,
+        error: str | None = None,
+    ) -> None:
+        with self.connect() as conn:
+            conn.execute(
+                """UPDATE source_website_lookups SET status = ?, site_title = ?, category = ?,
+                   icon = ?, warning = ?, error = ?, updated_at = ?
+                   WHERE deployment_id = ? AND correspondent_id = ? AND id = ?""",
+                (
+                    "failed" if error else "ready",
+                    title,
+                    category,
+                    icon,
+                    warning,
+                    error,
+                    _now(),
+                    self.deployment_id,
+                    correspondent_id,
+                    lookup_id,
+                ),
+            )
+
+    def get_website_lookup(self, correspondent_id: int) -> dict | None:
+        row = (
+            self.connect()
+            .execute(
+                """SELECT id, website_url, status, site_title, category, icon IS NOT NULL AS has_icon,
+                      warning, error, updated_at
+               FROM source_website_lookups WHERE deployment_id = ? AND correspondent_id = ?""",
+                (self.deployment_id, correspondent_id),
+            )
+            .fetchone()
+        )
+        return dict(row) if row else None
+
+    def get_website_lookup_icon(self, correspondent_id: int, lookup_id: str) -> bytes | None:
+        row = (
+            self.connect()
+            .execute(
+                """SELECT icon FROM source_website_lookups
+               WHERE deployment_id = ? AND correspondent_id = ? AND id = ? AND status = 'ready'""",
+                (self.deployment_id, correspondent_id, lookup_id),
+            )
+            .fetchone()
+        )
+        return bytes(row["icon"]) if row and row["icon"] else None
+
+    def apply_website_lookup(
+        self,
+        correspondent_id: int,
+        lookup_id: str,
+        expected_updated_at: datetime,
+        *,
+        use_category: bool,
+        use_icon: bool,
+    ) -> DocumentSource:
+        conn = self.connect()
+        with conn:
+            conn.execute("BEGIN IMMEDIATE")
+            source = self.get_source(correspondent_id)
+            if source is None:
+                raise KeyError("document_source_not_found")
+            row = conn.execute(
+                """SELECT * FROM source_website_lookups
+                   WHERE deployment_id = ? AND correspondent_id = ? AND id = ? AND status = 'ready'""",
+                (self.deployment_id, correspondent_id, lookup_id),
+            ).fetchone()
+            if (
+                source.updated_at != expected_updated_at
+                or not row
+                or source.website_url != row["website_url"]
+            ):
+                raise ValueError("The correspondent or suggestion changed; reload before applying.")
+            if use_icon and (source.icon or not row["icon"]):
+                raise ValueError("An existing icon cannot be replaced by website lookup.")
+            if use_category and not row["category"]:
+                raise ValueError("This lookup has no category suggestion.")
+            if use_icon:
+                conn.execute(
+                    """INSERT INTO source_custom_icons (deployment_id, correspondent_id, image)
+                       VALUES (?, ?, ?) ON CONFLICT (deployment_id, correspondent_id)
+                       DO UPDATE SET image = excluded.image""",
+                    (self.deployment_id, correspondent_id, row["icon"]),
+                )
+            conn.execute(
+                """UPDATE document_sources SET category = ?, icon = ?, updated_at = ?
+                   WHERE deployment_id = ? AND correspondent_id = ?""",
+                (
+                    row["category"] if use_category else source.category,
+                    "upload" if use_icon else source.icon,
+                    _now(),
+                    self.deployment_id,
+                    correspondent_id,
+                ),
+            )
             self._event(conn, correspondent_id, "source_metadata_updated")
         result = self.get_source(correspondent_id)
         assert result is not None
         return result
+
+    def save_custom_icon(
+        self, correspondent_id: int, expected_updated_at: datetime, image: bytes
+    ) -> DocumentSource:
+        conn = self.connect()
+        with conn:
+            conn.execute("BEGIN IMMEDIATE")
+            source = self.get_source(correspondent_id)
+            if source is None:
+                raise KeyError("document_source_not_found")
+            if source.updated_at != expected_updated_at:
+                raise ValueError("Correspondent settings changed; reload them before uploading.")
+            conn.execute(
+                """INSERT INTO source_custom_icons (deployment_id, correspondent_id, image)
+                   VALUES (?, ?, ?)
+                   ON CONFLICT (deployment_id, correspondent_id) DO UPDATE SET image = excluded.image""",
+                (self.deployment_id, correspondent_id, image),
+            )
+            conn.execute(
+                """UPDATE document_sources SET icon = 'upload', updated_at = ?
+                   WHERE deployment_id = ? AND correspondent_id = ?""",
+                (_now(), self.deployment_id, correspondent_id),
+            )
+            self._event(conn, correspondent_id, "source_metadata_updated")
+        result = self.get_source(correspondent_id)
+        assert result is not None
+        return result
+
+    def get_custom_icon(self, correspondent_id: int) -> bytes | None:
+        row = (
+            self.connect()
+            .execute(
+                """SELECT image FROM source_custom_icons
+               WHERE deployment_id = ? AND correspondent_id = ?""",
+                (self.deployment_id, correspondent_id),
+            )
+            .fetchone()
+        )
+        return bytes(row["image"]) if row else None
 
     def update_source_name_from_paperless(self, correspondent_id: int, name: str) -> None:
         with self.connect() as conn:

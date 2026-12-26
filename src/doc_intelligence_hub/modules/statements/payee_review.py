@@ -530,7 +530,15 @@ class PayeeReviewService:
         scoped_refs = {row["payee_ref"] for row in rows if row["account_candidate_id"] is not None}
         return refs, len(scoped_refs)
 
-    def review(self, candidate_id: str, action: PayeeReviewAction) -> PayeeReviewQueueItem:
+    def review(
+        self,
+        candidate_id: str,
+        action: PayeeReviewAction | None,
+        *,
+        append_correspondent_id: int | None = None,
+        expected_source_as_of: str | None = None,
+        expected_reviewed_at: str | None = None,
+    ) -> PayeeReviewQueueItem:
         conn = self.database.connect()
         conn.execute("BEGIN IMMEDIATE")
         candidate = conn.execute(
@@ -541,6 +549,40 @@ class PayeeReviewService:
         if candidate is None:
             conn.rollback()
             raise KeyError("payee_candidate_not_found")
+        if append_correspondent_id is not None:
+            if (
+                not candidate["active"]
+                or candidate["source_as_of"] != expected_source_as_of
+                or candidate["reviewed_at"] != expected_reviewed_at
+            ):
+                conn.rollback()
+                raise ValueError("Payee suggestion changed; reload it before confirming.")
+            if candidate["document_decision"] == "unknown" and action is None:
+                conn.rollback()
+                raise ValueError("Choose whether documents are expected before linking this payee.")
+            previous = self._state_dict(conn, candidate)
+            mappings = [
+                PayeeCorrespondentMapping.model_validate(item) for item in previous["mappings"]
+            ]
+            if any(item.correspondent_id == append_correspondent_id for item in mappings):
+                conn.rollback()
+                raise ValueError("This payee is already linked to the correspondent.")
+            mappings.append(PayeeCorrespondentMapping(correspondent_id=append_correspondent_id))
+            action = PayeeReviewAction(
+                document_decision=(
+                    candidate["document_decision"]
+                    if candidate["document_decision"] != "unknown"
+                    else action.document_decision
+                    if action
+                    else "unknown"
+                ),
+                mappings=mappings,
+                expectation_ids=previous["expectation_ids"],
+                notes=candidate["notes"],
+            )
+        if action is None:
+            conn.rollback()
+            raise ValueError("A payee review decision is required.")
         if any(
             mapping.account_candidate_id is not None
             and conn.execute(
