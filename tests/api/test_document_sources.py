@@ -3,8 +3,6 @@ from unittest.mock import AsyncMock
 
 import pytest
 
-import pytest
-
 from doc_intelligence_hub.core.paperless.client import PaperlessPage
 from doc_intelligence_hub.modules.document_sources.models import SourceSeriesAnalysisResult
 from doc_intelligence_hub.modules.statements.correspondent_models import (
