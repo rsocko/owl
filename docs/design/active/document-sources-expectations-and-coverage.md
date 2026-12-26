@@ -44,8 +44,28 @@ silently moved or deleted.
 Existing shared period matches remain valid for the schedules they currently
 fulfill. Future matches require confirmation for each schedule; adding a
 schedule does not inherit a prior match. Recognition conflicts require review
-and an explicit override. When required metadata cannot be verified, record a
-pending unverified match rather than presenting it as fulfilled or missing.
+and an explicit override. When required metadata cannot be verified, a
+proposal remains an attention item rather than being presented as fulfilled
+or missing. An operator may explicitly confirm the match as received; show it
+as confirmed by the operator, not automatically verified. Record the evidence
+shown and allow covered dates to be entered or corrected without requiring
+them. Later contradictory evidence flags the confirmation for review without
+silently removing it.
+
+Covered dates from structured metadata, local OCR and AI are suggestions, not
+automatic membership or period decisions. Offer start-date, end-date and
+ask-me cycle conventions per schedule, with individual corrections. Reuse
+the app's trusted AI configuration and existing document analysis where
+possible, without introducing another consent prompt for this extraction.
+Background processing targets new documents by default; historical analysis
+is explicitly requested with a selected set or filters. If series identity is
+unclear, show ranked candidates for review rather than choosing an account.
+
+Confirmed series membership may be projected to Paperless as a single
+configurable membership tag. Future changes can be synchronized, while
+existing documents require a separately requested previewed backfill.
+Disagreements require review; OWL remains the source of truth. Do not write
+cadence tags, series names or covered dates as part of this projection.
 
 Analysis should offer an optional LLM-assisted mode alongside evidence-based
 matching and user input. LLM output is advisory and requires review; it must
