@@ -3,11 +3,12 @@ import { endpoints } from '../lib/api';
 import type { DocumentSource, WebsiteLookup } from '../lib/documentSources';
 import { Button } from './ui';
 
-export default function CorrespondentWebsiteLookup({ source, disabled, onSaved, onReload }: {
+export default function CorrespondentWebsiteLookup({ source, disabled, onSaved, onReload, onBusyChange }: {
   source: DocumentSource;
   disabled: boolean;
   onSaved: (source: DocumentSource) => void;
   onReload: () => void;
+  onBusyChange?: (busy: boolean) => void;
 }) {
   const [enabled, setEnabled] = useState<boolean | null>(null);
   const [lookup, setLookup] = useState<WebsiteLookup | null>(null);
@@ -16,6 +17,8 @@ export default function CorrespondentWebsiteLookup({ source, disabled, onSaved, 
   const [error, setError] = useState('');
   const [settingsError, setSettingsError] = useState('');
   const [locked, setLocked] = useState(false);
+
+  useEffect(() => { onBusyChange?.(busy); }, [busy, onBusyChange]);
 
   useEffect(() => {
     let active = true;

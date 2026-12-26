@@ -55,7 +55,11 @@ describe('Correspondent workspace', () => {
     await screen.findByRole('heading', { name: 'Harbor Bank' });
 
     const context = screen.getByRole('complementary', { name: 'Correspondent context' });
-    expect(within(context).getByRole('link', { name: 'Paperless settings' })).toHaveAttribute('href', '#correspondent-settings');
+    const settings = within(context).getByRole('region', { name: 'Correspondent settings' });
+    expect(await within(settings).findByText('Automatic')).toBeInTheDocument();
+    expect(within(settings).getByText('No disposition recorded · Review needed')).toBeInTheDocument();
+    expect(within(settings).getByText('Uncategorized')).toBeInTheDocument();
+    expect(within(settings).getByRole('button', { name: 'Review settings' })).toBeInTheDocument();
     expect(within(context).getByRole('region', { name: 'Tyrion relationships' })).toBeInTheDocument();
     expect(within(context).getByRole('region', { name: 'Latest activity' })).toBeInTheDocument();
 
@@ -116,19 +120,89 @@ describe('Correspondent workspace', () => {
     await waitFor(() => expect(mocks.reopen).toHaveBeenCalledWith(1, { reason: 'manual', detail: 'Operator reopened source review.', clear_no_series_expected: true }));
   });
 
-  it('edits correspondent category and website in the settings area', async () => {
+  it('edits correspondent category and website in the settings dialog', async () => {
     mocks.setMetadata.mockResolvedValue({ ...source, category: 'Utilities', website_url: 'https://example.test' });
     renderWorkspace();
     await screen.findByRole('heading', { name: 'Harbor Bank' });
-    const settings = screen.getByRole('region', { name: 'Correspondent settings' });
+    fireEvent.click(screen.getByRole('button', { name: 'Settings' }));
+    const settings = screen.getByRole('dialog', { name: 'Correspondent settings' });
     await within(settings).findByText(/Matching: Automatic/);
-    fireEvent.click(within(settings).getByRole('button', { name: 'Edit settings' }));
     fireEvent.change(within(settings).getByLabelText('Category'), { target: { value: 'Utilities' } });
     fireEvent.change(within(settings).getByLabelText('Website'), { target: { value: 'https://example.test' } });
     fireEvent.click(within(settings).getByRole('button', { name: 'Save settings' }));
     await waitFor(() => expect(mocks.setMetadata).toHaveBeenCalledWith(1, { category: 'Utilities', website_url: 'https://example.test', icon: null, expected_updated_at: source.updated_at }));
     expect(await within(settings).findByRole('link', { name: 'Open website' })).toHaveAttribute('href', 'https://example.test');
+    expect(within(screen.getByRole('region', { name: 'Correspondent settings' })).getByText('Utilities')).toBeInTheDocument();
     expect(mocks.updatePaperlessSettings).not.toHaveBeenCalled();
+  });
+
+  it('opens from the sidebar, restores focus on Escape, and refreshes matching after closing', async () => {
+    renderWorkspace();
+    const summary = await screen.findByRole('region', { name: 'Correspondent settings' });
+    expect(await within(summary).findByText('Automatic')).toBeInTheDocument();
+    const trigger = within(summary).getByRole('button', { name: 'Edit' });
+    trigger.focus();
+    fireEvent.click(trigger);
+    const dialog = screen.getByRole('dialog', { name: 'Correspondent settings' });
+    expect(within(dialog).getByRole('button', { name: 'Close' })).toHaveFocus();
+    await within(dialog).findByText(/Matching: Automatic/);
+    mocks.paperlessSettings.mockResolvedValue({ name: 'Harbor Bank', match: 'Harbor', matching_algorithm: 3, is_insensitive: true, revision: 'new', writes_enabled: true });
+    fireEvent(dialog, new Event('cancel', { bubbles: false, cancelable: true }));
+    expect(screen.queryByRole('dialog', { name: 'Correspondent settings' })).not.toBeInTheDocument();
+    expect(trigger).toHaveFocus();
+    expect(await within(summary).findByText('Exact')).toBeInTheDocument();
+    within(summary).getByRole('button', { name: 'Review settings' }).focus();
+    fireEvent.click(within(summary).getByRole('button', { name: 'Review settings' }));
+    await within(screen.getByRole('dialog', { name: 'Correspondent settings' })).findByText(/Matching: Exact/);
+    fireEvent.click(within(screen.getByRole('dialog', { name: 'Correspondent settings' })).getByRole('button', { name: 'Close' }));
+    expect(within(summary).getByRole('button', { name: 'Review settings' })).toHaveFocus();
+    await within(summary).findByText('Exact');
+  });
+
+  it('saves Paperless matching in the dialog and updates the sidebar', async () => {
+    const updated = { name: 'Harbor Bank', match: 'Harbor', matching_algorithm: 3, is_insensitive: true, revision: 'new', writes_enabled: true };
+    mocks.updatePaperlessSettings.mockImplementation(async () => { mocks.paperlessSettings.mockResolvedValue(updated); return updated; });
+    renderWorkspace();
+    const summary = await screen.findByRole('region', { name: 'Correspondent settings' });
+    fireEvent.click(within(summary).getByRole('button', { name: 'Edit' }));
+    const dialog = screen.getByRole('dialog', { name: 'Correspondent settings' });
+    await within(dialog).findByText(/Matching: Automatic/);
+    fireEvent.change(within(dialog).getByLabelText('Document matching'), { target: { value: '3' } });
+    fireEvent.change(within(dialog).getByLabelText('Match text'), { target: { value: 'Harbor' } });
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Save settings' }));
+    await within(dialog).findByText('Correspondent settings saved.');
+    expect(mocks.updatePaperlessSettings).toHaveBeenCalledWith(1, { name: 'Harbor Bank', match: 'Harbor', matching_algorithm: 3, is_insensitive: true, expected_revision: 'revision' });
+    await waitFor(() => expect(within(dialog).getByRole('button', { name: 'Close' })).toBeEnabled());
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Close' }));
+    expect(await within(summary).findByText('Exact')).toBeInTheDocument();
+  });
+
+  it('keeps the dialog open while a settings save is in progress', async () => {
+    let finish!: (value: typeof source & { category: string }) => void;
+    mocks.setMetadata.mockReturnValue(new Promise((resolve) => { finish = resolve; }));
+    renderWorkspace();
+    const summary = await screen.findByRole('region', { name: 'Correspondent settings' });
+    fireEvent.click(within(summary).getByRole('button', { name: 'Edit' }));
+    const dialog = screen.getByRole('dialog', { name: 'Correspondent settings' });
+    await within(dialog).findByText(/Matching: Automatic/);
+    fireEvent.change(within(dialog).getByLabelText('Category'), { target: { value: 'Utilities' } });
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Save settings' }));
+    expect(within(dialog).getByRole('button', { name: 'Close' })).toBeDisabled();
+    fireEvent(dialog, new Event('cancel', { bubbles: false, cancelable: true }));
+    expect(screen.getByRole('dialog', { name: 'Correspondent settings' })).toBeInTheDocument();
+    finish({ ...source, category: 'Utilities' });
+    await within(dialog).findByText('Correspondent settings saved.');
+    expect(within(dialog).getByRole('button', { name: 'Close' })).toBeEnabled();
+  });
+
+  it('shows matching as unavailable without hiding the other settings', async () => {
+    mocks.paperlessSettings.mockRejectedValue(new Error('Paperless offline'));
+    renderWorkspace();
+    const summary = await screen.findByRole('region', { name: 'Correspondent settings' });
+    expect(await within(summary).findByText('Unavailable')).toBeInTheDocument();
+    expect(within(summary).getByText('No disposition recorded · Review needed')).toBeInTheDocument();
+    fireEvent.click(within(summary).getByRole('button', { name: 'Review settings' }));
+    expect(await within(screen.getByRole('dialog', { name: 'Correspondent settings' })).findByRole('alert')).toHaveTextContent('Paperless offline');
   });
 
   it('shows source and series attention and preserves each schedule separately', async () => {
@@ -145,7 +219,6 @@ describe('Correspondent workspace', () => {
   it('keeps in-page shortcuts from navigating the hash router away', async () => {
     renderWorkspace();
     await screen.findByRole('heading', { name: 'Harbor Bank' });
-    expect(fireEvent.click(screen.getByRole('link', { name: 'Settings' }))).toBe(false);
     expect(fireEvent.click(screen.getByRole('link', { name: /Needs attention/ }))).toBe(false);
     expect(fireEvent.click(screen.getByRole('link', { name: 'Review correspondent' }))).toBe(false);
     expect(screen.getByRole('heading', { name: 'Harbor Bank' })).toBeInTheDocument();

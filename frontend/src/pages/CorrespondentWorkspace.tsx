@@ -10,7 +10,7 @@ import CorrespondentSettings, { CorrespondentIcon } from '../components/Correspo
 import CorrespondentPayeeSuggestions from '../components/CorrespondentPayeeSuggestions';
 import { Button } from '../components/ui';
 import { endpoints } from '../lib/api';
-import { formatDate, humanize, type CorrespondentActivity as Activity, type CoverageOccurrence, type DocumentExpectation, type DocumentSeries, type DocumentSource, type ExternalSignal, type SeriesAnalysisResult, type SourceDocument } from '../lib/documentSources';
+import { formatDate, humanize, matchingAlgorithms, type CorrespondentActivity as Activity, type CoverageOccurrence, type DocumentExpectation, type DocumentSeries, type DocumentSource, type ExternalSignal, type PaperlessCorrespondentSettings, type SeriesAnalysisResult, type SourceDocument } from '../lib/documentSources';
 import { isActionable, isActiveSchedule, needsScheduleReview, scheduleLink, scheduleMonitoringEligible, seriesHealth, useCorrespondentData } from '../lib/correspondentWorkspace';
 import { correspondentTarget } from '../lib/routeTargets';
 import { Status } from './Correspondents';
@@ -79,6 +79,37 @@ function documentDateRange(documents: SourceDocument[]) {
   return dates[0] === dates[dates.length - 1] ? month(dates[0]) : `${month(dates[0])} – ${month(dates[dates.length - 1])}`;
 }
 
+function SettingsDialog({ source, onSaved, onReload, onClose }: {
+  source: DocumentSource;
+  onSaved: (source: DocumentSource) => void;
+  onReload: () => void;
+  onClose: () => void;
+}) {
+  const dialog = useRef<HTMLDialogElement>(null);
+  const closeButton = useRef<HTMLButtonElement>(null);
+  const [busy, setBusy] = useState(false);
+  useEffect(() => {
+    const element = dialog.current;
+    const previous = document.activeElement;
+    if (element && typeof element.showModal === 'function') element.showModal();
+    else if (element) element.open = true;
+    closeButton.current?.focus();
+    return () => {
+      if (element?.open && typeof element.close === 'function') element.close();
+      if (previous instanceof HTMLElement) previous.focus();
+    };
+  }, []);
+  return <dialog ref={dialog} className="correspondent-settings-dialog" aria-labelledby="correspondent-settings-title"
+    onCancel={(event) => { event.preventDefault(); if (!busy) onClose(); }}>
+    <header className="correspondent-settings-dialog-header">
+      <h2 id="correspondent-settings-title">Correspondent settings</h2>
+      <Button ref={closeButton} disabled={busy} onClick={onClose}>Close</Button>
+    </header>
+    <p className="correspondent-settings-dialog-hint">Closing discards unsaved changes. Uploaded icons and website lookup changes are saved immediately.</p>
+    <CorrespondentSettings source={source} onSaved={onSaved} onReload={onReload} onBusyChange={setBusy} initialEditing />
+  </dialog>;
+}
+
 export default function CorrespondentWorkspace() {
   const { correspondentId } = useParams();
   const [params] = useSearchParams();
@@ -102,6 +133,9 @@ export default function CorrespondentWorkspace() {
   const [payeeCount, setPayeeCount] = useState<number | null>(null);
   const [analysisState, setAnalysisState] = useState<{ sourceId: number; result: SeriesAnalysisResult | null; error: string | null } | null>(null);
   const [analysisRevision, setAnalysisRevision] = useState(0);
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [matchingRevision, setMatchingRevision] = useState(0);
+  const [matchingState, setMatchingState] = useState<{ sourceId: number; settings: PaperlessCorrespondentSettings | null; error: boolean } | null>(null);
   const analysisRef = useRef<HTMLDetailsElement>(null);
   const [suggestionRequest, setSuggestionRequest] = useState<{ sourceId: number; suggestion: SeriesAnalysisResult['suggestions'][number] } | null>(null);
   const source = data?.sources.find((item) => item.correspondent_id === sourceId);
@@ -130,7 +164,20 @@ export default function CorrespondentWorkspace() {
     setAnalysisMessage(null);
     setPeriodHandoff(null);
     setPayeeCount(null);
+    setSettingsOpen(false);
   }, [sourceId]);
+
+  useEffect(() => {
+    if (!loadedSourceId) return undefined;
+    let active = true;
+    setMatchingState(null);
+    void endpoints.documentSources.paperlessSettings(loadedSourceId).then((settings) => {
+      if (active) setMatchingState({ sourceId: loadedSourceId, settings, error: false });
+    }).catch(() => {
+      if (active) setMatchingState({ sourceId: loadedSourceId, settings: null, error: true });
+    });
+    return () => { active = false; };
+  }, [loadedSourceId, matchingRevision]);
 
   useEffect(() => {
     if (!loadedSourceId) return undefined;
@@ -243,7 +290,7 @@ export default function CorrespondentWorkspace() {
     {!loading && !error && data && !source ? <p role="alert" className="correspondents-notice">This correspondent was not found. Return to the directory to sync Paperless.</p> : null}
     {!loading && !error && source ? <>
       <header className="correspondents-header correspondent-detail-header">
-        <div><h1 className="correspondent-title"><CorrespondentIcon value={source.icon} correspondentId={sourceId} revision={source.updated_at} /> {source.current_name}</h1><p>{source.review_state === 'needs_review' ? 'Correspondent review needed' : humanize(source.disposition ?? 'Reviewed')} · {monitoredSeries} of {series.length} series monitored · <a href="#correspondent-settings" onClick={(event) => jumpTo(event, 'correspondent-settings')}>Settings</a></p></div>
+        <div><h1 className="correspondent-title"><CorrespondentIcon value={source.icon} correspondentId={sourceId} revision={source.updated_at} /> {source.current_name}</h1><p>{source.review_state === 'needs_review' ? 'Correspondent review needed' : humanize(source.disposition ?? 'Reviewed')} · {monitoredSeries} of {series.length} series monitored · <button type="button" className="activity-document-link" onClick={() => setSettingsOpen(true)}>Settings</button></p></div>
         <div className="correspondents-links"><Link to={`/sources/${sourceId}/series/new`}>Set up a series</Link><Button variant="primary" onClick={() => openAnalysis()}>Analyze documents</Button></div>
       </header>
       <nav className="correspondent-overview" aria-label="Correspondent overview">
@@ -331,9 +378,18 @@ export default function CorrespondentWorkspace() {
           </div> : null}
         </div>
         <aside className="correspondent-workspace-context" aria-label="Correspondent context">
-          <section className="correspondent-activity" aria-label="Paperless source">
-            <h2>Paperless source</h2>
-            <p>Correspondent #{source.correspondent_id} · <a href="#correspondent-settings" onClick={(event) => jumpTo(event, 'correspondent-settings')}>Paperless settings</a></p>
+          <section className="correspondent-activity correspondent-settings-summary" aria-label="Correspondent settings">
+            <div className="correspondent-settings-summary-heading">
+              <div><h2>Correspondent settings</h2><p>Filing and review</p></div>
+              <button type="button" className="activity-document-link" onClick={() => setSettingsOpen(true)}>Edit</button>
+            </div>
+            <dl>
+              <div><dt>Document matching</dt><dd>{matchingState?.sourceId !== sourceId ? 'Loading…' : matchingState.error ? 'Unavailable' : matchingAlgorithms[matchingState.settings?.matching_algorithm ?? -1] ?? 'Unknown'}</dd></div>
+              <div><dt>Series decision</dt><dd>{source.disposition ? humanize(source.disposition) : 'No disposition recorded'}{source.review_state === 'needs_review' ? ' · Review needed' : ''}</dd></div>
+              <div><dt>Category</dt><dd>{source.category || 'Uncategorized'}</dd></div>
+            </dl>
+            <button type="button" className="activity-document-link" onClick={() => setSettingsOpen(true)}>Review settings</button>
+            {' · '}<a href="#correspondent-decision" onClick={(event) => jumpTo(event, 'correspondent-decision')}>Review series decision</a>
           </section>
           <section className="correspondent-activity" aria-label="Tyrion relationships" id="correspondent-relationships">
             <h2>Tyrion relationships</h2>
@@ -349,11 +405,11 @@ export default function CorrespondentWorkspace() {
           </section>
         </aside>
       </div>
-      <section id="correspondent-settings" aria-label="Correspondent settings">
-        <CorrespondentSettings key={`settings:${source.correspondent_id}`} source={source} onSaved={replaceSource} onReload={retry} />
+      <section>
         {lifecycleMessage ? <p role="status" className="correspondents-notice">{lifecycleMessage}</p> : null}
         <CorrespondentLifecycle key={`lifecycle:${source.correspondent_id}`} source={source} onChanged={(updated, message) => { replaceSource(updated); setLifecycleMessage(message); retry(); }} />
       </section>
+      {settingsOpen ? <SettingsDialog key={sourceId} source={source} onSaved={replaceSource} onReload={retry} onClose={() => { setSettingsOpen(false); setMatchingRevision((value) => value + 1); }} /> : null}
       {preview ? <SourceDocumentInspector document={preview} documents={orderedDocuments.some((document) => document.id === preview.id) ? orderedDocuments : [...orderedDocuments, preview]} onChange={setPreview} onClose={() => setPreview(null)} /> : null}
     </> : null}
   </div>;
