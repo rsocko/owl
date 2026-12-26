@@ -26,6 +26,11 @@ vi.mock('../lib/api', () => ({
   },
 }));
 
+vi.mock('../components/DocumentViewerModal', () => ({
+  default: ({ documentId, title, onClose }: { documentId: number; title: string; onClose: () => void }) =>
+    <div role="dialog" aria-label="Document viewer"><span>{title} (#{documentId})</span><button onClick={onClose}>Close viewer</button></div>,
+}));
+
 const rows = [
   {
     id: 'missing-tax',
@@ -260,6 +265,67 @@ describe('DocumentCoverage', () => {
       'missing-tax', 77, '2026-02-18', conflicts, { conflicts, unverified: ['covered_period'] },
       { confirm_by_user: true, covered_start: '2026-01-01', covered_end: '2026-01-31' },
     ));
+  });
+
+  it('summarizes saved evidence and previews the confirmed document', async () => {
+    const detail = await mocks.detail();
+    mocks.detail.mockResolvedValue({
+      ...detail,
+      occurrence: { ...detail.occurrence, confirmed_by_user: true, fulfilled_document_id: 77, confirmation_review_required: true },
+      human_confirmation: {
+        document_id: 77, covered_start: '2026-01-01', covered_end: '2026-01-31',
+        review_required: true, updated_at: '2026-02-01',
+        evidence: {
+          rule: { match_series: true, match_kind: true, match_calendar_period: true, required_tag_ids: [3], required_document_type_id: 4 },
+          paperless: { correspondent: 1, created_date: '2026-02-18', tags: [8], document_type: 9 },
+          acknowledged_conflicts: [{ code: 'document_type', expected: 4, actual: 9 }],
+          review: { conflicts: [{ code: 'document_type', expected: 4, actual: 9 }], unverified: ['covered_period'], evidence: {
+            covered_dates: { input_revision: 'synthetic', freshness: 'stale', status: 'ambiguous', ocr_truncated: true, candidates: [
+              { start_date: '2026-01-01', end_date: '2026-01-31', source: 'ocr', confidence: 'medium', evidence: 'Synthetic period' },
+            ] },
+          } },
+        },
+      },
+    });
+    render(<MemoryRouter initialEntries={['/coverage?occurrence=missing-tax']}><DocumentCoverage /></MemoryRouter>);
+    fireEvent.click(await screen.findByText('Evidence recorded with your confirmation'));
+    expect(screen.getByText('2026-01-01 to 2026-01-31')).toBeInTheDocument();
+    expect(screen.getByText(/Document Type: required 4, found 9/)).toBeInTheDocument();
+    expect(screen.getByText(/Stale · Ambiguous/)).toHaveTextContent('Analysis used incomplete text');
+    expect(screen.getByText(/Synthetic period/)).toBeInTheDocument();
+    expect(screen.getByText(/Evidence has changed or is unavailable/)).toBeInTheDocument();
+    expect(document.querySelector('pre')).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Preview confirmed document' }));
+    expect(within(screen.getByRole('dialog', { name: 'Document viewer' })).getByText('Paperless #77 (#77)')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Close viewer' }));
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    expect(mocks.reassign).not.toHaveBeenCalled();
+  });
+
+  it('opens the selected document in the viewer without confirming it', async () => {
+    render(<MemoryRouter initialEntries={['/coverage?occurrence=missing-tax']}><DocumentCoverage /></MemoryRouter>);
+    fireEvent.click(await screen.findByRole('button', { name: 'Inspect near matches' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Review document' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Preview selected document' }));
+    expect(within(screen.getByRole('dialog', { name: 'Document viewer' })).getByText('2026 property assessment (#77)')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Close viewer' }));
+    expect(screen.getByRole('checkbox', { name: /I confirm this document was received/ })).not.toBeChecked();
+    expect(mocks.reassign).not.toHaveBeenCalled();
+  });
+
+  it('distinguishes missing historical evidence from a clean review', async () => {
+    const detail = await mocks.detail();
+    mocks.detail.mockResolvedValue({
+      ...detail,
+      human_confirmation: {
+        document_id: 77, covered_start: null, covered_end: null,
+        review_required: false, updated_at: '2026-02-01', evidence: {},
+      },
+    });
+    render(<MemoryRouter initialEntries={['/coverage?occurrence=missing-tax']}><DocumentCoverage /></MemoryRouter>);
+    fireEvent.click(await screen.findByText('Evidence recorded with your confirmation'));
+    expect(screen.getAllByText('Not recorded').length).toBeGreaterThan(1);
+    expect(screen.queryByText('None recorded')).not.toBeInTheDocument();
   });
 
   it('only offers fresh extracted dates as an advisory choice', async () => {

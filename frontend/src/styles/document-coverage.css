@@ -58,7 +58,14 @@
 .coverage-drawer-scroll { min-height: 0; overflow-y: auto; }
 .coverage-drawer section { padding: 1rem 1.1rem; border-bottom: 1px solid var(--border); }
 .coverage-drawer h3 { margin: 0 0 .7rem; font-size: .82rem; }
-.coverage-drawer pre { white-space: pre-wrap; overflow-wrap: anywhere; }
+.coverage-recorded-evidence { margin: .75rem 0; }
+.coverage-recorded-evidence summary { cursor: pointer; font-weight: 700; }
+.coverage-recorded-evidence dl { display: grid; gap: .55rem; }
+.coverage-recorded-evidence dt { color: var(--text-muted); font-weight: 700; }
+.coverage-recorded-evidence dd { margin: .15rem 0 0; overflow-wrap: anywhere; }
+.coverage-recorded-evidence ul { margin: .25rem 0 0; padding-left: 1.2rem; }
+.coverage-confirmation-actions { display: flex; flex-wrap: wrap; gap: .5rem; }
+.coverage-confirmation-actions:not(:empty) { margin: .75rem 0; }
 .coverage-review-checkbox { display: flex; align-items: flex-start; gap: .45rem; margin: .75rem 0; }
 .coverage-review-checkbox input { flex: none; margin-top: .25rem; }
 .coverage-finding { display: flex; gap: .7rem; background: color-mix(in srgb, var(--accent-bg) 65%, var(--card)); }

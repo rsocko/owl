@@ -13,7 +13,9 @@ import {
   X,
 } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { Link, useSearchParams } from 'react-router-dom';
+import DocumentViewerModal from '../components/DocumentViewerModal';
 import { Button, Toast } from '../components/ui';
 import { endpoints } from '../lib/api';
 import { suggestCoveredPeriod } from '../lib/coveredPeriod';
@@ -27,6 +29,7 @@ import {
   type DocumentExpectation,
   type DocumentKind,
   type RecognitionReview,
+  type RecognitionConflict,
 } from '../lib/documentSources';
 import { getToastDuration } from '../lib/toast';
 import '../styles/document-coverage.css';
@@ -91,6 +94,46 @@ function StateIcon({ state }: { state: CoverageState }) {
   return <AlertCircle aria-hidden="true" />;
 }
 
+function conflictValue(value: RecognitionConflict['actual']): string {
+  return Array.isArray(value) ? (value.length ? value.join(', ') : 'none') : value === null ? 'none' : String(value);
+}
+
+function RecordedEvidence({ confirmation }: { confirmation: NonNullable<CoverageOccurrenceDetail['human_confirmation']> }) {
+  const { evidence } = confirmation;
+  const review = evidence.review;
+  const paperless = evidence.paperless;
+  const covered = review?.evidence?.covered_dates;
+  const rule = evidence.rule;
+  const flag = (value: boolean | undefined) => value === undefined ? 'not recorded' : value ? 'on' : 'off';
+  const metadataValue = (value: unknown) =>
+    value === null ? 'none' : typeof value === 'number' ? String(value) : 'unavailable';
+  const recordedDate = paperless?.created_date ?? paperless?.created;
+  return <details className="coverage-recorded-evidence">
+    <summary>Evidence recorded with your confirmation</summary>
+    <p>These details reflect the review at confirmation, not necessarily the document’s current metadata.</p>
+    <dl>
+      <div><dt>Covered period entered</dt><dd>{confirmation.covered_start || 'not entered'} to {confirmation.covered_end || 'not entered'}</dd></div>
+      <div><dt>Paperless metadata</dt><dd>{paperless === null ? 'Unavailable at confirmation' : paperless ? <>
+        Document date: {typeof recordedDate === 'string' ? formatDate(recordedDate) : 'unavailable'}; correspondent ID: {metadataValue(paperless.correspondent)}; type ID: {metadataValue(paperless.document_type)}; tag IDs: {Array.isArray(paperless.tags) && paperless.tags.every((tag) => typeof tag === 'number') ? (paperless.tags.length ? paperless.tags.join(', ') : 'none') : 'unavailable'}.
+      </> : 'Not recorded'}</dd></div>
+      <div><dt>Matching preferences</dt><dd>{rule ? <>
+        Series: {flag(rule.match_series)}; kind: {flag(rule.match_kind)}; covered period: {flag(rule.match_calendar_period)}; required tag IDs: {rule.required_tag_ids ? (rule.required_tag_ids.length ? rule.required_tag_ids.join(', ') : 'none') : 'not recorded'}; required type ID: {rule.required_document_type_id === undefined ? 'not recorded' : metadataValue(rule.required_document_type_id)}.
+      </> : 'Not recorded'}</dd></div>
+      <div><dt>Unverified at confirmation</dt><dd>{review ? (review.unverified.length ? review.unverified.map(humanize).join(', ') : 'None recorded') : 'Not recorded'}</dd></div>
+      <div><dt>Conflicts acknowledged</dt><dd>{evidence.acknowledged_conflicts ? (evidence.acknowledged_conflicts.length ? <ul>
+        {evidence.acknowledged_conflicts.map((conflict) => <li key={conflict.code}>{humanize(conflict.code)}: required {conflictValue(conflict.expected)}, found {conflictValue(conflict.actual)}.</li>)}
+      </ul> : 'None') : 'Not recorded'}</dd></div>
+      <div><dt>Extracted dates at confirmation</dt><dd>{covered ? <>
+        {humanize(covered.freshness)}{covered.status ? ` · ${humanize(covered.status)}` : ''}. These candidates are advisory, not verified.
+        {covered.ocr_truncated || covered.model_input_truncated ? ' Analysis used incomplete text.' : ''}
+        {covered.candidates.length ? <ul>{covered.candidates.map((candidate, index) => <li key={`${candidate.source}-${index}`}>
+          {candidate.start_date ?? 'Unknown start'} to {candidate.end_date ?? 'unknown end'} · {candidate.source.toUpperCase()} · {candidate.confidence} confidence: {candidate.evidence}
+        </li>)}</ul> : null}
+      </> : 'Not recorded'}</dd></div>
+    </dl>
+  </details>;
+}
+
 function OccurrenceDrawer({
   occurrence,
   onClose,
@@ -111,6 +154,7 @@ function OccurrenceDrawer({
   const [confirmByUser, setConfirmByUser] = useState(false);
   const [coveredStart, setCoveredStart] = useState('');
   const [coveredEnd, setCoveredEnd] = useState('');
+  const [preview, setPreview] = useState<{ documentId: number; title: string } | null>(null);
 
   useEffect(() => {
     setError(null);
@@ -121,6 +165,7 @@ function OccurrenceDrawer({
     setOverride(false);
     setCoveredStart('');
     setCoveredEnd('');
+    setPreview(null);
     void endpoints.coverage.detail(occurrence.id)
       .then((response) => setDetail(response as CoverageOccurrenceDetail))
       .catch((requestError) => setError(errorMessage(requestError)));
@@ -295,14 +340,14 @@ function OccurrenceDrawer({
             <h3>Recover this occurrence</h3>
             <p className="coverage-help">Use a near match only when the Paperless document belongs to this source and expected period. Membership changes do not rewrite expectation policy.</p>
             {detail.occurrence.confirmed_by_user ? <p>Confirmed by you.{detail.occurrence.confirmation_review_required ? ' Evidence has changed or is unavailable; review this confirmation.' : ' This is your confirmation, not automatic verification.'}</p> : null}
-            {detail.human_confirmation ? <details><summary>Evidence recorded with your confirmation</summary>
-              <p>Covered period: {detail.human_confirmation.covered_start || 'not entered'} to {detail.human_confirmation.covered_end || 'not entered'}.</p>
-              <pre>{JSON.stringify(detail.human_confirmation.evidence, null, 2)}</pre>
-            </details> : null}
-            {detail.occurrence.confirmed_by_user && detail.occurrence.fulfilled_document_id ? <Button disabled={busy || Boolean(detail.pending_match && detail.pending_match.document_id !== detail.occurrence.fulfilled_document_id)} onClick={() => void reviewMatch({
-              document_id: detail.occurrence.fulfilled_document_id!, document_date: detail.occurrence.fulfilled_at?.slice(0, 10) ?? null,
-              title: `Paperless #${detail.occurrence.fulfilled_document_id}`, already_assigned: false,
-            })}>Review your confirmation</Button> : null}
+            {detail.human_confirmation ? <RecordedEvidence confirmation={detail.human_confirmation} /> : null}
+            <div className="coverage-confirmation-actions">
+              {detail.human_confirmation ? <Button onClick={() => setPreview({ documentId: detail.human_confirmation!.document_id, title: `Paperless #${detail.human_confirmation!.document_id}` })}>Preview confirmed document</Button> : null}
+              {detail.occurrence.confirmed_by_user && detail.occurrence.fulfilled_document_id ? <Button disabled={busy || Boolean(detail.pending_match && detail.pending_match.document_id !== detail.occurrence.fulfilled_document_id)} onClick={() => void reviewMatch({
+                document_id: detail.occurrence.fulfilled_document_id!, document_date: detail.occurrence.fulfilled_at?.slice(0, 10) ?? null,
+                title: `Paperless #${detail.occurrence.fulfilled_document_id}`, already_assigned: false,
+              })}>Review your confirmation</Button> : null}
+            </div>
             {detail.occurrence.confirmed_by_user && detail.pending_match && detail.pending_match.document_id !== detail.occurrence.fulfilled_document_id ? <p>Discard the other pending proposal before reviewing this confirmation.</p> : null}
             {detail.pending_match ? <div role="status">
               <p>Unverified proposal: Paperless #{detail.pending_match.document_id}. It does not confirm this schedule. Any existing confirmation remains unchanged.</p>
@@ -332,6 +377,7 @@ function OccurrenceDrawer({
                 ))}
               </div>
             ) : null}
+            {selectedMatch ? <Button onClick={() => setPreview({ documentId: selectedMatch.document_id, title: selectedMatch.title })}>Preview selected document</Button> : null}
             {recognition && selectedMatch ? <div aria-live="polite">
               <h4>Review Paperless #{selectedMatch.document_id}</h4>
               {recognition.evidence?.covered_dates?.freshness === 'fresh' ? <div>
@@ -394,6 +440,10 @@ function OccurrenceDrawer({
               ?? 'No automatic retrieval is claimed here. Follow the expectation’s manual or connector guidance, then refresh Coverage after Paperless ingests the document.'}</p>
           </section>
         </div>
+      ) : null}
+      {preview ? createPortal(
+        <DocumentViewerModal documentId={preview.documentId} title={preview.title} onClose={() => setPreview(null)} />,
+        document.body,
       ) : null}
     </aside>
   );

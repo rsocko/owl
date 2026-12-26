@@ -460,8 +460,10 @@ covered-date extraction snapshot flag the confirmation for review without
 removing it. Extraction candidates are advisory, not verified; stale or
 unavailable results cannot be selected. A changed extraction revision requires
 a fresh review before confirmation; truncation warnings remain part of the
-snapshot and are shown during review. Existing confirmations are not
-reinterpreted. Schema version 4 adds human-confirmation storage.
+snapshot and are shown during review. The drawer summarizes the saved
+evidence as it appeared at confirmation and offers an optional document
+preview; opening the preview does not confirm a match. Existing confirmations
+are not reinterpreted. Schema version 4 adds human-confirmation storage.
 
 Recurring policies may carry grace in both the cadence window and the
 expectation-level field. Existing policies keep their additive evaluation,

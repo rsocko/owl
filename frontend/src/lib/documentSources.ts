@@ -256,7 +256,24 @@ export interface CoverageOccurrenceDetail {
     document_id: number;
     covered_start: string | null;
     covered_end: string | null;
-    evidence: Record<string, unknown>;
+    evidence: {
+      rule?: {
+        match_series?: boolean;
+        match_kind?: boolean;
+        match_calendar_period?: boolean;
+        required_tag_ids?: number[];
+        required_document_type_id?: number | null;
+      };
+      review?: RecognitionReview;
+      acknowledged_conflicts?: RecognitionConflict[];
+      paperless?: {
+        correspondent?: unknown;
+        created?: unknown;
+        created_date?: unknown;
+        tags?: unknown;
+        document_type?: unknown;
+      } | null;
+    };
     review_required: boolean;
     updated_at: string;
   } | null;
