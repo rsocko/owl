@@ -268,7 +268,12 @@ export default function CorrespondentWorkspace() {
     const policy = policies.find((candidate) => candidate.id === item.expectation_id);
     const linked = series.find((candidate) => candidate.id === policy?.series_id);
     const proposedDocument = currentDocuments.find((document) => document.id === item.pending_document_id);
-    return <div key={item.id}><div className="correspondent-attention-line"><span><span className={`correspondents-status ${item.state}`}>{humanize(item.state)}</span> {linked ? `${linked.name} · ` : ''}{item.expectation_name} · {item.period_key}{item.pending_document_id != null ? ` · Pending proposal: Paperless #${item.pending_document_id}` : ''}</span><Link to={occurrenceLink(item)}>Inspect {item.expectation_name} · {item.period_key}</Link></div>
+    const title = linked?.name ?? item.expectation_name;
+    const context = [linked && linked.name !== item.expectation_name ? item.expectation_name : null, item.period_key, item.pending_document_id != null ? `Pending proposal: Paperless #${item.pending_document_id}` : null].filter(Boolean).join(' · ');
+    return <div key={item.id}><div className="correspondent-attention-line correspondent-attention-compact">
+      <div className="correspondent-attention-copy"><strong>{title}</strong><small>{context}</small></div>
+      <div className="correspondent-attention-end"><span className={`correspondents-status ${item.state}`}>{humanize(item.state)}</span><Link to={occurrenceLink(item)} aria-label={`Inspect coverage: ${title} · ${context}`}>Inspect coverage</Link></div>
+    </div>
       {proposedDocument ? renderEvidence([proposedDocument], 'Proposed evidence · not confirmed for this period') : null}
     </div>;
   };
@@ -304,13 +309,24 @@ export default function CorrespondentWorkspace() {
       id: 'correspondent', type: 'Correspondent',
       content: <div className="correspondent-attention-line"><span>Correspondent review · {source.reopen_reasons.length ? source.reopen_reasons.map(humanize).join(', ') : 'Manual review'}</span><a href="#correspondent-decision" onClick={(event) => jumpTo(event, 'correspondent-decision')}>Review correspondent</a></div>,
     }] : []),
-    ...reviewSchedules.map((policy): AttentionItem => ({
-      id: `schedule:${policy.id}`, type: 'Schedule',
-      content: <div className="correspondent-attention-line"><span><span className="correspondents-status review">Review schedule</span> {series.find((item) => item.id === policy.series_id)?.name ?? (policy.series_id ? 'Linked series unavailable' : 'No reviewed series')} · {policy.name} · {policy.schedule_review_required ? 'Needs schedule review' : policy.status === 'suggested' ? 'Suggested schedule' : 'Needs reviewed series'}</span><Link to={scheduleLink(sourceId, policy, series.some((item) => item.id === policy.series_id))}>Review {policy.name}</Link></div>,
-    })),
+    ...reviewSchedules.map((policy): AttentionItem => {
+      const linked = series.find((item) => item.id === policy.series_id);
+      const title = linked?.name ?? policy.name;
+      const context = [linked && linked.name !== policy.name ? policy.name : null, !linked ? (policy.series_id ? 'Linked series unavailable' : 'No reviewed series') : null, policy.schedule_review_required ? 'Needs schedule review' : policy.status === 'suggested' ? 'Suggested schedule' : 'Needs reviewed series'].filter(Boolean).join(' · ');
+      return {
+        id: `schedule:${policy.id}`, type: 'Schedule',
+        content: <div className="correspondent-attention-line correspondent-attention-compact">
+          <div className="correspondent-attention-copy"><strong>{title}</strong><small>{context}</small></div>
+          <div className="correspondent-attention-end"><span className="correspondents-status review">Needs review</span><Link to={scheduleLink(sourceId, policy, Boolean(linked))} aria-label={`Review schedule: ${title}${linked && linked.name !== policy.name ? ` · ${policy.name}` : ''}`}>Review schedule</Link></div>
+        </div>,
+      };
+    }),
     ...unscheduledSeries.map((item): AttentionItem => ({
       id: `series:${item.id}`, type: 'Schedule',
-      content: <div className="correspondent-attention-line"><span><span className="correspondents-status review">No active schedule</span> {item.name}</span><Link to={`/coverage/series/${encodeURIComponent(item.id)}/settings`}>{policies.some((policy) => policy.series_id === item.id) ? 'Review schedules for' : 'Configure'} {item.name}</Link></div>,
+      content: <div className="correspondent-attention-line correspondent-attention-compact">
+        <div className="correspondent-attention-copy"><strong>{item.name}</strong></div>
+        <div className="correspondent-attention-end"><span className="correspondents-status review">No active schedule</span><Link to={`/coverage/series/${encodeURIComponent(item.id)}/settings`} aria-label={`${policies.some((policy) => policy.series_id === item.id) ? 'Review schedules' : 'Configure schedule'}: ${item.name}`}>{policies.some((policy) => policy.series_id === item.id) ? 'Review schedules' : 'Configure schedule'}</Link></div>
+      </div>,
     })),
     ...otherCoverageItems.map((item) => coverageItem(item, false)),
     ...reviewActions.map((item) => actionItem(item, false)),
