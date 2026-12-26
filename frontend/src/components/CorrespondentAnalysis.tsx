@@ -12,6 +12,9 @@ type ScopedResult = SeriesAnalysisResult & {
   recent_limit: number | null;
 };
 type Proposal = Pick<SourceSeriesAIProposal, 'name' | 'kind' | 'document_ids'>;
+type AnalysisScope = { scope: 'full' } | { scope: 'selected'; document_ids: number[] } | { scope: 'recent'; recent_limit: number };
+type CandidateDismissal = { suggestion_key: string; document_ids: number[]; kind: string; series_discriminator: string; created_at: string };
+type DocumentExclusion = { document_id: number; origin: 'source' | 'legacy'; updated_at: string };
 type PendingSetup = {
   request_id: string;
   series: { source_correspondent_id: number; name: string; kind: Proposal['kind']; document_ids: number[] };
@@ -133,11 +136,31 @@ export default function CorrespondentAnalysis({ correspondentId, documents, seri
   const [pending, setPending] = useState<PendingSetup | null>(recovery.pending);
   const [recoveryError, setRecoveryError] = useState<string | null>(recovery.error);
   const [setupBusy, setSetupBusy] = useState(false);
+  const [resultScope, setResultScope] = useState<AnalysisScope | null>(null);
+  const [dismissals, setDismissals] = useState<CandidateDismissal[] | null>(null);
+  const [exclusions, setExclusions] = useState<DocumentExclusion[] | null>(null);
+  const [decisionsError, setDecisionsError] = useState<string | null>(null);
+  const [decisionActionError, setDecisionActionError] = useState<string | null>(null);
+  const [decisionMessage, setDecisionMessage] = useState<string | null>(null);
+  const [decisionBusy, setDecisionBusy] = useState(false);
+  const decisionBase = `/api/sources/${correspondentId}/series-analysis`;
   const mounted = useRef(true);
   useEffect(() => {
     mounted.current = true;
     return () => { mounted.current = false; };
   }, []);
+  useEffect(() => {
+    let active = true;
+    void Promise.all([
+      api.get<CandidateDismissal[]>(`${decisionBase}/candidate-dismissals`),
+      api.get<DocumentExclusion[]>(`${decisionBase}/document-exclusions`),
+    ]).then(([nextDismissals, nextExclusions]) => {
+      if (active) { setDismissals(nextDismissals); setExclusions(nextExclusions); setDecisionsError(null); }
+    }).catch((reason: unknown) => {
+      if (active) setDecisionsError(reason instanceof Error ? reason.message : 'Decisions could not be loaded.');
+    });
+    return () => { active = false; };
+  }, [decisionBase]);
   const matchingDocuments = documents.filter((document) => [document.title, String(document.id), document.document_type ?? '', document.account_identifier_display ?? ''].some((value) => value.toLowerCase().includes(documentSearch.trim().toLowerCase())));
 
   function review(next: Proposal) {
@@ -186,27 +209,84 @@ export default function CorrespondentAnalysis({ correspondentId, documents, seri
     void sendSetup(request);
   }
 
-  async function analyze() {
+  function currentScope(): AnalysisScope | null {
     const limit = Number(recentLimit);
-    if (busy || (scope === 'selected' && (selected.length < 1 || selected.length > 5000)) ||
-        (scope === 'recent' && (!Number.isInteger(limit) || limit < 1 || limit > 5000))) return;
+    if (scope === 'selected') return selected.length >= 1 && selected.length <= 5000 ? { scope, document_ids: [...selected] } : null;
+    if (scope === 'recent') return Number.isInteger(limit) && limit >= 1 && limit <= 5000 ? { scope, recent_limit: limit } : null;
+    return { scope };
+  }
+
+  async function analyze(body: AnalysisScope | null = currentScope()) {
+    if (!body) {
+      setResult(null);
+      setError('Choose a valid analysis scope and run analysis again.');
+      return;
+    }
     setBusy(true);
     setError(null);
+    setDecisionActionError(null);
     setResult(null);
+    setResultScope(null);
     setProposal(null);
-    const body = scope === 'selected' ? { scope, document_ids: selected } : scope === 'recent' ? { scope, recent_limit: limit } : { scope };
     try {
       const response = await api.post<ScopedResult>(`/api/sources/${correspondentId}/series-analysis`, body);
-      if (!Array.isArray(response.scope_document_ids) || response.scope !== scope) {
+      if (!Array.isArray(response.scope_document_ids) || response.scope !== body.scope) {
         throw new Error('The server does not support scoped analysis yet. Update the server before retrying.');
       }
-      if (mounted.current) setResult(response);
+      if (mounted.current) { setResult(response); setResultScope(body); }
     } catch (reason) {
       if (mounted.current) setError(reason instanceof Error ? reason.message : 'Analysis could not be completed.');
     } finally {
       if (mounted.current) setBusy(false);
     }
   }
+
+  async function refreshDecisions() {
+    const [nextDismissals, nextExclusions] = await Promise.all([
+      api.get<CandidateDismissal[]>(`${decisionBase}/candidate-dismissals`),
+      api.get<DocumentExclusion[]>(`${decisionBase}/document-exclusions`),
+    ]);
+    if (mounted.current) { setDismissals(nextDismissals); setExclusions(nextExclusions); setDecisionsError(null); }
+  }
+
+  async function changeDecision(action: () => Promise<unknown>, message: string, scopeToAnalyze: AnalysisScope | null = currentScope()) {
+    if (decisionBusy || busy) return;
+    setDecisionBusy(true);
+    setDecisionsError(null);
+    setDecisionActionError(null);
+    setDecisionMessage(null);
+    try {
+      await action();
+    } catch (reason) {
+      if (mounted.current) {
+        setDecisionActionError(`Decision outcome could not be confirmed: ${reason instanceof Error ? reason.message : 'Unknown error'}. Refresh the list and analyze again before retrying.`);
+        setResult(null);
+        setResultScope(null);
+        setProposal(null);
+      }
+      try {
+        await refreshDecisions();
+      } catch (refreshError) {
+        if (mounted.current) { setDismissals(null); setExclusions(null); setDecisionsError(refreshError instanceof Error ? refreshError.message : 'Decisions could not be loaded.'); }
+      }
+      if (mounted.current) setDecisionBusy(false);
+      return;
+    }
+    if (mounted.current) { setDecisionMessage(message); setResult(null); setResultScope(null); setProposal(null); }
+    try {
+      await refreshDecisions();
+    } catch (reason) {
+      if (mounted.current) { setDismissals(null); setExclusions(null); setDecisionsError(`Decision saved, but the decision list could not be refreshed: ${reason instanceof Error ? reason.message : 'Unknown error'}`); }
+    }
+    if (!mounted.current) return;
+    await analyze(scopeToAnalyze);
+    if (mounted.current) setDecisionBusy(false);
+  }
+
+  const decisionDisabled = busy || decisionBusy || reviewBusy || aiBusy || setupBusy;
+  const decisionActionsDisabled = decisionDisabled || !dismissals || !exclusions || Boolean(decisionsError);
+  const assignedIds = new Set(series.flatMap((item) => item.document_ids));
+  const selectedAssigned = selected.some((id) => assignedIds.has(id));
 
   return <div className="correspondent-analysis-content">
     {pending || recoveryError ? <section className="proposal-review" aria-label="Series setup recovery">
@@ -218,7 +298,7 @@ export default function CorrespondentAnalysis({ correspondentId, documents, seri
     <section aria-label="Evidence-based analysis">
       <h3>Evidence-based analysis</h3>
       <p>Choose the documents to examine. Suggestions do not change series membership or coverage.</p>
-      <fieldset className="analysis-fields" disabled={busy || reviewBusy || aiBusy || setupBusy}>
+      <fieldset className="analysis-fields" disabled={decisionDisabled}>
       <label>Analysis scope<select disabled={busy} value={scope} onChange={(event) => { setScope(event.target.value as typeof scope); setResult(null); setProposal(null); }}>
         <option value="full">All correspondent documents</option><option value="selected">Selected documents</option><option value="recent">Recent documents</option>
       </select></label>
@@ -230,20 +310,45 @@ export default function CorrespondentAnalysis({ correspondentId, documents, seri
         }} onPreview={onPreview} />
         {!matchingDocuments.length ? <p>No documents match this search. Hidden selections are retained.</p> : null}
         {matchingDocuments.length > visibleLimit ? <Button onClick={() => setVisibleLimit((limit) => limit + 30)}>Show more evidence documents</Button> : null}
+        <p>Marking documents not recurring excludes them from future evidence-based suggestions for this correspondent, not just this selection. It does not remove reviewed membership or affect AI analysis.</p>
+        {selectedAssigned ? <p>Remove reviewed series members from the selection before marking documents not recurring. Reviewed membership takes precedence.</p> : null}
+        <Button disabled={decisionActionsDisabled || !selected.length || selected.length > 500 || selectedAssigned} onClick={() => void changeDecision(
+          () => api.post(`${decisionBase}/document-exclusions`, { document_ids: selected }),
+          'Selected documents marked not recurring for evidence-based analysis.',
+        )}>Mark selected documents not recurring</Button>
+        {selected.length > 500 ? <p>Select at most 500 documents for one decision.</p> : null}
       </div> : null}
       {scope === 'recent' ? <label>Number of recent documents<input type="number" min="1" max="5000" step="1" disabled={busy} value={recentLimit} onChange={(event) => { setRecentLimit(event.target.value); setResult(null); setProposal(null); }} /></label> : null}
       {scope === 'recent' ? <p>Newest document date first, then highest document ID. Document date is not necessarily arrival date.</p> : null}
       </fieldset>
-      <Button variant="primary" disabled={busy || reviewBusy || aiBusy || setupBusy || (scope === 'selected' && (!selected.length || selected.length > 5000)) || (scope === 'recent' && (!Number.isInteger(Number(recentLimit)) || Number(recentLimit) < 1 || Number(recentLimit) > 5000))} onClick={() => void analyze()}>{busy ? 'Analyzing…' : 'Analyze evidence'}</Button>
+      <Button variant="primary" disabled={decisionDisabled || !currentScope()} onClick={() => void analyze()}>{busy ? 'Analyzing…' : 'Analyze evidence'}</Button>
       {error ? <p role="alert">Analysis failed: {error} Your scope and selection are preserved for retry.</p> : null}
       {result ? <div><h4>Evidence-based suggestions</h4><p>{humanize(result.scope)} scope · {result.scope_document_ids.length} documents included. Review each suggestion before deciding membership.</p>
         {result.suggestions.length ? result.suggestions.map((suggestion, index) => <div className="analysis-suggestion" key={`${suggestion.suggestion_key}:${index}`}>
           <div><strong>{suggestion.series_discriminator === 'default' ? 'Possible series' : humanize(suggestion.series_discriminator)}</strong><p>{humanize(suggestion.kind)} · {suggestion.document_ids.length} documents · {suggestion.evidence.reason_codes.map(humanize).join(', ') || 'Evidence available for review'}</p></div>
-          <Button disabled={reviewBusy || aiBusy || setupBusy} onClick={() => review({ name: suggestion.series_discriminator === 'default' ? 'Possible series' : humanize(suggestion.series_discriminator), kind: suggestion.kind, document_ids: suggestion.document_ids })}>Review suggestion</Button>
+          <div className="analysis-decision-actions"><Button disabled={decisionDisabled} onClick={() => review({ name: suggestion.series_discriminator === 'default' ? 'Possible series' : humanize(suggestion.series_discriminator), kind: suggestion.kind, document_ids: suggestion.document_ids })}>Review suggestion</Button>
+          {!suggestion.statement_series_id && resultScope ? <Button disabled={decisionActionsDisabled} aria-label={`Dismiss suggestion ${suggestion.series_discriminator === 'default' ? 'Possible series' : humanize(suggestion.series_discriminator)}`} onClick={() => void changeDecision(
+            () => api.post(`${decisionBase}/candidate-dismissals`, { ...resultScope, suggestion_key: suggestion.suggestion_key }),
+            'Suggestion dismissed. Its documents were not excluded or removed from a series.',
+            resultScope,
+          )}>Dismiss suggestion</Button> : null}</div>
         </div>) : <p>No suggestions were returned for this scope.</p>}
       </div> : null}
+      {decisionsError ? <p role="alert">Analysis decisions: {decisionsError} <Button disabled={decisionDisabled} onClick={() => { setDecisionBusy(true); void refreshDecisions().catch((reason: unknown) => setDecisionsError(reason instanceof Error ? reason.message : 'Decisions could not be loaded.')).finally(() => setDecisionBusy(false)); }}>Retry list</Button></p> : null}
+      {decisionActionError ? <p role="alert">{decisionActionError}</p> : null}
+      {decisionMessage ? <p role="status">{decisionMessage}</p> : null}
+      <details className="analysis-decisions">
+        <summary>Review saved analysis decisions</summary>
+        <p>Dismissing a suggestion hides that grouping; marking documents not recurring excludes those documents from evidence-based suggestions. Neither changes reviewed membership or coverage. Restoring one decision does not remove other decisions.</p>
+        {dismissals && exclusions ? <>
+          <h4>Dismissed suggestions</h4>
+          {dismissals.length ? dismissals.map((item) => <div className="analysis-suggestion" key={item.suggestion_key}><div><strong>{item.series_discriminator === 'default' ? 'Possible series' : humanize(item.series_discriminator)}</strong><p>{humanize(item.kind)} · Documents {item.document_ids.map((id) => `#${id}`).join(', ')}</p></div><Button disabled={decisionDisabled} aria-label={`Restore suggestion ${item.series_discriminator === 'default' ? 'Possible series' : humanize(item.series_discriminator)}`} onClick={() => void changeDecision(() => api.delete(`${decisionBase}/candidate-dismissals/${encodeURIComponent(item.suggestion_key)}`), 'Suggestion dismissal removed.')}>Restore suggestion</Button></div>) : <p>No dismissed suggestions.</p>}
+          <h4>Documents marked not recurring</h4>
+          {exclusions.length ? exclusions.map((item) => <div className="analysis-suggestion" key={`${item.origin}:${item.document_id}`}><div><strong>{documents.find((document) => document.id === item.document_id)?.title ?? `Document #${item.document_id}`}</strong><p>#{item.document_id} · {item.origin === 'legacy' ? 'Earlier source review' : 'Correspondent analysis'} decision{assignedIds.has(item.document_id) ? ' · Reviewed membership takes precedence' : ''}</p></div><Button disabled={decisionDisabled} aria-label={`Restore document #${item.document_id} from ${item.origin} decision`} onClick={() => void changeDecision(() => api.delete(`${decisionBase}/document-exclusions`, { document_ids: [item.document_id], origin: item.origin }), 'Document exclusion removed for this decision origin.')}>Restore document</Button></div>) : <p>No documents marked not recurring.</p>}
+        </> : !decisionsError ? <p role="status">Loading analysis decisions…</p> : null}
+      </details>
     </section>
-    <fieldset className="analysis-fields" disabled={busy || reviewBusy || setupBusy}><SourceSeriesAIAnalysis correspondentId={correspondentId} documents={documents} onReviewProposal={review} onResultsCleared={() => setProposal(null)} onBusyChange={setAiBusy} /></fieldset>
-    {proposal ? <ProposalReview key={reviewKey} correspondentId={correspondentId} proposal={proposal} documents={documents} series={series} onPreview={onPreview} onClose={() => setProposal(null)} onSaved={onSaved} onBusyChange={setReviewBusy} onCreate={createSeries} pending={Boolean(pending || recoveryError || setupBusy)} /> : null}
+    <fieldset className="analysis-fields" disabled={busy || decisionBusy || reviewBusy || setupBusy}><SourceSeriesAIAnalysis correspondentId={correspondentId} documents={documents} onReviewProposal={review} onResultsCleared={() => setProposal(null)} onBusyChange={setAiBusy} /></fieldset>
+    {proposal ? <ProposalReview key={reviewKey} correspondentId={correspondentId} proposal={proposal} documents={documents} series={series} onPreview={onPreview} onClose={() => setProposal(null)} onSaved={onSaved} onBusyChange={setReviewBusy} onCreate={createSeries} pending={Boolean(pending || recoveryError || setupBusy || decisionBusy)} /> : null}
   </div>;
 }

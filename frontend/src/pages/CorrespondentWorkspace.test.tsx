@@ -28,7 +28,7 @@ beforeEach(() => {
   mocks.series.mockReset().mockResolvedValue([series]);
   mocks.expectations.mockReset().mockResolvedValue(policies);
   mocks.coverage.mockReset().mockResolvedValue(occurrences);
-  mocks.get.mockReset().mockResolvedValue({ disclosure: 'Selected OCR excerpts may be sent to a configured provider.' });
+  mocks.get.mockReset().mockImplementation((path: string) => Promise.resolve(path.includes('ai-disclosure') ? { disclosure: 'Selected OCR excerpts may be sent to a configured provider.' } : []));
   mocks.setCategory.mockReset();
   mocks.documents.mockReset().mockResolvedValue([
     { id: 101, title: 'October statement', created: '2026-10-31', document_type: 'Statement', tags: [] },

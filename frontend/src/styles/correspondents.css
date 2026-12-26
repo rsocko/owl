@@ -49,6 +49,10 @@
 .analysis-suggestion, .proposal-review-heading { display: flex; justify-content: space-between; align-items: start; gap: 1rem; padding: .7rem 0; }
 .proposal-review-heading p { max-width: 70ch; }
 .analysis-suggestion { border-top: 1px solid var(--border); }
+.analysis-decision-actions { display: flex; flex-wrap: wrap; gap: .5rem; }
+.analysis-decisions { margin-top: 1rem; }
+.analysis-decisions summary { cursor: pointer; font-weight: 700; }
+.analysis-decisions h4 { margin: 1rem 0 .4rem; }
 .correspondent-tabs { display: flex; gap: .35rem; margin-top: 1.5rem; border-bottom: 1px solid var(--border); }
 .correspondent-tabs button { padding: .7rem 1rem; border: 0; border-bottom: 3px solid transparent; background: transparent; color: var(--text-muted); cursor: pointer; font: inherit; }
 .correspondent-tabs button[aria-pressed="true"] { border-bottom-color: var(--accent); color: var(--text); font-weight: 700; }

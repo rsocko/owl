@@ -130,6 +130,9 @@ scoped-analysis backend is installed. Optional AI analysis requires disclosure
 and explicit consent. Both expose suggestions for review; selected unassigned
 documents can be explicitly added to an existing same-kind series or used to
 create a series through the idempotent setup endpoint, without a schedule.
+Evidence-based suggestions can be dismissed independently of documents
+marked not recurring; each saved decision can be restored. These decisions do
+not alter reviewed membership or coverage, and do not filter AI analysis.
 The workspace provides an explicit, reversible OWL-only category edit.
 The directory can search, group and filter by category, including uncategorized
 correspondents. Payment and notification activity are not yet available there.

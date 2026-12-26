@@ -4,9 +4,9 @@ import { MemoryRouter } from 'react-router-dom';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import CorrespondentAnalysis from './CorrespondentAnalysis';
 
-const mocks = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn(), add: vi.fn() }));
+const mocks = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn(), delete: vi.fn(), add: vi.fn() }));
 vi.mock('../lib/api', () => ({
-  api: { get: mocks.get, post: mocks.post },
+  api: { get: mocks.get, post: mocks.post, delete: mocks.delete },
   endpoints: {
     documentSources: { addSeriesMembers: mocks.add },
     statements: { documentThumb: (id: string) => `/thumb/${id}` },
@@ -32,12 +32,98 @@ function renderAnalysis(onSaved = vi.fn()) {
 }
 beforeEach(() => {
   sessionStorage.clear();
-  mocks.get.mockReset().mockResolvedValue({ disclosure: 'Selected OCR excerpts are sent externally.' });
+  mocks.get.mockReset().mockImplementation((path: string) => Promise.resolve(path.includes('ai-disclosure') ? { disclosure: 'Selected OCR excerpts are sent externally.' } : []));
   mocks.post.mockReset();
+  mocks.delete.mockReset();
   mocks.add.mockReset().mockResolvedValue({});
 });
 
 describe('Correspondent analysis integration', () => {
+  it('dismisses only the original suggestion with its exact selected scope, then reanalyzes', async () => {
+    let dismissed = false;
+    mocks.get.mockImplementation((path: string) => Promise.resolve(path.includes('ai-disclosure') ? { disclosure: 'Disclosure' } : path.endsWith('candidate-dismissals') && dismissed ? [{ suggestion_key: 'candidate', kind: 'statement', series_discriminator: 'Checking', document_ids: [2] }] : []));
+    mocks.post.mockImplementation((path: string) => {
+      if (path.endsWith('candidate-dismissals')) { dismissed = true; return Promise.resolve(); }
+      return Promise.resolve(dismissed ? { ...scopedResult, suggestions: [] } : scopedResult);
+    });
+    mocks.delete.mockImplementation(() => { dismissed = false; return Promise.resolve({ restored: 1 }); });
+    renderAnalysis();
+    fireEvent.change(screen.getByLabelText('Analysis scope'), { target: { value: 'selected' } });
+    const evidence = screen.getByRole('region', { name: 'Evidence-based analysis' });
+    fireEvent.click(within(evidence).getByRole('checkbox', { name: 'Select Unassigned statement' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Analyze evidence' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Dismiss suggestion Checking' }));
+    await waitFor(() => expect(mocks.post).toHaveBeenCalledWith('/api/sources/7/series-analysis/candidate-dismissals', { suggestion_key: 'candidate', scope: 'selected', document_ids: [2] }));
+    expect(await screen.findByText('No suggestions were returned for this scope.')).toBeInTheDocument();
+    expect(mocks.post).toHaveBeenLastCalledWith('/api/sources/7/series-analysis', { scope: 'selected', document_ids: [2] });
+    fireEvent.click(screen.getByText('Review saved analysis decisions'));
+    fireEvent.click(screen.getByRole('button', { name: 'Restore suggestion Checking' }));
+    await waitFor(() => expect(mocks.delete).toHaveBeenCalledWith('/api/sources/7/series-analysis/candidate-dismissals/candidate'));
+    expect(await screen.findByRole('button', { name: 'Dismiss suggestion Checking' })).toBeInTheDocument();
+    expect(mocks.add).not.toHaveBeenCalled();
+  });
+
+  it('excludes selected unassigned documents and restores only the chosen origin', async () => {
+    let excluded = false;
+    mocks.get.mockImplementation((path: string) => Promise.resolve(path.includes('ai-disclosure') ? { disclosure: 'Disclosure' } : path.endsWith('document-exclusions') && excluded ? [{ document_id: 2, origin: 'source' }, { document_id: 2, origin: 'legacy' }] : []));
+    mocks.post.mockImplementation((path: string) => {
+      if (path.endsWith('document-exclusions')) { excluded = true; return Promise.resolve(); }
+      return Promise.resolve(scopedResult);
+    });
+    mocks.delete.mockResolvedValue({ restored: 1 });
+    renderAnalysis();
+    fireEvent.change(screen.getByLabelText('Analysis scope'), { target: { value: 'selected' } });
+    const evidence = screen.getByRole('region', { name: 'Evidence-based analysis' });
+    fireEvent.click(within(evidence).getByRole('checkbox', { name: 'Select Reviewed statement' }));
+    expect(screen.getByRole('button', { name: 'Mark selected documents not recurring' })).toBeDisabled();
+    fireEvent.click(within(evidence).getByRole('checkbox', { name: 'Select Reviewed statement' }));
+    fireEvent.click(within(evidence).getByRole('checkbox', { name: 'Select Unassigned statement' }));
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Mark selected documents not recurring' })).toBeEnabled());
+    fireEvent.click(screen.getByRole('button', { name: 'Mark selected documents not recurring' }));
+    await waitFor(() => expect(mocks.post).toHaveBeenCalledWith('/api/sources/7/series-analysis/document-exclusions', { document_ids: [2] }));
+    expect(await screen.findByText(/Selected documents marked not recurring/)).toBeInTheDocument();
+    await screen.findByText('Evidence-based suggestions');
+    fireEvent.click(screen.getByText('Review saved analysis decisions'));
+    fireEvent.click(screen.getByRole('button', { name: 'Restore document #2 from legacy decision' }));
+    await waitFor(() => expect(mocks.delete).toHaveBeenCalledWith('/api/sources/7/series-analysis/document-exclusions', { document_ids: [2], origin: 'legacy' }));
+    expect(mocks.add).not.toHaveBeenCalled();
+  });
+
+  it('reports an uncertain decision failure without claiming it was saved', async () => {
+    mocks.post.mockImplementation((path: string) => path.endsWith('candidate-dismissals') ? Promise.reject(new Error('Candidate changed')) : Promise.resolve(scopedResult));
+    renderAnalysis();
+    fireEvent.change(screen.getByLabelText('Analysis scope'), { target: { value: 'selected' } });
+    fireEvent.click(within(screen.getByRole('region', { name: 'Evidence-based analysis' })).getByRole('checkbox', { name: 'Select Unassigned statement' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Analyze evidence' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Dismiss suggestion Checking' }));
+    expect(await screen.findByText(/Decision outcome could not be confirmed: Candidate changed/)).toBeInTheDocument();
+    expect(screen.queryByText(/Suggestion dismissed\\./)).not.toBeInTheDocument();
+    expect(screen.queryByText('Evidence-based suggestions')).not.toBeInTheDocument();
+  });
+
+  it('uses the original recent scope when dismissing a suggestion', async () => {
+    mocks.post.mockImplementation((path: string) => path.endsWith('candidate-dismissals') ? Promise.resolve() : Promise.resolve({ ...scopedResult, scope: 'recent', recent_limit: 2 }));
+    renderAnalysis();
+    fireEvent.change(screen.getByLabelText('Analysis scope'), { target: { value: 'recent' } });
+    fireEvent.change(screen.getByLabelText('Number of recent documents'), { target: { value: '2' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Analyze evidence' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Dismiss suggestion Checking' }));
+    await waitFor(() => expect(mocks.post).toHaveBeenCalledWith('/api/sources/7/series-analysis/candidate-dismissals', { suggestion_key: 'candidate', scope: 'recent', recent_limit: 2 }));
+    await waitFor(() => expect(mocks.post).toHaveBeenLastCalledWith('/api/sources/7/series-analysis', { scope: 'recent', recent_limit: 2 }));
+  });
+
+  it('keeps analysis available but prevents decision changes when the decision list is unavailable', async () => {
+    mocks.get.mockImplementation((path: string) => path.includes('ai-disclosure') ? Promise.resolve({ disclosure: 'Disclosure' }) : Promise.reject(new Error('Decisions offline')));
+    mocks.post.mockResolvedValue(scopedResult);
+    renderAnalysis();
+    expect(await screen.findByText(/Analysis decisions: Decisions offline/)).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText('Analysis scope'), { target: { value: 'selected' } });
+    fireEvent.click(within(screen.getByRole('region', { name: 'Evidence-based analysis' })).getByRole('checkbox', { name: 'Select Unassigned statement' }));
+    expect(screen.getByRole('button', { name: 'Mark selected documents not recurring' })).toBeDisabled();
+    fireEvent.click(screen.getByRole('button', { name: 'Analyze evidence' }));
+    expect(await screen.findByRole('button', { name: 'Dismiss suggestion Checking' })).toBeDisabled();
+  });
+
   it('requires consent, explicitly reviews a proposal and only appends checked unassigned documents', async () => {
     mocks.post.mockResolvedValue(aiResult);
     const saved = vi.fn();
