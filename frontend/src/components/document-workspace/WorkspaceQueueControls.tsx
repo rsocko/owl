@@ -38,7 +38,7 @@ interface WorkspaceQueueControlsProps {
     onChange: (value: string) => void;
     onSubmit?: (value: string) => void;
   };
-  primary: {
+  primary?: {
     value: string;
     ariaLabel: string;
     options: WorkspaceQueueOption[];
@@ -49,6 +49,11 @@ interface WorkspaceQueueControlsProps {
   activeFilters?: WorkspaceQueueActiveFilter[];
   onClearFilters?: () => void;
   sort: {
+    value: string;
+    options: WorkspaceQueueOption[];
+    onChange: (value: string) => void;
+  };
+  grouping?: {
     value: string;
     options: WorkspaceQueueOption[];
     onChange: (value: string) => void;
@@ -69,11 +74,14 @@ export default function WorkspaceQueueControls({
   activeFilters = [],
   onClearFilters,
   sort,
+  grouping,
 }: WorkspaceQueueControlsProps) {
-  const selectedPrimary = primary.options.find((option) => option.value === primary.value)
-    ?? primary.options[0];
+  const selectedPrimary = primary?.options.find((option) => option.value === primary.value)
+    ?? primary?.options[0];
   const selectedSort = sort.options.find((option) => option.value === sort.value)
     ?? sort.options[0];
+  const selectedGrouping = grouping?.options.find((option) => option.value === grouping.value)
+    ?? grouping?.options[0];
   const searchInputRef = useRef<HTMLInputElement>(null);
 
   return (
@@ -108,8 +116,8 @@ export default function WorkspaceQueueControls({
         {search.onSubmit ? <button type="submit" className="document-workspace-search-submit">Search</button> : null}
       </form>
 
-      <div className={`workspace-control-row${filterGroups.length ? '' : ' without-filters'}`}>
-        <Popover.Root>
+      <div className={`workspace-control-row${filterGroups.length ? '' : ' without-filters'}${primary ? '' : ' without-primary'}`}>
+        {primary ? <Popover.Root>
           <Popover.Trigger asChild>
             <button type="button" className="workspace-control workspace-primary-control" aria-label={primary.ariaLabel}>
               <span>
@@ -120,7 +128,7 @@ export default function WorkspaceQueueControls({
             </button>
           </Popover.Trigger>
           <Popover.Portal>
-            <Popover.Content className="workspace-queue-menu workspace-primary-menu" sideOffset={6} align="start">
+            <Popover.Content className="workspace-queue-menu workspace-primary-menu" sideOffset={6} align="start" collisionPadding={12}>
               <div role="radiogroup" aria-label={primary.ariaLabel}>
                 {primary.options.map((option) => {
                   const selected = option.value === primary.value;
@@ -144,7 +152,7 @@ export default function WorkspaceQueueControls({
               </div>
             </Popover.Content>
           </Popover.Portal>
-        </Popover.Root>
+        </Popover.Root> : null}
 
         {filterGroups.length ? (
           <Popover.Root>
@@ -156,7 +164,7 @@ export default function WorkspaceQueueControls({
               </button>
             </Popover.Trigger>
             <Popover.Portal>
-              <Popover.Content className="workspace-queue-filter-popover" sideOffset={6} align="start">
+              <Popover.Content className="workspace-queue-filter-popover" sideOffset={6} align="start" collisionPadding={12}>
                 <div className="workspace-filter-popover-heading">
                   <strong>{filterLabel}</strong>
                   {activeFilters.length && onClearFilters ? (
@@ -196,6 +204,45 @@ export default function WorkspaceQueueControls({
           </Popover.Root>
         ) : null}
 
+        {grouping ? (
+          <Popover.Root>
+            <Popover.Trigger asChild>
+              <button
+                type="button"
+                className="workspace-control workspace-group-control"
+                aria-label={`Group by: ${selectedGrouping?.label ?? 'None'}`}
+                title={`Group by: ${selectedGrouping?.label ?? 'None'}`}
+              >
+                <span>{selectedGrouping?.label ?? 'Group'}</span>
+                <ChevronDown size={15} />
+              </button>
+            </Popover.Trigger>
+            <Popover.Portal>
+              <Popover.Content className="workspace-queue-menu workspace-group-menu" sideOffset={6} align="end" collisionPadding={12}>
+                <div role="radiogroup" aria-label="Group by">
+                  {grouping.options.map((option) => {
+                    const selected = option.value === grouping.value;
+                    return (
+                      <Popover.Close asChild key={option.value}>
+                        <button
+                          type="button"
+                          role="radio"
+                          aria-checked={selected}
+                          className={selected ? 'selected' : ''}
+                          onClick={() => grouping.onChange(option.value)}
+                        >
+                          <span>{option.label}</span>
+                          <Check size={14} aria-hidden="true" />
+                        </button>
+                      </Popover.Close>
+                    );
+                  })}
+                </div>
+              </Popover.Content>
+            </Popover.Portal>
+          </Popover.Root>
+        ) : null}
+
         <Popover.Root>
           <Popover.Trigger asChild>
             <button
@@ -208,7 +255,7 @@ export default function WorkspaceQueueControls({
             </button>
           </Popover.Trigger>
           <Popover.Portal>
-            <Popover.Content className="workspace-queue-menu workspace-sort-menu" sideOffset={6} align="end">
+            <Popover.Content className="workspace-queue-menu workspace-sort-menu" sideOffset={6} align="end" collisionPadding={12}>
               <div role="radiogroup" aria-label="Sort order">
                 {sort.options.map((option) => {
                   const selected = option.value === sort.value;
