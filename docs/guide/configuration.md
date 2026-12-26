@@ -189,6 +189,10 @@ Weights must sum to 1.0. The API validates this and returns a 422 error if they 
 
 ### Hub Settings
 
+In OWL, open **Settings** and use the grouped navigation or **Find a setting**
+search to jump to a configuration section. The navigation also works on smaller
+screens; changing sections does not discard unsaved edits.
+
 ```bash
 curl http://service-005.example.invalid/api/admin/settings
 ```
