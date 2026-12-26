@@ -167,10 +167,7 @@ def payment_priority_states(db: Session, triage: Session, action_ids: list[int])
             or action.obligation_id in receipt_obligations
             or (tag and tag.paid)
             or action.document_id in linked_payment_documents
-            or (
-                document_check
-                and (document_check.response_payload or {}).get("candidates")
-            )
+            or (document_check and (document_check.response_payload or {}).get("candidates"))
         ):
             state = "evidence"
         elif (
@@ -202,12 +199,10 @@ def payment_priority_states(db: Session, triage: Session, action_ids: list[int])
                 and request_payload.get("payee") == (action.payee_or_owner or action.correspondent)
                 and request_payload.get("expectedAmountMinor") == round(action.amount * 100)
                 and request_payload.get("currency") == (obligation.currency or "USD")
-                and request_payload.get("billDate") == (
-                    action.document_date.isoformat() if action.document_date else None
-                )
-                and request_payload.get("dueDate") == (
-                    action.due_date.isoformat() if action.due_date else None
-                )
+                and request_payload.get("billDate")
+                == (action.document_date.isoformat() if action.document_date else None)
+                and request_payload.get("dueDate")
+                == (action.due_date.isoformat() if action.due_date else None)
                 and request_payload.get("reference") == action.reference
             )
             complete = bool(
@@ -221,9 +216,10 @@ def payment_priority_states(db: Session, triage: Session, action_ids: list[int])
                 and (context.get("eligibleAccountCount") or 0) > 0
                 and not search.get("excludedTransactionRefs")
                 and search.get("mode") == "check"
-                and not any(search.get(field) is not None for field in (
-                    "startDate", "endDate", "amountMinor", "amountToleranceMinor"
-                ))
+                and not any(
+                    search.get(field) is not None
+                    for field in ("startDate", "endDate", "amountMinor", "amountToleranceMinor")
+                )
                 and _fresh_timestamp(context.get("sourceAsOf"), now)
                 and _fresh_timestamp(context.get("searchedAt"), now)
             )
@@ -243,14 +239,20 @@ def payment_priority_states(db: Session, triage: Session, action_ids: list[int])
                     if not isinstance(data, dict) or not isinstance(data.get("candidates"), list):
                         raise ValueError("invalid suggestion snapshot")
                 except (TypeError, ValueError):
-                    logger.warning("Invalid receipt suggestion snapshot for document %s", action.document_id)
+                    logger.warning(
+                        "Invalid receipt suggestion snapshot for document %s", action.document_id
+                    )
                     receipt_complete = False
                     break
-                if data.get("scan_truncated") is not False or data.get("results_truncated") is not False:
+                if (
+                    data.get("scan_truncated") is not False
+                    or data.get("results_truncated") is not False
+                ):
                     receipt_complete = False
                     break
                 if any(
-                    isinstance(candidate, dict) and candidate.get("payment_evidence_rank") is not None
+                    isinstance(candidate, dict)
+                    and candidate.get("payment_evidence_rank") is not None
                     for candidate in data["candidates"]
                 ):
                     state = "evidence"

@@ -1277,15 +1277,18 @@ def _payment_scan_status(db, run: PaymentScanRun) -> dict:
                 "needs_review": (
                     any(
                         not candidate["recorded"] and not candidate["rejected"]
-                        for candidate in DocumentPaymentReconciliationService(db)
-                        .projection(item.document_id)["candidates"]
+                        for candidate in DocumentPaymentReconciliationService(db).projection(
+                            item.document_id
+                        )["candidates"]
                     )
                     if item.status == "completed"
                     else False
                 ),
             }
             for item in items
-        ] if run.kind == "historical" else [],
+        ]
+        if run.kind == "historical"
+        else [],
     }
 
 
@@ -1323,7 +1326,10 @@ async def start_force_payment_scan(
         if digest != body.preview_digest:
             raise HTTPException(
                 status_code=409,
-                detail={"code": "payment_scan_preview_stale", "message": "Preview the scope again."},
+                detail={
+                    "code": "payment_scan_preview_stale",
+                    "message": "Preview the scope again.",
+                },
             )
         if not scope:
             raise HTTPException(
@@ -1348,7 +1354,9 @@ async def start_force_payment_scan(
             run = PaymentScanRun(kind="force", scope_digest=digest, active_slot="force")
             db.add(run)
             db.flush()
-            db.add_all(PaymentScanItem(run_id=run.id, action_id=action_id) for action_id, _ in scope)
+            db.add_all(
+                PaymentScanItem(run_id=run.id, action_id=action_id) for action_id, _ in scope
+            )
             db.commit()
         except IntegrityError:
             db.rollback()
@@ -1577,14 +1585,17 @@ async def _historical_preview(request: Request, db, body: HistoricalPaymentScanS
         await client.aclose()
     scope = body.model_dump(mode="json", exclude={"preview_digest"})
     digest = hashlib.sha256(
-        json.dumps({"scope": scope, "preview": preview}, sort_keys=True, separators=(",", ":"))
-        .encode("utf-8")
+        json.dumps(
+            {"scope": scope, "preview": preview}, sort_keys=True, separators=(",", ":")
+        ).encode("utf-8")
     ).hexdigest()
     return {**preview, "preview_digest": digest}
 
 
 @router.post("/api/payment-reconciliation/v2/historical-scans/preview")
-async def preview_historical_payment_scan(request: Request, body: HistoricalPaymentScanScope) -> dict:
+async def preview_historical_payment_scan(
+    request: Request, body: HistoricalPaymentScanScope
+) -> dict:
     init_db()
     db = get_session()
     try:
@@ -1682,7 +1693,9 @@ async def historical_payment_scan_review(after_id: int = Query(default=0, ge=0))
         decisions = {
             (link.document_id, link.transaction_ref)
             for link in db.query(DocumentPaymentEvidenceLink)
-            .filter(DocumentPaymentEvidenceLink.document_id.in_([check.document_id for check in page]))
+            .filter(
+                DocumentPaymentEvidenceLink.document_id.in_([check.document_id for check in page])
+            )
             .all()
         }
         documents = [
@@ -1729,12 +1742,15 @@ async def _drain_historical_payment_scan(request: Request, run_id: str) -> None:
                 or_(PaymentScanRun.lease_until.is_(None), PaymentScanRun.lease_until < now),
                 or_(PaymentScanRun.retry_after.is_(None), PaymentScanRun.retry_after <= now),
             )
-            .update({
-                PaymentScanRun.lease_token: token,
-                PaymentScanRun.lease_until: now + timedelta(minutes=5),
-                PaymentScanRun.status: "running",
-                PaymentScanRun.retry_after: None,
-            }, synchronize_session=False)
+            .update(
+                {
+                    PaymentScanRun.lease_token: token,
+                    PaymentScanRun.lease_until: now + timedelta(minutes=5),
+                    PaymentScanRun.status: "running",
+                    PaymentScanRun.retry_after: None,
+                },
+                synchronize_session=False,
+            )
         )
         db.commit()
     finally:
@@ -1782,8 +1798,11 @@ async def _drain_historical_payment_scan(request: Request, run_id: str) -> None:
                     item.status, item.error_code = "skipped", "payment_action_exists"
                     db.commit()
                     continue
-                if check and (check.status == "checking" or check.status == "completed"
-                              or check.response_payload):
+                if check and (
+                    check.status == "checking"
+                    or check.status == "completed"
+                    or check.response_payload
+                ):
                     item.status, item.error_code = "skipped", "document_check_exists"
                     db.commit()
                     continue
@@ -1807,8 +1826,9 @@ async def _drain_historical_payment_scan(request: Request, run_id: str) -> None:
                         check = db.get(DocumentPaymentCheck, document_id)
                         if has_open_payment(db, document_id):
                             outcome, code = "skipped", "payment_action_exists"
-                        elif check and (check.status in {"checking", "completed"}
-                                        or check.response_payload):
+                        elif check and (
+                            check.status in {"checking", "completed"} or check.response_payload
+                        ):
                             outcome, code = "skipped", "document_check_exists"
                         else:
                             revision = check.revision if check else 1
@@ -1839,7 +1859,10 @@ async def _drain_historical_payment_scan(request: Request, run_id: str) -> None:
                 outcome, code, outage = "failed", "payment_check_failed", True
             db = get_session()
             try:
-                run, item = db.get(PaymentScanRun, run_id), db.get(HistoricalPaymentScanItem, item_id)
+                run, item = (
+                    db.get(PaymentScanRun, run_id),
+                    db.get(HistoricalPaymentScanItem, item_id),
+                )
                 if not run or run.lease_token != token or not item:
                     return
                 item.status, item.error_code = outcome, code
@@ -1849,7 +1872,8 @@ async def _drain_historical_payment_scan(request: Request, run_id: str) -> None:
                     .filter(
                         HistoricalPaymentScanItem.run_id == run_id,
                         HistoricalPaymentScanItem.status.in_(("pending", "running")),
-                    ).first()
+                    )
+                    .first()
                 )
                 if not remaining:
                     run.status, run.active_slot = "completed", None

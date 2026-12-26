@@ -483,9 +483,12 @@ def test_background_checks_prioritize_due_and_preserve_confirmation(client, app)
             json={"action_ids": [803, 807], "preview_digest": force_preview["preview_digest"]},
         )
         assert force_run.status_code == 202
-        assert client.get(
-            f"/api/payment-reconciliation/v2/force-scans/{force_run.json()['run_id']}"
-        ).json()["counts"]["completed"] == 2
+        assert (
+            client.get(
+                f"/api/payment-reconciliation/v2/force-scans/{force_run.json()['run_id']}"
+            ).json()["counts"]["completed"]
+            == 2
+        )
 
     assert first.json() == {"checked": 1, "skipped": 0}
     assert second.json() == {"checked": 4, "skipped": 0}
@@ -530,10 +533,7 @@ def test_background_checks_prioritize_due_and_preserve_confirmation(client, app)
             assert not suppressed.active
         service = PaymentReconciliationService(db)
         active_cases = service.list_cases()
-        assert not any(
-            item["obligation"]["id"] == "background-803"
-            for item in active_cases
-        )
+        assert not any(item["obligation"]["id"] == "background-803" for item in active_cases)
         action = db.query(Action).filter_by(id=803).one()
         action.status = "pending"
         service.payment_projection(803)
@@ -556,9 +556,7 @@ def test_background_checks_prioritize_due_and_preserve_confirmation(client, app)
         assert action_response.json()["payment_check"]["candidates"]
         response = client.get("/api/mc/v1/payment-reconciliation-reviews", headers=MC_HEADERS)
         assert response.status_code == 200
-        assert any(
-            item["obligation"]["id"] == "background-803" for item in response.json()
-        )
+        assert any(item["obligation"]["id"] == "background-803" for item in response.json())
         db.expire_all()
         for action_id in (803, 807):
             projection = service.payment_projection(action_id)
@@ -606,7 +604,11 @@ def test_force_candidates_bypass_freshness_but_not_active_checks_or_eligibility(
     db = get_session()
     try:
         db.query(Action).filter_by(id=820).one().status = "completed"
-        for action_id, status in ((817, "completed"), (818, "source_unavailable"), (819, "checking")):
+        for action_id, status in (
+            (817, "completed"),
+            (818, "source_unavailable"),
+            (819, "checking"),
+        ):
             db.add(
                 PaymentCheckRun(
                     id=f"force-run-{action_id}",
@@ -623,9 +625,7 @@ def test_force_candidates_bypass_freshness_but_not_active_checks_or_eligibility(
         service = PaymentReconciliationService(db)
         now = datetime.now(UTC).replace(tzinfo=None)
         assert not service.background_check_candidates(now=now, limit=10)
-        candidates = service.background_check_candidates(
-            now=now, limit=10, ignore_freshness=True
-        )
+        candidates = service.background_check_candidates(now=now, limit=10, ignore_freshness=True)
         assert {action.id for action, _ in candidates} == {817, 818}
     finally:
         db.close()
@@ -756,9 +756,9 @@ def test_force_scan_requires_current_preview_and_preserves_partial_failure(clien
         assert progress["counts"]["pending"] == 1
         db = get_session()
         try:
-            db.get(PaymentScanRun, run_id).retry_after = (
-                datetime.now(UTC).replace(tzinfo=None) - timedelta(seconds=1)
-            )
+            db.get(PaymentScanRun, run_id).retry_after = datetime.now(UTC).replace(
+                tzinfo=None
+            ) - timedelta(seconds=1)
             db.commit()
         finally:
             db.close()
@@ -787,7 +787,7 @@ def test_historical_scan_previews_revalidates_and_resumes_batches(client, monkey
     class Paperless:
         async def list_documents(self, **kwargs):
             after = kwargs["id_after"] or 0
-            return [doc.copy() for doc in documents if doc["id"] >= after][:kwargs["limit"]]
+            return [doc.copy() for doc in documents if doc["id"] >= after][: kwargs["limit"]]
 
         async def fetch_all_metadata(self):
             return {1: "City Utilities"}, {}, {}
@@ -820,9 +820,11 @@ def test_historical_scan_previews_revalidates_and_resumes_batches(client, monkey
     init_db()
     db = get_session()
     try:
-        db.add(DocumentPaymentCheck(
-            document_id=8, status="completed", response_payload={"candidates": []}
-        ))
+        db.add(
+            DocumentPaymentCheck(
+                document_id=8, status="completed", response_payload={"candidates": []}
+            )
+        )
         db.commit()
     finally:
         db.close()
@@ -848,22 +850,28 @@ def test_historical_scan_previews_revalidates_and_resumes_batches(client, monkey
     documents[0]["modified"] = "2025-02-01T00:00:00Z"
 
     async def no_match(request):
-        return TyrionBillMatchResponseV2.model_validate({
-            "contractVersion": "2.0",
-            "requestRef": request.request_ref,
-            "billRef": request.bill_ref,
-            "matchStatus": "noMatch",
-            "paymentStatus": "unmatched",
-            "selectedTransactionRef": None,
-            "candidates": [],
-            "searchContext": {
-                "anchorDate": "2025-01-05", "windowStart": "2024-12-05",
-                "windowEnd": "2025-02-05", "dateWindowDays": 30,
-                "amountToleranceMinor": 100, "sourceAsOf": "2025-02-06T12:00:00Z",
-                "searchedAt": "2025-02-06T12:01:00Z", "eligibleAccountCount": 1,
-                "candidatePoolSize": 0,
-            },
-        })
+        return TyrionBillMatchResponseV2.model_validate(
+            {
+                "contractVersion": "2.0",
+                "requestRef": request.request_ref,
+                "billRef": request.bill_ref,
+                "matchStatus": "noMatch",
+                "paymentStatus": "unmatched",
+                "selectedTransactionRef": None,
+                "candidates": [],
+                "searchContext": {
+                    "anchorDate": "2025-01-05",
+                    "windowStart": "2024-12-05",
+                    "windowEnd": "2025-02-05",
+                    "dateWindowDays": 30,
+                    "amountToleranceMinor": 100,
+                    "sourceAsOf": "2025-02-06T12:00:00Z",
+                    "searchedAt": "2025-02-06T12:01:00Z",
+                    "eligibleAccountCount": 1,
+                    "candidatePoolSize": 0,
+                },
+            }
+        )
 
     with patch(
         "doc_intelligence_hub.modules.action_queue.payment_reconciliation.TyrionBillMatchingClient.check",
@@ -878,7 +886,9 @@ def test_historical_scan_previews_revalidates_and_resumes_batches(client, monkey
         progress = client.get(f"/api/payment-reconciliation/v2/historical-scans/{run_id}").json()
         assert progress["counts"]["completed"] == 5
         assert progress["counts"]["pending"] == 2
-        assert client.post("/api/payment-reconciliation/v2/historical-scans/drain").status_code == 200
+        assert (
+            client.post("/api/payment-reconciliation/v2/historical-scans/drain").status_code == 200
+        )
         progress = client.get(f"/api/payment-reconciliation/v2/historical-scans/{run_id}").json()
         assert progress["status"] == "completed"
         assert progress["counts"]["completed"] == 6
@@ -901,21 +911,28 @@ def test_historical_scan_previews_revalidates_and_resumes_batches(client, monkey
     assert review.json()["documents"] == [{"document_id": 1}]
     db = get_session()
     try:
-        db.add(DocumentPaymentEvidenceLink(
-            document_id=1, transaction_ref="historical-transaction",
-            state="rejected", candidate={},
-        ))
+        db.add(
+            DocumentPaymentEvidenceLink(
+                document_id=1,
+                transaction_ref="historical-transaction",
+                state="rejected",
+                candidate={},
+            )
+        )
         db.commit()
     finally:
         db.close()
-    assert client.get(
-        "/api/payment-reconciliation/v2/historical-scans/review"
-    ).json()["documents"] == []
+    assert (
+        client.get("/api/payment-reconciliation/v2/historical-scans/review").json()["documents"]
+        == []
+    )
 
-    documents.extend([
-        {**documents[0], "id": 10, "title": "Invoice 10"},
-        {**documents[0], "id": 11, "title": "Invoice 11"},
-    ])
+    documents.extend(
+        [
+            {**documents[0], "id": 10, "title": "Invoice 10"},
+            {**documents[0], "id": 11, "title": "Invoice 11"},
+        ]
+    )
     later_scope = {**scope, "after_id": 9}
     later = client.post(
         "/api/payment-reconciliation/v2/historical-scans/preview", json=later_scope
@@ -939,9 +956,9 @@ def test_historical_scan_previews_revalidates_and_resumes_batches(client, monkey
     db = get_session()
     try:
         db.get(Action, 991).document_id = 11
-        db.get(PaymentScanRun, run_id).retry_after = (
-            datetime.now(UTC).replace(tzinfo=None) - timedelta(seconds=1)
-        )
+        db.get(PaymentScanRun, run_id).retry_after = datetime.now(UTC).replace(
+            tzinfo=None
+        ) - timedelta(seconds=1)
         db.commit()
     finally:
         db.close()
@@ -956,11 +973,16 @@ def test_historical_preview_continues_after_one_hundred_documents(client, monkey
     class Paperless:
         async def list_documents(self, **kwargs):
             return [
-                {"id": doc_id, "title": f"Invoice {doc_id}", "correspondent": 1,
-                 "created": "2025-01-05", "modified": "2025-02-01T00:00:00Z",
-                 "custom_fields": [{"field": 1, "value": "100"}]}
+                {
+                    "id": doc_id,
+                    "title": f"Invoice {doc_id}",
+                    "correspondent": 1,
+                    "created": "2025-01-05",
+                    "modified": "2025-02-01T00:00:00Z",
+                    "custom_fields": [{"field": 1, "value": "100"}],
+                }
                 for doc_id in range(kwargs["id_after"] or 1, 102)
-            ][:kwargs["limit"]]
+            ][: kwargs["limit"]]
 
         async def fetch_all_metadata(self):
             return {1: "City Utilities"}, {}, {}
@@ -976,10 +998,14 @@ def test_historical_preview_continues_after_one_hundred_documents(client, monkey
         lambda _request: Paperless(),
     )
     scope = {
-        "created_after": "2025-01-01", "created_before": "2025-12-31",
-        "currency": "USD", "after_id": None,
+        "created_after": "2025-01-01",
+        "created_before": "2025-12-31",
+        "currency": "USD",
+        "after_id": None,
     }
-    first = client.post("/api/payment-reconciliation/v2/historical-scans/preview", json=scope).json()
+    first = client.post(
+        "/api/payment-reconciliation/v2/historical-scans/preview", json=scope
+    ).json()
     assert first["examined_count"] == 100
     assert first["next_after_id"] == 100
     second = client.post(
@@ -1003,11 +1029,13 @@ def test_payment_priority_requires_fresh_complete_checks_and_no_known_evidence(c
     try:
         for action_id in action_ids:
             doc_id = action_id + 1000
-            db.add(PaymentTagEvidence(
-                document_id=doc_id,
-                checked_at=now.replace(tzinfo=None),
-                paid=action_id == 854,
-            ))
+            db.add(
+                PaymentTagEvidence(
+                    document_id=doc_id,
+                    checked_at=now.replace(tzinfo=None),
+                    paid=action_id == 854,
+                )
+            )
             context = {
                 "sourceAsOf": now.isoformat(),
                 "searchedAt": now.isoformat(),
@@ -1016,47 +1044,51 @@ def test_payment_priority_requires_fresh_complete_checks_and_no_known_evidence(c
             }
             if action_id == 852:
                 context["sourceAsOf"] = (now - timedelta(days=2)).isoformat()
-            db.add(PaymentCheckRun(
-                id=f"priority-run-{action_id}",
-                action_id=action_id,
-                obligation_id=f"priority-{action_id}",
-                idempotency_key=f"priority-run-{action_id}",
-                request_digest="digest",
-                expected_revision=1,
-                status="completed",
-                request_payload={
-                    "billRef": f"paperless:{doc_id}",
-                    "payee": "City Utilities",
-                    "expectedAmountMinor": 8245,
-                    "currency": "USD",
-                    "billDate": "2026-10-10",
-                    "dueDate": "2026-10-20",
-                    "search": {"mode": "check", "excludedTransactionRefs": []},
-                },
-                response_payload={
-                    "contractVersion": "2.0" if action_id == 853 else "3.0",
-                    "disposition": "noCandidates",
-                    "candidates": [],
-                    "searchContext": context,
-                },
-            ))
+            db.add(
+                PaymentCheckRun(
+                    id=f"priority-run-{action_id}",
+                    action_id=action_id,
+                    obligation_id=f"priority-{action_id}",
+                    idempotency_key=f"priority-run-{action_id}",
+                    request_digest="digest",
+                    expected_revision=1,
+                    status="completed",
+                    request_payload={
+                        "billRef": f"paperless:{doc_id}",
+                        "payee": "City Utilities",
+                        "expectedAmountMinor": 8245,
+                        "currency": "USD",
+                        "billDate": "2026-10-10",
+                        "dueDate": "2026-10-20",
+                        "search": {"mode": "check", "excludedTransactionRefs": []},
+                    },
+                    response_payload={
+                        "contractVersion": "2.0" if action_id == 853 else "3.0",
+                        "disposition": "noCandidates",
+                        "candidates": [],
+                        "searchContext": context,
+                    },
+                )
+            )
             for stage in ("quick", "references"):
                 candidates = (
-                    [{"payment_evidence_rank": 1}]
-                    if action_id == 855 and stage == "quick"
-                    else []
+                    [{"payment_evidence_rank": 1}] if action_id == 855 and stage == "quick" else []
                 )
-                triage.add(RelationshipSuggestionSnapshot(
-                    document_id=doc_id,
-                    stage=stage,
-                    document_json="{}",
-                    response_json=json.dumps({
-                        "candidates": candidates,
-                        "scan_truncated": False,
-                        "results_truncated": False,
-                    }),
-                    fetched_at=now.replace(tzinfo=None),
-                ))
+                triage.add(
+                    RelationshipSuggestionSnapshot(
+                        document_id=doc_id,
+                        stage=stage,
+                        document_json="{}",
+                        response_json=json.dumps(
+                            {
+                                "candidates": candidates,
+                                "scan_truncated": False,
+                                "results_truncated": False,
+                            }
+                        ),
+                        fetched_at=now.replace(tzinfo=None),
+                    )
+                )
         db.commit()
         triage.commit()
     finally:
@@ -1080,24 +1112,32 @@ def test_payment_priority_requires_fresh_complete_checks_and_no_known_evidence(c
         db.commit()
     finally:
         db.close()
-    assert client.post(
-        "/api/payment-reconciliation/v2/priority", json={"action_ids": [850]}
-    ).json()["states"]["850"] == "unknown"
+    assert (
+        client.post("/api/payment-reconciliation/v2/priority", json={"action_ids": [850]}).json()[
+            "states"
+        ]["850"]
+        == "unknown"
+    )
     db = get_session()
     try:
         db.get(Action, 850).amount = 82.45
-        db.add(PaymentReconciliationCase(
-            id="priority-review",
-            obligation_id="priority-850",
-            case_kind="conflict",
-            state="open",
-        ))
+        db.add(
+            PaymentReconciliationCase(
+                id="priority-review",
+                obligation_id="priority-850",
+                case_kind="conflict",
+                state="open",
+            )
+        )
         db.commit()
     finally:
         db.close()
-    assert client.post(
-        "/api/payment-reconciliation/v2/priority", json={"action_ids": [850]}
-    ).json()["states"]["850"] == "unknown"
+    assert (
+        client.post("/api/payment-reconciliation/v2/priority", json={"action_ids": [850]}).json()[
+            "states"
+        ]["850"]
+        == "unknown"
+    )
     db = get_session()
     try:
         db.get(PaymentReconciliationCase, "priority-review").active = False
@@ -1109,21 +1149,31 @@ def test_payment_priority_requires_fresh_complete_checks_and_no_known_evidence(c
         db.commit()
     finally:
         db.close()
-    assert client.post(
-        "/api/payment-reconciliation/v2/priority", json={"action_ids": [850]}
-    ).json()["states"]["850"] == "unknown"
+    assert (
+        client.post("/api/payment-reconciliation/v2/priority", json={"action_ids": [850]}).json()[
+            "states"
+        ]["850"]
+        == "unknown"
+    )
     db = get_session()
     try:
-        db.add(DocumentPaymentEvidenceLink(
-            document_id=1850, transaction_ref="document-transaction",
-            state="confirmed", candidate={},
-        ))
+        db.add(
+            DocumentPaymentEvidenceLink(
+                document_id=1850,
+                transaction_ref="document-transaction",
+                state="confirmed",
+                candidate={},
+            )
+        )
         db.commit()
     finally:
         db.close()
-    assert client.post(
-        "/api/payment-reconciliation/v2/priority", json={"action_ids": [850]}
-    ).json()["states"]["850"] == "evidence"
+    assert (
+        client.post("/api/payment-reconciliation/v2/priority", json={"action_ids": [850]}).json()[
+            "states"
+        ]["850"]
+        == "evidence"
+    )
 
 
 def test_background_checks_stop_and_back_off_when_source_fails(client, app) -> None:
@@ -1226,16 +1276,22 @@ def test_repeated_paused_checks_do_not_restore_superseded_failures(client, app) 
         "TyrionBillMatchingClient.check",
         new=AsyncMock(side_effect=httpx.ConnectError("unavailable")),
     ):
-        assert client.post("/api/payment-reconciliation/v2/background-checks", json={}).status_code == 503
+        assert (
+            client.post("/api/payment-reconciliation/v2/background-checks", json={}).status_code
+            == 503
+        )
         db = get_session()
         try:
-            db.query(PaymentCheckRun).one().updated_at = (
-                datetime.now(UTC).replace(tzinfo=None) - timedelta(hours=7)
-            )
+            db.query(PaymentCheckRun).one().updated_at = datetime.now(UTC).replace(
+                tzinfo=None
+            ) - timedelta(hours=7)
             db.commit()
         finally:
             db.close()
-        assert client.post("/api/payment-reconciliation/v2/background-checks", json={}).status_code == 503
+        assert (
+            client.post("/api/payment-reconciliation/v2/background-checks", json={}).status_code
+            == 503
+        )
     db = get_session()
     try:
         db.query(Action).filter_by(id=816).one().status = "pending"

@@ -485,9 +485,7 @@ class PaymentScanItem(Base):
     """One bounded work item in an operator-requested payment scan."""
 
     __tablename__ = "payment_scan_items"
-    __table_args__ = (
-        UniqueConstraint("run_id", "action_id", name="uq_payment_scan_action"),
-    )
+    __table_args__ = (UniqueConstraint("run_id", "action_id", name="uq_payment_scan_action"),)
 
     id = Column(String, primary_key=True, default=lambda: uuid.uuid4().hex)
     run_id = Column(String, nullable=False, index=True)

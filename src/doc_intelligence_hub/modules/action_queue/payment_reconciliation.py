@@ -1447,18 +1447,21 @@ class DocumentPaymentReconciliationService:
                     DocumentPaymentCheck.revision == request.revision,
                     DocumentPaymentCheck.status != "checking",
                 )
-                .update({
-                    DocumentPaymentCheck.revision: request.revision + 1,
-                    DocumentPaymentCheck.status: "checking",
-                    DocumentPaymentCheck.run_id: run_id,
-                    DocumentPaymentCheck.idempotency_key: request.idempotency_key,
-                    DocumentPaymentCheck.request_digest: digest,
-                    DocumentPaymentCheck.request_payload: tyrion_request.model_dump(
-                        by_alias=True, mode="json"
-                    ),
-                    DocumentPaymentCheck.error_code: None,
-                    DocumentPaymentCheck.response_payload: None,
-                }, synchronize_session=False)
+                .update(
+                    {
+                        DocumentPaymentCheck.revision: request.revision + 1,
+                        DocumentPaymentCheck.status: "checking",
+                        DocumentPaymentCheck.run_id: run_id,
+                        DocumentPaymentCheck.idempotency_key: request.idempotency_key,
+                        DocumentPaymentCheck.request_digest: digest,
+                        DocumentPaymentCheck.request_payload: tyrion_request.model_dump(
+                            by_alias=True, mode="json"
+                        ),
+                        DocumentPaymentCheck.error_code: None,
+                        DocumentPaymentCheck.response_payload: None,
+                    },
+                    synchronize_session=False,
+                )
             )
             if claimed != 1:
                 self.db.rollback()
