@@ -39,6 +39,7 @@ function groupDocuments(
   groupBy: GroupBy,
   names: { correspondents: Map<number, string> },
   values: Record<number, GroupValue>,
+  ordering: string,
 ): DocumentGroup[] {
   if (groupBy === 'none') return [{ key: 'all', label: '', documents }];
   const groups = new Map<string, DocumentGroup>();
@@ -75,7 +76,17 @@ function groupDocuments(
     group.documents.push(document);
     groups.set(value.key, group);
   }
-  return [...groups.values()];
+  return [...groups.values()].sort((left, right) => {
+    if (left.key === 'none') return right.key === 'none' ? 0 : 1;
+    if (right.key === 'none') return -1;
+    if (groupBy === 'month') {
+      return ordering === 'created'
+        ? left.key.localeCompare(right.key)
+        : right.key.localeCompare(left.key);
+    }
+    return left.label.localeCompare(right.label, undefined, { numeric: true, sensitivity: 'base' })
+      || left.key.localeCompare(right.key);
+  });
 }
 
 const message = (error: unknown) => error instanceof Error ? error.message : 'The request failed.';
@@ -425,10 +436,11 @@ export default function DocumentBrowser() {
   const groupingReady = !groupingUsesMetadata
     || (loadedQuery === requestQuery && groupingData.key === groupingKey);
   const activeGroupBy = layout !== 'grid' && groupingReady && !groupingError ? groupBy : 'none';
+  const ordering = params.get('ordering') || '';
   const groupedDocuments = useMemo(() => {
     if (!page) return [];
-    return groupDocuments(groupingDocuments, activeGroupBy, names, groupingData.values);
-  }, [page, activeGroupBy, names, groupingData.values, groupingDocuments]);
+    return groupDocuments(groupingDocuments, activeGroupBy, names, groupingData.values, ordering);
+  }, [page, activeGroupBy, names, groupingData.values, groupingDocuments, ordering]);
   const orderedDocuments = useMemo(
     () => groupedDocuments.flatMap((group) => group.documents),
     [groupedDocuments],
