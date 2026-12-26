@@ -367,6 +367,29 @@ not available, ordinary checks can use the legacy v2 contract with a notice that
 reviewed mappings and **Find more** require a Tyrion upgrade. Discovery is not
 silently replaced by an ordinary check.
 
+**Find more does not require reviewed payee mapping setup.** When Tyrion's
+authenticated capability response advertises both `3.0` and
+`unmappedSearchSupported: true`, OWL can search without a payee namespace. These
+requests omit `connectorRef` and send no reviewed payee references; candidates
+have no opaque payee identity and cannot claim a reviewed mapping match.
+The notice about missing `OWL_TYRION_PAYEE_CONNECTOR_REF` applies only to
+reviewed mappings, not transaction discovery.
+
+Older v3 deployments lacking that capability still require a namespace. Without
+one, OWL keeps ordinary **Check again** on v2 and reports an explicit upgrade
+requirement for **Find more**. Upgrade Tyrion, then **Check again** to refresh
+the available controls. OWL never invents a namespace or silently substitutes
+ordinary checking for discovery. A saved Tyrion URL/token or connection health
+test alone does not establish this capability.
+
+Only operators who want reviewed mapping evidence need
+`OWL_TYRION_PAYEE_CONNECTOR_REF`: use the exact `connectorRef` of the committed
+Tyrion Finance Insights history generation used for the existing payee
+projection, then restart OWL (recreate a container after changing its environment).
+Obtain it from that generation's publisher or existing successful payee sync.
+Do not substitute the URL, bill-matching connector, or document-signals namespace.
+Existing connector/payee identities and mappings are never renamed or transferred.
+
 When Tyrion cannot finish within its search limits, OWL shows **Payment search
 incomplete**, not a diagnosis of a date-range or source outage. On a negotiated v3
 search, **Refine transaction search** opens the search-only criteria even if no
