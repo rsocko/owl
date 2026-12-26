@@ -885,7 +885,7 @@ class TyrionBillMatchCapabilities(BaseModel):
     )
 
     contract_version: Literal["1.0"] = Field(alias="contractVersion")
-    bill_match_versions: list[Literal["1.0", "2.0", "3.0"]] = Field(
+    bill_match_versions: list[Literal["1.0", "2.0", "3.0", "4.0"]] = Field(
         alias="billMatchVersions",
         min_length=1,
     )
@@ -1059,6 +1059,16 @@ class TyrionBillMatchCandidateV3(BaseModel):
     _validate_transaction_ref = field_validator("transaction_ref")(_validate_source_reference)
 
 
+class TyrionBillCheckRequestV4(TyrionBillCheckRequestV3):
+    contract_version: Literal["4.0"] = Field(default="4.0", alias="contractVersion")
+
+
+class TyrionBillMatchCandidateV4(TyrionBillMatchCandidateV3):
+    check_number_indicator: str | None = Field(
+        alias="checkNumberIndicator", pattern=r"^[0-9]{1,12}$"
+    )
+
+
 class TyrionBillMatchSearchContextV3(BaseModel):
     model_config = ConfigDict(
         extra="forbid",
@@ -1126,6 +1136,11 @@ class TyrionBillMatchResponseV3(BaseModel):
         elif self.advisory_transaction_ref is not None:
             raise ValueError("advisoryTransactionRef is only valid for suggested disposition")
         return self
+
+
+class TyrionBillMatchResponseV4(TyrionBillMatchResponseV3):
+    contract_version: Literal["4.0"] = Field(alias="contractVersion")
+    candidates: list[TyrionBillMatchCandidateV4] = Field(max_length=50)
 
 
 class PaymentCheckResult(BaseModel):
@@ -1250,6 +1265,16 @@ class TyrionBillMatchingClient:
             return TyrionBillMatchResponseV3.model_validate(response)
         except ValueError as exc:
             raise TyrionInvalidResponseError("tyrion_v3_response_invalid") from exc
+
+    async def check_v4(self, request: TyrionBillCheckRequestV4) -> TyrionBillMatchResponseV4:
+        payload = request.model_dump(by_alias=True, mode="json", exclude_none=True)
+        if len(json.dumps(payload, separators=(",", ":")).encode("utf-8")) > 32 * 1024:
+            raise PaymentSearchLimitError("payment_v3_request_too_large")
+        response = await self._post_payload(payload)
+        try:
+            return TyrionBillMatchResponseV4.model_validate(response)
+        except ValueError as exc:
+            raise TyrionInvalidResponseError("tyrion_v4_response_invalid") from exc
 
     async def _post(self, request: TyrionBillCheckRequestV2) -> dict:
         return await self._post_payload(
@@ -1784,7 +1809,8 @@ class PaymentReconciliationService:
         )
         raw_run_result = latest_run.result or {} if latest_run else {}
         discovery_available = bool(
-            latest_run and (latest_run.request_payload or {}).get("contractVersion") == "3.0"
+            latest_run
+            and (latest_run.request_payload or {}).get("contractVersion") in {"3.0", "4.0"}
         )
         search_error_code = (
             latest_run.error_code
@@ -1849,6 +1875,11 @@ class PaymentReconciliationService:
                         )
                     ),
                     "payee": candidate.get("payee"),
+                    **(
+                        {"check_number_indicator": candidate["checkNumberIndicator"]}
+                        if "checkNumberIndicator" in candidate
+                        else {}
+                    ),
                     "payee_ref": candidate.get("payeeRef"),
                     "reviewed_payee_match": candidate.get("reviewedPayeeMatch", False),
                     "advisory": candidate.get("transactionRef") == selected_transaction_ref
@@ -2426,10 +2457,13 @@ class PaymentReconciliationService:
         *,
         actor: Literal["user", "system"] = "user",
         use_v3: bool = False,
+        use_v4: bool = False,
         payee_connector_ref: str | None = None,
         reviewed_payee_refs: list[str] | None = None,
         mapping_notice: str | None = None,
     ) -> tuple[PaymentCheckRun, TyrionBillCheckRequestV2 | TyrionBillCheckRequestV3, bool]:
+        if use_v4:
+            use_v3 = True
         action = self.db.query(Action).filter_by(id=action_id).first()
         if action is None:
             raise KeyError("action_not_found")
@@ -2459,7 +2493,8 @@ class PaymentReconciliationService:
             if len(reviewed_refs) > 50:
                 raise PaymentSearchLimitError("payment_too_many_reviewed_payees")
             search = request.search
-            tyrion_request = TyrionBillCheckRequestV3(
+            request_type = TyrionBillCheckRequestV4 if use_v4 else TyrionBillCheckRequestV3
+            tyrion_request = request_type(
                 requestRef=run_id,
                 billRef=f"paperless:{action.document_id}",
                 payee=payee,
@@ -2510,7 +2545,9 @@ class PaymentReconciliationService:
             if existing.request_digest != request_digest:
                 raise IdempotencyConflictError("idempotency_key_payload_conflict")
             stored_request = (
-                TyrionBillCheckRequestV3.model_validate(existing.request_payload)
+                (TyrionBillCheckRequestV4 if use_v4 else TyrionBillCheckRequestV3).model_validate(
+                    existing.request_payload
+                )
                 if use_v3
                 else TyrionBillCheckRequestV2.model_validate(existing.request_payload)
             )
@@ -2792,8 +2829,12 @@ class PaymentReconciliationService:
         if not latest_run or not latest_run.response_payload:
             return
         response = (
-            TyrionBillMatchResponseV3.model_validate(latest_run.response_payload)
-            if latest_run.response_payload.get("contractVersion") == "3.0"
+            (
+                TyrionBillMatchResponseV4
+                if latest_run.response_payload.get("contractVersion") == "4.0"
+                else TyrionBillMatchResponseV3
+            ).model_validate(latest_run.response_payload)
+            if latest_run.response_payload.get("contractVersion") in {"3.0", "4.0"}
             else TyrionBillMatchResponseV2.model_validate(latest_run.response_payload)
         )
         if len(response.candidates) <= 1:

@@ -1172,6 +1172,50 @@ def test_payment_suggestions_keep_receipts_when_invoice_date_is_missing(client, 
     assert [item["document"]["id"] for item in response.json()["candidates"]] == [70]
 
 
+def test_payment_suggestions_rank_paid_checks_and_exclude_received_checks(client, mock_paperless):
+    intake_review._taxonomy_cache = None
+    mock_paperless.list_document_types.return_value = [
+        {"id": 2, "name": "Bill"},
+        {"id": 3, "name": "Check - Paid"},
+        {"id": 4, "name": "Check - Received"},
+    ]
+    mock_paperless.get_document.return_value = _document(
+        title="Invoice",
+        created="2026-10-01",
+        custom_fields=[{"name": "Amount", "value": "82.45"}],
+    )
+    mock_paperless.list_documents.return_value = [
+        _document(id=70, document_type=3, created="2026-10-20", custom_fields=[]),
+        _document(
+            id=71,
+            document_type=3,
+            created="2026-10-10",
+            custom_fields=[{"name": "Amount", "value": "82.45"}],
+        ),
+        _document(
+            id=72,
+            document_type=4,
+            title="Payment receipt",
+            created="2026-10-10",
+            custom_fields=[{"name": "Amount", "value": "82.45"}],
+        ),
+    ]
+    response = client.get(
+        "/api/intake/documents/42/relationship-candidates?stage=quick&purpose=payment"
+    )
+    assert response.status_code == 200
+    candidates = response.json()["candidates"]
+    assert [item["document"]["id"] for item in candidates] == [71, 70]
+    assert {"possible_paid_check", "paid_check_correspondent_match", "amount_match"} <= set(
+        candidates[0]["recommendation"]["reason_codes"]
+    )
+    assert candidates[0]["recommendation"]["auto_create"] is False
+    searched = client.get(
+        "/api/intake/documents/42/relationship-candidates?search=true&purpose=payment"
+    )
+    assert 72 not in {item["document"]["id"] for item in searched.json()["candidates"]}
+
+
 def test_related_suggestions_prefer_nearby_dates_without_excluding_older_records(
     client, mock_paperless
 ):
@@ -1212,6 +1256,7 @@ def test_relationship_search_looks_up_id_and_trusted_url_without_applying_filter
 
 def test_numeric_related_search_includes_full_text_and_custom_field_matches(client, mock_paperless):
     intake_review._taxonomy_cache = None
+    mock_paperless.list_document_types.return_value = [{"id": 2, "name": "Check - Paid"}]
     mock_paperless.list_custom_fields.return_value = [
         {"id": 13, "name": "Check Number", "data_type": "integer"},
         {"id": 14, "name": "Notes", "data_type": "string"},

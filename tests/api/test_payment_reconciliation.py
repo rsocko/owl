@@ -1073,6 +1073,46 @@ async def test_search_limit_errors_keep_negotiated_recovery(app, use_v3, upstrea
 
 
 @pytest.mark.asyncio
+async def test_payment_check_negotiates_v4_before_v3(app) -> None:
+    action_id = 714
+    _seed_check_action(action_id, "v4-negotiation-obligation")
+    app.state.hub_settings.tyrion_bill_matching_url = "http://tyrion.test/bill-matches"
+    app.state.hub_settings.tyrion_payee_connector_ref = "payee-connector"
+    client_path = (
+        "doc_intelligence_hub.modules.action_queue.payment_reconciliation.TyrionBillMatchingClient"
+    )
+    with (
+        patch(
+            f"{client_path}.bill_match_capabilities",
+            new=AsyncMock(
+                return_value=TyrionBillMatchCapabilities(
+                    contractVersion="1.0", billMatchVersions=["2.0", "3.0", "4.0"]
+                )
+            ),
+        ),
+        patch(f"{client_path}.check_v3", new=AsyncMock()) as check_v3,
+        patch(
+            f"{client_path}.check_v4", new=AsyncMock(side_effect=httpx.ReadTimeout("timeout"))
+        ) as check_v4,
+        patch(
+            "doc_intelligence_hub.api.routers.payment_reconciliation."
+            "_reviewed_payee_mapping_context",
+            new=AsyncMock(return_value=([], None)),
+        ),
+    ):
+        result = await _check_payment(
+            _request_for(app, action_id),
+            action_id,
+            PaymentCheckRequest(revision="v1:1:1", idempotency_key="v4-negotiation-request"),
+        )
+    check_v3.assert_not_awaited()
+    check_v4.assert_awaited_once()
+    assert check_v4.await_args.args[0].contract_version == "4.0"
+    assert result["payment"]["discovery_available"] is True
+    assert result["status"] == "source_unavailable"
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("legacy_capabilities", [None, ["2.0"]])
 async def test_refining_after_v3_failure_rechecks_capabilities_without_v2_fallback(
     app, legacy_capabilities

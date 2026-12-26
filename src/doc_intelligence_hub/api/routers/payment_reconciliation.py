@@ -803,6 +803,7 @@ async def _check_payment(
         bill_matching_url = credentials["url"]
         payee_connector_ref = settings.tyrion_payee_connector_ref
         use_v3 = False
+        use_v4 = False
         mapping_notice = None
         tyrion_client = None
         if body.search.mode == "discovery" and not bill_matching_url:
@@ -868,7 +869,8 @@ async def _check_payment(
                         "message": "Tyrion returned an invalid capability response.",
                     },
                 ) from exc
-            use_v3 = bool(capabilities and "3.0" in capabilities.bill_match_versions)
+            use_v4 = bool(capabilities and "4.0" in capabilities.bill_match_versions)
+            use_v3 = use_v4 or bool(capabilities and "3.0" in capabilities.bill_match_versions)
             if not use_v3:
                 if body.search.mode == "discovery":
                     raise HTTPException(
@@ -910,6 +912,7 @@ async def _check_payment(
                 body,
                 actor="system" if background else "user",
                 use_v3=use_v3,
+                use_v4=use_v4,
                 payee_connector_ref=payee_connector_ref,
                 reviewed_payee_refs=reviewed_payee_refs,
                 mapping_notice=mapping_notice,
@@ -936,11 +939,12 @@ async def _check_payment(
                     payment=_public_payment_projection(projection),
                 ).model_dump(mode="json")
             try:
-                response = (
-                    await tyrion_client.check_v3(tyrion_request)
-                    if use_v3
-                    else await tyrion_client.check(tyrion_request)
-                )
+                if use_v4:
+                    response = await tyrion_client.check_v4(tyrion_request)
+                elif use_v3:
+                    response = await tyrion_client.check_v3(tyrion_request)
+                else:
+                    response = await tyrion_client.check(tyrion_request)
             except asyncio.CancelledError:
                 logger.warning("Tyrion payment check was cancelled for action %s", action_id)
                 _finalize_interrupted_check(

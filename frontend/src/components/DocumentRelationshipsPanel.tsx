@@ -109,7 +109,7 @@ const EMPTY_LINKED_EVIDENCE: LinkedEvidence[] = [];
 
 function isPaymentEvidence(reasons: string[]): boolean {
   return reasons.some(
-    (reason) => reason === 'payment_evidence' || reason === 'possible_payment_receipt' || reason === 'check_number_match',
+    (reason) => reason === 'payment_evidence' || reason === 'possible_payment_receipt' || reason === 'possible_paid_check' || reason === 'check_number_match',
   );
 }
 
@@ -194,7 +194,7 @@ function sortDocuments(left: RelatedDocument, right: RelatedDocument, sort: stri
 
 function relationshipLabel(relationship: Pick<DocumentRelationship, 'relationship_type' | 'reason_codes'>): string {
   if (relationship.relationship_type === 'supports' && relationship.reason_codes.some((reason) => (
-    reason === 'payment_evidence' || reason === 'possible_payment_receipt' || reason === 'check_number_match'
+    reason === 'payment_evidence' || reason === 'possible_payment_receipt' || reason === 'possible_paid_check' || reason === 'check_number_match'
   ))) return 'Payment receipt / evidence';
   return RELATIONSHIP_LABELS[relationship.relationship_type];
 }
@@ -454,7 +454,8 @@ export default function DocumentRelationshipsPanel({
     ))).then((responses) => {
       if (controller.signal.aborted) return;
       const matches = responses.flatMap((response) => response.candidates)
-        .filter((candidate) => candidate.recommendation.reason_codes.includes('check_number_match'));
+        .filter((candidate) => candidate.recommendation.reason_codes.includes('check_number_match')
+          && candidate.document.document_type_name?.trim().toLowerCase() === 'check - paid');
       setCheckSuggestions([...new Map(matches.map((candidate) => [candidate.document.id, candidate])).values()]);
       if (responses.some((response) => response.scan_truncated || response.results_truncated)) {
         setCheckResultsLimited(true);
@@ -508,7 +509,8 @@ export default function DocumentRelationshipsPanel({
       const related = relationship.related_document;
       return related && relationship.provenance === 'user'
         && relationship.relationship_type !== 'possible_duplicate'
-        && /\breceipts?\b/i.test(related.document_type_name || '')
+        && (/\breceipts?\b/i.test(related.document_type_name || '')
+          || related.document_type_name?.trim().toLowerCase() === 'check - paid')
         && !dismissed.includes(related.id) && !paymentDismissed.includes(related.id)
         && !autoReceiptAttempts.current.has(related.id)
         && !additionalEvidence.some((item) => item.document_id === related.id && item.role?.toLowerCase() === 'receipt');
@@ -719,7 +721,7 @@ export default function DocumentRelationshipsPanel({
     const suggestedPaymentEvidence = (
       candidate.recommendation.relationship_type === 'supports'
       && candidate.recommendation.reason_codes.some((reason) => (
-        reason === 'payment_evidence' || reason === 'possible_payment_receipt' || reason === 'check_number_match'
+        reason === 'payment_evidence' || reason === 'possible_payment_receipt' || reason === 'possible_paid_check' || reason === 'check_number_match'
       ))
     );
     const differentPeriod = document.created && candidate.document.created
@@ -812,7 +814,7 @@ export default function DocumentRelationshipsPanel({
         otherId: candidate.document.id, otherTitle: candidate.document.title,
         verb: 'Link', relationshipType, sourceDocumentId,
       }, async () => (
-        selectedType === 'payment_evidence' && !candidate.recommendation.reason_codes.includes('check_number_match')
+        selectedType === 'payment_evidence'
           ? await endpoints.relationships.createPaymentEvidence({
               left_document_id: sourceId, right_document_id: candidate.document.id,
             })
@@ -1428,12 +1430,12 @@ export default function DocumentRelationshipsPanel({
                 <img src={candidate.document.thumbnail_url} alt="" loading="lazy" />
                 <span className="related-thumbnail-label"><Eye size={14} /> View</span>
               </button>
-              <div className="payment-receipt-content"><div className="payment-receipt-heading"><strong>{candidate.document.title}</strong><span className="payment-receipt-status">{candidate.recommendation.reason_codes.includes('check_number_match') ? 'Possible check' : 'Possible receipt'}</span></div>
+              <div className="payment-receipt-content"><div className="payment-receipt-heading"><strong>{candidate.document.title}</strong><span className="payment-receipt-status">{candidate.recommendation.reason_codes.includes('possible_paid_check') || candidate.recommendation.reason_codes.includes('check_number_match') ? 'Possible check' : 'Possible receipt'}</span></div>
                 <ReceiptMetadata document={candidate.document} />
                 <p>{candidate.recommendation.reason_codes.map(reasonLabel).join(' · ')}</p>
                 <div className="payment-receipt-actions">
                   <Button size="sm" disabled={Boolean(busyKey)} onClick={() => void changeDismissal(candidate.document.id, false, 'payment')}>Not payment evidence</Button>
-                  <Button size="sm" variant="primary" disabled={Boolean(busyKey)} onClick={() => void addRelationship(candidate)}>{candidate.recommendation.reason_codes.includes('check_number_match') ? 'Link check' : 'Link receipt'}</Button>
+                  <Button size="sm" variant="primary" disabled={Boolean(busyKey)} onClick={() => void addRelationship(candidate)}>{candidate.recommendation.reason_codes.includes('possible_paid_check') || candidate.recommendation.reason_codes.includes('check_number_match') ? 'Link check' : 'Link receipt'}</Button>
                 </div>
               </div>
             </article>
