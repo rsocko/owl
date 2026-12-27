@@ -2,9 +2,11 @@ import { useEffect, useMemo, useState } from 'react';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import GuidedSeriesAccountMatches from '../components/GuidedSeriesAccountMatches';
 import CoveredPeriodConventionSelect from '../components/CoveredPeriodConventionSelect';
+import SeriesTimingSuggestion from '../components/SeriesTimingSuggestion';
 import { Button } from '../components/ui';
 import { ApiError, endpoints } from '../lib/api';
 import { correspondentTarget } from '../lib/routeTargets';
+import { suggestSeriesTiming } from '../lib/seriesTiming';
 import { accountSuffix, matchingAccountSuffix, relationshipContext, relationshipLabel, relationshipTarget } from '../lib/tyrionRelationships';
 import SeriesProposals from './SeriesProposals';
 import { proposeSeries, type SeriesProposal } from './seriesProposalGrouping';
@@ -165,6 +167,12 @@ function SeriesSetup({ sourceId, signalId }: { sourceId: number; signalId: strin
   const monitoring = monitor && mode !== 'none' && mode !== 'irregular';
   const needsSourceConfirmation = monitoring && source?.disposition !== 'expectations_configured';
   const currentProposal = proposals?.find((group) => group.id === activeProposal && !group.savedId);
+  const timingDocuments = currentProposal
+    ? documents.filter((document) => currentProposal.documentIds.includes(document.id))
+    : selectedDocuments;
+  const timingSuggestion = reviewed || currentProposal?.reviewed
+    ? suggestSeriesTiming(timingDocuments, frequency)
+    : null;
 
   const complete = (result: { series: DocumentSeries }, proposal?: ProposalContext) => {
     sessionStorage.removeItem(recoveryKey);
@@ -329,6 +337,14 @@ function SeriesSetup({ sourceId, signalId }: { sourceId: number; signalId: strin
             {mode !== 'irregular' && mode !== 'none' ? <label className="guided-series-check"><input type="checkbox" checked={monitor} onChange={(event) => setMonitor(event.target.checked)} /> Monitor for a missing document</label> : <p>No missing-document alerts will be created.</p>}
             {mode !== 'none' ? <p className="guided-series-hint">This schedule requires document kind{monitoring ? ' and covered-period' : ''} recognition. OWL cannot currently verify {monitoring ? 'either requirement' : 'document kind'} from authoritative metadata. A proposed period match remains unverified and open for review, not fulfilled or missing, unless you explicitly confirm it was received.</p> : null}
             {mode === 'recurring' ? <div className="guided-series-fields"><label>Expected near day of the month<input type="number" min="1" max="31" value={day} onChange={(event) => setDay(event.target.value)} /></label><label>Extra days before alert<input type="number" min="0" max="90" value={grace} onChange={(event) => setGrace(event.target.value)} /></label></div> : null}
+            {mode === 'recurring' && timingSuggestion ? <SeriesTimingSuggestion
+              key={`${frequency}-${timingSuggestion.expectedDay}-${timingSuggestion.graceDays}-${timingSuggestion.periodCount}-${timingSuggestion.observedTo}`}
+              suggestion={timingSuggestion}
+              onApply={() => {
+                setDay(String(timingSuggestion.expectedDay));
+                setGrace(String(timingSuggestion.graceDays));
+              }}
+            /> : null}
             {mode === 'recurring' && frequency !== 'monthly' ? <div>
               <label>First due month<select value={anchorMonth} onChange={(event) => setAnchorMonth(event.target.value)}>
                 <option value="">Choose a month</option>
