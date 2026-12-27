@@ -479,6 +479,18 @@ def _attachment_transaction(conn: sqlite3.Connection):
             conn.execute("RELEASE SAVEPOINT attach_standalone")
 
 
+def _drop_match_document_triggers(conn: sqlite3.Connection) -> list[str]:
+    triggers = conn.execute(
+        """SELECT name, sql FROM sqlite_master
+           WHERE type = 'trigger'
+             AND name IN ('coverage_schedule_match_document_insert',
+                          'coverage_schedule_match_document_update')"""
+    ).fetchall()
+    for trigger in triggers:
+        conn.execute(f'DROP TRIGGER "{trigger["name"]}"')
+    return [trigger["sql"] for trigger in triggers]
+
+
 class SourceDatabase:
     def __init__(self, path: str | Path, deployment_id: str) -> None:
         self.path = str(path)
@@ -986,6 +998,7 @@ class SourceDatabase:
         conn.execute("PRAGMA foreign_keys = OFF")
         try:
             conn.execute("BEGIN IMMEDIATE")
+            match_document_triggers = _drop_match_document_triggers(conn)
             rows = conn.execute(
                 """SELECT * FROM document_expectations
                    ORDER BY CASE status WHEN 'confirmed' THEN 0
@@ -1303,6 +1316,8 @@ class SourceDatabase:
 
             conn.execute("DROP TABLE document_expectations")
             conn.execute("DROP TABLE IF EXISTS legacy_statement_expectation_map")
+            for trigger_sql in match_document_triggers:
+                conn.execute(trigger_sql)
             violations = conn.execute("PRAGMA foreign_key_check").fetchall()
             if violations:
                 raise sqlite3.IntegrityError(
@@ -1330,6 +1345,7 @@ class SourceDatabase:
         conn.execute("PRAGMA foreign_keys = OFF")
         try:
             conn.execute("BEGIN IMMEDIATE")
+            match_document_triggers = _drop_match_document_triggers(conn)
             policy_rows = conn.execute("SELECT * FROM source_expectations ORDER BY id").fetchall()
             # Older schema versions can contain schedules without a series; the preceding
             # series migration must have converted those before policies are folded in.
@@ -1398,14 +1414,6 @@ class SourceDatabase:
                 )
 
             if old_to_series:
-                match_document_triggers = conn.execute(
-                    """SELECT name, sql FROM sqlite_master
-                       WHERE type = 'trigger'
-                         AND name IN ('coverage_schedule_match_document_insert',
-                                      'coverage_schedule_match_document_update')"""
-                ).fetchall()
-                for trigger in match_document_triggers:
-                    conn.execute(f'DROP TRIGGER "{trigger["name"]}"')
                 for table_row in conn.execute(
                     """SELECT name FROM sqlite_master
                        WHERE type = 'table' AND name NOT LIKE 'sqlite_%'"""
@@ -1426,9 +1434,6 @@ class SourceDatabase:
                            WHERE expectation_id IN
                                (SELECT id FROM source_expectations)"""
                     )
-                for trigger in match_document_triggers:
-                    conn.execute(trigger["sql"])
-
             child_tables = []
             for table_row in conn.execute(
                 """SELECT name, sql FROM sqlite_master
@@ -1475,6 +1480,8 @@ class SourceDatabase:
 
             conn.execute("DROP TABLE IF EXISTS external_signal_expectation_links")
             conn.execute("DROP TABLE source_expectations")
+            for trigger_sql in match_document_triggers:
+                conn.execute(trigger_sql)
             conn.execute(
                 "UPDATE document_source_schema_version SET version = ?",
                 (SOURCE_SCHEMA_VERSION,),
