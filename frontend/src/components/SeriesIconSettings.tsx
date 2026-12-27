@@ -108,6 +108,10 @@ export default function SeriesIconSettings({ series, saving, setSaving, onSaved,
       onCancel={(event) => { event.preventDefault(); event.stopPropagation(); setOpen(false); }}>
       <header className="correspondent-settings-dialog-header"><h2 id={title}>Choose an icon</h2><Button type="button" onClick={() => setOpen(false)}>Close</Button></header>
       <p id={hint} className="correspondent-settings-dialog-hint">Search can send terms to public icon providers. Do not enter private data.</p>
+      <div className="series-settings-actions">
+        <Button type="button" onClick={() => chooseIcon('lucide:credit-card')}>Credit card icon</Button>
+        <Button type="button" onClick={() => chooseIcon('lucide:house')}>Home icon</Button>
+      </div>
       <IconPicker value={icon === 'upload' ? null : splitIcon(icon).icon} onChange={chooseIcon} color={color} onColorChange={changeColor} />
       {error ? <p role="alert">{error}</p> : null}
     </dialog> : null}

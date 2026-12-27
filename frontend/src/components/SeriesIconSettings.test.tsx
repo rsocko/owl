@@ -70,4 +70,13 @@ describe('Series icons', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Save series icon' }));
     await waitFor(() => expect(mocks.update).toHaveBeenCalledWith('one', { icon: null }));
   });
+
+  it('offers common icons without searching a provider', async () => {
+    mocks.update.mockResolvedValue({ ...series, icon: 'lucide:house' });
+    render(<SeriesIconSettings series={series} saving={false} setSaving={vi.fn()} onSaved={vi.fn()} onReload={vi.fn()} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Choose icon' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Home icon' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Save series icon' }));
+    await waitFor(() => expect(mocks.update).toHaveBeenCalledWith('one', { icon: 'lucide:house' }));
+  });
 });
