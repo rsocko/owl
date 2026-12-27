@@ -1,11 +1,13 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { Button } from '../components/ui';
+import { SeriesIcon } from '../components/SeriesIcon';
 import { Status } from './Correspondents';
 import { humanize } from '../lib/documentSources';
 import { needsScheduleReview, seriesHealth, useCorrespondentData } from '../lib/correspondentWorkspace';
 import { buildContextReviews, incompleteAssignmentHistory } from '../lib/contextReviews';
 import { useSeriesAssignmentHistory } from '../lib/useSeriesAssignmentHistory';
+import { endpoints } from '../lib/api';
 import '../styles/correspondents.css';
 
 export default function SeriesList() {
@@ -13,6 +15,23 @@ export default function SeriesList() {
   const assignments = useSeriesAssignmentHistory();
   const [search, setSearch] = useState('');
   const [show, setShow] = useState('all');
+  const [obligations, setObligations] = useState<Record<string, Record<string, string>> | null>(null);
+  const [obligationError, setObligationError] = useState(false);
+  const [obligationRevision, setObligationRevision] = useState(0);
+  useEffect(() => {
+    if (!data) return;
+    let active = true;
+    setObligations(null);
+    setObligationError(false);
+    const ids = [...new Set(data.series.flatMap((series) => series.document_ids))];
+    const batches = Array.from({ length: Math.ceil(ids.length / 100) }, (_, index) => ids.slice(index * 100, (index + 1) * 100));
+    void Promise.all(batches.map((batch) => endpoints.documentViews.browseObligations(batch)))
+      .then((responses) => {
+        if (active) setObligations(Object.assign({}, ...responses.map((response) => response.obligations)));
+      })
+      .catch(() => { if (active) setObligationError(true); });
+    return () => { active = false; };
+  }, [data, obligationRevision]);
   const memberReviews = useMemo(() => new Map(
     (data && assignments.data ? buildContextReviews(data, assignments.data) : [])
       .filter((item) => item.target_type === 'member_review')
@@ -45,6 +64,9 @@ export default function SeriesList() {
       Member period reviews are incomplete: {assignments.error ?? 'Some series or members were missing from assignment history.'}
       {' '}<Button size="sm" onClick={assignments.retry}>Retry assignment history</Button>
     </div> : null}
+    {obligationError ? <div className="correspondents-notice" role="alert">
+      Obligation statuses are unavailable. <Button size="sm" onClick={() => setObligationRevision((value) => value + 1)}>Retry obligation statuses</Button>
+    </div> : null}
     {!loading && !error && data ? <>
       <div className="correspondents-toolbar">
         <label>Search series<input type="search" value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Series or correspondent" /></label>
@@ -56,10 +78,20 @@ export default function SeriesList() {
       <section className="correspondents-group" aria-label="Series list">
         {rows.map(({ series, source, sourceName, periods }) => {
           const memberReview = memberReviews.get(series.id);
+          const statuses = Object.values(Object.assign({}, ...series.document_ids.map((id) => obligations?.[id] ?? {}))) as string[];
+          const obligationLabels = ([
+            ['settled', 'settled'], ['payment_detected', 'payment detected'], ['open', 'open'],
+          ] as const).map(([status, label]) => {
+            const count = statuses.filter((value) => value === status).length;
+            return count ? `${count} ${label}` : null;
+          }).filter(Boolean);
+          const otherCount = statuses.filter((value) => !['settled', 'payment_detected', 'open'].includes(value)).length;
+          if (otherCount) obligationLabels.push(`${otherCount} other status`);
           return <article className="correspondents-row" key={series.id}>
-          <div><Link className="correspondents-name" to={`/coverage/series/${encodeURIComponent(series.id)}`}>{series.name}</Link>
+          <div><SeriesIcon series={series} />{' '}<Link className="correspondents-name" to={`/coverage/series/${encodeURIComponent(series.id)}`}>{series.name}</Link>
             <p><Link to={`/correspondents-home/${series.source_correspondent_id}`}>{sourceName}</Link> · {humanize(series.kind)} · {series.document_ids.length} member{series.document_ids.length === 1 ? '' : 's'}</p>
             <div className="correspondents-series-health">{source ? seriesHealth(source, series, periods, coverageError).map((label) => <span className={`correspondents-status ${label.tone}`} key={label.text}>{label.text}</span>) : <span>Correspondent unavailable</span>}</div>
+            {obligations && statuses.length ? <p>Linked obligations: {obligationLabels.join(' · ')}</p> : null}
             {series.migration_review_required ? <p>Series migration needs review before coverage monitoring can resume.</p> : null}
             {series.schedule_review_required ? <p>Schedule needs review.</p> : null}
             {memberReview ? <p><Link to={memberReview.contextReview.href}>{memberReview.reason}</Link></p> : null}

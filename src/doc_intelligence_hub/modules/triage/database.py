@@ -250,6 +250,20 @@ class ExtractionCorrection(Base):
     created_by = Column(String, default="user")
 
 
+class MetadataExtractionRun(Base):
+    """Latest metadata-only extraction attempt for a Paperless document."""
+
+    __tablename__ = "metadata_extraction_runs"
+
+    document_id = Column(Integer, primary_key=True)
+    correspondent_id = Column(Integer, nullable=True)
+    status = Column(String, nullable=False)
+    attempted_at = Column(DateTime, nullable=False)
+    completed_at = Column(DateTime, nullable=True)
+    result_json = Column(Text, nullable=True)
+    error = Column(Text, nullable=True)
+
+
 # ------------------------------------------------------------------
 # Engine / session helpers
 # ------------------------------------------------------------------
@@ -1160,6 +1174,54 @@ def has_correction_for_field(document_id: int, field_name: str) -> bool:
             .first()
         )
         return exists is not None
+    finally:
+        session.close()
+
+
+def save_metadata_extraction_run(
+    *,
+    document_id: int,
+    correspondent_id: int | None,
+    status: str,
+    attempted_at: datetime,
+    completed_at: datetime | None,
+    result_json: str | None,
+    error: str | None = None,
+) -> None:
+    """Replace the latest metadata-only extraction status and result for a document."""
+    session = get_session()
+    try:
+        run = session.get(MetadataExtractionRun, document_id)
+        if run is None:
+            run = MetadataExtractionRun(document_id=document_id)
+            session.add(run)
+        run.correspondent_id = correspondent_id
+        run.status = status
+        run.attempted_at = attempted_at
+        run.completed_at = completed_at
+        run.result_json = result_json
+        run.error = error
+        session.commit()
+    finally:
+        session.close()
+
+
+def get_metadata_extraction_run(document_id: int) -> dict[str, Any] | None:
+    """Return the latest metadata-only extraction status and stored result."""
+    session = get_session()
+    try:
+        run = session.get(MetadataExtractionRun, document_id)
+        if run is None:
+            return None
+        return {
+            "document_id": run.document_id,
+            "correspondent_id": run.correspondent_id,
+            "status": run.status,
+            "attempted_at": run.attempted_at.isoformat() if run.attempted_at else None,
+            "completed_at": run.completed_at.isoformat() if run.completed_at else None,
+            "result_json": run.result_json,
+            "error": run.error,
+        }
     finally:
         session.close()
 

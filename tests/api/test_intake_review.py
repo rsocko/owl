@@ -442,6 +442,73 @@ def test_tag_suggestions_only_use_existing_paperless_tags(client, mock_paperless
     ]
 
 
+def test_correspondent_linked_tag_is_suggested_without_automatic_application(
+    client, app, mock_paperless, tmp_path
+):
+    config_path = tmp_path / "statements.yaml"
+    config_path.write_text(
+        "source:\n  mode: paperless\n  paperless_url: http://paperless.test\n"
+        f"runtime:\n  database_path: '{tmp_path / 'document-sources.db'}'\n",
+        encoding="utf-8",
+    )
+    app.state.statement_tracker_config = str(config_path)
+    app.state.statement_tracker_config_loaded = None
+    mock_paperless.list_correspondents.return_value = [{"id": 1, "name": "UnitedHealth"}]
+    assert client.post("/api/sources/sync").status_code == 200
+    source = client.get("/api/sources/1").json()
+    linked = client.put(
+        "/api/sources/1/metadata",
+        json={
+            "category": "Medical",
+            "category_tag_id": 2,
+            "website_url": None,
+            "icon": None,
+            "expected_updated_at": source["updated_at"],
+        },
+    )
+    assert linked.status_code == 200
+
+    intake_review._taxonomy_cache = None
+    mock_paperless.list_tags.return_value = [
+        {"id": 1, "name": "Inbox"},
+        {"id": 2, "name": "Medical"},
+    ]
+    mock_paperless.get_document.return_value = _document(tags=[1])
+    mock_paperless.get_document_suggestions.return_value = {}
+    mock_paperless.get_document_ai_suggestions.return_value = {}
+
+    initial = client.get("/api/intake/documents/42/suggestions")
+    assert initial.status_code == 200
+    assert initial.json()["suggestions"][0]["source"] == "correspondent_category"
+    mock_paperless.get_document_suggestions.assert_not_awaited()
+    mock_paperless.get_document_ai_suggestions.assert_not_awaited()
+
+    response = client.get("/api/intake/documents/42/suggestions?refresh=true")
+
+    assert response.status_code == 200
+    assert response.json()["suggestions"] == [
+        {
+            "field": "tags",
+            "source": "correspondent_category",
+            "id": 2,
+            "name": "Medical",
+            "color": None,
+            "colour": None,
+        }
+    ]
+    assert mock_paperless.get_document.return_value["tags"] == [1]
+    mock_paperless.update_document.assert_not_awaited()
+
+    intake_review._taxonomy_cache = None
+    mock_paperless.list_tags.return_value = [{"id": 1, "name": "Inbox"}]
+    deleted_tag = client.get("/api/intake/documents/42/suggestions?refresh=true")
+    assert deleted_tag.status_code == 200
+    assert deleted_tag.json()["suggestions"] == []
+    persisted_source = client.get("/api/sources/1").json()
+    assert persisted_source["category"] == "Medical"
+    assert persisted_source["category_tag_id"] == 2
+
+
 def test_core_document_load_does_not_wait_for_suggestions_or_ocr(client, mock_paperless):
     mock_paperless.get_document.return_value = _document()
 

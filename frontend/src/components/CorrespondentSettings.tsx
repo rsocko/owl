@@ -1,9 +1,10 @@
 import { IconPicker } from '@rsocko/icon-picker/picker';
-import { getIconUrl, parseIconValue, type ParsedIcon } from '@rsocko/icon-picker/core';
-import { useEffect, useId, useRef, useState, type SyntheticEvent } from 'react';
+import { getIconUrl, parseIconValue } from '@rsocko/icon-picker/core';
+import { useEffect, useId, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { brandAsset, brandAssetBase, CorrespondentIcon, splitIcon } from './CorrespondentIcon';
+import { CorrespondentIcon, splitIcon } from './CorrespondentIcon';
 import { ApiError, endpoints } from '../lib/api';
+import { recoverPickerBrand, supportsColor, withColor } from '../lib/iconPicker';
 import { correspondentTarget } from '../lib/routeTargets';
 import { matchingAlgorithms, type DocumentSource, type PaperlessCorrespondentSettings } from '../lib/documentSources';
 import { Button } from './ui';
@@ -11,27 +12,22 @@ import CorrespondentWebsiteLookup from './CorrespondentWebsiteLookup';
 import CorrespondentLifecycle from './CorrespondentLifecycle';
 import { useCorrespondentDecision } from './useCorrespondentDecision';
 
-type LocalDraft = { category: string; website: string; icon: string | null };
+type LocalDraft = { category: string; categoryTagId: number | null; website: string; icon: string | null };
+type CategoryTagSettings = {
+  tag_ids: number[];
+  tags: Array<{ id: number; name: string }>;
+  available: boolean;
+  error?: string;
+};
 type PaperlessDraft = Pick<PaperlessCorrespondentSettings, 'name' | 'match' | 'matching_algorithm' | 'is_insensitive'>;
 
-function supportsColor(icon: ParsedIcon) {
-  return icon.source !== 'emoji' && icon.source !== 'dash';
-}
-
-function withColor(icon: string, parsed: ParsedIcon, color?: string) {
-  return color && supportsColor(parsed) ? `${icon}@${color}` : icon;
-}
-
-function recoverPickerBrand(event: SyntheticEvent) {
-  const image = event.target;
-  if (!(image instanceof HTMLImageElement)) return;
-  const alternate = brandAsset(image.src);
-  if (alternate) image.src = alternate;
-  else if (image.src.startsWith(brandAssetBase)) image.dataset.unavailable = '';
-}
-
 function localDraft(source: DocumentSource): LocalDraft {
-  return { category: source.category ?? '', website: source.website_url ?? '', icon: source.icon ?? null };
+  return {
+    category: source.category ?? '',
+    categoryTagId: source.category_tag_id ?? null,
+    website: source.website_url ?? '',
+    icon: source.icon ?? null,
+  };
 }
 function paperlessDraft(settings: PaperlessCorrespondentSettings): PaperlessDraft {
   return { name: settings.name, match: settings.match, matching_algorithm: settings.matching_algorithm, is_insensitive: settings.is_insensitive };
@@ -50,6 +46,8 @@ export default function CorrespondentSettings({ source, onSaved, onReload, onBus
   const [paperless, setPaperless] = useState<PaperlessCorrespondentSettings | null>(null);
   const [paperlessValue, setPaperlessValue] = useState<PaperlessDraft | null>(null);
   const [paperlessError, setPaperlessError] = useState('');
+  const [categoryTagSettings, setCategoryTagSettings] = useState<CategoryTagSettings | null>(null);
+  const [tagName, setTagName] = useState('');
   const [revision, setRevision] = useState(0);
   const [editing, setEditing] = useState(initialEditing);
   const [busy, setBusy] = useState(false);
@@ -95,6 +93,21 @@ export default function CorrespondentSettings({ source, onSaved, onReload, onBus
     });
     return () => { active = false; };
   }, [source.correspondent_id, revision]);
+
+  useEffect(() => {
+    let active = true;
+    void endpoints.sourceCategoryTags.get().then((result) => {
+      if (active) setCategoryTagSettings(result as CategoryTagSettings);
+    }).catch((reason: unknown) => {
+      if (active) setCategoryTagSettings({
+        tag_ids: [],
+        tags: [],
+        available: false,
+        error: reason instanceof Error ? reason.message : 'Paperless tags could not be loaded.',
+      });
+    });
+    return () => { active = false; };
+  }, [source.correspondent_id]);
 
   function chooseIcon(value: string) {
     const parsed = parseIconValue(value);
@@ -144,6 +157,31 @@ export default function CorrespondentSettings({ source, onSaved, onReload, onBus
     } finally { setBusy(false); }
   }
 
+  async function createAndLinkTag() {
+    const name = tagName.trim();
+    if (!name || busy || reopening || !paperless?.writes_enabled) return;
+    setBusy(true); setError(''); setNotice('');
+    try {
+      const response = await endpoints.intake.createTaxonomy('tag', name) as { value: { id: number; name: string } };
+      const created = response.value;
+      setCategoryTagSettings((current) => current ? {
+        ...current,
+        tags: [...current.tags.filter((tag) => tag.id !== created.id), created],
+      } : current);
+      setLocal((current) => ({
+        ...current,
+        category: current.category || created.name,
+        categoryTagId: created.id,
+      }));
+      setTagName('');
+      setNotice(`${created.name} was created in Paperless and linked in this draft. Save settings to keep the link.`);
+    } catch (reason) {
+      setError(`Could not create Paperless tag: ${reason instanceof Error ? reason.message : 'Unknown error'}.`);
+    } finally {
+      setBusy(false);
+    }
+  }
+
   async function save() {
     if (busy || reopening || localLocked || remoteLocked || !decision.valid) return;
     const website = local.website.trim();
@@ -156,7 +194,9 @@ export default function CorrespondentSettings({ source, onSaved, onReload, onBus
         return;
       }
     }
-    const localChanged = local.category.trim() !== (baseline.category ?? '') || website !== (baseline.website_url ?? '') || local.icon !== (baseline.icon ?? null);
+    const localChanged = local.category.trim() !== (baseline.category ?? '')
+      || local.categoryTagId !== (baseline.category_tag_id ?? null)
+      || website !== (baseline.website_url ?? '') || local.icon !== (baseline.icon ?? null);
     const remoteChanged = paperless && paperlessValue && JSON.stringify(paperlessDraft(paperless)) !== JSON.stringify(paperlessValue);
     if (!localChanged && !remoteChanged && !decision.decision) { setEditing(false); return; }
     if (remoteChanged && !paperless?.writes_enabled) { setError('Paperless writes are disabled.'); return; }
@@ -181,7 +221,9 @@ export default function CorrespondentSettings({ source, onSaved, onReload, onBus
     if (localChanged) {
       try {
         const saved = await endpoints.documentSources.setMetadata(source.correspondent_id, {
-          category: local.category.trim() || null, website_url: website || null,
+          category: local.category.trim() || null,
+          category_tag_id: local.categoryTagId,
+          website_url: website || null,
           icon: local.icon, expected_updated_at: currentBaseline.updated_at,
         });
         setBaseline(saved); onSaved(saved); localSaved = true;
@@ -239,7 +281,44 @@ export default function CorrespondentSettings({ source, onSaved, onReload, onBus
     {notice ? <p role="status">{notice}</p> : null}
     {editing ? <form onSubmit={(event) => { event.preventDefault(); void save(); }}>
       <fieldset disabled={busy || reopening || localLocked}>
-      <label>Category<input value={local.category} maxLength={80} onChange={(event) => setLocal({ ...local, category: event.target.value })} /></label>
+      <label>Category<input list={`category-tags-${source.correspondent_id}`} value={local.category} maxLength={80} onChange={(event) => setLocal({ ...local, category: event.target.value })} /></label>
+      <datalist id={`category-tags-${source.correspondent_id}`}>
+        {(categoryTagSettings?.tags ?? [])
+          .filter((tag) => (categoryTagSettings?.tag_ids.length ?? 0) === 0
+            || categoryTagSettings?.tag_ids.includes(tag.id))
+          .map((tag) => <option key={tag.id} value={tag.name} />)}
+      </datalist>
+      <label>Linked Paperless tag
+        <select
+          value={local.categoryTagId ?? ''}
+          disabled={!categoryTagSettings?.available}
+          onChange={(event) => setLocal({
+            ...local,
+            categoryTagId: event.target.value ? Number(event.target.value) : null,
+          })}
+        >
+          <option value="">No linked tag</option>
+          {local.categoryTagId != null
+            && !(categoryTagSettings?.tags ?? []).some((tag) => tag.id === local.categoryTagId)
+            ? <option value={local.categoryTagId}>Unavailable Paperless tag #{local.categoryTagId}</option>
+            : null}
+          {(categoryTagSettings?.tags ?? [])
+            .filter((tag) => (categoryTagSettings?.tag_ids.length ?? 0) === 0
+              || categoryTagSettings?.tag_ids.includes(tag.id)
+              || tag.id === local.categoryTagId)
+            .map((tag) => <option key={tag.id} value={tag.id}>{tag.name}</option>)}
+        </select>
+      </label>
+      {categoryTagSettings && !categoryTagSettings.available
+        ? <p>{categoryTagSettings.error ?? 'Paperless tags are unavailable; the saved category and link are preserved.'}</p>
+        : null}
+      <div className="correspondent-create-category-tag">
+        <label>New Paperless tag name<input value={tagName} maxLength={150}
+          disabled={busy || reopening || !paperless?.writes_enabled || localLocked}
+          onChange={(event) => setTagName(event.target.value)} /></label>
+        <Button type="button" disabled={!tagName.trim() || busy || reopening || !paperless?.writes_enabled || localLocked}
+          onClick={() => void createAndLinkTag()}>Create and link tag</Button>
+      </div>
       <label>Website<input type="url" value={local.website} maxLength={2048} placeholder="https://example.com" onChange={(event) => setLocal({ ...local, website: event.target.value })} /></label>
       <div className="correspondent-icon-choice"><span>Icon</span><CorrespondentIcon value={local.icon} correspondentId={source.correspondent_id} revision={baseline.updated_at} /><Button ref={pickerTrigger} type="button" aria-haspopup="dialog" onClick={() => { setPickerColor(splitIcon(local.icon).color); setPickerError(''); setPickerOpen(true); }}>Choose icon</Button>{local.icon ? <Button type="button" onClick={() => setLocal({ ...local, icon: null })}>Clear icon</Button> : null}</div>
       <label>Custom icon <input type="file" accept="image/png,image/jpeg,image/webp" onChange={(event) => { setIconFile(event.target.files?.[0] ?? null); setIconError(''); }} /></label>
