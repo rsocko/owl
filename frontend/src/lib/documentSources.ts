@@ -184,6 +184,8 @@ export interface SourceDocument {
   tags: string[];
   account_identifier_display?: string | null;
   account_identifier_source?: 'stored' | 'extracted' | 'extraction_failed' | null;
+  document_amount?: string | null;
+  document_currency?: string | null;
 }
 
 export const CALENDAR_MONTHS = [
