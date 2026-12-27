@@ -76,7 +76,8 @@ function possibleDocumentMonth(document: SourceDocument, assignment: SeriesDocum
   const date = document.created?.slice(0, 10);
   if (!date || !/^\d{4}-\d{2}-\d{2}$/.test(date)) return null;
   const parsed = new Date(`${date}T00:00:00Z`);
-  return !Number.isNaN(parsed.valueOf()) && parsed.toISOString().slice(0, 10) === date ? date.slice(0, 7) : null;
+  return !Number.isNaN(parsed.valueOf()) && parsed.toISOString().slice(0, 10) === date
+    && !assignment.dismissed_period_suggestions?.includes(date.slice(0, 7)) ? date.slice(0, 7) : null;
 }
 
 function DocumentDateEvidence({ document, period }: { document: SourceDocument; period: CoveragePeriodReview }) {
@@ -314,14 +315,16 @@ function PeriodDetailsDialog({
   );
 }
 
-function MemberPeriodDialog({ document: sourceDocument, documents, seriesId, period, showDateSuggestion, onClose, onConfirmed, onCompare }: {
+function MemberPeriodDialog({ document: sourceDocument, documents, seriesId, period, showDateSuggestion, dismissedPeriods, onClose, onConfirmed, onDismissed, onCompare }: {
   document: SourceDocument;
   documents: SourceDocument[];
   seriesId: string;
   period?: { id: string; key: string };
   showDateSuggestion: boolean;
+  dismissedPeriods: string[];
   onClose: () => void;
   onConfirmed: () => void;
+  onDismissed: () => void;
   onCompare: (otherId: number, periodKey: string) => void;
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
@@ -344,7 +347,7 @@ function MemberPeriodDialog({ document: sourceDocument, documents, seriesId, per
     <div className="series-period-dialog-content">
       <SeriesPeriodReview documentId={sourceDocument.id} documentDate={sourceDocument.created} sourceDocument={sourceDocument} relatedDocuments={documents}
         onPreview={() => setPreviewOpen(true)} seriesId={seriesId} initialPeriodId={period?.id} initialPeriodKey={period?.key}
-        showDateSuggestion={allowDateSuggestion} preselectSuggestion={allowDateSuggestion} onConfirmed={onConfirmed} onCompare={onCompare} />
+        showDateSuggestion={allowDateSuggestion} preselectSuggestion={allowDateSuggestion} dismissedPeriods={dismissedPeriods} onConfirmed={onConfirmed} onDismissed={onDismissed} onCompare={onCompare} />
     </div>
     {previewOpen ? <DocumentViewerModal documentId={sourceDocument.id} title={sourceDocument.title}
       showMonarchDelivery={false} preserveContext onClose={() => setPreviewOpen(false)} /> : null}
@@ -1154,8 +1157,10 @@ export default function DocumentSeriesDetail() {
       {reviewDocument ? <MemberPeriodDialog key={`${reviewDocument.document.id}:${reviewDocument.period?.id ?? ''}`} document={reviewDocument.document} documents={documents} seriesId={seriesId} period={reviewDocument.period}
         showDateSuggestion={Boolean(series && assignments?.some((assignment) => assignment.document_id === reviewDocument.document.id
           && possibleDocumentMonth(reviewDocument.document, assignment, series)))}
+        dismissedPeriods={assignments?.find((assignment) => assignment.document_id === reviewDocument.document.id)?.dismissed_period_suggestions ?? []}
         onClose={() => setReviewDocument(null)}
         onConfirmed={() => { setReviewDocument(null); setToast('Period match confirmed.'); setPeriodRevision((value) => value + 1); }}
+        onDismissed={() => { setReviewDocument(null); setToast('Period suggestion dismissed. The document remains in the series.'); setPeriodRevision((value) => value + 1); }}
         onCompare={(otherId, periodKey) => setComparison({ current: reviewDocument.document.id, other: otherId, currentLabel: `Reviewing ${periodKey}` })} /> : null}
       {preview ? <SourceDocumentInspector document={preview} documents={documents}
         onChange={setPreview} onClose={() => setPreview(null)} /> : null}

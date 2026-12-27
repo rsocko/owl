@@ -2469,6 +2469,21 @@ async def list_series_assignments(request: Request, series_id: str) -> list[dict
         database.close()
 
 
+@router.post("/series/{series_id}/members/{document_id}/period-suggestions/{period_key}/dismiss")
+async def dismiss_period_suggestion(
+    request: Request, series_id: str, document_id: int, period_key: str
+) -> dict[str, str]:
+    database = _database(request)
+    try:
+        try:
+            database.dismiss_period_suggestion(series_id, document_id, period_key)
+            return {"status": "dismissed"}
+        except (KeyError, ValueError) as exc:
+            _domain_error(exc)
+    finally:
+        database.close()
+
+
 @router.post("/series/{series_id}/migration-review", response_model=DocumentSeries)
 async def complete_series_migration_review(request: Request, series_id: str) -> DocumentSeries:
     database = _database(request)

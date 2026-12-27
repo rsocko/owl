@@ -93,6 +93,7 @@ export interface SeriesDocumentAssignment {
   confirmed: SeriesPeriodMatch[];
   candidates: SeriesPeriodMatch[];
   pending: { occurrence_id: string; period_key: string; document_date: string | null; schedule_status: DocumentExpectation['status'] }[];
+  dismissed_period_suggestions?: string[];
 }
 
 export interface SeriesAssignmentHistory {

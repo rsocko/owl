@@ -606,7 +606,7 @@ def test_series_assignments_distinguish_all_history_and_unverified_candidates(tm
         finally:
             conn.set_trace_callback(None)
         assert aggregate == {series.id: assignments, empty.id: []}
-        assert sum(query.lstrip().upper().startswith("SELECT") for query in queries) == 4
+        assert sum(query.lstrip().upper().startswith("SELECT") for query in queries) == 5
         other = SourceDatabase(database.path, "other-deployment")
         try:
             other.sync_sources([{"id": 42, "name": "Other"}])
@@ -994,10 +994,12 @@ def test_correction_moves_unmatched_members_atomically_and_preserves_other_match
         correction = SeriesCorrection(
             operation="move", document_ids=[102], target_series_id=target.id
         )
+        database.dismiss_period_suggestion(source.id, 102, "2026-01")
         preview = database.preview_series_correction(source.id, correction)
         database.apply_series_correction(source.id, correction, preview)
         assert database.get_series(source.id).document_ids == [101]
         assert database.get_series(target.id).document_ids == [102, 103]
+        assert database.series_assignments(target.id)[0]["dismissed_period_suggestions"] == []
         assert database._member_periods(source.id)["2026-01"]["document_id"] == 101
         assert database._member_periods(target.id)["2026-02"]["document_id"] == 103
         with pytest.raises(ValueError):

@@ -118,6 +118,16 @@ CREATE TABLE IF NOT EXISTS document_series_members_v2 (
     PRIMARY KEY (series_id, document_id)
 );
 
+CREATE TABLE IF NOT EXISTS document_series_period_suggestion_dismissals (
+    series_id TEXT NOT NULL,
+    document_id INTEGER NOT NULL,
+    period_key TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    PRIMARY KEY (series_id, document_id, period_key),
+    FOREIGN KEY (series_id, document_id)
+        REFERENCES document_series_members_v2(series_id, document_id) ON DELETE CASCADE
+);
+
 CREATE TABLE IF NOT EXISTS document_series_corrections (
     id TEXT PRIMARY KEY,
     deployment_id TEXT NOT NULL,
@@ -3020,6 +3030,11 @@ class SourceDatabase:
             for document_id in correction.document_ids:
                 if target_id:
                     conn.execute(
+                        """DELETE FROM document_series_period_suggestion_dismissals
+                           WHERE series_id = ? AND document_id = ?""",
+                        (series_id, document_id),
+                    )
+                    conn.execute(
                         """UPDATE document_series_members_v2 SET series_id = ?,
                            period_key = CASE WHEN ? = 'unmatch' THEN NULL ELSE period_key END
                            WHERE series_id = ? AND document_id = ?""",
@@ -3270,6 +3285,41 @@ class SourceDatabase:
     def all_series_assignments(self) -> list[dict[str, Any]]:
         return self._series_assignment_groups(None)
 
+    def dismiss_period_suggestion(self, series_id: str, document_id: int, period_key: str) -> None:
+        try:
+            parsed = datetime.strptime(period_key, "%Y-%m")
+        except ValueError as exc:
+            raise ValueError("Invalid monthly period.") from exc
+        if parsed.strftime("%Y-%m") != period_key:
+            raise ValueError("Invalid monthly period.")
+        conn = self.connect()
+        with _attachment_transaction(conn):
+            assignments = self.series_assignments(series_id)
+            member = next(
+                (
+                    item
+                    for item in assignments
+                    if item["document_id"] == document_id and item["is_member"]
+                ),
+                None,
+            )
+            if member is None:
+                raise KeyError("series_member_not_found")
+            if (
+                member["legacy_period"]
+                or member["confirmed"]
+                or member["candidates"]
+                or member["pending"]
+            ):
+                raise ValueError(
+                    "The document's assignment history changed. Refresh before dismissing."
+                )
+            conn.execute(
+                """INSERT OR IGNORE INTO document_series_period_suggestion_dismissals
+                   (series_id, document_id, period_key, created_at) VALUES (?, ?, ?, ?)""",
+                (series_id, document_id, period_key, datetime.now(UTC).isoformat()),
+            )
+
     def _series_assignment_groups(self, series_id: str | None) -> list[dict[str, Any]]:
         conn = self.connect()
         if conn.in_transaction:
@@ -3307,6 +3357,7 @@ class SourceDatabase:
                 "confirmed": [],
                 "candidates": [],
                 "pending": [],
+                "dismissed_period_suggestions": [],
             }
 
         def entry(owner: str, document_id: int) -> dict[str, Any]:
@@ -3319,7 +3370,21 @@ class SourceDatabase:
                     "confirmed": [],
                     "candidates": [],
                     "pending": [],
+                    "dismissed_period_suggestions": [],
                 },
+            )
+
+        dismissals = conn.execute(
+            """SELECT d.series_id, d.document_id, d.period_key
+               FROM document_series_period_suggestion_dismissals d
+               JOIN document_series_v2 s ON s.id = d.series_id
+               WHERE s.deployment_id = ? AND (? IS NULL OR s.id = ?)
+               ORDER BY d.period_key""",
+            (self.deployment_id, series_id, series_id),
+        ).fetchall()
+        for row in dismissals:
+            entry(row["series_id"], row["document_id"])["dismissed_period_suggestions"].append(
+                row["period_key"]
             )
 
         matches = conn.execute(

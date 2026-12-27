@@ -21,6 +21,7 @@ const mocks = vi.hoisted(() => ({
   reopenTitleException: vi.fn(),
   periods: vi.fn(),
   seriesAssignments: vi.fn(),
+  dismissPeriodSuggestion: vi.fn(),
   detail: vi.fn(),
   recognition: vi.fn(),
   confirmPeriod: vi.fn(),
@@ -119,6 +120,7 @@ describe('DocumentSeriesDetail', () => {
     mocks.confirmPeriod.mockReset().mockResolvedValue({
       id: 'period-1', period_key: '2026-01', series_name: 'Monthly', state: 'fulfilled', fulfilled_document_id: 1,
     });
+    mocks.dismissPeriodSuggestion.mockReset().mockResolvedValue({});
     mocks.seriesAssignments.mockReset().mockResolvedValue([
       { document_id: 1, is_member: true, legacy_period: null, confirmed: [{ period_key: '2025-01', document_date: null, schedule_status: 'retired', is_primary: true, provenance: null, review_required: false }], candidates: [], pending: [] },
       { document_id: 2, is_member: true, legacy_period: null, confirmed: [{ period_key: '2025-02', document_date: null, schedule_status: 'confirmed', is_primary: true, provenance: null, review_required: false }], candidates: [], pending: [] },
@@ -627,6 +629,35 @@ describe('DocumentSeriesDetail', () => {
     ));
     await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Match document to period' })).not.toBeInTheDocument());
     expect(mocks.seriesAssignments).toHaveBeenCalledTimes(2);
+  });
+
+  it('dismisses one date suggestion without hiding another or assigning either document', async () => {
+    const original = await mocks.series();
+    mocks.series.mockResolvedValue([{ ...original[0], schedule: { status: 'confirmed', cadence: { frequency: 'monthly' } } }, original[1]]);
+    mocks.documents.mockResolvedValue([
+      { id: 1, title: 'Not a statement', created: '2026-01-10', document_type: 'Notice', tags: [] },
+      { id: 2, title: 'Real statement', created: '2026-01-20', document_type: 'Statement', tags: [] },
+    ]);
+    mocks.seriesAssignments.mockImplementation(async () => [1, 2].map((id) => ({
+      document_id: id, is_member: true, legacy_period: null, confirmed: [], candidates: [], pending: [],
+      dismissed_period_suggestions: id === 1 && mocks.dismissPeriodSuggestion.mock.calls.length ? ['2026-01'] : [],
+    })));
+    mocks.periods.mockResolvedValue([
+      { id: 'period-1', period_key: '2026-01', series_name: 'Monthly', due_start: '2026-01-01', due_end: '2026-01-31', state: 'missing', fulfilled_document_id: null, period_document_ids: [] },
+    ]);
+    render(<MemoryRouter initialEntries={['/coverage/series/series-a']}><Routes>
+      <Route path="/coverage/series/:seriesId" element={<DocumentSeriesDetail />} />
+    </Routes></MemoryRouter>);
+    const rows = await screen.findByRole('list', { name: 'Period details' });
+    fireEvent.click(await within(rows).findByRole('button', { name: 'Review suggestion for Not a statement, document 1' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Match document to period' });
+    fireEvent.click(await within(dialog).findByRole('button', { name: 'Dismiss January 2026 suggestion' }));
+    await waitFor(() => expect(mocks.dismissPeriodSuggestion).toHaveBeenCalledWith('series-a', 1, '2026-01'));
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Match document to period' })).not.toBeInTheDocument());
+    await waitFor(() => expect(within(rows).queryByText('Possible match · not assigned · #1')).not.toBeInTheDocument());
+    expect(await within(rows).findByText('Possible match · not assigned · #2')).toBeInTheDocument();
+    expect(mocks.confirmPeriod).not.toHaveBeenCalled();
+    expect(screen.getByRole('button', { name: 'Assign period for Not a statement, document 1' })).toBeInTheDocument();
   });
 
   it('lets an operator skip a missing period without leaving the series', async () => {

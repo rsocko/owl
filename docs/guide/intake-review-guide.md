@@ -81,6 +81,10 @@ can be assigned. Recent document links show series members, not coverage status.
 Each series has at most one schedule; resolve any migration review before
 relying on its schedule.
 
+Dismiss an incorrect date-based period suggestion to hide that suggestion for
+the document and period. The document stays in the series and can still be
+assigned to a period manually; other documents' suggestions are unaffected.
+
 The period review compares the document date with the selected period's
 expected arrival window: within is green, outside by up to 30 days is amber,
 and more than 30 days outside is red. This is not proof of covered dates.
