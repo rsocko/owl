@@ -229,7 +229,7 @@ function SeriesSetup({ sourceId, signalId }: { sourceId: number; signalId: strin
     const targetName = currentProposal?.name.trim() ?? name.trim();
     const targetKind = currentProposal?.kind ?? kind;
     const targetDocuments = currentProposal?.documentIds ?? selected;
-    if (!source || !targetName || (proposals && (!currentProposal || !currentProposal.reviewed || !targetDocuments.length)) || !validTiming || !validAnchor || (mode !== 'none' && !periodConvention) || saving
+    if (!source || !targetName || (proposals && (!currentProposal || !currentProposal.reviewed || !targetDocuments.length)) || !validTiming || !validAnchor || saving
       || (needsSourceConfirmation && !enableSource) || (monitoring && source.lifecycle !== 'active')) return;
     if (typeof crypto.randomUUID !== 'function') {
       setError('A secure browser connection is required to save this series safely.');
@@ -337,13 +337,12 @@ function SeriesSetup({ sourceId, signalId }: { sourceId: number; signalId: strin
               <p className="guided-series-hint">The schedule repeats every {frequency === 'quarterly' ? 'three months' : 'year'} from this month.</p>
             </div> : null}
             {mode === 'one_off' ? <div className="guided-series-fields"><label>Due window starts<input type="date" value={dueStart} onChange={(event) => setDueStart(event.target.value)} /></label><label>Due by<input type="date" value={dueEnd} onChange={(event) => setDueEnd(event.target.value)} /></label><label>Extra days before alert<input type="number" min="0" max="90" value={grace} onChange={(event) => setGrace(event.target.value)} /></label></div> : null}
-            {mode !== 'none' ? <>
-              <CoveredPeriodConventionSelect value={periodConvention} onChange={setPeriodConvention} />
-              <p className="guided-series-hint">For a monthly schedule, January 12–February 11 can be labeled January using the start date or February using the end date. Suggestions are advisory; confirm each document separately.</p>
-            </> : null}
+            {mode === 'recurring' ? <p className="guided-series-hint">OWL can suggest a matching month or calendar quarter from the document date. Review each suggestion before confirming; the expected arrival window is separate.</p> : null}
             {monitoring && source.lifecycle !== 'active' ? <p className="guided-series-warning">This correspondent is not active. Monitoring cannot be enabled until it is active.</p> : null}
             {needsSourceConfirmation && source.lifecycle === 'active' ? <label className="guided-series-check"><input type="checkbox" checked={enableSource} onChange={(event) => setEnableSource(event.target.checked)} /> Enable expectations for this correspondent. This may also enable its other confirmed schedules.</label> : null}
             {mode !== 'none' ? <details><summary>More options: filing and retrieval</summary>
+              <CoveredPeriodConventionSelect value={periodConvention} onChange={setPeriodConvention} />
+              <p className="guided-series-hint">Optional: if you enter a covered date range, choose which end labels the period. This does not change document-date suggestions.</p>
               <label>Importance<select value={importance} onChange={(event) => setImportance(event.target.value as typeof importance)}><option value="routine">Routine</option><option value="important">Important</option><option value="critical">Critical</option></select></label>
               <label>Paperless title convention<input value={titleTemplate} onChange={(event) => setTitleTemplate(event.target.value)} /></label>
               <p className="guided-series-hint">Saving settings does not change Paperless documents.</p>
@@ -352,7 +351,7 @@ function SeriesSetup({ sourceId, signalId }: { sourceId: number; signalId: strin
             </details> : null}
             {!validTiming ? <p className="guided-series-warning">Enter a valid due window or a day from 1 to 31 and grace period from 0 to 90 days.</p> : null}
             {!validAnchor ? <p className="guided-series-warning">Choose the first due month to confirm this schedule.</p> : null}
-            <div className="guided-series-actions"><Button disabled={saving} onClick={() => setStep(currentProposal ? 3 : 1)}>Back</Button><Button variant="primary" disabled={saving || !validTiming || !validAnchor || (mode !== 'none' && !periodConvention) || (needsSourceConfirmation && !enableSource) || (monitoring && source.lifecycle !== 'active')} onClick={() => void save()}>{saving ? 'Saving…' : 'Create series'}</Button></div>
+            <div className="guided-series-actions"><Button disabled={saving} onClick={() => setStep(currentProposal ? 3 : 1)}>Back</Button><Button variant="primary" disabled={saving || !validTiming || !validAnchor || (needsSourceConfirmation && !enableSource) || (monitoring && source.lifecycle !== 'active')} onClick={() => void save()}>{saving ? 'Saving…' : 'Create series'}</Button></div>
             <p className="guided-series-hint">Choices stay while this setup is open. Leaving discards unfinished choices.</p>
           </> : null}
         </section>

@@ -113,15 +113,14 @@ describe('Guided series setup', () => {
     fireEvent.click(screen.getByRole('checkbox', { name: /I reviewed the selected documents/i }));
     fireEvent.click(screen.getByRole('button', { name: 'Continue to settings' }));
     expect(screen.getByText(/cannot currently verify either requirement/i)).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Create series' })).toBeDisabled();
-    fireEvent.change(screen.getByLabelText('How should a covered date range be labeled?'), { target: { value: 'start_date' } });
+    expect(screen.getByRole('button', { name: 'Create series' })).toBeEnabled();
     fireEvent.click(screen.getByRole('button', { name: 'Create series' }));
     await waitFor(() => expect(mocks.setupSeries).toHaveBeenCalledWith(expect.objectContaining({
       series: expect.objectContaining({ source_correspondent_id: 41, document_ids: [1] }),
       schedule: expect.objectContaining({
         cadence: expect.objectContaining({ grace_period_days: 0 }),
         grace_period_days: 7,
-        covered_period_convention: 'start_date',
+        covered_period_convention: null,
         title_convention: expect.objectContaining({
           template: '{correspondent} - {period}',
           example: 'Harbor Bank - 2026-01',
