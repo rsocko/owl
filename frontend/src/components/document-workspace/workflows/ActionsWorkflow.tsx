@@ -1423,7 +1423,7 @@ export default function ActionsWorkflow() {
                       onCreate={async (nextDraft: DocumentActionDraft) => {
                         setBusy('new-action');
                         try {
-                          await endpoints.actionQueue.splitAction(String(selectedAction.id), documentActionMutation(nextDraft));
+                          await endpoints.intake.createAction(selectedGroup.documentId, documentActionMutation(nextDraft));
                           await loadData();
                         } finally {
                           setBusy(null);
