@@ -1,9 +1,10 @@
-import { IconPicker } from '@rsocko/icon-picker';
-import { parseIconValue } from '@rsocko/icon-picker/core';
+import { IconPicker } from '@rsocko/icon-picker/picker';
+import { getIconUrl, parseIconValue, type ParsedIcon } from '@rsocko/icon-picker/core';
+import { IconRenderer } from '@rsocko/icon-picker/renderer';
 import '@rsocko/icon-picker/styles.css';
 import { Building2 } from 'lucide-react';
 import { DynamicIcon, iconNames } from 'lucide-react/dynamic';
-import { useEffect, useState } from 'react';
+import { useEffect, useId, useRef, useState, type SyntheticEvent } from 'react';
 import { Link } from 'react-router-dom';
 import { ApiError, endpoints } from '../lib/api';
 import { correspondentTarget } from '../lib/routeTargets';
@@ -16,16 +17,56 @@ import { useCorrespondentDecision } from './useCorrespondentDecision';
 type LocalDraft = { category: string; website: string; icon: string | null };
 type PaperlessDraft = Pick<PaperlessCorrespondentSettings, 'name' | 'match' | 'matching_algorithm' | 'is_insensitive'>;
 
+function splitIcon(value?: string | null) {
+  const match = value?.match(/^(.+)@(#[0-9a-f]{6})$/i);
+  return { icon: match?.[1] ?? value ?? null, color: match?.[2] };
+}
+
+function supportsColor(icon: ParsedIcon) {
+  return icon.source !== 'emoji' && icon.source !== 'dash';
+}
+
+function withColor(icon: string, parsed: ParsedIcon, color?: string) {
+  return color && supportsColor(parsed) ? `${icon}@${color}` : icon;
+}
+
+const brandAssetBase = 'https://cdn.jsdelivr.net/npm/simple-icons@v16/icons/';
+
+function brandAsset(url: string) {
+  const slug = /^https:\/\/cdn\.simpleicons\.org\/([a-z0-9]+)$/i.exec(url)?.[1];
+  return slug ? `${brandAssetBase}${slug.toLowerCase()}.svg` : undefined;
+}
+
+function recoverPickerBrand(event: SyntheticEvent) {
+  const image = event.target;
+  if (!(image instanceof HTMLImageElement)) return;
+  const alternate = brandAsset(image.src);
+  if (alternate) image.src = alternate;
+  else if (image.src.startsWith(brandAssetBase)) image.dataset.unavailable = '';
+}
+
+function BrandIcon({ url, color }: { url: string; color?: string }) {
+  const [failed, setFailed] = useState(false);
+  if (failed) return <Building2 size={24} aria-hidden="true" />;
+  return <span aria-hidden="true" className="correspondent-brand-icon" style={{ color, maskImage: `url("${url}")` }}>
+    <img src={url} alt="" width={0} height={0} referrerPolicy="no-referrer" onError={() => setFailed(true)} />
+  </span>;
+}
+
 export function CorrespondentIcon({ value, correspondentId, revision }: { value?: string | null; correspondentId?: number; revision?: string }) {
   if (value === 'upload' && correspondentId) return <img className="correspondent-uploaded-icon"
     src={`/api/sources/${correspondentId}/custom-icon?revision=${encodeURIComponent(revision ?? '')}`} alt="" />;
-  const parsed = parseIconValue(value);
+  const { icon, color } = splitIcon(value);
+  const parsed = parseIconValue(icon);
   if (parsed?.source === 'lucide') {
     const name = iconNames.find((item) => item === parsed.name);
-    if (name) return <DynamicIcon name={name} size={24} aria-hidden="true" />;
+    if (name) return <DynamicIcon name={name} color={color} size={24} aria-hidden="true" />;
   }
-  if (parsed?.source === 'emoji') return <span aria-hidden="true">{parsed.name}</span>;
-  return <Building2 size={24} aria-hidden="true" />;
+  if (parsed?.source === 'si') {
+    const url = brandAsset(getIconUrl(parsed) ?? '');
+    if (url) return <BrandIcon key={url} url={url} color={color} />;
+  }
+  return <IconRenderer value={icon === 'upload' ? null : icon} color={color} size={24} label="" fallback={<Building2 size={24} aria-hidden="true" />} />;
 }
 
 function localDraft(source: DocumentSource): LocalDraft {
@@ -59,12 +100,29 @@ export default function CorrespondentSettings({ source, onSaved, onReload, onBus
   const [localLocked, setLocalLocked] = useState(false);
   const [remoteLocked, setRemoteLocked] = useState(false);
   const [pickerOpen, setPickerOpen] = useState(false);
-  const [pickerConsent, setPickerConsent] = useState(false);
+  const [pickerColor, setPickerColor] = useState<string>();
+  const [pickerError, setPickerError] = useState('');
+  const pickerDialog = useRef<HTMLDialogElement>(null);
+  const pickerTrigger = useRef<HTMLButtonElement>(null);
+  const pickerTitle = useId();
+  const pickerHint = useId();
   const [iconError, setIconError] = useState('');
   const [syncFailed, setSyncFailed] = useState(false);
   const [iconFile, setIconFile] = useState<File | null>(null);
 
   useEffect(() => { onBusyChange?.(busy || lookupBusy || reopening); }, [busy, lookupBusy, reopening, onBusyChange]);
+
+  useEffect(() => {
+    const dialog = pickerDialog.current;
+    const trigger = pickerTrigger.current;
+    if (!pickerOpen || !dialog) return;
+    if (typeof dialog.showModal === 'function') dialog.showModal();
+    else dialog.open = true;
+    return () => {
+      if (dialog.open && typeof dialog.close === 'function') dialog.close();
+      trigger?.focus();
+    };
+  }, [pickerOpen]);
 
   useEffect(() => {
     let active = true;
@@ -79,14 +137,29 @@ export default function CorrespondentSettings({ source, onSaved, onReload, onBus
 
   function chooseIcon(value: string) {
     const parsed = parseIconValue(value);
-    if (!parsed || (parsed.source !== 'emoji' && (parsed.source !== 'lucide' || !iconNames.some((name) => name === parsed.name)))) {
-      setIconError('Choose an emoji or a Lucide icon available in OWL. Other icon sources require external loading.');
+    const icon = parsed ? withColor(value, parsed, pickerColor) : value;
+    if (!parsed || icon.length > 120 || (parsed.source !== 'emoji' && !getIconUrl(parsed))) {
+      setPickerError('This icon cannot be saved. Choose another icon.');
       return;
     }
     setIconError('');
-    setLocal((current) => ({ ...current, icon: parsed.source === 'lucide' ? `lucide:${parsed.name}` : parsed.name }));
+    setLocal((current) => ({ ...current, icon }));
     setPickerOpen(false);
-    setPickerConsent(false);
+  }
+
+  function changeIconColor(color: string) {
+    setPickerColor(color || undefined);
+    const { icon } = splitIcon(local.icon);
+    if (!icon || icon === 'upload') return;
+    const parsed = parseIconValue(icon);
+    if (!parsed || !supportsColor(parsed)) return;
+    const updated = withColor(icon, parsed, color);
+    if (updated.length > 120) {
+      setPickerError('This icon cannot be saved with a custom color.');
+      return;
+    }
+    setPickerError('');
+    setLocal((current) => ({ ...current, icon: updated }));
   }
 
   async function uploadIcon() {
@@ -191,7 +264,7 @@ export default function CorrespondentSettings({ source, onSaved, onReload, onBus
         return;
       }
     }
-    setBusy(false); setEditing(false); setPickerOpen(false); setPickerConsent(false);
+    setBusy(false); setEditing(false); setPickerOpen(false);
     setNotice('Correspondent settings saved.');
   }
 
@@ -207,12 +280,10 @@ export default function CorrespondentSettings({ source, onSaved, onReload, onBus
       <fieldset disabled={busy || reopening || localLocked}>
       <label>Category<input value={local.category} maxLength={80} onChange={(event) => setLocal({ ...local, category: event.target.value })} /></label>
       <label>Website<input type="url" value={local.website} maxLength={2048} placeholder="https://example.com" onChange={(event) => setLocal({ ...local, website: event.target.value })} /></label>
-      <div className="correspondent-icon-choice"><span>Icon</span><CorrespondentIcon value={local.icon} correspondentId={source.correspondent_id} revision={baseline.updated_at} /><Button type="button" onClick={() => { setPickerOpen((value) => !value); setPickerConsent(false); }}>{pickerOpen ? 'Close icon picker' : 'Choose icon'}</Button>{local.icon ? <Button type="button" onClick={() => setLocal({ ...local, icon: null })}>Clear icon</Button> : null}</div>
+      <div className="correspondent-icon-choice"><span>Icon</span><CorrespondentIcon value={local.icon} correspondentId={source.correspondent_id} revision={baseline.updated_at} /><Button ref={pickerTrigger} type="button" aria-haspopup="dialog" onClick={() => { setPickerColor(splitIcon(local.icon).color); setPickerError(''); setPickerOpen(true); }}>Choose icon</Button>{local.icon ? <Button type="button" onClick={() => setLocal({ ...local, icon: null })}>Clear icon</Button> : null}</div>
       <label>Custom icon <input type="file" accept="image/png,image/jpeg,image/webp" onChange={(event) => { setIconFile(event.target.files?.[0] ?? null); setIconError(''); }} /></label>
       <p>PNG, JPEG, or WebP up to 1 MB. Uploading saves the icon immediately; other settings remain in this draft.</p>
       <Button type="button" disabled={!iconFile || busy || localLocked} onClick={() => void uploadIcon()}>Upload icon now</Button>
-      {pickerOpen ? <div className="correspondent-icon-picker"><p>Icon search contacts Iconify and other public icon providers. Search terms are sent to those providers; do not enter correspondent names or private data.</p>
-        {!pickerConsent ? <Button type="button" onClick={() => setPickerConsent(true)}>Continue to external icon picker</Button> : <IconPicker value={local.icon} onChange={chooseIcon} />}</div> : null}
       {iconError ? <p role="alert">{iconError}</p> : null}
       </fieldset>
       <p>OWL stores the category, website, and selected icon locally.</p>
@@ -231,8 +302,18 @@ export default function CorrespondentSettings({ source, onSaved, onReload, onBus
       {localLocked && !syncFailed ? <Button type="button" onClick={onReload}>Reload correspondent (discard draft)</Button> : null}
       {syncFailed ? <Link to={correspondentTarget()}>Open Correspondents to sync</Link> : null}
       {remoteLocked ? <Button type="button" onClick={() => setRevision((value) => value + 1)}>Reload Paperless settings (discard Paperless draft)</Button> : null}
-      <div className="correspondent-category-actions"><Button type="submit" variant="primary" disabled={busy || reopening || localLocked || remoteLocked || !decision.valid}>{busy ? 'Saving…' : 'Save settings'}</Button><Button type="button" disabled={busy || reopening || localLocked || remoteLocked} onClick={() => { decision.reset(); setEditing(false); setPickerOpen(false); setPickerConsent(false); setError(''); }}>Cancel</Button></div>
+      <div className="correspondent-category-actions"><Button type="submit" variant="primary" disabled={busy || reopening || localLocked || remoteLocked || !decision.valid}>{busy ? 'Saving…' : 'Save settings'}</Button><Button type="button" disabled={busy || reopening || localLocked || remoteLocked} onClick={() => { decision.reset(); setEditing(false); setPickerOpen(false); setError(''); }}>Cancel</Button></div>
     </form> : null}
+    {pickerOpen ? <dialog ref={pickerDialog} className="correspondent-icon-picker" aria-labelledby={pickerTitle} aria-describedby={pickerHint} onErrorCapture={recoverPickerBrand}
+      onCancel={(event) => { event.preventDefault(); event.stopPropagation(); setPickerOpen(false); }}>
+      <header className="correspondent-settings-dialog-header">
+        <h2 id={pickerTitle}>Choose an icon</h2>
+        <Button type="button" onClick={() => setPickerOpen(false)}>Close</Button>
+      </header>
+      <p id={pickerHint} className="correspondent-settings-dialog-hint">Search can send terms to public icon providers. Do not enter private data.</p>
+      <IconPicker value={local.icon === 'upload' ? null : splitIcon(local.icon).icon} onChange={chooseIcon} color={pickerColor} onColorChange={changeIconColor} />
+      {pickerError ? <p role="alert">{pickerError}</p> : null}
+    </dialog> : null}
     <CorrespondentWebsiteLookup source={source} disabled={editing || busy} onSaved={onSaved} onReload={onReload} onBusyChange={setLookupBusy} />
   </div>;
 }
