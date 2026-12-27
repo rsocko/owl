@@ -101,10 +101,6 @@
 .series-policy-boundary span { color: var(--accent); font-size: .62rem; font-weight: 800; }
 .series-coverage-periods { margin-top: 1.5rem; }
 .series-coverage-periods > p { color: var(--text-muted); line-height: 1.5; }
-.series-missing-summary { margin-top: 1rem; padding: .8rem 1rem; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .65rem 1rem; border: 1px solid color-mix(in srgb, var(--danger) 32%, var(--border)); border-radius: var(--radius-sm); background: color-mix(in srgb, var(--danger-bg) 72%, var(--card)); }
-.series-missing-summary > strong { color: var(--text); font-weight: 750; }
-.series-missing-summary > div { min-width: 0; display: flex; flex-wrap: wrap; align-items: center; gap: .65rem; color: var(--text); }
-.series-missing-summary b { color: var(--text); font-variant-numeric: tabular-nums; }
 .series-detail-navigation { display: flex; flex-wrap: wrap; align-items: end; gap: .75rem 1.5rem; }
 .series-detail-navigation label, .series-timeline-filter { display: grid; gap: .35rem; font-size: .8rem; font-weight: 700; }
 .series-detail-navigation select, .series-timeline-filter select { padding: .5rem; color: var(--text); background: var(--card); border: 1px solid var(--border); border-radius: .4rem; font: inherit; }
@@ -173,7 +169,10 @@
 .series-period-gap button { padding: 0; border: 0; color: var(--accent); background: transparent; font: inherit; text-decoration: underline; cursor: pointer; }
 .series-timeline-legend { padding: .65rem 1.1rem; border-top: 1px solid var(--border); color: var(--text-muted); font-size: .65rem; }
 .series-review-prompts { display: flex; flex-wrap: wrap; gap: .75rem; margin-top: 1rem; }
-.series-review-prompts > div { display: flex; align-items: center; gap: .75rem; padding: .65rem .75rem; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--card); }
+.series-review-prompts > div { display: flex; flex-wrap: wrap; align-items: center; gap: .75rem; padding: .65rem .75rem; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--card); }
+.series-review-prompts > .series-review-prompt--success { border-color: color-mix(in srgb, var(--success) 38%, var(--border)); background: color-mix(in srgb, var(--success-bg) 72%, var(--card)); }
+.series-review-prompts > .series-review-prompt--warning { border-color: color-mix(in srgb, var(--warning) 42%, var(--border)); background: color-mix(in srgb, var(--warning-bg) 72%, var(--card)); }
+.series-review-prompts > .series-review-prompt--danger { border-color: color-mix(in srgb, var(--danger) 38%, var(--border)); background: color-mix(in srgb, var(--danger-bg) 72%, var(--card)); }
 .series-review-prompts a { color: var(--accent); }
 .series-selection-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; padding: .7rem 1.1rem; border-top: 1px solid var(--border); background: var(--surface-hover); }
 .series-selection-toolbar > span { color: var(--text-muted); font-size: .75rem; }
