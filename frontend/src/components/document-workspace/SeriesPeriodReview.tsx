@@ -50,7 +50,8 @@ export default function SeriesPeriodReview({ documentId, documentDate, seriesId,
   const [message, setMessage] = useState('');
   const mounted = useRef(true);
   const requestId = useRef(0);
-  const recoveredPeriodKey = useRef<string | null>(null);
+  const recoveredSelection = useRef<{ periodKey: string; primaryId: number } | null>(null);
+  const attemptedRecovery = useRef(false);
   useEffect(() => {
     mounted.current = true;
     return () => { mounted.current = false; };
@@ -72,13 +73,20 @@ export default function SeriesPeriodReview({ documentId, documentDate, seriesId,
         setPeriods(result);
         const requestedIndex = initialPeriodId ? result.findIndex((period) => period.id === initialPeriodId) : -1;
         const requested = requestedIndex >= 0 ? result[requestedIndex] : null;
-        const recovered = recoveredPeriodKey.current
-          ? result.find((period) => period.period_key === recoveredPeriodKey.current)
+        const recovery = recoveredSelection.current;
+        const recovered = recovery
+          ? result.find((period) => period.period_key === recovery.periodKey)
           : null;
-        const resolved = requested ?? recovered;
-        if (recoveredPeriodKey.current) recoveredPeriodKey.current = null;
+        const resolved = recovery ? recovered : requested;
+        if (recovery && !recovered) setError('The selected period is no longer available. Choose another period or review the series settings.');
+        const recoveredPrimary = recovered && recovery
+          && (recovery.primaryId === documentId || recovered.period_document_ids.includes(recovery.primaryId))
+          ? recovery.primaryId : null;
+        recoveredSelection.current = null;
         setSelectedId(isMember && resolved ? resolved.id : '');
-        setPrimaryId(isMember && resolved && !resolved.period_document_ids.some((id) => id !== documentId) ? documentId : null);
+        setPrimaryId(isMember && resolved
+          ? recoveredPrimary ?? (!resolved.period_document_ids.some((id) => id !== documentId) ? documentId : null)
+          : null);
         const resolvedIndex = resolved ? result.findIndex((period) => period.id === resolved.id) : -1;
         setPage(resolvedIndex >= 0 ? Math.floor(resolvedIndex / 6) : pageNearDocument(result, reference));
       }
@@ -133,8 +141,9 @@ export default function SeriesPeriodReview({ documentId, documentDate, seriesId,
       if (active) {
         const message = reason instanceof Error ? reason.message : 'Evidence could not be reviewed.';
         setReviewError(message);
-        if (message.includes('coverage occurrence not found') && selectedPeriodKey) {
-          recoveredPeriodKey.current = selectedPeriodKey;
+        if (message.includes('coverage occurrence not found') && selectedPeriodKey && !attemptedRecovery.current) {
+          attemptedRecovery.current = true;
+          recoveredSelection.current = { periodKey: selectedPeriodKey, primaryId };
           void loadPeriods();
           setReviewRevision((value) => value + 1);
         }
@@ -176,12 +185,16 @@ export default function SeriesPeriodReview({ documentId, documentDate, seriesId,
 
   return <div className="intake-series-period">
     <p>{isMember ? 'Series membership does not assign a coverage period.' : 'Confirm series membership before assigning a coverage period.'}</p>
-    <Button size="sm" disabled={loading || saving} onClick={() => void loadPeriods()}>
+    <Button size="sm" disabled={loading || saving} onClick={() => {
+      attemptedRecovery.current = false;
+      recoveredSelection.current = null;
+      void loadPeriods();
+    }}>
       {loading ? 'Loading periods…' : periods ? 'Refresh periods' : 'Retry periods'}
     </Button>
     {error ? <p role="alert">{error}</p> : null}
     {message ? <p role="status">{message}</p> : null}
-    {initialPeriodId && periods && !periods.some((period) => period.id === initialPeriodId)
+    {initialPeriodId && periods && !selected && !periods.some((period) => period.id === initialPeriodId)
       ? <p role="alert">The requested period is not available for this active schedule. Refresh or review the series settings.</p> : null}
     {!validDocumentDate(documentDate) ? <p>No valid document date is available; showing periods near today without a date-based suggestion.</p> : null}
     {periods?.length === 0 ? <p>No monitored periods are available in this date range.</p> : null}
@@ -203,6 +216,7 @@ export default function SeriesPeriodReview({ documentId, documentDate, seriesId,
             const className = `intake-period-option${suggestedPeriod?.id === period.id ? ' intake-period-suggested' : ''}`;
             return isMember ? <label className={className} key={period.id}>
               <input type="radio" name={`period-${seriesId}`} checked={selectedId === period.id} onChange={() => {
+                attemptedRecovery.current = false;
                 setSelectedId(period.id);
                 setMessage('');
                 setPrimaryId(!period.period_document_ids.some((id) => id !== documentId) ? documentId : null);
@@ -222,14 +236,23 @@ export default function SeriesPeriodReview({ documentId, documentDate, seriesId,
         <legend>Choose the primary document for this period</legend>
         <p>Both this document and the existing documents will stay assigned. Choose which is primary; this does not decide whether they are duplicates.</p>
         {otherDocuments.map((id) => <div key={id}>
-          <label className="intake-primary-choice"><input type="radio" name={`primary-${selectedId}`} checked={primaryId === id} onChange={() => setPrimaryId(id)} /> {id === existingPrimary ? 'Keep' : 'Make'} document #{id} {id === existingPrimary ? 'as primary' : 'primary'}</label>
+          <label className="intake-primary-choice"><input type="radio" name={`primary-${selectedId}`} checked={primaryId === id} onChange={() => {
+            attemptedRecovery.current = false;
+            setPrimaryId(id);
+          }} /> {id === existingPrimary ? 'Keep' : 'Make'} document #{id} {id === existingPrimary ? 'as primary' : 'primary'}</label>
           <Button size="sm" onClick={() => onCompare(id, selected.period_key)}>Compare document #{id}</Button>
         </div>)}
-        <label className="intake-primary-choice"><input type="radio" name={`primary-${selectedId}`} checked={primaryId === documentId} onChange={() => setPrimaryId(documentId)} /> Make this document primary</label>
+        <label className="intake-primary-choice"><input type="radio" name={`primary-${selectedId}`} checked={primaryId === documentId} onChange={() => {
+          attemptedRecovery.current = false;
+          setPrimaryId(documentId);
+        }} /> Make this document primary</label>
         {onCheckDuplicates ? <Button size="sm" onClick={onCheckDuplicates}>Check possible duplicates</Button> : null}
       </fieldset> : null}
       {selected && reviewLoading ? <p role="status">Loading period evidence…</p> : null}
-      {selected && reviewError ? <p role="alert">Could not load period evidence: {reviewError} <Button size="sm" onClick={() => setReviewRevision((value) => value + 1)}>Retry evidence</Button></p> : null}
+      {selected && reviewError ? <p role="alert">Could not load period evidence: {reviewError} <Button size="sm" onClick={() => {
+        attemptedRecovery.current = false;
+        setReviewRevision((value) => value + 1);
+      }}>Retry evidence</Button></p> : null}
       {selected && currentReviews ? <section aria-label="Review period evidence">
         <p>Review and confirm each document for {selected.series_name}, {selected.period_key}.</p>
         {reviewIds.map((id) => {

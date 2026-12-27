@@ -81,6 +81,11 @@ can be assigned. Recent document links show series members, not coverage status.
 Each series has at most one schedule; resolve any migration review before
 relying on its schedule.
 
+If period evidence refers to an unavailable period, OWL refreshes the periods
+and retries once, retaining the selected period and primary document when still
+available. If that retry fails, the error stays visible; use **Retry evidence**
+to try again. Selecting a period never confirms its assignment.
+
 The workspace keeps the live document date, correspondent, and document type
 visible above the preview. The right panel contains:
 

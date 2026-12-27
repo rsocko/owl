@@ -180,6 +180,73 @@ it('refreshes periods and retries when a selected occurrence is stale', async ()
   expect(screen.queryByRole('alert')).not.toBeInTheDocument();
 });
 
+it('stops automatic recovery after one refresh and lets the operator retry', async () => {
+  let rejectRetry!: (reason: Error) => void;
+  recognition.mockRejectedValueOnce(new Error('coverage occurrence not found'))
+    .mockImplementationOnce(() => new Promise((_, reject) => { rejectRetry = reject; }))
+    .mockResolvedValue({ conflicts: [], unverified: ['covered_period'] });
+  periods.mockResolvedValue([{
+    id: 'period-1', period_key: '2026-10', series_name: 'Monthly bill',
+    due_end: '2026-10-31', state: 'missing', fulfilled_document_id: null, period_document_ids: [],
+  }]);
+  render(<SeriesPeriodReview documentId={1} documentDate="2026-10-14" seriesId="s1"
+    onCompare={() => {}} />);
+  fireEvent.click(await screen.findByRole('radio', { name: /2026-10/ }));
+  await waitFor(() => expect(recognition).toHaveBeenCalledTimes(2));
+  await act(async () => { rejectRetry(new Error('coverage occurrence not found')); });
+  expect(periods).toHaveBeenCalledTimes(2);
+  expect(recognition).toHaveBeenCalledTimes(2);
+  expect(screen.getByRole('alert')).toHaveTextContent('coverage occurrence not found');
+  expect(screen.getByRole('radio', { name: /2026-10/ })).toBeChecked();
+  expect(screen.getByRole('button', { name: 'Refresh periods' })).toBeEnabled();
+  fireEvent.click(screen.getByRole('button', { name: 'Retry evidence' }));
+  await screen.findByLabelText('I confirm document #1 for this series and period');
+  expect(recognition).toHaveBeenCalledTimes(3);
+  expect(confirm).not.toHaveBeenCalled();
+});
+
+it('recovers a replaced period ID while retaining the chosen existing primary', async () => {
+  const original = {
+    id: 'period-1', period_key: '2026-10', series_name: 'Monthly bill',
+    due_end: '2026-10-31', state: 'fulfilled', fulfilled_document_id: 7, period_document_ids: [7],
+  };
+  periods.mockResolvedValueOnce([original]).mockResolvedValue([{ ...original, id: 'replacement' }]);
+  recognition.mockRejectedValueOnce(new Error('coverage occurrence not found'))
+    .mockResolvedValue({ conflicts: [], unverified: ['covered_period'] });
+  render(<SeriesPeriodReview documentId={1} documentDate="2026-10-14" seriesId="s1"
+    initialPeriodId="period-1" initialPeriodKey="2026-10" onCompare={() => {}} />);
+  fireEvent.click(await screen.findByLabelText('Keep document #7 as primary'));
+  await confirmDocuments(1, 7);
+  expect(screen.getByRole('radio', { name: /2026-10/ })).toBeChecked();
+  expect(screen.getByLabelText('Keep document #7 as primary')).toBeChecked();
+  expect(recognition).toHaveBeenCalledWith('replacement', 1);
+  expect(recognition).toHaveBeenCalledWith('replacement', 7);
+  fireEvent.click(screen.getByRole('button', { name: 'Confirm period match' }));
+  await waitFor(() => expect(confirm).toHaveBeenCalledWith('replacement', 1, 7, 7, [7],
+    expect.any(Object), expect.any(Object)));
+});
+
+it('reports a removed selected period without falling back to the initially requested period', async () => {
+  const initial = {
+    id: 'initial', period_key: '2026-10', series_name: 'Monthly bill',
+    due_end: '2026-10-31', state: 'fulfilled', fulfilled_document_id: 7, period_document_ids: [7],
+  };
+  const chosen = {
+    ...initial, id: 'chosen', period_key: '2026-11', due_end: '2026-11-30',
+    state: 'missing', fulfilled_document_id: null, period_document_ids: [],
+  };
+  periods.mockResolvedValueOnce([initial, chosen]).mockResolvedValue([initial]);
+  recognition.mockRejectedValue(new Error('coverage occurrence not found'));
+  render(<SeriesPeriodReview documentId={1} documentDate="2026-10-14" seriesId="s1"
+    initialPeriodId="initial" onCompare={() => {}} />);
+  fireEvent.click(await screen.findByRole('radio', { name: /2026-11/ }));
+  expect(await screen.findByRole('alert')).toHaveTextContent('The selected period is no longer available');
+  expect(screen.getByRole('radio', { name: /2026-10/ })).not.toBeChecked();
+  expect(recognition).toHaveBeenCalledTimes(1);
+  expect(periods).toHaveBeenCalledTimes(2);
+  expect(confirm).not.toHaveBeenCalled();
+});
+
 it('shows date-based suggestions and period states without assigning a period', async () => {
   periods.mockResolvedValue([
     { id: 'oct', period_key: '2026-10', series_id: 'e1', series_name: 'Monthly bill',
