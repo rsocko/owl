@@ -62,7 +62,7 @@
 .correspondent-detail-header h1 { font-size: clamp(1.45rem, 2vw, 1.8rem); line-height: 1.2; overflow-wrap: anywhere; }
 .correspondent-detail-header p { margin: .25rem 0 0; }
 .correspondent-detail-header .correspondents-links { align-items: center; gap: .75rem; }
-.correspondent-detail :is(#correspondent-series, #correspondent-attention, #correspondent-relationships, #correspondent-settings, #correspondent-decision, .correspondent-analysis, .proposal-review) { scroll-margin-top: calc(var(--topnav-height) + 16px); }
+.correspondent-detail :is(#correspondent-series, #correspondent-attention, #correspondent-relationships, #correspondent-settings, .correspondent-analysis, .proposal-review) { scroll-margin-top: calc(var(--topnav-height) + 16px); }
 .correspondent-title { display: flex; align-items: center; gap: .55rem; }
 .correspondent-overview { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); margin-top: 1.25rem; border: 1px solid var(--border); border-radius: .65rem; background: var(--card); overflow: hidden; }
 .correspondent-detail .correspondent-overview { margin-top: .75rem; }
@@ -127,6 +127,8 @@
 .correspondent-settings-dialog-hint { margin: .5rem 0 0; font-size: .82rem; }
 .correspondent-settings-dialog .correspondent-settings-editor { margin-top: .75rem; padding: 0; border: 0; }
 .correspondent-settings-dialog .correspondent-settings-heading h2 { display: none; }
+.correspondent-settings-dialog .correspondent-lifecycle { margin-top: 1rem; padding: 1.25rem 0 0; border: 0; border-top: 1px solid var(--border); border-radius: 0; background: transparent; }
+.correspondent-settings-dialog .correspondent-lifecycle h3 { margin: 0 0 .5rem; font-size: 1rem; }
 .correspondent-settings-editor form { max-width: 46rem; margin-top: .75rem; }
 .correspondent-settings-editor fieldset { display: grid; gap: .75rem; min-width: 0; margin: .75rem 0; padding: 0; border: 0; }
 .correspondent-settings-editor legend { margin-bottom: .5rem; font-weight: 700; }
