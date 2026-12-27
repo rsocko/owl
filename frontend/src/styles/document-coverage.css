@@ -101,6 +101,10 @@
 .series-policy-boundary span { color: var(--accent); font-size: .62rem; font-weight: 800; }
 .series-coverage-periods { margin-top: 1.5rem; }
 .series-coverage-periods > p { color: var(--text-muted); line-height: 1.5; }
+.series-missing-summary { margin-top: 1rem; padding: .8rem 1rem; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .65rem 1rem; border: 1px solid color-mix(in srgb, var(--danger) 32%, var(--border)); border-radius: var(--radius-sm); background: color-mix(in srgb, var(--danger-bg) 72%, var(--card)); }
+.series-missing-summary > strong { color: var(--text); font-weight: 750; }
+.series-missing-summary > div { min-width: 0; display: flex; flex-wrap: wrap; align-items: center; gap: .65rem; color: var(--text); }
+.series-missing-summary b { color: var(--text); font-variant-numeric: tabular-nums; }
 .series-detail-navigation { display: flex; flex-wrap: wrap; align-items: end; gap: .75rem 1.5rem; }
 .series-detail-navigation label, .series-timeline-filter { display: grid; gap: .35rem; font-size: .8rem; font-weight: 700; }
 .series-detail-navigation select, .series-timeline-filter select { padding: .5rem; color: var(--text); background: var(--card); border: 1px solid var(--border); border-radius: .4rem; font: inherit; }
