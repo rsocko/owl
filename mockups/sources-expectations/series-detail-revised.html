@@ -1,0 +1,242 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Series detail - design mockup</title>
+<style>
+  :root { color-scheme: light; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; color: #1a1d2e; background: #f5f6fa; }
+  * { box-sizing: border-box; }
+  body { margin: 0; font-size: 14px; line-height: 1.45; }
+  button, select, input { font: inherit; }
+  button, select, summary { cursor: pointer; }
+  button:focus-visible, select:focus-visible, input:focus-visible, summary:focus-visible, a:focus-visible { outline: 3px solid #72b4e5; outline-offset: 3px; }
+  button { color: #26364f; background: white; border: 1px solid #cfd7e3; border-radius: 6px; padding: 8px 12px; }
+  button:hover:not(:disabled) { background: #f3f7fb; }
+  button:disabled { color: #9299a6; cursor: not-allowed; }
+  a { color: #176ea8; text-underline-offset: 3px; }
+  .demo { padding: 9px 24px; text-align: center; background: #e8f2fb; color: #254c6c; font-size: 12px; }
+  main { max-width: 1220px; margin: auto; padding: 24px 24px 80px; }
+  .nav { display: flex; flex-wrap: wrap; gap: 20px; font-size: 13px; }
+  .page-head { display: flex; justify-content: space-between; align-items: start; gap: 16px; margin: 25px 0 24px; }
+  h1, h2, h3, p { margin: 0; }
+  h1 { font-size: 25px; line-height: 1.2; }
+  h2 { font-size: 18px; }
+  h3 { font-size: 14px; }
+  .subtle { color: #596679; }
+  .page-head p { margin-top: 5px; }
+  .primary { color: white; background: #247db8; border-color: #247db8; font-weight: 600; }
+  .primary:hover:not(:disabled) { background: #176b9f; }
+  .section-heading { display: flex; align-items: end; justify-content: space-between; gap: 18px; margin-bottom: 14px; }
+  .section-heading p { margin-top: 4px; }
+  .review-link { white-space: nowrap; font-size: 13px; }
+  .review-prompts { display: flex; flex-wrap: wrap; gap: 10px; margin: 0 0 20px; }
+  .review-prompt { display: flex; gap: 12px; align-items: center; padding: 10px 12px; border: 1px solid #c9d9e8; border-radius: 6px; background: #f0f7fd; }
+  .review-prompt div { display: grid; gap: 2px; }
+  .review-prompt small { color: #435a70; }
+  .review-prompt button, .review-prompt a { padding: 6px 10px; border: 1px solid #9dbed7; border-radius: 6px; background: white; color: #176ea8; font-weight: 600; text-decoration: none; }
+  .controls { display: flex; justify-content: space-between; align-items: end; gap: 12px; margin-bottom: 12px; }
+  .filter { display: grid; gap: 5px; font-size: 12px; font-weight: 600; }
+  select { min-width: 180px; padding: 8px 32px 8px 10px; background: white; border: 1px solid #cfd7e3; border-radius: 6px; color: #1a1d2e; }
+  .card { background: white; border: 1px solid #dce1e8; border-radius: 10px; overflow: hidden; }
+  .window { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 16px 18px; border-bottom: 1px solid #e0e3ea; }
+  .window strong { display: block; font-size: 15px; }
+  .window small { color: #596679; }
+  .window-actions { display: flex; gap: 8px; }
+  .track { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); padding: 20px 18px 44px; }
+  .marker { padding: 0 8px 16px; position: relative; border: 0; border-radius: 0; text-align: left; min-width: 0; }
+  .marker:hover:not(:disabled) { background: #f7faff; }
+  .marker::before { content: ""; height: 4px; background: #36b971; position: absolute; bottom: 0; left: 0; right: 0; }
+  .marker.missing::before { background: #e45b50; }
+  .marker::after { content: ""; width: 10px; height: 10px; border: 2px solid white; box-shadow: 0 0 0 1px #288bc9; background: #36b971; border-radius: 50%; position: absolute; bottom: -5px; left: 8px; }
+  .marker.missing::after { background: #e45b50; }
+  .marker strong, .marker span { display: block; }
+  .marker span { color: #596679; font-size: 12px; }
+  .marker .attention { position: absolute; top: calc(100% + 10px); left: 8px; color: #945400; font-weight: 600; white-space: nowrap; }
+  .selection { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 10px; padding: 12px 18px; background: #f5f8fc; border-top: 1px solid #e0e3ea; border-bottom: 1px solid #e0e3ea; }
+  .selection-info { display: flex; align-items: baseline; flex-wrap: wrap; gap: 10px; }
+  .selection-info span { color: #596679; font-size: 12px; }
+  .actions { display: flex; flex-wrap: wrap; gap: 8px; }
+  .actions button { padding: 6px 10px; font-size: 12px; }
+  .rows { padding: 0 18px; }
+  .period { display: grid; grid-template-columns: 150px minmax(0, 1fr) auto; gap: 18px; padding: 18px 0; border-bottom: 1px solid #e0e3ea; scroll-margin-top: 12px; }
+  .period:last-child { border-bottom: 0; }
+  .period-date { display: grid; justify-items: start; align-content: start; gap: 6px; }
+  .period-date small { color: #596679; }
+  .status { padding: 3px 8px; border-radius: 999px; font-size: 11px; font-weight: 700; color: #17603d; background: #e1f5e9; }
+  .status.missing { color: #a2372e; background: #fceae8; }
+  .document { display: flex; min-width: 0; align-items: start; gap: 12px; }
+  .document input { margin-top: 4px; accent-color: #247db8; width: 16px; height: 16px; flex: none; }
+  .thumb { width: 64px; height: 82px; flex: none; display: grid; align-content: center; gap: 5px; padding: 9px; background: #f7f8fa; border: 1px solid #d5dce7; border-radius: 3px; }
+  .thumb i { display: block; height: 3px; background: #cbd6e1; }
+  .thumb i:nth-child(2) { width: 62%; background: #8db4d0; }
+  .thumb i:nth-child(4) { width: 75%; }
+  .doc-copy { min-width: 0; overflow-wrap: anywhere; }
+  .document .doc-copy { flex: 1; }
+  .doc-copy strong { display: block; }
+  .doc-copy small { display: block; margin-top: 3px; color: #596679; font-size: 12px; }
+  .tags { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 8px; }
+  .tag { padding: 2px 8px; border-radius: 4px; font-size: 11px; font-weight: 600; background: #e6f0fc; color: #285d91; }
+  .tag.purple { background: #f1eafd; color: #684493; }
+  .flag { background: #fff3da; color: #805000; }
+  .doc-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; align-self: flex-start; gap: 6px; margin-left: auto; }
+  .doc-actions button { display: inline-flex; align-items: center; gap: 5px; padding: 6px 8px; font-size: 12px; color: #815000; background: #fff8e9; border-color: #e2c99e; }
+  .doc-actions svg { width: 14px; height: 14px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+  .period-action { align-self: start; white-space: nowrap; font-size: 12px; }
+  .empty { color: #596679; }
+  .empty strong { color: #35445a; }
+  .empty button { margin-top: 7px; padding: 5px 9px; font-size: 12px; }
+  .under { margin-top: 30px; }
+  .under > p { margin-top: 4px; color: #596679; }
+  .review-row { display: flex; gap: 12px; align-items: center; margin-top: 12px; padding: 14px 16px; background: white; border: 1px solid #dce1e8; border-radius: 8px; }
+  .review-row .doc-copy { flex: 1; }
+  details { margin-top: 28px; border-top: 1px solid #dce1e8; padding-top: 18px; }
+  summary { font-size: 15px; font-weight: 650; }
+  details p { margin: 9px 0; color: #596679; }
+  .mock-message { margin-top: 16px; color: #596679; font-size: 12px; }
+  dialog { width: min(440px, 90vw); border: 1px solid #cfd7e3; border-radius: 10px; padding: 22px; color: #1a1d2e; }
+  dialog::backdrop { background: #14223988; }
+  dialog p { margin: 10px 0 20px; }
+  @media (max-width: 950px) {
+    .document { flex-wrap: wrap; }
+    .document .doc-actions { flex-basis: 100%; justify-content: flex-start; margin-left: 92px; }
+  }
+  @media (max-width: 700px) {
+    main { padding: 18px 14px 60px; }
+    .section-heading, .controls, .window { align-items: start; flex-direction: column; }
+    .track { overflow-x: auto; grid-template-columns: repeat(6, minmax(110px, 1fr)); }
+    .period { grid-template-columns: 1fr auto; gap: 12px; }
+    .period-date { grid-column: 1 / -1; display: flex; align-items: center; flex-wrap: wrap; }
+    .period-action { white-space: normal; }
+    .review-row { flex-wrap: wrap; }
+  }
+</style>
+</head>
+<body>
+<div class="demo"><a href="../index.html">All OWL mockups</a> · Interactive design mockup · fictional documents · no changes are saved</div>
+<main>
+  <nav class="nav" aria-label="Series navigation"><a href="#top">← All series</a><a href="#top">Correspondent workspace</a></nav>
+  <header id="top" class="page-head">
+    <div><h1>Credit card statements</h1><p class="subtle">Statement series · Example Bank</p></div>
+    <button type="button" data-demo="Series settings">Series settings</button>
+  </header>
+
+  <section aria-labelledby="coverage-title">
+    <div class="section-heading"><div><h2 id="coverage-title">Coverage timeline</h2><p class="subtle">Review coverage by period, or select documents to manage membership.</p></div></div>
+    <div class="review-prompts" aria-label="Series review actions">
+      <div class="review-prompt"><div><strong>1 member needs period review</strong><small>Check the covered dates</small></div><a href="#period-review">Review member</a></div>
+      <div class="review-prompt"><div><strong>Review document titles</strong><small>Check suggested changes</small></div><button type="button" id="open-titles">Review titles</button></div>
+    </div>
+    <div class="controls">
+      <label class="filter">Show periods
+        <select id="filter"><option value="all">All periods</option><option value="missing">Missing</option><option value="received">Received</option></select>
+      </label>
+    </div>
+    <div class="card">
+      <div class="window">
+        <div><strong id="window-title">Jul – Dec 2026</strong><small>Evaluated Dec 27, 2026</small></div>
+        <div class="window-actions"><button type="button" id="earlier">Earlier periods</button><button type="button" id="later" disabled>Later periods</button></div>
+      </div>
+      <div class="track" id="track" aria-label="Coverage periods"></div>
+      <div class="selection">
+        <div class="selection-info"><strong id="selection-count" aria-live="polite">0 documents selected</strong><span>Selection stays across period pages</span><button type="button" id="clear" disabled>Clear</button></div>
+        <div class="actions"><button type="button" class="member-action" disabled data-demo="Split selected documents">Split selected</button><button type="button" class="member-action" disabled data-demo="Move selected documents">Move selected</button><button type="button" class="member-action" disabled data-demo="Remove selected documents">Remove selected</button></div>
+      </div>
+      <div class="rows" id="rows"></div>
+    </div>
+    <p class="mock-message">Membership and period coverage are separate. Membership changes would be reviewed before applying. Document review buttons shown here are illustrative.</p>
+  </section>
+
+  <section class="under" id="period-review" aria-labelledby="period-review-title">
+    <h2 id="period-review-title">Members needing period review</h2>
+    <p>These documents are already in the series but need a period decision.</p>
+    <div class="review-row">
+      <input type="checkbox" class="member-select" value="unassigned" aria-label="Select November statement">
+      <div class="thumb" aria-label="Illustrative document thumbnail"><i></i><i></i><i></i><i></i></div>
+      <div class="doc-copy"><strong>November statement</strong><small>Possible November match · based on document date · not assigned</small><div class="tags"><span class="tag">Finance</span><span class="tag purple">Credit card</span></div></div>
+      <button type="button" data-demo="Review period assignment">Review period</button>
+    </div>
+  </section>
+
+  <details>
+    <summary>Add documents from this correspondent</summary>
+    <p>Choose documents not already assigned to a reviewed series. Adding them makes them series members; it does not confirm a period.</p>
+    <div class="review-row"><input type="checkbox" aria-label="Select December document for adding"><div class="doc-copy"><strong>December document</strong><small>Dec 6, 2026 · Statement · not in a reviewed series</small><div class="tags"><span class="tag">Finance</span></div></div><button type="button" data-demo="View document">View</button></div>
+    <p><button class="primary" type="button" data-demo="Add selected documents">Add selected documents</button></p>
+  </details>
+</main>
+<dialog id="dialog" aria-labelledby="dialog-title">
+  <h2 id="dialog-title"></h2><p>This is a visual mockup. No documents or series are changed.</p>
+  <form method="dialog"><button>Close</button></form>
+</dialog>
+<dialog id="titles-dialog" aria-labelledby="titles-dialog-title">
+  <h2 id="titles-dialog-title">Review document titles</h2>
+  <p>Illustrative title review. Existing titles are not changed automatically.</p>
+  <p><strong>Current:</strong> Oct credit card statement<br><strong>Suggested:</strong> 2026-10 - Credit card statement</p>
+  <form method="dialog"><button>Close</button></form>
+</dialog>
+<script>
+  const pages = [
+    { title: 'Jan – Jun 2026', months: ['Jan','Feb','Mar','Apr','May','Jun'], year: '2026', start: 1 },
+    { title: 'Jul – Dec 2026', months: ['Jul','Aug','Sep','Oct','Nov','Dec'], year: '2026', start: 7 }
+  ];
+  let page = 1;
+  const selected = new Set();
+  const track = document.querySelector('#track');
+  const rows = document.querySelector('#rows');
+  const filter = document.querySelector('#filter');
+  const dialog = document.querySelector('#dialog');
+  const thumb = '<span class="thumb" aria-hidden="true"><i></i><i></i><i></i><i></i></span>';
+  function updateSelection() {
+    document.querySelector('#selection-count').textContent = `${selected.size} document${selected.size === 1 ? '' : 's'} selected`;
+    document.querySelector('#clear').disabled = selected.size === 0;
+    document.querySelectorAll('.member-action').forEach(button => button.disabled = selected.size === 0);
+    document.querySelectorAll('.member-select').forEach(input => input.checked = selected.has(input.value));
+  }
+  function render() {
+    const data = pages[page];
+    document.querySelector('#window-title').textContent = data.title;
+    document.querySelector('#earlier').disabled = page === 0;
+    document.querySelector('#later').disabled = page === pages.length - 1;
+    track.innerHTML = '';
+    rows.innerHTML = '';
+    data.months.forEach((month, index) => {
+      const monthNumber = data.start + index;
+      const key = `${data.year}-${String(monthNumber).padStart(2, '0')}`;
+      const missing = page === 1 && index >= 4;
+      const marker = document.createElement('button');
+      marker.type = 'button'; marker.className = `marker${missing ? ' missing' : ''}`;
+      marker.innerHTML = `<strong>${month}</strong><span>${missing ? 'Missing' : 'Received'}</span>${missing && index === 4 ? '<span class="attention">Possible match · review</span>' : ''}`;
+      marker.addEventListener('click', () => document.getElementById(`period-${key}`)?.scrollIntoView({ behavior: 'smooth', block: 'center' }));
+      track.append(marker);
+      if ((filter.value === 'missing' && !missing) || (filter.value === 'received' && missing)) return;
+      const row = document.createElement('article');
+      row.className = 'period'; row.id = `period-${key}`;
+      row.innerHTML = `<div class="period-date"><strong>${key}</strong><span class="status${missing ? ' missing' : ''}">${missing ? 'Missing' : 'Received'}</span><small>Expected ${month} 6 – 13</small></div>
+        ${missing && index === 4 ? `<div class="document"><input type="checkbox" class="member-select" value="unassigned" aria-label="Select November statement">${thumb}<div class="doc-copy"><strong>November statement</strong><small>Possible match · not assigned · #10351</small><small>Document date: Nov 6, 2026 · Within expected window</small><div class="tags"><span class="tag">Finance</span><span class="tag purple">Credit card</span></div></div><div class="doc-actions"><button type="button" data-demo="Review suggested period">Review suggestion</button></div></div>`
+          : missing ? `<div class="empty"><strong>No confirmed document</strong><br>No match suggested.</div>`
+          : `<div class="document"><input type="checkbox" class="member-select" value="${key}" aria-label="Select ${month} statement">${thumb}<div class="doc-copy"><strong>${month} credit card statement</strong><small>#${10340 + monthNumber}</small><small>Document date: ${month} 6, 2026 · Within expected window</small><div class="tags"><span class="tag">Finance</span><span class="tag purple">Credit card</span></div></div>${monthNumber === 10 ? '<div class="doc-actions"><button type="button" aria-label="Review suggested title" data-demo="Review suggested title"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 20h9M16.5 3.5a2.1 2.1 0 0 1 3 3L8 18l-4 1 1-4Z"/></svg>Title</button><button type="button" aria-label="Review 2 unresolved actions" data-demo="Review unresolved actions"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6h11M9 12h11M9 18h11M4 6l1 1 2-2M4 12l1 1 2-2M4 18l1 1 2-2"/></svg>2 actions</button><button type="button" aria-label="Review OCR issue" data-demo="Review OCR issue"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 8V5a1 1 0 0 1 1-1h3M16 4h3a1 1 0 0 1 1 1v3M20 16v3a1 1 0 0 1-1 1h-3M8 20H5a1 1 0 0 1-1-1v-3M4 12h16"/></svg>OCR</button></div>' : ''}</div>`}
+        <button type="button" class="period-action" data-demo="Inspect ${key}">Inspect period</button>`;
+      rows.append(row);
+    });
+    updateSelection();
+  }
+  document.addEventListener('change', event => {
+    if (event.target.matches('.member-select')) {
+      if (event.target.checked) selected.add(event.target.value); else selected.delete(event.target.value);
+      updateSelection();
+    }
+  });
+  document.addEventListener('click', event => {
+    const button = event.target.closest('[data-demo]');
+    if (button) { document.querySelector('#dialog-title').textContent = button.dataset.demo; dialog.showModal(); }
+  });
+  document.querySelector('#earlier').addEventListener('click', () => { page = 0; render(); });
+  document.querySelector('#later').addEventListener('click', () => { page = 1; render(); });
+  document.querySelector('#clear').addEventListener('click', () => { selected.clear(); updateSelection(); });
+  document.querySelector('#open-titles').addEventListener('click', () => { document.querySelector('#titles-dialog').showModal(); });
+  filter.addEventListener('change', render);
+  render();
+</script>
+</body>
+</html>

@@ -1,5 +1,5 @@
 import { ChevronLeft, ChevronRight, ExternalLink, X } from 'lucide-react';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { endpoints } from '../lib/api';
 import { formatDocumentCurrency } from '../lib/currency';
 import { formatDate, type SourceDocument } from '../lib/documentSources';
@@ -15,7 +15,7 @@ export function SourceDocumentAmount({ document }: { document: SourceDocument })
 }
 
 export function SourceDocumentList({
-  documents, selected, onToggle, onPreview, getStatus, disabled,
+  documents, selected, onToggle, onPreview, getStatus, disabled, renderTags,
 }: {
   documents: SourceDocument[];
   selected?: number[];
@@ -23,6 +23,7 @@ export function SourceDocumentList({
   onPreview: (document: SourceDocument) => void;
   getStatus?: (document: SourceDocument) => string | undefined;
   disabled?: boolean;
+  renderTags?: (document: SourceDocument) => ReactNode;
 }) {
   return (
     <div className="source-document-list">
@@ -40,7 +41,7 @@ export function SourceDocumentList({
             <strong>{document.title}</strong>
             <small>{formatDate(document.created)} · {document.document_type ?? 'Unknown document type'}</small>
             {document.document_amount != null ? <small><SourceDocumentAmount document={document} /></small> : null}
-            {document.tags.length ? <small>{document.tags.join(' · ')}</small> : null}
+            {renderTags ? renderTags(document) : document.tags.length ? <small>{document.tags.join(' · ')}</small> : null}
             <small>{document.account_identifier_display && document.account_identifier_source !== 'extraction_failed'
               ? `Account ${document.account_identifier_display} · ${document.account_identifier_source === 'extracted' ? 'from existing OCR' : document.account_identifier_source === 'stored' ? 'stored metadata' : 'source unspecified'}`
               : 'Account unresolved'} · Paperless #{document.id}</small>
