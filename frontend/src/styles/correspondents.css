@@ -134,6 +134,7 @@
 .correspondent-settings-editor legend { margin-bottom: .5rem; font-weight: 700; }
 .correspondent-settings-editor label:not(.correspondent-settings-check) { display: grid; gap: .3rem; font-size: .85rem; font-weight: 700; }
 .correspondent-settings-editor input:not([type="checkbox"]), .correspondent-settings-editor select { min-height: 2.4rem; width: 100%; padding: .5rem; border: 1px solid var(--border); border-radius: .4rem; color: var(--text); background: var(--card); font: inherit; }
+.correspondent-settings-editor textarea { width: 100%; }
 .correspondent-settings-check, .correspondent-icon-choice { display: flex; align-items: center; flex-wrap: wrap; gap: .5rem; }
 .correspondent-icon-picker { max-width: 100%; }
 .correspondent-lifecycle { margin-top: 1.25rem; padding: 1rem 1.15rem; border: 1px solid var(--border); border-radius: .65rem; background: var(--card); }
