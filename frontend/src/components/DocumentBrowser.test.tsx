@@ -29,7 +29,8 @@ vi.mock('../lib/api', () => ({
     currencySettings: { get: vi.fn(), update: vi.fn() },
     documentViews: { browseCatalog: vi.fn(), browseDocuments: vi.fn(), browseIndicators: vi.fn(), browseGroupingValues: vi.fn(), groups: vi.fn(), saveGroups: vi.fn(), previewView: vi.fn(), createView: vi.fn(), updateView: vi.fn() },
     ocrQuality: { indicators: vi.fn() },
-    documentSources: { series: vi.fn() },
+    documentSources: { series: vi.fn(), addSeriesMembers: vi.fn() },
+    intake: { documentSuggestions: vi.fn(), documentCore: vi.fn(), refresh: vi.fn() },
     documents: { thumbnailUrl: (id: number) => `/thumb/${id}` },
   },
 }));
@@ -47,6 +48,10 @@ describe('DocumentBrowser', () => {
     vi.mocked(endpoints.ocrQuality.indicators).mockResolvedValue({ assessments: [] });
     vi.mocked(endpoints.documentViews.browseGroupingValues).mockResolvedValue({ values: {} });
     vi.mocked(endpoints.documentSources.series).mockResolvedValue([]);
+    vi.mocked(endpoints.documentSources.addSeriesMembers).mockResolvedValue({} as never);
+    vi.mocked(endpoints.intake.documentSuggestions).mockResolvedValue({});
+    vi.mocked(endpoints.intake.documentCore).mockResolvedValue({ document: { modified: '2025-01-01T00:00:00Z' } });
+    vi.mocked(endpoints.intake.refresh).mockResolvedValue({});
     vi.mocked(endpoints.documentViews.browseDocuments).mockResolvedValue({
       results: [{ id: 42, title: 'Bill', correspondent: 3 }], count: 21, next_page: 2,
     });
@@ -110,6 +115,41 @@ describe('DocumentBrowser', () => {
     await waitFor(() => expect(endpoints.documentViews.browseDocuments).toHaveBeenLastCalledWith('saved_view=7&search=electric'));
     fireEvent.click(screen.getByRole('button', { name: 'Next' }));
     await waitFor(() => expect(endpoints.documentViews.browseDocuments).toHaveBeenLastCalledWith('saved_view=7&search=electric&page=2'));
+  });
+
+  it('selects only the current list page and assigns its documents to a reviewed series', async () => {
+    vi.mocked(endpoints.documentViews.browseDocuments).mockResolvedValue({
+      results: [
+        { id: 42, title: 'Bill', correspondent: 3 },
+        { id: 43, title: 'Statement', correspondent: 3 },
+      ], count: 21, next_page: 2,
+    });
+    vi.mocked(endpoints.documentSources.series).mockResolvedValue([{
+      id: 'series-1', name: 'Checking', source_correspondent_id: 3, kind: 'statement',
+      document_ids: [], membership_revision: 1, created_at: '', updated_at: '',
+    }]);
+    render(<MemoryRouter><DocumentBrowser /></MemoryRouter>);
+    fireEvent.click(await screen.findByRole('button', { name: 'List view' }));
+    expect(await screen.findByRole('checkbox', { name: 'Select Bill' })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Select page' }));
+    expect(await screen.findByRole('combobox', { name: 'Assign selected documents to series' })).toHaveValue('');
+    fireEvent.change(screen.getByRole('combobox', { name: 'Assign selected documents to series' }), { target: { value: 'series-1' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Assign series' }));
+    await waitFor(() => expect(endpoints.documentSources.addSeriesMembers).toHaveBeenCalledWith('series-1', [42, 43]));
+    expect(await screen.findByRole('status')).toHaveTextContent('Added 2 documents to Checking.');
+  });
+
+  it('runs metadata and action analysis separately for selected list documents', async () => {
+    render(<MemoryRouter><DocumentBrowser /></MemoryRouter>);
+    fireEvent.click(await screen.findByRole('button', { name: 'List view' }));
+    fireEvent.click(await screen.findByRole('checkbox', { name: 'Select Bill' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Analyze metadata' }));
+    await waitFor(() => expect(endpoints.intake.documentSuggestions).toHaveBeenCalledWith(42, true));
+    expect(await screen.findByRole('status')).toHaveTextContent('Review suggestions in each document; no metadata was changed.');
+    fireEvent.click(screen.getByRole('button', { name: 'Analyze actions' }));
+    await waitFor(() => expect(endpoints.intake.documentCore).toHaveBeenCalledWith(42));
+    await waitFor(() => expect(endpoints.intake.refresh).toHaveBeenCalledWith(42, '2025-01-01T00:00:00Z', false));
+    expect(await screen.findByRole('status')).toHaveTextContent('Action analysis completed for 1 document.');
   });
 
   it('keeps the series filter visible and prevents saving it as a Paperless view', async () => {
