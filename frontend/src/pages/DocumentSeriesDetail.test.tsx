@@ -421,7 +421,14 @@ describe('DocumentSeriesDetail', () => {
       <Route path="/coverage/series/:seriesId" element={<DocumentSeriesDetail />} />
     </Routes></MemoryRouter>);
 
-    const missingSummary = await screen.findByRole('region', { name: 'Missing periods' });
+    const missingSummary = await screen.findByRole('group', { name: 'Missing periods' });
+    expect(missingSummary).toHaveClass('series-review-prompt--danger');
+    expect(missingSummary.parentElement).toHaveClass('series-review-prompts');
+    expect(screen.getByRole('group', { name: 'Members needing period review' }).parentElement).toBe(missingSummary.parentElement);
+    expect(screen.getByRole('group', { name: 'Document titles' }).parentElement).toBe(missingSummary.parentElement);
+    await waitFor(() => expect(screen.getByRole('group', { name: 'Members needing period review' }))
+      .toHaveClass('series-review-prompt--success'));
+    expect(screen.getByRole('group', { name: 'Document titles' })).toHaveClass('series-review-prompt--neutral');
     expect(missingSummary).toHaveTextContent(/1 missing period in the last three years/);
     fireEvent.click(screen.getByRole('button', { name: /Jump to oldest missing/ }));
     await waitFor(() => expect(mocks.periods).toHaveBeenCalledWith(
@@ -660,7 +667,7 @@ describe('DocumentSeriesDetail', () => {
     render(<MemoryRouter initialEntries={['/coverage/series/series-a']}><Routes>
       <Route path="/coverage/series/:seriesId" element={<DocumentSeriesDetail />} />
     </Routes></MemoryRouter>);
-    const missingSummary = await screen.findByRole('region', { name: 'Missing periods' });
+    const missingSummary = await screen.findByRole('group', { name: 'Missing periods' });
     expect(missingSummary).toHaveTextContent(/1 missing period in the last three years/);
     fireEvent.click(await screen.findByRole('button', { name: 'Inspect period 2026-01' }));
     fireEvent.click(screen.getByText('Other period actions and evidence'));
