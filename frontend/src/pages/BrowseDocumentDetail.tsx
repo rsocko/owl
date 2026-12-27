@@ -9,6 +9,7 @@ import useUnsavedWorkspaceWarning from '../components/document-workspace/useUnsa
 import DocumentActionsTab from '../components/document-workspace/tabs/DocumentActionsTab';
 import DocumentOcrTab from '../components/document-workspace/tabs/DocumentOcrTab';
 import DocumentRelatedTab from '../components/document-workspace/tabs/DocumentRelatedTab';
+import DocumentInvestigationTab from '../components/document-workspace/tabs/DocumentInvestigationTab';
 import DocumentRelationshipsPanel from '../components/DocumentRelationshipsPanel';
 import { WorkspaceNavigationContext } from '../components/document-workspace/WorkspaceNavigationGuard';
 import DocumentNotesHistory from '../components/DocumentNotesHistory';
@@ -20,7 +21,7 @@ import '../styles/document-browser.css';
 import '../styles/document-workspace.css';
 import '../styles/document-workspace-inbox.css';
 
-type Tab = 'details' | 'actions' | 'related' | 'notes' | 'history' | 'ocr';
+type Tab = 'details' | 'actions' | 'related' | 'investigation' | 'notes' | 'history' | 'ocr';
 type Navigation = { previous: boolean; next: boolean; onPrevious: () => void; onNext: () => void };
 type BrowsePage = { results: Array<{ id: number }>; next_page: number | null };
 type NavigationError = { kind: 'missing' | 'empty-page' } | { kind: 'failed'; message: string; direction?: -1 | 1 };
@@ -50,7 +51,9 @@ export function BrowseDocument({ documentId, embedded = false, onDirtyChange, na
   );
   const [tab, setTab] = useState<Tab>(() => {
     const params = new URLSearchParams(location.search);
-    return params.get('reviewPayment') === '1' ? 'actions' : params.get('tab') === 'related' ? 'related' : 'details';
+    return params.get('reviewPayment') === '1' ? 'actions'
+      : params.get('tab') === 'related' ? 'related'
+        : params.get('tab') === 'investigation' ? 'investigation' : 'details';
   });
   const [detailsDirty, setDetailsDirty] = useState(false);
   const [actionDirty, setActionDirty] = useState(false);
@@ -129,6 +132,15 @@ export function BrowseDocument({ documentId, embedded = false, onDirtyChange, na
       setActionsLoading(false);
     }
   }, [documentId]);
+
+  const changeTab = useCallback((value: string) => {
+    if ((detailsDirty || actionDirty || noteDirty || busy) && value !== tab) {
+      setMessage('Save or discard your changes before switching tabs.');
+      return;
+    }
+    setMessage('');
+    setTab(value as Tab);
+  }, [detailsDirty, actionDirty, noteDirty, busy, tab]);
 
   useEffect(() => { void loadCore(); void loadActions(); }, [loadCore, loadActions]);
 
@@ -231,14 +243,7 @@ export function BrowseDocument({ documentId, embedded = false, onDirtyChange, na
         setMessage('');
         setTab('actions');
       }}
-      onTabChange={(value) => {
-        if ((detailsDirty || actionDirty || noteDirty || busy) && value !== tab) {
-          setMessage('Save or discard your changes before switching tabs.');
-          return;
-        }
-        setMessage('');
-        setTab(value as Tab);
-      }}
+      onTabChange={changeTab}
       previewUrl={`${core.preview_url || endpoints.documents.previewUrl(documentId)}#page=1&view=FitH`}
       headerActions={controls || core.paperless_url ? <>
         {controls ? <div className="browser-detail-navigation">
@@ -265,7 +270,7 @@ export function BrowseDocument({ documentId, embedded = false, onDirtyChange, na
         </div> : null}
         {core.paperless_url ? <a className="btn" href={core.paperless_url} target="_blank" rel="noreferrer">Open in Paperless</a> : null}
       </> : undefined}
-      tabs={[{ key: 'details', label: 'Details' }, { key: 'actions', label: 'Actions' }, { key: 'related', label: 'Related' }, { key: 'notes', label: 'Notes' }, { key: 'history', label: 'History' }, ocrTab(ocr.assessment)]}
+      tabs={[{ key: 'details', label: 'Details' }, { key: 'actions', label: 'Actions' }, { key: 'related', label: 'Related' }, { key: 'investigation', label: 'Investigate' }, { key: 'notes', label: 'Notes' }, { key: 'history', label: 'History' }, ocrTab(ocr.assessment)]}
     >
       {tab === 'details' ? <DocumentDetailsEditor documentId={documentId} onDirtyChange={setDetailsDirty}
         onSaved={() => void loadCore()} onSaveAndNext={controls ? () => setAdvanceAfterSave(true) : undefined}
@@ -293,6 +298,9 @@ export function BrowseDocument({ documentId, embedded = false, onDirtyChange, na
       {tab === 'notes' ? <DocumentNotesHistory documentId={documentId} mode="notes" onDirtyChange={setNoteDirty} /> : null}
       {tab === 'history' ? <DocumentNotesHistory documentId={documentId} mode="history" /> : null}
       {tab === 'ocr' ? <DocumentOcrTab documentId={documentId} state={ocr} inspectHref={`/ocr-quality/documents/${documentId}`} /> : null}
+      <div hidden={tab !== 'investigation'}>
+        <DocumentInvestigationTab documentId={documentId} onOpenActions={() => changeTab('actions')} />
+      </div>
     </DocumentWorkspaceDocumentView>
   </div>;
 }
