@@ -114,6 +114,11 @@ curl -X PUT http://service-005.example.invalid/api/statements/providers/chase-vi
 
 ### Confirming a series period
 
+The Series list summarizes distinct obligations linked to its member documents.
+Settled, payment detected, and open are separate statuses; detected payment does
+not automatically complete the PAY action. A missing summary does not establish
+that a document has no payment due.
+
 Adding a document to a series does not assign it to a period. On the Series
 page, use **Review unassigned members**, or inspect a period and choose a
 series member. For monthly schedules, OWL also shows a possible period based
