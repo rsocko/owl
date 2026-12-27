@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import DocumentSeriesDetail from './DocumentSeriesDetail';
@@ -479,6 +479,49 @@ describe('DocumentSeriesDetail', () => {
     </Routes></MemoryRouter>);
     fireEvent.click(await screen.findByRole('button', { name: 'Inspect period 2026-01' }));
     expect(await screen.findByRole('dialog')).toHaveTextContent('Unmonitored');
+  });
+
+  it('shows loading placeholders for current and potential documents until the shared lookup completes', async () => {
+    let resolveDocuments!: (documents: object[]) => void;
+    mocks.documents.mockReturnValue(new Promise((resolve) => { resolveDocuments = resolve; }));
+    mocks.periods.mockResolvedValue([
+      { id: 'period-1', period_key: '2026-01', series_name: 'Monthly', due_start: '2026-01-01', due_end: '2026-01-31', state: 'fulfilled', fulfilled_document_id: 1, pending_document_id: 4, period_document_ids: [1] },
+    ]);
+    render(<MemoryRouter initialEntries={['/coverage/series/series-a']}><Routes>
+      <Route path="/coverage/series/:seriesId" element={<DocumentSeriesDetail />} />
+    </Routes></MemoryRouter>);
+    const periodRows = await screen.findByRole('list', { name: 'Period details' });
+    expect(within(periodRows).getByRole('status', { name: 'Loading document #1' })).toBeInTheDocument();
+    expect(within(periodRows).getByRole('status', { name: 'Loading document #4' })).toBeInTheDocument();
+    expect(within(periodRows).queryByText(/unavailable|not found/)).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Inspect period 2026-01' }));
+    const dialog = screen.getByRole('dialog', { name: /Period 2026-01/ });
+    expect(within(dialog).getByRole('status', { name: 'Loading document #1' })).toBeInTheDocument();
+    expect(within(dialog).getByRole('status', { name: 'Loading document #4' })).toBeInTheDocument();
+    expect(mocks.documents).toHaveBeenCalledTimes(1);
+    expect(mocks.documents).toHaveBeenCalledWith(42);
+    await act(async () => resolveDocuments([
+      { id: 1, title: 'January checking statement', created: '2026-01-31', tags: [] },
+    ]));
+    expect(within(periodRows).getByText('January checking statement')).toBeInTheDocument();
+    expect(within(periodRows).getByText('Document #4 not found in this source')).toBeInTheDocument();
+    expect(within(dialog).getByText('Document #4 not found in this source')).toBeInTheDocument();
+  });
+
+  it('reports a document lookup failure and allows retry', async () => {
+    mocks.documents.mockRejectedValueOnce(new Error('Paperless offline'));
+    mocks.periods.mockResolvedValue([
+      { id: 'period-1', period_key: '2026-01', series_name: 'Monthly', due_start: '2026-01-01', due_end: '2026-01-31', state: 'fulfilled', fulfilled_document_id: 1, period_document_ids: [1] },
+    ]);
+    render(<MemoryRouter initialEntries={['/coverage/series/series-a']}><Routes>
+      <Route path="/coverage/series/:seriesId" element={<DocumentSeriesDetail />} />
+    </Routes></MemoryRouter>);
+    expect(await screen.findByText(/Document details could not be loaded: Paperless offline/)).toBeInTheDocument();
+    expect(screen.getByText('Document #1 unavailable')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Retry document details' }));
+    expect(await within(screen.getByRole('list', { name: 'Period details' })).findByText('January checking statement')).toBeInTheDocument();
+    expect(screen.queryByText(/Document details could not be loaded/)).not.toBeInTheDocument();
+    expect(mocks.documents).toHaveBeenCalledTimes(2);
   });
 
   it('distinguishes current, associated and potential documents and preserves gaps when filtering', async () => {

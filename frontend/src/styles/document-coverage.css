@@ -153,6 +153,11 @@
 .series-period-evidence > div:not(.series-document-actions) { min-width: 0; flex: 1; display: grid; gap: .15rem; overflow-wrap: anywhere; }
 .series-period-evidence > input[type="checkbox"] { min-height: 0; margin: .25rem 0 0; }
 .series-period-evidence strong { font-size: .72rem; }
+.series-document-title-loading { display: block; width: min(14rem, 100%); padding: .15rem 0; }
+.series-document-title-loading .skeleton-line { margin: 0; }
+@media (prefers-reduced-motion: reduce) {
+  .series-document-title-loading .skeleton-line { animation: none; }
+}
 .series-period-evidence small { color: var(--text-muted); font-size: .62rem; line-height: 1.4; }
 .series-period-evidence small.series-date-within { color: color-mix(in srgb, var(--success) 40%, var(--text)); }
 .series-period-evidence small.series-date-outside { color: color-mix(in srgb, var(--warning) 40%, var(--text)); }
