@@ -1,0 +1,307 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Custom field layout concepts</title>
+  <script src="../mockup-nav.js" defer></script>
+  <style>
+    :root {
+      color-scheme: light;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      color: #182033;
+      background: #eef2f6;
+      --muted: #687386;
+      --border: #d8e0e9;
+      --accent: #1678b6;
+      --accent-soft: #e7f4fc;
+      --surface: #fff;
+    }
+    * { box-sizing: border-box; }
+    body { margin: 0; min-width: 320px; }
+    button, select { color: inherit; font: inherit; }
+    button { cursor: pointer; }
+    button:focus-visible, select:focus-visible, input:focus-visible {
+      outline: 3px solid rgb(22 120 182 / 25%);
+      outline-offset: 2px;
+    }
+    .page { width: min(1440px, 100% - 40px); margin: 0 auto; padding: 34px 0 70px; }
+    .intro { display: flex; align-items: end; justify-content: space-between; gap: 28px; margin-bottom: 25px; }
+    .eyebrow { margin: 0 0 8px; color: var(--accent); font-size: .74rem; font-weight: 800; letter-spacing: .09em; text-transform: uppercase; }
+    h1 { margin: 0; font-size: clamp(2rem, 4vw, 3rem); letter-spacing: -.045em; line-height: 1; }
+    .intro p:last-child { max-width: 620px; margin: 12px 0 0; color: var(--muted); line-height: 1.55; }
+    .scope-switch { display: flex; gap: 5px; padding: 5px; border: 1px solid var(--border); border-radius: 10px; background: var(--surface); }
+    .scope-switch button { border: 0; border-radius: 7px; padding: 10px 13px; color: var(--muted); background: transparent; font-size: .82rem; font-weight: 750; }
+    .scope-switch button[aria-selected="true"] { color: white; background: #182033; }
+    .stage { overflow: hidden; border: 1px solid #c4cfdb; border-radius: 16px; background: var(--surface); box-shadow: 0 18px 50px rgb(26 45 70 / 12%); }
+    .stage-header { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 16px 20px; border-bottom: 1px solid var(--border); background: #f8fafc; }
+    .crumb { color: var(--muted); font-size: .78rem; font-weight: 650; }
+    .stage-header strong { color: #182033; }
+    .stage-header button, .action { border: 1px solid var(--border); border-radius: 8px; padding: 9px 12px; background: white; font-size: .78rem; font-weight: 750; }
+    .stage-header button:hover, .action:hover { border-color: var(--accent); color: var(--accent); }
+    .workspace { display: grid; grid-template-columns: minmax(0, 1fr) 350px; min-height: 640px; }
+    .canvas { min-width: 0; padding: 24px; background: #f3f6f9; }
+    .settings { padding: 22px; border-left: 1px solid var(--border); background: white; }
+    .settings h2 { margin: 0; font-size: 1.12rem; letter-spacing: -.02em; }
+    .settings > p { margin: 8px 0 20px; color: var(--muted); font-size: .82rem; line-height: 1.5; }
+    .scope-label { display: block; margin: 0 0 7px; color: var(--muted); font-size: .71rem; font-weight: 800; letter-spacing: .06em; text-transform: uppercase; }
+    select { width: 100%; min-height: 39px; padding: 7px 10px; border: 1px solid var(--border); border-radius: 7px; background: white; }
+    .field-list { display: grid; gap: 8px; margin: 14px 0 18px; padding: 0; list-style: none; }
+    .field-item { display: grid; grid-template-columns: 20px minmax(0, 1fr) 28px 28px; align-items: center; gap: 7px; padding: 9px; border: 1px solid var(--border); border-radius: 8px; background: white; }
+    .field-item input { accent-color: var(--accent); }
+    .field-item label { min-width: 0; font-size: .8rem; font-weight: 650; }
+    .field-item button { width: 27px; height: 27px; border: 1px solid var(--border); border-radius: 6px; color: var(--muted); background: white; }
+    .field-item button:disabled { cursor: default; opacity: .35; }
+    .section-title { display: flex; align-items: center; justify-content: space-between; margin: 20px 0 8px; font-size: .82rem; font-weight: 800; }
+    .section-title small { color: var(--muted); font-size: .7rem; font-weight: 600; }
+    .note { padding: 11px 12px; border-radius: 8px; color: #41536a; background: #f1f6fa; font-size: .75rem; line-height: 1.5; }
+    .save-row { display: flex; gap: 8px; margin-top: 18px; }
+    .save-row button { flex: 1; min-height: 39px; border: 1px solid var(--border); border-radius: 8px; background: white; font-size: .78rem; font-weight: 750; }
+    .save-row .primary { border-color: var(--accent); color: white; background: var(--accent); }
+    .saved-status { min-height: 18px; margin-top: 8px; color: #18794e; font-size: .74rem; }
+    .view-title { display: flex; align-items: start; justify-content: space-between; gap: 18px; margin-bottom: 18px; }
+    .view-title h2 { margin: 0; font-size: 1.4rem; letter-spacing: -.035em; }
+    .view-title p { margin: 5px 0 0; color: var(--muted); font-size: .82rem; }
+    .view-controls { display: flex; gap: 8px; }
+    .filter-chip { display: inline-flex; align-items: center; min-height: 32px; padding: 0 10px; border: 1px solid var(--border); border-radius: 7px; background: white; color: #536174; font-size: .72rem; font-weight: 650; }
+    .table-wrap { overflow: auto; border: 1px solid var(--border); border-radius: 10px; background: white; }
+    table { width: 100%; border-collapse: collapse; text-align: left; font-size: .78rem; }
+    th { padding: 11px 12px; color: #596579; background: #f8fafc; font-size: .68rem; letter-spacing: .04em; text-transform: uppercase; white-space: nowrap; }
+    td { padding: 13px 12px; border-top: 1px solid #edf0f4; white-space: nowrap; }
+    td:first-child { min-width: 190px; font-weight: 750; }
+    .amount { font-variant-numeric: tabular-nums; font-weight: 750; }
+    .status { display: inline-flex; padding: 4px 8px; border-radius: 20px; color: #9a5b00; background: #fff3d6; font-size: .67rem; font-weight: 750; }
+    .detail { display: grid; grid-template-columns: minmax(250px, .9fr) minmax(0, 1.1fr); gap: 18px; }
+    .preview { min-height: 414px; display: grid; place-items: center; border: 1px solid var(--border); border-radius: 10px; background: repeating-linear-gradient(0deg, #fff, #fff 24px, #f7f8fa 25px); }
+    .paper { width: min(76%, 290px); min-height: 345px; padding: 28px 25px; border: 1px solid #dfe3eb; background: white; box-shadow: 0 6px 20px rgb(26 45 70 / 8%); }
+    .paper-mark { width: 45px; height: 8px; margin-bottom: 24px; border-radius: 4px; background: #bdc7d4; }
+    .paper-line { height: 6px; margin: 10px 0; border-radius: 4px; background: #e6eaf0; }
+    .paper-line.short { width: 54%; }
+    .paper-box { height: 104px; margin: 22px 0; border: 1px solid #e5e9ef; background: #fafbfc; }
+    .detail-card { padding: 18px; border: 1px solid var(--border); border-radius: 10px; background: white; }
+    .detail-card h3 { margin: 0 0 4px; font-size: 1.08rem; }
+    .detail-card .sub { margin: 0 0 17px; color: var(--muted); font-size: .77rem; }
+    .field-group { margin-top: 12px; padding: 12px; border: 1px solid #e5e9ef; border-radius: 8px; background: #fbfcfd; }
+    .field-group h4 { display: flex; justify-content: space-between; margin: 0 0 10px; font-size: .73rem; }
+    .field-group h4 span { color: var(--muted); font-size: .67rem; font-weight: 600; }
+    .values { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px 14px; }
+    .value label { display: block; margin-bottom: 4px; color: var(--muted); font-size: .64rem; }
+    .value strong { font-size: .78rem; }
+    [hidden] { display: none !important; }
+    .questions { margin-top: 20px; padding: 18px 20px; border: 1px solid var(--border); border-radius: 12px; background: white; }
+    .questions h2 { margin: 0 0 10px; font-size: 1rem; }
+    .questions ul { display: grid; grid-template-columns: repeat(3, 1fr); gap: 18px; margin: 0; padding-left: 19px; color: #536174; font-size: .78rem; line-height: 1.5; }
+    @media (max-width: 900px) {
+      .workspace { grid-template-columns: 1fr; }
+      .settings { border-top: 1px solid var(--border); border-left: 0; }
+      .intro { align-items: start; flex-direction: column; }
+      .detail { grid-template-columns: 1fr; }
+      .preview { min-height: 260px; }
+      .paper { min-height: 220px; }
+      .questions ul { grid-template-columns: 1fr; gap: 7px; }
+    }
+    @media (max-width: 560px) {
+      .page { width: calc(100% - 20px); padding-top: 22px; }
+      .canvas, .settings { padding: 16px; }
+      .view-title { flex-direction: column; }
+      .scope-switch { width: 100%; }
+      .scope-switch button { flex: 1; }
+      .view-controls { flex-wrap: wrap; }
+      .field-item { grid-template-columns: 20px minmax(0, 1fr) 27px 27px; }
+    }
+  </style>
+</head>
+<body>
+  <main class="page">
+    <header class="intro">
+      <div>
+        <p class="eyebrow">OWL · design exploration</p>
+        <h1>Custom field layouts</h1>
+        <p>Keep list layouts close to saved views, and arrange detail fields around the document type. Switch modes, then try the controls in the layout editor.</p>
+      </div>
+      <div class="scope-switch" role="tablist" aria-label="Layout concept">
+        <button type="button" role="tab" id="list-tab" aria-controls="list-panel" aria-selected="true">List fields</button>
+        <button type="button" role="tab" id="detail-tab" aria-controls="detail-panel" aria-selected="false">Detail layout</button>
+      </div>
+    </header>
+
+    <section class="stage" aria-label="Interactive layout concept">
+      <div class="stage-header">
+        <span class="crumb">Documents <span aria-hidden="true">/</span> <strong id="scope-crumb">Unpaid bills</strong></span>
+        <button type="button" id="open-layout">Customize layout</button>
+      </div>
+      <div class="workspace">
+        <div class="canvas">
+          <section id="list-panel" role="tabpanel" aria-labelledby="list-tab">
+            <div class="view-title">
+              <div><h2>Unpaid bills</h2><p>Saved view · 3 documents</p></div>
+              <div class="view-controls"><span class="filter-chip">Type: Invoice</span><span class="filter-chip">Paid: No</span></div>
+            </div>
+            <div class="table-wrap">
+              <table>
+                <thead><tr id="list-head"><th>Document</th><th>Correspondent</th><th>Due date</th><th>Amount</th></tr></thead>
+                <tbody id="list-body"></tbody>
+              </table>
+            </div>
+          </section>
+          <section id="detail-panel" role="tabpanel" aria-labelledby="detail-tab" hidden>
+            <div class="view-title">
+              <div><h2>Northwind — March invoice</h2><p>Invoice · Northwind Energy · Mar 12, 2026</p></div>
+              <div class="view-controls"><span class="filter-chip">Details</span><button class="action" type="button" id="detail-edit">Edit layout</button></div>
+            </div>
+            <div class="detail">
+              <div class="preview" aria-label="Document preview">
+                <div class="paper" aria-hidden="true"><div class="paper-mark"></div><div class="paper-line"></div><div class="paper-line short"></div><div class="paper-box"></div><div class="paper-line"></div><div class="paper-line"></div><div class="paper-line short"></div></div>
+              </div>
+              <div class="detail-card">
+                <h3>Invoice details</h3><p class="sub">Fields arranged for this document type</p>
+                <section class="field-group" data-group="Payment"><h4>Payment <span>3 fields</span></h4><div class="values"><div class="value"><label>Amount</label><strong>$184.20</strong></div><div class="value"><label>Due date</label><strong>Mar 28, 2026</strong></div><div class="value"><label>Paid</label><strong>No</strong></div></div></section>
+                <section class="field-group" data-group="Account"><h4>Account <span>2 fields</span></h4><div class="values"><div class="value"><label>Account number</label><strong>•••• 4821</strong></div><div class="value"><label>Invoice number</label><strong>NW-2026-0312</strong></div></div></section>
+                <section class="field-group" data-group="Other fields"><h4>Other fields <span>2 fields</span></h4><div class="values"><div class="value"><label>Service period</label><strong>Mar 2026</strong></div><div class="value"><label>Notes</label><strong>Not set</strong></div></div></section>
+              </div>
+            </div>
+          </section>
+        </div>
+
+        <aside class="settings" id="layout-editor" aria-label="Layout settings">
+          <div id="list-settings">
+            <h2>List columns</h2>
+            <p>Choose the fields shown in this saved view. Order is left to right. Other views can have their own columns.</p>
+            <label class="scope-label" for="view-select">Saved view</label>
+            <select id="view-select"><option>Unpaid bills</option><option>All invoices</option><option>Needs review</option></select>
+            <div class="section-title">Shown fields <small>Up to 4 recommended</small></div>
+            <ul class="field-list" id="list-fields">
+              <li class="field-item" data-label="Correspondent"><input type="checkbox" checked aria-label="Show Correspondent"><label>Correspondent</label><button type="button" aria-label="Move Correspondent up">↑</button><button type="button" aria-label="Move Correspondent down">↓</button></li>
+              <li class="field-item" data-label="Due date"><input type="checkbox" checked aria-label="Show Due date"><label>Due date</label><button type="button" aria-label="Move Due date up">↑</button><button type="button" aria-label="Move Due date down">↓</button></li>
+              <li class="field-item" data-label="Amount"><input type="checkbox" checked aria-label="Show Amount"><label>Amount</label><button type="button" aria-label="Move Amount up">↑</button><button type="button" aria-label="Move Amount down">↓</button></li>
+              <li class="field-item" data-label="Paid"><input type="checkbox" aria-label="Show Paid"><label>Paid</label><button type="button" aria-label="Move Paid up">↑</button><button type="button" aria-label="Move Paid down">↓</button></li>
+              <li class="field-item" data-label="Invoice number"><input type="checkbox" aria-label="Show Invoice number"><label>Invoice number</label><button type="button" aria-label="Move Invoice number up">↑</button><button type="button" aria-label="Move Invoice number down">↓</button></li>
+            </ul>
+            <p class="note">Title stays pinned. Fields not selected remain available on the document detail page.</p>
+          </div>
+          <div id="detail-settings" hidden>
+            <h2>Detail field layout</h2>
+            <p>Set a reusable arrangement for each document type. Groups make long field sets easier to scan.</p>
+            <label class="scope-label" for="type-select">Document type</label>
+            <select id="type-select"><option>Invoice</option><option>Statement</option><option>Receipt</option><option>All document types (default)</option></select>
+            <div class="section-title">Groups <small>Order and visibility</small></div>
+            <ul class="field-list" id="detail-fields">
+              <li class="field-item" data-label="Payment"><input type="checkbox" checked aria-label="Show Payment group"><label>Payment · Amount, Due date, Paid</label><button type="button" aria-label="Move Payment up">↑</button><button type="button" aria-label="Move Payment down">↓</button></li>
+              <li class="field-item" data-label="Account"><input type="checkbox" checked aria-label="Show Account group"><label>Account · Account number, Invoice number</label><button type="button" aria-label="Move Account up">↑</button><button type="button" aria-label="Move Account down">↓</button></li>
+              <li class="field-item" data-label="Other fields"><input type="checkbox" checked disabled aria-label="Show Other fields group"><label>Other fields · 2 remaining</label><button type="button" aria-label="Move Other fields up">↑</button><button type="button" aria-label="Move Other fields down">↓</button></li>
+            </ul>
+            <p class="note">Fields not assigned to a group stay in “Other fields.” Unsaved or new fields are never hidden by a type-specific layout.</p>
+          </div>
+          <div class="save-row"><button type="button" id="reset-layout">Reset</button><button type="button" class="primary" id="save-layout">Save layout</button></div>
+          <div class="saved-status" id="saved-status" role="status" aria-live="polite"></div>
+        </aside>
+      </div>
+    </section>
+    <section class="questions" aria-labelledby="questions-title">
+      <h2 id="questions-title">Questions to resolve</h2>
+      <ul>
+        <li>Should list layouts be personal, shared with everyone, or configurable both ways?</li>
+        <li>Should a document type inherit a default layout, with optional overrides for a specific type?</li>
+        <li>For list view, should field selection apply to every browser layout or only table/list mode?</li>
+      </ul>
+    </section>
+  </main>
+  <script>
+    const listTab = document.querySelector('#list-tab');
+    const detailTab = document.querySelector('#detail-tab');
+    const listPanel = document.querySelector('#list-panel');
+    const detailPanel = document.querySelector('#detail-panel');
+    const listSettings = document.querySelector('#list-settings');
+    const detailSettings = document.querySelector('#detail-settings');
+    const crumb = document.querySelector('#scope-crumb');
+    const status = document.querySelector('#saved-status');
+    const sampleDocuments = [
+      { Document: 'Northwind — March invoice', Correspondent: 'Northwind Energy', 'Due date': 'Mar 28, 2026', Amount: '$184.20', Paid: 'No', 'Invoice number': 'NW-2026-0312' },
+      { Document: 'Acme — Service renewal', Correspondent: 'Acme Utilities', 'Due date': 'Apr 02, 2026', Amount: '$96.00', Paid: 'No', 'Invoice number': 'AC-2026-0402' },
+      { Document: 'Northwind — February invoice', Correspondent: 'Northwind Energy', 'Due date': 'Feb 27, 2026', Amount: '$171.45', Paid: 'No', 'Invoice number': 'NW-2026-0212' },
+    ];
+
+    function renderList() {
+      const labels = [...document.querySelectorAll('#list-fields .field-item')]
+        .filter((item) => item.querySelector('input').checked)
+        .map((item) => item.dataset.label);
+      document.querySelector('#list-head').replaceChildren(...['Document', ...labels].map((label) => {
+        const cell = document.createElement('th');
+        cell.textContent = label;
+        return cell;
+      }));
+      document.querySelector('#list-body').replaceChildren(...sampleDocuments.map((sample) => {
+        const row = document.createElement('tr');
+        for (const label of ['Document', ...labels]) {
+          const cell = document.createElement('td');
+          cell.textContent = sample[label];
+          if (label === 'Amount') cell.className = 'amount';
+          row.append(cell);
+        }
+        return row;
+      }));
+    }
+
+    function renderDetail() {
+      const card = document.querySelector('.detail-card');
+      const groups = new Map([...card.querySelectorAll('.field-group')].map((group) => [group.dataset.group, group]));
+      for (const item of document.querySelectorAll('#detail-fields .field-item')) {
+        const group = groups.get(item.dataset.label);
+        group.hidden = item.dataset.label !== 'Other fields' && !item.querySelector('input').checked;
+        card.append(group);
+      }
+    }
+
+    function switchMode(mode) {
+      const isList = mode === 'list';
+      listTab.setAttribute('aria-selected', String(isList));
+      detailTab.setAttribute('aria-selected', String(!isList));
+      listPanel.hidden = !isList;
+      detailPanel.hidden = isList;
+      listSettings.hidden = !isList;
+      detailSettings.hidden = isList;
+      crumb.textContent = isList ? document.querySelector('#view-select').value : document.querySelector('#type-select').value;
+      status.textContent = '';
+    }
+    listTab.addEventListener('click', () => switchMode('list'));
+    detailTab.addEventListener('click', () => switchMode('detail'));
+    document.querySelector('#open-layout').addEventListener('click', () => document.querySelector('#layout-editor').scrollIntoView({ behavior: 'smooth', block: 'nearest' }));
+    document.querySelector('#detail-edit').addEventListener('click', () => document.querySelector('#layout-editor').scrollIntoView({ behavior: 'smooth', block: 'nearest' }));
+    document.querySelector('#view-select').addEventListener('change', (event) => {
+      crumb.textContent = event.target.value;
+      status.textContent = `Editing columns for ${event.target.value}.`;
+    });
+    document.querySelector('#type-select').addEventListener('change', (event) => {
+      crumb.textContent = event.target.value;
+      status.textContent = `Editing detail layout for ${event.target.value}.`;
+    });
+    document.querySelectorAll('.field-list').forEach((list) => {
+      list.addEventListener('click', (event) => {
+        const button = event.target.closest('button');
+        if (!button) return;
+        const item = button.closest('.field-item');
+        const sibling = button.getAttribute('aria-label').endsWith(' up') ? item.previousElementSibling : item.nextElementSibling;
+        if (sibling) list.insertBefore(item, button.getAttribute('aria-label').endsWith(' up') ? sibling : sibling.nextElementSibling);
+        list.querySelectorAll('.field-item').forEach((row, index, rows) => {
+          row.querySelectorAll('button')[0].disabled = index === 0;
+          row.querySelectorAll('button')[1].disabled = index === rows.length - 1;
+        });
+        if (list.id === 'list-fields') renderList();
+        if (list.id === 'detail-fields') renderDetail();
+      });
+    });
+    document.querySelector('#list-fields').addEventListener('change', renderList);
+    document.querySelector('#detail-fields').addEventListener('change', renderDetail);
+    document.querySelector('#save-layout').addEventListener('click', () => {
+      status.textContent = 'Layout saved for this view/type (prototype only).';
+    });
+    document.querySelector('#reset-layout').addEventListener('click', () => window.location.reload());
+    document.querySelectorAll('.field-list').forEach((list) => list.querySelectorAll('.field-item').forEach((row, index, rows) => {
+      row.querySelectorAll('button')[0].disabled = index === 0;
+      row.querySelectorAll('button')[1].disabled = index === rows.length - 1;
+    }));
+    renderList();
+    renderDetail();
+  </script>
+</body>
+</html>
