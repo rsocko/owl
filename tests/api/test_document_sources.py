@@ -4336,7 +4336,12 @@ def test_series_icons_are_independent_validated_and_persisted(
     second = client.post("/api/series", json={**payload, "name": "Card"}).json()
     url = f"/api/series/{first['id']}/custom-icon"
     assert first["icon"] is None
-    assert client.patch(f"/api/series/{first['id']}", json={"icon": "https://example.com/a"}).status_code == 422
+    assert (
+        client.patch(
+            f"/api/series/{first['id']}", json={"icon": "https://example.com/a"}
+        ).status_code
+        == 422
+    )
     assert client.patch(f"/api/series/{first['id']}", json={"icon": "upload"}).status_code == 409
     selected = client.patch(f"/api/series/{first['id']}", json={"icon": "lucide:house@#123456"})
     assert selected.status_code == 200 and selected.json()["icon"] == "lucide:house@#123456"
@@ -4353,7 +4358,9 @@ def test_series_icons_are_independent_validated_and_persisted(
     assert client.put(url, params=query, content=image.getvalue()).status_code == 409
     assert client.get(f"/api/series/{second['id']}/custom-icon").status_code == 404
     assert client.get("/api/sources/42/custom-icon").status_code == 404
-    assert client.patch(f"/api/series/{first['id']}", json={"name": "Home"}).json()["icon"] == "upload"
+    assert (
+        client.patch(f"/api/series/{first['id']}", json={"name": "Home"}).json()["icon"] == "upload"
+    )
     assert client.get(url).content == response.content
     listed = {item["id"]: item for item in client.get("/api/series").json()}
     assert listed[first["id"]]["icon"] == "upload" and listed[second["id"]]["icon"] is None
@@ -4371,7 +4378,10 @@ def test_series_icon_columns_are_added_to_existing_database(tmp_path) -> None:
     original.close()
     reopened = SourceDatabase(path, "deployment")
     try:
-        columns = {row["name"] for row in reopened.connect().execute("PRAGMA table_info(document_series_v2)")}
+        columns = {
+            row["name"]
+            for row in reopened.connect().execute("PRAGMA table_info(document_series_v2)")
+        }
         assert {"icon", "icon_image"} <= columns
     finally:
         reopened.close()

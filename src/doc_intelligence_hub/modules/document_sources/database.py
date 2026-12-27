@@ -637,7 +637,13 @@ class SourceDatabase:
                         "PRAGMA table_info(document_series_v2)"
                     ).fetchall()
                 }
-                for column in ("paid_from_account_id", "expected_payment_mode", "schedule_json", "icon", "icon_image"):
+                for column in (
+                    "paid_from_account_id",
+                    "expected_payment_mode",
+                    "schedule_json",
+                    "icon",
+                    "icon_image",
+                ):
                     if column not in series_columns:
                         self._connection.execute(
                             f"ALTER TABLE document_series_v2 ADD COLUMN {column} {'BLOB' if column == 'icon_image' else 'TEXT'}"
@@ -2720,10 +2726,14 @@ class SourceDatabase:
             update.document_ids is not None and update.document_ids != current.document_ids
         )
         with self.connect() as conn:
-            if icon_changed and update.icon == "upload" and not conn.execute(
-                "SELECT 1 FROM document_series_v2 WHERE deployment_id = ? AND id = ? AND icon_image IS NOT NULL",
-                (self.deployment_id, series_id),
-            ).fetchone():
+            if (
+                icon_changed
+                and update.icon == "upload"
+                and not conn.execute(
+                    "SELECT 1 FROM document_series_v2 WHERE deployment_id = ? AND id = ? AND icon_image IS NOT NULL",
+                    (self.deployment_id, series_id),
+                ).fetchone()
+            ):
                 raise ValueError("The uploaded icon is unavailable; reload the series.")
             conn.execute(
                 """UPDATE document_series_v2
@@ -2776,7 +2786,9 @@ class SourceDatabase:
         assert result is not None
         return result
 
-    def save_series_icon(self, series_id: str, expected_updated_at: datetime, image: bytes) -> DocumentSeries:
+    def save_series_icon(
+        self, series_id: str, expected_updated_at: datetime, image: bytes
+    ) -> DocumentSeries:
         conn = self.connect()
         with conn:
             conn.execute("BEGIN IMMEDIATE")
@@ -2794,10 +2806,14 @@ class SourceDatabase:
         return result
 
     def get_series_icon(self, series_id: str) -> bytes | None:
-        row = self.connect().execute(
-            "SELECT icon_image FROM document_series_v2 WHERE deployment_id = ? AND id = ? AND icon = 'upload'",
-            (self.deployment_id, series_id),
-        ).fetchone()
+        row = (
+            self.connect()
+            .execute(
+                "SELECT icon_image FROM document_series_v2 WHERE deployment_id = ? AND id = ? AND icon = 'upload'",
+                (self.deployment_id, series_id),
+            )
+            .fetchone()
+        )
         return bytes(row["icon_image"]) if row and row["icon_image"] else None
 
     def add_series_members(self, series_id: str, document_ids: list[int]) -> DocumentSeries:
