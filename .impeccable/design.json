@@ -1,13 +1,62 @@
 {
   "schemaVersion": 2,
-  "generatedAt": "2026-12-27T11:16:10-05:00",
+  "generatedAt": "2026-12-27T13:09:15.113-05:00",
   "title": "Design System: OWL",
   "extensions": {
+    "colorMeta": {
+      "canvas-light": { "role": "neutral", "displayName": "Light Canvas", "canonical": "#f5f6fa", "tonalRamp": ["oklch(15% 0 275)", "oklch(25% 0.003 275)", "oklch(35% 0.005 275)", "oklch(45% 0.005 275)", "oklch(55% 0.005 275)", "oklch(65% 0.005 275)", "oklch(80% 0.004 275)", "oklch(95% 0 275)"] },
+      "surface-light": { "role": "neutral", "displayName": "Light Surface", "canonical": "#ffffff", "tonalRamp": ["oklch(15% 0 90)", "oklch(25% 0 90)", "oklch(35% 0 90)", "oklch(45% 0 90)", "oklch(55% 0 90)", "oklch(65% 0 90)", "oklch(80% 0 90)", "oklch(95% 0 90)"] },
+      "surface-hover-light": { "role": "neutral", "displayName": "Light Hover Surface", "canonical": "#f8f9fc", "tonalRamp": ["oklch(15% 0 271.4)", "oklch(25% 0.002 271.4)", "oklch(35% 0.004 271.4)", "oklch(45% 0.004 271.4)", "oklch(55% 0.004 271.4)", "oklch(65% 0.004 271.4)", "oklch(80% 0.003 271.4)", "oklch(95% 0 271.4)"] },
+      "border-light": { "role": "neutral", "displayName": "Light Border", "canonical": "#e0e3ea", "tonalRamp": ["oklch(15% 0 267.4)", "oklch(25% 0.005 267.4)", "oklch(35% 0.01 267.4)", "oklch(45% 0.01 267.4)", "oklch(55% 0.01 267.4)", "oklch(65% 0.01 267.4)", "oklch(80% 0.008 267.4)", "oklch(95% 0 267.4)"] },
+      "text-light": { "role": "neutral", "displayName": "Light Text", "canonical": "#1a1d2e", "tonalRamp": ["oklch(15% 0 275.9)", "oklch(25% 0.017 275.9)", "oklch(35% 0.033 275.9)", "oklch(45% 0.033 275.9)", "oklch(55% 0.033 275.9)", "oklch(65% 0.033 275.9)", "oklch(80% 0.025 275.9)", "oklch(95% 0 275.9)"] },
+      "text-muted-light": { "role": "neutral", "displayName": "Light Muted Text", "canonical": "#6b7280", "tonalRamp": ["oklch(15% 0 264.4)", "oklch(25% 0.012 264.4)", "oklch(35% 0.023 264.4)", "oklch(45% 0.023 264.4)", "oklch(55% 0.023 264.4)", "oklch(65% 0.023 264.4)", "oklch(80% 0.018 264.4)", "oklch(95% 0 264.4)"] },
+      "action-light": { "role": "primary", "displayName": "Light Action Blue", "canonical": "#3498db", "tonalRamp": ["oklch(15% 0 242.7)", "oklch(25% 0.067 242.7)", "oklch(35% 0.135 242.7)", "oklch(45% 0.135 242.7)", "oklch(55% 0.135 242.7)", "oklch(65% 0.135 242.7)", "oklch(80% 0.101 242.7)", "oklch(95% 0 242.7)"] },
+      "action-hover-light": { "role": "primary", "displayName": "Light Action Hover", "canonical": "#2e86c1", "tonalRamp": ["oklch(15% 0 242.6)", "oklch(25% 0.061 242.6)", "oklch(35% 0.122 242.6)", "oklch(45% 0.122 242.6)", "oklch(55% 0.122 242.6)", "oklch(65% 0.122 242.6)", "oklch(80% 0.091 242.6)", "oklch(95% 0 242.6)"] },
+      "success-light": { "role": "success", "displayName": "Light Success", "canonical": "#2ecc71", "tonalRamp": ["oklch(15% 0 152.3)", "oklch(25% 0.091 152.3)", "oklch(35% 0.181 152.3)", "oklch(45% 0.181 152.3)", "oklch(55% 0.181 152.3)", "oklch(65% 0.181 152.3)", "oklch(80% 0.136 152.3)", "oklch(95% 0 152.3)"] },
+      "warning-light": { "role": "warning", "displayName": "Light Warning", "canonical": "#f39c12", "tonalRamp": ["oklch(15% 0 69.4)", "oklch(25% 0.081 69.4)", "oklch(35% 0.163 69.4)", "oklch(45% 0.163 69.4)", "oklch(55% 0.163 69.4)", "oklch(65% 0.163 69.4)", "oklch(80% 0.122 69.4)", "oklch(95% 0 69.4)"] },
+      "danger-light": { "role": "danger", "displayName": "Light Danger", "canonical": "#e74c3c", "tonalRamp": ["oklch(15% 0 29.4)", "oklch(25% 0.097 29.4)", "oklch(35% 0.194 29.4)", "oklch(45% 0.194 29.4)", "oklch(55% 0.194 29.4)", "oklch(65% 0.194 29.4)", "oklch(80% 0.146 29.4)", "oklch(95% 0 29.4)"] },
+      "selected-light": { "role": "primary", "displayName": "Light Selected Surface", "canonical": "#eef6ff", "tonalRamp": ["oklch(15% 0 251.2)", "oklch(25% 0.007 251.2)", "oklch(35% 0.015 251.2)", "oklch(45% 0.015 251.2)", "oklch(55% 0.015 251.2)", "oklch(65% 0.015 251.2)", "oklch(80% 0.011 251.2)", "oklch(95% 0 251.2)"] },
+      "canvas-dark": { "role": "neutral", "displayName": "Dark Canvas", "canonical": "#0f1117", "tonalRamp": ["oklch(15% 0 270.6)", "oklch(25% 0.006 270.6)", "oklch(35% 0.013 270.6)", "oklch(45% 0.013 270.6)", "oklch(55% 0.013 270.6)", "oklch(65% 0.013 270.6)", "oklch(80% 0.01 270.6)", "oklch(95% 0 270.6)"] },
+      "surface-dark": { "role": "neutral", "displayName": "Dark Surface", "canonical": "#1a1d27", "tonalRamp": ["oklch(15% 0 271.8)", "oklch(25% 0.01 271.8)", "oklch(35% 0.02 271.8)", "oklch(45% 0.02 271.8)", "oklch(55% 0.02 271.8)", "oklch(65% 0.02 271.8)", "oklch(80% 0.015 271.8)", "oklch(95% 0 271.8)"] },
+      "surface-hover-dark": { "role": "neutral", "displayName": "Dark Hover Surface", "canonical": "#222633", "tonalRamp": ["oklch(15% 0 271.4)", "oklch(25% 0.012 271.4)", "oklch(35% 0.025 271.4)", "oklch(45% 0.025 271.4)", "oklch(55% 0.025 271.4)", "oklch(65% 0.025 271.4)", "oklch(80% 0.019 271.4)", "oklch(95% 0 271.4)"] },
+      "border-dark": { "role": "neutral", "displayName": "Dark Border", "canonical": "#2a2e3b", "tonalRamp": ["oklch(15% 0 271.5)", "oklch(25% 0.012 271.5)", "oklch(35% 0.024 271.5)", "oklch(45% 0.024 271.5)", "oklch(55% 0.024 271.5)", "oklch(65% 0.024 271.5)", "oklch(80% 0.018 271.5)", "oklch(95% 0 271.5)"] },
+      "text-dark": { "role": "neutral", "displayName": "Dark Text", "canonical": "#e4e7ef", "tonalRamp": ["oklch(15% 0 269.5)", "oklch(25% 0.006 269.5)", "oklch(35% 0.011 269.5)", "oklch(45% 0.011 269.5)", "oklch(55% 0.011 269.5)", "oklch(65% 0.011 269.5)", "oklch(80% 0.008 269.5)", "oklch(95% 0 269.5)"] },
+      "text-muted-dark": { "role": "neutral", "displayName": "Dark Muted Text", "canonical": "#8b92a8", "tonalRamp": ["oklch(15% 0 271.5)", "oklch(25% 0.017 271.5)", "oklch(35% 0.034 271.5)", "oklch(45% 0.034 271.5)", "oklch(55% 0.034 271.5)", "oklch(65% 0.034 271.5)", "oklch(80% 0.025 271.5)", "oklch(95% 0 271.5)"] },
+      "action-dark": { "role": "primary", "displayName": "Dark Action Blue", "canonical": "#4f8ff7", "tonalRamp": ["oklch(15% 0 259.6)", "oklch(25% 0.084 259.6)", "oklch(35% 0.169 259.6)", "oklch(45% 0.169 259.6)", "oklch(55% 0.169 259.6)", "oklch(65% 0.169 259.6)", "oklch(80% 0.126 259.6)", "oklch(95% 0 259.6)"] },
+      "action-hover-dark": { "role": "primary", "displayName": "Dark Action Hover", "canonical": "#6ba0f9", "tonalRamp": ["oklch(15% 0 260.3)", "oklch(25% 0.071 260.3)", "oklch(35% 0.143 260.3)", "oklch(45% 0.143 260.3)", "oklch(55% 0.143 260.3)", "oklch(65% 0.143 260.3)", "oklch(80% 0.107 260.3)", "oklch(95% 0 260.3)"] },
+      "success-dark": { "role": "success", "displayName": "Dark Success", "canonical": "#3dd68c", "tonalRamp": ["oklch(15% 0 157.3)", "oklch(25% 0.083 157.3)", "oklch(35% 0.165 157.3)", "oklch(45% 0.165 157.3)", "oklch(55% 0.165 157.3)", "oklch(65% 0.165 157.3)", "oklch(80% 0.124 157.3)", "oklch(95% 0 157.3)"] },
+      "warning-dark": { "role": "warning", "displayName": "Dark Warning", "canonical": "#f5a623", "tonalRamp": ["oklch(15% 0 73)", "oklch(25% 0.079 73)", "oklch(35% 0.159 73)", "oklch(45% 0.159 73)", "oklch(55% 0.159 73)", "oklch(65% 0.159 73)", "oklch(80% 0.119 73)", "oklch(95% 0 73)"] },
+      "danger-dark": { "role": "danger", "displayName": "Dark Danger", "canonical": "#ef5350", "tonalRamp": ["oklch(15% 0 25.1)", "oklch(25% 0.096 25.1)", "oklch(35% 0.193 25.1)", "oklch(45% 0.193 25.1)", "oklch(55% 0.193 25.1)", "oklch(65% 0.193 25.1)", "oklch(80% 0.144 25.1)", "oklch(95% 0 25.1)"] },
+      "selected-dark": { "role": "primary", "displayName": "Dark Selected Surface", "canonical": "#1e2a3d", "tonalRamp": ["oklch(15% 0 259.4)", "oklch(25% 0.019 259.4)", "oklch(35% 0.039 259.4)", "oklch(45% 0.039 259.4)", "oklch(55% 0.039 259.4)", "oklch(65% 0.039 259.4)", "oklch(80% 0.029 259.4)", "oklch(95% 0 259.4)"] }
+    },
+    "typographyMeta": {
+      "body": { "displayName": "Body", "purpose": "Default interface copy and controls; use hierarchy and spacing rather than a decorative display face." }
+    },
     "shadows": [
       {
         "name": "card-light",
         "value": "0 1px 2px rgba(16, 24, 40, 0.04)",
         "purpose": "Current light-theme card separation; dark cards use no shadow."
+      },
+      {
+        "name": "dropdown",
+        "value": "0 16px 32px rgba(0, 0, 0, 0.28)",
+        "purpose": "Current floating navigation menu elevation."
+      },
+      {
+        "name": "tooltip",
+        "value": "0 4px 12px rgba(0, 0, 0, 0.15)",
+        "purpose": "Current tooltip elevation."
+      },
+      {
+        "name": "dialog",
+        "value": "0 20px 50px rgba(0, 0, 0, 0.25)",
+        "purpose": "Current modal dialog elevation."
+      },
+      {
+        "name": "side-panel",
+        "value": "-8px 0 24px rgba(0, 0, 0, 0.12)",
+        "purpose": "Current contextual side-panel elevation."
       }
     ],
     "motion": [
@@ -15,6 +64,21 @@
         "name": "current-transition",
         "value": "150ms",
         "purpose": "Current common control and theme transitions; reduced-motion behavior requires remediation."
+      },
+      {
+        "name": "navigation-toggle",
+        "value": "200ms ease",
+        "purpose": "Current navigation disclosure arrow transition."
+      },
+      {
+        "name": "spinner",
+        "value": "800ms",
+        "purpose": "Current loading spinner cycle; reduced-motion behavior requires remediation."
+      },
+      {
+        "name": "skeleton-shimmer",
+        "value": "1500ms ease-in-out",
+        "purpose": "Current skeleton loading shimmer; reduced-motion behavior requires remediation."
       }
     ],
     "breakpoints": [
@@ -30,7 +94,7 @@
       "refersTo": "button",
       "description": "Current shared secondary button, with target keyboard focus shown.",
       "html": "<button class=\"ds-button\">Review</button>",
-      "css": ".ds-button { border: 1px solid #e0e3ea; background: #fff; color: #1a1d2e; border-radius: 6px; padding: 8px 14px; font: 600 12.5px -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif; cursor: pointer; } .ds-button:hover { border-color: #3498db; background: #f8f9fc; } .ds-button:focus-visible { outline: 3px solid #2e86c1; outline-offset: 2px; } .ds-button:active { background: #eef6ff; }"
+      "css": ".ds-button { border: 1px solid var(--border); background: var(--card); color: var(--text); border-radius: var(--radius-sm); padding: 8px 14px; font: 600 12.5px -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif; cursor: pointer; } .ds-button:hover { border-color: var(--accent); background: var(--surface-hover); } .ds-button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; } .ds-button:active { background: var(--selected-bg); }"
     },
     {
       "name": "Primary Button",
@@ -38,7 +102,7 @@
       "refersTo": "button-primary",
       "description": "Current primary fill; its white-text contrast is a known gap, not an approved accessible combination.",
       "html": "<button class=\"ds-primary\">Save changes</button>",
-      "css": ".ds-primary { border: 1px solid #3498db; background: #3498db; color: #fff; border-radius: 6px; padding: 8px 14px; font: 600 12.5px -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif; cursor: pointer; } .ds-primary:hover { background: #2e86c1; } .ds-primary:focus-visible { outline: 3px solid #1a1d2e; outline-offset: 2px; } .ds-primary:active { background: #2e86c1; }"
+      "css": ".ds-primary { border: 1px solid var(--accent); background: var(--accent); color: #fff; border-radius: var(--radius-sm); padding: 8px 14px; font: 600 12.5px -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif; cursor: pointer; } .ds-primary:hover { background: var(--accent-hover); } .ds-primary:focus-visible { outline: 2px solid var(--text); outline-offset: 2px; } .ds-primary:active { background: var(--accent-hover); }"
     },
     {
       "name": "Form Input",
@@ -46,14 +110,14 @@
       "refersTo": "input",
       "description": "Labeled field based on the current form, with target keyboard focus and hover shown.",
       "html": "<label class=\"ds-label\" for=\"ds-title\">Document title</label><input class=\"ds-input\" id=\"ds-title\" value=\"Monthly statement\" />",
-      "css": ".ds-label { display: block; margin-bottom: 4px; color: #6b7280; font: 600 12.8px -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif; } .ds-input { box-sizing: border-box; width: 100%; padding: 8px 12px; background: #f5f6fa; border: 1px solid #e0e3ea; border-radius: 6px; color: #1a1d2e; font: 13.6px -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif; } .ds-input:hover { border-color: #6b7280; } .ds-input:focus-visible { outline: 3px solid #2e86c1; outline-offset: 2px; } .ds-input:active { border-color: #2e86c1; }"
+      "css": ".ds-label { display: block; margin-bottom: 4px; color: var(--text-muted); font: 600 12.8px -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif; } .ds-input { box-sizing: border-box; width: 100%; padding: 8px 12px; background: var(--bg); border: 1px solid var(--border); border-radius: var(--radius-sm); color: var(--text); font: 13.6px -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif; } .ds-input:hover { border-color: var(--text-muted); } .ds-input:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; } .ds-input:active { border-color: var(--accent); }"
     },
     {
       "name": "Status Badge",
       "kind": "chip",
       "description": "Current shared badge shape with an illustrative legible text color and textual status.",
       "html": "<span class=\"ds-badge\">Review required</span>",
-      "css": ".ds-badge { display: inline-block; padding: 2px 8px; border-radius: 10px; background: rgba(107, 114, 128, 0.12); color: #1a1d2e; font: 700 11.2px -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif; white-space: nowrap; }"
+      "css": ".ds-badge { display: inline-block; padding: 2px 8px; border-radius: 10px; background: var(--muted-bg); color: var(--text); font: 700 11.2px -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif; white-space: nowrap; }"
     },
     {
       "name": "Card",
@@ -61,14 +125,14 @@
       "refersTo": "card",
       "description": "Current bordered content container with modest light-theme elevation.",
       "html": "<section class=\"ds-card\"><h2 class=\"ds-card-title\">Document evidence</h2><p class=\"ds-card-copy\">Review the source before deciding.</p></section>",
-      "css": ".ds-card { background: #fff; color: #1a1d2e; border: 1px solid #e0e3ea; border-radius: 10px; box-shadow: 0 1px 2px rgba(16, 24, 40, 0.04); padding: 18px; font: 14px/1.5 -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif; } .ds-card-title { margin: 0 0 8px; font-size: 15.2px; } .ds-card-copy { margin: 0; }"
+      "css": ".ds-card { background: var(--card); color: var(--text); border: 1px solid var(--border); border-radius: var(--radius); box-shadow: var(--shadow-card); padding: 18px; font: 14px/1.5 -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif; } .ds-card-title { margin: 0 0 8px; font-size: 15.2px; } .ds-card-copy { margin: 0; }"
     },
     {
       "name": "Navigation Link",
       "kind": "nav",
       "description": "Selected navigation based on current shape, with target text and keyboard focus shown.",
       "html": "<nav aria-label=\"Example navigation\"><a class=\"ds-nav-link\" href=\"#\" aria-current=\"page\">Inbox</a></nav>",
-      "css": ".ds-nav-link { display: inline-block; padding: 7px 12px; border-radius: 6px; background: #eef6ff; color: #1a1d2e; font: 600 12.5px -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif; text-decoration: underline; } .ds-nav-link:hover { background: #f8f9fc; } .ds-nav-link:focus-visible { outline: 3px solid #2e86c1; outline-offset: 2px; } .ds-nav-link:active { background: #eef6ff; }"
+      "css": ".ds-nav-link { display: inline-block; padding: 8px 10px; border-radius: var(--radius-sm); background: var(--accent-bg); color: var(--accent); font: 600 12.5px -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif; text-decoration: none; } .ds-nav-link:hover { background: var(--surface-hover); color: var(--text); } .ds-nav-link:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; } .ds-nav-link:active { background: var(--accent-bg); }"
     }
   ],
   "narrative": {
