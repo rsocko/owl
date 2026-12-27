@@ -67,6 +67,7 @@ CREATE TABLE IF NOT EXISTS document_sources (
     waiting_revisit_date TEXT,
     aliases_json TEXT NOT NULL DEFAULT '[]',
     category TEXT,
+    category_tag_id INTEGER CHECK (category_tag_id IS NULL OR category_tag_id > 0),
     website_url TEXT,
     icon TEXT,
     waiting_monitoring_enabled INTEGER NOT NULL DEFAULT 0,
@@ -565,9 +566,13 @@ class SourceDatabase:
                     "PRAGMA table_info(document_sources)"
                 ).fetchall()
             }
-            if not {"category", "waiting_monitoring_enabled", "website_url", "icon"}.issubset(
-                source_columns
-            ):
+            if not {
+                "category",
+                "category_tag_id",
+                "waiting_monitoring_enabled",
+                "website_url",
+                "icon",
+            }.issubset(source_columns):
                 self._connection.execute("BEGIN IMMEDIATE")
                 source_columns = {
                     row["name"]
@@ -578,6 +583,11 @@ class SourceDatabase:
                 if "category" not in source_columns:
                     self._connection.execute(
                         "ALTER TABLE document_sources ADD COLUMN category TEXT"
+                    )
+                if "category_tag_id" not in source_columns:
+                    self._connection.execute(
+                        "ALTER TABLE document_sources ADD COLUMN "
+                        "category_tag_id INTEGER CHECK (category_tag_id IS NULL OR category_tag_id > 0)"
                     )
                 if "waiting_monitoring_enabled" not in source_columns:
                     self._connection.execute(
@@ -2031,6 +2041,7 @@ class SourceDatabase:
             waiting_revisit_date=row["waiting_revisit_date"],
             aliases=json.loads(row["aliases_json"]),
             category=row["category"],
+            category_tag_id=row["category_tag_id"],
             website_url=row["website_url"],
             icon=row["icon"],
             waiting_monitoring_enabled=bool(row["waiting_monitoring_enabled"]),
@@ -2297,10 +2308,16 @@ class SourceDatabase:
             ):
                 raise ValueError("The uploaded icon is unavailable; reload the correspondent.")
             conn.execute(
-                """UPDATE document_sources SET category = ?, website_url = ?, icon = ?, updated_at = ?
+                """UPDATE document_sources SET category = ?, category_tag_id = ?,
+                   website_url = ?, icon = ?, updated_at = ?
                    WHERE deployment_id = ? AND correspondent_id = ?""",
                 (
                     update.category,
+                    (
+                        update.category_tag_id
+                        if "category_tag_id" in update.model_fields_set
+                        else source.category_tag_id
+                    ),
                     update.website_url,
                     update.icon,
                     _now(),

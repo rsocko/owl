@@ -43,6 +43,10 @@ vi.mock('../lib/api', () => ({
       get: vi.fn().mockResolvedValue({ default_currency: 'USD' }),
       update: vi.fn(),
     },
+    sourceCategoryTags: {
+      get: vi.fn().mockResolvedValue({ tag_ids: [], tags: [], available: true }),
+      update: vi.fn(),
+    },
     admin: {
       schedules: {
         get: vi.fn().mockResolvedValue({}),

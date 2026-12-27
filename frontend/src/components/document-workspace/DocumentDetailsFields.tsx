@@ -69,7 +69,8 @@ function SuggestionLinks({
           disabled={busy}
           onClick={() => onApply(suggestion)}
           title={suggestion.source === 'check_extraction' ? 'OWL check extraction suggestion'
-            : suggestion.source === 'paperless_ai' ? 'Paperless AI suggestion' : 'Paperless suggestion'}
+            : suggestion.source === 'correspondent_category' ? 'Linked correspondent category tag'
+              : suggestion.source === 'paperless_ai' ? 'Paperless AI suggestion' : 'Paperless suggestion'}
         >
           {suggestion.name}{suggestion.create ? ' (new)' : suggestion.possible_match ? ' (possible match)' : ''}
         </button>
