@@ -5,7 +5,8 @@ import { SourceDocumentInspector, SourceDocumentList } from '../components/Sourc
 import CorrespondentAnalysis from '../components/CorrespondentAnalysis';
 import CorrespondentActivity from '../components/CorrespondentActivity';
 import UnassignedDocuments from '../components/UnassignedDocuments';
-import CorrespondentSettings, { CorrespondentIcon } from '../components/CorrespondentSettings';
+import CorrespondentSettings from '../components/CorrespondentSettings';
+import { CorrespondentIcon } from '../components/CorrespondentIcon';
 import CorrespondentPayeeSuggestions from '../components/CorrespondentPayeeSuggestions';
 import CorrespondentAttentionList, { type AttentionItem } from '../components/CorrespondentAttentionList';
 import AsyncKpiValue from '../components/AsyncKpiValue';

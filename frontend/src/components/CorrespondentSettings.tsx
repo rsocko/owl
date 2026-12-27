@@ -1,11 +1,8 @@
 import { IconPicker } from '@rsocko/icon-picker/picker';
 import { getIconUrl, parseIconValue, type ParsedIcon } from '@rsocko/icon-picker/core';
-import { IconRenderer } from '@rsocko/icon-picker/renderer';
-import '@rsocko/icon-picker/styles.css';
-import { Building2 } from 'lucide-react';
-import { DynamicIcon, iconNames } from 'lucide-react/dynamic';
 import { useEffect, useId, useRef, useState, type SyntheticEvent } from 'react';
 import { Link } from 'react-router-dom';
+import { brandAsset, brandAssetBase, CorrespondentIcon, splitIcon } from './CorrespondentIcon';
 import { ApiError, endpoints } from '../lib/api';
 import { correspondentTarget } from '../lib/routeTargets';
 import { matchingAlgorithms, type DocumentSource, type PaperlessCorrespondentSettings } from '../lib/documentSources';
@@ -17,11 +14,6 @@ import { useCorrespondentDecision } from './useCorrespondentDecision';
 type LocalDraft = { category: string; website: string; icon: string | null };
 type PaperlessDraft = Pick<PaperlessCorrespondentSettings, 'name' | 'match' | 'matching_algorithm' | 'is_insensitive'>;
 
-function splitIcon(value?: string | null) {
-  const match = value?.match(/^(.+)@(#[0-9a-f]{6})$/i);
-  return { icon: match?.[1] ?? value ?? null, color: match?.[2] };
-}
-
 function supportsColor(icon: ParsedIcon) {
   return icon.source !== 'emoji' && icon.source !== 'dash';
 }
@@ -30,43 +22,12 @@ function withColor(icon: string, parsed: ParsedIcon, color?: string) {
   return color && supportsColor(parsed) ? `${icon}@${color}` : icon;
 }
 
-const brandAssetBase = 'https://cdn.jsdelivr.net/npm/simple-icons@v16/icons/';
-
-function brandAsset(url: string) {
-  const slug = /^https:\/\/cdn\.simpleicons\.org\/([a-z0-9]+)$/i.exec(url)?.[1];
-  return slug ? `${brandAssetBase}${slug.toLowerCase()}.svg` : undefined;
-}
-
 function recoverPickerBrand(event: SyntheticEvent) {
   const image = event.target;
   if (!(image instanceof HTMLImageElement)) return;
   const alternate = brandAsset(image.src);
   if (alternate) image.src = alternate;
   else if (image.src.startsWith(brandAssetBase)) image.dataset.unavailable = '';
-}
-
-function BrandIcon({ url, color }: { url: string; color?: string }) {
-  const [failed, setFailed] = useState(false);
-  if (failed) return <Building2 size={24} aria-hidden="true" />;
-  return <span aria-hidden="true" className="correspondent-brand-icon" style={{ color, maskImage: `url("${url}")` }}>
-    <img src={url} alt="" width={0} height={0} referrerPolicy="no-referrer" onError={() => setFailed(true)} />
-  </span>;
-}
-
-export function CorrespondentIcon({ value, correspondentId, revision }: { value?: string | null; correspondentId?: number; revision?: string }) {
-  if (value === 'upload' && correspondentId) return <img className="correspondent-uploaded-icon"
-    src={`/api/sources/${correspondentId}/custom-icon?revision=${encodeURIComponent(revision ?? '')}`} alt="" />;
-  const { icon, color } = splitIcon(value);
-  const parsed = parseIconValue(icon);
-  if (parsed?.source === 'lucide') {
-    const name = iconNames.find((item) => item === parsed.name);
-    if (name) return <DynamicIcon name={name} color={color} size={24} aria-hidden="true" />;
-  }
-  if (parsed?.source === 'si') {
-    const url = brandAsset(getIconUrl(parsed) ?? '');
-    if (url) return <BrandIcon key={url} url={url} color={color} />;
-  }
-  return <IconRenderer value={icon === 'upload' ? null : icon} color={color} size={24} label="" fallback={<Building2 size={24} aria-hidden="true" />} />;
 }
 
 function localDraft(source: DocumentSource): LocalDraft {

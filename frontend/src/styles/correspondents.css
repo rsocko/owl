@@ -13,6 +13,9 @@
 .correspondents-hint { margin: .75rem 0 1.25rem; font-size: .82rem; }
 .correspondents-group { margin-top: 1.5rem; }
 .correspondents-group h2 { margin: 0; padding: .7rem 1rem; background: var(--surface-hover); border: 1px solid var(--border); font-size: .9rem; overflow-wrap: anywhere; }
+.correspondents-attention-heading, .correspondents-icon-line { display: flex; align-items: center; gap: .55rem; }
+.correspondents-icon-line, .correspondents-attention-heading { min-width: 0; }
+.correspondent-icon { display: inline-flex; flex: 0 0 24px; width: 24px; height: 24px; align-items: center; justify-content: center; line-height: 1; }
 .correspondents-row { display: flex; justify-content: space-between; align-items: flex-start; gap: 1rem; padding: 1rem; border: 1px solid var(--border); border-top: 0; background: var(--card); }
 .correspondents-page > .correspondents-row { border-top: 1px solid var(--border); margin-top: .5rem; }
 .correspondents-row > div { min-width: 0; }
