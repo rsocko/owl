@@ -2150,6 +2150,13 @@ def test_source_discovery_uses_stored_accounts_and_existing_ocr_without_writebac
     )
     mock_paperless.list_custom_fields.return_value = [
         {"id": 9, "name": "Account Identifier", "data_type": "string"},
+        {"id": 10, "name": "Document Amount", "data_type": "float"},
+        {
+            "id": 11,
+            "name": "Currency",
+            "data_type": "select",
+            "extra_data": {"select_options": [{"id": 3, "label": "EUR"}]},
+        },
     ]
     mock_paperless.list_documents.return_value = [
         {
@@ -2159,7 +2166,11 @@ def test_source_discovery_uses_stored_accounts_and_existing_ocr_without_writebac
             "document_type": 3,
             "tags": [7],
             "created": "2026-01-03",
-            "custom_fields": [{"field": 9, "value": "ending 1234"}],
+            "custom_fields": [
+                {"field": 9, "value": "ending 1234"},
+                {"field": 10, "value": "123.45"},
+                {"field": 11, "value": 3},
+            ],
             "content": "Card number: 5555666677779876",
         },
         {
@@ -2169,6 +2180,7 @@ def test_source_discovery_uses_stored_accounts_and_existing_ocr_without_writebac
             "document_type": 3,
             "tags": [7],
             "created": "2026-02-03",
+            "custom_fields": [{"field": 10, "value": 0}],
             "content": "Card number: 5555666677771234. Account number: ****1234",
         },
         {
@@ -2178,6 +2190,7 @@ def test_source_discovery_uses_stored_accounts_and_existing_ocr_without_writebac
             "document_type": 3,
             "tags": [7],
             "created": "2026-03-03",
+            "custom_fields": [{"field": 10, "value": "invalid"}],
             "content": "Card ending in 1234. Bank account number: 9999999876",
         },
     ]
@@ -2191,6 +2204,10 @@ def test_source_discovery_uses_stored_accounts_and_existing_ocr_without_writebac
     assert payload["account_identifiers"]["unresolved_document_count"] == 1
     documents = payload["documents"]
     assert documents[0]["account_identifier_display"] == "ending 1234"
+    assert float(documents[0]["document_amount"]) == 123.45
+    assert documents[0]["document_currency"] == "EUR"
+    assert float(documents[1]["document_amount"]) == 0
+    assert documents[2]["document_amount"] is None
     assert documents[1]["account_identifier_source"] == "extracted"
     assert documents[2]["account_identifier_display"] is None
     assert "5555666677771234" not in response.text

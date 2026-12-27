@@ -648,15 +648,19 @@
 
 .intake-period-list {
   display: flex;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
   gap: .5rem;
+  min-width: 0;
+  overflow-x: auto;
+  scrollbar-width: thin;
 }
+.intake-period-scroll-hint { display: none; }
 
 .intake-series-period .intake-period-option {
   display: flex;
   align-items: flex-start;
   gap: .4rem;
-  flex: 1 1 7rem;
+  flex: 1 0 6.5rem;
   padding: .5rem;
   border: 1px solid var(--border);
   border-radius: var(--radius-sm);
@@ -665,6 +669,7 @@
 .intake-series-period label.intake-period-option {
   cursor: pointer;
 }
+.intake-period-option input { width: auto; flex: none; }
 
 .intake-series-period .intake-period-suggested {
   border-color: var(--accent);
@@ -678,6 +683,17 @@
 .intake-period-option span,
 .intake-period-option small {
   display: block;
+}
+
+.intake-period-status { width: fit-content; margin-top: .2rem; padding: .15rem .3rem; border-radius: 999px; background: var(--surface-hover); font-weight: 700; }
+.intake-period-status.fulfilled, .intake-period-status.fulfilled_late { background: var(--success-bg); color: color-mix(in srgb, var(--success) 40%, var(--text)); }
+.intake-period-status.missing { background: var(--danger-bg); color: color-mix(in srgb, var(--danger) 40%, var(--text)); }
+.intake-period-status.due_soon, .intake-period-status.unverified { background: var(--warning-bg); color: color-mix(in srgb, var(--warning) 40%, var(--text)); }
+.intake-period-status.upcoming { background: var(--accent-bg); color: color-mix(in srgb, var(--accent) 40%, var(--text)); }
+.intake-series-period label.intake-primary-choice { display: flex; align-items: center; gap: .45rem; }
+.intake-series-period .intake-primary-choice input { width: auto; flex: none; }
+@media (max-width: 700px) {
+  .intake-period-scroll-hint { display: block; color: var(--text-muted); }
 }
 
 .intake-period-navigation {
