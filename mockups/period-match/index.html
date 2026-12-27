@@ -1,0 +1,323 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Period match dialog | OWL mockup</title>
+  <style>
+    :root {
+      font: 14px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      color: #1a1d2e;
+      background: #f5f6fa;
+      --surface: #fff;
+      --border: #dce1e9;
+      --muted: #596273;
+      --action: #176ea8;
+      --selected: #eef6ff;
+      --green: #176343;
+      --red: #993e38;
+    }
+    * { box-sizing: border-box; }
+    body { margin: 0; min-width: 320px; }
+    button, select, input { font: inherit; }
+    button, select { color: inherit; }
+    button { cursor: pointer; }
+    button:disabled { cursor: not-allowed; opacity: .48; }
+    button:focus-visible, select:focus-visible, input:focus-visible, a:focus-visible, summary:focus-visible {
+      outline: 3px solid #1979b8; outline-offset: 3px;
+    }
+    a { color: var(--action); text-underline-offset: 3px; }
+    h1, h2, h3, p { margin: 0; }
+    .prototype { display: flex; justify-content: space-between; gap: 12px; padding: 10px 24px; background: #25384b; color: white; font-size: 12px; }
+    .prototype a { color: white; }
+    main { max-width: 1510px; margin: auto; padding: 28px 24px 48px; }
+    .intro { display: flex; justify-content: space-between; align-items: end; gap: 20px; margin-bottom: 24px; }
+    h1 { font-size: 25px; line-height: 1.2; }
+    .intro p { color: var(--muted); margin-top: 5px; }
+    .scenario { display: grid; gap: 4px; min-width: 190px; color: var(--muted); font-size: 12px; font-weight: 650; }
+    .scenario select { min-height: 40px; padding: 6px 10px; border: 1px solid #cbd3df; border-radius: 6px; background: white; }
+    .examples { display: grid; grid-template-columns: minmax(0, 1fr) 390px; gap: 28px; align-items: start; }
+    .example { min-width: 0; }
+    .example-heading { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; margin-bottom: 10px; }
+    .example-heading h2 { font-size: 15px; }
+    .example-heading span { color: var(--muted); font-size: 12px; }
+    .stage { background: #d9dfe8; padding: 24px; border-radius: 10px; }
+    .mobile-stage { padding: 14px; }
+    .dialog { container-type: inline-size; background: var(--surface); border-radius: 10px; box-shadow: 0 12px 32px rgb(26 29 46 / 14%); overflow: hidden; }
+    .dialog-header, .dialog-footer { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 16px 20px; }
+    .dialog-header { border-bottom: 1px solid var(--border); }
+    .dialog-header h3 { font-size: 17px; }
+    .dialog-header p, .dialog-footer p { font-size: 12px; color: var(--muted); }
+    .dialog-body { padding: 20px; }
+    .source-title { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }
+    .source-title strong { display: block; font-size: 15px; }
+    .source-title p { margin-top: 2px; color: var(--muted); font-size: 12px; }
+    .tags { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
+    .tag { padding: 2px 8px; border-radius: 4px; font-size: 12px; }
+    .account-error { background: #fce9e8; color: #9c2923; font-weight: 650; }
+    .evidence { display: grid; grid-template-columns: 1fr 1fr; gap: 0; margin-top: 18px; border: 1px solid #c8dced; border-radius: 8px; background: #f7fbff; }
+    .evidence > div { min-width: 0; padding: 14px 16px; }
+    .evidence > div + div { border-left: 1px solid #c8dced; }
+    .evidence .label { display: block; color: #46596c; font-size: 12px; font-weight: 650; }
+    .evidence strong { display: block; margin-top: 3px; font-size: 19px; line-height: 1.25; }
+    .evidence small { display: block; margin-top: 3px; color: #46596c; font-size: 12px; }
+    .relationship { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; margin-top: 10px; color: #405366; font-size: 12px; }
+    .relationship svg { flex: 0 0 16px; margin-top: 1px; }
+    .relationship strong { font-weight: 700; }
+    .relationship.within strong, .relationship.within svg { color: #176343; }
+    .relationship.outside strong, .relationship.outside svg { color: #80500d; }
+    .relationship.far strong, .relationship.far svg { color: #9c2923; }
+    .timeline-section { margin-top: 24px; }
+    .section-heading { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; }
+    .section-heading h4 { margin: 0; font-size: 14px; }
+    .section-heading span { color: var(--muted); font-size: 12px; }
+    .timeline-wrap { padding: 6px 2px 8px; }
+    .timeline { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); margin: 0; padding: 0; list-style: none; }
+    .timeline > li { display: grid; grid-template-rows: 1fr 35px; min-width: 0; }
+    .period { position: relative; display: block; width: 100%; height: 100%; min-height: 90px; padding: 10px 8px 17px; border: 0; background: transparent; text-align: left; }
+    .period::before { content: ""; position: absolute; bottom: 6px; left: 0; right: 0; height: 4px; background: #a4b0bf; }
+    .period::after { content: ""; position: absolute; bottom: 1px; left: 10px; width: 10px; height: 10px; border: 2px solid white; border-radius: 50%; background: #a4b0bf; }
+    .period.covered::before, .period.covered::after { background: #36a06b; }
+    .period.missing::before, .period.missing::after { background: #d9655c; }
+    .period[aria-pressed="true"] { background: var(--selected); border-radius: 6px 6px 0 0; box-shadow: inset 0 0 0 2px #3498db; }
+    .period strong, .period small { display: block; }
+    .period strong { font-size: 13px; }
+    .period small { font-size: 11px; color: #4b5565; }
+    .period .state { margin-top: 5px; font-weight: 650; }
+    .period.covered .state { color: var(--green); }
+    .period.missing .state { color: var(--red); }
+    .period-hint { padding: 5px 8px 0; color: #17618d; font-size: 11px; line-height: 15px; }
+    .navigation { display: flex; justify-content: center; align-items: center; gap: 8px; margin-top: 8px; }
+    .navigation span { min-width: 78px; text-align: center; font-size: 12px; color: var(--muted); }
+    .button { display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-height: 38px; padding: 8px 12px; border: 1px solid #cbd3df; border-radius: 6px; background: #fff; font-weight: 600; font-size: 13px; }
+    .button:hover:not(:disabled) { background: #f4f8fc; }
+    .button.primary { border-color: #176ea8; background: #176ea8; color: white; }
+    .button.primary:hover:not(:disabled) { background: #125b8b; }
+    .button svg { width: 16px; height: 16px; }
+    .evidence-details { margin-top: 18px; color: var(--muted); font-size: 12px; }
+    .evidence-details summary { cursor: pointer; }
+    .evidence-details p { color: var(--muted); font-size: 12px; margin-top: 8px; }
+    .occupied, .conflict { margin-top: 14px; padding: 12px; border: 1px solid #e6c691; background: #fff9ee; border-radius: 6px; }
+    .occupied p, .conflict p { color: #664a22; margin-bottom: 8px; font-size: 12px; }
+    .occupied fieldset { margin: 0; padding: 0; border: 0; }
+    .occupied legend { font-weight: 700; font-size: 12px; }
+    .document-choice { display: flex; align-items: flex-start; gap: 8px; margin-top: 8px; padding: 10px; border: 1px solid #d5dce5; border-radius: 6px; background: white; cursor: pointer; }
+    .document-choice input { margin-top: 3px; flex: none; accent-color: #176ea8; }
+    .document-choice span { min-width: 0; overflow-wrap: anywhere; }
+    .document-choice strong, .document-choice small { display: block; }
+    .document-choice small { color: #596273; font-size: 12px; }
+    .conflict-values { display: flex; flex-wrap: wrap; gap: 8px 20px; margin: 8px 0; font-size: 12px; }
+    .conflict-values span { display: block; color: #664a22; }
+    .conflict-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
+    .conflict label { display: block; margin-top: 10px; font-size: 12px; }
+    .conflict select { display: block; margin: 5px 0 8px; width: 100%; min-height: 40px; padding: 6px; border: 1px solid #b7c1ce; border-radius: 6px; background: white; }
+    .conflict .edit-note { margin: 10px 0 0; }
+    .dialog-footer { justify-content: flex-end; border-top: 1px solid var(--border); }
+    .dialog-footer p { margin-right: auto; }
+    .feedback { color: var(--green); font-size: 12px; padding: 0 20px; }
+    .feedback:not(:empty) { padding-bottom: 14px; }
+    .notes { max-width: 900px; margin-top: 28px; color: var(--muted); font-size: 13px; }
+    .notes summary { color: #1a1d2e; font-weight: 700; cursor: pointer; }
+    .notes p { margin-top: 8px; }
+    @container (max-width: 520px) {
+      .dialog-header, .dialog-footer { padding: 14px 16px; }
+      .dialog-body { padding: 16px; }
+      .evidence > div { padding: 12px; }
+      .evidence strong { font-size: 16px; }
+      .timeline { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+      .period { padding-left: 6px; padding-right: 4px; }
+      .period { min-height: 94px; }
+      .dialog-footer { align-items: stretch; flex-direction: column; }
+      .dialog-footer .button { width: 100%; min-height: 44px; }
+      .button { min-height: 44px; }
+    }
+    @container (max-width: 360px) {
+      .navigation { gap: 4px; }
+      .navigation span { min-width: 56px; }
+      .navigation .button { padding-inline: 6px; font-size: 12px; }
+      .navigation .button svg { width: 14px; height: 14px; }
+    }
+    @media (max-width: 1120px) { .examples { grid-template-columns: 1fr; } .mobile-stage { max-width: 390px; } }
+    @media (max-width: 560px) {
+      .prototype, .intro { align-items: flex-start; flex-direction: column; }
+      .prototype { padding: 10px 16px; }
+      main { padding: 22px 12px 40px; }
+      .stage { padding: 10px; }
+      .example-heading { padding: 0 4px; }
+    }
+  </style>
+</head>
+<body>
+  <div class="prototype"><a href="../index.html">All OWL mockups</a><span>Interactive proposal · fictional example · nothing is saved</span></div>
+  <main>
+    <div class="intro">
+      <div><h1>Review a period match</h1><p>Desktop and mobile directions for the same decision. Try selecting a period in either view.</p></div>
+      <label class="scenario">Example evidence
+        <select id="scenario"><option value="normal">No known conflict</option><option value="type">Conflicting document type</option><option value="tags">Missing required tag</option></select>
+      </label>
+    </div>
+    <div class="examples">
+      <section class="example" aria-labelledby="desktop-title">
+        <div class="example-heading"><h2 id="desktop-title">Desktop</h2><span>Dialog</span></div>
+        <div class="stage"><div class="dialog" data-example="desktop"></div></div>
+      </section>
+      <section class="example" aria-labelledby="mobile-title">
+        <div class="example-heading"><h2 id="mobile-title">Mobile</h2><span>Touch-friendly layout</span></div>
+        <div class="stage mobile-stage"><div class="dialog" data-example="mobile"></div></div>
+      </section>
+    </div>
+    <details class="notes">
+      <summary>Design notes and boundaries</summary>
+      <p>The timeline borrows the series screen's continuous status track. Desktop pages through six periods; narrow dialogs show three at a time without horizontal scrolling. Month name and period key are both visible.</p>
+      <p>The illustrated expected arrival window is schedule data, not the dates the document covers. Green means within the window; orange means outside it by up to 30 days; red means more than 30 days outside. Real windows come from the selected occurrence; if either bound or the document date is unavailable, the comparison must say unavailable rather than infer a match. The date suggestion is advisory, and preselection is a proposed interaction, not current behavior in every entry point.</p>
+      <p>The example tag colors are fictional. Production should use the tags' configured colors and readable text, with a neutral fallback when no color is available.</p>
+      <p>Recognition currently reports missing required tags and mismatched document type; missing evidence is unverified, not a conflict. Adding the missing tag, inline type editing, and the settings handoff are proposed interactions: production would need to preserve existing tags, save changes to the proper source, return to the same selection, refresh evidence, and handle failure. An override acknowledges a conflict without correcting metadata or the schedule.</p>
+      <p>Occupied periods require a primary-document choice; the example shows identifying details instead of IDs alone. Selecting Confirm only simulates the action here; this prototype does not connect to OWL or Paperless.</p>
+    </details>
+  </main>
+  <script>
+    const months = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+    const periods = Array.from({ length: 18 }, (_, i) => {
+      const month = (i + 6) % 12;
+      const year = 2026 + Math.floor((i + 6) / 12);
+      return { key: `${year}-${String(month + 1).padStart(2, '0')}`, month: months[month], year, covered: i < 4, document: 10354 + i };
+    });
+    const icon = (path) => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${path}"></path></svg>`;
+    const tagColors = { 'Credit Card': '#5268a1', Finance: '#37735a' };
+    const tagMarkup = (names) => names.split(', ').map((name) => {
+      const color = tagColors[name];
+      return `<span class="tag" style="background-color:${color || '#f0f3f7'};color:${color ? '#fff' : '#243147'}">${name}</span>`;
+    }).join('');
+    const scenario = document.querySelector('#scenario');
+    document.querySelectorAll('[data-example]').forEach((root) => {
+      let selected = '2026-11';
+      let primary = '';
+      let override = false;
+      let message = '';
+      let documentType = 'Statement';
+      let documentTags = 'Credit Card';
+      let editorOpen = false;
+      let editChoice = '';
+      let windowSize = root.clientWidth <= 520 ? 3 : 6;
+      let start = windowSize === 3 ? 3 : 0;
+      const render = () => {
+        const period = periods.find((item) => item.key === selected);
+        const conflictType = scenario.value === 'type' && documentType !== 'Invoice';
+        const conflictTags = scenario.value === 'tags' && !documentTags.split(', ').includes('Finance');
+        const hasConflict = conflictType || conflictTags;
+        const expected = conflictType ? 'Invoice' : 'Finance';
+        const actual = conflictType ? documentType : documentTags;
+        const windowLabel = `${period.month.slice(0, 3)} 4–10, ${period.year}`;
+        const documentDate = Date.UTC(2026, 10, 6);
+        const monthIndex = months.indexOf(period.month);
+        const windowStart = Date.UTC(period.year, monthIndex, 4);
+        const windowEnd = Date.UTC(period.year, monthIndex, 10);
+        const daysOutside = documentDate < windowStart ? (windowStart - documentDate) / 86400000
+          : documentDate > windowEnd ? (documentDate - windowEnd) / 86400000 : 0;
+        const relationClass = daysOutside === 0 ? 'within' : daysOutside > 30 ? 'far' : 'outside';
+        const relation = daysOutside === 0 ? 'Within expected window' : daysOutside > 30 ? 'Far outside expected window' : 'Outside expected window';
+        const selectedPrimary = primary === 'existing'
+          ? `Credit Card Statement for ${period.month} ${period.year} · #${period.document} · ${period.month.slice(0, 3)} 8, ${period.year} · Statement`
+          : `Credit Card Statement for October 2026 · #10904 · Nov 6, 2026 · ${documentType}`;
+        root.innerHTML = `
+          <div class="dialog-header">
+            <div><h3>Review period assignment</h3><p>Credit Card series</p></div>
+            <button type="button" class="button" data-action="close">Close</button>
+          </div>
+          <div class="dialog-body">
+            <div class="source-title">
+              <div><strong>Credit Card Statement for October 2026</strong><p>${documentType} · Paperless #10904 · $4,118.15</p></div>
+            </div>
+            <div class="tags">${tagMarkup(documentTags)}<span class="tag account-error">Account unresolved</span></div>
+            <div class="evidence">
+              <div><span class="label">Document date</span><strong>Nov 6, 2026</strong><small>2026-11-06</small></div>
+              <div><span class="label">${selected === '2026-11' ? 'Suggested period' : 'Selected period'}</span><strong>${period.month} ${period.year}</strong><small>${period.key}</small></div>
+            </div>
+            <div class="relationship ${relationClass}">${icon('M12 17v-5m0-4h.01M22 12a10 10 0 1 1-20 0 10 10 0 0 1 20 0Z')}<strong>${relation}</strong><span>· ${windowLabel}</span></div>
+            <div class="timeline-section">
+              <div class="section-heading"><h4>Choose a coverage period</h4><span>Credit Card</span></div>
+              <div class="timeline-wrap">
+                <ol class="timeline" aria-label="Period choices">${periods.slice(start, start + windowSize).map((item) => `
+                  <li><button type="button" class="period ${item.covered ? 'covered' : 'missing'}" data-period="${item.key}" aria-pressed="${item.key === selected}" ${item.key === '2026-11' ? `aria-describedby="suggestion-${root.dataset.example}"` : ''}>
+                    <strong>${item.month.slice(0, 3)} ${item.year}</strong><small>${item.key}</small>
+                    <small class="state">${item.covered ? 'Covered' : 'Missing'}</small>
+                  </button><span class="period-hint"${item.key === '2026-11' ? ` id="suggestion-${root.dataset.example}"` : ''}>${item.key === '2026-11' ? 'Date suggestion' : ''}</span></li>`).join('')}</ol>
+              </div>
+              <div class="navigation">
+                <button type="button" class="button" data-action="earlier" ${start === 0 ? 'disabled' : ''}>${icon('m15 18-6-6 6-6')} Earlier</button>
+                <span>${start + 1}–${Math.min(start + windowSize, periods.length)} of ${periods.length}</span>
+                <button type="button" class="button" data-action="later" ${start + windowSize >= periods.length ? 'disabled' : ''}>Later ${icon('m9 18 6-6-6-6')}</button>
+              </div>
+            </div>
+            ${period.covered ? `<div class="occupied"><p><strong>This period already has a document.</strong> Both documents will remain assigned.</p>
+              <fieldset><legend>Choose the primary document</legend>
+                <label class="document-choice"><input type="radio" name="primary-${root.dataset.example}" data-primary value="existing" ${primary === 'existing' ? 'checked' : ''}><span><strong>Credit Card Statement for ${period.month} ${period.year}</strong><small>Document #${period.document} · ${period.month.slice(0, 3)} 8, ${period.year} · Statement · Account unresolved</small></span></label>
+                <label class="document-choice"><input type="radio" name="primary-${root.dataset.example}" data-primary value="source" ${primary === 'source' ? 'checked' : ''}><span><strong>Credit Card Statement for October 2026</strong><small>Document #10904 · Nov 6, 2026 · ${documentType} · Account unresolved</small></span></label>
+              </fieldset></div>` : ''}
+            ${hasConflict ? `<div class="conflict"><p><strong>${conflictType ? 'Document type does not match' : 'Required tag is missing'}</strong></p>
+              <div class="conflict-values"><div><span>Schedule requires</span><strong>${expected}</strong></div><div><span>Document has</span><strong>${actual}</strong></div></div>
+              <p>Correct the document or review the schedule. Overriding keeps both unchanged.</p>
+              <div class="conflict-actions">${conflictTags ? '<button type="button" class="button" data-action="add-tag">Add Finance tag</button>' : '<button type="button" class="button" data-action="edit">Edit document metadata</button>'}<button type="button" class="button" data-action="settings">Review schedule settings</button></div>
+              ${editorOpen && conflictType ? `<label>Document type<select data-edit><option value="${actual}">${actual}</option><option value="Invoice">Invoice</option></select></label>
+                <button type="button" class="button" data-action="apply">Apply example change</button><p class="edit-note">Prototype only: production would save metadata and refresh this review.</p>` : ''}
+              <label><input type="checkbox" data-override ${override ? 'checked' : ''}> Override this conflict for document #10904</label>
+              ${message ? `<p class="edit-note" role="status">${message}</p>` : ''}</div>` : ''}
+            <details class="evidence-details"><summary>Covered dates unavailable · Details</summary><p>Document kind and covered period were not automatically verified. The expected window indicates arrival, not document coverage.</p></details>
+          </div>
+          <div class="dialog-footer">${period.covered && primary ? `<p>Primary: ${selectedPrimary}</p>` : ''}
+            <button type="button" class="button primary" data-action="confirm" ${(period.covered && !primary) || (hasConflict && !override) ? 'disabled' : ''}>Confirm period match</button>
+          </div>
+          <div class="feedback" role="status" tabindex="-1">${hasConflict ? '' : message}</div>`;
+      };
+      root.addEventListener('click', (event) => {
+        const button = event.target.closest('button');
+        if (!button) return;
+        if (button.dataset.period) { selected = button.dataset.period; primary = ''; override = false; message = ''; }
+        if (button.dataset.action === 'earlier') start = Math.max(0, start - windowSize);
+        if (button.dataset.action === 'later') start = Math.min(periods.length - windowSize, start + windowSize);
+        if (button.dataset.action === 'edit') { editorOpen = !editorOpen; editChoice = documentType; message = ''; }
+        if (button.dataset.action === 'add-tag') {
+          documentTags = [...new Set([...documentTags.split(', '), 'Finance'])].join(', ');
+          override = false;
+          message = 'Finance tag added in this example; nothing was saved.';
+        }
+        if (button.dataset.action === 'settings') message = 'Prototype: review schedule settings separately, then return and refresh evidence; nothing was changed.';
+        if (button.dataset.action === 'apply') {
+          if (scenario.value === 'type') documentType = editChoice;
+          override = false;
+          editorOpen = false;
+          message = 'Example metadata updated locally; nothing was saved.';
+        }
+        if (button.dataset.action === 'confirm') {
+          const period = periods.find((item) => item.key === selected);
+          const chosen = period.covered && primary === 'existing' ? `Credit Card Statement for ${period.month} ${period.year} · #${period.document} · ${period.month.slice(0, 3)} 8, ${period.year}` : 'Credit Card Statement for October 2026 · #10904 · Nov 6, 2026';
+          message = `Example only: ${period.month} ${period.year} would be confirmed with ${chosen} as primary. Nothing was saved.`;
+        }
+        if (button.dataset.action === 'close') message = 'Example only: the production dialog would close.';
+        const focusSelector = button.dataset.period ? `[data-period="${button.dataset.period}"]` : `[data-action="${button.dataset.action}"]`;
+        render();
+        const focusTarget = root.querySelector(focusSelector) ?? (button.dataset.action === 'add-tag' ? root.querySelector('.feedback') : null);
+        focusTarget?.focus({ preventScroll: true });
+      });
+      root.addEventListener('change', (event) => {
+        if (event.target.matches('[data-edit]')) { editChoice = event.target.value; return; }
+        const selector = event.target.matches('[data-primary]') ? `[data-primary][value="${event.target.value}"]` : '[data-override]';
+        if (event.target.matches('[data-primary]')) primary = event.target.value;
+        if (event.target.matches('[data-override]')) override = event.target.checked;
+        render();
+        root.querySelector(selector)?.focus({ preventScroll: true });
+      });
+      scenario.addEventListener('change', () => { override = false; message = ''; editorOpen = false; documentType = 'Statement'; documentTags = 'Credit Card'; render(); });
+      new ResizeObserver(() => {
+        const nextSize = root.clientWidth <= 520 ? 3 : 6;
+        if (nextSize === windowSize) return;
+        windowSize = nextSize;
+        const index = periods.findIndex((period) => period.key === selected);
+        start = Math.max(0, Math.min(periods.length - windowSize, nextSize === 3 ? index - 1 : Math.floor(index / 6) * 6));
+        render();
+      }).observe(root);
+      render();
+    });
+  </script>
+</body>
+</html>

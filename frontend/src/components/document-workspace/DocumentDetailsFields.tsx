@@ -7,30 +7,13 @@ import { useCurrencySettings } from '../CurrencySettings';
 import '../../styles/document-workspace-inbox.css';
 
 import type { IntakeCore, MetadataDraft, Suggestion, TaxonomyKind, TaxonomyValue } from './documentDetailsModel';
+import { contrastText, normalizeTagColour } from './documentDetailsModel';
 
 export type MetadataCheck = 'paperless' | 'owl' | 'both';
 
 function tagHierarchy(name: string): { parents: string[]; leaf: string } {
   const parts = name.split(/\s*(?:::|\/|>|›)\s*/).filter(Boolean);
   return { parents: parts.slice(0, -1), leaf: parts.at(-1) || name };
-}
-
-function normalizeTagColour(tag?: TaxonomyValue): string | null {
-  const raw = tag?.colour || tag?.color;
-  if (!raw) return null;
-  const match = raw.trim().match(/^#?([0-9a-f]{3}|[0-9a-f]{6})$/i);
-  if (!match) return null;
-  const hex = match[1].length === 3
-    ? match[1].split('').map((value) => value + value).join('')
-    : match[1];
-  return `#${hex}`;
-}
-
-function contrastText(colour: string | null): string {
-  if (!colour) return '#243147';
-  const hex = colour.slice(1);
-  const [r, g, b] = [0, 2, 4].map((index) => Number.parseInt(hex.slice(index, index + 2), 16));
-  return (r * 299 + g * 587 + b * 114) / 1000 > 150 ? '#172033' : '#ffffff';
 }
 
 function InlineField({ label, value, disabled, children, preview }: {

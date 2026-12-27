@@ -1,12 +1,15 @@
+import { ChevronLeft, ChevronRight } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { endpoints } from '../../lib/api';
-import { humanize, type CoveragePeriodReview, type RecognitionReview } from '../../lib/documentSources';
+import { formatDate, humanize, type CoveragePeriodReview, type RecognitionConflict, type RecognitionReview, type SourceDocument } from '../../lib/documentSources';
+import { contrastText, normalizeTagColour, type IntakeCore, type IntakeMetadataPatch, type IntakeSavePayload, type TaxonomyValue } from './documentDetailsModel';
+import { SourceDocumentAmount } from '../SourceDocumentEvidence';
 import { Button } from '../ui';
 
-function pageNearDocument(periods: CoveragePeriodReview[], documentDate: string): number {
+function indexNearDocument(periods: CoveragePeriodReview[], documentDate: string): number {
   const sameMonth = periods.findIndex((period) => period.period_key === documentDate.slice(0, 7));
   const nearest = sameMonth >= 0 ? sameMonth : periods.findIndex((period) => period.due_end >= documentDate);
-  return Math.floor((nearest < 0 ? Math.max(periods.length - 1, 0) : nearest) / 6);
+  return nearest < 0 ? Math.max(periods.length - 1, 0) : nearest;
 }
 
 function validDocumentDate(value?: string | null): string | null {
@@ -21,14 +24,56 @@ function localToday(): string {
   return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
 }
 
-export default function SeriesPeriodReview({ documentId, documentDate, seriesId, isMember = true, initialPeriodId, initialPeriodKey, showDateSuggestion = true, onConfirmed, onCheckDuplicates, onCompare }: {
+function periodName(key: string): string {
+  const match = /^(\d{4})-(\d{2})$/.exec(key);
+  if (!match || Number(match[2]) < 1 || Number(match[2]) > 12) return key;
+  return new Date(Date.UTC(Number(match[1]), Number(match[2]) - 1, 1))
+    .toLocaleDateString(undefined, { month: 'long', year: 'numeric', timeZone: 'UTC' });
+}
+
+function expectedWindow(documentDate: string | null, period: CoveragePeriodReview) {
+  const start = validDocumentDate(period.due_start);
+  const end = validDocumentDate(period.due_end);
+  if (!documentDate || !start || !end || start > end) return null;
+  const dateMs = Date.parse(`${documentDate}T00:00:00Z`);
+  const startMs = Date.parse(`${start}T00:00:00Z`);
+  const endMs = Date.parse(`${end}T00:00:00Z`);
+  const days = dateMs < startMs ? (startMs - dateMs) / 86400000 : dateMs > endMs ? (dateMs - endMs) / 86400000 : 0;
+  return { start, end, state: days === 0 ? 'within' : days > 30 ? 'far' : 'outside' };
+}
+
+function tagColor(tag: TaxonomyValue): { backgroundColor?: string; color?: string } {
+  const colour = normalizeTagColour(tag);
+  return colour ? { backgroundColor: colour, color: contrastText(colour) } : {};
+}
+
+function conflictValues(conflict: RecognitionConflict, core?: IntakeCore): { expected: string; actual: string } {
+  const values = conflict.code === 'required_tags' ? core?.taxonomies.tags : core?.taxonomies.document_types;
+  const name = (id: number) => values?.find((item) => item.id === id)?.name ?? `#${id}`;
+  const display = (value: RecognitionConflict['actual']) => value === null ? 'None'
+    : Array.isArray(value) ? value.map(name).join(', ') || 'None' : name(value);
+  return { expected: display(conflict.expected), actual: display(conflict.actual) };
+}
+
+function maskedAccount(core?: IntakeCore): string | null {
+  const value = core?.document.review_fields?.find((field) => field.field_key === 'account_identifier')?.value;
+  const match = (typeof value === 'string' || typeof value === 'number')
+    ? String(value).trim().match(/(?:ending\s+|[*•xX]{2,})([a-zA-Z0-9]{2,8})$/i) : null;
+  return match ? `ending ${match[1]}` : null;
+}
+
+export default function SeriesPeriodReview({ documentId, documentDate, sourceDocument, relatedDocuments, onPreview, seriesId, isMember = true, initialPeriodId, initialPeriodKey, showDateSuggestion = true, preselectSuggestion = false, onConfirmed, onCheckDuplicates, onCompare }: {
   documentId: number;
   documentDate?: string | null;
+  sourceDocument?: SourceDocument;
+  relatedDocuments?: SourceDocument[];
+  onPreview?: () => void;
   seriesId: string;
   isMember?: boolean;
   initialPeriodId?: string;
   initialPeriodKey?: string;
   showDateSuggestion?: boolean;
+  preselectSuggestion?: boolean;
   onConfirmed?: () => void;
   onCheckDuplicates?: () => void;
   onCompare: (otherId: number, periodKey: string) => void;
@@ -36,7 +81,8 @@ export default function SeriesPeriodReview({ documentId, documentDate, seriesId,
   const [periods, setPeriods] = useState<CoveragePeriodReview[] | null>(null);
   const [selectedId, setSelectedId] = useState('');
   const [primaryId, setPrimaryId] = useState<number | null>(null);
-  const [page, setPage] = useState(0);
+  const [windowStart, setWindowStart] = useState(0);
+  const [windowSize, setWindowSize] = useState(6);
   const [loading, setLoading] = useState(false);
   const [saving, setSaving] = useState(false);
   const [reviews, setReviews] = useState<Record<number, RecognitionReview> | null>(null);
@@ -45,16 +91,40 @@ export default function SeriesPeriodReview({ documentId, documentDate, seriesId,
   const [reviewError, setReviewError] = useState('');
   const [reviewRevision, setReviewRevision] = useState(0);
   const [overrides, setOverrides] = useState<Record<number, boolean>>({});
-  const [confirmed, setConfirmed] = useState<Record<number, boolean>>({});
+  const [cores, setCores] = useState<Record<number, IntakeCore>>({});
+  const [coreErrors, setCoreErrors] = useState<Record<number, string>>({});
+  const [coreRevision, setCoreRevision] = useState(0);
+  const [editingType, setEditingType] = useState<number | null>(null);
+  const [typeChoice, setTypeChoice] = useState('');
+  const [metadataBusy, setMetadataBusy] = useState(false);
   const [error, setError] = useState('');
   const [message, setMessage] = useState('');
   const mounted = useRef(true);
   const requestId = useRef(0);
   const recoveredSelection = useRef<{ periodKey: string; primaryId: number } | null>(null);
   const attemptedRecovery = useRef(false);
+  const containerRef = useRef<HTMLDivElement>(null);
+  const sizeRef = useRef(6);
+  const positionRef = useRef({ periods: [] as CoveragePeriodReview[], selectedId: '', documentDate: '' });
   useEffect(() => {
     mounted.current = true;
     return () => { mounted.current = false; };
+  }, []);
+  useEffect(() => {
+    const element = containerRef.current;
+    if (!element || typeof ResizeObserver === 'undefined') return;
+    const observer = new ResizeObserver(([entry]) => {
+      const next = entry.contentRect.width <= 520 ? 3 : 6;
+      if (next === sizeRef.current) return;
+      sizeRef.current = next;
+      setWindowSize(next);
+      const { periods: current, selectedId: id, documentDate: date } = positionRef.current;
+      const index = current.findIndex((period) => period.id === id);
+      const anchor = index >= 0 ? index : indexNearDocument(current, date);
+      setWindowStart(next === 3 ? Math.max(0, Math.min(current.length - next, anchor - 1)) : Math.floor(anchor / next) * next);
+    });
+    observer.observe(element);
+    return () => observer.disconnect();
   }, []);
 
   const loadPeriods = useCallback(async () => {
@@ -77,7 +147,11 @@ export default function SeriesPeriodReview({ documentId, documentDate, seriesId,
         const recovered = recovery
           ? result.find((period) => period.period_key === recovery.periodKey)
           : null;
-        const resolved = recovery ? recovered : requested;
+        const date = validDocumentDate(documentDate);
+        const hasAssignment = result.some((period) => period.period_document_ids.includes(documentId) || period.pending_document_id === documentId);
+        const suggestion = isMember && showDateSuggestion && preselectSuggestion && !initialPeriodId && !hasAssignment && date
+          ? result.find((period) => period.period_key === date.slice(0, 7)) : undefined;
+        const resolved = recovery ? recovered : requested ?? suggestion;
         if (recovery && !recovered) setError('The selected period is no longer available. Choose another period or review the series settings.');
         const recoveredPrimary = recovered && recovery
           && (recovery.primaryId === documentId || recovered.period_document_ids.includes(recovery.primaryId))
@@ -88,14 +162,17 @@ export default function SeriesPeriodReview({ documentId, documentDate, seriesId,
           ? recoveredPrimary ?? (!resolved.period_document_ids.some((id) => id !== documentId) ? documentId : null)
           : null);
         const resolvedIndex = resolved ? result.findIndex((period) => period.id === resolved.id) : -1;
-        setPage(resolvedIndex >= 0 ? Math.floor(resolvedIndex / 6) : pageNearDocument(result, reference));
+        const index = resolvedIndex >= 0 ? resolvedIndex : indexNearDocument(result, date ?? reference);
+        setWindowStart(sizeRef.current === 3
+          ? Math.max(0, Math.min(result.length - 3, index - 1))
+          : Math.floor(index / 6) * 6);
       }
     } catch (reason) {
       if (mounted.current && request === requestId.current) setError(reason instanceof Error ? reason.message : 'Coverage periods could not be loaded.');
     } finally {
       if (mounted.current && request === requestId.current) setLoading(false);
     }
-  }, [documentDate, documentId, initialPeriodId, initialPeriodKey, isMember, seriesId]);
+  }, [documentDate, documentId, initialPeriodId, initialPeriodKey, isMember, seriesId, showDateSuggestion, preselectSuggestion]);
 
   useEffect(() => {
     void loadPeriods();
@@ -103,7 +180,8 @@ export default function SeriesPeriodReview({ documentId, documentDate, seriesId,
 
   const selected = periods?.find((period) => period.id === selectedId);
   const timeline = periods ?? [];
-  const visiblePeriods = timeline.slice(page * 6, page * 6 + 6);
+  positionRef.current = { periods: timeline, selectedId, documentDate: validDocumentDate(documentDate) ?? localToday() };
+  const visiblePeriods = timeline.slice(windowStart, windowStart + windowSize);
   const assignedPeriod = timeline.find((period) => period.period_document_ids.includes(documentId));
   const pendingPeriod = timeline.find((period) => period.pending_document_id === documentId);
   const dateMonth = validDocumentDate(documentDate)?.slice(0, 7);
@@ -120,7 +198,6 @@ export default function SeriesPeriodReview({ documentId, documentDate, seriesId,
     setReviews(null);
     setReviewedSelection('');
     setOverrides({});
-    setConfirmed({});
     setReviewError('');
     if (loading || !selectedId || primaryId === null) {
       setReviewLoading(false);
@@ -154,10 +231,24 @@ export default function SeriesPeriodReview({ documentId, documentDate, seriesId,
     return () => { active = false; };
   }, [selectedId, selected?.period_key, primaryId, documentId, reviewRevision, loading, loadPeriods]);
 
+  useEffect(() => {
+    let active = true;
+    const ids = [...new Set([documentId, ...(selected?.period_document_ids ?? [])])];
+    setCores({});
+    setCoreErrors({});
+    for (const id of ids) {
+      void endpoints.intake.documentCore(id).then((result) => {
+        if (active) setCores((current) => ({ ...current, [id]: result as IntakeCore }));
+      }).catch((reason: unknown) => {
+        if (active) setCoreErrors((current) => ({ ...current, [id]: reason instanceof Error ? reason.message : 'Document details unavailable.' }));
+      });
+    }
+    return () => { active = false; };
+  }, [documentId, selectedId, selected?.period_document_ids, coreRevision]);
+
   const confirm = async () => {
-    if (!selected || loading || primaryId === null || !currentReviews || reviewIds.some((id) =>
-      !currentReviews[id] || !confirmed[id]
-      || (currentReviews[id].conflicts.length > 0 && !overrides[id])
+    if (!selected || loading || metadataBusy || primaryId === null || !currentReviews || reviewIds.some((id) =>
+      !currentReviews[id] || (currentReviews[id].conflicts.length > 0 && !overrides[id])
     )) return;
     setSaving(true);
     setError('');
@@ -183,100 +274,226 @@ export default function SeriesPeriodReview({ documentId, documentDate, seriesId,
     }
   };
 
-  return <div className="intake-series-period">
-    <p>{isMember ? 'Series membership does not assign a coverage period.' : 'Confirm series membership before assigning a coverage period.'}</p>
-    <Button size="sm" disabled={loading || saving} onClick={() => {
-      attemptedRecovery.current = false;
-      recoveredSelection.current = null;
-      void loadPeriods();
-    }}>
-      {loading ? 'Loading periods…' : periods ? 'Refresh periods' : 'Retry periods'}
-    </Button>
+  const updateMetadata = async (id: number, conflict: RecognitionConflict, value: number | number[]) => {
+    if (metadataBusy || saving || !selected || !cores[id]?.write_enabled || !currentReviews?.[id]) return;
+    setMetadataBusy(true);
+    setReviews(null);
+    setError('');
+    setMessage('');
+    try {
+      const latestReview = await endpoints.coverage.recognitionWithDocumentDate(selected.id, id);
+      const latestConflict = latestReview.conflicts.find((item) => item.code === conflict.code);
+      if (!latestConflict || JSON.stringify(latestConflict.expected) !== JSON.stringify(conflict.expected)
+          || JSON.stringify(latestConflict.actual) !== JSON.stringify(conflict.actual)) {
+        throw new Error('The schedule or document evidence changed. Review the refreshed evidence before editing.');
+      }
+      const fresh = await endpoints.intake.documentCore(id) as IntakeCore;
+      if (!fresh.write_enabled) throw new Error('Paperless metadata editing is disabled.');
+      const field = conflict.code === 'required_tags' ? 'tags' : 'document_type';
+      const current = field === 'tags' ? fresh.document.tags : fresh.document.document_type ?? null;
+      const same = Array.isArray(current) && Array.isArray(conflict.actual)
+        ? [...current].sort((a, b) => a - b).join(',') === [...conflict.actual].sort((a, b) => a - b).join(',')
+        : current === conflict.actual;
+      if (!same) throw new Error('Document metadata changed. Retry evidence before editing.');
+      let metadata: IntakeMetadataPatch;
+      let base: IntakeMetadataPatch;
+      if (field === 'tags' && Array.isArray(value) && Array.isArray(current)) {
+        metadata = { tags: value };
+        base = { tags: current };
+      } else if (field === 'document_type' && typeof value === 'number' && (typeof current === 'number' || current === null)) {
+        metadata = { document_type: value };
+        base = { document_type: current };
+      } else {
+        throw new Error('Document metadata is unavailable. Refresh evidence before editing.');
+      }
+      const payload: IntakeSavePayload = {
+        expected_modified: fresh.document.modified, metadata, base_metadata: base,
+        disposition: 'save', action_versions: {}, initiated_by: 'owl-document-details',
+      };
+      const response = await endpoints.intake.saveDocument(id, payload) as { warnings?: Array<{ message: string }> };
+      if (!mounted.current) return;
+      setOverrides({});
+      setEditingType(null);
+      setMessage(response.warnings?.length ? `Metadata saved. ${response.warnings.map((warning) => warning.message).join(' ')}` : 'Metadata saved. Refreshing evidence.');
+    } catch (reason) {
+      if (mounted.current) setError(reason instanceof Error ? reason.message : 'Metadata could not be saved.');
+    } finally {
+      if (mounted.current) {
+        setCoreRevision((revision) => revision + 1);
+        setReviewRevision((revision) => revision + 1);
+        setMetadataBusy(false);
+      }
+    }
+  };
+
+  const sourceCore = cores[documentId];
+  const sourceTags: TaxonomyValue[] = sourceCore
+    ? (sourceCore.document.tags ?? []).map((id) => sourceCore.taxonomies.tags.find((tag) => tag.id === id) ?? { id, name: `Tag #${id}` })
+    : (sourceDocument?.tags ?? []).map((name) => ({ id: 0, name }));
+  const accountDisplay = sourceDocument?.account_identifier_source === 'extraction_failed' ? null
+    : sourceDocument?.account_identifier_display || maskedAccount(sourceCore);
+  const accountSource = sourceDocument?.account_identifier_display
+    ? sourceDocument.account_identifier_source === 'extracted' ? ' · OCR'
+      : sourceDocument.account_identifier_source === 'stored' ? ' · stored metadata' : '' : '';
+  const comparedPeriod = selected ?? suggestedPeriod;
+  const date = validDocumentDate(documentDate);
+  const comparison = comparedPeriod ? expectedWindow(date, comparedPeriod) : null;
+  const details = (id: number) => {
+    const core = cores[id];
+    const source = id === documentId ? sourceDocument : relatedDocuments?.find((item) => item.id === id);
+    if (!core && !source) return coreErrors[id] ? 'Details unavailable' : 'Loading details…';
+    const type = core ? core.taxonomies.document_types.find((item) => item.id === core.document.document_type)?.name
+      ?? (core.document.document_type ? `Type #${core.document.document_type}` : 'Type unavailable') : source?.document_type ?? 'Type unavailable';
+    const account = source?.account_identifier_source === 'extraction_failed' ? null
+      : source?.account_identifier_display || maskedAccount(core);
+    const created = core?.document.created ?? source?.created;
+    return [core?.document.title ?? source?.title, created ? formatDate(created) : 'Date unavailable', type,
+      account ? `Account ${account}` : 'Account unresolved', `#${id}`].join(' · ');
+  };
+
+  return <div ref={containerRef} className="intake-series-period">
+    {isMember ? <div className="period-source">
+      <div className="period-source-heading"><div><strong>{sourceCore?.document.title ?? sourceDocument?.title ?? `Document #${documentId}`}</strong>
+        <p>{sourceCore ? sourceCore.taxonomies.document_types.find((item) => item.id === sourceCore.document.document_type)?.name ?? (sourceCore.document.document_type ? `Type #${sourceCore.document.document_type}` : 'Document type unavailable') : sourceDocument?.document_type ?? 'Document type unavailable'} · Paperless #{documentId}</p>
+        {sourceDocument?.document_amount != null ? <p><SourceDocumentAmount document={sourceDocument} /></p> : null}</div>
+        {onPreview ? <Button size="sm" aria-label={`View ${sourceDocument?.title ?? `document #${documentId}`}`} onClick={onPreview}>View document</Button> : null}
+      </div>
+      <div className="period-source-tags">
+        {sourceTags.map((tag, index) => <span className="period-source-tag" style={tagColor(tag)} key={`${tag.name}-${index}`}>{tag.name}</span>)}
+        <span className={accountDisplay ? 'period-source-account' : 'period-source-account unresolved'}>
+          {accountDisplay ? `Account ${accountDisplay}${accountSource}` : sourceDocument || sourceCore ? 'Account unresolved' : 'Account unavailable'}
+        </span>
+      </div>
+    </div> : <p>Confirm series membership before assigning a coverage period.</p>}
     {error ? <p role="alert">{error}</p> : null}
     {message ? <p role="status">{message}</p> : null}
     {initialPeriodId && periods && !selected && !periods.some((period) => period.id === initialPeriodId)
       ? <p role="alert">The requested period is not available for this active schedule. Refresh or review the series settings.</p> : null}
-    {!validDocumentDate(documentDate) ? <p>No valid document date is available; showing periods near today without a date-based suggestion.</p> : null}
+    {!date ? <p>No valid document date is available; showing periods near today without a date-based suggestion.</p> : null}
     {periods?.length === 0 ? <p>No monitored periods are available in this date range.</p> : null}
     {periods?.length ? <>
       {assignedPeriod ? <p>This document is assigned to {assignedPeriod.period_key} for this schedule.</p>
         : pendingPeriod ? <p>This document has an unverified proposal for {pendingPeriod.period_key}.</p>
-          : suggestedPeriod ? <p><strong>May match {suggestedPeriod.period_key}</strong> based on the document date.
-            Verify the covered dates and schedule; this is not an assignment.</p> : null}
-      <fieldset className="intake-period-timeline" disabled={saving || loading}>
-        <legend>Series coverage periods · {periods[0].series_name}</legend>
-        <p>{isMember ? 'Choose the period represented by this document; selection does not confirm it.' : 'Review these periods; membership and period confirmation are separate decisions.'}</p>
-        <p className="intake-period-scroll-hint">Scroll horizontally to see more periods.</p>
-        <div className="intake-period-list" role="region" aria-label="Period choices, scroll horizontally to see more" tabIndex={0}>
+          : null}
+      <div className="period-evidence">
+        <div><span>Document date</span><strong>{date ? formatDate(date) : 'Unavailable'}</strong></div>
+        <div><span>{comparedPeriod && comparedPeriod.id === suggestedPeriod?.id ? 'Suggested period' : 'Selected period'}</span>
+          <strong>{comparedPeriod ? periodName(comparedPeriod.period_key) : 'Choose a period'}</strong>
+          {comparedPeriod && periodName(comparedPeriod.period_key) !== comparedPeriod.period_key ? <small>{comparedPeriod.period_key}</small> : null}
+        </div>
+      </div>
+      {comparedPeriod ? <p className={`period-window ${comparison?.state ?? 'unknown'}`}>
+        <strong>{!comparison ? 'Expected window unavailable' : comparison.state === 'within' ? 'Within expected window' : comparison.state === 'far' ? 'Far outside expected window' : 'Outside expected window'}</strong>
+        {comparison ? <> · {formatDate(comparison.start)} – {formatDate(comparison.end)}</> : null}
+      </p> : null}
+      <fieldset className="intake-period-timeline" disabled={saving || loading || metadataBusy}>
+        <legend>Choose a coverage period · {periods[0].series_name}</legend>
+        <div className={`intake-period-list columns-${windowSize}`}>
           {visiblePeriods.map((period) => {
             const status = period.fulfilled_document_id ? `Covered by #${period.fulfilled_document_id}`
               : period.period_document_ids.length ? 'Primary needs review' : humanize(period.state);
-            const description = <span><strong>{period.period_key}</strong><small className={`intake-period-status ${period.state}`}>{status}</small>
-              {suggestedPeriod?.id === period.id ? <small>Possible match</small> : null}</span>;
-            const className = `intake-period-option${suggestedPeriod?.id === period.id ? ' intake-period-suggested' : ''}`;
-            return isMember ? <label className={className} key={period.id}>
-              <input type="radio" name={`period-${seriesId}`} checked={selectedId === period.id} onChange={() => {
-                attemptedRecovery.current = false;
-                setSelectedId(period.id);
-                setMessage('');
-                setPrimaryId(!period.period_document_ids.some((id) => id !== documentId) ? documentId : null);
-              }} />
-              {description}
-            </label> : <div className={className} key={period.id}>{description}</div>;
+            const hintId = `period-suggestion-${encodeURIComponent(seriesId)}-${encodeURIComponent(period.id)}-${documentId}`;
+            const description = <span><strong>{periodName(period.period_key)}</strong>
+              {periodName(period.period_key) !== period.period_key ? <small>{period.period_key}</small> : null}
+              <small className="intake-period-status">{status}</small></span>;
+            return <div className="intake-period-cell" key={period.id}>
+              {isMember ? <label className={`intake-period-option ${period.state}`}>
+                <input type="radio" name={`period-${seriesId}-${documentId}`} checked={selectedId === period.id}
+                  aria-describedby={suggestedPeriod?.id === period.id ? hintId : undefined} onChange={() => {
+                    attemptedRecovery.current = false;
+                    setSelectedId(period.id);
+                    setMessage('');
+                    setPrimaryId(!period.period_document_ids.some((id) => id !== documentId) ? documentId : null);
+                  }} />
+                {description}
+              </label> : <div className={`intake-period-option ${period.state}`}>{description}</div>}
+              <small className="intake-period-hint" id={suggestedPeriod?.id === period.id ? hintId : undefined}>{suggestedPeriod?.id === period.id ? 'Date suggestion' : ''}</small>
+            </div>;
           })}
         </div>
-        {timeline.length > 6 ? <div className="intake-period-navigation">
-          <Button size="sm" disabled={page === 0 || saving} onClick={() => setPage((value) => value - 1)}>Earlier periods</Button>
-          <span>{page * 6 + 1}–{Math.min((page + 1) * 6, timeline.length)} of {timeline.length}</span>
-          <Button size="sm" disabled={(page + 1) * 6 >= timeline.length || saving} onClick={() => setPage((value) => value + 1)}>Later periods</Button>
+        {timeline.length > windowSize ? <div className="intake-period-navigation">
+          <Button size="sm" disabled={windowStart === 0 || saving} onClick={() => setWindowStart((value) => Math.max(0, value - windowSize))}><ChevronLeft size={16} /> Earlier periods</Button>
+          <span>{windowStart + 1}–{Math.min(windowStart + windowSize, timeline.length)} of {timeline.length}</span>
+          <Button size="sm" disabled={windowStart + windowSize >= timeline.length || saving} onClick={() => setWindowStart((value) => Math.min(timeline.length - windowSize, value + windowSize))}>Later periods <ChevronRight size={16} /></Button>
         </div> : null}
       </fieldset>
-      {selected ? <p>Selected period: {selected.period_key} · {selected.series_name}</p> : null}
-      {otherDocuments.length > 0 && selected ? <fieldset disabled={saving}>
+      {otherDocuments.length > 0 && selected ? <fieldset disabled={saving || metadataBusy}>
         <legend>Choose the primary document for this period</legend>
         <p>Both this document and the existing documents will stay assigned. Choose which is primary; this does not decide whether they are duplicates.</p>
         {otherDocuments.map((id) => <div key={id}>
-          <label className="intake-primary-choice"><input type="radio" name={`primary-${selectedId}`} checked={primaryId === id} onChange={() => {
+          <label className="intake-primary-choice"><input type="radio" name={`primary-${selectedId}`} checked={primaryId === id}
+            aria-label={`${id === existingPrimary ? 'Keep' : 'Make'} document #${id} ${id === existingPrimary ? 'as primary' : 'primary'}`}
+            aria-describedby={`primary-detail-${selected.id}-${id}`} onChange={() => {
             attemptedRecovery.current = false;
             setPrimaryId(id);
-          }} /> {id === existingPrimary ? 'Keep' : 'Make'} document #{id} {id === existingPrimary ? 'as primary' : 'primary'}</label>
+          }} /> <span>{id === existingPrimary ? 'Keep' : 'Make'} document #{id} {id === existingPrimary ? 'as primary' : 'primary'}<small id={`primary-detail-${selected.id}-${id}`}>{details(id)}</small></span></label>
           <Button size="sm" onClick={() => onCompare(id, selected.period_key)}>Compare document #{id}</Button>
         </div>)}
-        <label className="intake-primary-choice"><input type="radio" name={`primary-${selectedId}`} checked={primaryId === documentId} onChange={() => {
+        <label className="intake-primary-choice"><input type="radio" name={`primary-${selectedId}`} checked={primaryId === documentId}
+          aria-label="Make this document primary" aria-describedby={`primary-detail-${selected.id}-${documentId}`} onChange={() => {
           attemptedRecovery.current = false;
           setPrimaryId(documentId);
-        }} /> Make this document primary</label>
+        }} /> <span>Make this document primary<small id={`primary-detail-${selected.id}-${documentId}`}>{details(documentId)}</small></span></label>
         {onCheckDuplicates ? <Button size="sm" onClick={onCheckDuplicates}>Check possible duplicates</Button> : null}
       </fieldset> : null}
+      {Object.keys(coreErrors).length ? <p role="alert">Some document details could not be loaded. <Button size="sm" onClick={() => setCoreRevision((value) => value + 1)}>Retry document details</Button></p> : null}
       {selected && reviewLoading ? <p role="status">Loading period evidence…</p> : null}
       {selected && reviewError ? <p role="alert">Could not load period evidence: {reviewError} <Button size="sm" onClick={() => {
         attemptedRecovery.current = false;
         setReviewRevision((value) => value + 1);
       }}>Retry evidence</Button></p> : null}
-      {selected && currentReviews ? <section aria-label="Review period evidence">
-        <p>Review and confirm each document for {selected.series_name}, {selected.period_key}.</p>
+      {selected && currentReviews ? <section className="period-review-evidence" aria-label="Review period evidence">
         {reviewIds.map((id) => {
           const item = currentReviews[id];
           const covered = item.evidence?.covered_dates;
           return <div key={id}>
-            <h4>Document #{id}{id === primaryId ? ' · Primary' : ''}</h4>
+            <details><summary>Covered dates and checks{reviewIds.length > 1 ? ` · Document #${id}` : ''}</summary>
             {covered?.freshness === 'fresh' && covered.candidates.length ? <ul>
               {covered.candidates.map((candidate, index) => <li key={`${candidate.source}-${index}`}>
                 {candidate.start_date ?? 'Unknown start'} to {candidate.end_date ?? 'unknown end'} · {candidate.evidence}
               </li>)}
             </ul> : <p>Covered dates are {covered?.freshness === 'stale' ? 'stale' : 'not available'}.</p>}
             {item.unverified.length ? <p>Not automatically verified: {item.unverified.map(humanize).join(', ')}.</p> : <p>No unverified checks.</p>}
-            {item.conflicts.length ? <>
-              <p>Conflicts: {item.conflicts.map((conflict) => `${humanize(conflict.code)} (required ${JSON.stringify(conflict.expected)}, found ${JSON.stringify(conflict.actual)})`).join('; ')}.</p>
+            </details>
+            {item.conflicts.length ? <div className="period-conflict">
+              <strong>Conflicts for {details(id)}</strong>
+              {item.conflicts.map((conflict) => {
+                const values = conflictValues(conflict, cores[id]);
+                const missing = conflict.code === 'required_tags' && Array.isArray(conflict.expected) && Array.isArray(conflict.actual)
+                  ? conflict.expected.filter((tag) => !(conflict.actual as number[]).includes(tag)) : [];
+                return <div key={conflict.code}>
+                  <p>{humanize(conflict.code)} · Schedule requires: <strong>{values.expected}</strong> · Document has: <strong>{values.actual}</strong></p>
+                  {missing.length > 0 && cores[id]?.write_enabled ? <Button size="sm" disabled={metadataBusy || saving} onClick={() => {
+                    if (Array.isArray(conflict.actual)) void updateMetadata(id, conflict, [...new Set([...conflict.actual, ...missing])]);
+                  }}>Add {missing.map((tag) => cores[id].taxonomies.tags.find((item) => item.id === tag)?.name ?? `tag #${tag}`).join(', ')} {missing.length === 1 ? 'tag' : 'tags'}</Button> : null}
+                  {conflict.code === 'document_type' && cores[id]?.write_enabled ? <Button size="sm" disabled={metadataBusy || saving} onClick={() => {
+                    setEditingType(id);
+                    setTypeChoice(typeof conflict.expected === 'number' ? String(conflict.expected) : '');
+                  }}>Edit document type</Button> : null}
+                  {conflict.code === 'document_type' && editingType === id ? <label>Document type
+                    <select value={typeChoice} onChange={(event) => setTypeChoice(event.target.value)}>
+                      <option value="">Choose document type</option>
+                      {typeof conflict.expected === 'number' && !cores[id]?.taxonomies.document_types.some((type) => type.id === conflict.expected)
+                        ? <option value={conflict.expected}>Type #{conflict.expected}</option> : null}
+                      {cores[id]?.taxonomies.document_types.map((type) => <option value={type.id} key={type.id}>{type.name}</option>)}
+                    </select><Button size="sm" disabled={metadataBusy || !typeChoice} onClick={() => void updateMetadata(id, conflict, Number(typeChoice))}>Save document type</Button></label> : null}
+                </div>;
+              })}
+              {cores[id] && !cores[id].write_enabled ? <p>Document metadata editing is disabled.</p> : null}
+              <a href={`#/coverage/series/${encodeURIComponent(seriesId)}/settings`} target="_blank" rel="noreferrer">Review schedule settings</a>
               <label className="intake-primary-choice"><input type="checkbox" checked={Boolean(overrides[id])} onChange={(event) => setOverrides((current) => ({ ...current, [id]: event.target.checked }))} /> Override these conflicts for document #{id}</label>
-            </> : null}
-            <label className="intake-primary-choice"><input type="checkbox" checked={Boolean(confirmed[id])} onChange={(event) => setConfirmed((current) => ({ ...current, [id]: event.target.checked }))} /> I confirm document #{id} for this series and period</label>
+            </div> : null}
           </div>;
         })}
-        <Button size="sm" disabled={saving || loading || reviewIds.some((id) => !confirmed[id] || (currentReviews[id].conflicts.length > 0 && !overrides[id]))} onClick={() => void confirm()}>
+        <Button variant="primary" disabled={saving || loading || metadataBusy || reviewIds.some((id) => currentReviews[id].conflicts.length > 0 && !overrides[id])} onClick={() => void confirm()}>
           {saving ? 'Confirming…' : 'Confirm period match'}
         </Button>
       </section> : null}
     </> : null}
+    <Button size="sm" disabled={loading || saving || metadataBusy} onClick={() => {
+      attemptedRecovery.current = false;
+      recoveredSelection.current = null;
+      void loadPeriods();
+    }}>{loading ? 'Loading periods…' : periods ? 'Refresh periods' : 'Retry periods'}</Button>
   </div>;
 }
