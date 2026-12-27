@@ -238,6 +238,8 @@ export interface DocumentExpectation {
     availability_delay_days: number;
     grace_period_days: number;
     anchor?: { version: 1; month: number } | null;
+    start_date?: string | null;
+    end_date?: string | null;
   } | null;
   calendar_rule?: {
     rule_type: string;
