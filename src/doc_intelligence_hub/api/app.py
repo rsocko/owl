@@ -211,7 +211,9 @@ def _register_exception_handlers(app: FastAPI) -> None:
             if isinstance(exc.detail, dict)
             else {"code": "http_error", "message": str(exc.detail)}
         )
-        return JSONResponse(status_code=exc.status_code, content={"error": detail}, headers=exc.headers)
+        return JSONResponse(
+            status_code=exc.status_code, content={"error": detail}, headers=exc.headers
+        )
 
     @app.exception_handler(RequestValidationError)
     async def validation_exception_handler(_: Request, exc: RequestValidationError) -> JSONResponse:
