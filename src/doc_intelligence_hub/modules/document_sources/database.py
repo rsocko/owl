@@ -4003,6 +4003,11 @@ class SourceDatabase:
                 month = rule.expected_month
                 due_start = date(year, month, 1)
                 due_end = date(year, month, monthrange(year, month)[1])
+                cadence = expectation.cadence
+                if cadence and cadence.start_date and due_start < cadence.start_date:
+                    continue
+                if cadence and cadence.end_date and due_start > cadence.end_date:
+                    continue
                 periods.append((str(year + (rule.tax_year_offset or 0)), due_start, due_end))
             return periods
         cadence = expectation.cadence
@@ -4030,6 +4035,12 @@ class SourceDatabase:
                 days=cadence.availability_delay_days
             )
             due_end = due_start + timedelta(days=cadence.grace_period_days)
+            if cadence.start_date and due_start < cadence.start_date:
+                month_index = cursor.year * 12 + cursor.month - 1 + step
+                cursor = date(month_index // 12, month_index % 12 + 1, 1)
+                continue
+            if cadence.end_date and due_start > cadence.end_date:
+                break
             period_key = (
                 f"{cursor.year:04d}-{cursor.month:02d}"
                 if cadence.frequency == "monthly"
