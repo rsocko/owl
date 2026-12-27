@@ -75,10 +75,39 @@ export interface DocumentSeries {
   discriminator?: string | null;
   paid_from_account_id?: string | null;
   expected_payment_mode?: 'autopay' | 'manual' | null;
+  schedule?: SeriesSchedule | null;
+  schedule_updated_at?: string | null;
+  schedule_review_required?: boolean;
+  migration_review_required?: boolean;
   document_ids: number[];
   membership_revision: number;
   created_at: string;
   updated_at: string;
+  title_addition?: { renamed: number; review_needed: number; message: string } | null;
+}
+
+export interface SeriesDocumentAssignment {
+  document_id: number;
+  is_member: boolean;
+  legacy_period: { period_key: string; document_date: string | null } | null;
+  confirmed: SeriesPeriodMatch[];
+  candidates: SeriesPeriodMatch[];
+  pending: { occurrence_id: string; period_key: string; document_date: string | null; schedule_status: DocumentExpectation['status'] }[];
+}
+
+export interface SeriesAssignmentHistory {
+  series_id: string;
+  assignments: SeriesDocumentAssignment[];
+}
+
+export interface SeriesPeriodMatch {
+  occurrence_id: string | null;
+  period_key: string;
+  document_date: string | null;
+  schedule_status: DocumentExpectation['status'];
+  is_primary: boolean;
+  provenance: string | null;
+  review_required: boolean;
 }
 
 export interface SeriesSuggestion {
@@ -155,6 +184,8 @@ export interface SourceDocument {
   tags: string[];
   account_identifier_display?: string | null;
   account_identifier_source?: 'stored' | 'extracted' | 'extraction_failed' | null;
+  document_amount?: string | null;
+  document_currency?: string | null;
 }
 
 export const CALENDAR_MONTHS = [
@@ -210,6 +241,9 @@ export interface DocumentExpectation {
   } | null;
   calendar_rule?: {
     rule_type: string;
+    expected_month?: number | null;
+    expected_quarter?: number | null;
+    tax_year_offset?: number | null;
     occurrence_id?: string | null;
     due_start?: string | null;
     due_end?: string | null;
@@ -229,6 +263,9 @@ export interface DocumentExpectation {
     template: string;
     date_basis: string;
     example?: string | null;
+    tag_bindings?: { name: string; parent: string; mode: 'leaf' | 'full_path' }[];
+    on_add?: 'review' | 'automatic';
+    queue_enabled?: boolean;
   } | null;
   acquisition_source_id?: string | null;
   acquisition_notes?: string | null;
@@ -242,11 +279,25 @@ export interface DocumentExpectation {
   };
 }
 
+export type SeriesSchedule = Omit<DocumentExpectation,
+  'id' | 'series_id' | 'source_correspondent_id' | 'kind' | 'updated_at' | 'schedule_review_required'>;
+
+export function seriesScheduleViews(series: DocumentSeries[]): DocumentExpectation[] {
+  return series.flatMap((item) => item.schedule ? [{
+    ...item.schedule,
+    id: item.id,
+    series_id: item.id,
+    source_correspondent_id: item.source_correspondent_id,
+    kind: item.kind,
+    updated_at: item.schedule_updated_at ?? undefined,
+    schedule_review_required: item.schedule_review_required,
+  }] : []);
+}
+
 export interface ExternalSignalRelationship {
   signal_id: string;
   source_correspondent_id?: number | null;
   series_ids: string[];
-  expectation_ids: string[];
   resolution: 'unresolved' | 'linked' | 'not_expected' | 'deferred';
   safe_label?: string | null;
   revisit_date?: string | null;
@@ -278,10 +329,10 @@ export interface AcquisitionSource {
 
 export interface CoverageOccurrence {
   id: string;
-  expectation_id: string;
+  series_id: string;
   source_correspondent_id: number;
   source_name: string;
-  expectation_name: string;
+  schedule_name: string;
   kind: DocumentKind;
   period_key: string;
   due_start: string;
@@ -305,8 +356,7 @@ export interface CoveragePeriodReview extends CoverageOccurrence {
 
 export interface CoverageOccurrenceDetail {
   occurrence: CoverageOccurrence;
-  expectation: DocumentExpectation;
-  series?: DocumentSeries | null;
+  series: DocumentSeries;
   recent_document_ids: number[];
   human_confirmation?: {
     document_id: number;

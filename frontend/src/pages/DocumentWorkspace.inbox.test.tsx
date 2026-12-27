@@ -5,6 +5,9 @@ import DocumentWorkspace from './DocumentWorkspace';
 import DocumentDetailsEditor from '../components/document-workspace/DocumentDetailsEditor';
 import { endpoints } from '../lib/api';
 
+const namingPreviewMock = vi.hoisted(() => vi.fn());
+vi.mock('../lib/namingRules', () => ({ namingRules: { preview: namingPreviewMock } }));
+
 vi.mock('../lib/relationshipOperations', () => {
   const empty: unknown[] = [];
   return {
@@ -198,6 +201,7 @@ function renderPage(entry = '/inbox') {
 describe('DocumentWorkspace inbox mode', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    namingPreviewMock.mockResolvedValue({ status: 'none' });
     vi.mocked(endpoints.ocrQuality.indicators).mockResolvedValue({ assessments: [] });
     paymentReviewSummaryMock.mockResolvedValue({ document: { state: 'unchecked', needs_review: false }, actions: [] });
     paymentCheckMock.mockResolvedValue({ payment_check: { state: 'unchecked', candidates: [], revision: 'v1' } });
@@ -285,6 +289,23 @@ describe('DocumentWorkspace inbox mode', () => {
     const item = await screen.findByRole('button', { name: /Document 2/ });
     expect(await within(item).findByText('OCR needs review')).toBeInTheDocument();
     expect(within(item).getByText('Action needed · 1')).toBeInTheDocument();
+  });
+
+  it('stages an explicitly chosen naming suggestion and saves it through Inbox', async () => {
+    namingPreviewMock.mockResolvedValue({ status: 'suggestion', rule_id: 'r', rule_name: 'Bills', title: '2026-10 - Bill' });
+    renderPage();
+    const title = await screen.findByLabelText('Title');
+    fireEvent.change(title, { target: { value: 'My draft title' } });
+    const useSuggestion = await screen.findByRole('button', { name: 'Use suggested title' });
+    expect(title).toHaveValue('My draft title');
+    expect(saveDocumentMock).not.toHaveBeenCalled();
+    fireEvent.click(useSuggestion);
+    expect(title).toHaveValue('2026-10 - Bill');
+    expect(saveDocumentMock).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
+    await waitFor(() => expect(saveDocumentMock).toHaveBeenCalledWith(
+      1, expect.objectContaining({ metadata: expect.objectContaining({ title: '2026-10 - Bill' }) }),
+    ));
   });
 
   it('keeps unsaved notes when switching tabs in Inbox', async () => {
@@ -965,7 +986,7 @@ describe('DocumentWorkspace inbox mode', () => {
   it('adds both documents to their suggested reviewed series, not a pairwise link', async () => {
     const series = { id: 'series-1', name: 'Monthly utility', document_ids: [7], source_correspondent_id: 1 };
     seriesPeriodsMock.mockResolvedValue([{
-      id: 'oct', period_key: '2026-10', expectation_id: 'e1', expectation_name: 'Monthly utility',
+      id: 'oct', period_key: '2026-10', series_id: 'e1', schedule_name: 'Monthly utility',
       due_end: '2026-10-31', state: 'missing', fulfilled_document_id: null, period_document_ids: [],
     }]);
     seriesContextMock.mockResolvedValue({ correspondent_id: 1, series: [series] });
@@ -1035,7 +1056,7 @@ describe('DocumentWorkspace inbox mode', () => {
 
   it('shows recent series members with a preview and excludes the current document', async () => {
     seriesPeriodsMock.mockResolvedValue([{
-      id: 'oct', period_key: '2026-10', expectation_id: 'e1', expectation_name: 'Monthly utility',
+      id: 'oct', period_key: '2026-10', series_id: 'e1', schedule_name: 'Monthly utility',
       due_end: '2026-10-31', state: 'missing', fulfilled_document_id: null, period_document_ids: [],
     }]);
     seriesContextMock.mockResolvedValue({

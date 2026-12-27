@@ -17,6 +17,7 @@ import { useCallback, useContext, useEffect, useMemo, useRef, useState, useSyncE
 import Select from 'react-select';
 import { endpoints } from '../lib/api';
 import type { DocumentSeries } from '../lib/documentSources';
+import { medicalMatchFactors, type MedicalMatchBreakdown } from '../lib/medicalMatch';
 import { relationshipOperations, trackRelationshipOperation, type RelationshipOperationResponse } from '../lib/relationshipOperations';
 import { DocumentTypeBadge, RelatedDocumentDetails, RelationshipConfidence, RelationshipSwatch, SuggestionHelp } from './RelatedDocumentDetails';
 import { documentAmount, documentDay, relationshipTone } from '../lib/relatedDocuments';
@@ -81,6 +82,12 @@ interface RelationshipCandidate {
   payment_evidence_rank?: number | null;
   related_evidence_rank?: number;
   related_date_distance?: number | null;
+  medical_match?: {
+    score: number;
+    breakdown: MedicalMatchBreakdown;
+    eob?: MedicalDocumentEvidence;
+    bill?: MedicalDocumentEvidence;
+  } | null;
   recommendation: {
     source_document_id: number;
     target_document_id: number;
@@ -90,6 +97,19 @@ interface RelationshipCandidate {
     priority_adjustment: number;
     priority_explanation: string;
   };
+}
+
+interface MedicalDocumentEvidence {
+  provider_name?: string | null;
+  date_of_service?: string | null;
+  date_of_service_end?: string | null;
+}
+
+function medicalServiceDate(document?: MedicalDocumentEvidence): string {
+  if (!document?.date_of_service) return 'Unavailable';
+  if (!document.date_of_service_end) return `${document.date_of_service} (end not recorded)`;
+  return document.date_of_service === document.date_of_service_end
+    ? document.date_of_service : `${document.date_of_service} – ${document.date_of_service_end}`;
 }
 
 interface CurrentDocument {
@@ -119,6 +139,8 @@ interface CandidateResponse {
   search_defaults?: { correspondent?: string | null; amount?: string | number | null; created_after?: string | null };
   scan_truncated?: boolean;
   results_truncated?: boolean;
+  medical_categories_unavailable?: boolean;
+  medical_records_unavailable?: boolean;
 }
 
 type DuplicateMatch = Awaited<ReturnType<typeof endpoints.duplicates.checkSingle>>['matches'][number];
@@ -268,6 +290,7 @@ export default function DocumentRelationshipsPanel({
     && (item.documentId === document.id || item.otherId === document.id)) ? 'pending-save' : '');
   const [types, setTypes] = useState<Record<number, RelationshipChoice>>({});
   const [preview, setPreview] = useState<RelatedDocument | null>(null);
+  const [titleReviewSeries, setTitleReviewSeries] = useState<{ documentId: number; id: string; name: string; message: string } | null>(null);
   const [comparisonDocument, setComparisonDocument] = useState<{ id: number; period?: string } | null>(null);
   const [completionOffer, setCompletionOffer] = useState<CompletionOffer | null>(null);
   const [autoReceiptError, setAutoReceiptError] = useState('');
@@ -349,6 +372,12 @@ export default function DocumentRelationshipsPanel({
           stage, ...(paymentEvidenceOnly ? { purpose: 'payment' as const } : {}), signal: controller.signal,
         }) as CandidateResponse;
         if (!isCurrent() || controller.signal.aborted) return;
+        if (response.medical_categories_unavailable) {
+          setSuggestionErrors((current) => [...current, 'Medical correspondent categories are unavailable; suggestions may include non-medical documents. Retry to check again.']);
+        }
+        if (response.medical_records_unavailable) {
+          setSuggestionErrors((current) => [...current, 'Extracted medical records are unavailable; suggestions use available Paperless metadata only. Retry to check again.']);
+        }
         if (response.current_document) setMatchingDocument(response.current_document);
         setSuggestions((current) => {
           const merged = new Map(current.map((candidate) => [candidate.document.id, candidate]));
@@ -764,6 +793,7 @@ export default function DocumentRelationshipsPanel({
       setSearchResults((current) => current.filter((candidate) => !documentIds.includes(candidate.document.id)));
       setRecentSeriesReload((value) => value + 1);
       if (documentIds.includes(document.id)) seriesReview.refresh();
+      setTitleReviewSeries({ documentId: sourceId, id: updated.id, name: updated.name, message: updated.title_addition?.message ?? 'Titles were not changed.' });
       onToast(`Added to ${updated.name}.`, 'success');
     } catch (reason) {
       if (mounted.current && currentDocumentId.current === sourceId) onToast(reason instanceof Error ? reason.message : 'Series membership could not be updated.', 'error');
@@ -1037,13 +1067,24 @@ export default function DocumentRelationshipsPanel({
         <div className="intake-related-copy">
           <div className={`intake-related-title-row${duplicate ? ' intake-related-duplicate-title' : ''}`}>
             <strong>{cardDocument.title}</strong>
-            {candidate ? <RelationshipConfidence confidence={candidate.recommendation.confidence} reasons={candidate.recommendation.reason_codes} /> : null}
+            {candidate && !candidate.medical_match ? <RelationshipConfidence confidence={candidate.recommendation.confidence} reasons={candidate.recommendation.reason_codes} /> : null}
           </div>
           <div className="related-document-badges">
             <DocumentTypeBadge document={cardDocument} />
+            {candidate?.medical_match ? <span className="related-relationship-badge">{
+              candidate.recommendation.reason_codes.includes('possible_eob') ? 'Possible EOB' : 'Possible medical bill'
+            }</span> : null}
             {duplicate ? <span className="related-relationship-badge tone-duplicate">Possible duplicate</span> : null}
           </div>
           <RelatedDocumentDetails document={cardDocument} current={matchingDocument || document} reasons={candidate?.recommendation.reason_codes} />
+          {candidate?.medical_match ? <details className="related-confidence">
+            <summary>Medical match score {Math.round(candidate.medical_match.score)}% · review required</summary>
+            <p>EOB: {candidate.medical_match.eob?.provider_name || 'Provider unavailable'} · Service {medicalServiceDate(candidate.medical_match.eob)}</p>
+            <p>Bill: {candidate.medical_match.bill?.provider_name || 'Provider unavailable'} · Service {medicalServiceDate(candidate.medical_match.bill)}</p>
+            <div>{medicalMatchFactors(candidate.medical_match.breakdown).map((factor) => (
+              <span key={factor.key}>{factor.label}: {factor.pct === null ? 'Unavailable' : `${factor.pct}%`} ({factor.weight})</span>
+            ))}</div>
+          </details> : null}
           {duplicate ? (
             <div className="intake-duplicate-evidence">
               {relationships.some((relationship) => relationship.source_document_id === cardDocument.id || relationship.target_document_id === cardDocument.id)
@@ -1465,6 +1506,14 @@ export default function DocumentRelationshipsPanel({
 
   return (
     <div className="intake-relationships-panel">
+      {titleReviewSeries?.documentId === document.id ? (
+        <p className="intake-series-note" role="status">
+          {titleReviewSeries.message}{' '}
+          <a href={`#/coverage/series/${encodeURIComponent(titleReviewSeries.id)}`}>
+            Review titles in {titleReviewSeries.name}
+          </a>
+        </p>
+      ) : null}
       <div className="intake-relationships-heading">
         <div>
           <h3>Document relationships</h3>

@@ -786,7 +786,7 @@ async def mc_unmatched_eobs(request: Request) -> list[dict[str, Any]]:
 
 
 @router.get("/api/triage/badge-count")
-async def mc_triage_badge_count() -> dict[str, Any]:
+async def mc_triage_badge_count(request: Request) -> dict[str, Any]:
     """Return pending triage count for MC badge display.
 
     Designed to be polled every 15 minutes by the MC connector.
@@ -800,7 +800,9 @@ async def mc_triage_badge_count() -> dict[str, Any]:
         )
 
         triage_init_db()
-        stats = get_queue_stats()
+        from doc_intelligence_hub.api.routers.triage import _naming_deployment
+
+        stats = get_queue_stats(naming_deployment=_naming_deployment(request))
         return {
             "pending": stats.get("pending", 0),
             "total": stats.get("total", 0),

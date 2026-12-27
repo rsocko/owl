@@ -50,7 +50,7 @@ function ProposalReview({ proposal, documents, series, onPreview, onClose, onSav
   series: DocumentSeries[];
   onPreview: (document: SourceDocument) => void;
   onClose: () => void;
-  onSaved: (message: string) => void;
+  onSaved: (message: string, seriesId?: string) => void;
   onBusyChange: (busy: boolean) => void;
   onCreate: (name: string, ids: number[], kind: Proposal['kind']) => void;
   pending: boolean;
@@ -86,8 +86,8 @@ function ProposalReview({ proposal, documents, series, onPreview, onClose, onSav
     onBusyChange(true);
     setError(null);
     try {
-      await endpoints.documentSources.addSeriesMembers(targetId, selected);
-      if (mounted.current) onSaved(`Added ${selected.length} reviewed document${selected.length === 1 ? '' : 's'} to the selected series.`);
+      const updated = await endpoints.documentSources.addSeriesMembers(targetId, selected);
+      if (mounted.current) onSaved(`Added ${selected.length} reviewed document${selected.length === 1 ? '' : 's'} to the selected series. ${updated?.title_addition?.message ?? 'Titles were not changed.'}`, targetId);
     } catch (reason) {
       if (mounted.current) setError(reason instanceof Error ? reason.message : 'Membership could not be saved.');
     } finally {
@@ -122,7 +122,7 @@ export default function CorrespondentAnalysis({ correspondentId, documents, seri
   documents: SourceDocument[];
   series: DocumentSeries[];
   onPreview: (document: SourceDocument) => void;
-  onSaved: (message: string) => void;
+  onSaved: (message: string, seriesId?: string) => void;
   onAnalysisUpdated?: () => void;
   suggestionRequest?: { suggestion: Suggestion } | null;
 }) {

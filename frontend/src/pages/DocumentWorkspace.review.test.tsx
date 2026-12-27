@@ -4,31 +4,41 @@ import { MemoryRouter } from 'react-router-dom';
 import DocumentWorkspace from './DocumentWorkspace';
 import { endpoints } from '../lib/api';
 
-const { queueMock, statsMock, resolveMock, undoMock, coreMock, suggestionsMock, saveMock, seriesSuggestionsMock, relationshipsMock } = vi.hoisted(() => ({
+const { queueMock, statsMock, resolveMock, deferMock, dismissMock, bulkMock, undoMock, coreMock, suggestionsMock, saveMock, seriesSuggestionsMock, relationshipsMock, sourcesMock, seriesMock, allAssignmentsMock, expectationsMock, coverageMock } = vi.hoisted(() => ({
   queueMock: vi.fn(),
   statsMock: vi.fn(),
   resolveMock: vi.fn(),
+  deferMock: vi.fn(),
+  dismissMock: vi.fn(),
+  bulkMock: vi.fn(),
   undoMock: vi.fn(),
   coreMock: vi.fn(),
   suggestionsMock: vi.fn(),
   saveMock: vi.fn(),
   seriesSuggestionsMock: vi.fn(),
   relationshipsMock: vi.fn(),
+  sourcesMock: vi.fn(),
+  seriesMock: vi.fn(),
+  allAssignmentsMock: vi.fn(),
+  expectationsMock: vi.fn(),
+  coverageMock: vi.fn(),
 }));
 
 vi.mock('../lib/api', () => ({
   endpoints: {
-    documentSources: { seriesSuggestions: seriesSuggestionsMock },
+    documentSources: { seriesSuggestions: seriesSuggestionsMock, list: sourcesMock, series: seriesMock, allSeriesAssignments: allAssignmentsMock, expectations: expectationsMock },
+    coverage: { list: coverageMock },
     triage: {
       queue: queueMock,
       stats: statsMock,
       resolve: resolveMock,
-      defer: vi.fn(),
-      dismiss: vi.fn(),
+      defer: deferMock,
+      dismiss: dismissMock,
       undo: undoMock,
-      bulk: vi.fn(),
+      bulk: bulkMock,
       bulkConfirmThreshold: vi.fn(),
       populate: vi.fn(),
+      scanNaming: vi.fn().mockResolvedValue({ items_created: 0, incomplete_groups: 0 }),
     },
     intake: {
       documentCore: coreMock,
@@ -73,12 +83,21 @@ beforeEach(() => {
   queueMock.mockReset();
   statsMock.mockReset();
   resolveMock.mockReset();
+  deferMock.mockReset();
+  dismissMock.mockReset();
+  bulkMock.mockReset();
   undoMock.mockReset();
   coreMock.mockReset();
   suggestionsMock.mockReset();
   saveMock.mockReset();
   seriesSuggestionsMock.mockReset();
   relationshipsMock.mockReset();
+  vi.mocked(endpoints.triage.scanNaming).mockReset().mockResolvedValue({ items_created: 0, incomplete_groups: 0 });
+  sourcesMock.mockReset().mockResolvedValue([]);
+  seriesMock.mockReset().mockResolvedValue([]);
+  allAssignmentsMock.mockReset().mockResolvedValue([]);
+  expectationsMock.mockReset().mockResolvedValue([]);
+  coverageMock.mockReset().mockResolvedValue([]);
   seriesSuggestionsMock.mockResolvedValue({ candidates: [], limited: false });
   relationshipsMock.mockResolvedValue({ relationships: [] });
   coreMock.mockResolvedValue({
@@ -121,6 +140,178 @@ beforeEach(() => {
 });
 
 describe('Needs Review actions', () => {
+  it('opens a grouped series title review without generic decision actions', async () => {
+    sourcesMock.mockResolvedValue([{ correspondent_id: 8, current_name: 'Example Bank', review_state: 'needs_review', reopen_reasons: [] }]);
+    queueMock.mockResolvedValue({
+      items: [{
+        id: 'naming-1', item_type: 'naming_review', priority: 20,
+        status: 'pending', source: 'naming_scan', target_type: 'series', target_id: 'series 1',
+        reason: '2 title finding(s).', metadata: { name: 'Checking', schedule_id: 'schedule 1' },
+        deferred_until: null, resolved_at: null, resolved_action: null, created_at: null,
+      }],
+      count: 1, total: 1, offset: 0, limit: 200,
+    });
+    render(<MemoryRouter initialEntries={['/needs-review?item=naming-1']}><DocumentWorkspace mode="review" /></MemoryRouter>);
+    expect(await screen.findByRole('link', { name: 'Review series titles' }))
+      .toHaveAttribute('href', '/coverage/series/series%201?titleReview=1');
+    expect(await screen.findByRole('button', { name: /Example Bank/ })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /^confirm/i })).not.toBeInTheDocument();
+    fireEvent.keyDown(window, { key: 'y' });
+    expect(resolveMock).not.toHaveBeenCalled();
+  });
+
+  it('reports incomplete title scans and allows a refresh', async () => {
+    vi.mocked(endpoints.triage.scanNaming).mockResolvedValueOnce({ items_created: 0, incomplete_groups: 1 });
+    render(<MemoryRouter><DocumentWorkspace mode="review" /></MemoryRouter>);
+    expect(await screen.findByRole('alert')).toHaveTextContent('1 title checks could not finish');
+    fireEvent.click(screen.getByRole('button', { name: 'Refresh title checks' }));
+    await waitFor(() => expect(endpoints.triage.scanNaming).toHaveBeenCalledTimes(2));
+  });
+
+  it('combines live context reviews with document tasks without applying triage actions to them', async () => {
+    sourcesMock.mockResolvedValue([{ correspondent_id: 8, current_name: 'Example Bank', review_state: 'needs_review', reopen_reasons: ['new_document'] }]);
+    seriesMock.mockResolvedValue([
+      { id: 's1', source_correspondent_id: 8, name: 'Monthly statement', document_ids: [], schedule: { status: 'confirmed' } },
+      { id: 's2', source_correspondent_id: 8, name: 'Unscheduled archive', document_ids: [], schedule: null },
+    ]);
+    allAssignmentsMock.mockResolvedValue([{ series_id: 's1', assignments: [] }, { series_id: 's2', assignments: [] }]);
+    expectationsMock.mockResolvedValue([{ id: 'p1', source_correspondent_id: 8, series_id: 's1', name: 'Statement schedule', status: 'confirmed' }]);
+    coverageMock.mockResolvedValue([
+      { id: 'o1', source_correspondent_id: 8, source_name: 'Example Bank', series_id: 's1', schedule_name: 'Statement schedule', period_key: '2026-03', state: 'missing' },
+      { id: 'o2', source_correspondent_id: 8, source_name: 'Example Bank', series_id: 's1', schedule_name: 'Statement schedule', period_key: '2026-04', state: 'fulfilled' },
+    ]);
+    render(<MemoryRouter><DocumentWorkspace mode="review" /></MemoryRouter>);
+
+    expect(await screen.findByText('3 pending · 3 shown')).toBeInTheDocument();
+    expect(screen.getAllByText('Uncertain system decision').length).toBeGreaterThan(0);
+    expect(screen.queryByText('Unscheduled archive')).not.toBeInTheDocument();
+    expect(screen.queryByText('Monthly statement · 2026-04')).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: /Monthly statement · 2026-03/ }));
+    expect(screen.getByRole('link', { name: 'Review period' })).toHaveAttribute('href', '/coverage?occurrence=o1');
+    expect(screen.getByRole('link', { name: 'Open series timeline' })).toHaveAttribute('href', '/coverage/series/s1');
+    fireEvent.keyDown(window, { key: 'y' });
+    fireEvent.keyDown(window, { key: 'n' });
+    fireEvent.keyDown(window, { key: 'd' });
+    expect(resolveMock).not.toHaveBeenCalled();
+    expect(dismissMock).not.toHaveBeenCalled();
+    expect(deferMock).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByLabelText('Select visible'));
+    expect(screen.getByText('1 selected')).toBeInTheDocument();
+    bulkMock.mockResolvedValue({ affected: 1 });
+    fireEvent.click(screen.getByRole('button', { name: 'Accept' }));
+    await waitFor(() => expect(bulkMock).toHaveBeenCalledWith({ action: 'confirm', item_ids: ['review-1'] }));
+  });
+
+  it('filters and deep-links a contextual review without fetching fake triage items', async () => {
+    sourcesMock.mockResolvedValue([{ correspondent_id: 8, current_name: 'Example Bank', review_state: 'needs_review', reopen_reasons: [] }]);
+    render(<MemoryRouter initialEntries={['/needs-review?type=source_coverage&item=context:correspondent:8']}><DocumentWorkspace mode="review" /></MemoryRouter>);
+    expect(await screen.findByRole('link', { name: 'Review correspondent' })).toHaveAttribute('href', '/correspondents-home/8?section=decision');
+    expect(screen.queryByText('Uncertain system decision')).not.toBeInTheDocument();
+    expect(queueMock).not.toHaveBeenCalled();
+    expect(screen.queryByLabelText('Select visible')).not.toBeInTheDocument();
+  });
+
+  it('searches contextual reviews and excludes them from resolved items', async () => {
+    sourcesMock.mockResolvedValue([
+      { correspondent_id: 8, current_name: 'Example Bank', review_state: 'needs_review', reopen_reasons: [] },
+      { correspondent_id: 9, current_name: 'Other Utility', review_state: 'needs_review', reopen_reasons: [] },
+    ]);
+    const { unmount } = render(<MemoryRouter initialEntries={['/needs-review?q=Bank']}><DocumentWorkspace mode="review" /></MemoryRouter>);
+    expect(await screen.findByRole('button', { name: /Example Bank/ })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Other Utility/ })).not.toBeInTheDocument();
+    unmount();
+    render(<MemoryRouter initialEntries={['/needs-review?status=resolved']}><DocumentWorkspace mode="review" /></MemoryRouter>);
+    await waitFor(() => expect(queueMock).toHaveBeenCalledWith('status=resolved&limit=200'));
+    expect(screen.queryByRole('button', { name: /Example Bank/ })).not.toBeInTheDocument();
+  });
+
+  it('reports partial coverage failures and allows retry without hiding other reviews', async () => {
+    sourcesMock.mockResolvedValue([{ correspondent_id: 8, current_name: 'Example Bank', review_state: 'needs_review', reopen_reasons: [] }]);
+    coverageMock.mockRejectedValueOnce(new Error('Coverage is offline')).mockResolvedValue([]);
+    render(<MemoryRouter><DocumentWorkspace mode="review" /></MemoryRouter>);
+    expect(await screen.findByRole('alert')).toHaveTextContent('Coverage is offline');
+    expect(screen.getByText('At least 2 pending · 2 shown')).toBeInTheDocument();
+    expect(screen.getAllByText('Uncertain system decision').length).toBeGreaterThan(0);
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
+    await waitFor(() => expect(screen.queryByRole('alert')).not.toBeInTheDocument());
+    expect(screen.getByText('2 pending · 2 shown')).toBeInTheDocument();
+  });
+
+  it('keeps series reviews available when document triage fails', async () => {
+    sourcesMock.mockResolvedValue([{ correspondent_id: 8, current_name: 'Example Bank', review_state: 'needs_review', reopen_reasons: [] }]);
+    queueMock.mockRejectedValueOnce(new Error('Triage is offline'));
+    render(<MemoryRouter><DocumentWorkspace mode="review" /></MemoryRouter>);
+    expect(await screen.findByRole('alert')).toHaveTextContent('Triage is offline');
+    expect(await screen.findByText('At least 1 pending · 1 shown')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /Example Bank/ })).toBeInTheDocument();
+    queueMock.mockResolvedValue({ items: [], count: 0, offset: 0, limit: 200 });
+    fireEvent.click(screen.getByRole('button', { name: 'Retry document reviews' }));
+    await waitFor(() => expect(screen.queryByRole('alert')).not.toBeInTheDocument());
+  });
+
+  it('surfaces all-history member reviews without duplicating identified occurrence reviews', async () => {
+    sourcesMock.mockResolvedValue([{ correspondent_id: 8, current_name: 'Example Bank', review_state: 'resolved', reopen_reasons: [] }]);
+    seriesMock.mockResolvedValue([{ id: 's1', source_correspondent_id: 8, name: 'Monthly statement', document_ids: [1, 2, 3, 5], schedule: { status: 'confirmed' } }]);
+    expectationsMock.mockResolvedValue([{ id: 'p1', source_correspondent_id: 8, series_id: 's1', name: 'Statement schedule', status: 'confirmed' }]);
+    coverageMock.mockResolvedValue([{ id: 'o1', source_correspondent_id: 8, source_name: 'Example Bank', series_id: 's1', schedule_name: 'Statement schedule', period_key: '2026-03', state: 'unverified', pending_document_id: 3 }]);
+    allAssignmentsMock.mockResolvedValue([{ series_id: 's1', assignments: [
+      { document_id: 1, is_member: true, legacy_period: null, confirmed: [{ occurrence_id: null, period_key: '2019-01', review_required: false }], candidates: [], pending: [] },
+      { document_id: 2, is_member: true, legacy_period: null, confirmed: [], candidates: [], pending: [] },
+      { document_id: 3, is_member: true, legacy_period: null, confirmed: [], candidates: [], pending: [{ occurrence_id: 'o1', period_key: '2026-03' }] },
+      { document_id: 4, is_member: false, legacy_period: null, confirmed: [], candidates: [], pending: [{ occurrence_id: 'old', period_key: '2018-01' }] },
+      { document_id: 5, is_member: true, legacy_period: null, confirmed: [{ occurrence_id: null, period_key: '2017-01', review_required: true }], candidates: [], pending: [] },
+    ] }]);
+    render(<MemoryRouter><DocumentWorkspace mode="review" /></MemoryRouter>);
+    expect(await screen.findByText('3 pending · 3 shown')).toBeInTheDocument();
+    expect(screen.getByText('2 series members need period review')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: /2 series members need period review/ }));
+    expect(screen.getByRole('link', { name: 'Review series members' })).toHaveAttribute('href', '/coverage/series/s1?section=member-period-review');
+  });
+
+  it('reports incomplete member assignment history instead of treating members as unassigned', async () => {
+    sourcesMock.mockResolvedValue([{ correspondent_id: 8, current_name: 'Example Bank', review_state: 'resolved', reopen_reasons: [] }]);
+    seriesMock.mockResolvedValue([{ id: 's1', source_correspondent_id: 8, name: 'Monthly statement', document_ids: [1] }]);
+    allAssignmentsMock.mockResolvedValue([{ series_id: 's1', assignments: [] }]);
+    render(<MemoryRouter><DocumentWorkspace mode="review" /></MemoryRouter>);
+    expect(await screen.findByRole('alert')).toHaveTextContent('Some series or members were missing from assignment history.');
+    expect(screen.queryByText(/series member.*need period review/)).not.toBeInTheDocument();
+    expect(screen.getByText('At least 1 pending · 1 shown')).toBeInTheDocument();
+  });
+
+  it('keeps other reviews visible when assignment history is unavailable', async () => {
+    sourcesMock.mockResolvedValue([{ correspondent_id: 8, current_name: 'Example Bank', review_state: 'needs_review', reopen_reasons: [] }]);
+    allAssignmentsMock.mockRejectedValueOnce(new Error('History offline')).mockResolvedValue([]);
+    render(<MemoryRouter><DocumentWorkspace mode="review" /></MemoryRouter>);
+    expect(await screen.findByRole('alert')).toHaveTextContent('History offline');
+    expect(screen.getByText('At least 2 pending · 2 shown')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /Example Bank/ })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Retry assignment history' }));
+    await waitFor(() => expect(screen.queryByRole('alert')).not.toBeInTheDocument());
+  });
+
+  it('surfaces migration and schedule review as one series-settings decision', async () => {
+    sourcesMock.mockResolvedValue([{ correspondent_id: 8, current_name: 'Example Bank', review_state: 'resolved', reopen_reasons: [] }]);
+    seriesMock.mockResolvedValue([{ id: 's1', source_correspondent_id: 8, name: 'Monthly statement', document_ids: [], schedule: { status: 'suggested' }, schedule_review_required: true, migration_review_required: true }]);
+    expectationsMock.mockResolvedValue([{ id: 'p1', source_correspondent_id: 8, series_id: 's1', name: 'Statement schedule', status: 'suggested' }]);
+    allAssignmentsMock.mockResolvedValue([{ series_id: 's1', assignments: [] }]);
+    render(<MemoryRouter><DocumentWorkspace mode="review" /></MemoryRouter>);
+    expect(await screen.findByText('2 pending · 2 shown')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: /Series migration needs review/ }));
+    expect(screen.getByRole('link', { name: 'Review series settings' })).toHaveAttribute('href', '/coverage/series/s1/settings');
+    expect(screen.queryByText('Statement schedule')).not.toBeInTheDocument();
+  });
+
+  it('does not present a stale missing period as a warning when migration paused monitoring', async () => {
+    sourcesMock.mockResolvedValue([{ correspondent_id: 8, current_name: 'Example Bank', review_state: 'resolved', reopen_reasons: [] }]);
+    seriesMock.mockResolvedValue([{ id: 's1', source_correspondent_id: 8, name: 'Monthly statement', document_ids: [], schedule: { status: 'confirmed' }, migration_review_required: true }]);
+    allAssignmentsMock.mockResolvedValue([{ series_id: 's1', assignments: [] }]);
+    coverageMock.mockResolvedValue([{ id: 'o1', source_correspondent_id: 8, source_name: 'Example Bank', series_id: 's1', schedule_name: 'Statement schedule', period_key: '2026-03', state: 'missing' }]);
+    render(<MemoryRouter><DocumentWorkspace mode="review" /></MemoryRouter>);
+    expect(await screen.findByText('2 pending · 2 shown')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /Series migration needs review/ })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Monthly statement · 2026-03/ })).not.toBeInTheDocument();
+  });
+
   it('flags OCR concerns on an action review document', async () => {
     vi.mocked(endpoints.ocrQuality.documentDetail).mockResolvedValueOnce({
       document_id: 777, review_status: 'UNCERTAIN', reasons: [],

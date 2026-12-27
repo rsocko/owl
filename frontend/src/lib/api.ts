@@ -280,25 +280,34 @@ export const endpoints = {
       api.post(`/api/sources/${correspondentId}/series-analysis/dismiss`, { document_ids: documentIds }),
     series: (correspondentId?: number) =>
       api.get(`/api/series${correspondentId ? `?correspondent_id=${correspondentId}` : ''}`),
+    seriesAssignments: (seriesId: string) =>
+      api.get<import('./documentSources').SeriesDocumentAssignment[]>(`/api/series/${encodeURIComponent(seriesId)}/assignments`),
+    allSeriesAssignments: () =>
+      api.get<import('./documentSources').SeriesAssignmentHistory[]>('/api/series/assignments'),
     setupSeries: (body: unknown) => api.post('/api/series/setup', body),
     getSeriesSetup: (requestId: string) => api.get(`/api/series/setup-requests/${encodeURIComponent(requestId)}`),
     createSeries: (body: unknown) => api.post('/api/series', body),
     updateSeries: (seriesId: string, body: unknown) => api.patch(`/api/series/${seriesId}`, body),
+    createSeriesSchedule: (seriesId: string, body: unknown) =>
+      api.post<import('./documentSources').DocumentSeries>(`/api/series/${encodeURIComponent(seriesId)}/schedule`, body),
+    updateSeriesSchedule: (seriesId: string, body: unknown) =>
+      api.patch<import('./documentSources').DocumentSeries>(`/api/series/${encodeURIComponent(seriesId)}/schedule`, body),
+    seriesScheduleCoverageEligibility: (seriesId: string) =>
+      api.get<{ eligible: boolean }>(`/api/series/${encodeURIComponent(seriesId)}/schedule/coverage-eligibility`),
+    completeSeriesMigrationReview: (seriesId: string) =>
+      api.post<import('./documentSources').DocumentSeries>(`/api/series/${encodeURIComponent(seriesId)}/migration-review`),
+    discardMigratedSeries: (seriesId: string) =>
+      api.delete(`/api/series/${encodeURIComponent(seriesId)}/migration-review`),
     previewSeriesCorrection: (seriesId: string, body: unknown) => api.post(`/api/series/${seriesId}/correction/preview`, body),
     applySeriesCorrection: (seriesId: string, body: unknown) => api.post(`/api/series/${seriesId}/correction/apply`, body),
     addSeriesMembers: (seriesId: string, documentIds: number[]) =>
-      api.post(`/api/series/${seriesId}/members`, { document_ids: documentIds }),
-    expectations: (correspondentId?: number) =>
-      api.get(`/api/expectations${correspondentId ? `?correspondent_id=${correspondentId}` : ''}`),
-    coverageEligibility: (expectationId: string) =>
-      api.get<{ eligible: boolean }>(`/api/expectations/${encodeURIComponent(expectationId)}/coverage-eligibility`),
-    createExpectation: (body: unknown) => api.post('/api/expectations', body),
-    updateExpectation: (expectationId: string, body: unknown) =>
-      api.patch(`/api/expectations/${expectationId}`, body),
-    previewPolicy: (expectationId: string) =>
-      api.post(`/api/expectations/${expectationId}/policy-preview`),
-    applyPolicy: (expectationId: string, body: unknown) =>
-      api.post(`/api/expectations/${expectationId}/policy-apply`, body),
+      api.post<import('./documentSources').DocumentSeries>(`/api/series/${seriesId}/members`, { document_ids: documentIds }),
+    previewTitleReview: (seriesId: string) =>
+      api.post(`/api/series/${encodeURIComponent(seriesId)}/title-review`),
+    applyTitleReview: (seriesId: string, body: unknown) =>
+      api.post(`/api/series/${encodeURIComponent(seriesId)}/title-apply`, body),
+    reopenTitleException: (seriesId: string, documentId: number) =>
+      api.delete(`/api/series/${encodeURIComponent(seriesId)}/title-exceptions/${documentId}`),
     externalSignals: (activeOnly = true) =>
       api.get(`/api/external-signals?active_only=${activeOnly}`),
     setExternalSignalRelationship: (signalId: string, body: unknown) =>
@@ -714,6 +723,7 @@ export const endpoints = {
       api.post<{ affected: number }>('/api/triage/queue/bulk-confirm-threshold', body),
     stats: () => api.get('/api/triage/stats'),
     populate: () => api.post('/api/triage/queue/populate'),
+    scanNaming: () => api.post<{ items_created: number; incomplete_groups: number }>('/api/triage/queue/naming-scan'),
     orphans: {
       findMatch: (id: string) => api.post(`/api/triage/orphans/${id}/find-match`),
       defer: (id: string) => api.post(`/api/triage/orphans/${id}/defer`),

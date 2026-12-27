@@ -62,6 +62,7 @@ class EOBRecord(Base):
     patient_name = Column(String, nullable=True)
     claim_number = Column(String, nullable=True)
     date_of_service = Column(String, nullable=True)
+    date_of_service_end = Column(String, nullable=True)
     provider_name = Column(String, nullable=True)
     total_billed = Column(Float, nullable=True)
     total_allowed = Column(Float, nullable=True)
@@ -89,6 +90,7 @@ class BillRecord(Base):
     patient_name = Column(String, nullable=True)
     invoice_number = Column(String, nullable=True)
     date_of_service = Column(String, nullable=True)
+    date_of_service_end = Column(String, nullable=True)
     due_date = Column(String, nullable=True)
     total_amount = Column(Float, nullable=True)
     balance_due = Column(Float, nullable=True)
@@ -273,9 +275,11 @@ def _migrate_missing_columns(engine):
         "eob_records": [
             ("status", "TEXT DEFAULT 'unmatched'"),
             ("last_processed_at", "DATETIME"),
+            ("date_of_service_end", "TEXT"),
         ],
         "bill_records": [
             ("last_processed_at", "DATETIME"),
+            ("date_of_service_end", "TEXT"),
         ],
         "projection_audits": [
             ("status", "TEXT NOT NULL DEFAULT 'pending'"),

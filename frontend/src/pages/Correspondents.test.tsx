@@ -13,15 +13,15 @@ const sources = [
   { correspondent_id: 1, current_name: 'Harbor Bank', category: 'Financial', lifecycle: 'active', review_state: 'needs_review', disposition: 'expectations_configured', aliases: [], reopen_reasons: ['new_document'], last_evidence_at: '2026-10-01' },
   { correspondent_id: 2, current_name: 'Old Shop', review_state: 'resolved', disposition: 'no_series_expected', aliases: [], reopen_reasons: [], last_evidence_at: null },
 ];
-const series = [{ id: 's1', source_correspondent_id: 1, name: 'Checking', discriminator: '4821', kind: 'statement' }];
 const expectations = [
-  { id: 'p1', source_correspondent_id: 1, series_id: 's1', name: 'Monthly statement', kind: 'statement', importance: 'routine', status: 'confirmed', monitoring_mode: 'presence' },
+  { id: 'p1', source_correspondent_id: 1, series_id: 's1', name: 'Monthly statement', kind: 'statement', importance: 'routine', status: 'confirmed', monitoring_mode: 'presence', expectation_mode: 'recurring', cadence: { frequency: 'monthly' } },
   { id: 'p2', source_correspondent_id: 1, series_id: 's1', name: 'Annual statement', kind: 'statement', importance: 'important', status: 'suggested', monitoring_mode: 'none' },
   { id: 'p3', source_correspondent_id: 1, series_id: null, name: 'Standalone notice', kind: 'record', importance: 'routine', status: 'confirmed', monitoring_mode: 'presence' },
 ];
+const series = [{ id: 's1', source_correspondent_id: 1, name: 'Checking', discriminator: '4821', kind: 'statement', schedule: expectations[0] }];
 const occurrences = [
-  { id: 'o1', expectation_id: 'p1', source_correspondent_id: 1, source_name: 'Harbor Bank', expectation_name: 'Monthly statement', state: 'missing', kind: 'statement', importance: 'routine', period_key: '2026-10', due_start: '2026-10-01', due_end: '2026-10-31' },
-  { id: 'o2', expectation_id: 'p1', source_correspondent_id: 1, source_name: 'Harbor Bank', expectation_name: 'Monthly statement', state: 'fulfilled', kind: 'statement', importance: 'routine', period_key: '2026-09', due_start: '2026-09-01', due_end: '2026-09-30' },
+  { id: 'o1', series_id: 's1', source_correspondent_id: 1, source_name: 'Harbor Bank', schedule_name: 'Monthly statement', state: 'missing', kind: 'statement', importance: 'routine', period_key: '2026-10', due_start: '2026-10-01', due_end: '2026-10-31' },
+  { id: 'o2', series_id: 's1', source_correspondent_id: 1, source_name: 'Harbor Bank', schedule_name: 'Monthly statement', state: 'fulfilled', kind: 'statement', importance: 'routine', period_key: '2026-09', due_start: '2026-09-01', due_end: '2026-09-30' },
 ];
 beforeEach(() => {
   mocks.list.mockReset().mockResolvedValue(sources);
@@ -82,20 +82,37 @@ describe('Correspondents', () => {
     expect(screen.queryByText('Water Works')).not.toBeInTheDocument();
   });
 
-  it('keeps every schedule reviewable and hides no-series-expected sources by default', async () => {
+  it('keeps directory filters in the URL and carries them into the correspondent workspace', async () => {
+    render(<MemoryRouter initialEntries={['/correspondents-home?q=Harbor&sort=name&group=category&category=category%3AFinancial&show=review&activityDate=2026-10-01']}><Correspondents /></MemoryRouter>);
+
+    const correspondent = await screen.findByRole('link', { name: 'Harbor Bank' });
+    expect(screen.getByLabelText('Search correspondents or series')).toHaveValue('Harbor');
+    expect(screen.getByLabelText('Sort by')).toHaveValue('name');
+    expect(screen.getByLabelText('Group by')).toHaveValue('category');
+    expect(screen.getByLabelText('Category')).toHaveValue('category:Financial');
+    expect(screen.getByLabelText('Show correspondents')).toHaveValue('review');
+    expect(screen.getByLabelText('Evidence recorded on or after')).toHaveValue('2026-10-01');
+    expect(correspondent).toHaveAttribute('href', '/correspondents-home/1?q=Harbor&sort=name&group=category&category=category%3AFinancial&show=review&activityDate=2026-10-01');
+  });
+
+  it('keeps series settings reviewable and hides no-series-expected sources by default', async () => {
     render(<MemoryRouter><Correspondents /></MemoryRouter>);
     expect(await screen.findByText('Checking')).toBeInTheDocument();
     expect(screen.getByText('1 missing')).toBeInTheDocument();
-    expect(screen.getByText('Setup needs review')).toBeInTheDocument();
-    expect(screen.getByRole('link', { name: 'Review schedules for Checking' })).toHaveAttribute('href', '/coverage/series/s1/settings');
-    expect(screen.getAllByRole('link', { name: /Review schedules for Checking/ })).toHaveLength(1);
-    expect(screen.getByRole('list', { name: 'Schedules for Checking' })).toHaveTextContent('Monthly statement · Confirmed');
-    expect(screen.getByRole('list', { name: 'Schedules for Checking' })).toHaveTextContent('Annual statement · Suggested');
-    expect(screen.getByRole('link', { name: 'Standalone notice' })).toHaveAttribute('href', '/sources/1/series/review/p3');
-    expect(screen.getByText(/Schedule without a reviewed series/)).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Review series settings for Checking' })).toHaveAttribute('href', '/coverage/series/s1/settings');
+    expect(mocks.expectations).not.toHaveBeenCalled();
     expect(screen.queryByText('Old Shop')).not.toBeInTheDocument();
     fireEvent.change(screen.getByLabelText('Show correspondents'), { target: { value: 'not_expected' } });
     expect(screen.getByText('Old Shop')).toBeInTheDocument();
+  });
+
+  it('does not present stale missing periods as active while migration review pauses monitoring', async () => {
+    mocks.series.mockResolvedValue([{ ...series[0], migration_review_required: true }]);
+    mocks.expectations.mockResolvedValue([expectations[0]]);
+    render(<MemoryRouter><Correspondents /></MemoryRouter>);
+    const row = (await screen.findByText('Checking')).closest<HTMLElement>('.correspondents-series')!;
+    expect(within(row).getByText('Monitoring paused for migration review')).toBeInTheDocument();
+    expect(within(row).queryByText('1 missing')).not.toBeInTheDocument();
   });
 
   it('shows actionable coverage by default and exposes other states through filters', async () => {
@@ -104,19 +121,27 @@ describe('Correspondents', () => {
     expect(within(group.parentElement!).getByText('2026-10', { exact: false })).toBeInTheDocument();
     expect(screen.queryByText('2026-09', { exact: false })).not.toBeInTheDocument();
     expect(screen.getByRole('link', { name: 'Review correspondent' })).toHaveAttribute('href', '/correspondents-home/1?section=decision');
-    expect(within(group.parentElement!).getByRole('link', { name: 'Review Annual statement' })).toHaveAttribute('href', '/coverage/series/s1/settings');
-    expect(screen.getByRole('link', { name: 'Review Standalone notice' })).toHaveAttribute('href', '/sources/1/series/review/p3');
     fireEvent.change(screen.getByLabelText('Show'), { target: { value: 'all' } });
     expect(screen.getByText('2026-09', { exact: false })).toBeInTheDocument();
   });
 
-  it('groups schedule reviews and unscheduled series with their correspondent and preserves filters', async () => {
+  it('does not count an optional absent schedule as correspondent attention', async () => {
+    mocks.list.mockResolvedValue([{ ...sources[0], review_state: 'resolved' }]);
+    mocks.series.mockResolvedValue([{ ...series[0], schedule: null }]);
+    mocks.coverage.mockResolvedValue([]);
+    render(<MemoryRouter><Correspondents /></MemoryRouter>);
+    await screen.findByText('Checking');
+    fireEvent.change(screen.getByLabelText('Show correspondents'), { target: { value: 'attention' } });
+    expect(screen.queryByText('Harbor Bank')).not.toBeInTheDocument();
+  });
+
+  it('groups series reviews with their correspondent and preserves filters', async () => {
     mocks.list.mockResolvedValue([sources[0], { ...sources[0], correspondent_id: 3, current_name: 'Other Bank', review_state: 'resolved' }]);
     mocks.series.mockResolvedValue([
-      ...series,
-      { id: 's2', source_correspondent_id: 1, name: 'Tax documents', kind: 'tax_document' },
-      { id: 's3', source_correspondent_id: 3, name: 'Checking', kind: 'statement' },
-      { id: 's4', source_correspondent_id: 1, name: 'Old series', kind: 'record' },
+      { ...series[0], schedule_review_required: true },
+      { id: 's2', source_correspondent_id: 1, name: 'Tax documents', kind: 'tax_document', schedule: null },
+      { id: 's3', source_correspondent_id: 3, name: 'Checking', kind: 'statement', schedule_review_required: true, schedule: { ...expectations[0], importance: 'critical' } },
+      { id: 's4', source_correspondent_id: 1, name: 'Old series', kind: 'record', schedule: { ...expectations[0], status: 'retired' } },
     ]);
     mocks.expectations.mockResolvedValue([
       { ...expectations[0], schedule_review_required: true },
@@ -128,29 +153,24 @@ describe('Correspondents', () => {
     render(<MemoryRouter><Correspondents attention /></MemoryRouter>);
     const checking = (await screen.findByRole('heading', { name: 'Checking · Harbor Bank' })).parentElement!;
     expect(within(checking).getByText('Needs schedule review')).toBeInTheDocument();
-    expect(within(checking).getByText('Suggested schedule')).toBeInTheDocument();
-    expect(within(checking).getByRole('link', { name: 'Review Monthly statement' })).toHaveAttribute('href', '/coverage/series/s1/settings');
+    expect(within(checking).getByRole('link', { name: 'Review Checking' })).toHaveAttribute('href', '/coverage/series/s1/settings');
     expect(within(checking).getByText(/2026-10/)).toBeInTheDocument();
-    const tax = screen.getByRole('heading', { name: 'Tax documents · Harbor Bank' }).parentElement!;
-    expect(within(tax).getByText('No active schedule')).toBeInTheDocument();
-    expect(within(tax).getByRole('link', { name: 'Configure schedule' })).toHaveAttribute('href', '/coverage/series/s2/settings');
-    expect(within(screen.getByRole('heading', { name: 'Old series · Harbor Bank' }).parentElement!).getByRole('link', { name: 'Review schedules' })).toHaveAttribute('href', '/coverage/series/s4/settings');
-    expect(within(screen.getByRole('heading', { name: 'Orphan policy · Harbor Bank' }).parentElement!).getByRole('link', { name: 'Review Orphan policy' })).toHaveAttribute('href', '/correspondents-home/1/schedule-policy?expectation=p6&missingSeries=1');
+    expect(screen.queryByRole('heading', { name: 'Tax documents · Harbor Bank' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('heading', { name: 'Old series · Harbor Bank' })).not.toBeInTheDocument();
     expect(screen.getByRole('heading', { name: 'Checking · Other Bank' })).toBeInTheDocument();
 
     fireEvent.change(screen.getByLabelText('Correspondent'), { target: { value: '1' } });
     expect(screen.queryByRole('heading', { name: 'Checking · Other Bank' })).not.toBeInTheDocument();
     fireEvent.change(screen.getByLabelText('Document kind'), { target: { value: 'tax_document' } });
-    expect(screen.getByRole('heading', { name: 'Tax documents · Harbor Bank' })).toBeInTheDocument();
+    expect(screen.queryByRole('heading', { name: 'Tax documents · Harbor Bank' })).not.toBeInTheDocument();
     expect(screen.queryByRole('heading', { name: 'Checking · Harbor Bank' })).not.toBeInTheDocument();
     fireEvent.change(screen.getByLabelText('Importance'), { target: { value: 'critical' } });
     expect(screen.queryByRole('heading', { name: 'Tax documents · Harbor Bank' })).not.toBeInTheDocument();
     expect(screen.getByText('No items match these filters.')).toBeInTheDocument();
     fireEvent.change(screen.getByLabelText('Document kind'), { target: { value: 'statement' } });
-    fireEvent.change(screen.getByLabelText('Importance'), { target: { value: 'important' } });
+    fireEvent.change(screen.getByLabelText('Importance'), { target: { value: 'routine' } });
     const important = screen.getByRole('heading', { name: 'Checking · Harbor Bank' }).parentElement!;
-    expect(within(important).getByRole('link', { name: 'Review Annual statement' })).toBeInTheDocument();
-    expect(within(important).queryByText(/2026-10/)).not.toBeInTheDocument();
+    expect(within(important).getByRole('link', { name: 'Review Checking' })).toBeInTheDocument();
     fireEvent.change(screen.getByLabelText('Importance'), { target: { value: '' } });
     fireEvent.change(screen.getByLabelText('Document kind'), { target: { value: 'tax_document' } });
     fireEvent.change(screen.getByLabelText('Show'), { target: { value: 'missing' } });
@@ -158,7 +178,7 @@ describe('Correspondents', () => {
   });
 
   it('retains review items when coverage is unavailable without claiming an empty result', async () => {
-    mocks.series.mockResolvedValue([{ id: 's2', source_correspondent_id: 1, name: 'Tax documents', kind: 'tax_document' }]);
+    mocks.series.mockResolvedValue([{ id: 's2', source_correspondent_id: 1, name: 'Tax documents', kind: 'tax_document', schedule: null, migration_review_required: true }]);
     mocks.expectations.mockResolvedValue([]);
     mocks.list.mockResolvedValue([{ ...sources[0], review_state: 'resolved' }]);
     mocks.coverage.mockRejectedValue(new Error('Evaluation offline'));
@@ -197,12 +217,16 @@ describe('Correspondents', () => {
 
   it('distinguishes per-series coverage, setup, source monitoring, and missing evaluations', async () => {
     mocks.list.mockResolvedValue([{ ...sources[0], disposition: 'no_series_expected', review_state: 'needs_review' }]);
-    mocks.series.mockResolvedValue([...series, { id: 's2', source_correspondent_id: 1, name: 'Savings' }, { id: 's3', source_correspondent_id: 1, name: 'Tax' }]);
+    mocks.series.mockResolvedValue([
+      { ...series[0], schedule_review_required: true },
+      { id: 's2', source_correspondent_id: 1, name: 'Savings', schedule: { ...expectations[0], monitoring_mode: 'none' } },
+      { id: 's3', source_correspondent_id: 1, name: 'Tax', schedule: null },
+    ]);
     mocks.expectations.mockResolvedValue([
       { ...expectations[0], expectation_mode: 'recurring', schedule_review_required: true },
       { ...expectations[0], id: 'p4', series_id: 's2', name: 'Savings schedule', expectation_mode: 'recurring', monitoring_mode: 'none' },
     ]);
-    mocks.coverage.mockResolvedValue([...occurrences, { ...occurrences[0], id: 'o3', expectation_id: 'p1', state: 'due_soon', pending_document_id: 101 }]);
+    mocks.coverage.mockResolvedValue([...occurrences, { ...occurrences[0], id: 'o3', state: 'due_soon', pending_document_id: 101 }]);
     render(<MemoryRouter><Correspondents /></MemoryRouter>);
     const checking = (await screen.findByText('Checking')).closest('.correspondents-series') as HTMLElement;
     expect(within(checking).getByText('1 missing')).toBeInTheDocument();
@@ -212,7 +236,7 @@ describe('Correspondents', () => {
     expect(within(checking).getByText('Source monitoring off')).toBeInTheDocument();
     const savings = screen.getByText('Savings').closest('.correspondents-series') as HTMLElement;
     expect(within(savings).getByText('Monitoring off')).toBeInTheDocument();
-    expect(within(savings).getByText('1 schedule without evaluated periods')).toBeInTheDocument();
+    expect(within(savings).getByText('Schedule without evaluated periods')).toBeInTheDocument();
     const tax = screen.getByText('Tax').closest('.correspondents-series') as HTMLElement;
     expect(within(tax).getByText('No active schedule')).toBeInTheDocument();
     expect(within(tax).getByRole('link', { name: 'Configure schedule for Tax' })).toHaveAttribute('href', '/coverage/series/s3/settings');
@@ -222,7 +246,7 @@ describe('Correspondents', () => {
 
   it('includes anchor review in the attention filter', async () => {
     mocks.list.mockResolvedValue([{ ...sources[0], review_state: 'resolved' }]);
-    mocks.expectations.mockResolvedValue([{ ...expectations[0], schedule_review_required: true }]);
+    mocks.series.mockResolvedValue([{ ...series[0], schedule_review_required: true }]);
     mocks.coverage.mockResolvedValue([]);
     render(<MemoryRouter><Correspondents /></MemoryRouter>);
     await screen.findByText('Checking');
@@ -237,7 +261,7 @@ describe('Correspondents', () => {
       { ...sources[0], correspondent_id: 3, current_name: 'Stopped source', disposition: 'waiting_for_history', waiting_monitoring_enabled: false },
     ]);
     mocks.expectations.mockResolvedValue([{ ...expectations[0], expectation_mode: 'recurring', cadence: { frequency: 'monthly' } }, { ...expectations[0], id: 'p4', source_correspondent_id: 3, series_id: 's3', expectation_mode: 'recurring', cadence: { frequency: 'monthly' } }]);
-    mocks.series.mockResolvedValue([...series, { id: 's3', source_correspondent_id: 3, name: 'Stopped series' }]);
+    mocks.series.mockResolvedValue([...series, { id: 's3', source_correspondent_id: 3, name: 'Stopped series', schedule: expectations[0] }]);
     render(<MemoryRouter><Correspondents /></MemoryRouter>);
     await screen.findByText('Stopped source');
     fireEvent.change(screen.getByLabelText('Show correspondents'), { target: { value: 'monitored' } });
@@ -246,7 +270,7 @@ describe('Correspondents', () => {
   });
 
   it('does not call an incomplete schedule monitored', async () => {
-    mocks.expectations.mockResolvedValue([{ ...expectations[0], expectation_mode: 'recurring', cadence: null }]);
+    mocks.series.mockResolvedValue([{ ...series[0], schedule: { ...expectations[0], cadence: null } }]);
     mocks.coverage.mockResolvedValue([]);
     render(<MemoryRouter><Correspondents /></MemoryRouter>);
     expect(await screen.findByText('Monitoring not eligible')).toBeInTheDocument();
@@ -255,7 +279,7 @@ describe('Correspondents', () => {
   });
 
   it('distinguishes unverified coverage and an explicit not-expected schedule', async () => {
-    mocks.series.mockResolvedValue([...series, { id: 's2', source_correspondent_id: 1, name: 'No statements' }]);
+    mocks.series.mockResolvedValue([...series, { id: 's2', source_correspondent_id: 1, name: 'No statements', schedule: { ...expectations[0], expectation_mode: 'not_expected', monitoring_mode: 'none' } }]);
     mocks.expectations.mockResolvedValue([
       { ...expectations[0], expectation_mode: 'recurring', cadence: { frequency: 'monthly' } },
       { ...expectations[0], id: 'p4', series_id: 's2', expectation_mode: 'not_expected', monitoring_mode: 'none' },
@@ -286,11 +310,11 @@ describe('Correspondents', () => {
     expect(screen.queryByRole('article', { name: 'No evidence' })).not.toBeInTheDocument();
     expect(mocks.list).toHaveBeenCalledTimes(1);
     expect(mocks.series).toHaveBeenCalledTimes(1);
-    expect(mocks.expectations).toHaveBeenCalledTimes(1);
+    expect(mocks.expectations).not.toHaveBeenCalled();
     expect(mocks.coverage).toHaveBeenCalledTimes(1);
   });
 
-  it('keeps unavailable-series schedules separate and encodes series navigation', async () => {
+  it('encodes series navigation and shows the series-owned schedule', async () => {
     mocks.series.mockResolvedValue([{ ...series[0], id: 'checking/a' }]);
     mocks.expectations.mockResolvedValue([
       { ...expectations[0], series_id: 'checking/a', name: 'Checking' },
@@ -299,10 +323,8 @@ describe('Correspondents', () => {
     ]);
     render(<MemoryRouter><Correspondents /></MemoryRouter>);
     expect(await screen.findByRole('link', { name: 'Checking' })).toHaveAttribute('href', '/coverage/series/checking%2Fa');
-    expect(screen.getByRole('link', { name: 'Review schedules for Checking' })).toHaveAttribute('href', '/coverage/series/checking%2Fa/settings');
-    expect(screen.getByRole('list', { name: 'Schedules for Checking' })).toHaveTextContent(/^Confirmed$/);
-    expect(screen.getByRole('link', { name: 'Annual statement' })).toHaveAttribute('href', '/correspondents-home/1/schedule-policy?expectation=p2&missingSeries=1');
-    expect(screen.getByText(/Linked series unavailable/)).toBeInTheDocument();
-    expect(screen.getByText('Standalone schedules / unavailable series')).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Review series settings for Checking' })).toHaveAttribute('href', '/coverage/series/checking%2Fa/settings');
+    expect(screen.getByText(/Monthly statement ·/)).toHaveTextContent('Confirmed');
+    expect(screen.queryByText('Standalone schedules / unavailable series')).not.toBeInTheDocument();
   });
 });

@@ -34,6 +34,7 @@ def test_extracts_eob_fields() -> None:
     assert result.policy_number == "ABC123456789"
     assert result.claim_number == "2024010123456"
     assert result.date_of_service == date(2024, 1, 15)
+    assert result.date_of_service_end == date(2024, 1, 15)
     assert result.provider_name == "City Medical Center"
     assert result.total_billed == 250.0
     assert result.total_allowed == 180.0
@@ -69,6 +70,30 @@ def test_extracts_bill_fields() -> None:
     assert result.payment_status == "DUE"
     assert len(result.services) == 1
     assert result.services[0].amount == 36.0
+
+
+def test_extracts_service_range_and_rendering_provider_without_insurer():
+    result = extract_eob(
+        "Insurance Company: Example Health\nProvider Phone: 555-1234\n"
+        "Rendering Provider: City Clinic\nDates of Service: 01/15/2024 - 01/20/2024",
+        "1",
+    )
+    assert result.provider_name == "City Clinic"
+    assert result.date_of_service == date(2024, 1, 15)
+    assert result.date_of_service_end == date(2024, 1, 20)
+
+
+def test_does_not_invent_invalid_service_range_or_provider():
+    result = extract_eob("Provider Phone: 555-1234\nDate of Service: 01/20/2024 - 01/15/2024", "1")
+    assert result.provider_name is None
+    assert result.date_of_service == date(2024, 1, 20)
+    assert result.date_of_service_end is None
+
+
+def test_extracts_whitespace_delimited_provider_without_using_contact_fields():
+    result = extract_eob("Provider Phone 555-1234\nProvider City Clinic", "1")
+    assert result.provider_name == "City Clinic"
+    assert extract_eob("Provider Phone 555-1234", "2").provider_name is None
 
 
 def test_parse_date_supports_multiple_formats() -> None:

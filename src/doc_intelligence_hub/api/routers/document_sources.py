@@ -5,11 +5,15 @@ import hashlib
 import json
 import logging
 import sqlite3
-from datetime import date, datetime
-from typing import Annotated, Literal
+import uuid
+from datetime import UTC, date, datetime
+from decimal import Decimal
+from string import Formatter
+from typing import Annotated, Any, Literal
 
 import httpx
-from fastapi import APIRouter, BackgroundTasks, Query, Request, Response
+from fastapi import APIRouter, BackgroundTasks, HTTPException, Query, Request, Response
+from pydantic import ValidationError
 
 from doc_intelligence_hub.api.routers import (
     load_statement_config_from_request,
@@ -25,6 +29,7 @@ from doc_intelligence_hub.core.paperless import (
     PaperlessClient,
     PaperlessMetadataResolver,
     ResolvedMetadataSchema,
+    resolve_metadata_schema,
     resolve_metadata_value,
 )
 from doc_intelligence_hub.core.resilience import CircuitOpenError, PaperlessError
@@ -39,17 +44,15 @@ from doc_intelligence_hub.modules.document_sources.database import (
 )
 from doc_intelligence_hub.modules.document_sources.icons import normalize_uploaded_icon
 from doc_intelligence_hub.modules.document_sources.models import (
-    AttachStandaloneExpectation,
     CoverageEvaluationRequest,
     CoverageGraceExtension,
     CoverageNearMatch,
     CoverageOccurrence,
-    CoverageOccurrenceDetail,
     CoveragePeriodConfirmation,
     CoveragePeriodReview,
     CoverageReassignment,
-    DocumentExpectation,
     DocumentExpectationCreate,
+    DocumentExpectationPolicy,
     DocumentExpectationUpdate,
     DocumentSeries,
     DocumentSeriesCreate,
@@ -60,16 +63,32 @@ from doc_intelligence_hub.modules.document_sources.models import (
     ExternalSignalRelationship,
     ExternalSignalRelationshipUpdate,
     GuidedSeriesSetup,
-    GuidedSeriesSetupResult,
+    NamingDraft,
+    NamingRule,
+    NamingRuleInput,
+    NamingRuleReviewApply,
+    NamingRuleReviewRequest,
+    NamingRuleUpdate,
     PaperlessCorrespondentFields,
     PaperlessCorrespondentSettings,
     PaperlessCorrespondentUpdate,
     RecognitionReview,
     SeriesAnalysisDismiss,
+    SeriesAssignmentGroup,
     SeriesCorrection,
     SeriesCorrectionApply,
+    SeriesCoverageOccurrence,
+    SeriesCoverageOccurrenceDetail,
+    SeriesCoveragePeriodReview,
+    SeriesDocumentAssignment,
+    SeriesMatchResolution,
     SeriesMemberPeriod,
     SeriesMembersAdd,
+    SeriesPolicyApply,
+    SeriesPolicyApplyResponse,
+    SeriesPolicyPreview,
+    SeriesSetupRequest,
+    SeriesSetupResult,
     SeriesSuggestionDismiss,
     SourceCandidateDismissal,
     SourceCandidateDismissRequest,
@@ -86,6 +105,10 @@ from doc_intelligence_hub.modules.document_sources.models import (
     SourceSeriesAnalysisDocument,
     SourceSeriesAnalysisRequest,
     SourceSeriesAnalysisResult,
+    TitleAdditionOutcome,
+    TitleReviewApply,
+    TitleReviewPreview,
+    TitleReviewSelection,
     WebsiteLookupApply,
     WebsiteLookupSettingUpdate,
 )
@@ -109,9 +132,14 @@ from doc_intelligence_hub.modules.statements.correspondent_models import (
     AcquisitionSourceCreate,
     AcquisitionSourceUpdate,
     CandidateOverride,
+    DocumentMetadataSnapshot,
     ExpectationPolicyPreview,
+    PaperlessDocumentPatch,
     PolicyApplyRequest,
     PolicyApplyResponse,
+    PolicyOperationResult,
+    PolicyPatchOperation,
+    SelectedPolicyOperation,
     paperless_deployment_identity,
 )
 from doc_intelligence_hub.modules.statements.correspondent_models import (
@@ -125,7 +153,13 @@ from doc_intelligence_hub.modules.statements.payee_review import (
     PayeeReviewService,
 )
 from doc_intelligence_hub.modules.statements.policy_corrections import apply_policy_operations
-from doc_intelligence_hub.modules.statements.policy_evaluation import evaluate_expectation_policy
+from doc_intelligence_hub.modules.statements.policy_evaluation import (
+    _tag_path,
+    evaluate_expectation_policy,
+    evaluate_expectation_titles,
+    policy_operation_id,
+    title_tag_values,
+)
 from doc_intelligence_hub.modules.statements.utils import normalize_title
 
 router = APIRouter(prefix="/api", tags=["document-sources"])
@@ -159,13 +193,18 @@ def _paperless_settings(
     )
 
 
+class _SourceEvidenceRecord(DocumentRecord):
+    document_amount: str | None = None
+    document_currency: str | None = None
+
+
 async def _source_documents(
     client: PaperlessClient,
     correspondent_id: int,
     *,
     selected_ids: set[int] | None = None,
     recent_limit: int | None = None,
-) -> list[DocumentRecord]:
+) -> list[_SourceEvidenceRecord]:
     correspondents, tags, document_types = await client.fetch_all_metadata()
     raw_documents = await client.list_documents(correspondent_id=correspondent_id)
     raw_documents = [
@@ -179,7 +218,10 @@ async def _source_documents(
                 "Some selected documents are unavailable or no longer belong to this source.",
             )
         raw_documents = [item for item in raw_documents if item["id"] in selected_ids]
-    schema = await PaperlessMetadataResolver(client).resolve((MetadataFieldKey.ACCOUNT_IDENTIFIER,))
+    definitions = await client.list_custom_fields()
+    schema = resolve_metadata_schema(
+        definitions, (MetadataFieldKey.ACCOUNT_IDENTIFIER, MetadataFieldKey.DOCUMENT_AMOUNT)
+    )
     if recent_limit is not None:
         records = build_document_records(
             raw_documents, correspondents, tags, document_types, metadata_schema=schema
@@ -191,9 +233,64 @@ async def _source_documents(
             )[:recent_limit]
         }
         raw_documents = [item for item in raw_documents if item["id"] in recent_ids]
-    return await _records_with_accounts(
+    records = await _records_with_accounts(
         client, raw_documents, correspondents, tags, document_types, schema
     )
+    raw_by_id = {item["id"]: item for item in raw_documents}
+    currency_fields = {
+        field["id"]: field
+        for field in definitions
+        if isinstance(field, dict)
+        and isinstance(field.get("id"), int)
+        and str(field.get("name") or "").strip().casefold().replace("_", " ")
+        in {"currency", "currency code"}
+    }
+    enriched = []
+    for record in records:
+        fields = raw_by_id[record.id].get("custom_fields")
+        if not isinstance(fields, list):
+            enriched.append(_SourceEvidenceRecord(**record.model_dump()))
+            continue
+        valid_fields = [item for item in fields if isinstance(item, dict)]
+        amount = resolve_metadata_value(MetadataFieldKey.DOCUMENT_AMOUNT, valid_fields, schema)
+        amount_value = (
+            str(amount.value)
+            if isinstance(amount.value, Decimal)
+            and amount.value.is_finite()
+            and not amount.validation_error
+            and not amount.conflict
+            else None
+        )
+        currency = None
+        for field in valid_fields:
+            field_id = field.get("field")
+            definition = currency_fields.get(field_id) if isinstance(field_id, int) else None
+            value = field.get("value")
+            if definition is None or value is None:
+                continue
+            if definition.get("data_type") == "select":
+                extra = definition.get("extra_data")
+                options = extra.get("select_options", []) if isinstance(extra, dict) else []
+                if not isinstance(options, list):
+                    options = []
+                value = next(
+                    (
+                        option.get("label")
+                        for option in options
+                        if isinstance(option, dict) and str(option.get("id")) == str(value)
+                    ),
+                    value,
+                )
+            currency = str(value).strip() if value is not None else None
+            break
+        enriched.append(
+            _SourceEvidenceRecord(
+                **record.model_dump(),
+                document_amount=amount_value,
+                document_currency=currency or None,
+            )
+        )
+    return enriched
 
 
 async def _records_with_accounts(
@@ -251,7 +348,7 @@ async def _records_with_accounts(
     return list(await asyncio.gather(*(enrich(document) for document in documents)))
 
 
-def _document_evidence(document: DocumentRecord) -> SourceSeriesAnalysisDocument:
+def _document_evidence(document: _SourceEvidenceRecord) -> SourceSeriesAnalysisDocument:
     return SourceSeriesAnalysisDocument(
         id=document.id,
         title=document.title,
@@ -260,6 +357,8 @@ def _document_evidence(document: DocumentRecord) -> SourceSeriesAnalysisDocument
         tags=document.tags,
         account_identifier_display=document.account_identifier,
         account_identifier_source=document.account_identifier_source,
+        document_amount=document.document_amount,
+        document_currency=document.document_currency,
     )
 
 
@@ -945,6 +1044,633 @@ async def _validate_series_suggestion(
         )
 
 
+def _naming_rule(row: sqlite3.Row) -> NamingRule:
+    return NamingRule(
+        id=row["id"],
+        name=row["name"],
+        correspondent_id=row["correspondent_id"],
+        document_type_id=row["document_type_id"],
+        mode=row["mode"],
+        match_tag_id=row["match_tag_id"],
+        match_tag_mode=row["match_tag_mode"],
+        convention=json.loads(row["convention_json"]),
+        created_at=row["created_at"],
+        updated_at=row["updated_at"],
+    )
+
+
+@router.get("/title-rules", response_model=list[NamingRule])
+def list_naming_rules(request: Request) -> list[NamingRule]:
+    database = _database(request)
+    try:
+        rows = (
+            database.connect()
+            .execute(
+                "SELECT * FROM document_title_rules WHERE deployment_id = ? ORDER BY name, id",
+                (database.deployment_id,),
+            )
+            .fetchall()
+        )
+        return [_naming_rule(row) for row in rows]
+    finally:
+        database.close()
+
+
+@router.get("/title-rules/metadata")
+async def naming_rule_metadata(request: Request) -> dict:
+    client = make_paperless_client(request, timeout=30.0)
+    try:
+        correspondents, tags, types = await client.fetch_all_metadata()
+        return {
+            "correspondents": [{"id": key, "name": value} for key, value in correspondents.items()],
+            "document_types": [{"id": key, "name": value} for key, value in types.items()],
+            "tags": [{"id": key, "name": value} for key, value in tags.items()],
+        }
+    finally:
+        await client.aclose()
+
+
+@router.post("/title-rules/preview")
+async def preview_naming_rule(request: Request, body: NamingDraft) -> dict:
+    return await _preview_naming_rule(request, body)
+
+
+async def _preview_naming_rule(
+    request: Request,
+    body: NamingDraft,
+    metadata: tuple[dict[int, str], dict[int, str], dict[int, str]] | None = None,
+    manual_rule: NamingRule | None = None,
+) -> dict:
+    database = _database(request)
+    try:
+        conn = database.connect()
+        schedules = (
+            []
+            if manual_rule
+            else conn.execute(
+                """SELECT s.id AS series_id, s.name AS series_name, e.id AS expectation_id
+               FROM document_series_members_v2 m
+               JOIN document_series_v2 s ON s.id = m.series_id
+               JOIN source_expectations e ON e.series_id = s.id AND e.deployment_id = s.deployment_id
+               WHERE s.deployment_id = ? AND m.document_id = ? AND e.status = 'confirmed'
+                 AND e.expectation_mode != 'not_expected' AND e.title_convention_json IS NOT NULL""",
+                (database.deployment_id, body.document_id),
+            ).fetchall()
+        )
+        if len(schedules) > 1:
+            return {
+                "status": "conflict",
+                "series_conflict": True,
+                "reason": "Multiple series schedules have title conventions.",
+            }
+        if schedules:
+            return {
+                "status": "series",
+                "series_id": schedules[0]["series_id"],
+                "series_name": schedules[0]["series_name"],
+                "reason": "The series convention takes precedence; review it in the series.",
+            }
+        rows = (
+            []
+            if manual_rule
+            else conn.execute(
+                """SELECT * FROM document_title_rules WHERE deployment_id = ?
+               AND mode = 'matching'
+               AND (correspondent_id IS NULL OR correspondent_id = ?)
+               AND (document_type_id IS NULL OR document_type_id = ?)""",
+                (database.deployment_id, body.correspondent_id, body.document_type_id),
+            ).fetchall()
+        )
+        if not manual_rule and not rows:
+            return {"status": "none"}
+        if metadata is None:
+            client = make_paperless_client(request, timeout=30.0)
+            try:
+                metadata = await client.fetch_all_metadata()
+            finally:
+                await client.aclose()
+        if manual_rule:
+            rule = manual_rule
+        else:
+            candidates = [_naming_rule(row) for row in rows]
+            matches = []
+            for candidate in candidates:
+                if candidate.match_tag_id is None:
+                    matches.append(candidate)
+                elif candidate.match_tag_mode == "exact":
+                    if candidate.match_tag_id in body.tag_ids:
+                        matches.append(candidate)
+                else:
+                    parent = metadata[1].get(candidate.match_tag_id)
+                    if parent is None or any(tag_id not in metadata[1] for tag_id in body.tag_ids):
+                        return {
+                            "status": "conflict",
+                            "reason": "Tag hierarchy is unavailable; refresh metadata.",
+                        }
+                    parent_path = [part.casefold() for part in _tag_path(parent)]
+                    if any(
+                        len(path := [part.casefold() for part in _tag_path(metadata[1][tag_id])])
+                        > len(parent_path)
+                        and path[: len(parent_path)] == parent_path
+                        for tag_id in body.tag_ids
+                    ):
+                        matches.append(candidate)
+            if not matches:
+                return {"status": "none"}
+
+            def implies(a: NamingRule, b: NamingRule) -> bool:
+                if b.correspondent_id is not None and a.correspondent_id != b.correspondent_id:
+                    return False
+                if b.document_type_id is not None and a.document_type_id != b.document_type_id:
+                    return False
+                if b.match_tag_id is None:
+                    return True
+                if a.match_tag_id is None:
+                    return False
+                if b.match_tag_mode == "exact":
+                    return a.match_tag_mode == "exact" and a.match_tag_id == b.match_tag_id
+                if a.match_tag_id == b.match_tag_id:
+                    return a.match_tag_mode == "descendant"
+                a_name = metadata[1].get(a.match_tag_id)
+                b_name = metadata[1].get(b.match_tag_id)
+                if not a_name or not b_name:
+                    return False
+                a_path = [part.casefold() for part in _tag_path(a_name)]
+                b_path = [part.casefold() for part in _tag_path(b_name)]
+                return len(a_path) > len(b_path) and a_path[: len(b_path)] == b_path
+
+            winners = [
+                candidate
+                for candidate in matches
+                if not any(
+                    implies(other, candidate) and not implies(candidate, other)
+                    for other in matches
+                    if other.id != candidate.id
+                )
+            ]
+            if len(winners) != 1:
+                return {
+                    "status": "conflict",
+                    "reason": "Multiple naming rules match without a clear winner.",
+                    "rule_names": [candidate.name for candidate in winners],
+                    "rule_ids": [candidate.id for candidate in winners],
+                }
+            rule = winners[0]
+    finally:
+        database.close()
+    correspondents, tags, document_types = metadata
+    values = {
+        "correspondent": correspondents.get(body.correspondent_id),
+        "document_type": document_types.get(body.document_type_id),
+        "document_date": body.document_date,
+        **title_tag_values(rule.convention, body.tag_ids, tags),
+    }
+    required = {field for _, field, _, _ in Formatter().parse(rule.convention.template) if field}
+    missing = sorted(field for field in required if not values.get(field))
+    if missing:
+        return {
+            "status": "missing",
+            "rule_id": rule.id,
+            "rule_name": rule.name,
+            "missing_fields": missing,
+        }
+    try:
+        title = rule.convention.render(values)
+    except ValueError as exc:
+        return {"status": "missing", "rule_id": rule.id, "rule_name": rule.name, "reason": str(exc)}
+    return {"status": "suggestion", "rule_id": rule.id, "rule_name": rule.name, "title": title}
+
+
+def _naming_draft(document: dict[str, Any]) -> NamingDraft:
+    created = document.get("created")
+    return NamingDraft(
+        document_id=document["id"],
+        correspondent_id=document.get("correspondent"),
+        document_type_id=document.get("document_type"),
+        document_date=created[:10] if isinstance(created, str) and created else None,
+        tag_ids=document.get("tags") or [],
+    )
+
+
+def _naming_operation(
+    rule: NamingRule,
+    draft: NamingDraft,
+    document: dict[str, Any],
+    suggested: str,
+    tags: dict[int, str],
+    document_types: dict[int, str],
+) -> PolicyPatchOperation:
+    tag_ids = sorted(draft.tag_ids)
+    type_id = draft.document_type_id
+    expected = DocumentMetadataSnapshot(
+        title=document.get("title") or "",
+        tag_ids=tag_ids,
+        tag_names=[tags.get(tag_id, str(tag_id)) for tag_id in tag_ids],
+        document_type_id=type_id,
+        document_type_name=document_types.get(type_id) if type_id is not None else None,
+    )
+    return PolicyPatchOperation(
+        expectation_id=f"naming:{rule.id}:{rule.updated_at}:{draft.correspondent_id}:{draft.document_date}",
+        document_id=draft.document_id,
+        expected=expected,
+        patch=PaperlessDocumentPatch(title=suggested),
+    )
+
+
+def _get_naming_rule(database: SourceDatabase, rule_id: str) -> NamingRule:
+    row = (
+        database.connect()
+        .execute(
+            "SELECT * FROM document_title_rules WHERE deployment_id = ? AND id = ?",
+            (database.deployment_id, rule_id),
+        )
+        .fetchone()
+    )
+    if row is None:
+        raise_api_error(404, "title_rule_not_found", "Naming rule not found.")
+    return _naming_rule(row)
+
+
+@router.post("/title-rules/{rule_id}/title-review")
+async def review_naming_rule(request: Request, rule_id: str, body: NamingRuleReviewRequest) -> dict:
+    database = _database(request)
+    client = make_paperless_client(request, timeout=60.0)
+    try:
+        rule = _get_naming_rule(database, rule_id)
+        metadata = await client.fetch_all_metadata()
+        scope: dict[str, Any] = {}
+        if rule.correspondent_id is not None:
+            scope["correspondent__id"] = rule.correspondent_id
+        if rule.document_type_id is not None:
+            scope["document_type__id"] = rule.document_type_id
+        page = await client.list_document_page(
+            page_size=100, cursor=body.cursor, scope_params=scope
+        )
+        findings = []
+        for document in page.results:
+            try:
+                draft = _naming_draft(document)
+                resolved = await _preview_naming_rule(
+                    request, draft, metadata, manual_rule=rule if rule.mode == "manual" else None
+                )
+            except (KeyError, TypeError, ValidationError):
+                findings.append(
+                    {
+                        "document_id": document.get("id"),
+                        "current_title": document.get("title") or "",
+                        "status": "missing",
+                        "reason": "Document metadata is invalid or unavailable.",
+                    }
+                )
+                continue
+            row = {
+                "document_id": draft.document_id,
+                "current_title": document.get("title") or "",
+                "status": resolved["status"],
+            }
+            if resolved["status"] != "suggestion":
+                row["reason"] = resolved.get("reason") or ", ".join(
+                    resolved.get("missing_fields", [])
+                )
+                if (
+                    (resolved.get("rule_id") and resolved["rule_id"] != rule.id)
+                    or (resolved.get("rule_ids") and rule.id not in resolved["rule_ids"])
+                    or resolved.get("series_conflict")
+                ):
+                    row.update(status="overridden", reason="Another convention takes precedence.")
+            elif resolved["rule_id"] != rule.id:
+                row.update(status="overridden", reason=f"Uses {resolved['rule_name']} instead.")
+            elif resolved["title"] == row["current_title"]:
+                row["status"] = "match"
+            else:
+                operation = _naming_operation(
+                    rule, draft, document, resolved["title"], metadata[1], metadata[2]
+                )
+                preview_id = policy_operation_id(operation, signing_key=client.token)
+                accepted = (
+                    None
+                    if rule.mode == "manual"
+                    else database.connect()
+                    .execute(
+                        """SELECT preview_id, rule_updated_at FROM document_title_rule_exceptions
+                       WHERE deployment_id = ? AND rule_id = ? AND document_id = ?""",
+                        (database.deployment_id, rule.id, draft.document_id),
+                    )
+                    .fetchone()
+                )
+                accepted_id = preview_id
+                if accepted is not None and accepted["rule_updated_at"]:
+                    prior_rule = rule.model_copy(update={"updated_at": accepted["rule_updated_at"]})
+                    prior_operation = _naming_operation(
+                        prior_rule, draft, document, resolved["title"], metadata[1], metadata[2]
+                    )
+                    accepted_id = policy_operation_id(prior_operation, signing_key=client.token)
+                row.update(
+                    status="accepted"
+                    if accepted is not None and accepted["preview_id"] == accepted_id
+                    else "ready",
+                    proposed_title=resolved["title"],
+                    preview_id=preview_id,
+                )
+            findings.append(row)
+        if _get_naming_rule(database, rule_id).updated_at != rule.updated_at:
+            raise_api_error(409, "title_rule_stale", "The rule changed; refresh the review.")
+        return {
+            "rule": rule,
+            "findings": findings,
+            "next_cursor": page.next_cursor,
+            "total": page.total_count,
+            "writes_enabled": request.app.state.hub_settings.write_to_paperless,
+        }
+    finally:
+        database.close()
+        await client.aclose()
+
+
+@router.post("/title-rules/{rule_id}/title-apply")
+async def apply_naming_rule_review(
+    request: Request, rule_id: str, body: NamingRuleReviewApply
+) -> dict:
+    if len({item.document_id for item in body.selections}) != len(body.selections):
+        raise_api_error(422, "duplicate_title_selection", "A document was selected more than once.")
+    database = _database(request)
+    client = make_paperless_client(request, timeout=60.0)
+    results: list[dict] = []
+    try:
+        rule = _get_naming_rule(database, rule_id)
+        if rule.updated_at != body.expected_updated_at:
+            raise_api_error(409, "title_rule_stale", "The rule changed; refresh the review.")
+        metadata = await client.fetch_all_metadata()
+        for item in body.selections:
+            try:
+                document = await client.get_document(item.document_id)
+                draft = _naming_draft(document)
+                resolved = await _preview_naming_rule(
+                    request, draft, metadata, manual_rule=rule if rule.mode == "manual" else None
+                )
+                current_rule = _get_naming_rule(database, rule_id)
+                if (
+                    current_rule.updated_at != rule.updated_at
+                    or resolved["status"] != "suggestion"
+                    or resolved["rule_id"] != rule_id
+                ):
+                    raise ValueError("The applicable rule or evidence changed.")
+                operation = _naming_operation(
+                    rule, draft, document, resolved["title"], metadata[1], metadata[2]
+                )
+                if policy_operation_id(operation, signing_key=client.token) != item.preview_id:
+                    raise ValueError("The title or its evidence changed.")
+                accepted = (
+                    None
+                    if rule.mode == "manual"
+                    else database.connect()
+                    .execute(
+                        """SELECT preview_id FROM document_title_rule_exceptions
+                       WHERE deployment_id = ? AND rule_id = ? AND document_id = ?""",
+                        (database.deployment_id, rule_id, item.document_id),
+                    )
+                    .fetchone()
+                )
+                if accepted is not None and accepted["preview_id"] == item.preview_id:
+                    raise ValueError("This title is already an accepted variation.")
+                if item.title != operation.expected.title:
+                    if not request.app.state.hub_settings.write_to_paperless:
+                        results.append(
+                            {
+                                "document_id": item.document_id,
+                                "status": "failed",
+                                "message": "Paperless writes are disabled.",
+                            }
+                        )
+                        continue
+                    write_operation = operation.model_copy(
+                        update={"patch": PaperlessDocumentPatch(title=item.title)}
+                    )
+                    signed = SelectedPolicyOperation(
+                        preview_id=policy_operation_id(write_operation, signing_key=client.token),
+                        operation=write_operation,
+                    )
+                    applied = await apply_policy_operations(
+                        expectation_id=operation.expectation_id,
+                        request=PolicyApplyRequest(
+                            reason="Approved naming rule title review", operations=[signed]
+                        ),
+                        client=client,
+                        tag_names=metadata[1],
+                        document_type_names=metadata[2],
+                        preview_signing_key=client.token,
+                    )
+                    if applied.results[0].status != "succeeded":
+                        results.append(
+                            {
+                                "document_id": item.document_id,
+                                "status": "failed",
+                                "message": applied.results[0].message,
+                            }
+                        )
+                        continue
+                if rule.mode == "manual":
+                    results.append(
+                        {
+                            "document_id": item.document_id,
+                            "status": "succeeded",
+                            "message": "One-time title applied.",
+                        }
+                    )
+                    continue
+                with database.connect() as conn:
+                    if item.title == resolved["title"]:
+                        conn.execute(
+                            "DELETE FROM document_title_rule_exceptions WHERE deployment_id = ? AND rule_id = ? AND document_id = ?",
+                            (database.deployment_id, rule_id, item.document_id),
+                        )
+                    else:
+                        future = operation.model_copy(
+                            update={
+                                "expected": operation.expected.model_copy(
+                                    update={"title": item.title}
+                                ),
+                            }
+                        )
+                        conn.execute(
+                            """INSERT OR REPLACE INTO document_title_rule_exceptions
+                               (deployment_id, rule_id, document_id, preview_id) VALUES (?, ?, ?, ?)""",
+                            (
+                                database.deployment_id,
+                                rule_id,
+                                item.document_id,
+                                policy_operation_id(future, signing_key=client.token),
+                            ),
+                        )
+                results.append(
+                    {
+                        "document_id": item.document_id,
+                        "status": "succeeded",
+                        "message": "Title reviewed.",
+                    }
+                )
+            except (
+                KeyError,
+                TypeError,
+                ValueError,
+                ValidationError,
+                HTTPException,
+                CircuitOpenError,
+                PaperlessError,
+                httpx.HTTPError,
+                sqlite3.Error,
+            ) as exc:
+                logger.warning(
+                    "Naming rule review failed for document %s: %s",
+                    item.document_id,
+                    type(exc).__name__,
+                )
+                results.append(
+                    {
+                        "document_id": item.document_id,
+                        "status": "failed",
+                        "message": "The title could not be reviewed; refresh and retry. A write may have succeeded.",
+                    }
+                )
+        return {"results": results}
+    finally:
+        database.close()
+        await client.aclose()
+
+
+@router.delete("/title-rules/{rule_id}/title-exceptions/{document_id}", status_code=204)
+async def reopen_naming_rule_exception(
+    request: Request, rule_id: str, document_id: int
+) -> Response:
+    database = _database(request)
+    try:
+        _get_naming_rule(database, rule_id)
+        with database.connect() as conn:
+            deleted = conn.execute(
+                "DELETE FROM document_title_rule_exceptions WHERE deployment_id = ? AND rule_id = ? AND document_id = ?",
+                (database.deployment_id, rule_id, document_id),
+            )
+            if not deleted.rowcount:
+                raise_api_error(404, "title_exception_not_found", "Title exception not found.")
+        return Response(status_code=204)
+    finally:
+        database.close()
+
+
+@router.post("/title-rules", response_model=NamingRule, status_code=201)
+def create_naming_rule(request: Request, body: NamingRuleInput) -> NamingRule:
+    database = _database(request)
+    try:
+        conn = database.connect()
+        rule_id = uuid.uuid4().hex
+        now = datetime.now(UTC).isoformat()
+        try:
+            with conn:
+                conn.execute(
+                    """INSERT INTO document_title_rules
+                       (id, deployment_id, name, correspondent_id, document_type_id,
+                        mode, match_tag_id, match_tag_mode, convention_json, created_at, updated_at)
+                       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                    (
+                        rule_id,
+                        database.deployment_id,
+                        body.name,
+                        body.correspondent_id,
+                        body.document_type_id,
+                        body.mode,
+                        body.match_tag_id,
+                        body.match_tag_mode,
+                        body.convention.model_dump_json(),
+                        now,
+                        now,
+                    ),
+                )
+        except sqlite3.IntegrityError:
+            raise_api_error(409, "title_rule_scope_exists", "A rule already exists for that scope.")
+        return _naming_rule(
+            conn.execute(
+                "SELECT * FROM document_title_rules WHERE id = ? AND deployment_id = ?",
+                (rule_id, database.deployment_id),
+            ).fetchone()
+        )
+    finally:
+        database.close()
+
+
+@router.put("/title-rules/{rule_id}", response_model=NamingRule)
+def update_naming_rule(request: Request, rule_id: str, body: NamingRuleUpdate) -> NamingRule:
+    database = _database(request)
+    try:
+        conn = database.connect()
+        now = datetime.now(UTC).isoformat()
+        try:
+            with conn:
+                current = _get_naming_rule(database, rule_id)
+                before = current.model_dump(exclude={"id", "created_at", "updated_at"})
+                after = body.model_dump(exclude={"expected_updated_at"})
+                before_queue = before["convention"].pop("queue_enabled")
+                after_queue = after["convention"].pop("queue_enabled")
+                queue_only = before_queue != after_queue and before == after
+                updated = conn.execute(
+                    """UPDATE document_title_rules SET name = ?, correspondent_id = ?,
+                       document_type_id = ?, mode = ?, match_tag_id = ?, match_tag_mode = ?,
+                       convention_json = ?, updated_at = ?
+                       WHERE id = ? AND deployment_id = ? AND updated_at = ?""",
+                    (
+                        body.name,
+                        body.correspondent_id,
+                        body.document_type_id,
+                        body.mode,
+                        body.match_tag_id,
+                        body.match_tag_mode,
+                        body.convention.model_dump_json(),
+                        now,
+                        rule_id,
+                        database.deployment_id,
+                        body.expected_updated_at,
+                    ),
+                )
+                if updated.rowcount != 1:
+                    raise_api_error(
+                        409, "title_rule_stale", "The rule changed or was removed; refresh."
+                    )
+                conn.execute(
+                    """UPDATE document_title_rule_exceptions SET rule_updated_at =
+                       CASE WHEN ? THEN COALESCE(rule_updated_at, ?) ELSE NULL END
+                       WHERE deployment_id = ? AND rule_id = ?""",
+                    (queue_only, current.updated_at, database.deployment_id, rule_id),
+                )
+        except sqlite3.IntegrityError:
+            raise_api_error(409, "title_rule_scope_exists", "A rule already exists for that scope.")
+        return _naming_rule(
+            conn.execute(
+                "SELECT * FROM document_title_rules WHERE id = ? AND deployment_id = ?",
+                (rule_id, database.deployment_id),
+            ).fetchone()
+        )
+    finally:
+        database.close()
+
+
+@router.delete("/title-rules/{rule_id}", status_code=204)
+def delete_naming_rule(request: Request, rule_id: str, expected_updated_at: str) -> Response:
+    database = _database(request)
+    try:
+        conn = database.connect()
+        with conn:
+            deleted = conn.execute(
+                "DELETE FROM document_title_rules WHERE id = ? AND deployment_id = ? AND updated_at = ?",
+                (rule_id, database.deployment_id, expected_updated_at),
+            )
+            if deleted.rowcount != 1:
+                raise_api_error(
+                    409, "title_rule_stale", "The rule changed or was removed; refresh."
+                )
+        return Response(status_code=204)
+    finally:
+        database.close()
+
+
 @router.post(
     "/documents/{document_id}/series-suggestions/{series_id}/confirm", response_model=DocumentSeries
 )
@@ -1104,7 +1830,7 @@ async def source_series_ai_disclosure() -> dict[str, str]:
     return {"disclosure": AI_DISCLOSURE}
 
 
-@router.get("/series/{series_id}/coverage-periods", response_model=list[CoveragePeriodReview])
+@router.get("/series/{series_id}/coverage-periods", response_model=list[SeriesCoveragePeriodReview])
 async def series_coverage_periods(
     request: Request,
     series_id: str,
@@ -1635,16 +2361,20 @@ async def dismiss_source_series_candidate(
         legacy_database.close()
 
 
-@router.post("/series/setup", response_model=GuidedSeriesSetupResult, status_code=201)
-async def setup_document_series(
-    request: Request, body: GuidedSeriesSetup
-) -> GuidedSeriesSetupResult:
+@router.post("/series/setup", response_model=SeriesSetupResult, status_code=201)
+async def setup_document_series(request: Request, body: SeriesSetupRequest) -> SeriesSetupResult:
+    setup = GuidedSeriesSetup(
+        request_id=body.request_id,
+        series=body.series,
+        expectation=body.schedule,
+        disposition=body.disposition,
+    )
     database = _database(request)
     try:
         try:
-            existing = database.find_guided_setup(body)
+            existing = database.find_guided_setup(setup)
             if existing is not None:
-                return existing
+                return SeriesSetupResult(series=existing.series)
             if body.series.document_ids:
                 client = make_paperless_client(request, timeout=60.0)
                 try:
@@ -1655,35 +2385,21 @@ async def setup_document_series(
                     await client.aclose()
                 if not set(body.series.document_ids).issubset({item["id"] for item in documents}):
                     raise ValueError("selected documents no longer belong to this source")
-            return database.create_guided_setup(body)
+            return SeriesSetupResult(series=database.create_guided_setup(setup).series)
         except (KeyError, ValueError) as exc:
             _domain_error(exc)
     finally:
         database.close()
 
 
-@router.get("/series/setup-requests/{request_id}", response_model=GuidedSeriesSetupResult)
-async def get_series_setup_request(request: Request, request_id: str) -> GuidedSeriesSetupResult:
+@router.get("/series/setup-requests/{request_id}", response_model=SeriesSetupResult)
+async def get_series_setup_request(request: Request, request_id: str) -> SeriesSetupResult:
     database = _database(request)
     try:
         result = database.get_guided_setup(request_id)
         if result is None:
             raise_api_error(404, "series_setup_not_found", "Series setup request not found.")
-        return result
-    finally:
-        database.close()
-
-
-@router.post("/series/{series_id}/attach-expectation", response_model=DocumentExpectation)
-async def attach_standalone_expectation(
-    request: Request, series_id: str, body: AttachStandaloneExpectation
-) -> DocumentExpectation:
-    database = _database(request)
-    try:
-        try:
-            return database.attach_standalone_expectation(series_id, body.expectation_id)
-        except (KeyError, ValueError) as exc:
-            _domain_error(exc)
+        return SeriesSetupResult(series=result.series)
     finally:
         database.close()
 
@@ -1694,6 +2410,103 @@ async def create_document_series(request: Request, body: DocumentSeriesCreate) -
     try:
         try:
             return database.create_series(body)
+        except (KeyError, ValueError) as exc:
+            _domain_error(exc)
+    finally:
+        database.close()
+
+
+@router.post("/series/{series_id}/schedule", response_model=DocumentSeries, status_code=201)
+async def create_series_schedule(
+    request: Request, series_id: str, body: DocumentExpectationPolicy
+) -> DocumentSeries:
+    database = _database(request)
+    try:
+        try:
+            series = database.get_series(series_id)
+            if series is None:
+                raise KeyError("document_series_not_found")
+            database.create_expectation(
+                DocumentExpectationCreate(
+                    **body.model_dump(),
+                    source_correspondent_id=series.source_correspondent_id,
+                    series_id=series.id,
+                    kind=series.kind,
+                )
+            )
+            result = database.get_series(series_id)
+            assert result is not None
+            return result
+        except (KeyError, ValueError) as exc:
+            _domain_error(exc)
+    finally:
+        database.close()
+
+
+@router.get("/series/assignments", response_model=list[SeriesAssignmentGroup])
+async def list_all_series_assignments(request: Request) -> list[dict]:
+    database = _database(request)
+    try:
+        return database.all_series_assignments()
+    finally:
+        database.close()
+
+
+@router.get("/series/{series_id}/assignments", response_model=list[SeriesDocumentAssignment])
+async def list_series_assignments(request: Request, series_id: str) -> list[dict]:
+    database = _database(request)
+    try:
+        try:
+            return database.series_assignments(series_id)
+        except KeyError as exc:
+            _domain_error(exc)
+    finally:
+        database.close()
+
+
+@router.post("/series/{series_id}/migration-review", response_model=DocumentSeries)
+async def complete_series_migration_review(request: Request, series_id: str) -> DocumentSeries:
+    database = _database(request)
+    try:
+        try:
+            return database.complete_series_migration_review(series_id)
+        except (KeyError, ValueError) as exc:
+            _domain_error(exc)
+    finally:
+        database.close()
+
+
+@router.delete("/series/{series_id}/migration-review", status_code=204)
+async def discard_migrated_series(request: Request, series_id: str) -> Response:
+    database = _database(request)
+    try:
+        try:
+            database.discard_migrated_series(series_id)
+            return Response(status_code=204)
+        except (KeyError, ValueError) as exc:
+            _domain_error(exc)
+    finally:
+        database.close()
+
+
+@router.patch("/series/{series_id}/schedule", response_model=DocumentSeries)
+async def update_series_schedule(
+    request: Request, series_id: str, body: DocumentExpectationUpdate
+) -> DocumentSeries:
+    database = _database(request)
+    try:
+        try:
+            if "series_id" in body.model_fields_set:
+                raise ValueError("A series schedule cannot be moved to another series.")
+            if database.get_series(series_id) is None:
+                raise KeyError("document_series_not_found")
+            schedule = database.get_series_expectation(series_id)
+            if schedule is None:
+                raise KeyError("document_expectation_not_found")
+            database.update_expectation(schedule.id, body)
+            result = database.get_series(series_id)
+            assert result is not None
+            return result
         except (KeyError, ValueError) as exc:
             _domain_error(exc)
     finally:
@@ -1727,6 +2540,34 @@ async def update_document_series(
         database.close()
 
 
+def _public_series_correction_preview(preview: dict) -> dict:
+    schedules = preview["expectations"]
+    schedule_series = {item["id"]: item["series_id"] for item in schedules}
+    return {
+        **{
+            key: value
+            for key, value in preview.items()
+            if key not in {"expectations", "affected_schedule_matches"}
+        },
+        "schedules": [
+            {key: value for key, value in item.items() if key != "id"} for item in schedules
+        ],
+        "affected_schedule_matches": [
+            {
+                **{
+                    key: value
+                    for key, value in match.items()
+                    if key not in {"expectation_id", "expectation_name", "expectation_status"}
+                },
+                "series_id": schedule_series[match["expectation_id"]],
+                "schedule_name": match["expectation_name"],
+                "schedule_status": match["expectation_status"],
+            }
+            for match in preview["affected_schedule_matches"]
+        ],
+    }
+
+
 @router.post("/series/{series_id}/correction/preview")
 async def preview_series_correction(
     request: Request, series_id: str, body: SeriesCorrection
@@ -1735,7 +2576,9 @@ async def preview_series_correction(
     try:
         try:
             await _validate_correction_source(request, database, series_id, body)
-            return database.preview_series_correction(series_id, body)
+            return _public_series_correction_preview(
+                database.preview_series_correction(series_id, body)
+            )
         except (KeyError, ValueError) as exc:
             _domain_error(exc)
     finally:
@@ -1750,8 +2593,26 @@ async def apply_series_correction(
     try:
         try:
             await _validate_correction_source(request, database, series_id, body.correction)
+            preview = database.preview_series_correction(series_id, body.correction)
+            if _public_series_correction_preview(preview) != body.preview:
+                raise ValueError(
+                    "The series or its period matches changed. Preview the correction again."
+                )
+            schedule_ids = {item["series_id"]: item["id"] for item in preview["expectations"]}
+            resolutions = []
+            for item in body.resolutions:
+                if item.series_id is not None and item.series_id not in schedule_ids:
+                    raise ValueError("The selected series has no schedule in this preview.")
+                resolutions.append(
+                    SeriesMatchResolution(
+                        document_id=item.document_id,
+                        action=item.action,
+                        expectation_id=schedule_ids[item.series_id] if item.series_id else None,
+                        period_key=item.period_key,
+                    )
+                )
             return database.apply_series_correction(
-                series_id, body.correction, body.preview, body.resolutions
+                series_id, body.correction, preview, resolutions
             )
         except (KeyError, ValueError) as exc:
             _domain_error(exc)
@@ -1823,73 +2684,112 @@ async def add_series_members(
                 "Selected documents no longer belong to this source. Refresh and try again.",
             )
         try:
-            return database.add_series_members(series_id, body.document_ids)
+            updated, added_ids = database.add_series_members_with_added(
+                series_id, body.document_ids
+            )
         except (KeyError, ValueError) as exc:
             _domain_error(exc)
+        if not added_ids:
+            return updated
+        schedules = [
+            item
+            for item in database.list_expectations(series.source_correspondent_id)
+            if item.series_id == series_id
+            and item.status == "confirmed"
+            and item.expectation_mode != "not_expected"
+            and item.title_convention is not None
+        ]
+        if len(schedules) != 1 or schedules[0].title_convention.on_add != "automatic":
+            return updated
+        schedule = schedules[0]
+        renamed = 0
+        review_needed = len(added_ids)
+        failed = 0
+        try:
+            preview = await preview_title_review(request, schedule.id)
+            if preview.writes_enabled:
+                eligible = [
+                    item
+                    for item in preview.findings
+                    if item.operation.document_id in added_ids
+                    and not item.unresolved_violations
+                    and "title_mismatch" in item.violations
+                ]
+                for start in range(0, len(eligible), 100):
+                    batch = eligible[start : start + 100]
+                    result = await apply_title_review(
+                        request,
+                        schedule.id,
+                        TitleReviewApply(
+                            expectation_updated_at=preview.expectation_updated_at,
+                            membership_revision=preview.membership_revision,
+                            selections=[
+                                TitleReviewSelection(
+                                    document_id=item.operation.document_id,
+                                    preview_id=item.preview_id,
+                                    title=item.proposed.title,
+                                )
+                                for item in batch
+                            ],
+                        ),
+                    )
+                    renamed += sum(item.status == "succeeded" for item in result.results)
+                    failed += sum(item.status != "succeeded" for item in result.results)
+            review_needed = len(added_ids) - renamed
+            message = (
+                f"Confirmed {renamed} automatic title change(s). "
+                f"{review_needed} may need title review."
+            )
+            if failed:
+                message += (
+                    " Some changes could not be confirmed; refresh Paperless before retrying."
+                )
+        except (
+            HTTPException,
+            CircuitOpenError,
+            PaperlessError,
+            httpx.HTTPError,
+            sqlite3.Error,
+            ValidationError,
+            ValueError,
+            KeyError,
+            TypeError,
+        ):
+            logger.exception("Automatic title review failed for series %s", series_id)
+            message = (
+                f"Membership was saved. Confirmed {renamed} automatic title change(s); "
+                "other changes could not be confirmed. Refresh Paperless before retrying."
+            )
+        return updated.model_copy(
+            update={
+                "title_addition": TitleAdditionOutcome(
+                    renamed=renamed,
+                    review_needed=review_needed,
+                    message=message,
+                )
+            }
+        )
     finally:
         database.close()
         await client.aclose()
 
 
-@router.get("/expectations", response_model=list[DocumentExpectation])
-async def list_document_expectations(
-    request: Request, correspondent_id: int | None = None
-) -> list[DocumentExpectation]:
-    database = _database(request)
-    try:
-        return database.list_expectations(correspondent_id)
-    finally:
-        database.close()
-
-
-@router.post("/expectations", response_model=DocumentExpectation, status_code=201)
-async def create_document_expectation(
-    request: Request, body: DocumentExpectationCreate
-) -> DocumentExpectation:
-    database = _database(request)
-    try:
-        try:
-            return database.create_expectation(body)
-        except (KeyError, ValueError) as exc:
-            _domain_error(exc)
-    finally:
-        database.close()
-
-
-@router.patch("/expectations/{expectation_id}", response_model=DocumentExpectation)
-async def update_document_expectation(
-    request: Request, expectation_id: str, body: DocumentExpectationUpdate
-) -> DocumentExpectation:
-    database = _database(request)
-    try:
-        try:
-            return database.update_expectation(expectation_id, body)
-        except (KeyError, ValueError) as exc:
-            _domain_error(exc)
-    finally:
-        database.close()
-
-
-@router.get("/expectations/{expectation_id}/coverage-eligibility")
-async def get_expectation_coverage_eligibility(
-    request: Request, expectation_id: str
+@router.get("/series/{series_id}/schedule/coverage-eligibility")
+async def get_series_schedule_coverage_eligibility(
+    request: Request, series_id: str
 ) -> dict[str, bool]:
     database = _database(request)
     try:
-        try:
-            return {"eligible": database.expectation_is_coverage_eligible(expectation_id)}
-        except (KeyError, ValueError) as exc:
-            _domain_error(exc)
+        expectation = database.get_series_expectation(series_id)
+        if expectation is None:
+            raise_api_error(404, "series_schedule_not_found", "Series schedule not found.")
+        return {"eligible": database.expectation_is_coverage_eligible(expectation.id)}
     finally:
         database.close()
 
 
-@router.post(
-    "/expectations/{expectation_id}/policy-preview",
-    response_model=ExpectationPolicyPreview,
-)
 async def preview_expectation_policy(
-    request: Request, expectation_id: str
+    request: Request, expectation_id: str, title_only: bool = False
 ) -> ExpectationPolicyPreview:
     database = _database(request)
     client = make_paperless_client(request, timeout=60.0)
@@ -1923,7 +2823,7 @@ async def preview_expectation_policy(
             kind=expectation.kind,
             statement_series_id=series.id if expectation.kind == "statement" else None,
             document_ids=series.document_ids,
-            series_discriminator=series.discriminator or series.name,
+            series_discriminator=series.name if title_only else series.discriminator or series.name,
             expectation_mode=expectation.expectation_mode,
             status=expectation.status,
             cadence=expectation.cadence,
@@ -1939,6 +2839,36 @@ async def preview_expectation_policy(
             metadata_policy=expectation.metadata_policy,
             acquisition_source_id=expectation.acquisition_source_id,
         )
+        if title_only:
+            confirmed_rows = (
+                database.connect()
+                .execute(
+                    """SELECT h.document_id, h.period_key
+                   FROM coverage_human_confirmations h
+                   JOIN coverage_schedule_matches m
+                     ON m.expectation_id = h.expectation_id AND m.period_key = h.period_key
+                    AND m.document_id = h.document_id
+                   WHERE h.expectation_id = ? AND h.review_required = 0""",
+                    (expectation_id,),
+                )
+                .fetchall()
+            )
+            period_options: dict[int, set[str]] = {}
+            for row in confirmed_rows:
+                period_options.setdefault(row["document_id"], set()).add(row["period_key"])
+            return evaluate_expectation_titles(
+                legacy,
+                database.get_source(expectation.source_correspondent_id).current_name,
+                documents,
+                tag_names=tags,
+                document_type_names=document_types,
+                confirmed_periods={
+                    document_id: next(iter(periods))
+                    for document_id, periods in period_options.items()
+                    if len(periods) == 1
+                },
+                preview_signing_key=client.token,
+            )
         member_rows = (
             database.connect()
             .execute(
@@ -1965,10 +2895,296 @@ async def preview_expectation_policy(
         await client.aclose()
 
 
-@router.post(
-    "/expectations/{expectation_id}/policy-apply",
-    response_model=PolicyApplyResponse,
-)
+async def preview_title_review(request: Request, expectation_id: str) -> TitleReviewPreview:
+    database = _database(request)
+    try:
+        before = database.get_expectation(expectation_id)
+        if before is None or before.series_id is None:
+            raise_api_error(409, "title_review_stale", "The schedule changed; refresh the review.")
+        initial_series = database.get_series(before.series_id)
+        if initial_series is None or initial_series.migration_review_required:
+            raise_api_error(409, "title_review_stale", "The series changed; refresh the review.")
+        preview = await preview_expectation_policy(request, expectation_id, title_only=True)
+        expectation = database.get_expectation(expectation_id)
+        if expectation is None or expectation.series_id is None:
+            raise_api_error(409, "title_review_stale", "The schedule changed; refresh the review.")
+        series = database.get_series(expectation.series_id)
+        if (
+            series is None
+            or series.migration_review_required
+            or before.updated_at != expectation.updated_at
+            or initial_series.membership_revision != series.membership_revision
+        ):
+            raise_api_error(409, "title_review_stale", "The series changed; refresh the review.")
+        records = (
+            database.connect()
+            .execute(
+                """SELECT e.document_id, e.preview_id, e.expectation_updated_at,
+                      e.member_created_at, m.created_at AS current_member_created_at
+               FROM source_title_exceptions e
+               JOIN document_series_members_v2 m ON m.document_id = e.document_id AND m.series_id = ?
+               WHERE e.deployment_id = ? AND e.expectation_id = ?""",
+                (series.id, database.deployment_id, expectation_id),
+            )
+            .fetchall()
+        )
+        accepted = {
+            row["document_id"]: row["preview_id"]
+            for row in records
+            if row["expectation_updated_at"] == expectation.updated_at.isoformat()
+            and row["member_created_at"] is not None
+            and row["member_created_at"] == row["current_member_created_at"]
+        }
+        exceptions = [
+            finding
+            for finding in preview.findings
+            if accepted.get(finding.operation.document_id) == finding.preview_id
+        ]
+        return TitleReviewPreview(
+            **preview.model_dump(exclude={"findings"}),
+            findings=[
+                finding
+                for finding in preview.findings
+                if accepted.get(finding.operation.document_id) != finding.preview_id
+            ],
+            accepted_exceptions=exceptions,
+            expectation_updated_at=expectation.updated_at,
+            membership_revision=series.membership_revision,
+            writes_enabled=request.app.state.hub_settings.write_to_paperless,
+        )
+    finally:
+        database.close()
+
+
+async def apply_title_review(
+    request: Request, expectation_id: str, body: TitleReviewApply
+) -> PolicyApplyResponse:
+    preview = await preview_title_review(request, expectation_id)
+    if (
+        preview.expectation_updated_at != body.expectation_updated_at
+        or preview.membership_revision != body.membership_revision
+    ):
+        raise_api_error(409, "title_review_stale", "The schedule or membership changed; refresh.")
+    findings = {finding.operation.document_id: finding for finding in preview.findings}
+    if len({item.document_id for item in body.selections}) != len(body.selections):
+        raise_api_error(422, "duplicate_title_selection", "A document was selected more than once.")
+    for selected in body.selections:
+        finding = findings.get(selected.document_id)
+        if (
+            finding is None
+            or finding.preview_id != selected.preview_id
+            or finding.unresolved_violations
+            or "title_mismatch" not in finding.violations
+        ):
+            raise_api_error(409, "title_review_stale", "A title or its evidence changed; refresh.")
+        if selected.title != finding.operation.expected.title and not preview.writes_enabled:
+            raise_api_error(
+                403, "paperless_writes_disabled", "Paperless writes are disabled in OWL."
+            )
+
+    database = _database(request)
+    client = make_paperless_client(request, timeout=60.0)
+    results: list[PolicyOperationResult] = []
+    try:
+        expectation = database.get_expectation(expectation_id)
+        if expectation is None or expectation.series_id is None:
+            raise_api_error(409, "title_review_stale", "The schedule changed; refresh.")
+        competing = [
+            item
+            for item in database.list_expectations(expectation.source_correspondent_id)
+            if item.id != expectation_id
+            and item.series_id == expectation.series_id
+            and item.status == "confirmed"
+            and item.title_convention is not None
+            and item.expectation_mode != "not_expected"
+        ]
+        if competing:
+            raise_api_error(
+                409,
+                "title_rule_conflict",
+                "Multiple schedules have title conventions; resolve the conflict before applying.",
+            )
+        _, tags, document_types = await client.fetch_all_metadata()
+        for selected in body.selections:
+            try:
+                latest = await preview_title_review(request, expectation_id)
+            except (HTTPException, CircuitOpenError, PaperlessError, httpx.HTTPError):
+                results.append(
+                    PolicyOperationResult(
+                        preview_id=selected.preview_id,
+                        document_id=selected.document_id,
+                        status="failed",
+                        error_code="title_review_unavailable",
+                        message="The title review could not be refreshed; retry after checking Paperless.",
+                    )
+                )
+                continue
+            latest_finding = next(
+                (
+                    item
+                    for item in latest.findings
+                    if item.operation.document_id == selected.document_id
+                ),
+                None,
+            )
+            current_schedule = database.get_expectation(expectation_id)
+            current_series = database.get_series(expectation.series_id)
+            current_competing = any(
+                item.id != expectation_id
+                and item.series_id == expectation.series_id
+                and item.status == "confirmed"
+                and item.title_convention is not None
+                and item.expectation_mode != "not_expected"
+                for item in database.list_expectations(expectation.source_correspondent_id)
+            )
+            if (
+                current_schedule is None
+                or current_schedule.updated_at != preview.expectation_updated_at
+                or current_series is None
+                or current_series.migration_review_required
+                or current_series.membership_revision != preview.membership_revision
+                or current_competing
+                or latest_finding is None
+                or latest_finding.preview_id != selected.preview_id
+                or latest_finding.unresolved_violations
+            ):
+                results.append(
+                    PolicyOperationResult(
+                        preview_id=selected.preview_id,
+                        document_id=selected.document_id,
+                        status="failed",
+                        error_code="title_review_stale",
+                        message="The title, rule, period or membership changed; refresh.",
+                    )
+                )
+                continue
+            finding = findings[selected.document_id]
+            operation = finding.operation
+            new_title = selected.title
+            result = PolicyOperationResult(
+                preview_id=selected.preview_id,
+                document_id=selected.document_id,
+                status="succeeded",
+                message="Existing title accepted.",
+            )
+            if new_title == operation.expected.title:
+                try:
+                    document = await client.get_document(selected.document_id)
+                except (CircuitOpenError, PaperlessError, httpx.HTTPError) as exc:
+                    results.append(
+                        result.model_copy(
+                            update={
+                                "status": "failed",
+                                "error_code": "paperless_read_failed",
+                                "message": str(exc),
+                            }
+                        )
+                    )
+                    continue
+                if (
+                    document.get("title") != operation.expected.title
+                    or sorted(document.get("tags") or []) != operation.expected.tag_ids
+                    or document.get("document_type") != operation.expected.document_type_id
+                ):
+                    results.append(
+                        result.model_copy(
+                            update={
+                                "status": "failed",
+                                "error_code": "stale_document",
+                                "message": "Paperless metadata changed after preview; refresh.",
+                            }
+                        )
+                    )
+                    continue
+            if new_title != operation.expected.title:
+                title_operation = operation.model_copy(
+                    update={"patch": PaperlessDocumentPatch(title=new_title)}
+                )
+                signed = SelectedPolicyOperation(
+                    preview_id=policy_operation_id(title_operation, signing_key=client.token),
+                    operation=title_operation,
+                )
+                applied = await apply_policy_operations(
+                    expectation_id=expectation_id,
+                    request=PolicyApplyRequest(reason="Approved title review", operations=[signed]),
+                    client=client,
+                    tag_names=tags,
+                    document_type_names=document_types,
+                    preview_signing_key=client.token,
+                )
+                result = applied.results[0].model_copy(update={"preview_id": selected.preview_id})
+            if result.status == "succeeded":
+                try:
+                    with database.connect() as conn:
+                        if new_title == finding.proposed.title:
+                            conn.execute(
+                                """DELETE FROM source_title_exceptions
+                                   WHERE deployment_id = ? AND expectation_id = ? AND document_id = ?""",
+                                (database.deployment_id, expectation_id, selected.document_id),
+                            )
+                        else:
+                            expected = operation.expected.model_copy(update={"title": new_title})
+                            future_operation = operation.model_copy(update={"expected": expected})
+                            future_id = policy_operation_id(
+                                future_operation, signing_key=client.token
+                            )
+                            member = conn.execute(
+                                """SELECT created_at FROM document_series_members_v2
+                                   WHERE series_id = ? AND document_id = ?""",
+                                (expectation.series_id, selected.document_id),
+                            ).fetchone()
+                            if member is None:
+                                raise sqlite3.IntegrityError("Series membership changed")
+                            conn.execute(
+                                """INSERT OR REPLACE INTO source_title_exceptions
+                                   (deployment_id, expectation_id, document_id, title, preview_id,
+                                    expectation_updated_at, membership_revision, member_created_at, created_at)
+                                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                                (
+                                    database.deployment_id,
+                                    expectation_id,
+                                    selected.document_id,
+                                    new_title,
+                                    future_id,
+                                    preview.expectation_updated_at.isoformat(),
+                                    preview.membership_revision,
+                                    member["created_at"],
+                                    datetime.now().astimezone().isoformat(),
+                                ),
+                            )
+                except sqlite3.Error:
+                    result = result.model_copy(
+                        update={
+                            "status": "failed",
+                            "error_code": "exception_save_failed",
+                            "message": "The title may have changed, but its review state could not be saved.",
+                        }
+                    )
+            results.append(result)
+        return PolicyApplyResponse(expectation_id=expectation_id, results=results)
+    finally:
+        database.close()
+        await client.aclose()
+
+
+async def reopen_title_exception(
+    request: Request, expectation_id: str, document_id: int
+) -> Response:
+    database = _database(request)
+    try:
+        with database.connect() as conn:
+            deleted = conn.execute(
+                """DELETE FROM source_title_exceptions
+                   WHERE deployment_id = ? AND expectation_id = ? AND document_id = ?""",
+                (database.deployment_id, expectation_id, document_id),
+            )
+            if not deleted.rowcount:
+                raise_api_error(404, "title_exception_not_found", "Title exception not found.")
+        return Response(status_code=204)
+    finally:
+        database.close()
+
+
 async def apply_expectation_policy(
     request: Request,
     expectation_id: str,
@@ -2000,6 +3216,106 @@ async def apply_expectation_policy(
     finally:
         database.close()
         await client.aclose()
+
+
+def _series_title_schedule_id(request: Request, series_id: str) -> str:
+    database = _database(request)
+    try:
+        series = database.get_series(series_id)
+        if series is None:
+            raise_api_error(404, "document_series_not_found", "Series not found.")
+        if series.migration_review_required:
+            raise_api_error(
+                409, "series_migration_review_required", "Review the series migration first."
+            )
+        schedule = database.get_series_expectation(series_id)
+        if (
+            schedule is None
+            or schedule.status != "confirmed"
+            or schedule.expectation_mode == "not_expected"
+            or schedule.title_convention is None
+        ):
+            raise_api_error(
+                409, "title_review_stale", "The series title convention is unavailable."
+            )
+        return schedule.id
+    finally:
+        database.close()
+
+
+@router.post("/series/{series_id}/title-review", response_model=TitleReviewPreview)
+async def preview_series_titles(request: Request, series_id: str) -> TitleReviewPreview:
+    return await preview_title_review(request, _series_title_schedule_id(request, series_id))
+
+
+@router.post("/series/{series_id}/title-apply", response_model=PolicyApplyResponse)
+async def apply_series_titles(
+    request: Request, series_id: str, body: TitleReviewApply
+) -> PolicyApplyResponse:
+    return await apply_title_review(request, _series_title_schedule_id(request, series_id), body)
+
+
+@router.delete("/series/{series_id}/title-exceptions/{document_id}", status_code=204)
+async def reopen_series_title_exception(
+    request: Request, series_id: str, document_id: int
+) -> Response:
+    return await reopen_title_exception(
+        request, _series_title_schedule_id(request, series_id), document_id
+    )
+
+
+@router.post("/series/{series_id}/schedule/policy-preview", response_model=SeriesPolicyPreview)
+async def preview_series_schedule_policy(request: Request, series_id: str) -> SeriesPolicyPreview:
+    database = _database(request)
+    try:
+        expectation = database.get_series_expectation(series_id)
+        if expectation is None:
+            raise_api_error(404, "series_schedule_not_found", "Series schedule not found.")
+    finally:
+        database.close()
+    preview = await preview_expectation_policy(request, expectation.id)
+    findings = []
+    for finding in preview.findings:
+        data = finding.model_dump(mode="json")
+        data["operation"].pop("expectation_id")
+        data["operation"]["series_id"] = series_id
+        findings.append(data)
+    return SeriesPolicyPreview(
+        series_id=series_id,
+        correspondent_id=preview.correspondent_id,
+        matched_document_count=preview.matched_document_count,
+        compliant_document_count=preview.compliant_document_count,
+        findings=findings,
+    )
+
+
+@router.post("/series/{series_id}/schedule/policy-apply", response_model=SeriesPolicyApplyResponse)
+async def apply_series_schedule_policy(
+    request: Request, series_id: str, body: SeriesPolicyApply
+) -> SeriesPolicyApplyResponse:
+    database = _database(request)
+    try:
+        expectation = database.get_series_expectation(series_id)
+        if expectation is None:
+            raise_api_error(404, "series_schedule_not_found", "Series schedule not found.")
+    finally:
+        database.close()
+    operations = []
+    for selected in body.operations:
+        if selected.operation.series_id != series_id:
+            raise_api_error(
+                409, "policy_series_mismatch", "Policy operation belongs to another series."
+            )
+        data = selected.model_dump(mode="json")
+        data["operation"].pop("series_id")
+        data["operation"]["expectation_id"] = expectation.id
+        operations.append(data)
+    result = await apply_expectation_policy(
+        request,
+        expectation.id,
+        PolicyApplyRequest(actor=body.actor, reason=body.reason, operations=operations),
+    )
+    return SeriesPolicyApplyResponse(series_id=series_id, results=result.results)
 
 
 @router.post("/acquisition-sources", response_model=AcquisitionSource, status_code=201)
@@ -2214,7 +3530,7 @@ async def confirm_source_payee_suggestion(
         service.close()
 
 
-@router.post("/coverage/evaluate", response_model=list[CoverageOccurrence])
+@router.post("/coverage/evaluate", response_model=list[SeriesCoverageOccurrence])
 async def evaluate_document_coverage(
     request: Request, body: CoverageEvaluationRequest
 ) -> list[CoverageOccurrence]:
@@ -2228,7 +3544,7 @@ async def evaluate_document_coverage(
         database.close()
 
 
-@router.get("/coverage", response_model=list[CoverageOccurrence])
+@router.get("/coverage", response_model=list[SeriesCoverageOccurrence])
 async def list_document_coverage(
     request: Request,
     as_of: Annotated[date, Query()],
@@ -2246,15 +3562,26 @@ async def list_document_coverage(
 
 @router.get(
     "/coverage/occurrences/{occurrence_id}",
-    response_model=CoverageOccurrenceDetail,
+    response_model=SeriesCoverageOccurrenceDetail,
 )
-async def get_coverage_occurrence(request: Request, occurrence_id: str) -> CoverageOccurrenceDetail:
+async def get_coverage_occurrence(
+    request: Request, occurrence_id: str
+) -> SeriesCoverageOccurrenceDetail:
     database = _database(request)
     try:
         try:
             detail = database.get_occurrence_detail(occurrence_id)
             await _refresh_confirmation_evidence(request, database, [detail.occurrence])
-            return database.get_occurrence_detail(occurrence_id)
+            detail = database.get_occurrence_detail(occurrence_id)
+            if detail.series is None:
+                raise ValueError("Coverage schedule has no series")
+            return SeriesCoverageOccurrenceDetail(
+                occurrence=detail.occurrence,
+                series=detail.series,
+                recent_document_ids=detail.recent_document_ids,
+                pending_match=detail.pending_match,
+                human_confirmation=detail.human_confirmation,
+            )
         except (KeyError, ValueError) as exc:
             _domain_error(exc)
     finally:
@@ -2263,7 +3590,7 @@ async def get_coverage_occurrence(request: Request, occurrence_id: str) -> Cover
 
 @router.post(
     "/coverage/occurrences/{occurrence_id}/extend-grace",
-    response_model=CoverageOccurrence,
+    response_model=SeriesCoverageOccurrence,
 )
 async def extend_coverage_occurrence_grace(
     request: Request,
@@ -2282,7 +3609,7 @@ async def extend_coverage_occurrence_grace(
 
 @router.post(
     "/coverage/occurrences/{occurrence_id}/skip",
-    response_model=CoverageOccurrence,
+    response_model=SeriesCoverageOccurrence,
 )
 async def skip_coverage_occurrence(request: Request, occurrence_id: str) -> CoverageOccurrence:
     database = _database(request)
@@ -2297,7 +3624,7 @@ async def skip_coverage_occurrence(request: Request, occurrence_id: str) -> Cove
 
 @router.delete(
     "/coverage/occurrences/{occurrence_id}/skip",
-    response_model=CoverageOccurrence,
+    response_model=SeriesCoverageOccurrence,
 )
 async def restore_coverage_occurrence(request: Request, occurrence_id: str) -> CoverageOccurrence:
     database = _database(request)
@@ -2534,7 +3861,7 @@ async def preview_coverage_recognition(
 
 @router.post(
     "/coverage/occurrences/{occurrence_id}/confirm-period",
-    response_model=CoverageOccurrence,
+    response_model=SeriesCoverageOccurrence,
 )
 async def confirm_coverage_occurrence_document(
     request: Request,
@@ -2584,7 +3911,7 @@ async def confirm_coverage_occurrence_document(
 
 @router.post(
     "/coverage/occurrences/{occurrence_id}/reassign",
-    response_model=CoverageOccurrence,
+    response_model=SeriesCoverageOccurrence,
 )
 async def reassign_coverage_occurrence_document(
     request: Request,
@@ -2629,7 +3956,7 @@ async def reassign_coverage_occurrence_document(
 
 @router.delete(
     "/coverage/occurrences/{occurrence_id}/recognition",
-    response_model=CoverageOccurrence,
+    response_model=SeriesCoverageOccurrence,
 )
 async def discard_coverage_recognition(request: Request, occurrence_id: str) -> CoverageOccurrence:
     database = _database(request)

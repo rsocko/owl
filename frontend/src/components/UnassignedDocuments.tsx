@@ -20,7 +20,7 @@ function SuggestedSeriesReview({ document, documents, series, onPreview, onChang
   documents: SourceDocument[];
   series: DocumentSeries[];
   onPreview: (document: SourceDocument) => void;
-  onChanged: (saved: boolean, documentIds?: number[], seriesId?: string) => void;
+  onChanged: (saved: boolean, documentIds?: number[], seriesId?: string, titleMessage?: string) => void;
   busy: boolean;
   setBusy: (busy: boolean) => void;
   onFailure: (message: string) => void;
@@ -32,8 +32,8 @@ function SuggestedSeriesReview({ document, documents, series, onPreview, onChang
     setBusy(true);
     try {
       if (confirm) {
-        await endpoints.documentSources.confirmSeriesSuggestion(document.id, seriesId, fingerprint);
-        onChanged(true, [document.id], seriesId);
+        const updated = await endpoints.documentSources.confirmSeriesSuggestion(document.id, seriesId, fingerprint);
+        onChanged(true, [document.id], seriesId, updated?.title_addition?.message ?? 'Titles were not changed.');
       } else {
         await endpoints.documentSources.dismissSeriesSuggestion(document.id, seriesId, fingerprint);
         review.refresh();
@@ -75,7 +75,7 @@ export default function UnassignedDocuments({ correspondentId, documents, series
   documents: SourceDocument[];
   series: DocumentSeries[];
   onPreview: (document: SourceDocument) => void;
-  onChanged: (saved: boolean, documentIds?: number[], seriesId?: string) => void;
+  onChanged: (saved: boolean, documentIds?: number[], seriesId?: string, titleMessage?: string) => void;
 }) {
   const [exclusions, setExclusions] = useState<Exclusion[] | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -184,9 +184,9 @@ export default function UnassignedDocuments({ correspondentId, documents, series
     if (!target || !selected.length || busy || !series.some((item) => item.id === target)) return;
     setBusy(true); setError(null); setMessage(null);
     try {
-      await endpoints.documentSources.addSeriesMembers(target, selected);
+      const updated = await endpoints.documentSources.addSeriesMembers(target, selected);
       setSelected([]);
-      onChanged(true, selected, target);
+      onChanged(true, selected, target, updated?.title_addition?.message ?? 'Titles were not changed.');
     } catch (reason) {
       setError(`Assignment outcome could not be confirmed: ${reason instanceof Error ? reason.message : 'Unknown error'}. Refresh the correspondent before trying again.`);
       setExclusions(null);

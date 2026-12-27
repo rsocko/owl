@@ -1,4 +1,4 @@
-import type { DocumentExpectation } from './documentSources';
+import type { SeriesSchedule } from './documentSources';
 
 function parseDate(value: string): Date | null {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(value) || value.startsWith('0000-')) return null;
@@ -18,7 +18,7 @@ function addMonths(date: Date, count: number): Date {
 }
 
 export function suggestCoveredPeriod(
-  expectation: DocumentExpectation, coveredStart: string, coveredEnd: string,
+  expectation: Pick<SeriesSchedule, 'cadence' | 'covered_period_convention' | 'calendar_rule'>, coveredStart: string, coveredEnd: string,
 ): string | null {
   const cadence = expectation.cadence;
   const convention = expectation.covered_period_convention;

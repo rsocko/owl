@@ -121,6 +121,7 @@ const FIELD_LABELS: Record<string, string> = {
   patient_name: 'Patient Name',
   provider_name: 'Provider Name',
   date_of_service: 'Date of Service',
+  date_of_service_end: 'Date of Service End',
   patient_responsibility: 'Patient Responsibility',
   claim_number: 'Claim Number',
   invoice_number: 'Invoice Number',

@@ -17,6 +17,7 @@ import DocumentActionsTab from '../tabs/DocumentActionsTab';
 import DocumentNotesHistory from '../../DocumentNotesHistory';
 import DocumentMetadataTab from '../tabs/DocumentMetadataTab';
 import DocumentDetailsFields, { type MetadataCheck } from '../DocumentDetailsFields';
+import NamingRuleSuggestion from '../NamingRuleSuggestion';
 import SaveSplitButton from '../SaveSplitButton';
 import useUnsavedWorkspaceWarning from '../useUnsavedWorkspaceWarning';
 import {
@@ -984,6 +985,25 @@ export default function InboxWorkflow() {
                   {tab === 'metadata' && !coreError ? (
                     loadingCore || !core || !metadata ? <SkeletonLoader variant="detail-panel" /> : (
                       <DocumentMetadataTab>
+                      <NamingRuleSuggestion
+                        draft={{
+                          document_id: core.document.id,
+                          correspondent_id: metadata.correspondent ? Number(metadata.correspondent) : null,
+                          document_type_id: metadata.document_type ? Number(metadata.document_type) : null,
+                          document_date: metadata.created || null,
+                          tag_ids: metadata.tags.map(Number).sort((a, b) => a - b),
+                        }}
+                        title={metadata.title}
+                        disabled={!core.write_enabled || saving || busyKey === 'refresh'}
+                        onApply={(title, draft) => setMetadata(current => {
+                          if (!current || core.document.id !== draft.document_id
+                            || (current.correspondent ? Number(current.correspondent) : null) !== draft.correspondent_id
+                            || (current.document_type ? Number(current.document_type) : null) !== draft.document_type_id
+                            || (current.created || null) !== draft.document_date
+                            || JSON.stringify(current.tags.map(Number).sort((a, b) => a - b)) !== JSON.stringify(draft.tag_ids)) return current;
+                          return { ...current, title };
+                        })}
+                      />
                       <DocumentDetailsFields
                         core={{ ...core, write_enabled: core.write_enabled && !saving && busyKey !== 'refresh' }} metadata={metadata} setMetadata={setMetadata}
                         accountIdentifierClass={accountIdentifierClass} setAccountIdentifierClass={setAccountIdentifierClass}
