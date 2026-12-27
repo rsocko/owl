@@ -2,8 +2,8 @@ import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { beforeEach, expect, it, vi } from 'vitest';
 import SeriesPeriodReview from './SeriesPeriodReview';
 
-const { periods, confirm, recognition, core, save } = vi.hoisted(() => ({ periods: vi.fn(), confirm: vi.fn(), recognition: vi.fn(), core: vi.fn(), save: vi.fn() }));
-vi.mock('../../lib/api', () => ({ endpoints: { coverage: { seriesPeriods: periods, confirmPeriod: confirm, recognitionWithDocumentDate: recognition }, intake: { documentCore: core, saveDocument: save } } }));
+const { periods, confirm, recognition, core, save, assignments, dismiss } = vi.hoisted(() => ({ periods: vi.fn(), confirm: vi.fn(), recognition: vi.fn(), core: vi.fn(), save: vi.fn(), assignments: vi.fn(), dismiss: vi.fn() }));
+vi.mock('../../lib/api', () => ({ endpoints: { documentSources: { seriesAssignments: assignments, dismissPeriodSuggestion: dismiss }, coverage: { seriesPeriods: periods, confirmPeriod: confirm, recognitionWithDocumentDate: recognition }, intake: { documentCore: core, saveDocument: save } } }));
 
 beforeEach(() => {
   periods.mockReset().mockResolvedValue([{
@@ -21,6 +21,36 @@ beforeEach(() => {
     write_enabled: true,
   }));
   save.mockReset().mockResolvedValue({});
+  assignments.mockReset().mockResolvedValue([{ document_id: 1, is_member: true, legacy_period: null, confirmed: [], candidates: [], pending: [], dismissed_period_suggestions: [] }]);
+  dismiss.mockReset().mockResolvedValue({});
+});
+
+it('dismisses only the date suggestion and permits manual assignment after reload', async () => {
+  const period = { id: 'a', period_key: '2026-10', series_name: 'Monthly', due_end: '2026-10-31',
+    state: 'missing', fulfilled_document_id: null, period_document_ids: [] };
+  periods.mockResolvedValue([period]);
+  const { unmount } = render(<SeriesPeriodReview documentId={1} documentDate="2026-10-14" seriesId="s1" onCompare={() => {}} />);
+  fireEvent.click(await screen.findByRole('button', { name: 'Dismiss October 2026 suggestion' }));
+  expect(await screen.findByRole('status')).toHaveTextContent('document remains in the series');
+  expect(dismiss).toHaveBeenCalledWith('s1', 1, '2026-10');
+  expect(confirm).not.toHaveBeenCalled();
+  unmount();
+  assignments.mockResolvedValue([{ document_id: 1, is_member: true, legacy_period: null, confirmed: [], candidates: [], pending: [], dismissed_period_suggestions: ['2026-10'] }]);
+  render(<SeriesPeriodReview documentId={1} documentDate="2026-10-14" seriesId="s1" preselectSuggestion onCompare={() => {}} />);
+  const periodChoice = await screen.findByRole('radio', { name: /2026-10/ });
+  await waitFor(() => expect(assignments).toHaveBeenCalledTimes(2));
+  expect(screen.queryByRole('button', { name: 'Dismiss October 2026 suggestion' })).not.toBeInTheDocument();
+  expect(periodChoice).not.toBeChecked();
+  fireEvent.click(periodChoice);
+  expect(await screen.findByRole('button', { name: 'Confirm period match' })).toBeEnabled();
+});
+
+it('keeps the suggestion visible when dismissal fails', async () => {
+  dismiss.mockRejectedValue(new Error('Please refresh.'));
+  render(<SeriesPeriodReview documentId={1} documentDate="2026-10-14" seriesId="s1" onCompare={() => {}} />);
+  fireEvent.click(await screen.findByRole('button', { name: 'Dismiss October 2026 suggestion' }));
+  expect(await screen.findByRole('alert')).toHaveTextContent('Please refresh.');
+  expect(screen.getByRole('button', { name: 'Dismiss October 2026 suggestion' })).toBeEnabled();
 });
 
 async function confirmDocuments(..._ids: number[]) {

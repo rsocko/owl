@@ -1206,6 +1206,32 @@ def test_source_decisions_do_not_commit_an_existing_transaction(tmp_path) -> Non
         db.close()
 
 
+def test_dismiss_date_period_suggestion_is_scoped_and_persistent(client, app, mock_paperless, tmp_path):
+    _configure_database(app, tmp_path)
+    mock_paperless.list_correspondents.return_value = [{"id": 42, "name": "Example Bank"}]
+    client.post("/api/sources/sync")
+    series = client.post(
+        "/api/series",
+        json={"source_correspondent_id": 42, "name": "Checking", "kind": "statement", "document_ids": [1, 2]},
+    ).json()
+    base = f"/api/series/{series['id']}"
+    dismiss = f"{base}/members/1/period-suggestions/2026-01/dismiss"
+    assert client.post(dismiss).status_code == 200
+    assert client.post(dismiss).status_code == 200
+    assignments = client.get(f"{base}/assignments").json()
+    assert assignments[0]["dismissed_period_suggestions"] == ["2026-01"]
+    assert assignments[1]["dismissed_period_suggestions"] == []
+    assert assignments[0]["confirmed"] == []
+    assert client.post(f"{base}/members/2/period-suggestions/2026-13/dismiss").status_code == 409
+    assert client.post(f"{base}/members/3/period-suggestions/2026-01/dismiss").status_code == 404
+    assert client.post("/api/series/unknown/members/1/period-suggestions/2026-01/dismiss").status_code == 404
+    assert client.put(
+        f"{base}/members/1/period",
+        json={"document_date": "2026-01-05", "period_key": "2026-01"},
+    ).status_code == 204
+    assert client.post(dismiss).status_code == 409
+
+
 def test_series_owned_schedule_api(client, app, mock_paperless, tmp_path):
     database_path = _configure_database(app, tmp_path)
     mock_paperless.list_correspondents.return_value = [{"id": 42, "name": "Example Bank"}]
@@ -1265,6 +1291,7 @@ def test_series_owned_schedule_api(client, app, mock_paperless, tmp_path):
             "confirmed": [],
             "candidates": [],
             "pending": [],
+            "dismissed_period_suggestions": [],
         }
     ]
     aggregate = client.get("/api/series/assignments")

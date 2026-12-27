@@ -282,6 +282,8 @@ export const endpoints = {
       api.get(`/api/series${correspondentId ? `?correspondent_id=${correspondentId}` : ''}`),
     seriesAssignments: (seriesId: string) =>
       api.get<import('./documentSources').SeriesDocumentAssignment[]>(`/api/series/${encodeURIComponent(seriesId)}/assignments`),
+    dismissPeriodSuggestion: (seriesId: string, documentId: number, periodKey: string) =>
+      api.post(`/api/series/${encodeURIComponent(seriesId)}/members/${documentId}/period-suggestions/${encodeURIComponent(periodKey)}/dismiss`, {}),
     allSeriesAssignments: () =>
       api.get<import('./documentSources').SeriesAssignmentHistory[]>('/api/series/assignments'),
     setupSeries: (body: unknown) => api.post('/api/series/setup', body),

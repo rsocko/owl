@@ -425,6 +425,7 @@ class SeriesDocumentAssignment(ContractModel):
     confirmed: list[SeriesAssignmentMatch]
     candidates: list[SeriesAssignmentMatch]
     pending: list[SeriesAssignmentPending]
+    dismissed_period_suggestions: list[str] = Field(default_factory=list)
 
 
 class SeriesAssignmentGroup(ContractModel):
