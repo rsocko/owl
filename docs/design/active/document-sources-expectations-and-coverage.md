@@ -16,6 +16,10 @@ related:
 
 ## Current prototype direction
 
+The approved [revised series detail mockup](../../../mockups/sources-expectations/series-detail-revised.html)
+illustrates timeline selection, document review actions, and period review with
+synthetic data.
+
 The [Series and coverage timeline mockup](../../../mockups/sources-expectations/series-coverage-direction.html)
 explores a global series inventory, a timeline within each series, and source
 and coverage work alongside the existing document review queue. Its data is
@@ -708,9 +712,11 @@ tags, masked account evidence, and uncropped 96-by-116-pixel thumbnails. **Open*
 uses a right-side preview with previous/next navigation; **New tab** remains an
 explicit alternative. The preview fills the viewport width on narrow screens.
 
-The membership editor's **Add documents from this source** searches unassigned
-documents by title, date, type, tag, account suffix, or ID. Selection and preview
-replace the ID-only add field. Appending is transactional and idempotent, preserves
+On series details, select members in period rows or the period-review section
+to preview removal, split, or move; selections persist when navigating between
+period windows. The collapsed **Add documents from this correspondent** section
+searches unassigned documents by title, date, type, tag, account suffix, or ID.
+Appending is transactional and idempotent, preserves
 existing members, rejects documents from another source or reviewed series,
 invalidates cached detection, and does not change expectation policy.
 
