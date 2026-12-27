@@ -608,7 +608,9 @@ describe('DocumentSeriesDetail', () => {
     const dialog = await screen.findByRole('dialog', { name: 'Match document to period' });
     expect(await within(dialog).findByRole('radio', { name: /2026-01/ })).toBeChecked();
     expect(mocks.confirmPeriod).not.toHaveBeenCalled();
-    fireEvent.click(within(dialog).getByRole('button', { name: 'View January checking statement' }));
+    const thumbnail = within(dialog).getByRole('button', { name: 'Preview January checking statement' });
+    expect(thumbnail.querySelector('img')).toHaveAttribute('src', '/thumb/1');
+    fireEvent.click(thumbnail);
     expect(await screen.findByTitle('Preview of January checking statement')).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Close document preview' }));
     expect(within(dialog).getByRole('radio', { name: /2026-01/ })).toBeChecked();
