@@ -216,6 +216,7 @@ class SourceCategoryUpdate(ContractModel):
 
 class SourceMetadataUpdate(ContractModel):
     category: str | None = Field(max_length=80, min_length=1)
+    category_tag_id: int | None = Field(default=None, gt=0)
     website_url: str | None = Field(max_length=2048, min_length=1)
     icon: str | None = Field(max_length=120, min_length=1)
     expected_updated_at: datetime
@@ -319,6 +320,7 @@ class DocumentSource(ContractModel):
     waiting_revisit_date: date | None = None
     aliases: list[str] = Field(default_factory=list)
     category: str | None = None
+    category_tag_id: int | None = None
     website_url: str | None = None
     icon: str | None = None
     waiting_monitoring_enabled: bool = False

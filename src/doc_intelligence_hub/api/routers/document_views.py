@@ -579,6 +579,44 @@ def browse_grouping_values(
         ) from exc
 
 
+@router.post("/browse/obligations")
+def browse_obligations(body: BrowseIndicatorsRequest) -> dict[str, dict[str, dict[str, str]]]:
+    if not body.document_ids:
+        return {"obligations": {}}
+    try:
+        init_db()
+        db = get_session()
+        try:
+            result: dict[str, dict[str, str]] = {}
+            linked = (
+                db.query(ObligationDocument.document_id, Obligation.id, Obligation.status)
+                .join(Obligation, Obligation.id == ObligationDocument.obligation_id)
+                .filter(
+                    ObligationDocument.document_id.in_(body.document_ids),
+                    ObligationDocument.excluded.is_(False),
+                )
+                .all()
+            )
+            direct = (
+                db.query(Action.document_id, Obligation.id, Obligation.status)
+                .join(Obligation, Obligation.id == Action.obligation_id)
+                .filter(
+                    Action.document_id.in_(body.document_ids),
+                    Action.superseded_by_action_id.is_(None),
+                )
+                .all()
+            )
+            for document_id, obligation_id, status in [*linked, *direct]:
+                result.setdefault(str(document_id), {})[obligation_id] = status
+            return {"obligations": result}
+        finally:
+            db.close()
+    except SQLAlchemyError as exc:
+        raise HTTPException(
+            503, detail={"message": "Obligation information is unavailable."}
+        ) from exc
+
+
 @router.get("/browse/groups", response_model=BrowseGroups)
 def get_browse_groups() -> BrowseGroups:
     try:
