@@ -1064,9 +1064,7 @@ def _relationship_amount(value: Any) -> Decimal | None:
 def _relationship_amounts_close(left: Decimal | None, right: Decimal | None) -> bool:
     if left is None or right is None:
         return False
-    return abs(left - right) <= max(
-        Decimal("1"), max(abs(left), abs(right)) * Decimal("0.05")
-    )
+    return abs(left - right) <= max(Decimal("1"), max(abs(left), abs(right)) * Decimal("0.05"))
 
 
 def _relationship_date(value: Any) -> date | None:
