@@ -35,6 +35,19 @@ function documentPriority(document: SourceDocument, kind: DocumentKind) {
   return type.includes('receipt') && kind !== 'receipt' ? 2 : 1;
 }
 
+function titleExample(template: string, targetName: string, targetKind: DocumentKind, correspondentName: string) {
+  const values: Record<string, string> = {
+    correspondent: correspondentName,
+    series: targetName,
+    kind: humanize(targetKind),
+    document_type: humanize(targetKind),
+    period: '2026-01',
+    document_date: '2026-01-31',
+    subject: targetName,
+  };
+  return template.replace(/\{([^{}]+)\}/g, (placeholder, field: string) => values[field] ?? (field.startsWith('tag_') ? 'Example' : placeholder)).trim();
+}
+
 export default function GuidedSeriesSetup() {
   const { correspondentId = '' } = useParams();
   const [params] = useSearchParams();
@@ -238,7 +251,11 @@ function SeriesSetup({ sourceId, signalId }: { sourceId: number; signalId: strin
       importance,
       fulfillment_rule: { match_series: true, match_kind: true, match_calendar_period: monitoring, required_tag_ids: [], required_document_type_id: null },
       evidence: { source: 'user', reason_codes: ['user_confirmed_series'], confidence: null, sample_size: targetDocuments.length, observed_from: null, observed_to: null },
-      title_convention: titleTemplate.trim() ? { template: titleTemplate.trim(), date_basis: 'period', example: null } : null,
+      title_convention: titleTemplate.trim() ? {
+        template: titleTemplate.trim(),
+        date_basis: 'period',
+        example: titleExample(titleTemplate.trim(), targetName, targetKind, source.current_name),
+      } : null,
       acquisition_source_id: acquisitionId || null,
       acquisition_notes: acquisitionNotes.trim() || null,
     };
