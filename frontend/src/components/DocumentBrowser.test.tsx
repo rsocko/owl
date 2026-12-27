@@ -152,6 +152,17 @@ describe('DocumentBrowser', () => {
     expect(await screen.findByRole('status')).toHaveTextContent('Action analysis completed for 1 document.');
   });
 
+  it('clears selected documents when moving to another page', async () => {
+    render(<MemoryRouter><DocumentBrowser /></MemoryRouter>);
+    fireEvent.click(await screen.findByRole('button', { name: 'List view' }));
+    fireEvent.click(await screen.findByRole('checkbox', { name: 'Select Bill' }));
+    expect(screen.getByText('1 selected on this page')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Next' }));
+    await waitFor(() => expect(endpoints.documentViews.browseDocuments).toHaveBeenLastCalledWith('page=2'));
+    expect(await screen.findByText('0 selected on this page')).toBeInTheDocument();
+    expect(screen.getByRole('checkbox', { name: 'Select Bill' })).not.toBeChecked();
+  });
+
   it('keeps the series filter visible and prevents saving it as a Paperless view', async () => {
     vi.mocked(endpoints.documentSources.series).mockResolvedValue([{ id: 's1', name: 'Checking' }]);
     render(<MemoryRouter initialEntries={['/?correspondent=3&series=s1']}><DocumentBrowser /></MemoryRouter>);

@@ -168,6 +168,7 @@ export default function DocumentBrowser({ viewMetadata = {} }: { viewMetadata?: 
   const [selectedDocumentIds, setSelectedDocumentIds] = useState<Set<number>>(() => new Set());
   const [bulkSeries, setBulkSeries] = useState<DocumentSeries[] | null>(null);
   const [bulkSeriesLoading, setBulkSeriesLoading] = useState(false);
+  const [bulkSeriesRevision, setBulkSeriesRevision] = useState(0);
   const [bulkSeriesError, setBulkSeriesError] = useState('');
   const [bulkSeriesId, setBulkSeriesId] = useState('');
   const [bulkBusy, setBulkBusy] = useState<'series' | 'metadata' | 'actions' | null>(null);
@@ -513,7 +514,7 @@ export default function DocumentBrowser({ viewMetadata = {} }: { viewMetadata?: 
       .catch((error: unknown) => { if (active) setBulkSeriesError(message(error)); })
       .finally(() => { if (active) setBulkSeriesLoading(false); });
     return () => { active = false; };
-  }, [layout, bulkSeriesCorrespondent, bulkSeries]);
+  }, [layout, bulkSeriesCorrespondent, bulkSeries, bulkSeriesRevision]);
 
   const runBulkAnalysis = async (kind: 'metadata' | 'actions') => {
     const documents = selectedDocuments;
@@ -536,7 +537,7 @@ export default function DocumentBrowser({ viewMetadata = {} }: { viewMetadata?: 
       }
     }
     setBulkMessage(failures.length
-      ? `${kind === 'metadata' ? 'Metadata' : 'Action'} analysis completed for ${completed} of ${documents.length} documents. Could not analyze: ${failures.join(', ')}.`
+      ? `${kind === 'metadata' ? 'Metadata' : 'Action'} analysis completed for ${completed} of ${documents.length} documents. Could not analyze: ${failures.join(', ')}.${kind === 'metadata' ? ' Review suggestions to apply; no metadata was changed.' : ''}`
       : `${kind === 'metadata' ? 'Metadata' : 'Action'} analysis completed for ${completed} ${completed === 1 ? 'document' : 'documents'}.${kind === 'metadata' ? ' Review suggestions in each document; no metadata was changed.' : ''}`);
     if (kind === 'actions') setIndicatorRevision((current) => current + 1);
     setBulkBusy(null);
@@ -904,7 +905,10 @@ export default function DocumentBrowser({ viewMetadata = {} }: { viewMetadata?: 
                       </label>
                       <button type="button" className="btn" disabled={!bulkSeriesId || bulkBusy !== null}
                         onClick={() => void assignBulkSeries()}>{bulkBusy === 'series' ? 'Assigning…' : 'Assign series'}</button>
-                      {bulkSeriesError ? <span role="alert">Could not load series: {bulkSeriesError}</span> : null}
+                      {bulkSeriesError ? <span role="alert">Could not load series: {bulkSeriesError}
+                        <button type="button" className="btn" disabled={bulkBusy !== null}
+                          onClick={() => setBulkSeriesRevision((current) => current + 1)}>Retry</button>
+                      </span> : null}
                       {!bulkSeriesLoading && !bulkSeriesError && bulkSeries !== null && !eligibleBulkSeries.length
                         ? <span>No series are available for this correspondent.</span> : null}
                     </>
