@@ -64,6 +64,16 @@ beforeEach(() => {
 });
 
 describe('Correspondent workspace', () => {
+  it('returns to correspondents with its directory filters intact', async () => {
+    renderWorkspace('/correspondents-home/1?q=Harbor&sort=name&group=category&category=category%3AFinancial&show=review&activityDate=2026-10-01&section=decision');
+
+    expect(await screen.findByRole('heading', { name: 'Harbor Bank' })).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Back to correspondents' })).toHaveAttribute(
+      'href',
+      '/correspondents-home?q=Harbor&sort=name&group=category&category=category%3AFinancial&show=review&activityDate=2026-10-01',
+    );
+  });
+
   it('distinguishes delayed KPI results, including a real zero, from loading and errors', async () => {
     let finishDocuments!: (value: unknown[]) => void;
     let finishSignals!: (value: unknown[]) => void;
