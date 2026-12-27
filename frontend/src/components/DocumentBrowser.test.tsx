@@ -543,6 +543,21 @@ describe('DocumentBrowser', () => {
     expect(within(bill).queryByText(/Due date:/)).not.toBeInTheDocument();
   });
 
+  it('shows explicitly configured fields despite legacy document-type visibility rules', async () => {
+    vi.mocked(endpoints.documentViews.browseCatalog).mockResolvedValue({
+      views: [], correspondents: [], document_types: [{ id: 9, name: 'Invoice' }], tags: [],
+    });
+    vi.mocked(endpoints.documentViews.browseDocuments).mockResolvedValue({
+      results: [{
+        id: 42, title: 'Invoice', document_type: 9, display_fields_configured: true,
+        display_fields: [{ label: 'Check number', value: 'C-123' }],
+      }], count: 1, next_page: null,
+    });
+    render(<MemoryRouter><DocumentBrowser /></MemoryRouter>);
+    const invoice = await screen.findByRole('article');
+    expect(within(invoice).getByText('Check number: C-123')).toBeInTheDocument();
+  });
+
   it('retries unavailable indicators without discarding the active document draft', async () => {
     vi.mocked(endpoints.documentViews.browseIndicators)
       .mockRejectedValueOnce(new Error('Unavailable'))

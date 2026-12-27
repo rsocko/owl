@@ -39,6 +39,18 @@ export interface MobileTriageResponse {
   inbox_prefetch_failed?: boolean;
 }
 
+export interface TriageReviewCandidate {
+  id: string;
+  item_type: string;
+  priority: number;
+  status: string;
+  target_type: string;
+  target_id: string;
+  reason: string | null;
+  metadata: Record<string, unknown> | null;
+  created_at: string | null;
+}
+
 export interface InboxTriageDocument {
   id: number;
   title: string;
@@ -50,12 +62,14 @@ export interface InboxTriageDocument {
 export type TriageItem =
   | { kind: 'related'; key: string; due: string | null; suggestion: RelationshipSuggestion }
   | { kind: 'payment' | 'action'; key: string; due: string | null; action: DocumentAction }
-  | { kind: 'inbox'; key: string; due: null; document: InboxTriageDocument };
+  | { kind: 'inbox'; key: string; due: null; document: InboxTriageDocument }
+  | { kind: 'review'; key: string; due: null; review: TriageReviewCandidate };
 
 export function triageItems(
   data: MobileTriageResponse,
   inbox: InboxTriageDocument[],
   all: boolean,
+  reviews: TriageReviewCandidate[] = [],
 ): TriageItem[] {
   const ready: TriageItem[] = [
     ...data.related.map((suggestion): TriageItem => ({
@@ -76,10 +90,14 @@ export function triageItems(
     ...inbox.map((document): TriageItem => ({
       kind: 'inbox', key: `inbox:${document.id}`, due: null, document,
     })),
+    ...reviews.map((review): TriageItem => ({
+      kind: 'review', key: `review:${review.id}`, due: null, review,
+    })),
   ] : [];
   return [...ready, ...manual].sort((left, right) => (
     (left.due ?? '9999-99-99').localeCompare(right.due ?? '9999-99-99')
-    || Number(left.kind === 'action' || left.kind === 'inbox') - Number(right.kind === 'action' || right.kind === 'inbox')
+    || Number(left.kind === 'action' || left.kind === 'inbox' || left.kind === 'review')
+      - Number(right.kind === 'action' || right.kind === 'inbox' || right.kind === 'review')
     || left.key.localeCompare(right.key)
   ));
 }

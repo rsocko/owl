@@ -114,11 +114,18 @@ curl -X PUT http://service-005.example.invalid/api/statements/providers/chase-vi
 
 ### Confirming a series period
 
+The Series list summarizes distinct obligations linked to its member documents.
+Settled, payment detected, and open are separate statuses; detected payment does
+not automatically complete the PAY action. A missing summary does not establish
+that a document has no payment due.
+
 Adding a document to a series does not assign it to a period. On the Series
 page, use **Review unassigned members**, or inspect a period and choose a
-series member. For monthly schedules, OWL also shows a possible period based
-on the document date; this is only a hint, not proof of the covered dates or
-an assignment. No background scan is required to show these hints.
+series member. For monthly and anchored quarterly schedules, OWL also suggests
+the month or calendar quarter containing the document date. Quarterly labels
+use calendar quarters (Q1 is January–March), independently of the due month.
+This is only a hint, not proof of the covered dates or an assignment. No
+background scan is required to show these hints.
 
 The timeline compares the document date with the expected arrival window; this
 does not establish which dates the document covers. It also shows the stored
@@ -343,6 +350,15 @@ support tinting. Emoji and Dashboard Icons retain their original colors.
 Selected icons and colors are applied when you save settings. PNG, JPEG, or
 WebP images up to 1 MB can also be uploaded. Uploading an icon saves it
 immediately; other settings remain drafts until saved.
+Correspondent categories remain OWL-owned text, with an optional link to a
+Paperless tag. Configure the available tag choices under **Settings →
+Documents & automation → Correspondent categories**; an empty curated list
+offers all Paperless tags. In correspondent settings, choose a tag explicitly
+or use **Create and link tag** to create one in Paperless. OWL never creates a
+tag silently. During document review, a linked tag is a suggestion only; apply
+it explicitly to add it alongside existing tags. OWL does not automatically
+tag documents, remove tags, or backfill existing documents. Renaming or
+deleting a linked Paperless tag does not erase the OWL category text.
 Website metadata lookup is off by default and can
 be enabled in correspondent settings. When enabled, saving or changing a website
 may start a lookup; you can also run one manually. Lookup contacts the public
