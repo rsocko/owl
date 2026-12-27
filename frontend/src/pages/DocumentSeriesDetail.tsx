@@ -3,6 +3,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { Button, Toast } from '../components/ui';
 import { SourceDocumentInspector, SourceDocumentList } from '../components/SourceDocumentEvidence';
+import SeriesTitlePreview from '../components/SeriesTitlePreview';
 import { endpoints } from '../lib/api';
 import { humanize, type CoveragePeriodReview, type DocumentExpectation, type DocumentSeries, type SourceDocument } from '../lib/documentSources';
 import '../styles/document-coverage.css';
@@ -44,6 +45,8 @@ export default function DocumentSeriesDetail() {
   const [preview, setPreview] = useState<SourceDocument | null>(null);
   const [correctionPreview, setCorrectionPreview] = useState<CorrectionPreview | null>(null);
   const correctionPreviewRef = useRef<HTMLElement>(null);
+  const titleReviewRef = useRef<HTMLElement>(null);
+  const [offerTitleReview, setOfferTitleReview] = useState(false);
   const [resolutions, setResolutions] = useState<Record<string, 'unmatch' | 'move'>>({});
   const [documentsLoading, setDocumentsLoading] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -78,6 +81,7 @@ export default function DocumentSeriesDetail() {
     }
   }, [seriesId]);
   useEffect(() => { void load(); }, [load]);
+  useEffect(() => { setOfferTitleReview(false); }, [seriesId]);
   useEffect(() => { if (correctionPreview) correctionPreviewRef.current?.focus(); }, [correctionPreview]);
   useEffect(() => {
     let active = true;
@@ -111,9 +115,10 @@ export default function DocumentSeriesDetail() {
     setBusy(true);
     setError(null);
     try {
-      await endpoints.documentSources.addSeriesMembers(seriesId, adding);
+      const updated = await endpoints.documentSources.addSeriesMembers(seriesId, adding);
       setAdding([]);
-      setToast('Selected documents added. Existing members and expectation policy were preserved.');
+      setOfferTitleReview(true);
+      setToast(`Selected documents added. ${updated?.title_addition?.message ?? 'Titles were not changed.'}`);
       await load();
       setPeriodRevision((value) => value + 1);
     } catch (requestError) {
@@ -180,6 +185,15 @@ export default function DocumentSeriesDetail() {
         <strong>Membership and policy are separate</strong>
         <p>Preview membership changes before applying them. Period assignments and monitoring policy are separate from membership.</p>
         <span>{attached.length ? `${attached.length} expectation${attached.length === 1 ? '' : 's'} reference this series` : 'No expectation currently references this series'}</span>
+      </section>
+      <section ref={titleReviewRef} tabIndex={-1} className="series-policy-boundary" aria-label="Document title conventions">
+        <h2>Document titles</h2>
+        <p>Title conventions belong to individual confirmed schedules. Saving a convention does not rename existing documents.</p>
+        {attached.filter((schedule) => schedule.status === 'confirmed' && schedule.expectation_mode !== 'not_expected' && schedule.title_convention).map((schedule) =>
+          <SeriesTitlePreview key={`${schedule.id}:${schedule.updated_at}:${schedule.title_convention?.template}:${series.membership_revision}`}
+            schedule={schedule} documents={documents} memberCount={series.document_ids.length} onPreview={setPreview} />)}
+        {!attached.some((schedule) => schedule.status === 'confirmed' && schedule.expectation_mode !== 'not_expected' && schedule.title_convention) ?
+          <p>No confirmed schedule has a title convention. Review Series settings to configure one.</p> : null}
       </section>
       <section className="series-coverage-periods" aria-label="Series coverage periods">
         <h2>Coverage periods</h2>
@@ -276,6 +290,12 @@ export default function DocumentSeriesDetail() {
             {!documentsLoading && !matches.length ? <p>No unassigned documents match. Change the search or review another series to move its members.</p> : null}
             <Button variant="primary" disabled={busy || documentsLoading || !adding.length}
               onClick={() => void addDocuments()}>Add {adding.length || ''} selected documents</Button>
+            {offerTitleReview ? <p role="status">
+              <button type="button" className="coverage-text-link" onClick={() => {
+                titleReviewRef.current?.scrollIntoView?.({ behavior: 'smooth', block: 'start' });
+                titleReviewRef.current?.focus();
+              }}>Review titles in this series</button>
+            </p> : null}
           </section>
         </section>
         <aside>

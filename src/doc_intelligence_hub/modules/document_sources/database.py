@@ -159,6 +159,42 @@ CREATE TABLE IF NOT EXISTS source_expectations (
 CREATE INDEX IF NOT EXISTS idx_source_expectations_source
     ON source_expectations(deployment_id, source_correspondent_id, status);
 
+CREATE TABLE IF NOT EXISTS document_title_rules (
+    id TEXT PRIMARY KEY,
+    deployment_id TEXT NOT NULL,
+    name TEXT NOT NULL,
+    correspondent_id INTEGER,
+    document_type_id INTEGER,
+    mode TEXT NOT NULL DEFAULT 'matching',
+    match_tag_id INTEGER,
+    match_tag_mode TEXT NOT NULL DEFAULT 'exact',
+    convention_json TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    CHECK (mode = 'manual' OR correspondent_id IS NOT NULL OR document_type_id IS NOT NULL OR match_tag_id IS NOT NULL)
+);
+
+CREATE TABLE IF NOT EXISTS document_title_rule_exceptions (
+    deployment_id TEXT NOT NULL,
+    rule_id TEXT NOT NULL REFERENCES document_title_rules(id) ON DELETE CASCADE,
+    document_id INTEGER NOT NULL,
+    preview_id TEXT NOT NULL,
+    PRIMARY KEY (deployment_id, rule_id, document_id)
+);
+
+CREATE TABLE IF NOT EXISTS source_title_exceptions (
+    deployment_id TEXT NOT NULL,
+    expectation_id TEXT NOT NULL REFERENCES source_expectations(id) ON DELETE CASCADE,
+    document_id INTEGER NOT NULL,
+    title TEXT NOT NULL,
+    preview_id TEXT NOT NULL,
+    expectation_updated_at TEXT NOT NULL,
+    membership_revision INTEGER NOT NULL,
+    member_created_at TEXT,
+    created_at TEXT NOT NULL,
+    PRIMARY KEY (deployment_id, expectation_id, document_id)
+);
+
 CREATE TABLE IF NOT EXISTS guided_series_setup_requests (
     deployment_id TEXT NOT NULL,
     request_id TEXT NOT NULL,
@@ -472,6 +508,29 @@ class SourceDatabase:
             self._connection.row_factory = sqlite3.Row
             self._connection.execute("PRAGMA foreign_keys = ON")
             self._connection.executescript(_SCHEMA)
+            self._migrate_naming_rules()
+            self._connection.execute("""CREATE UNIQUE INDEX IF NOT EXISTS idx_title_rules_conditions
+                ON document_title_rules(deployment_id, COALESCE(correspondent_id, 0),
+                    COALESCE(document_type_id, 0), COALESCE(match_tag_id, 0),
+                    CASE WHEN match_tag_id IS NULL THEN '' ELSE match_tag_mode END)
+                WHERE mode = 'matching'""")
+            exception_columns = {
+                row["name"] for row in self._connection.execute(
+                    "PRAGMA table_info(source_title_exceptions)"
+                ).fetchall()
+            }
+            if "member_created_at" not in exception_columns:
+                self._connection.execute("BEGIN IMMEDIATE")
+                exception_columns = {
+                    row["name"] for row in self._connection.execute(
+                        "PRAGMA table_info(source_title_exceptions)"
+                    ).fetchall()
+                }
+                if "member_created_at" not in exception_columns:
+                    self._connection.execute(
+                        "ALTER TABLE source_title_exceptions ADD COLUMN member_created_at TEXT"
+                    )
+                self._connection.commit()
             source_columns = {
                 row["name"]
                 for row in self._connection.execute(
@@ -595,6 +654,40 @@ class SourceDatabase:
                 self._connection = None
                 raise
         return self._connection
+
+    def _migrate_naming_rules(self) -> None:
+        assert self._connection is not None
+        conn = self._connection
+        if "mode" in {row["name"] for row in conn.execute("PRAGMA table_info(document_title_rules)")}:
+            return
+        conn.execute("PRAGMA foreign_keys = OFF")
+        try:
+            conn.execute("BEGIN IMMEDIATE")
+            if "mode" not in {row["name"] for row in conn.execute("PRAGMA table_info(document_title_rules)")}:
+                conn.execute("""CREATE TABLE document_title_rules_new (
+                    id TEXT PRIMARY KEY, deployment_id TEXT NOT NULL, name TEXT NOT NULL,
+                    correspondent_id INTEGER, document_type_id INTEGER,
+                    mode TEXT NOT NULL DEFAULT 'matching', match_tag_id INTEGER,
+                    match_tag_mode TEXT NOT NULL DEFAULT 'exact',
+                    convention_json TEXT NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
+                    CHECK (mode = 'manual' OR correspondent_id IS NOT NULL
+                           OR document_type_id IS NOT NULL OR match_tag_id IS NOT NULL)
+                )""")
+                conn.execute("""INSERT INTO document_title_rules_new
+                    (id, deployment_id, name, correspondent_id, document_type_id,
+                     convention_json, created_at, updated_at)
+                    SELECT id, deployment_id, name, correspondent_id, document_type_id,
+                           convention_json, created_at, updated_at FROM document_title_rules""")
+                conn.execute("DROP TABLE document_title_rules")
+                conn.execute("ALTER TABLE document_title_rules_new RENAME TO document_title_rules")
+                if conn.execute("PRAGMA foreign_key_check").fetchone():
+                    raise sqlite3.IntegrityError("Naming rule migration failed foreign key validation")
+            conn.commit()
+        except BaseException:
+            conn.rollback()
+            raise
+        finally:
+            conn.execute("PRAGMA foreign_keys = ON")
 
     @staticmethod
     def _snapshot_legacy_matches(conn: sqlite3.Connection) -> None:
@@ -1728,6 +1821,12 @@ class SourceDatabase:
         return result
 
     def add_series_members(self, series_id: str, document_ids: list[int]) -> DocumentSeries:
+        result, _ = self.add_series_members_with_added(series_id, document_ids)
+        return result
+
+    def add_series_members_with_added(
+        self, series_id: str, document_ids: list[int]
+    ) -> tuple[DocumentSeries, set[int]]:
         conn = self.connect()
         with conn:
             # Read and append under one write lock so concurrent additions are retained.
@@ -1741,6 +1840,7 @@ class SourceDatabase:
                         "A selected document already belongs to another reviewed series. "
                         "Use the membership editor to move or merge it."
                     )
+            added = set(document_ids) - set(current.document_ids)
             merged = sorted(set(current.document_ids).union(document_ids))
             if merged != current.document_ids:
                 conn.executemany(
@@ -1772,7 +1872,7 @@ class SourceDatabase:
             )
         result = self.get_series(series_id)
         assert result is not None
-        return result
+        return result, added
 
     def preview_series_correction(self, series_id: str, correction: SeriesCorrection) -> dict:
         """Describe a correction using the same snapshot checked at apply time."""

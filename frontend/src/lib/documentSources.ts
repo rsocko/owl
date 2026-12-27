@@ -79,7 +79,9 @@ export interface DocumentSeries {
   membership_revision: number;
   created_at: string;
   updated_at: string;
+  title_addition?: { renamed: number; review_needed: number; message: string } | null;
 }
+
 
 export interface SeriesSuggestion {
   series_id: string;
@@ -229,6 +231,8 @@ export interface DocumentExpectation {
     template: string;
     date_basis: string;
     example?: string | null;
+    tag_bindings?: { name: string; parent: string; mode: 'leaf' | 'full_path' }[];
+    on_add?: 'review' | 'automatic';
   } | null;
   acquisition_source_id?: string | null;
   acquisition_notes?: string | null;

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import re
 from datetime import date, datetime
+from string import Formatter
 from typing import Any, Literal
 from urllib.parse import urlsplit
 
@@ -22,8 +23,10 @@ from doc_intelligence_hub.modules.statements.correspondent_models import (
     CorrespondentAnalysisResult,
     EscalationPolicy,
     ExpectationEvidence,
+    ExpectationPolicyPreview,
     FulfillmentRule,
     MetadataPolicy,
+    PolicyViolationPreview,
     TitleConvention,
 )
 
@@ -77,6 +80,89 @@ ExternalResolution = Literal["unresolved", "linked", "not_expected", "deferred"]
 
 class ContractModel(BaseModel):
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+
+class NamingRuleInput(ContractModel):
+    name: str = Field(min_length=1, max_length=120)
+    correspondent_id: int | None = Field(default=None, gt=0)
+    document_type_id: int | None = Field(default=None, gt=0)
+    mode: Literal["matching", "manual"] = "matching"
+    match_tag_id: int | None = Field(default=None, gt=0)
+    match_tag_mode: Literal["exact", "descendant"] = "exact"
+    convention: TitleConvention
+
+    @model_validator(mode="after")
+    def validate_scope_and_fields(self) -> NamingRuleInput:
+        if self.mode == "matching" and not any(
+            (self.correspondent_id, self.document_type_id, self.match_tag_id)
+        ):
+            raise ValueError("Choose a correspondent, document type, or tag")
+        if self.mode == "manual" and any(
+            (self.correspondent_id, self.document_type_id, self.match_tag_id)
+        ):
+            raise ValueError("Manual patterns cannot have matching conditions")
+        allowed = {"correspondent", "document_type", "document_date"}
+        fields = {
+            field for _, field, _, _ in Formatter().parse(self.convention.template)
+            if field is not None
+        }
+        unsupported = {field for field in fields if field not in allowed and not field.startswith("tag_")}
+        if unsupported:
+            raise ValueError(f"These fields require a series schedule: {', '.join(sorted(unsupported))}")
+        return self
+
+
+class NamingRuleUpdate(NamingRuleInput):
+    expected_updated_at: str = Field(min_length=1)
+
+
+class NamingRule(NamingRuleInput):
+    id: str
+    created_at: str
+    updated_at: str
+
+
+class NamingDraft(ContractModel):
+    document_id: int = Field(gt=0)
+    correspondent_id: int | None = Field(default=None, gt=0)
+    document_type_id: int | None = Field(default=None, gt=0)
+    document_date: date | None = None
+    tag_ids: list[int] = Field(default_factory=list, max_length=500)
+
+    @field_validator("tag_ids")
+    @classmethod
+    def validate_tags(cls, value: list[int]) -> list[int]:
+        if any(tag_id <= 0 for tag_id in value):
+            raise ValueError("Tag IDs must be positive")
+        return sorted(set(value))
+
+
+class NamingRuleReviewRequest(ContractModel):
+    cursor: str | None = None
+
+
+class TitleReviewPreview(ExpectationPolicyPreview):
+    expectation_updated_at: datetime
+    membership_revision: int
+    writes_enabled: bool
+    accepted_exceptions: list[PolicyViolationPreview] = Field(default_factory=list)
+
+
+class TitleReviewSelection(ContractModel):
+    document_id: int = Field(gt=0)
+    preview_id: str = Field(pattern=r"^[a-f0-9]{64}$")
+    title: str = Field(min_length=1, max_length=128)
+
+
+class NamingRuleReviewApply(ContractModel):
+    expected_updated_at: str = Field(min_length=1)
+    selections: list[TitleReviewSelection] = Field(min_length=1, max_length=100)
+
+
+class TitleReviewApply(ContractModel):
+    expectation_updated_at: datetime
+    membership_revision: int = Field(ge=1)
+    selections: list[TitleReviewSelection] = Field(min_length=1, max_length=100)
 
 
 class SourceExpectationRevision(ContractModel):
@@ -272,6 +358,12 @@ class DocumentSeriesUpdate(ContractModel):
         return None if value is None else DocumentSeriesCreate.normalize_document_ids(value)
 
 
+class TitleAdditionOutcome(ContractModel):
+    renamed: int = Field(ge=0)
+    review_needed: int = Field(ge=0)
+    message: str
+
+
 class DocumentSeries(ContractModel):
     id: str
     source_correspondent_id: int
@@ -284,6 +376,7 @@ class DocumentSeries(ContractModel):
     membership_revision: int = Field(ge=1)
     created_at: datetime
     updated_at: datetime
+    title_addition: TitleAdditionOutcome | None = None
 
 
 class SeriesCorrection(ContractModel):

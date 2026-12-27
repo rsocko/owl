@@ -268,6 +268,7 @@ export default function DocumentRelationshipsPanel({
     && (item.documentId === document.id || item.otherId === document.id)) ? 'pending-save' : '');
   const [types, setTypes] = useState<Record<number, RelationshipChoice>>({});
   const [preview, setPreview] = useState<RelatedDocument | null>(null);
+  const [titleReviewSeries, setTitleReviewSeries] = useState<{ documentId: number; id: string; name: string; message: string } | null>(null);
   const [comparisonDocument, setComparisonDocument] = useState<{ id: number; period?: string } | null>(null);
   const [completionOffer, setCompletionOffer] = useState<CompletionOffer | null>(null);
   const [autoReceiptError, setAutoReceiptError] = useState('');
@@ -764,6 +765,7 @@ export default function DocumentRelationshipsPanel({
       setSearchResults((current) => current.filter((candidate) => !documentIds.includes(candidate.document.id)));
       setRecentSeriesReload((value) => value + 1);
       if (documentIds.includes(document.id)) seriesReview.refresh();
+      setTitleReviewSeries({ documentId: sourceId, id: updated.id, name: updated.name, message: updated.title_addition?.message ?? 'Titles were not changed.' });
       onToast(`Added to ${updated.name}.`, 'success');
     } catch (reason) {
       if (mounted.current && currentDocumentId.current === sourceId) onToast(reason instanceof Error ? reason.message : 'Series membership could not be updated.', 'error');
@@ -1465,6 +1467,14 @@ export default function DocumentRelationshipsPanel({
 
   return (
     <div className="intake-relationships-panel">
+      {titleReviewSeries?.documentId === document.id ? (
+        <p className="intake-series-note" role="status">
+          {titleReviewSeries.message}{' '}
+          <a href={`#/coverage/series/${encodeURIComponent(titleReviewSeries.id)}`}>
+            Review titles in {titleReviewSeries.name}
+          </a>
+        </p>
+      ) : null}
       <div className="intake-relationships-heading">
         <div>
           <h3>Document relationships</h3>

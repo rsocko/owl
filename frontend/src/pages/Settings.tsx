@@ -8,6 +8,7 @@ import { CronScheduleEditor } from '../components/CronScheduleEditor';
 import ViewGroupSettings from '../components/ViewGroupSettings';
 import { useCurrencySettings } from '../components/CurrencySettings';
 import SeriesTagProjection from '../components/SeriesTagProjection';
+import NamingRulesSettings from '../components/NamingRulesSettings';
 import { Search } from 'lucide-react';
 import { Link, useLocation } from 'react-router-dom';
 import './Settings.css';
@@ -31,6 +32,7 @@ const SETTINGS_GROUPS = [
   {
     label: 'Documents & automation',
     items: [
+      { id: 'naming-rules', label: 'Document naming rules', terms: 'title correspondent document type tag placeholders' },
       { id: 'series-tags', label: 'Series tag projection', terms: 'paperless tags backfill documents' },
       { id: 'schedules', label: 'Schedules', terms: 'cron scheduler statement discovery gap eob matching action queue related document suggestions payment evidence background checks per run limit enable' },
       { id: 'action-source', label: 'Action Queue source', terms: 'document source scan mode monitor tags saved view action payment lookback days advanced confidence threshold document limit rate delay remove intake tags resolved' },
@@ -1099,6 +1101,7 @@ export default function Settings() {
           </div>
 
           <h2 className="settings-group-heading">Documents &amp; automation</h2>
+          <div className="section" id="naming-rules"><NamingRulesSettings /></div>
           <div className="section" id="series-tags"><SeriesTagProjection /></div>
           <div className="section" id="schedules">
             <Card title="Schedules" actions={<Badge tone="info">{`${enabledSchedules} of 6 enabled`}</Badge>}>

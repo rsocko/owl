@@ -287,7 +287,7 @@ export const endpoints = {
     previewSeriesCorrection: (seriesId: string, body: unknown) => api.post(`/api/series/${seriesId}/correction/preview`, body),
     applySeriesCorrection: (seriesId: string, body: unknown) => api.post(`/api/series/${seriesId}/correction/apply`, body),
     addSeriesMembers: (seriesId: string, documentIds: number[]) =>
-      api.post(`/api/series/${seriesId}/members`, { document_ids: documentIds }),
+      api.post<import('./documentSources').DocumentSeries>(`/api/series/${seriesId}/members`, { document_ids: documentIds }),
     expectations: (correspondentId?: number) =>
       api.get(`/api/expectations${correspondentId ? `?correspondent_id=${correspondentId}` : ''}`),
     coverageEligibility: (expectationId: string) =>
@@ -295,10 +295,16 @@ export const endpoints = {
     createExpectation: (body: unknown) => api.post('/api/expectations', body),
     updateExpectation: (expectationId: string, body: unknown) =>
       api.patch(`/api/expectations/${expectationId}`, body),
-    previewPolicy: (expectationId: string) =>
-      api.post(`/api/expectations/${expectationId}/policy-preview`),
+    previewPolicy: (expectationId: string, titleOnly = false) =>
+      api.post(`/api/expectations/${expectationId}/policy-preview${titleOnly ? '?title_only=true' : ''}`),
     applyPolicy: (expectationId: string, body: unknown) =>
       api.post(`/api/expectations/${expectationId}/policy-apply`, body),
+    previewTitleReview: (expectationId: string) =>
+      api.post(`/api/expectations/${encodeURIComponent(expectationId)}/title-review`),
+    applyTitleReview: (expectationId: string, body: unknown) =>
+      api.post(`/api/expectations/${encodeURIComponent(expectationId)}/title-apply`, body),
+    reopenTitleException: (expectationId: string, documentId: number) =>
+      api.delete(`/api/expectations/${encodeURIComponent(expectationId)}/title-exceptions/${documentId}`),
     externalSignals: (activeOnly = true) =>
       api.get(`/api/external-signals?active_only=${activeOnly}`),
     setExternalSignalRelationship: (signalId: string, body: unknown) =>

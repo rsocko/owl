@@ -63,6 +63,24 @@ def test_title_convention_rejects_missing_required_fields() -> None:
     )
 
 
+def test_title_convention_rejects_unconfigured_or_ambiguous_tag_bindings() -> None:
+    with pytest.raises(ValidationError, match="Configure tag placeholders"):
+        TitleConvention(template="{tag_form}", date_basis="document_date", example="W-2")
+    with pytest.raises(ValidationError, match="unique"):
+        TitleConvention(
+            template="{tag_form}", date_basis="document_date", example="W-2",
+            tag_bindings=[
+                {"name": "form", "parent": "Tax"},
+                {"name": "form", "parent": "Other"},
+            ],
+        )
+    with pytest.raises(ValidationError, match="parent name"):
+        TitleConvention(
+            template="{tag_form}", date_basis="document_date", example="W-2",
+            tag_bindings=[{"name": "form", "parent": "::: /"}],
+        )
+
+
 def test_metadata_any_of_requires_a_child_tag() -> None:
     policy = MetadataPolicy(any_of=[11, 12], none_of=[99])
 

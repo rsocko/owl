@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import hashlib
+import re
 from datetime import date, datetime
 from string import Formatter
 from typing import Any, Literal
@@ -56,7 +57,9 @@ DeliveryMode = Literal["push", "pull", "physical"]
 AutomationState = Literal["not_applicable", "candidate", "available", "configured", "blocked"]
 BrowserFeasibility = Literal["not_assessed", "likely", "mfa_or_captcha", "unsupported"]
 
-TITLE_FIELDS = frozenset({"correspondent", "series", "kind", "period", "document_date", "subject"})
+TITLE_FIELDS = frozenset({
+    "correspondent", "series", "kind", "document_type", "period", "document_date", "subject",
+})
 
 
 class PolicyModel(BaseModel):
@@ -296,10 +299,25 @@ def paperless_deployment_identity(base_url: str) -> str:
     return f"paperless:{digest[:24]}"
 
 
+class TitleTagBinding(PolicyModel):
+    name: str = Field(pattern=r"^[a-z][a-z0-9_]{0,31}$")
+    parent: str = Field(min_length=1, max_length=128)
+    mode: Literal["leaf", "full_path"] = "leaf"
+
+    @field_validator("parent")
+    @classmethod
+    def validate_parent(cls, value: str) -> str:
+        if not any(part.strip() for part in re.split(r"::|:|/|>|›", value)):
+            raise ValueError("A tag parent name is required")
+        return value
+
+
 class TitleConvention(PolicyModel):
     template: str = Field(min_length=1, max_length=256)
     date_basis: Literal["period", "document_date"]
     example: str = Field(min_length=1, max_length=128)
+    tag_bindings: list[TitleTagBinding] = Field(default_factory=list, max_length=4)
+    on_add: Literal["review", "automatic"] = "review"
 
     @field_validator("template")
     @classmethod
@@ -310,7 +328,9 @@ class TitleConvention(PolicyModel):
             for _, field_name, format_spec, conversion in parsed:
                 if field_name is None:
                     continue
-                if field_name not in TITLE_FIELDS:
+                if field_name not in TITLE_FIELDS and not re.fullmatch(
+                    r"tag_[a-z][a-z0-9_]{0,31}", field_name
+                ):
                     raise ValueError(f"Unsupported title field: {field_name}")
                 if format_spec or conversion:
                     raise ValueError("Title fields do not support formatting or conversion")
@@ -320,6 +340,21 @@ class TitleConvention(PolicyModel):
         if not fields:
             raise ValueError("Title convention must contain at least one allowed field")
         return value
+
+    @model_validator(mode="after")
+    def validate_tag_bindings(self) -> TitleConvention:
+        names = [binding.name for binding in self.tag_bindings]
+        if len(set(names)) != len(names):
+            raise ValueError("Tag placeholder names must be unique")
+        used = {
+            field_name.removeprefix("tag_")
+            for _, field_name, _, _ in Formatter().parse(self.template)
+            if field_name is not None and field_name.startswith("tag_")
+        }
+        missing = used - set(names)
+        if missing:
+            raise ValueError(f"Configure tag placeholders: {', '.join(sorted(missing))}")
+        return self
 
     def render(self, values: dict[str, str | date | None]) -> str:
         required = {

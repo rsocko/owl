@@ -33,6 +33,37 @@ from doc_intelligence_hub.modules.statements.correspondent_models import (
 DEPLOYMENT_ID = "paperless:test"
 
 
+def test_naming_rule_migration_preserves_existing_rules_and_exceptions(tmp_path):
+    path = tmp_path / "sources.db"
+    with sqlite3.connect(path) as conn:
+        conn.executescript("""
+            CREATE TABLE document_title_rules (
+                id TEXT PRIMARY KEY, deployment_id TEXT NOT NULL, name TEXT NOT NULL,
+                correspondent_id INTEGER, document_type_id INTEGER, convention_json TEXT NOT NULL,
+                created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
+                CHECK (correspondent_id IS NOT NULL OR document_type_id IS NOT NULL)
+            );
+            CREATE UNIQUE INDEX idx_document_title_rules_scope
+                ON document_title_rules(deployment_id, COALESCE(correspondent_id, 0), COALESCE(document_type_id, 0));
+            CREATE TABLE document_title_rule_exceptions (
+                deployment_id TEXT NOT NULL, rule_id TEXT NOT NULL REFERENCES document_title_rules(id) ON DELETE CASCADE,
+                document_id INTEGER NOT NULL, preview_id TEXT NOT NULL,
+                PRIMARY KEY (deployment_id, rule_id, document_id)
+            );
+            INSERT INTO document_title_rules VALUES ('r', 'paperless:test', 'Old', 42, NULL, '{}', 'now', 'now');
+            INSERT INTO document_title_rule_exceptions VALUES ('paperless:test', 'r', 101, 'evidence');
+        """)
+    database = SourceDatabase(path, DEPLOYMENT_ID)
+    conn = database.connect()
+    rule = conn.execute("SELECT * FROM document_title_rules WHERE id = 'r'").fetchone()
+    assert rule["mode"] == "matching"
+    assert rule["correspondent_id"] == 42
+    assert conn.execute("SELECT preview_id FROM document_title_rule_exceptions").fetchone()[0] == "evidence"
+    assert not conn.execute("PRAGMA foreign_key_check").fetchall()
+    assert conn.execute("PRAGMA foreign_keys").fetchone()[0] == 1
+    database.close()
+
+
 def _database(tmp_path) -> SourceDatabase:
     return SourceDatabase(tmp_path / "sources.db", DEPLOYMENT_ID)
 
