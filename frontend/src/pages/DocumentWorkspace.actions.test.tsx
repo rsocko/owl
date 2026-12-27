@@ -2538,6 +2538,31 @@ describe('DocumentWorkspace actions mode', () => {
     expect(screen.getByLabelText('Title')).toHaveValue('');
   });
 
+  it('captures another task on the document rather than splitting the selected action', async () => {
+    createActionMock.mockResolvedValueOnce({ id: 99 });
+    renderWorkspace();
+    fireEvent.click(await screen.findByRole('button', { name: 'Add action' }));
+    fireEvent.change(screen.getByLabelText('Title'), { target: { value: 'Call the office' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Add action' }));
+
+    await waitFor(() => expect(createActionMock).toHaveBeenCalledWith(
+      101, expect.objectContaining({ title: 'Call the office', action_type: 'TASK' }),
+    ));
+    expect(splitActionMock).not.toHaveBeenCalled();
+    await waitFor(() => expect(screen.queryByLabelText('Title')).not.toBeInTheDocument());
+  });
+
+  it('retains a task draft if document action creation fails', async () => {
+    createActionMock.mockRejectedValueOnce(new Error('Creation failed'));
+    renderWorkspace();
+    fireEvent.click(await screen.findByRole('button', { name: 'Add action' }));
+    fireEvent.change(screen.getByLabelText('Title'), { target: { value: 'Call the office' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Add action' }));
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('Creation failed');
+    expect(screen.getByLabelText('Title')).toHaveValue('Call the office');
+  });
+
   it('retains the selected draft when filtering the queue', async () => {
     renderWorkspace();
     fireEvent.click(await screen.findByRole('button', { name: 'Edit Details' }));

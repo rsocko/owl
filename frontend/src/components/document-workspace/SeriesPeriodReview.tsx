@@ -1,14 +1,16 @@
 import { ChevronLeft, ChevronRight } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { endpoints } from '../../lib/api';
+import { documentDatePeriod } from '../../lib/documentDatePeriod';
 import { formatDate, humanize, type CoveragePeriodReview, type RecognitionConflict, type RecognitionReview, type SourceDocument } from '../../lib/documentSources';
 import { contrastText, normalizeTagColour, type IntakeCore, type IntakeMetadataPatch, type IntakeSavePayload, type TaxonomyValue } from './documentDetailsModel';
 import { SourceDocumentAmount } from '../SourceDocumentEvidence';
 import { Button } from '../ui';
 
-function indexNearDocument(periods: CoveragePeriodReview[], documentDate: string): number {
-  const sameMonth = periods.findIndex((period) => period.period_key === documentDate.slice(0, 7));
-  const nearest = sameMonth >= 0 ? sameMonth : periods.findIndex((period) => period.due_end >= documentDate);
+function indexNearDocument(periods: CoveragePeriodReview[], documentDate: string, quarterly: boolean): number {
+  const datePeriod = documentDatePeriod(documentDate, quarterly ? 'quarterly' : 'monthly');
+  const samePeriod = periods.findIndex((period) => period.period_key === datePeriod);
+  const nearest = samePeriod >= 0 ? samePeriod : periods.findIndex((period) => period.due_end >= documentDate);
   return nearest < 0 ? Math.max(periods.length - 1, 0) : nearest;
 }
 
@@ -62,7 +64,7 @@ function maskedAccount(core?: IntakeCore): string | null {
   return match ? `ending ${match[1]}` : null;
 }
 
-export default function SeriesPeriodReview({ documentId, documentDate, sourceDocument, relatedDocuments, onPreview, seriesId, isMember = true, initialPeriodId, initialPeriodKey, showDateSuggestion = true, preselectSuggestion = false, dismissedPeriods, onConfirmed, onDismissed, onCheckDuplicates, onCompare }: {
+export default function SeriesPeriodReview({ documentId, documentDate, sourceDocument, relatedDocuments, onPreview, seriesId, isMember = true, initialPeriodId, initialPeriodKey, showDateSuggestion = true, quarterlyDateSuggestion = false, preselectSuggestion = false, dismissedPeriods, onConfirmed, onDismissed, onCheckDuplicates, onCompare }: {
   documentId: number;
   documentDate?: string | null;
   sourceDocument?: SourceDocument;
@@ -73,6 +75,7 @@ export default function SeriesPeriodReview({ documentId, documentDate, sourceDoc
   initialPeriodId?: string;
   initialPeriodKey?: string;
   showDateSuggestion?: boolean;
+  quarterlyDateSuggestion?: boolean;
   preselectSuggestion?: boolean;
   dismissedPeriods?: string[];
   onConfirmed?: () => void;
@@ -146,12 +149,12 @@ export default function SeriesPeriodReview({ documentId, documentDate, sourceDoc
       setWindowSize(next);
       const { periods: current, selectedId: id, documentDate: date } = positionRef.current;
       const index = current.findIndex((period) => period.id === id);
-      const anchor = index >= 0 ? index : indexNearDocument(current, date);
+      const anchor = index >= 0 ? index : indexNearDocument(current, date, quarterlyDateSuggestion);
       setWindowStart(next === 3 ? Math.max(0, Math.min(current.length - next, anchor - 1)) : Math.floor(anchor / next) * next);
     });
     observer.observe(element);
     return () => observer.disconnect();
-  }, []);
+  }, [quarterlyDateSuggestion]);
 
   const loadPeriods = useCallback(async () => {
     const request = ++requestId.current;
@@ -185,7 +188,7 @@ export default function SeriesPeriodReview({ documentId, documentDate, sourceDoc
           ? recoveredPrimary ?? (!resolved.period_document_ids.some((id) => id !== documentId) ? documentId : null)
           : null);
         const resolvedIndex = resolved ? result.findIndex((period) => period.id === resolved.id) : -1;
-        const index = resolvedIndex >= 0 ? resolvedIndex : indexNearDocument(result, date ?? reference);
+        const index = resolvedIndex >= 0 ? resolvedIndex : indexNearDocument(result, date ?? reference, quarterlyDateSuggestion);
         setWindowStart(sizeRef.current === 3
           ? Math.max(0, Math.min(result.length - 3, index - 1))
           : Math.floor(index / 6) * 6);
@@ -195,7 +198,7 @@ export default function SeriesPeriodReview({ documentId, documentDate, sourceDoc
     } finally {
       if (mounted.current && request === requestId.current) setLoading(false);
     }
-  }, [documentDate, documentId, initialPeriodId, initialPeriodKey, isMember, seriesId]);
+  }, [documentDate, documentId, initialPeriodId, initialPeriodKey, isMember, seriesId, quarterlyDateSuggestion]);
 
   useEffect(() => {
     void loadPeriods();
@@ -207,11 +210,11 @@ export default function SeriesPeriodReview({ documentId, documentDate, sourceDoc
   const visiblePeriods = timeline.slice(windowStart, windowStart + windowSize);
   const assignedPeriod = timeline.find((period) => period.period_document_ids.includes(documentId));
   const pendingPeriod = timeline.find((period) => period.pending_document_id === documentId);
-  const dateMonth = validDocumentDate(documentDate)?.slice(0, 7);
+  const datePeriod = documentDatePeriod(documentDate, quarterlyDateSuggestion ? 'quarterly' : 'monthly');
   const dismissals = dismissedPeriods ?? loadedDismissals;
   const suggestedPeriod = showDateSuggestion && (!isMember || (dismissals !== null && (dismissedPeriods !== undefined || loadedSuggestionEligible)))
-    && !dismissals?.includes(dateMonth ?? '') && !assignedPeriod && !pendingPeriod && /^\d{4}-\d{2}$/.test(dateMonth ?? '')
-    ? timeline.find((period) => period.period_key === dateMonth)
+    && !dismissals?.includes(datePeriod ?? '') && !assignedPeriod && !pendingPeriod && datePeriod
+    ? timeline.find((period) => period.period_key === datePeriod && !period.schedule_review_required)
     : undefined;
   useEffect(() => {
     if (!isMember || !preselectSuggestion || initialPeriodId || suggestionSelectionHandled.current || !suggestedPeriod) return;

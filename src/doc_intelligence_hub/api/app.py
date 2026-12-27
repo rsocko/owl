@@ -36,8 +36,10 @@ from doc_intelligence_hub.api.routers import (
     extraction,
     insights,
     intake_review,
+    investigations,
     mc_connector,
     metadata,
+    metadata_extraction,
     monarch_delivery,
     ocr_quality,
     ocr_quality_candidates,
@@ -210,7 +212,9 @@ def _register_exception_handlers(app: FastAPI) -> None:
             if isinstance(exc.detail, dict)
             else {"code": "http_error", "message": str(exc.detail)}
         )
-        return JSONResponse(status_code=exc.status_code, content={"error": detail})
+        return JSONResponse(
+            status_code=exc.status_code, content={"error": detail}, headers=exc.headers
+        )
 
     @app.exception_handler(RequestValidationError)
     async def validation_exception_handler(_: Request, exc: RequestValidationError) -> JSONResponse:
@@ -501,10 +505,12 @@ def create_app(settings: HubSettings | None = None) -> FastAPI:
     app.include_router(duplicates.router)
     app.include_router(relationships.router)
     app.include_router(metadata.router)
+    app.include_router(metadata_extraction.router)
     app.include_router(monarch_delivery.router)
     app.include_router(analysis.router)
     app.include_router(insights.router)
     app.include_router(intake_review.router)
+    app.include_router(investigations.router)
     app.include_router(check_extraction.router)
     app.include_router(extraction.router)
     app.include_router(webhooks.router)

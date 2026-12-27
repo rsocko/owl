@@ -18,6 +18,13 @@ Action Queue's **Review document** control opens that shared workspace on the
 Actions tab, keeping action lifecycle management and Paperless filing
 independent.
 
+To capture another task prompted by a document, open its **Actions** tab and
+choose **Add action**. Enter a title; the default `TASK` type and the remaining
+fields can be changed as needed. The new action stays connected to the document
+and has its own lifecycle, independent of the document's other actions. Mark it
+done, remind yourself later, or choose **Won't do** as appropriate. OWL does not
+offer a way to detach an action into a standalone task outside OWL.
+
 Paperless remains the source of document metadata. Inbox saves refresh existing
 Action Queue snapshots immediately; external Paperless edits are picked up by
 the scheduled incremental reconciliation (every 15 minutes by default). This
