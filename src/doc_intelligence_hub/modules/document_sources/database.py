@@ -570,9 +570,7 @@ class SourceDatabase:
                 "waiting_monitoring_enabled",
                 "website_url",
                 "icon",
-            }.issubset(
-                source_columns
-            ):
+            }.issubset(source_columns):
                 self._connection.execute("BEGIN IMMEDIATE")
                 source_columns = {
                     row["name"]

@@ -456,13 +456,16 @@ def test_correspondent_linked_tag_is_suggested_without_automatic_application(
     mock_paperless.list_correspondents.return_value = [{"id": 1, "name": "UnitedHealth"}]
     assert client.post("/api/sources/sync").status_code == 200
     source = client.get("/api/sources/1").json()
-    linked = client.put("/api/sources/1/metadata", json={
-        "category": "Medical",
-        "category_tag_id": 2,
-        "website_url": None,
-        "icon": None,
-        "expected_updated_at": source["updated_at"],
-    })
+    linked = client.put(
+        "/api/sources/1/metadata",
+        json={
+            "category": "Medical",
+            "category_tag_id": 2,
+            "website_url": None,
+            "icon": None,
+            "expected_updated_at": source["updated_at"],
+        },
+    )
     assert linked.status_code == 200
 
     intake_review._taxonomy_cache = None
@@ -483,14 +486,16 @@ def test_correspondent_linked_tag_is_suggested_without_automatic_application(
     response = client.get("/api/intake/documents/42/suggestions?refresh=true")
 
     assert response.status_code == 200
-    assert response.json()["suggestions"] == [{
-        "field": "tags",
-        "source": "correspondent_category",
-        "id": 2,
-        "name": "Medical",
-        "color": None,
-        "colour": None,
-    }]
+    assert response.json()["suggestions"] == [
+        {
+            "field": "tags",
+            "source": "correspondent_category",
+            "id": 2,
+            "name": "Medical",
+            "color": None,
+            "colour": None,
+        }
+    ]
     assert mock_paperless.get_document.return_value["tags"] == [1]
     mock_paperless.update_document.assert_not_awaited()
 

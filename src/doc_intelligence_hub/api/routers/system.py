@@ -58,7 +58,11 @@ def _correspondent_category_tag_ids() -> list[int]:
         value = json.loads(get_triage_setting("correspondent_category_tag_ids", "[]") or "[]")
     except (TypeError, ValueError):
         return []
-    return value if isinstance(value, list) and all(type(item) is int and item > 0 for item in value) else []
+    return (
+        value
+        if isinstance(value, list) and all(type(item) is int and item > 0 for item in value)
+        else []
+    )
 
 
 @router.get("/correspondent-category-tags")

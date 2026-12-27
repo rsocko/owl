@@ -16,7 +16,9 @@ def test_correspondent_category_tag_settings_save_curated_ids_and_allow_all(clie
     all_tags = client.put("/api/correspondent-category-tags", json={"tag_ids": []})
     assert all_tags.status_code == 200
     assert all_tags.json()["tag_ids"] == []
-    assert client.put("/api/correspondent-category-tags", json={"tag_ids": [2, 2]}).status_code == 422
+    assert (
+        client.put("/api/correspondent-category-tags", json={"tag_ids": [2, 2]}).status_code == 422
+    )
     assert client.put("/api/correspondent-category-tags", json={"tag_ids": [99]}).status_code == 422
 
 

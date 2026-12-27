@@ -1209,9 +1209,7 @@ async def _suggestions_for_document(
                 or _utcnow_naive() - snapshot.fetched_at >= _SUGGESTION_CACHE_TTL,
             )
         if not force:
-            suggestions = _add_correspondent_category_tag(
-                [], document, taxonomies, category_tag_id
-            )
+            suggestions = _add_correspondent_category_tag([], document, taxonomies, category_tag_id)
             source_states = (
                 {"correspondent_category": {"available": True, "error": None}}
                 if suggestions
