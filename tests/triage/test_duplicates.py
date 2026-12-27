@@ -25,6 +25,7 @@ from doc_intelligence_hub.modules.triage.duplicates import (
     _score_title,
     _verify_primary_metadata,
     on_document_ingested,
+    scan_all_duplicates,
     score_documents,
 )
 from doc_intelligence_hub.modules.triage.relationships import (
@@ -345,6 +346,61 @@ class TestOnDocumentIngested:
         relationship = list_document_relationships(2, "outgoing")[0]
         assert relationship["target_document_id"] == 1
         assert relationship["priority_adjustment"] == 18
+
+    @patch("doc_intelligence_hub.modules.triage.duplicates.detect_duplicates")
+    @patch("doc_intelligence_hub.modules.triage.duplicates.get_document_metadata")
+    def test_payment_receipt_is_not_auto_linked_or_queued_as_duplicate(
+        self, mock_meta, mock_detect, db
+    ):
+        invoice = {
+            "document_id": 1,
+            "title": "Invoice 4826",
+            "provider": "Provider A",
+        }
+        receipt = {
+            "document_id": 2,
+            "title": "Payment receipt for invoice 4826",
+            "provider": "Provider A",
+        }
+        mock_meta.return_value = receipt
+        mock_detect.return_value = [
+            {
+                "doc_id": 1,
+                "similarity_score": 0.95,
+                "breakdown": {"invoice_number": 1.0},
+                "metadata": invoice,
+            }
+        ]
+        set_triage_setting("duplicate_auto_detect", "true")
+
+        result = on_document_ingested(2)
+
+        assert result["relationships_created"] == 0
+        assert result["pairs_created"] == 0
+        assert result["triage_items_created"] == 0
+        assert list_document_relationships(2) == []
+
+    def test_historical_scan_does_not_queue_payment_evidence_as_duplicate(self, db):
+        result = scan_all_duplicates(
+            documents=[
+                {
+                    "document_id": 1,
+                    "title": "Invoice 4826",
+                    "provider": "Provider A",
+                    "explicit_references": ["4826"],
+                },
+                {
+                    "document_id": 2,
+                    "title": "Payment receipt for invoice 4826",
+                    "provider": "Provider A",
+                    "explicit_references": ["4826"],
+                },
+            ]
+        )
+
+        assert result["pairs_found"] == 0
+        assert result["review_candidates"] == 0
+        assert result["relationships_created"] == 0
 
     @patch("doc_intelligence_hub.modules.triage.duplicates.detect_duplicates")
     @patch("doc_intelligence_hub.modules.triage.duplicates.get_document_metadata")

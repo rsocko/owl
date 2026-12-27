@@ -612,8 +612,9 @@ def test_relationship_candidates_classify_receipt_as_payment_evidence(client, mo
     assert recommendation["source_document_id"] == 77
     assert recommendation["target_document_id"] == 42
     assert recommendation["relationship_type"] == "supports"
-    assert recommendation["auto_create"] is True
+    assert recommendation["auto_create"] is False
     assert "payment_evidence" in recommendation["reason_codes"]
+    assert "possible_payment_receipt" in recommendation["reason_codes"]
 
 
 @pytest.mark.parametrize("stage", ["all", "references"])
@@ -1082,6 +1083,51 @@ def test_suggestions_rank_receipt_evidence_beyond_first_page(client, mock_paperl
         first["recommendation"]["reason_codes"]
     )
     assert response.json()["results_truncated"] is True
+
+
+@pytest.mark.parametrize(
+    ("current_title", "candidate_title"),
+    [("Invoice", "Payment receipt"), ("Payment receipt", "Invoice")],
+)
+def test_related_suggests_soft_invoice_receipt_evidence_without_auto_matching(
+    client, mock_paperless, current_title, candidate_title
+):
+    intake_review._taxonomy_cache = None
+    current = _document(
+        title=current_title,
+        created="2026-10-14",
+        custom_fields=[{"name": "Amount", "value": "82.45"}],
+    )
+    candidate = _document(
+        id=70,
+        title=candidate_title,
+        created="2026-10-20",
+        custom_fields=[{"name": "Amount", "value": "84"}],
+    )
+    mock_paperless.get_document.return_value = current
+    mock_paperless.list_documents.return_value = [candidate]
+
+    response = client.get("/api/intake/documents/42/relationship-candidates?stage=quick")
+
+    assert response.status_code == 200
+    suggestion = response.json()["candidates"][0]
+    assert suggestion["document"]["id"] == 70
+    assert suggestion["recommendation"]["relationship_type"] == "supports"
+    assert suggestion["recommendation"]["source_document_id"] == (
+        42 if current_title == "Payment receipt" else 70
+    )
+    assert suggestion["recommendation"]["target_document_id"] == (
+        70 if current_title == "Payment receipt" else 42
+    )
+    assert suggestion["recommendation"]["auto_create"] is False
+    assert {
+        "possible_payment_receipt",
+        "correspondent_match",
+        "amount_close",
+    } <= set(suggestion["recommendation"]["reason_codes"])
+    assert suggestion["payment_evidence_rank"] is not None
+    with get_triage_session() as session:
+        assert session.query(DocumentRelationship).count() == 0
 
 
 def test_payment_suggestions_rank_evidence_and_keep_older_documents_searchable(

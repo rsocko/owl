@@ -111,6 +111,27 @@ describe('document relationship UX', () => {
     expect(within(card).queryByLabelText('Match confidence 90 percent')).not.toBeInTheDocument();
   });
 
+  it('shows a near-amount invoice receipt as suggested payment evidence without linking it', async () => {
+    const paymentSuggestion = {
+      ...candidate(302),
+      document: { ...other(302), amount: '52', document_date: '2026-03-10' },
+      recommendation: {
+        ...candidate(302).recommendation,
+        relationship_type: 'supports' as const,
+        source_document_id: 302,
+        target_document_id: 101,
+        reason_codes: ['possible_payment_receipt', 'correspondent_match', 'amount_close'],
+      },
+    };
+    candidates.mockResolvedValue({ candidates: [paymentSuggestion] });
+    render(<DocumentRelationshipsPanel document={current} onToast={vi.fn()} />);
+
+    const card = (await screen.findByRole('button', { name: 'View Receipt 302' })).closest('article')!;
+    expect(within(card).getByText('Suggested payment evidence')).toBeInTheDocument();
+    expect(within(card).getByText('Similar amount')).toBeInTheDocument();
+    expect(create).not.toHaveBeenCalled();
+  });
+
   it('keeps active filters clearable after a refresh drops the collection below four items', async () => {
     linked.mockResolvedValue({ relationships: [relationship(201), relationship(202), relationship(203), relationship(204, 'Invoice')] });
     const { rerender } = render(<DocumentRelationshipsPanel document={current} onToast={vi.fn()} />);
