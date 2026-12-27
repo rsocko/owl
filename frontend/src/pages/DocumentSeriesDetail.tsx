@@ -8,6 +8,7 @@ import { SourceDocumentAmount, SourceDocumentInspector, SourceDocumentList } fro
 import DocumentComparisonDialog from '../components/document-workspace/DocumentComparisonDialog';
 import SeriesPeriodReview from '../components/document-workspace/SeriesPeriodReview';
 import SeriesTitlePreview from '../components/SeriesTitlePreview';
+import { SeriesIcon } from '../components/SeriesIcon';
 import { endpoints } from '../lib/api';
 import { useOcrIndicators } from '../hooks/useOcrIndicators';
 import { formatDate, humanize, seriesScheduleViews, type AcquisitionSource, type CoveragePeriodReview, type DocumentSeries, type SeriesDocumentAssignment, type SourceDocument } from '../lib/documentSources';
@@ -795,7 +796,7 @@ export default function DocumentSeriesDetail() {
         </label> : null}
       </nav>
       <header>
-        <div><h1>{series.name}</h1><p>{humanize(series.kind)} series · membership revision {series.membership_revision}</p></div>
+        <div><h1><SeriesIcon series={series} />{' '}{series.name}</h1><p>{humanize(series.kind)} series · membership revision {series.membership_revision}</p></div>
         <Link className="coverage-primary-link" to={`/coverage/series/${series.id}/settings`}>Series settings</Link>
       </header>
       <section className="series-review-prompts" aria-label="Series review actions">

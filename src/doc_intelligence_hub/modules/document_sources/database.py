@@ -99,6 +99,8 @@ CREATE TABLE IF NOT EXISTS document_series_v2 (
     name TEXT NOT NULL,
     kind TEXT NOT NULL,
     discriminator TEXT,
+    icon TEXT,
+    icon_image BLOB,
     paid_from_account_id TEXT,
     expected_payment_mode TEXT,
     schedule_json TEXT,
@@ -624,6 +626,8 @@ class SourceDatabase:
                 "paid_from_account_id",
                 "expected_payment_mode",
                 "schedule_json",
+                "icon",
+                "icon_image",
             }.issubset(series_columns):
                 if not self._connection.in_transaction:
                     self._connection.execute("BEGIN IMMEDIATE")
@@ -633,10 +637,16 @@ class SourceDatabase:
                         "PRAGMA table_info(document_series_v2)"
                     ).fetchall()
                 }
-                for column in ("paid_from_account_id", "expected_payment_mode", "schedule_json"):
+                for column in (
+                    "paid_from_account_id",
+                    "expected_payment_mode",
+                    "schedule_json",
+                    "icon",
+                    "icon_image",
+                ):
                     if column not in series_columns:
                         self._connection.execute(
-                            f"ALTER TABLE document_series_v2 ADD COLUMN {column} TEXT"
+                            f"ALTER TABLE document_series_v2 ADD COLUMN {column} {'BLOB' if column == 'icon_image' else 'TEXT'}"
                         )
             self._connection.commit()
             try:
@@ -2621,6 +2631,7 @@ class SourceDatabase:
             name=row["name"],
             kind=row["kind"],
             discriminator=row["discriminator"],
+            icon=row["icon"],
             paid_from_account_id=row["paid_from_account_id"],
             expected_payment_mode=row["expected_payment_mode"],
             schedule=schedule,
@@ -2710,14 +2721,25 @@ class SourceDatabase:
             if "expected_payment_mode" in update.model_fields_set
             else current.expected_payment_mode
         )
+        icon_changed = "icon" in update.model_fields_set
         membership_changed = (
             update.document_ids is not None and update.document_ids != current.document_ids
         )
         with self.connect() as conn:
+            if (
+                icon_changed
+                and update.icon == "upload"
+                and not conn.execute(
+                    "SELECT 1 FROM document_series_v2 WHERE deployment_id = ? AND id = ? AND icon_image IS NOT NULL",
+                    (self.deployment_id, series_id),
+                ).fetchone()
+            ):
+                raise ValueError("The uploaded icon is unavailable; reload the series.")
             conn.execute(
                 """UPDATE document_series_v2
                    SET name = ?, discriminator = ?, paid_from_account_id = ?,
-                       expected_payment_mode = ?,
+                       expected_payment_mode = ?, icon = CASE WHEN ? THEN ? ELSE icon END,
+                       icon_image = CASE WHEN ? AND (? IS NULL OR ? != 'upload') THEN NULL ELSE icon_image END,
                        membership_revision = membership_revision + ?,
                        updated_at = ?
                    WHERE deployment_id = ? AND id = ?""",
@@ -2726,6 +2748,11 @@ class SourceDatabase:
                     discriminator,
                     paid_from_account_id,
                     expected_payment_mode,
+                    icon_changed,
+                    update.icon,
+                    icon_changed,
+                    update.icon,
+                    update.icon,
                     int(membership_changed),
                     _now(),
                     self.deployment_id,
@@ -2758,6 +2785,36 @@ class SourceDatabase:
         result = self.get_series(series_id)
         assert result is not None
         return result
+
+    def save_series_icon(
+        self, series_id: str, expected_updated_at: datetime, image: bytes
+    ) -> DocumentSeries:
+        conn = self.connect()
+        with conn:
+            conn.execute("BEGIN IMMEDIATE")
+            current = self.get_series(series_id)
+            if current is None:
+                raise KeyError("document_series_not_found")
+            if current.updated_at != expected_updated_at:
+                raise ValueError("Series settings changed; reload them before uploading.")
+            conn.execute(
+                "UPDATE document_series_v2 SET icon = 'upload', icon_image = ?, updated_at = ? WHERE deployment_id = ? AND id = ?",
+                (image, _now(), self.deployment_id, series_id),
+            )
+        result = self.get_series(series_id)
+        assert result is not None
+        return result
+
+    def get_series_icon(self, series_id: str) -> bytes | None:
+        row = (
+            self.connect()
+            .execute(
+                "SELECT icon_image FROM document_series_v2 WHERE deployment_id = ? AND id = ? AND icon = 'upload'",
+                (self.deployment_id, series_id),
+            )
+            .fetchone()
+        )
+        return bytes(row["icon_image"]) if row and row["icon_image"] else None
 
     def add_series_members(self, series_id: str, document_ids: list[int]) -> DocumentSeries:
         result, _ = self.add_series_members_with_added(series_id, document_ids)
