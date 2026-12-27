@@ -5,7 +5,7 @@ import { Button, Toast } from '../components/ui';
 import { SourceDocumentInspector, SourceDocumentList } from '../components/SourceDocumentEvidence';
 import DocumentComparisonDialog from '../components/document-workspace/DocumentComparisonDialog';
 import { endpoints } from '../lib/api';
-import { humanize, type CoveragePeriodReview, type DocumentSeries, type SeriesDocumentAssignment, type SourceDocument } from '../lib/documentSources';
+import { formatDate, humanize, type CoveragePeriodReview, type DocumentSeries, type SeriesDocumentAssignment, type SourceDocument } from '../lib/documentSources';
 import '../styles/document-coverage.css';
 import '../styles/document-workspace-inbox.css';
 
@@ -15,12 +15,142 @@ function message(error: unknown): string {
 
 function coverageWindow(offset: number) {
   const now = new Date();
-  const first = new Date(now.getFullYear() - 1, now.getMonth() + offset * 12, 1);
-  const last = offset === 0
-    ? new Date(now.getFullYear(), now.getMonth() + 4, 0)
-    : new Date(first.getFullYear() + 1, first.getMonth(), 0);
+  const first = new Date(now.getFullYear(), Math.floor(now.getMonth() / 6) * 6 + offset * 6, 1);
+  const last = new Date(first.getFullYear(), first.getMonth() + 6, 0);
   const formatLocalDate = (date: Date) => `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
   return { today: formatLocalDate(now), start: formatLocalDate(first), end: formatLocalDate(last) };
+}
+
+function periodDocumentIds(period: CoveragePeriodReview) {
+  return Array.from(new Set([...period.period_document_ids, ...(period.fulfilled_document_id ? [period.fulfilled_document_id] : [])]));
+}
+
+function periodNeedsReview(period: CoveragePeriodReview) {
+  return period.state === 'unverified' || period.pending_document_id != null
+    || period.confirmation_review_required === true || periodDocumentIds(period).length > 1;
+}
+
+function periodStatusLabel(period: CoveragePeriodReview, migrationReviewRequired: boolean) {
+  if (migrationReviewRequired) return 'Unmonitored';
+  if (period.state === 'fulfilled') return 'Received';
+  if (period.state === 'fulfilled_late') return 'Received late';
+  return humanize(period.state);
+}
+
+function periodMonth(periodKey: string) {
+  const [year, month] = periodKey.split('-').map(Number);
+  return Number.isFinite(year) && Number.isFinite(month)
+    ? new Date(year, month - 1, 1).toLocaleDateString(undefined, { month: 'short' })
+    : periodKey;
+}
+
+function formatPeriodWindow(start: string, end: string) {
+  const startDate = new Date(`${start}T12:00:00`);
+  const endDate = new Date(`${end}T12:00:00`);
+  const startMonth = startDate.toLocaleDateString(undefined, { month: 'short' });
+  const endMonth = endDate.toLocaleDateString(undefined, { month: 'short' });
+  const year = endDate.getFullYear();
+  return startDate.getFullYear() === year
+    ? `${startMonth} – ${endMonth} ${year}`
+    : `${startMonth} ${startDate.getFullYear()} – ${endMonth} ${year}`;
+}
+
+type PeriodGroup =
+  | { kind: 'period'; period: CoveragePeriodReview }
+  | { kind: 'gap'; periods: CoveragePeriodReview[] };
+
+function groupPeriods(periods: CoveragePeriodReview[], matches: (period: CoveragePeriodReview) => boolean): PeriodGroup[] {
+  const groups: PeriodGroup[] = [];
+  periods.forEach((period) => {
+    if (matches(period)) {
+      groups.push({ kind: 'period', period });
+      return;
+    }
+    const last = groups.at(-1);
+    if (last?.kind === 'gap') last.periods.push(period);
+    else groups.push({ kind: 'gap', periods: [period] });
+  });
+  return groups;
+}
+
+function PeriodDetailsDialog({
+  period, seriesName, migrationReviewRequired, documents, onClose, onPreview, onCompare,
+}: {
+  period: CoveragePeriodReview;
+  seriesName: string;
+  migrationReviewRequired: boolean;
+  documents: SourceDocument[];
+  onClose: () => void;
+  onPreview: (document: SourceDocument) => void;
+  onCompare: (current: number, other: number) => void;
+}) {
+  const dialog = useRef<HTMLDialogElement>(null);
+  const ids = periodDocumentIds(period);
+  const comparisonBase = period.fulfilled_document_id ?? ids[0];
+  const comparisonOther = ids.find((id) => id !== comparisonBase);
+  const potentialId = period.pending_document_id;
+
+  useEffect(() => {
+    const element = dialog.current;
+    const previous = document.activeElement;
+    if (element && typeof element.showModal === 'function') element.showModal();
+    else if (element) element.open = true;
+    return () => {
+      if (element?.open && typeof element.close === 'function') element.close();
+      if (previous instanceof HTMLElement) previous.focus();
+    };
+  }, []);
+
+  const renderDocument = (id: number, role: string) => {
+    const sourceDocument = documents.find((item) => item.id === id);
+    const title = sourceDocument?.title ?? `Document #${id} unavailable`;
+    return (
+      <article className="series-period-evidence" key={`${role}:${id}`}>
+        {sourceDocument ? <button type="button" className="series-period-thumb" aria-label={`Preview ${title}`}
+          onClick={() => onPreview(sourceDocument)}>
+          <img src={endpoints.statements.documentThumb(String(id))} alt="" loading="lazy" />
+        </button> : null}
+        <div><strong>{title}</strong><small>{role} · Paperless #{id}</small></div>
+        {sourceDocument ? <Button size="sm" onClick={() => onPreview(sourceDocument)}>Preview</Button> : null}
+      </article>
+    );
+  };
+
+  return (
+    <dialog ref={dialog} className="series-period-dialog" aria-labelledby="series-period-dialog-title"
+      onCancel={(event) => { event.preventDefault(); onClose(); }}>
+      <header>
+        <div><h2 id="series-period-dialog-title">Period {period.period_key}</h2><p>{seriesName} · {period.schedule_name}</p></div>
+        <Button onClick={onClose}>Close</Button>
+      </header>
+      <div className="series-period-dialog-content">
+        <span className={`coverage-status ${period.state}`}>{periodStatusLabel(period, migrationReviewRequired)}</span>
+        {periodNeedsReview(period) ? <span className="coverage-status due_soon">Needs review</span> : null}
+        <p><strong>Expected window:</strong> {formatDate(period.due_start)} – {formatDate(period.due_end)}</p>
+        <h3>Document evidence</h3>
+        {ids.length || potentialId != null ? (
+          <div className="series-period-evidence-list">
+            {ids.map((id) => renderDocument(id, id === period.fulfilled_document_id
+              ? 'Current · primary'
+              : period.fulfilled_document_id != null ? 'Also assigned · not primary' : 'Associated · not confirmed as coverage'))}
+            {potentialId != null ? renderDocument(potentialId, 'Potential · not confirmed') : null}
+          </div>
+        ) : <p>No confirmed document currently covers this period.</p>}
+        {ids.length > 1 ? <p>Multiple documents are assigned. Compare them before deciding whether they overlap; this is not a duplicate finding.</p> : null}
+        {potentialId != null ? <p>The current match remains in place while this potential match is reviewed.</p> : null}
+        {period.confirmed_by_user ? <p>Receipt confirmed by you.</p> : null}
+        {period.confirmation_review_required ? <p>Confirmation evidence needs review.</p> : null}
+      </div>
+      <footer>
+        {comparisonBase != null && comparisonOther != null ? <Button onClick={() => onCompare(comparisonBase, comparisonOther)}>
+          Compare documents
+        </Button> : null}
+        {comparisonBase != null && potentialId != null && potentialId !== comparisonBase
+          ? <Button onClick={() => onCompare(comparisonBase, potentialId)}>Compare current with potential</Button> : null}
+        <Link to={`/coverage?occurrence=${encodeURIComponent(period.id)}`} onClick={onClose}>Open full period review in Coverage</Link>
+      </footer>
+    </dialog>
+  );
 }
 
 type Correction = {
@@ -55,6 +185,8 @@ export default function DocumentSeriesDetail() {
   const [search, setSearch] = useState('');
   const [visibleLimit, setVisibleLimit] = useState(20);
   const [preview, setPreview] = useState<SourceDocument | null>(null);
+  const [detailPeriod, setDetailPeriod] = useState<CoveragePeriodReview | null>(null);
+  const [selectedPeriodId, setSelectedPeriodId] = useState<string | null>(null);
   const [comparison, setComparison] = useState<{ current: number; other: number; currentLabel?: string } | null>(null);
   const [correctionPreview, setCorrectionPreview] = useState<CorrectionPreview | null>(null);
   const correctionPreviewRef = useRef<HTMLElement>(null);
@@ -101,6 +233,8 @@ export default function DocumentSeriesDetail() {
     setSelected([]);
     setAdding([]);
     setPreview(null);
+    setDetailPeriod(null);
+    setSelectedPeriodId(null);
     setComparison(null);
     setWindowOffset(0);
     setCorrectionPreview(null);
@@ -159,13 +293,19 @@ export default function DocumentSeriesDetail() {
       || (assignment.confirmed.length === 0 && (hasActivePolicy || assignment.legacy_period !== null));
     return needsReview ? [assignment] : [];
   });
-  const { start: windowStart, end: windowEnd } = coverageWindow(windowOffset);
+  const { today: evaluationDate, start: windowStart, end: windowEnd } = coverageWindow(windowOffset);
   const sortedPeriods = (periods ?? []).map((period) => series?.migration_review_required ? { ...period, state: 'unmonitored' as const } : period)
-    .sort((a, b) => b.due_start.localeCompare(a.due_start) || a.schedule_name.localeCompare(b.schedule_name));
-  const matchesPeriodFilter = (period: CoveragePeriodReview) => periodFilter === 'all'
+    .sort((a, b) => a.due_start.localeCompare(b.due_start) || a.schedule_name.localeCompare(b.schedule_name));
+  const matchesPeriodFilter = (period: CoveragePeriodReview) => {
+    const needsReview = periodNeedsReview(period);
+    return periodFilter === 'all'
     || (periodFilter === 'received' && (period.state === 'fulfilled' || period.state === 'fulfilled_late'))
     || (periodFilter === 'attention' && (period.state === 'missing' || period.state === 'due_soon' || period.state === 'unverified' || period.pending_document_id != null || period.confirmation_review_required))
+    || (periodFilter === 'review' && needsReview)
+    || (periodFilter === 'review_or_missing' && (period.state === 'missing' || needsReview))
     || period.state === periodFilter;
+  };
+  const timelineGroups = groupPeriods(sortedPeriods, matchesPeriodFilter);
 
   const addDocuments = async () => {
     if (!adding.length) return;
@@ -261,54 +401,130 @@ export default function DocumentSeriesDetail() {
       </section>
       <section className="series-coverage-periods" aria-label="Series coverage periods">
         <h2>Coverage timeline</h2>
-        <p>Showing {windowStart} through {windowEnd}. Open period details to review evidence and decisions; series membership does not confirm coverage.</p>
+        <p>Open a period to review evidence and decisions; series membership does not confirm coverage.</p>
         <Link to={`/document-views?correspondent=${series.source_correspondent_id}&series=${encodeURIComponent(series.id)}`}>View all documents in this series</Link>
         <div className="series-timeline-toolbar">
           <label className="series-timeline-filter">Show periods
             <select value={periodFilter} onChange={(event) => setPeriodFilter(event.target.value)}>
-              <option value="all">All periods</option><option value="attention">Needs attention</option><option value="missing">Missing</option><option value="upcoming">Upcoming</option><option value="received">Received</option><option value="skipped">Skipped</option>
+              <option value="all">All periods</option><option value="missing">Missing</option><option value="review">Needs review</option>
+              <option value="review_or_missing">Missing or needs review</option><option value="attention">Needs attention</option>
+              <option value="received">Received</option><option value="upcoming">Upcoming</option><option value="skipped">Skipped</option>
             </select>
           </label>
-          <div className="series-timeline-window"><Button onClick={() => setWindowOffset((value) => value - 1)}>Earlier periods</Button>
-            <Button disabled={windowOffset === 0} onClick={() => setWindowOffset((value) => value + 1)}>Later periods</Button></div>
         </div>
-        {periodError ? <p role="alert">Coverage unavailable: {periodError} <Button onClick={() => setPeriodRevision((value) => value + 1)}>Retry coverage</Button></p> : periods === null ? <p role="status">Loading coverage periods…</p> : periods.length === 0 ? <p>No evaluated periods in this window. A series without a schedule is valid.</p> :
-          <ol className="series-timeline">{sortedPeriods.map((period, index) => {
-            if (!matchesPeriodFilter(period)) {
-              if (index > 0 && !matchesPeriodFilter(sortedPeriods[index - 1])) return null;
-              let hidden = 1;
-              while (index + hidden < sortedPeriods.length && !matchesPeriodFilter(sortedPeriods[index + hidden])) hidden += 1;
-              return <li className="series-timeline-gap" key={`gap:${period.id}`}>{hidden} filtered period{hidden === 1 ? '' : 's'} hidden <button type="button" onClick={() => setPeriodFilter('all')}>Show all periods</button></li>;
-            }
-            const ids = Array.from(new Set([...period.period_document_ids, ...(period.fulfilled_document_id ? [period.fulfilled_document_id] : [])]));
-            const primary = period.fulfilled_document_id;
-            const potential = period.pending_document_id;
-            const comparisonBase = primary ?? ids[0];
-            return <li key={period.id}>
-              <Link to={`/coverage?occurrence=${encodeURIComponent(period.id)}`}>
-                <strong>{period.period_key}</strong><span>{period.schedule_name}</span><span className={`coverage-status ${period.state}`}>{humanize(period.state)}</span><span>{period.period_document_ids.length} associated document{period.period_document_ids.length === 1 ? '' : 's'}</span>
-              </Link>
-              {ids.map((id) => {
-                const document = documents.find((item) => item.id === id);
-                return <div className="series-timeline-document" key={id}>
-                  <span>{id === period.fulfilled_document_id ? 'Current' : 'Associated'} · {document?.title ?? `Document #${id} unavailable`}</span>
-                  {document ? <button type="button" onClick={() => setPreview(document)}>Preview {document.title}</button> : null}
-                  {comparisonBase != null && id !== comparisonBase ? <button type="button" onClick={() => setComparison({ current: comparisonBase, other: id, currentLabel: primary == null ? 'Associated' : undefined })}>{primary == null ? 'Compare documents' : 'Compare with current'}</button> : null}
-                </div>;
-              })}
-              {period.pending_document_id != null ? <div className="series-timeline-document">
-                <span>Potential · {documents.find((item) => item.id === period.pending_document_id)?.title ?? `Document #${period.pending_document_id}`}. This proposal is not confirmed.</span>
-                {documents.find((item) => item.id === period.pending_document_id) ? <button type="button" onClick={() => {
-                  const document = documents.find((item) => item.id === period.pending_document_id);
-                  if (document) setPreview(document);
-                }}>Preview potential document</button> : null}
-                {primary != null && potential != null && potential !== primary ? <button type="button" onClick={() => setComparison({ current: primary, other: potential })}>Compare potential with current</button> : null}
-              </div> : null}
-              {period.confirmed_by_user ? <p className="series-timeline-document">Receipt confirmed by you.</p> : null}
-              {period.confirmation_review_required ? <p className="series-timeline-document">Confirmation evidence needs review.</p> : null}
-              <Link className="series-period-details" to={`/coverage?occurrence=${encodeURIComponent(period.id)}`}>Period details</Link>
-            </li>;
-          })}</ol>}
+        <div className="series-timeline-shell">
+          <header className="series-timeline-header">
+            <div><strong>{formatPeriodWindow(windowStart, windowEnd)}</strong><br /><span>Evaluated {formatDate(evaluationDate)}</span></div>
+            <div className="series-timeline-window">
+              <Button onClick={() => setWindowOffset((value) => value - 1)}>Earlier periods</Button>
+              <Button disabled={windowOffset === 0} onClick={() => setWindowOffset((value) => value + 1)}>Later periods</Button>
+            </div>
+          </header>
+          {periodError ? <p role="alert">Coverage unavailable: {periodError} <Button onClick={() => setPeriodRevision((value) => value + 1)}>Retry coverage</Button></p>
+            : periods === null ? <p role="status">Loading coverage periods…</p>
+              : periods.length === 0 ? <p>No evaluated periods in this window. A series without a schedule is valid.</p> : <>
+                <ol className="series-timeline-track" aria-label="Coverage periods">
+                  {timelineGroups.map((group) => {
+                    if (group.kind === 'gap') {
+                      const first = group.periods[0].period_key;
+                      const last = group.periods[group.periods.length - 1].period_key;
+                      const label = `${group.periods.length} filtered period${group.periods.length === 1 ? '' : 's'}: ${periodMonth(first)}${first === last ? '' : ` – ${periodMonth(last)}`}`;
+                      return <li className="series-timeline-gap" key={`gap:${first}`}>
+                        <button type="button" aria-label={`${label}. Show all periods`} onClick={() => setPeriodFilter('all')}>
+                          <strong aria-hidden="true">···</strong><span>{label}</span>
+                        </button>
+                      </li>;
+                    }
+                    const { period } = group;
+                    const ids = periodDocumentIds(period);
+                    const reviewSummary = period.pending_document_id != null
+                      ? `${period.fulfilled_document_id != null ? '1 current · ' : ''}1 potential`
+                      : ids.length > 1 ? `${ids.length} assigned · review` : periodNeedsReview(period) ? 'Needs review' : null;
+                    const month = periodMonth(period.period_key);
+                    return <li key={period.id}>
+                      <button type="button" className={`series-timeline-marker ${period.state}`}
+                        aria-label={`${period.period_key}, ${periodStatusLabel(period, series.migration_review_required === true)}${reviewSummary ? `, ${reviewSummary}` : ''}`}
+                        aria-pressed={selectedPeriodId === period.id}
+                        onClick={() => {
+                          setSelectedPeriodId(period.id);
+                          const row = document.getElementById(`series-period-${encodeURIComponent(period.id)}`);
+                          row?.focus();
+                          row?.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+                        }}>
+                        <strong>{month}</strong><span>{periodStatusLabel(period, series.migration_review_required === true)}</span>
+                        {reviewSummary ? <span className="series-timeline-marker-review">{reviewSummary}</span> : null}
+                      </button>
+                    </li>;
+                  })}
+                </ol>
+                <ol className="series-period-list" aria-label="Period details">
+                  {timelineGroups.map((group) => {
+                    if (group.kind === 'gap') {
+                      const first = group.periods[0].period_key;
+                      const last = group.periods[group.periods.length - 1].period_key;
+                      return <li className="series-period-gap" key={`gap:${first}`}>
+                        {group.periods.length} filtered period{group.periods.length === 1 ? '' : 's'} ({first}{first === last ? '' : ` – ${last}`}) ·{' '}
+                        <button type="button" onClick={() => setPeriodFilter('all')}>Show all periods</button>
+                      </li>;
+                    }
+                    const { period } = group;
+                    const ids = periodDocumentIds(period);
+                    const comparisonBase = period.fulfilled_document_id ?? ids[0];
+                    const comparisonOther = ids.find((id) => id !== comparisonBase);
+                    const potentialId = period.pending_document_id;
+                    const review = periodNeedsReview(period);
+                    const linked = ids.map((id) => documents.find((item) => item.id === id));
+                    const potentialDocument = potentialId == null ? null : documents.find((item) => item.id === potentialId);
+                    return <li id={`series-period-${encodeURIComponent(period.id)}`} tabIndex={-1} key={period.id}>
+                      <div className="series-period-title">
+                        <strong>{period.period_key}</strong>
+                        <span className={`coverage-status ${period.state}`}>{periodStatusLabel(period, series.migration_review_required === true)}</span>
+                        {review ? <span className="coverage-status due_soon">Needs review</span> : null}
+                        <small>Expected {formatDate(period.due_start)} – {formatDate(period.due_end)}</small>
+                      </div>
+                      <div className="series-period-evidence-list">
+                        {ids.map((id, index) => {
+                          const sourceDocument = linked[index];
+                          const title = sourceDocument?.title ?? `Document #${id} unavailable`;
+                          const role = id === period.fulfilled_document_id ? 'Current · primary'
+                            : period.fulfilled_document_id != null ? 'Also assigned · not primary' : 'Associated · not confirmed as coverage';
+                          return <article className="series-period-evidence" key={id}>
+                            {sourceDocument ? <button type="button" className="series-period-thumb" aria-label={`Preview ${title}`}
+                              onClick={() => setPreview(sourceDocument)}>
+                              <img src={endpoints.statements.documentThumb(String(id))} alt="" loading="lazy" />
+                            </button> : null}
+                            <div><strong>{title}</strong><small>{role} · Paperless #{id}</small></div>
+                          </article>;
+                        })}
+                        {period.pending_document_id != null ? <article className="series-period-evidence">
+                          {potentialDocument ? <button type="button" className="series-period-thumb" aria-label={`Preview ${potentialDocument.title}`}
+                            onClick={() => setPreview(potentialDocument)}>
+                            <img src={endpoints.statements.documentThumb(String(potentialId))} alt="" loading="lazy" />
+                          </button> : null}
+                          <div><strong>{potentialDocument?.title ?? `Document #${potentialId} unavailable`}</strong>
+                            <small>Potential match · not confirmed · Paperless #{potentialId}</small></div>
+                        </article> : null}
+                        {!ids.length && period.pending_document_id == null ? <div className="series-period-empty">
+                          <strong>{period.state === 'upcoming' ? 'No document expected yet' : 'No confirmed document'}</strong>
+                          <small>Expected {formatDate(period.due_start)} – {formatDate(period.due_end)}</small>
+                        </div> : null}
+                        {ids.length > 1 ? <p className="series-period-evidence-note">Multiple documents are assigned; compare them before deciding whether they overlap. This is not a duplicate finding.</p> : null}
+                        {period.pending_document_id != null ? <p className="series-period-evidence-note">The current match remains in place while the potential match is reviewed.</p> : null}
+                      </div>
+                      <div className="series-period-actions">
+                        {comparisonBase != null && comparisonOther != null ? <Button size="sm" onClick={() => setComparison({
+                          current: comparisonBase, other: comparisonOther, currentLabel: period.fulfilled_document_id == null ? 'Associated' : undefined,
+                        })}>Compare documents</Button> : null}
+                        {comparisonBase != null && potentialId != null && potentialId !== comparisonBase
+                          ? <Button size="sm" aria-label="Compare potential with current" onClick={() => setComparison({ current: comparisonBase, other: potentialId })}>Compare with potential</Button> : null}
+                        <Button size="sm" aria-label={`Inspect period ${period.period_key}`} onClick={() => setDetailPeriod(period)}>Inspect period</Button>
+                      </div>
+                    </li>;
+                  })}
+                </ol>
+                <div className="series-timeline-legend">Status is shown in words and on the timeline. A series member does not automatically fulfill a period.</div>
+              </>}
+        </div>
       </section>
       <section id="members-period-review" tabIndex={-1} className="series-member-review" aria-labelledby="members-period-review-heading">
         <h2 id="members-period-review-heading">Members needing period review</h2>
@@ -455,6 +671,10 @@ export default function DocumentSeriesDetail() {
         </aside>
       </div>
       {toast ? <Toast message={toast} tone="success" onDismiss={() => setToast(null)} /> : null}
+      {detailPeriod ? <PeriodDetailsDialog period={detailPeriod} seriesName={series.name}
+        migrationReviewRequired={series.migration_review_required === true} documents={documents}
+        onClose={() => setDetailPeriod(null)} onPreview={(sourceDocument) => { setDetailPeriod(null); setPreview(sourceDocument); }}
+        onCompare={(current, other) => { setDetailPeriod(null); setComparison({ current, other }); }} /> : null}
       {preview ? <SourceDocumentInspector document={preview} documents={documents}
         onChange={setPreview} onClose={() => setPreview(null)} /> : null}
       {comparison ? <DocumentComparisonDialog documentId={comparison.current} otherId={comparison.other} currentLabel={comparison.currentLabel} onClose={() => setComparison(null)} /> : null}
