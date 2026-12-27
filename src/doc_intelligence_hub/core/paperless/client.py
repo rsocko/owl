@@ -913,6 +913,8 @@ class PaperlessClient:
         page_size: int,
         include_custom_fields: bool = True,
         document_ids: set[int] | None = None,
+        display_fields_by_type: dict[int, list[int]] | None = None,
+        display_fields_by_view: dict[int, list[int]] | None = None,
     ) -> dict[str, Any]:
         params: dict[str, Any] = {
             "page": page,
@@ -1062,13 +1064,25 @@ class PaperlessClient:
                 definitions = await self.list_custom_fields()
                 if not isinstance(definitions, list):
                     raise ValueError("Invalid custom field definitions")
-                names = {
+                aliases = {
                     item["id"]: display_names[item["name"].strip().casefold()]
                     for item in definitions
                     if isinstance(item, dict)
                     and isinstance(item.get("id"), int)
                     and isinstance(item.get("name"), str)
                     and item["name"].strip().casefold() in display_names
+                }
+                definitions_by_id = {
+                    item["id"]: item
+                    for item in definitions
+                    if isinstance(item, dict)
+                    and isinstance(item.get("id"), int)
+                    and isinstance(item.get("name"), str)
+                }
+                paid_field_ids = {
+                    field_id
+                    for field_id, definition in definitions_by_id.items()
+                    if definition["name"].strip().casefold() == "paid"
                 }
                 currency_definitions = {
                     item["id"]: item
@@ -1095,6 +1109,28 @@ class PaperlessClient:
                 }
                 for source, target in zip(result["results"], documents, strict=True):
                     fields = []
+                    configured_ids = (
+                        display_fields_by_view.get(saved_view)
+                        if saved_view is not None and saved_view in (display_fields_by_view or {})
+                        else None
+                    )
+                    if configured_ids is None:
+                        configured_ids = (display_fields_by_type or {}).get(
+                            source.get("document_type")
+                        )
+                    target["display_fields_configured"] = configured_ids is not None
+                    names = (
+                        {
+                            field_id: aliases.get(
+                                field_id, definitions_by_id[field_id]["name"].strip()
+                            )
+                            for field_id in configured_ids
+                            if field_id in definitions_by_id
+                        }
+                        if configured_ids is not None
+                        else aliases
+                    )
+                    names.update({field_id: "Paid" for field_id in paid_field_ids})
                     has_canonical_amount = any(
                         isinstance(field, dict)
                         and isinstance(field.get("field"), int)

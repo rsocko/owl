@@ -3,13 +3,18 @@ import { useCallback, useEffect, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { Button } from '../components/ui';
 import CoveredPeriodConventionSelect from '../components/CoveredPeriodConventionSelect';
+import SeriesIconSettings from '../components/SeriesIconSettings';
+import SeriesTimingSuggestion from '../components/SeriesTimingSuggestion';
 import { endpoints } from '../lib/api';
-import { CALENDAR_MONTHS, humanize, type AcquisitionSource, type DocumentExpectation, type DocumentSeries, type ExternalSignal, type SeriesSchedule } from '../lib/documentSources';
+import { CALENDAR_MONTHS, humanize, type AcquisitionSource, type DocumentExpectation, type DocumentSeries, type ExternalSignal, type SeriesSchedule, type SourceDocument } from '../lib/documentSources';
+import { suggestSeriesTiming } from '../lib/seriesTiming';
 import './SeriesSettings.css';
 
 type SettingsData = {
   series: DocumentSeries;
   acquisitionSources: AcquisitionSource[];
+  documents: SourceDocument[];
+  documentHistoryUnavailable: boolean;
 };
 type CalendarRule = NonNullable<DocumentExpectation['calendar_rule']> & {
   expected_month?: number | null;
@@ -39,10 +44,17 @@ export default function SeriesSettings() {
         const allSeries = await endpoints.documentSources.series() as DocumentSeries[];
         const series = allSeries.find((item) => item.id === seriesId);
         if (!series) throw new Error('This series could not be found. Return to Document Coverage or retry.');
-        const acquisitionSources = await endpoints.documentSources.acquisitionSources() as AcquisitionSource[];
+        const [acquisitionSources, documentHistory] = await Promise.all([
+          endpoints.documentSources.acquisitionSources() as Promise<AcquisitionSource[]>,
+          (endpoints.documentSources.documents(series.source_correspondent_id) as Promise<SourceDocument[]>)
+            .then((documents) => ({ documents, unavailable: false }))
+            .catch(() => ({ documents: [] as SourceDocument[], unavailable: true })),
+        ]);
         if (active) setData({
           series,
           acquisitionSources,
+          documents: documentHistory.documents,
+          documentHistoryUnavailable: documentHistory.unavailable,
         });
       } catch (requestError) {
         if (active) setError(errorMessage(requestError));
@@ -87,21 +99,23 @@ export default function SeriesSettings() {
             </nav>
             <div className="series-settings-content">
               <GeneralSettings series={data.series} saving={seriesSaving} setSaving={setSeriesSaving} onSaved={(series) => setData((current) => current && { ...current, series })} />
+              <SeriesIconSettings series={data.series} saving={seriesSaving} setSaving={setSeriesSaving} onSaved={updateSaved} onReload={() => setAttempt((value) => value + 1)} />
               <PaymentSettings series={data.series} saving={seriesSaving} setSaving={setSeriesSaving} onSaved={(series) => setData((current) => current && { ...current, series })} />
               <div className="series-settings-intro" id="series-schedules">
                 <h2>Monitoring and recognition</h2>
                 <p>Changes apply to this series; document membership and history are not changed.</p>
+                {data.documentHistoryUnavailable ? <p className="series-settings-warning">Timing suggestions are unavailable because document history could not be loaded. Existing settings are unaffected.</p> : null}
               </div>
               {data.series.migration_review_required ? <MigrationReview series={data.series} onSaved={updateSaved} /> : null}
               {!data.series.schedule ? (
                 <section className="series-settings-state">
                   <h2>No schedule configured</h2>
                   <p>This series has no schedule yet. You can configure monitoring without changing its documents.</p>
-                  <CreateSchedule series={data.series} onSaved={updateSaved} />
+                  <CreateSchedule series={data.series} documents={data.documents} onSaved={updateSaved} />
                 </section>
               ) : (
                 <div className="series-settings-list">
-                  <ScheduleEditor series={data.series} schedule={data.series.schedule} acquisitionSources={data.acquisitionSources} onSaved={updateSaved} />
+                  <ScheduleEditor series={data.series} schedule={data.series.schedule} acquisitionSources={data.acquisitionSources} documents={data.documents} onSaved={updateSaved} />
                 </div>
               )}
             </div>
@@ -149,15 +163,20 @@ function MigrationReview({ series, onSaved }: { series: DocumentSeries; onSaved:
   </section>;
 }
 
-function CreateSchedule({ series, onSaved }: { series: DocumentSeries; onSaved: (series: DocumentSeries) => void }) {
+function CreateSchedule({ series, documents, onSaved }: { series: DocumentSeries; documents: SourceDocument[]; onSaved: (series: DocumentSeries) => void }) {
   const [mode, setMode] = useState<'recurring' | 'one_off' | 'irregular'>('recurring');
   const [frequency, setFrequency] = useState<'monthly' | 'quarterly' | 'annual'>('monthly');
   const [day, setDay] = useState('1');
+  const [grace, setGrace] = useState('0');
   const [anchor, setAnchor] = useState('');
   const [dueStart, setDueStart] = useState('');
   const [dueEnd, setDueEnd] = useState('');
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
+  const timingSuggestion = suggestSeriesTiming(
+    documents.filter((document) => series.document_ids.includes(document.id)),
+    frequency,
+  );
   const save = async (event: React.FormEvent) => {
     event.preventDefault();
     setSaving(true);
@@ -167,6 +186,7 @@ function CreateSchedule({ series, onSaved }: { series: DocumentSeries; onSaved: 
         expectation_mode: mode,
         status: 'confirmed',
         monitoring_mode: 'none',
+        grace_period_days: Number(grace),
         evidence: { source: 'user' },
         ...(mode === 'recurring' ? {
           cadence: {
@@ -194,6 +214,7 @@ function CreateSchedule({ series, onSaved }: { series: DocumentSeries; onSaved: 
           <option value="monthly">Monthly</option><option value="quarterly">Quarterly</option><option value="annual">Annual</option>
         </select></label>
         <label>Expected near day<input type="number" min="1" max="31" required value={day} onChange={(event) => setDay(event.target.value)} /></label>
+        <label>Schedule grace period (days)<input type="number" min="0" max="365" required value={grace} onChange={(event) => setGrace(event.target.value)} /></label>
         {frequency !== 'monthly' ? <label>First due month<select required value={anchor} onChange={(event) => setAnchor(event.target.value)}>
           <option value="">Choose a month</option>{CALENDAR_MONTHS.map((month, index) => <option key={month} value={index + 1}>{month}</option>)}
         </select></label> : null}
@@ -202,6 +223,14 @@ function CreateSchedule({ series, onSaved }: { series: DocumentSeries; onSaved: 
         <label>Due window ends<input type="date" required value={dueEnd} min={dueStart || undefined} onChange={(event) => setDueEnd(event.target.value)} /></label>
       </> : null}
     </div>
+    {mode === 'recurring' && timingSuggestion ? <SeriesTimingSuggestion
+      key={`${frequency}-${timingSuggestion.expectedDay}-${timingSuggestion.graceDays}-${timingSuggestion.periodCount}-${timingSuggestion.observedTo}`}
+      suggestion={timingSuggestion}
+      onApply={() => {
+        setDay(String(timingSuggestion.expectedDay));
+        setGrace(String(timingSuggestion.graceDays));
+      }}
+    /> : null}
     <p>Monitoring starts off. You can review and enable it after saving.</p>
     {error ? <p role="alert">Could not create the schedule: {error}</p> : null}
     <Button type="submit" disabled={saving}>Create schedule</Button>
@@ -325,10 +354,11 @@ function PaymentSettings({ series, saving, setSaving, onSaved }: SeriesFormProps
   );
 }
 
-function ScheduleEditor({ series, schedule, acquisitionSources, onSaved }: {
+function ScheduleEditor({ series, schedule, acquisitionSources, documents, onSaved }: {
   series: DocumentSeries;
   schedule: SeriesSchedule;
   acquisitionSources: AcquisitionSource[];
+  documents: SourceDocument[];
   onSaved: (saved: DocumentSeries) => void;
 }) {
   const [draft, setDraft] = useState(schedule);
@@ -369,6 +399,14 @@ function ScheduleEditor({ series, schedule, acquisitionSources, onSaved }: {
     }
   };
   const cadence = draft.cadence;
+  const timingSuggestion = cadence
+    ? suggestSeriesTiming(documents.filter((document) => series.document_ids.includes(document.id)), cadence.frequency)
+    : null;
+  const timingMateriallyChanged = Boolean(timingSuggestion && cadence && (
+    cadence.expected_day == null
+    || Math.abs(timingSuggestion.expectedDay - cadence.expected_day) >= 3
+    || Math.abs(timingSuggestion.graceDays - draft.grace_period_days) >= 3
+  ));
   const rule = draft.fulfillment_rule;
   const calendar = draft.calendar_rule as CalendarRule | null | undefined;
   const specialCalendar = Boolean(calendar && ['annual_month', 'tax_year', 'quarter'].includes(calendar.rule_type));
@@ -437,6 +475,15 @@ function ScheduleEditor({ series, schedule, acquisitionSources, onSaved }: {
                 {CALENDAR_MONTHS.map((month, index) => <option key={month} value={index + 1}>{month}</option>)}
               </select></label> : null}
             </> : null}
+            {timingMateriallyChanged && timingSuggestion && cadence ? <SeriesTimingSuggestion
+              key={`${cadence.frequency}-${timingSuggestion.expectedDay}-${timingSuggestion.graceDays}-${timingSuggestion.periodCount}-${timingSuggestion.observedTo}`}
+              suggestion={timingSuggestion}
+              applyNote="Applying sets cadence grace to 0 and copies the observed variation into schedule grace."
+              onApply={() => update({
+                cadence: { ...cadence, expected_day: timingSuggestion.expectedDay, grace_period_days: 0 },
+                grace_period_days: timingSuggestion.graceDays,
+              })}
+            /> : null}
             {cadence ? <p>Only recurring occurrences with due dates on or after the start date and on or before the end date are evaluated.</p> : null}
             {calendar?.rule_type === 'one_off' ? <>
               <label>Due window starts<input type="date" required max={calendar.due_end ?? undefined} value={calendar.due_start ?? ''} onChange={(event) => update({ calendar_rule: { ...calendar, due_start: event.target.value || null } })} /></label>
@@ -484,7 +531,7 @@ function ScheduleEditor({ series, schedule, acquisitionSources, onSaved }: {
           <div className="series-settings-fields">
             <CoveredPeriodConventionSelect value={draft.covered_period_convention ?? ''} onChange={(value) => update({ covered_period_convention: value })} />
           </div>
-          <p>For a monthly schedule, January 12–February 11 can be labeled January by its start or February by its end. Without a recorded convention, choose a period for each document. Suggestions never confirm a match.</p>
+          <p>This optional choice applies only to a separately entered covered date range, not the document date. For a monthly schedule, January 12–February 11 can be labeled January by its start or February by its end. Suggestions never confirm a match.</p>
           <p>Period confirmation checks this schedule’s recognition requirements. Known tag or document-type conflicts need an explicit override. A document must already belong to this series before its period can be confirmed, regardless of the series matching setting.</p>
           {rule ? <div className="series-settings-checks">
             <label><input type="checkbox" checked={rule.match_series} onChange={(event) => update({ fulfillment_rule: { ...rule, match_series: event.target.checked } })} /> Record series recognition requirement</label>

@@ -1229,7 +1229,15 @@ def test_dismiss_date_period_suggestion_is_scoped_and_persistent(
     assert assignments[0]["dismissed_period_suggestions"] == ["2026-01"]
     assert assignments[1]["dismissed_period_suggestions"] == []
     assert assignments[0]["confirmed"] == []
+    quarter = f"{base}/members/2/period-suggestions/2026-Q1/dismiss"
+    assert client.post(quarter).status_code == 200
+    assert client.post(quarter).status_code == 200
+    assert client.get(f"{base}/assignments").json()[1]["dismissed_period_suggestions"] == [
+        "2026-Q1"
+    ]
     assert client.post(f"{base}/members/2/period-suggestions/2026-13/dismiss").status_code == 409
+    assert client.post(f"{base}/members/2/period-suggestions/2026-Q5/dismiss").status_code == 409
+    assert client.post(f"{base}/members/2/period-suggestions/0000-Q1/dismiss").status_code == 409
     assert client.post(f"{base}/members/3/period-suggestions/2026-01/dismiss").status_code == 404
     assert (
         client.post("/api/series/unknown/members/1/period-suggestions/2026-01/dismiss").status_code
@@ -4325,6 +4333,68 @@ def test_custom_icon_upload_is_validated_scoped_and_removed_with_icon(
     assert client.get(url).status_code == 404
 
 
+def test_series_icons_are_independent_validated_and_persisted(
+    client, app, mock_paperless, tmp_path
+) -> None:
+    _configure_database(app, tmp_path)
+    mock_paperless.list_correspondents.return_value = [{"id": 42, "name": "Example"}]
+    client.post("/api/sources/sync")
+    payload = {"source_correspondent_id": 42, "name": "Mortgage", "kind": "statement"}
+    first = client.post("/api/series", json=payload).json()
+    second = client.post("/api/series", json={**payload, "name": "Card"}).json()
+    url = f"/api/series/{first['id']}/custom-icon"
+    assert first["icon"] is None
+    assert (
+        client.patch(
+            f"/api/series/{first['id']}", json={"icon": "https://example.com/a"}
+        ).status_code
+        == 422
+    )
+    assert client.patch(f"/api/series/{first['id']}", json={"icon": "upload"}).status_code == 409
+    selected = client.patch(f"/api/series/{first['id']}", json={"icon": "lucide:house@#123456"})
+    assert selected.status_code == 200 and selected.json()["icon"] == "lucide:house@#123456"
+    query = {"expected_updated_at": selected.json()["updated_at"]}
+    image = io.BytesIO()
+    Image.new("RGB", (4, 4), "red").save(image, format="PNG")
+    assert client.put(url, params=query, content=b"<svg/>").status_code == 422
+    assert client.put(url, params=query, content=b"x" * (1024 * 1024 + 1)).status_code == 413
+    saved = client.put(url, params=query, content=image.getvalue())
+    assert saved.status_code == 200 and saved.json()["icon"] == "upload"
+    response = client.get(url)
+    assert response.status_code == 200 and response.headers["content-type"] == "image/png"
+    assert response.headers["x-content-type-options"] == "nosniff"
+    assert client.put(url, params=query, content=image.getvalue()).status_code == 409
+    assert client.get(f"/api/series/{second['id']}/custom-icon").status_code == 404
+    assert client.get("/api/sources/42/custom-icon").status_code == 404
+    assert (
+        client.patch(f"/api/series/{first['id']}", json={"name": "Home"}).json()["icon"] == "upload"
+    )
+    assert client.get(url).content == response.content
+    listed = {item["id"]: item for item in client.get("/api/series").json()}
+    assert listed[first["id"]]["icon"] == "upload" and listed[second["id"]]["icon"] is None
+    assert client.patch(f"/api/series/{first['id']}", json={"icon": None}).json()["icon"] is None
+    assert client.get(url).status_code == 404
+
+
+def test_series_icon_columns_are_added_to_existing_database(tmp_path) -> None:
+    path = tmp_path / "series-icon-upgrade.sqlite"
+    original = SourceDatabase(path, "deployment")
+    conn = original.connect()
+    with conn:
+        conn.execute("ALTER TABLE document_series_v2 DROP COLUMN icon")
+        conn.execute("ALTER TABLE document_series_v2 DROP COLUMN icon_image")
+    original.close()
+    reopened = SourceDatabase(path, "deployment")
+    try:
+        columns = {
+            row["name"]
+            for row in reopened.connect().execute("PRAGMA table_info(document_series_v2)")
+        }
+        assert {"icon", "icon_image"} <= columns
+    finally:
+        reopened.close()
+
+
 @pytest.mark.parametrize("kind", ["truncated", "animated", "dimensions", "gif"])
 def test_custom_icon_rejects_unsafe_or_unsupported_images(
     client, app, mock_paperless, tmp_path, kind
@@ -4985,11 +5055,13 @@ def test_category_migrates_existing_source_without_losing_review_data(tmp_path) 
     db.close()
     with sqlite3.connect(path) as connection:
         connection.execute("ALTER TABLE document_sources DROP COLUMN category")
+        connection.execute("ALTER TABLE document_sources DROP COLUMN category_tag_id")
     db = SourceDatabase(path, "deployment-a")
     try:
         source = db.get_source(42)
         assert source is not None
         assert source.category is None
+        assert source.category_tag_id is None
         assert source.current_name == "Existing"
         assert source.reopen_reasons == ["new_source"]
         db.update_source_category(42, SourceCategoryUpdate(category="Utilities"))
@@ -5015,6 +5087,7 @@ def test_correspondent_metadata_is_local_validated_and_rejects_stale_updates(
     mock_paperless.reset_mock()
     payload = {
         "category": "Financial",
+        "category_tag_id": 2,
         "website_url": "https://example.test/",
         "icon": "lucide:landmark",
         "expected_updated_at": before["updated_at"],
@@ -5024,6 +5097,13 @@ def test_correspondent_metadata_is_local_validated_and_rejects_stale_updates(
     assert saved.json()["website_url"] == "https://example.test/"
     assert saved.json()["icon"] == "lucide:landmark"
     assert saved.json()["category"] == "Financial"
+    assert saved.json()["category_tag_id"] == 2
+    legacy_payload = {key: value for key, value in payload.items() if key != "category_tag_id"}
+    legacy_payload["expected_updated_at"] = saved.json()["updated_at"]
+    legacy_saved = client.put("/api/sources/42/metadata", json=legacy_payload)
+    assert legacy_saved.status_code == 200
+    assert legacy_saved.json()["category_tag_id"] == 2
+    saved = legacy_saved
     stale = client.put("/api/sources/42/metadata", json={**payload, "category": "Other"})
     assert stale.status_code == 409
     assert client.get("/api/sources/42").json()["category"] == "Financial"
