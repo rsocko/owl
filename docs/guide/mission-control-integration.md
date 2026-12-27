@@ -303,8 +303,14 @@ ingestion must use `action_ready` as its sole trust gate.
 | `action_ready` | boolean | `true` only when OWL trusts the action and critical details are present |
 | `review_state` | `ready \| needs_review \| resolved_no_action` | Human-readable readiness lifecycle |
 | `needs_review_url` | string or null | OWL deep link `#/needs-review?type=action_classification&item={id}` for the current review item |
+| `action_url` | string | OWL action link `#/actions/{id}` using the durable OWL action ID |
 | `recommended_cta` | object or null | `{id, label, url?: string|null, phone?: string|null, metadata?: object}`; fields are additive and must not be narrowed |
 | `source_actions` | array | OWL-owned mutations available for this item |
+
+Mission Control can link action IDs in sync history by appending `#/actions/{id}`
+to the configured browser-facing OWL URL, or by resolving `action_url` against
+that URL. The link opens the action's current queue or review view. Deleted or
+otherwise unavailable actions show an explanation and a link back to the queue.
 
 The default response does **not** include uncertain not-ready items. It does
 include dismissed, `not_an_action`, and superseded terminal records needed to

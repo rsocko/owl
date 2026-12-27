@@ -1,6 +1,7 @@
 import { useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { Button } from '../components/ui';
+import { SeriesIcon } from '../components/SeriesIcon';
 import { Status } from './Correspondents';
 import { humanize } from '../lib/documentSources';
 import { needsScheduleReview, seriesHealth, useCorrespondentData } from '../lib/correspondentWorkspace';
@@ -57,7 +58,7 @@ export default function SeriesList() {
         {rows.map(({ series, source, sourceName, periods }) => {
           const memberReview = memberReviews.get(series.id);
           return <article className="correspondents-row" key={series.id}>
-          <div><Link className="correspondents-name" to={`/coverage/series/${encodeURIComponent(series.id)}`}>{series.name}</Link>
+          <div><SeriesIcon series={series} />{' '}<Link className="correspondents-name" to={`/coverage/series/${encodeURIComponent(series.id)}`}>{series.name}</Link>
             <p><Link to={`/correspondents-home/${series.source_correspondent_id}`}>{sourceName}</Link> · {humanize(series.kind)} · {series.document_ids.length} member{series.document_ids.length === 1 ? '' : 's'}</p>
             <div className="correspondents-series-health">{source ? seriesHealth(source, series, periods, coverageError).map((label) => <span className={`correspondents-status ${label.tone}`} key={label.text}>{label.text}</span>) : <span>Correspondent unavailable</span>}</div>
             {series.migration_review_required ? <p>Series migration needs review before coverage monitoring can resume.</p> : null}
