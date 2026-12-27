@@ -45,8 +45,8 @@ OpenAI-compatible JSON chat completions. OWL sends the same empty Bifrost MCP
 filters used for check extraction, but gateways can ignore these headers.
 **Before enabling**, verify that the configured gateway actually honors these
 filters and does not inject or execute MCP tools; otherwise do not enable the
-pilot. For Docker Compose, pass the opt-in variable into the OWL service's
-environment; setting it only on the host does not necessarily pass it through.
+pilot. For Docker Compose, set the opt-in variable in the environment or
+`.env` file and recreate the OWL container.
 
 Restrict OWL and its database to a trusted network or authenticated reverse
 proxy. Investigation endpoints do not authenticate individual users. Paperless
