@@ -186,6 +186,8 @@ describe('mobile triage', () => {
     await waitFor(() => expect(screen.getByLabelText('Recurring series')).toHaveValue('s1'));
     fireEvent.click(screen.getByRole('button', { name: 'Add to series' }));
     await waitFor(() => expect(mocks.addSeriesMembers).toHaveBeenCalledWith('s1', [1, 2]));
+    expect(await screen.findByRole('link', { name: 'Review titles in this series' }))
+      .toHaveAttribute('href', '/coverage/series/s1');
     expect(mocks.link).not.toHaveBeenCalled();
   });
 

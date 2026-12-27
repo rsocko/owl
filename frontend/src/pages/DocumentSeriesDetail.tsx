@@ -4,8 +4,9 @@ import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { Button, Toast } from '../components/ui';
 import { SourceDocumentInspector, SourceDocumentList } from '../components/SourceDocumentEvidence';
 import DocumentComparisonDialog from '../components/document-workspace/DocumentComparisonDialog';
+import SeriesTitlePreview from '../components/SeriesTitlePreview';
 import { endpoints } from '../lib/api';
-import { formatDate, humanize, type CoveragePeriodReview, type DocumentSeries, type SeriesDocumentAssignment, type SourceDocument } from '../lib/documentSources';
+import { formatDate, humanize, seriesScheduleViews, type CoveragePeriodReview, type DocumentSeries, type SeriesDocumentAssignment, type SourceDocument } from '../lib/documentSources';
 import '../styles/document-coverage.css';
 import '../styles/document-workspace-inbox.css';
 
@@ -175,6 +176,7 @@ export default function DocumentSeriesDetail() {
   const { seriesId = '' } = useParams();
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
+  const titleReview = searchParams.get('titleReview') === '1';
   const [series, setSeries] = useState<DocumentSeries | null>(null);
   const [allSeries, setAllSeries] = useState<DocumentSeries[]>([]);
   const [selected, setSelected] = useState<number[]>([]);
@@ -190,6 +192,8 @@ export default function DocumentSeriesDetail() {
   const [comparison, setComparison] = useState<{ current: number; other: number; currentLabel?: string } | null>(null);
   const [correctionPreview, setCorrectionPreview] = useState<CorrectionPreview | null>(null);
   const correctionPreviewRef = useRef<HTMLElement>(null);
+  const titleReviewRef = useRef<HTMLElement>(null);
+  const [offerTitleReview, setOfferTitleReview] = useState(false);
   const [resolutions, setResolutions] = useState<Record<string, 'unmatch' | 'move'>>({});
   const [documentsLoading, setDocumentsLoading] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -227,6 +231,13 @@ export default function DocumentSeriesDetail() {
       if (revision === loadRevision.current) setDocumentsLoading(false);
     }
   }, [seriesId]);
+  useEffect(() => {
+    if (series && titleReview) {
+      titleReviewRef.current?.scrollIntoView?.({ block: 'start' });
+      titleReviewRef.current?.focus();
+    }
+  }, [series, titleReview]);
+  useEffect(() => { setOfferTitleReview(false); }, [seriesId]);
   useEffect(() => {
     setSeries(null);
     setDocuments([]);
@@ -312,9 +323,10 @@ export default function DocumentSeriesDetail() {
     setBusy(true);
     setError(null);
     try {
-      await endpoints.documentSources.addSeriesMembers(seriesId, adding);
+      const updated = await endpoints.documentSources.addSeriesMembers(seriesId, adding);
       setAdding([]);
-      setToast('Selected documents added. Existing members and expectation policy were preserved.');
+      setOfferTitleReview(true);
+      setToast(`Selected documents added. ${updated?.title_addition?.message ?? 'Titles were not changed.'}`);
       await load();
       setPeriodRevision((value) => value + 1);
     } catch (requestError) {
@@ -398,6 +410,18 @@ export default function DocumentSeriesDetail() {
           target?.scrollIntoView();
         }}>{assignmentError || assignments === null ? 'Member period review'
           : `${membersNeedingPeriodReview.length} series member${membersNeedingPeriodReview.length === 1 ? ' needs' : 's need'} period review${unknownAssignmentIds.length ? ` · ${unknownAssignmentIds.length} assignment${unknownAssignmentIds.length === 1 ? '' : 's'} unknown` : ''}`}</a></p>
+      </section>
+      <section ref={titleReviewRef} tabIndex={-1} className="series-policy-boundary" aria-label="Document title conventions">
+        <h2>Document titles</h2>
+        <p>The title convention belongs to this series. Saving it does not rename existing documents.</p>
+        {titleReview && (!series.schedule || series.schedule.status !== 'confirmed' || series.schedule.expectation_mode === 'not_expected' || !series.schedule.title_convention) &&
+          <p role="alert">This title convention is no longer available. Refresh Needs Review.</p>}
+        {series.migration_review_required && <p role="alert">Complete the series migration review before reviewing titles.</p>}
+        {!series.migration_review_required && seriesScheduleViews([series]).filter((schedule) => schedule.status === 'confirmed' && schedule.expectation_mode !== 'not_expected' && schedule.title_convention).map((schedule) =>
+          <SeriesTitlePreview key={`${schedule.id}:${schedule.updated_at}:${schedule.title_convention?.template}:${series.membership_revision}`}
+            schedule={schedule} documents={documents} memberCount={series.document_ids.length} onPreview={setPreview} autoOpen={titleReview} />)}
+        {!series.schedule || series.schedule.status !== 'confirmed' || series.schedule.expectation_mode === 'not_expected' || !series.schedule.title_convention ?
+          <p>No confirmed schedule has a title convention. Review Series settings to configure one.</p> : null}
       </section>
       <section className="series-coverage-periods" aria-label="Series coverage periods">
         <h2>Coverage timeline</h2>
@@ -652,6 +676,12 @@ export default function DocumentSeriesDetail() {
             {!documentsLoading && !matches.length ? <p>No unassigned documents match. Change the search or review another series to move its members.</p> : null}
             <Button variant="primary" disabled={busy || documentsLoading || !adding.length}
               onClick={() => void addDocuments()}>Add {adding.length || ''} selected documents</Button>
+            {offerTitleReview ? <p role="status">
+              <button type="button" className="coverage-text-link" onClick={() => {
+                titleReviewRef.current?.scrollIntoView?.({ behavior: 'smooth', block: 'start' });
+                titleReviewRef.current?.focus();
+              }}>Review titles in this series</button>
+            </p> : null}
           </section>
         </section>
         <aside>

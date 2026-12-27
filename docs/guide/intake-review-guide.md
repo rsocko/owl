@@ -78,7 +78,8 @@ periods and their states. A possible match to the document-date month is only
 a hint: check the document's covered dates and the schedule before choosing
 and confirming a period. A suggested series must be confirmed before a period
 can be assigned. Recent document links show series members, not coverage status.
-If a series has multiple schedules, choose the expectation to review.
+Each series has at most one schedule; resolve any migration review before
+relying on its schedule.
 
 The workspace keeps the live document date, correspondent, and document type
 visible above the preview. The right panel contains:

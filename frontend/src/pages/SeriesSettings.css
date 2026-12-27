@@ -29,6 +29,10 @@
 .series-settings-fields input, .series-settings-fields select, .series-settings-fields textarea { width: 100%; min-width: 0; padding: .6rem; border: 1px solid var(--border); border-radius: .45rem; color: var(--text); background: var(--card); font: inherit; }
 .series-settings-checks { display: grid; gap: .6rem; font-size: .85rem; }
 .series-settings-checks label { display: flex; align-items: center; gap: .5rem; }
+.series-settings-title-fields { margin-top: .75rem; font-size: .8rem; }
+.series-settings-title-fields summary { cursor: pointer; font-weight: 700; }
+.series-settings-title-fields dl { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: .35rem .75rem; }
+.series-settings-title-fields dd { margin: 0; color: var(--text-muted); }
 .series-settings-record { margin-top: 1rem; padding-top: 1rem; border-top: 1px solid var(--border); }
 .series-settings-record summary { cursor: pointer; font-size: .85rem; font-weight: 700; }
 .series-settings-record p { font-size: .8rem; }

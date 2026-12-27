@@ -229,6 +229,66 @@ a period in Coverage to inspect evidence and confirm it. Series membership
 alone is not a period confirmation. A series filter cannot be saved as a
 Paperless view because Paperless does not store OWL series membership.
 
+On a series page, **Document titles** shows conventions from confirmed
+schedules. **Preview title differences** compares current and proposed titles
+side by side. Select the documents to change, and edit a proposed title when
+needed. Unselected drafts remain visible but are not applied. The review reports
+unavailable members and requires one confirmed schedule period when the
+convention uses it. Applying changes writes only titles to Paperless and requires
+Paperless writes to be enabled. Changing a title may also change the stored
+filename if the Paperless storage path uses the title.
+
+An edited title, including the current title, is recorded as an accepted
+variation after a successful review. You can reopen it for review later; changes
+to relevant evidence, convention, title, or membership can also invalidate
+the acceptance. By default, adding a series member does not rename it.
+
+In Series settings, add, edit or remove a schedule's convention and expand
+**Available placeholders** to see the fields the current renderer supports.
+Saving settings does not rename documents. You can explicitly opt in to
+automatic title updates when newly confirmed members join a series. OWL only
+updates titles with complete, unambiguous evidence and Paperless writes enabled;
+membership remains saved if a title cannot be checked or changed.
+Under **Tag-derived placeholders**, name a binding such as `form`, enter its
+parent tag path (for example `Tax Form`), and use `{tag_form}` in the template.
+Choose either the descendant's leaf name (`W-2`) or its full tag path
+(`Tax Form: W-2`). Each binding requires exactly one assigned descendant tag;
+none or multiple require review. Tag names included in titles can also appear in
+downloads and storage paths.
+
+For documents that are not in a series, use **Settings → Documents &
+automation → Document naming rules** to create a rule for a correspondent, a
+Paperless document type, tag, or a combination. All specified conditions must
+match; a tag condition can require an exact tag or any descendant under a
+selected parent (not the parent itself). Available fields are `{document_date}`,
+`{correspondent}`, `{document_type}`, and named tag placeholders. In Inbox,
+OWL checks the current metadata draft and offers a complete, unambiguous
+suggestion. Choosing it changes the draft only; save or file to write it.
+Manual title edits are never replaced unless you choose the suggestion.
+Use **Review matching titles** on a rule to compare current and proposed titles
+for existing documents, one page of up to 100 at a time. The scope count is a
+Paperless page count before tag and precedence checks, not a count of matches.
+Click a current title
+to preview the document, or click a proposed title to edit it. A custom title
+(including the current title) becomes an accepted variation, which can later
+be reopened. Apply or discard page edits before moving to another page.
+
+A confirmed series convention takes precedence; Inbox links to series title
+review instead of applying a broader suggestion. Otherwise a more-specific
+matching rule wins; overlapping rules without a clear winner require review.
+If a required value is missing or ambiguous, OWL asks for review instead of
+guessing. A manual-only pattern has no matching conditions and is excluded from
+Inbox suggestions. Choose **Choose documents**, select one or more documents,
+and review the titles to apply it once—even for series members. It does not
+assign a pattern or save accepted variations; other conventions still apply.
+Needs Review checks enabled series conventions and matching rules when opened.
+Title findings are grouped by series or rule at low priority; open a group to
+review the current titles, or defer it for later. Accepted variations are not
+flagged. Use **Refresh title checks** to scan again; a warning means some
+checks could not finish and should be retried. Disable these checks per
+convention in its settings. Manual-only patterns are not scanned, and reusable
+rules do not automatically rename documents.
+
 Use **Sync Paperless** in the Correspondents directory. Review correspondent
 decisions and possible series in the workspace, and edit supported schedule
 settings from the series. Confirm suggested schedules or reactivate retired

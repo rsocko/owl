@@ -301,7 +301,13 @@ export const endpoints = {
     previewSeriesCorrection: (seriesId: string, body: unknown) => api.post(`/api/series/${seriesId}/correction/preview`, body),
     applySeriesCorrection: (seriesId: string, body: unknown) => api.post(`/api/series/${seriesId}/correction/apply`, body),
     addSeriesMembers: (seriesId: string, documentIds: number[]) =>
-      api.post(`/api/series/${seriesId}/members`, { document_ids: documentIds }),
+      api.post<import('./documentSources').DocumentSeries>(`/api/series/${seriesId}/members`, { document_ids: documentIds }),
+    previewTitleReview: (seriesId: string) =>
+      api.post(`/api/series/${encodeURIComponent(seriesId)}/title-review`),
+    applyTitleReview: (seriesId: string, body: unknown) =>
+      api.post(`/api/series/${encodeURIComponent(seriesId)}/title-apply`, body),
+    reopenTitleException: (seriesId: string, documentId: number) =>
+      api.delete(`/api/series/${encodeURIComponent(seriesId)}/title-exceptions/${documentId}`),
     externalSignals: (activeOnly = true) =>
       api.get(`/api/external-signals?active_only=${activeOnly}`),
     setExternalSignalRelationship: (signalId: string, body: unknown) =>
@@ -717,6 +723,7 @@ export const endpoints = {
       api.post<{ affected: number }>('/api/triage/queue/bulk-confirm-threshold', body),
     stats: () => api.get('/api/triage/stats'),
     populate: () => api.post('/api/triage/queue/populate'),
+    scanNaming: () => api.post<{ items_created: number; incomplete_groups: number }>('/api/triage/queue/naming-scan'),
     orphans: {
       findMatch: (id: string) => api.post(`/api/triage/orphans/${id}/find-match`),
       defer: (id: string) => api.post(`/api/triage/orphans/${id}/defer`),

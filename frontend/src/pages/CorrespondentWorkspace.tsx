@@ -129,6 +129,7 @@ export default function CorrespondentWorkspace() {
   const [preview, setPreview] = useState<SourceDocument | null>(null);
   const [analysisMessage, setAnalysisMessage] = useState<string | null>(null);
   const [periodHandoff, setPeriodHandoff] = useState<{ sourceId: number; documentIds: number[]; seriesId: string } | null>(null);
+  const [titleHandoff, setTitleHandoff] = useState<{ sourceId: number; seriesId: string } | null>(null);
   const [unassignedOpen, setUnassignedOpen] = useState(false);
   const [lifecycleMessage, setLifecycleMessage] = useState<string | null>(null);
   const [activityState, setActivityState] = useState<{ sourceId: number; activity: Activity | null; error: string | null } | null>(null);
@@ -165,6 +166,7 @@ export default function CorrespondentWorkspace() {
   useEffect(() => {
     setAnalysisMessage(null);
     setPeriodHandoff(null);
+    setTitleHandoff(null);
     setSettingsOpen(false);
   }, [sourceId]);
 
@@ -372,7 +374,7 @@ export default function CorrespondentWorkspace() {
               <summary>Documents not assigned to a series</summary>
               {unassignedOpen ? documentsLoading || documentsSourceId !== sourceId ? <p role="status">Loading documents…</p> : documentsError ? <p>Documents are unavailable; retry in Recent documents.</p> :
                 <UnassignedDocuments key={sourceId} correspondentId={sourceId} documents={currentDocuments} series={series} onPreview={setPreview}
-                  onChanged={(saved, documentIds, seriesId) => { setUnassignedOpen(false); setAnalysisMessage(saved ? 'Documents assigned to the series. Membership does not confirm a period.' : null); setPeriodHandoff(saved && documentIds && seriesId ? { sourceId, documentIds, seriesId } : null); retry(); }} /> : null}
+                  onChanged={(saved, documentIds, seriesId, titleMessage) => { setUnassignedOpen(false); setAnalysisMessage(saved ? `Documents assigned to the series. Membership does not confirm a period. ${titleMessage ?? 'Titles were not changed.'}` : null); setPeriodHandoff(saved && documentIds && seriesId ? { sourceId, documentIds, seriesId } : null); setTitleHandoff(saved && seriesId ? { sourceId, seriesId } : null); retry(); }} /> : null}
             </details>
           </section>
           <section className="correspondent-recent" aria-label="Recent documents">
@@ -387,10 +389,11 @@ export default function CorrespondentWorkspace() {
               <CorrespondentAnalysis key={sourceId} correspondentId={sourceId} documents={orderedDocuments} series={series} onPreview={setPreview}
                 suggestionRequest={suggestionRequest?.sourceId === sourceId ? suggestionRequest : null}
                 onAnalysisUpdated={() => setAnalysisRevision((value) => value + 1)}
-                onSaved={(message) => { setPeriodHandoff(null); setAnalysisMessage(message); setAnalysisRevision((value) => value + 1); retry(); }} />}
+                onSaved={(message, seriesId) => { setPeriodHandoff(null); setTitleHandoff(seriesId ? { sourceId, seriesId } : null); setAnalysisMessage(message); setAnalysisRevision((value) => value + 1); retry(); }} />}
           </details>
           {analysisMessage ? <div className="correspondents-notice" role="status">{analysisMessage}
             {periodHandoff?.sourceId === sourceId ? <ul>{periodHandoff.documentIds.map((id) => <li key={id}><Link to={`/document-views/${id}?tab=related`}>Review period for {currentDocuments.find((item) => item.id === id)?.title ?? `document #${id}`}</Link></li>)}</ul> : null}
+            {titleHandoff?.sourceId === sourceId ? <Link to={`/coverage/series/${encodeURIComponent(titleHandoff.seriesId)}`}>Review titles in this series</Link> : null}
           </div> : null}
         </div>
         <aside className="correspondent-workspace-context" aria-label="Correspondent context">

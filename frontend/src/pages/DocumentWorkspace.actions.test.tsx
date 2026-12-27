@@ -408,6 +408,8 @@ describe('DocumentWorkspace actions mode', () => {
     expect(await screen.findByRole('link', { name: 'Monthly letters' })).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Confirm membership in Monthly letters' }));
     await waitFor(() => expect(confirmSeriesSuggestionMock).toHaveBeenCalledWith(404, 's1', 'reviewed-evidence'));
+    expect(await screen.findByRole('link', { name: 'Review titles in Monthly letters' }))
+      .toHaveAttribute('href', '#/coverage/series/s1');
   });
 
   it('protects unsaved TODO action edits when opening Related', async () => {

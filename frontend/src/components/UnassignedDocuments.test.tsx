@@ -38,6 +38,7 @@ beforeEach(() => {
 
 describe('Unassigned document review', () => {
   it('previews and assigns unassigned documents without confirming a period', async () => {
+    mocks.add.mockResolvedValue({ title_addition: { message: 'Automatically renamed 1 document.' } });
     const { onChanged, onPreview } = renderReview();
     const checkbox = await screen.findByRole('checkbox', { name: 'Select Notice' });
     expect(screen.queryByRole('checkbox', { name: 'Select Reviewed statement' })).not.toBeInTheDocument();
@@ -47,7 +48,7 @@ describe('Unassigned document review', () => {
     fireEvent.change(screen.getByLabelText('Assign selected to'), { target: { value: 's1' } });
     fireEvent.click(screen.getByRole('button', { name: 'Assign selected' }));
     await waitFor(() => expect(mocks.add).toHaveBeenCalledWith('s1', [2]));
-    expect(onChanged).toHaveBeenCalledWith(true, [2], 's1');
+    expect(onChanged).toHaveBeenCalledWith(true, [2], 's1', 'Automatically renamed 1 document.');
     expect(mocks.post).not.toHaveBeenCalled();
   });
 
@@ -109,7 +110,7 @@ describe('Unassigned document review', () => {
     expect(onPreview).toHaveBeenCalledWith(documents[0]);
     fireEvent.click(screen.getByRole('button', { name: 'Confirm membership' }));
     await waitFor(() => expect(mocks.confirm).toHaveBeenCalledWith(2, 's1', 'reviewed-evidence'));
-    expect(onChanged).toHaveBeenCalledWith(true, [2], 's1');
+    expect(onChanged).toHaveBeenCalledWith(true, [2], 's1', 'Titles were not changed.');
     expect(mocks.add).not.toHaveBeenCalled();
   });
 

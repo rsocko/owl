@@ -3,6 +3,7 @@ from __future__ import annotations
 import hashlib
 import hmac
 import json
+import re
 from datetime import date
 from string import Formatter
 
@@ -15,6 +16,7 @@ from doc_intelligence_hub.modules.statements.correspondent_models import (
     PolicyPatchOperation,
     PolicyViolationCode,
     PolicyViolationPreview,
+    TitleConvention,
 )
 from doc_intelligence_hub.modules.statements.models import DocumentRecord
 
@@ -61,6 +63,46 @@ def evaluate_expectation_policy(
     )
 
 
+def evaluate_expectation_titles(
+    expectation: DocumentExpectation,
+    correspondent_name: str,
+    documents: list[DocumentRecord],
+    *,
+    tag_names: dict[int, str],
+    document_type_names: dict[int, str],
+    confirmed_periods: dict[int, str],
+    preview_signing_key: str | None = None,
+) -> ExpectationPolicyPreview:
+    """Preview title changes without proposing or assuming metadata corrections."""
+    if expectation.status != "confirmed" or expectation.expectation_mode == "not_expected":
+        raise ValueError("Only confirmed, expected schedules can be evaluated")
+    findings: list[PolicyViolationPreview] = []
+    compliant = 0
+    for document in sorted(documents, key=lambda item: item.id):
+        period = confirmed_periods.get(document.id)
+        finding = _evaluate_document(
+            expectation,
+            correspondent_name,
+            document,
+            tag_names=tag_names,
+            document_type_names=document_type_names,
+            series_document={"period_label": period} if period else {},
+            preview_signing_key=preview_signing_key,
+            title_only=True,
+        )
+        if finding is None:
+            compliant += 1
+        else:
+            findings.append(finding)
+    return ExpectationPolicyPreview(
+        expectation_id=expectation.id,
+        correspondent_id=expectation.correspondent_id,
+        matched_document_count=len(documents),
+        compliant_document_count=compliant,
+        findings=findings,
+    )
+
+
 def _evaluate_document(
     expectation: DocumentExpectation,
     correspondent_name: str,
@@ -70,32 +112,35 @@ def _evaluate_document(
     document_type_names: dict[int, str],
     series_document: dict | None,
     preview_signing_key: str | None,
+    title_only: bool = False,
 ) -> PolicyViolationPreview | None:
     policy = expectation.metadata_policy
     current_tags = set(document.tag_ids)
     violations: list[PolicyViolationCode] = []
     unresolved: list[PolicyViolationCode] = []
 
-    missing_all = set(policy.all_of) - current_tags
+    missing_all = set() if title_only else set(policy.all_of) - current_tags
     if missing_all:
         violations.append("missing_all_of")
-    missing_any = bool(policy.any_of and not (set(policy.any_of) & current_tags))
+    missing_any = bool(not title_only and policy.any_of and not (set(policy.any_of) & current_tags))
     if missing_any:
         violations.append("missing_any_of")
-    forbidden = set(policy.none_of) & current_tags
+    forbidden = set() if title_only else set(policy.none_of) & current_tags
     if forbidden:
         violations.append("forbidden_tags")
 
-    proposed_tag_set = current_tags | set(policy.all_of)
+    proposed_tag_set = current_tags if title_only else current_tags | set(policy.all_of)
     if missing_any and len(policy.any_of) == 1:
         proposed_tag_set.add(policy.any_of[0])
-    proposed_tag_set -= set(policy.none_of)
+    if not title_only:
+        proposed_tag_set -= set(policy.none_of)
     proposed_tags = sorted(proposed_tag_set)
     if missing_any and not (set(policy.any_of) & proposed_tag_set):
         unresolved.append("missing_any_of")
     proposed_type = document.document_type_id
     if (
-        policy.required_document_type_id is not None
+        not title_only
+        and policy.required_document_type_id is not None
         and document.document_type_id != policy.required_document_type_id
     ):
         violations.append("wrong_document_type")
@@ -111,6 +156,8 @@ def _evaluate_document(
             tag_names,
             series_document,
             proposed_tags,
+            document_type_names,
+            proposed_type,
         )
         missing_title_fields = _required_missing_fields(
             expectation.title_convention.template, values
@@ -180,17 +227,47 @@ def _title_values(
     tag_names: dict[int, str],
     series_document: dict | None,
     proposed_tag_ids: list[int],
+    document_type_names: dict[int, str],
+    proposed_type: int | None,
 ) -> dict[str, str | date | None]:
     period = _document_period(document, expectation, series_document)
     subject = _subject_from_any_of(expectation.metadata_policy.any_of, proposed_tag_ids, tag_names)
-    return {
+    values = {
         "correspondent": correspondent_name,
         "series": expectation.series_discriminator,
         "kind": expectation.kind.replace("_", " ").title(),
+        "document_type": document_type_names.get(proposed_type) if proposed_type else None,
         "period": period,
         "document_date": document.created,
         "subject": subject,
     }
+    if expectation.title_convention:
+        values.update(title_tag_values(expectation.title_convention, proposed_tag_ids, tag_names))
+    return values
+
+
+def title_tag_values(
+    convention: TitleConvention, tag_ids: list[int], tag_names: dict[int, str]
+) -> dict[str, str | None]:
+    values: dict[str, str | None] = {}
+    for binding in convention.tag_bindings:
+        parent = _tag_path(binding.parent)
+        matches = []
+        for tag_id in set(tag_ids):
+            name = tag_names.get(tag_id)
+            if not name:
+                continue
+            path = _tag_path(name)
+            if len(path) > len(parent) and [part.casefold() for part in path[: len(parent)]] == [
+                part.casefold() for part in parent
+            ]:
+                matches.append(name if binding.mode == "full_path" else path[-1])
+        values[f"tag_{binding.name}"] = matches[0] if len(matches) == 1 else None
+    return values
+
+
+def _tag_path(name: str) -> list[str]:
+    return [part.strip() for part in re.split(r"::|:|/|>|›", name) if part.strip()]
 
 
 def _document_period(

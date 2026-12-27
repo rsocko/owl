@@ -52,6 +52,7 @@ export default function MobileTriage() {
   const [dirty, setDirty] = useState(false);
   const locked = busy || childBusy;
   const [notice, setNotice] = useState('');
+  const [titleReviewSeriesId, setTitleReviewSeriesId] = useState<string | null>(null);
   const [undoDismissal, setUndoDismissal] = useState<{ key: string; documentId: number; otherId: number } | null>(null);
   const [paymentUndo, setPaymentUndo] = useState<PaymentDismissalUndo | null>(null);
   const request = useRef(0);
@@ -103,10 +104,11 @@ export default function MobileTriage() {
     ))
     : [], [data, inbox, scope, filter, skipped, decided]);
   const item = available[0];
-  const handled = (key: string, text: string, dismissal?: { documentId: number; otherId: number }) => {
+  const handled = (key: string, text: string, dismissal?: { documentId: number; otherId: number }, seriesId?: string) => {
     setDecided((current) => new Set(current).add(key));
     setUndoDismissal(dismissal ? { key, ...dismissal } : null);
     setNotice(text);
+    setTitleReviewSeriesId(seriesId ?? null);
     void loadQueue();
   };
   const undo = async () => {
@@ -121,6 +123,7 @@ export default function MobileTriage() {
         return next;
       });
       setUndoDismissal(null);
+      setTitleReviewSeriesId(null);
       setNotice('Suggestion restored.');
       await loadQueue();
     } catch (reason) { setError(`Suggestion could not be restored: ${message(reason)}`); }
@@ -139,6 +142,7 @@ export default function MobileTriage() {
       });
       setPaymentUndo(null);
       setPaymentDecisions((current) => Math.max(0, current - 1));
+      setTitleReviewSeriesId(null);
       setNotice('Transaction suggestion restored.');
       await loadQueue();
     } catch (reason) { setError(`Transaction dismissal could not be undone: ${message(reason)}`); }
@@ -150,6 +154,7 @@ export default function MobileTriage() {
     setError('');
     try {
       await endpoints.actionQueue.updateAction(String(action.id), { version: action.version, ...documentActionMutation(draft, action) });
+      setTitleReviewSeriesId(null);
       setNotice('Action details saved.');
       await loadQueue();
     } catch (reason) { setError(`Action could not be saved: ${message(reason)}`); }
@@ -189,14 +194,14 @@ export default function MobileTriage() {
         </div>
         {error ? <div className="mobile-triage-alert" role="alert">{error} <button type="button" onClick={() => void loadQueue()}>Retry</button></div> : null}
         {inboxError && scope === 'all' ? <div className="mobile-triage-alert" role="alert">{inboxError} <button type="button" onClick={() => void loadInbox(inboxLoaded ? inboxCursor : null)}>Retry</button></div> : null}
-        {notice ? <div className="mobile-triage-notice" role="status">{notice} {undoDismissal ? <button type="button" disabled={locked || dirty} onClick={() => void undo()}>Undo dismissal</button> : null}</div> : null}
+        {notice ? <div className="mobile-triage-notice" role="status">{notice} {undoDismissal ? <button type="button" disabled={locked || dirty} onClick={() => void undo()}>Undo dismissal</button> : null}{titleReviewSeriesId ? <> <Link to={`/coverage/series/${encodeURIComponent(titleReviewSeriesId)}`}>Review titles in this series</Link></> : null}</div> : null}
         {paymentUndo ? <div className="mobile-triage-notice" role="status">{paymentUndo.all ? 'Transaction suggestions dismissed.' : 'Transaction dismissed.'} <button type="button" disabled={locked || dirty} onClick={() => void undoPayment()}>Undo</button></div> : null}
         {dirty ? <p className="mobile-triage-hint">Save action changes before moving to another card.</p> : null}
         {data?.prefetch_failures || data?.inbox_prefetch_failed ? <p className="mobile-triage-hint">Some background relationship or duplicate checks failed. Existing suggestions may be out of date.</p> : null}
         {data?.prefetch_attempts === 0 && !data.inbox_prefetch_failed ? <p className="mobile-triage-hint">Background discovery has not run yet. Suggestions can appear after the scheduled job runs.</p> : null}
         <div className="mobile-triage-count">{loading ? 'Loading review queue…' : `${available.length} ${available.length === 1 ? 'card' : 'cards'} available`}{scope === 'all' && inboxCursor ? ' · more Inbox items available' : ''}</div>
         {item?.kind === 'related' ? (
-          <RelatedCard key={item.key} suggestion={item.suggestion} busy={busy} setBusy={setBusy} onPreview={setPreview} onHandled={(text, dismissal) => handled(item.key, text, dismissal)} />
+          <RelatedCard key={item.key} suggestion={item.suggestion} busy={busy} setBusy={setBusy} onPreview={setPreview} onHandled={(text, dismissal, seriesId) => handled(item.key, text, dismissal, seriesId)} />
         ) : item?.kind === 'payment' || item?.kind === 'action' ? (
           <ActionCard key={item.key} item={item} busy={locked} dirty={dirty} allowChecks={scope === 'all'} onBusyChange={setChildBusy} onPaymentDecision={() => setPaymentDecisions((current) => current + 1)} onPaymentDismissal={setPaymentUndo} onDirtyChange={setDirty} onPreview={setPreview} onSave={saveAction} onStatus={setActionStatus} onRefresh={loadQueue} />
         ) : item?.kind === 'inbox' ? (
@@ -212,7 +217,7 @@ export default function MobileTriage() {
         ) : scope === 'all' && inboxLoading ? <p role="status">Loading Inbox…</p> : !loading && data ? (
           <section className="mobile-triage-empty"><CheckCircle2 size={28} /><h2>Nothing ready</h2><p>{skipped.size ? 'Skipped cards are set aside for this session.' : scope === 'ready' ? 'No stored evidence is available for review right now.' : 'No cards are available in this view.'}</p>{scope === 'ready' ? <button type="button" onClick={() => setScope('all')}>View all items</button> : null}</section>
         ) : null}
-        {item ? <button className="mobile-triage-skip" type="button" disabled={locked || dirty} onClick={() => { setSkipped((current) => new Set(current).add(item.key)); setNotice('Skipped for this session.'); }}>Skip for now</button> : null}
+        {item ? <button className="mobile-triage-skip" type="button" disabled={locked || dirty} onClick={() => { setSkipped((current) => new Set(current).add(item.key)); setTitleReviewSeriesId(null); setNotice('Skipped for this session.'); }}>Skip for now</button> : null}
         {scope === 'all' && inboxCursor ? <button className="mobile-triage-load-more" type="button" disabled={inboxLoading || locked || dirty} onClick={() => void loadInbox(inboxCursor)}>{inboxLoading ? 'Loading Inbox…' : 'Load more Inbox items'}</button> : null}
         {skipped.size ? <button className="mobile-triage-restore" type="button" disabled={locked || dirty} onClick={() => setSkipped(new Set())}>Show skipped cards</button> : null}
       </div>
@@ -230,7 +235,7 @@ function RelatedCard({ suggestion, busy, setBusy, onPreview, onHandled }: {
   busy: boolean;
   setBusy: (busy: boolean) => void;
   onPreview: (document: Preview) => void;
-  onHandled: (text: string, dismissal?: { documentId: number; otherId: number }) => void;
+  onHandled: (text: string, dismissal?: { documentId: number; otherId: number }, seriesId?: string) => void;
 }) {
   const { document, candidate } = suggestion;
   const recommendation = candidate.recommendation;
@@ -283,7 +288,7 @@ function RelatedCard({ suggestion, busy, setBusy, onPreview, onHandled }: {
       if (relationshipType === 'series_membership') {
         if (!seriesId || alreadyInSeries) return;
         const updated = await endpoints.documentSources.addSeriesMembers(seriesId, [document.id, candidate.document.id]) as DocumentSeries;
-        onHandled(`Added both documents to ${updated.name}.`);
+        onHandled(`Added both documents to ${updated.name}. ${updated.title_addition?.message ?? 'Titles were not changed.'}`, undefined, updated.id);
         return;
       }
       const inferredType = selectedType === null && relationshipType === 'related'

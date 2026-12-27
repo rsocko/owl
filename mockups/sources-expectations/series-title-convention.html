@@ -1,0 +1,534 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Series document titles · OWL design prototype</title>
+  <style>
+    :root{font:15px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;color:#202c3c;background:#f4f6f9;--ink:#202c3c;--muted:#526174;--line:#d8e0e9;--blue:#176ca4;--blue-soft:#eaf4fb;--green:#196541;--green-soft:#eaf6ef;--amber:#80500d;--amber-soft:#fff7e8}
+    *{box-sizing:border-box}body{margin:0}button,input,select{font:inherit;color:inherit}button,select,input[type=text]{border:1px solid #b8c6d5;border-radius:6px;background:#fff;min-height:36px;padding:7px 12px}button{cursor:pointer}button:hover:not(:disabled){background:#edf4fa}button:disabled{opacity:.55;cursor:not-allowed}button:focus-visible,input:focus-visible,select:focus-visible,a:focus-visible,summary:focus-visible{outline:3px solid #4891c5;outline-offset:3px}input[type=checkbox],input[type=radio]{accent-color:#176ca4}a{color:var(--blue);text-underline-offset:3px}h1,h2,h3,p{margin:0}h1{font-size:25px;letter-spacing:-.025em}h2{font-size:18px}h3{font-size:15px}p{color:var(--muted)}[hidden]{display:none!important}.prototype{background:#25384b;color:#fff;padding:9px 24px;display:flex;justify-content:space-between;gap:12px;font-size:12px}.prototype a{color:#fff}.prototype span{color:#d8e7f2}.topnav{background:#fff;border-bottom:1px solid var(--line);display:flex;align-items:center;gap:36px;padding:14px 24px}.brand{font-weight:800;font-size:20px;letter-spacing:-.03em}.brand small{font-size:11px;font-weight:500;letter-spacing:0;color:var(--muted);margin-left:7px}.nav-links{display:flex;gap:22px;color:var(--muted);font-size:13px;font-weight:600}.nav-links .active{color:var(--blue)}main{max-width:1160px;margin:auto;padding:22px 24px 56px}.back{font-size:13px}.page-head{display:flex;justify-content:space-between;align-items:start;gap:16px;margin:12px 0 18px}.page-head p{font-size:13px;margin-top:3px}.button,.primary{font-weight:650;font-size:13px}.primary{background:var(--blue);border-color:var(--blue);color:#fff}.primary:hover:not(:disabled){background:#125a8b}.tabs{display:flex;gap:22px;border-bottom:1px solid var(--line);overflow:auto}.tabs button{border:0;border-bottom:3px solid transparent;border-radius:0;padding:11px 1px;min-height:0;background:transparent;color:var(--muted);font-size:13px;font-weight:650;white-space:nowrap}.tabs button[aria-selected=true]{border-bottom-color:var(--blue);color:var(--blue)}.workspace{display:grid;grid-template-columns:minmax(0,1fr) 265px;gap:18px;align-items:start;margin-top:18px}.panel{background:#fff;border:1px solid var(--line);border-radius:8px;padding:20px;min-width:0}.panel+.panel{margin-top:14px}.section-head{display:flex;justify-content:space-between;align-items:start;gap:16px}.section-head p{font-size:13px;margin-top:3px}.status{display:inline-block;font-size:11px;font-weight:700;border-radius:4px;padding:3px 7px;background:var(--green-soft);color:var(--green);white-space:nowrap}.warning{background:var(--amber-soft);color:var(--amber)}.neutral{background:#eef2f6;color:#415469}.rule{margin:17px 0 0;padding:14px;background:#f6f8fa;border:1px solid var(--line);border-radius:6px}.label{display:block;color:var(--muted);font-size:12px;font-weight:650}.rule strong{display:block;margin-top:4px;overflow-wrap:anywhere}.rule p{font-size:12px;margin-top:5px}.actions{display:flex;flex-wrap:wrap;gap:8px;margin-top:16px}.hint{font-size:12px;margin-top:10px}.mini-list{list-style:none;padding:0;margin:12px 0 0}.mini-list li{padding:10px 0;border-top:1px solid var(--line);font-size:13px}.mini-list small{display:block;color:var(--muted)}.side h2{font-size:14px}.side p,.side li{font-size:12px}.side ul{padding-left:18px;margin:8px 0}.side li+li{margin-top:7px}.note{margin-top:16px;padding:12px;background:var(--blue-soft);border:1px solid #c7ddea;border-radius:6px;font-size:12px;color:#24516f}.notice{padding:12px;background:var(--amber-soft);border:1px solid #e3c899;border-radius:6px;margin-top:14px;font-size:13px;color:var(--amber)}.bar{display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;margin:15px 0 8px;font-size:13px}.bar label{font-weight:650}.count{font-size:12px;color:var(--muted)}.review-list{border-top:1px solid var(--line)}.row{display:grid;grid-template-columns:22px minmax(0,1fr) auto;gap:10px;padding:14px 0;border-bottom:1px solid var(--line);align-items:start}.row input{margin-top:4px}.row strong{display:block;font-size:13px;overflow-wrap:anywhere}.row p{font-size:12px;margin-top:4px;overflow-wrap:anywhere}.row .arrow{color:#245e83;font-weight:650}.row .status{font-size:10px}.form-field{display:grid;gap:5px;font-weight:650;font-size:13px;margin-top:15px}.form-field input[type=text],.form-field select{width:100%;font-weight:400}.choice{display:flex;align-items:start;gap:8px;font-size:13px;margin:12px 0}.choice input{margin-top:5px}.choice strong,.choice small{display:block}.choice small{color:var(--muted);font-size:12px}.result{margin-top:14px;font-size:13px;color:var(--green)}.separator{border:0;border-top:1px solid var(--line);margin:20px 0}.design-notes{margin-top:18px;font-size:12px;color:var(--muted)}.design-notes summary{font-weight:700;color:var(--ink);cursor:pointer}.design-notes p{margin:8px 0;max-width:95ch}.design-notes ul{padding-left:20px}.design-notes li{margin:6px 0}.sr-only{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0}
+    .table-scroll{overflow-x:auto;border-top:1px solid var(--line)}.review-table{border-collapse:collapse;width:100%;min-width:680px;font-size:13px;table-layout:fixed}.review-table th,.review-table td{padding:12px 9px;border-bottom:1px solid var(--line);vertical-align:top;text-align:left;overflow-wrap:anywhere}.review-table th{font-size:12px;color:var(--muted);background:#f6f8fa}.review-table th:first-child,.review-table td:first-child{width:37px}.review-table th:last-child,.review-table td:last-child{width:110px}.review-table small{display:block;color:var(--muted);margin-top:5px}.period-token{background:#e8f1ff;color:#174e83;border-radius:3px;padding:1px 3px;font-weight:700}.period-key{font-size:12px;color:#174e83}.period-key::before{content:"";display:inline-block;width:10px;height:10px;background:#a5c9f5;border:1px solid #6b9cd5;border-radius:2px;margin-right:5px}.settings-nav{display:flex;flex-wrap:wrap;gap:12px;border-bottom:1px solid var(--line);padding-bottom:10px;margin-bottom:16px;font-size:12px;color:var(--muted);font-weight:650}.settings-nav strong{color:var(--blue)}.token-list{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}.token-list button{font-size:12px;min-height:30px;padding:4px 8px;color:#245e83}.token-list code{font-size:12px}.example-buttons{display:flex;flex-wrap:wrap;gap:6px;margin-top:9px}.example-buttons button{font-size:12px;min-height:31px;padding:4px 9px}.example-buttons button[aria-pressed=true]{border-color:#176ca4;color:#145581;background:#eaf4fb}.settings-preview{margin-top:12px;font-size:13px}.settings-preview strong{display:block;overflow-wrap:anywhere}.advanced{margin-top:16px;border-top:1px solid var(--line);padding-top:12px}.advanced summary{font-weight:700;font-size:13px;cursor:pointer}.advanced p{font-size:12px;margin-top:8px}
+    .title-line{display:flex;align-items:flex-start;gap:4px}.title-editor{flex:1;min-width:0;min-height:32px;border:1px solid #b8c6d5;border-radius:6px;padding:5px 7px;background:#fff;overflow-wrap:anywhere;cursor:text}.title-editor:focus-visible{outline:3px solid #4891c5;outline-offset:3px}.title-editor[role=button]{border-color:transparent;background:transparent;padding-left:0;cursor:pointer}.title-editor[role=button]:hover{text-decoration:underline;text-decoration-style:dotted;text-underline-offset:3px}.title-editor[contenteditable=true]:focus .period-token,.title-editor[contenteditable=plaintext-only]:focus .period-token{background:transparent;color:inherit}.title-editor[role=text]{border-color:transparent;background:transparent;padding-left:0;cursor:default}.is-unselected .title-editor{color:#526174}.is-unselected .title-editor .period-token{background:#edf1f5;color:#526174}.review-table .status{white-space:normal}.revert-title{flex:none;display:inline-flex;align-items:center;justify-content:center;width:30px;height:30px;min-height:30px;padding:5px;color:#245e83}.revert-title svg{width:16px;height:16px}.reopen-title{font-size:12px;min-height:28px;padding:3px 7px;margin-top:6px}.edit-error{font-size:12px;color:#a02720;margin-top:5px}.doc-preview-link{min-height:0;padding:0;border:0;border-radius:0;text-align:left;background:transparent;color:#176ca4;font-weight:650;text-decoration:underline;text-underline-offset:3px}.doc-preview-link:hover:not(:disabled){background:transparent;color:#125a8b}.preview-dialog{width:min(640px,calc(100vw - 32px));max-height:90vh;padding:0;border:1px solid #b8c6d5;border-radius:8px;color:var(--ink)}.preview-dialog::backdrop{background:#15263799}.preview-head{display:flex;align-items:start;justify-content:space-between;gap:12px;padding:18px;border-bottom:1px solid var(--line)}.preview-head p{font-size:12px;margin-top:4px}.preview-body{padding:18px;background:#eef2f6}.preview-paper{max-width:420px;min-height:310px;margin:auto;padding:28px;background:#fff;border:1px solid var(--line)}.preview-paper h3{margin-top:22px}.preview-paper p{font-size:13px;margin-top:10px}
+    .rule-label,.rule-label:hover:not(:disabled){color:var(--ink);font-weight:400;text-decoration:none}.rule-label:hover:not(:disabled){text-decoration:underline;text-decoration-style:dotted}.rule-input{width:100%;min-width:0}
+    @media(max-width:760px){.prototype{flex-direction:column}.topnav{gap:15px;flex-wrap:wrap;padding:12px 16px}.brand small{display:none}.nav-links{gap:13px}.workspace{grid-template-columns:1fr}main{padding:16px}.page-head{flex-wrap:wrap}.row{grid-template-columns:22px minmax(0,1fr)}.row .status{grid-column:2;justify-self:start}}
+  </style>
+</head>
+<body>
+  <a class="sr-only" href="#main">Skip to series</a>
+  <div class="prototype"><a href="../index.html">All OWL mockups</a><span>Interactive design proposal · fictional examples · nothing is saved or sent to Paperless</span></div>
+  <header class="topnav"><div class="brand">OWL <small>Organize. Watch. Learn.</small></div><div class="nav-links" aria-label="Workspace context"><span>Inbox</span><span>Documents</span><span>Sources</span><span class="active">Coverage</span></div></header>
+  <main id="main">
+    <a class="back" href="document-coverage.html">← Document Coverage</a>
+    <div class="page-head"><div><h1 id="page-title">Checking · 4821</h1><p id="page-subtitle">Harbor Bank · Statement series · 12 confirmed documents</p></div><button class="button" type="button" data-screen="settings">Series settings</button></div>
+    <div class="tabs" role="tablist" aria-label="Prototype views">
+      <button role="tab" id="tab-overview" aria-controls="overview" aria-selected="true" data-screen="overview">Series detail</button>
+      <button role="tab" id="tab-bulk" aria-controls="bulk" aria-selected="false" data-screen="bulk" tabindex="-1">Review title changes</button>
+      <button role="tab" id="tab-add" aria-controls="add" aria-selected="false" data-screen="add" tabindex="-1">Add to series</button>
+      <button role="tab" id="tab-settings" aria-controls="settings" aria-selected="false" data-screen="settings" tabindex="-1">Series settings</button>
+      <button role="tab" id="tab-queue" aria-controls="queue" aria-selected="false" data-screen="queue" tabindex="-1">Needs Review</button>
+      <button role="tab" id="tab-rules" aria-controls="rules" aria-selected="false" data-screen="rules" tabindex="-1">Naming rules</button>
+      <button role="tab" id="tab-rule-bulk" aria-controls="rule-bulk" aria-selected="false" data-screen="rule-bulk" tabindex="-1">Rule title review</button>
+      <button role="tab" id="tab-inbox" aria-controls="inbox" aria-selected="false" data-screen="inbox" tabindex="-1">Inbox</button>
+    </div>
+    <div class="workspace">
+      <div>
+        <section class="panel" id="overview" role="tabpanel" aria-labelledby="tab-overview">
+          <div class="section-head"><div><h2>Document titles</h2><p>Paperless titles for the confirmed members of this series.</p></div><span class="status">Convention confirmed</span></div>
+          <div class="rule"><span class="label">Monthly checking · covered period</span><strong>2026-10 - Checking 4821</strong><p>Pattern: <code>{period} - {series}</code></p></div>
+          <div class="bar"><span><strong id="overview-ready">3 titles to review</strong> <span class="count" id="overview-count">· 8 already match · 1 needs a period · 0 accepted variations</span></span></div>
+          <p class="hint">Only confirmed series members are counted. The unresolved document cannot be renamed until its period is confirmed.</p>
+          <div class="actions"><button id="review-titles" class="primary" data-screen="bulk" type="button">Review 3 title changes</button><button class="button" data-screen="settings" type="button">View filing settings</button></div>
+          <p class="hint">Future additions: <strong id="overview-mode">Prompt to review</strong>. Titles change in Paperless only after approval unless you opt in to automatic changes.</p>
+          <hr class="separator">
+          <div class="section-head"><div><h2>Documents in series</h2><p>Membership and coverage are reviewed separately.</p></div><button class="button" type="button" data-screen="add">Add documents</button></div>
+          <ul class="mini-list"><li><strong>October checking statement</strong><small>Oct 31, 2026 · Title differs from convention</small></li><li><strong>Checking statement Sept 2026</strong><small>Sep 30, 2026 · Title differs from convention</small></li><li><strong>2026-08 - Checking 4821</strong><small>Aug 31, 2026 · Matches convention</small></li></ul>
+        </section>
+        <section class="panel" id="bulk" role="tabpanel" aria-labelledby="tab-bulk" hidden>
+          <div class="section-head"><div><h2>Review title changes</h2><p>Monthly checking · 12 confirmed members · Paperless titles only</p></div><span class="status neutral">Preview</span></div>
+          <div class="notice" id="bulk-counts">3 changes available · 8 already match · 1 needs a confirmed period · 0 accepted variations. Only checked changes will be applied.</div>
+          <div class="bar"><label><input id="select-all" type="checkbox" checked> Select all available changes</label><span class="count" id="selection-count"></span></div>
+          <p class="period-key">Blue highlights the covered period. Click a proposed title to edit it; the undo icon restores the suggestion.</p>
+          <p class="hint">Click a current title to preview the document. Unchecked proposals are not applied; reselect a row to edit its preserved draft.</p>
+          <p class="hint">To keep an existing title, enter it as the proposed title and apply: it will be accepted as an exception without renaming.</p>
+          <div class="table-scroll">
+            <table class="review-table">
+              <thead><tr><th scope="col"><span class="sr-only">Select</span></th><th scope="col">Current title</th><th scope="col">Proposed title</th><th scope="col">Status</th></tr></thead>
+              <tbody>
+                <tr data-id="101" data-state="ready" data-suggested="2026-10 - Checking 4821" data-period="2026-10"><td><input class="doc-select" type="checkbox" checked aria-label="Select document 101"></td><td><button class="doc-preview-link old-title" data-preview="101" type="button">October checking statement</button><small>Document #101 · covered period: October 2026</small></td><td><div class="title-line"><div class="title-editor" role="button" tabindex="0" aria-label="Edit proposed title for document 101" contenteditable="false" spellcheck="false"><span class="period-token">2026-10</span> - Checking 4821</div><button class="revert-title" type="button" aria-label="Revert proposed title for document 101" title="Revert proposed title" hidden><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M3 7v5h5M3 12a7 7 0 1 1 2 5"/></svg></button></div><p class="edit-error" role="alert" hidden></p></td><td><span class="status neutral">Ready</span><button class="reopen-title" type="button" aria-label="Reopen title review for document 101" hidden>Reopen</button></td></tr>
+                <tr data-id="102" data-state="ready" data-suggested="2026-09 - Checking 4821" data-period="2026-09"><td><input class="doc-select" type="checkbox" checked aria-label="Select document 102"></td><td><button class="doc-preview-link old-title" data-preview="102" type="button">Checking statement Sept 2026</button><small>Document #102 · covered period: September 2026</small></td><td><div class="title-line"><div class="title-editor" role="button" tabindex="0" aria-label="Edit proposed title for document 102" contenteditable="false" spellcheck="false"><span class="period-token">2026-09</span> - Checking 4821</div><button class="revert-title" type="button" aria-label="Revert proposed title for document 102" title="Revert proposed title" hidden><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M3 7v5h5M3 12a7 7 0 1 1 2 5"/></svg></button></div><p class="edit-error" role="alert" hidden></p></td><td><span class="status neutral">Ready</span><button class="reopen-title" type="button" aria-label="Reopen title review for document 102" hidden>Reopen</button></td></tr>
+                <tr data-id="103" data-state="ready" data-suggested="2026-07 - Checking 4821" data-period="2026-07"><td><input class="doc-select" type="checkbox" checked aria-label="Select document 103"></td><td><button class="doc-preview-link old-title" data-preview="103" type="button">July 2026 bank statement</button><small>Document #103 · covered period: July 2026</small></td><td><div class="title-line"><div class="title-editor" role="button" tabindex="0" aria-label="Edit proposed title for document 103" contenteditable="false" spellcheck="false"><span class="period-token">2026-07</span> - Checking 4821</div><button class="revert-title" type="button" aria-label="Revert proposed title for document 103" title="Revert proposed title" hidden><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M3 7v5h5M3 12a7 7 0 1 1 2 5"/></svg></button></div><p class="edit-error" role="alert" hidden></p></td><td><span class="status neutral">Ready</span><button class="reopen-title" type="button" aria-label="Reopen title review for document 103" hidden>Reopen</button></td></tr>
+                <tr><td><input type="checkbox" disabled aria-label="Document 104 unavailable for renaming"></td><td><button class="doc-preview-link" data-preview="104" type="button">Checking statement</button><small>Document #104 · covered period not confirmed</small></td><td>Resolve the period before previewing a title.</td><td><span class="status warning">Needs review</span></td></tr>
+              </tbody>
+            </table>
+          </div>
+          <p class="hint">The title convention and selected documents are checked again before each write. Tags, document type, document content and membership do not change. Paperless may update stored filenames if its storage path uses the title.</p>
+          <div class="actions"><button id="apply" class="primary" type="button">Apply 3 selections</button><button class="button" type="button" data-screen="overview">Cancel</button></div>
+          <p class="result" id="bulk-result" role="status"></p>
+        </section>
+        <section class="panel" id="add" role="tabpanel" aria-labelledby="tab-add" hidden>
+          <div class="section-head"><div><h2>Add to this series</h2><p>The same title decision follows a manual addition or an accepted suggestion.</p></div><span class="status neutral">Example</span></div>
+          <div class="rule"><span class="label">Document #105 · suggested match</span><strong>November checking statement</strong><p>Harbor Bank · Statement · covered period November 2026</p></div>
+          <div class="note">Proposed Paperless title: <strong>2026-11 - Checking 4821</strong></div>
+          <fieldset id="add-choice" style="border:0;padding:0;margin:15px 0 0"><legend><strong>After confirming membership</strong></legend>
+            <label class="choice"><input type="radio" name="add-action" value="review" checked><span><strong>Review this title change</strong><small>Confirm the exact title before Paperless is updated.</small></span></label>
+            <label class="choice"><input type="radio" name="add-action" value="keep"><span><strong>Add without renaming</strong><small>Leave the existing title as-is; review it later.</small></span></label>
+            <label class="choice" id="auto-option" hidden><input type="radio" name="add-action" value="auto"><span><strong>Use automatic naming</strong><small>Apply the confirmed convention after membership succeeds.</small></span></label>
+          </fieldset>
+          <p class="hint">A suggestion alone never changes membership or a title. Adding a document does not confirm its coverage period.</p>
+          <div class="actions"><button class="primary" id="confirm-add" type="button">Confirm membership and continue</button><button class="button" type="button" data-screen="overview">Cancel</button></div>
+          <div id="add-review" class="note" hidden><strong>Membership confirmed in this example.</strong> Review: November checking statement → 2026-11 - Checking 4821<div class="actions"><button id="apply-add" class="primary" type="button">Apply title change</button><button id="keep-add" class="button" type="button">Keep existing title</button></div></div>
+          <p class="result" id="add-result" role="status"></p>
+        </section>
+        <section class="panel" id="queue" role="tabpanel" aria-labelledby="tab-queue" hidden>
+          <div class="section-head"><div><h2>Needs Review queue</h2><p>Proposed queue item · grouped by series and naming rule</p></div><span class="status neutral">Low priority</span></div>
+          <div class="rule" id="queue-item">
+            <span class="status warning">Document titles</span>
+            <strong>Harbor Bank · Checking 4821</strong>
+            <p id="queue-count">3 proposed title changes · 1 document needs a period</p>
+            <p>Review old and new titles, keep intentional exceptions, or resolve missing evidence. No titles change from the queue.</p>
+            <div class="actions"><button class="primary" data-screen="bulk" type="button">Review document titles</button></div>
+          </div>
+          <p class="hint" id="queue-empty" hidden>No title findings need review in this example. Other Needs Review items are not shown.</p>
+          <p class="hint">A single grouped item links to the series review; accepted exceptions stay visible there but do not keep the queue item open. The actual queue integration is proposed, not shipped.</p>
+        </section>
+        <section class="panel" id="settings" role="tabpanel" aria-labelledby="tab-settings" hidden>
+          <div class="section-head"><div><h2>Series settings</h2><p>Checking · 4821 · Harbor Bank</p></div><span class="status">Confirmed schedule</span></div>
+          <div class="settings-nav" aria-label="Settings sections"><span>General</span><span>Payment</span><span>Monitoring</span><span>Recognition</span><span>Acquisition</span><strong>Filing</strong></div>
+          <h3>Filing · Monthly checking</h3>
+          <p class="hint">This existing section holds the schedule's title convention. Saving settings never renames existing documents.</p>
+          <p class="hint">Applies only to this confirmed schedule and its reviewed series members. Broader rules are managed separately in <button class="doc-preview-link" type="button" data-screen="rules">Naming rules</button>.</p>
+          <label class="form-field">Paperless title convention<input type="text" id="title-template" value="{period} - {series}"></label>
+          <span class="label" style="margin-top:12px">Insert a placeholder</span>
+          <div class="token-list" aria-label="Available example placeholders">
+            <button type="button" data-token="{period}"><code>{period}</code></button><button type="button" data-token="{series}"><code>{series}</code></button><button type="button" data-token="{document_date}"><code>{document_date}</code></button><button type="button" data-token="{kind}"><code>{kind}</code></button><button type="button" data-token="{correspondent}"><code>{correspondent}</code></button><button type="button" data-token="{subject}"><code>{subject}</code></button><button type="button" data-token="{document_type}"><code>{document_type}</code></button>
+          </div>
+          <p class="hint">Paperless document type and OWL kind are distinct. A covered period must be confirmed for title review.</p>
+          <div class="settings-preview"><span class="label">Example title · preview only</span><strong id="title-example">2026-10 - Checking 4821</strong><p class="hint" id="title-provenance">Covered period: October 2026 · Series: Checking 4821</p></div>
+          <details class="advanced" id="advanced-fields">
+            <summary>Tag-derived placeholders</summary>
+            <p>Give each dimension a name and a parent. Exactly one assigned descendant is required; zero or multiple matches need review.</p>
+            <div class="rule"><span class="label">Placeholder 1 · <code>{tag_form}</code></span><strong>Tax Form → leaf name</strong><p>Tax Form: W-2 becomes W-2. Choose “full path” to include Tax Form.</p></div>
+            <div class="rule"><span class="label">Placeholder 2 · <code>{tag_person}</code></span><strong>Family → leaf name</strong><p>Family: Avery becomes Avery. Titles may appear in downloads and storage paths.</p></div>
+            <div class="token-list"><button type="button" data-token="{tag_form}">Insert <code>{tag_form}</code></button><button type="button" data-token="{tag_person}">Insert <code>{tag_person}</code></button></div>
+            <p>Reviewed text and custom-field placeholders remain a future option; raw OCR is never inserted automatically.</p>
+          </details>
+          <span class="label" style="margin-top:16px">Try an example</span>
+          <div class="example-buttons"><button type="button" data-example="checking" aria-pressed="true">Checking</button><button type="button" data-example="tax" aria-pressed="false">Tax form</button><button type="button" data-example="family" aria-pressed="false">Family / EOB</button></div>
+          <p class="hint">Tax example: <strong>2025 - W-2 - Avery</strong> · Family example: <strong>2026-10 - EOB - Avery</strong>. Fictional values; family names are sensitive.</p>
+          <hr class="separator">
+          <h3>When a document joins this series</h3>
+          <label class="choice"><input type="radio" name="future" value="prompt" checked><span><strong>Ask me to review the title</strong><small>Recommended default. Membership and title approval remain separate.</small></span></label>
+          <label class="choice"><input type="radio" name="future" value="auto"><span><strong>Automatically rename after membership is confirmed</strong><small>Only with a confirmed convention and unambiguous, complete inputs. Otherwise ask for review. A failed title update does not undo membership.</small></span></label>
+          <label class="choice"><input type="radio" name="future" value="off"><span><strong>Do not suggest title changes on addition</strong><small>You can still review existing members in bulk.</small></span></label>
+          <label class="choice"><input type="checkbox" id="queue-enabled" checked><span><strong>Show title findings in Needs Review</strong><small>One grouped, low-priority item per rule and series; title review remains available here if disabled.</small></span></label>
+          <div class="actions"><button id="save-settings" class="primary" type="button">Save example setting</button><button class="button" type="button" data-screen="bulk">Review existing titles</button></div>
+          <p class="result" id="settings-result" role="status"></p>
+          <p class="hint">Precedence: series, then correspondent + type, then correspondent or type. Equal-specificity conflicts, multiple schedules or missing values require review; never guess.</p>
+        </section>
+        <section class="panel" id="rules" role="tabpanel" aria-labelledby="tab-rules" hidden>
+          <div class="section-head"><div><h2>Document naming rules</h2><p>Settings → Documents &amp; automation · applies even without a series</p></div><span class="status neutral">Design proposal</span></div>
+          <p class="hint">A series convention takes precedence. More specific matching conditions win; overlapping conditions with no clear winner require review.</p>
+          <ul class="mini-list">
+            <li><strong>Tax documents</strong><small>Document type · <code>{document_date} - {tag_form}</code> · Inbox suggestions</small><button class="button" type="button" data-screen="rule-bulk">Review matching titles</button></li>
+            <li><strong>Northline Health · EOB</strong><small>Correspondent + document type · <code>{document_date} - EOB - {tag_person}</code> · Inbox suggestions</small></li>
+            <li><strong>Family EOBs</strong><small>Document type: EOB AND tag under Family · <code>{document_date} - EOB - {tag_person}</code></small></li>
+            <li><strong>Special correspondence</strong><small>Manual only · choose documents for a one-time application</small></li>
+          </ul>
+          <details class="advanced"><summary>Add a naming rule</summary>
+            <label class="form-field">Use pattern<select id="new-rule-scope"><option value="matching">Match documents automatically</option><option value="manual">Choose documents manually</option></select></label>
+            <div id="new-rule-conditions">
+              <label class="form-field">Correspondent<select><option>Any correspondent</option><option>Northline Health</option><option>Example Employer</option></select></label>
+              <label class="form-field">Document type<select><option>Any document type</option><option>Tax Document</option><option>Explanation of Benefits</option></select></label>
+              <label class="form-field">Tag condition<select id="new-rule-tag"><option>Any tag</option><option>Family</option><option>Tax Form</option></select></label>
+              <label class="form-field">Tag matching<select><option>Exact tag</option><option>Any tag under this parent</option></select></label>
+              <p class="hint">All chosen conditions must match. Tag conditions select documents; tag placeholders supply title text.</p>
+            </div>
+            <p class="hint" id="new-rule-manual" hidden>Choose documents at review time. Applying the pattern is a one-time change, not a persistent assignment.</p>
+            <label class="form-field">Title pattern<input type="text" value="{document_date} - {tag_form}"></label>
+            <p class="hint">Available: <code>{document_date}</code>, <code>{document_type}</code>, <code>{correspondent}</code> and named tag placeholders. Confirmed periods belong to series schedules.</p>
+            <div class="actions"><button type="button" id="save-rule-example" class="primary">Save example rule</button></div>
+            <p class="result" id="rule-result" role="status"></p>
+          </details>
+          <div class="note">Saving a rule never renames existing documents. Bulk review shows exact current and proposed titles before any write.</div>
+        </section>
+        <section class="panel" id="rule-bulk" role="tabpanel" aria-labelledby="tab-rule-bulk" hidden>
+          <div class="section-head"><div><h2>Review titles for Tax documents</h2><p>Document type rule · documents with or without a series</p></div><span class="status neutral">Design proposal</span></div>
+          <div class="notice">2 changes available · 1 missing a tag · 1 uses a higher-priority series rule. Only selected titles are changed.</div>
+          <p class="hint">Click a current title to preview the document. Click a proposal to edit; deselected proposals are disabled and their drafts are preserved. Apply the current title to accept it as a variation.</p>
+          <div class="table-scroll"><table class="review-table">
+            <thead><tr><th scope="col"><span class="sr-only">Select</span></th><th scope="col">Current title</th><th scope="col">Proposed title</th><th scope="col">Status</th></tr></thead>
+            <tbody>
+              <tr data-rule-row data-suggested="2026-01-31 - W-2"><td><input class="rule-check" type="checkbox" checked aria-label="Select document 241"></td><td><button class="doc-preview-link" data-preview="241" type="button">Employer tax form</button><small>Document #241 · Tax Form: W-2</small></td><td><div class="title-line"><button class="doc-preview-link rule-label" type="button" aria-label="Edit proposed title for document 241">2026-01-31 - W-2</button><input class="rule-input" aria-label="Proposed title for document 241" value="2026-01-31 - W-2" hidden><button class="revert-title rule-revert" type="button" aria-label="Revert proposed title for document 241" hidden><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M3 7v5h5M3 12a7 7 0 1 1 2 5"/></svg></button></div></td><td><span class="status neutral">Ready</span></td></tr>
+              <tr data-rule-row data-suggested="2026-02-02 - 1099"><td><input class="rule-check" type="checkbox" checked aria-label="Select document 242"></td><td><button class="doc-preview-link" data-preview="242" type="button">2025 tax form</button><small>Document #242 · Tax Form: 1099</small></td><td><div class="title-line"><button class="doc-preview-link rule-label" type="button" aria-label="Edit proposed title for document 242">2026-02-02 - 1099</button><input class="rule-input" aria-label="Proposed title for document 242" value="2026-02-02 - 1099" hidden><button class="revert-title rule-revert" type="button" aria-label="Revert proposed title for document 242" hidden><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M3 7v5h5M3 12a7 7 0 1 1 2 5"/></svg></button></div></td><td><span class="status neutral">Ready</span></td></tr>
+              <tr><td><input type="checkbox" disabled aria-label="Document 243 unavailable"></td><td>Tax document<small>Document #243</small></td><td>Add one Tax Form tag to preview a title.</td><td><span class="status warning">Needs review</span></td></tr>
+              <tr><td><input type="checkbox" disabled aria-label="Document 244 uses series rule"></td><td>Tax return<small>Document #244</small></td><td>Its series convention takes precedence.</td><td><span class="status neutral">Series rule</span></td></tr>
+            </tbody>
+          </table></div>
+          <div class="actions"><button id="rule-apply" class="primary" type="button">Apply 2 selections</button><button class="button" type="button" data-screen="rules">Back to rules</button></div>
+          <p class="result" id="rule-bulk-result" role="status"></p>
+          <p class="hint">Every title and winning rule is rechecked before a write. Manual-only patterns start with no documents selected and can be applied once even to series members.</p>
+        </section>
+        <section class="panel" id="inbox" role="tabpanel" aria-labelledby="tab-inbox" hidden>
+          <div class="section-head"><div><h2>Inbox · document details</h2><p>Example Employer · Tax Document · document #241</p></div><span class="status neutral">Design proposal</span></div>
+          <label class="form-field">Example situation<select id="inbox-case"><option value="match">Matching type rule</option><option value="conflict">Conflicting rules</option><option value="series">Series takes precedence</option><option value="missing">Missing tag value</option></select></label>
+          <label class="form-field">Title<input type="text" id="inbox-title" value="Scanned document 241"></label>
+          <div class="note" id="inbox-suggestion"><strong>Suggested title: <span id="inbox-proposal">2026-01-31 - W-2</span></strong><p id="inbox-reason">Tax Document rule · document date and Tax Form: W-2</p><div class="actions"><button id="use-inbox-title" type="button">Use suggested title</button><button id="undo-inbox-title" type="button" hidden>Undo suggestion</button></div></div>
+          <div class="notice" id="inbox-conflict" hidden><strong>Two naming rules match</strong><p>Example Employer and Tax Document rules have equal priority. Choose a rule in settings or edit the title yourself; OWL will not guess.</p><div class="actions"><button type="button" data-screen="rules">Review naming rules</button></div></div>
+          <div class="notice" id="inbox-missing" hidden><strong>A value needs review</strong><p>The Tax Form rule needs exactly one assigned descendant under Tax Form. Add the right tag or enter a title manually.</p></div>
+          <p class="hint">Using a suggestion changes only this draft. Save or file using the existing Inbox controls; Paperless remains unchanged until then.</p>
+          <div class="actions"><button class="primary" type="button" id="inbox-save">Save example draft</button></div><p class="result" id="inbox-result" role="status"></p>
+        </section>
+      </div>
+      <aside class="panel side"><h2>Where this appears</h2><ul><li><strong>Needs Review:</strong> one grouped, low-priority item links to title review.</li><li><strong>Series detail:</strong> convention, example and bulk review for confirmed members.</li><li><strong>Series settings → Filing:</strong> edit the schedule's convention and opt in to future behavior.</li><li><strong>Membership review:</strong> the same title handoff after a manual add or accepted suggestion.</li><li><strong>Other rule scopes:</strong> proposed correspondent and document-type settings, for documents without a series too.</li></ul><div class="note">A series name is not a document title. OWL does not change filename settings, but Paperless may rename stored files when their paths use the title.</div></aside>
+    </div>
+    <details class="design-notes"><summary>Use cases and implementation boundaries</summary>
+      <ul>
+        <li><strong>No convention or no schedule:</strong> show “No convention” with a setup path; allow membership without naming. The current convention belongs to a schedule, not intrinsically to a series.</li>
+        <li><strong>More than series:</strong> propose reusable rules scoped to a series/schedule, correspondent, document type, or both. Pick a scope explicitly; show which rule won and why, and require review for same-priority overlaps or unavailable inputs. Broader-scope rules need their own bulk review, permissions and event triggers; applying them must not require series membership.</li>
+        <li><strong>Tags and text (#604):</strong> named tag bindings can use the one descendant's label or full hierarchy. Zero or multiple matches need review. Reviewed extraction and custom fields remain future possibilities; never put raw unreviewed OCR into a title.</li>
+        <li><strong>Two tag dimensions:</strong> a tax form belonging to a family member can use both <code>{tag_form}</code> and <code>{tag_person}</code>, with separately configured parent paths.</li>
+        <li><strong>Tax and family:</strong> tax year is not necessarily the document issue year; require a confirmed year or period. EOB naming should make patient identity an explicit, privacy-aware opt-in and avoid uncontrolled propagation to paths, downloads, logs or integrations.</li>
+        <li><strong>Multiple schedules:</strong> display each convention with its schedule. If ownership is ambiguous or conventions conflict, require a choice before preview or automation.</li>
+        <li><strong>Incomplete evidence:</strong> unresolved period, missing token, overlong title, unavailable document or stale metadata must stay out of automatic writes; explain how to resolve and retry. Never infer a confirmed period from a suggestion.</li>
+        <li><strong>Compact naming:</strong> this example uses <code>{period} - {series}</code>, omitting correspondent and type because they are separate metadata. Keep a meaningful series descriptor, and let users include either field when they need standalone identification. Do not lose meaningful title details such as revised, final or invoice numbers.</li>
+        <li><strong>Bulk safety:</strong> show exact old/new titles, eligible and excluded counts, select all and individual selection, then revalidate membership, policy and current Paperless title. Apply titles only; surface per-document success, failure and retry without repeating successful writes. Paperless may move or rename stored files based on its own filename format.</li>
+        <li><strong>Automatic mode:</strong> explicit opt-in, scoped to the confirmed convention, reversible in settings, with audit/history and a safe manual fallback. Never accept a suggested match automatically or apply to previously confirmed members as a side effect of saving.</li>
+        <li><strong>Corrections and overlap:</strong> additions, setup, accepted suggestions, move/split/merge, imported documents and changed conventions all need a consistent handoff. Preserve coverage decisions and original titles until separately approved; handle duplicate/overlapping periods and intentional title exceptions.</li>
+        <li><strong>Needs Review:</strong> add one low-priority item per rule and series, updated as documents change, rather than one notification per mismatch. Link to the exact review and preserve the operator's queue position. Unresolved data and failed writes stay open; no findings closes the item. Missing or unavailable evaluation must not look like compliance. Offer user control over whether title findings enter the queue.</li>
+        <li><strong>Intentional variations:</strong> accept an exact existing title without writing, or explicitly approve a custom title and record it as an exception after a successful write. Store the exception against the document, rule and relevant evidence; exclude only that accepted title finding, not other metadata reviews. Make it visible, editable and removable. Re-evaluate when the title, applicable rule or relevant inputs change; do not silently overwrite an exception in automatic mode.</li>
+        <li><strong>Undo and external edits:</strong> offer audited per-document undo only when the current title still matches the applied value; Paperless remains authoritative. Explain if an external edit or a concurrent change prevents undo.</li>
+        <li><strong>Existing building blocks:</strong> OWL stores title conventions per expectation and has policy preview/apply and per-operation undo APIs; this mockup proposes the user-facing workflow and automation, not a claim that they already work end to end.</li>
+      </ul>
+      <p>Research: <a href="https://docs.paperless-ngx.com/usage/">Paperless document metadata and views</a>, <a href="https://docs.paperless-ngx.com/file-names/">Paperless filenames and storage paths</a>, and <a href="https://docs.paperless-ngx.com/api/#searching-for-documents">Paperless title search</a>. Compact-title examples are a recommendation, not an upstream naming standard.</p>
+    </details>
+  </main>
+  <dialog class="preview-dialog" id="document-preview" aria-labelledby="preview-title">
+    <div class="preview-head"><div><h2 id="preview-title">Document preview</h2><p id="preview-meta"></p></div><button type="button" id="close-preview" aria-label="Close document preview">Close</button></div>
+    <div class="preview-body"><article class="preview-paper"><strong id="preview-source">HARBOR BANK</strong><h3 id="preview-kind">Checking account statement</h3><p id="preview-period"></p><p>Illustrative preview only. In OWL, this would display the selected Paperless document.</p></article></div>
+  </dialog>
+  <script>
+    const screens = ['overview', 'bulk', 'add', 'settings', 'queue', 'rules', 'rule-bulk', 'inbox'];
+    const selectAll = document.querySelector('#select-all');
+    const boxes = [...document.querySelectorAll('.doc-select')];
+    let futureMode = 'prompt';
+    function showScreen(name) {
+      screens.forEach((screen) => {
+        const selected = screen === name;
+        document.getElementById(screen).hidden = !selected;
+        const tab = document.getElementById(`tab-${screen}`);
+        tab.setAttribute('aria-selected', String(selected));
+        tab.tabIndex = selected ? 0 : -1;
+      });
+      document.querySelector('#page-title').textContent = name === 'queue' ? 'Needs Review' : ['rules', 'rule-bulk'].includes(name) ? 'Settings' : name === 'inbox' ? 'Inbox' : 'Checking · 4821';
+      document.querySelector('#page-subtitle').textContent = name === 'queue' ? 'Proposed title review alongside existing review types' : ['rules', 'rule-bulk'].includes(name) ? 'Reusable document naming conventions' : name === 'inbox' ? 'Review and file a document' : 'Harbor Bank · Statement series · 12 confirmed documents';
+    }
+    function refreshSelection() {
+      const count = boxes.filter((box) => box.checked && !box.disabled).length;
+      const available = boxes.filter((box) => !box.disabled).length;
+      const rows = [...document.querySelectorAll('tr[data-state]')];
+      rows.forEach((row) => {
+        const box = row.querySelector('.doc-select');
+        const editor = row.querySelector('.title-editor');
+        row.classList.toggle('is-unselected', !box.disabled && !box.checked);
+        if (!box.disabled) {
+          if (!box.checked) {
+            editor.setAttribute('contenteditable', 'false');
+            editor.setAttribute('role', 'text');
+            editor.removeAttribute('aria-label');
+            editor.removeAttribute('aria-multiline');
+            editor.tabIndex = -1;
+          } else if (editor.getAttribute('role') === 'text') {
+            showTitleLabel(editor);
+            editor.tabIndex = 0;
+          }
+          row.querySelector('.revert-title').hidden = !box.checked || editor.textContent === row.dataset.suggested;
+          row.querySelector('.status').textContent = !box.checked ? 'Not selected — no change' : editor.textContent === row.dataset.suggested ? 'Ready' : 'Edited';
+        }
+      });
+      const accepted = rows.filter((row) => row.dataset.state === 'exception').length;
+      const matched = 8 + rows.filter((row) => row.dataset.state === 'applied').length;
+      document.querySelector('#overview-ready').textContent = `${available} title${available === 1 ? '' : 's'} to review`;
+      document.querySelector('#overview-count').textContent = `· ${matched} match · 1 needs a period · ${accepted} accepted variation${accepted === 1 ? '' : 's'}`;
+      document.querySelector('#review-titles').textContent = `Review ${available} title change${available === 1 ? '' : 's'}`;
+      document.querySelector('#bulk-counts').textContent = `${available} change${available === 1 ? '' : 's'} available · ${matched} match · 1 needs a confirmed period · ${accepted} accepted variation${accepted === 1 ? '' : 's'}. Only checked changes will be applied.`;
+      document.querySelector('#queue-count').textContent = `${available} proposed title change${available === 1 ? '' : 's'} · 1 document needs a period`;
+      selectAll.checked = available > 0 && count === available;
+      selectAll.indeterminate = count > 0 && count < available;
+      selectAll.disabled = available === 0;
+      document.querySelector('#selection-count').textContent = `${count} selected`;
+      const apply = document.querySelector('#apply');
+      apply.disabled = count === 0;
+      apply.textContent = `Apply ${count} selection${count === 1 ? '' : 's'}`;
+    }
+    document.addEventListener('click', (event) => {
+      const button = event.target.closest('button[data-screen]');
+      if (button) showScreen(button.dataset.screen);
+    });
+    document.querySelector('[role=tablist]').addEventListener('keydown', (event) => {
+      if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return;
+      event.preventDefault();
+      const current = screens.indexOf(document.activeElement.id.replace('tab-', ''));
+      const next = event.key === 'Home' ? 0 : event.key === 'End' ? screens.length - 1 : (current + (event.key === 'ArrowRight' ? 1 : -1) + screens.length) % screens.length;
+      showScreen(screens[next]);
+      document.querySelector(`#tab-${screens[next]}`).focus();
+    });
+    selectAll.addEventListener('change', () => { boxes.filter((box) => !box.disabled).forEach((box) => { box.checked = selectAll.checked; }); refreshSelection(); });
+    boxes.forEach((box) => box.addEventListener('change', refreshSelection));
+    function renderEditedTitle(editor, title) {
+      const period = editor.closest('tr').dataset.period;
+      const at = title.indexOf(period);
+      editor.replaceChildren();
+      if (at < 0) {
+        editor.textContent = title;
+        return;
+      }
+      const highlight = document.createElement('span');
+      highlight.className = 'period-token';
+      highlight.textContent = period;
+      editor.append(document.createTextNode(title.slice(0, at)), highlight, document.createTextNode(title.slice(at + period.length)));
+    }
+    function showTitleLabel(editor) {
+      const row = editor.closest('tr');
+      renderEditedTitle(editor, editor.textContent);
+      editor.setAttribute('contenteditable', 'false');
+      editor.setAttribute('role', 'button');
+      editor.setAttribute('aria-label', `Edit proposed title for document ${row.dataset.id}: ${editor.textContent}`);
+      editor.removeAttribute('aria-multiline');
+    }
+    function editTitle(editor) {
+      if (editor.closest('tr').dataset.state !== 'ready' || !editor.closest('tr').querySelector('.doc-select').checked) return;
+      editor.setAttribute('contenteditable', 'plaintext-only');
+      editor.setAttribute('role', 'textbox');
+      editor.tabIndex = 0;
+      editor.setAttribute('aria-label', `Proposed title for document ${editor.closest('tr').dataset.id}`);
+      editor.setAttribute('aria-multiline', 'false');
+      editor.focus();
+      const selection = window.getSelection();
+      const range = document.createRange();
+      range.selectNodeContents(editor);
+      range.collapse(false);
+      selection.removeAllRanges();
+      selection.addRange(range);
+    }
+    document.addEventListener('click', (event) => {
+      document.querySelectorAll('.title-editor[role=textbox]').forEach((editor) => {
+        if (!editor.closest('.title-line').contains(event.target)) showTitleLabel(editor);
+      });
+    }, true);
+    document.querySelectorAll('.title-editor').forEach((editor) => {
+      const row = editor.closest('tr');
+      const revert = row.querySelector('.revert-title');
+      showTitleLabel(editor);
+      editor.addEventListener('click', () => { if (editor.getAttribute('role') === 'button') editTitle(editor); });
+      editor.addEventListener('keydown', (event) => {
+        if (editor.getAttribute('role') === 'button' && ['Enter', ' '].includes(event.key)) {
+          event.preventDefault();
+          editTitle(editor);
+        } else if (editor.getAttribute('role') === 'textbox' && ['Enter', 'Escape'].includes(event.key)) {
+          event.preventDefault();
+          showTitleLabel(editor);
+          editor.focus();
+        }
+      });
+      editor.addEventListener('input', () => {
+        revert.hidden = editor.textContent === row.dataset.suggested;
+        row.querySelector('.edit-error').hidden = true;
+        editor.removeAttribute('aria-invalid');
+        document.querySelector('#bulk-result').textContent = '';
+        refreshSelection();
+      });
+      editor.addEventListener('blur', () => { if (editor.getAttribute('role') === 'textbox') showTitleLabel(editor); });
+      revert.addEventListener('click', () => {
+        renderEditedTitle(editor, row.dataset.suggested);
+        revert.hidden = true;
+        row.querySelector('.edit-error').hidden = true;
+        editor.removeAttribute('aria-invalid');
+        document.querySelector('#bulk-result').textContent = '';
+        refreshSelection();
+        editTitle(editor);
+      });
+      row.querySelector('.reopen-title').addEventListener('click', (event) => {
+        row.dataset.state = 'ready';
+        row.querySelector('.doc-select').disabled = false;
+        editor.removeAttribute('aria-readonly');
+        revert.hidden = editor.textContent === row.dataset.suggested;
+        event.currentTarget.hidden = true;
+        document.querySelector('#bulk-result').textContent = 'Simulated reopening the accepted variation; the current title was not changed.';
+        refreshSelection();
+        row.querySelector('.doc-select').focus();
+      });
+    });
+    document.querySelector('#apply').addEventListener('click', () => {
+      const selected = boxes.filter((box) => box.checked && !box.disabled);
+      let firstInvalid = null;
+      selected.forEach((box) => {
+        const row = box.closest('tr');
+        const editor = row.querySelector('.title-editor');
+        const title = editor.textContent.trim();
+        const error = row.querySelector('.edit-error');
+        error.textContent = !title ? 'Enter a title.' : Array.from(title).length > 128 ? 'Use at most 128 characters.' : '';
+        error.hidden = !error.textContent;
+        if (error.textContent) {
+          editor.setAttribute('aria-invalid', 'true');
+          firstInvalid ??= editor;
+        }
+      });
+      if (firstInvalid) {
+        document.querySelector('#bulk-result').textContent = 'Fix the highlighted titles before applying selections.';
+        editTitle(firstInvalid);
+        return;
+      }
+      let renamed = 0, kept = 0;
+      selected.forEach((box) => {
+        const row = box.closest('tr');
+        const editor = row.querySelector('.title-editor');
+        const title = editor.textContent.trim();
+        const current = row.querySelector('.old-title').textContent;
+        const exception = title !== row.dataset.suggested;
+        if (title === current) kept += 1;
+        else renamed += 1;
+        row.querySelector('.old-title').textContent = title;
+        row.dataset.state = exception ? 'exception' : 'applied';
+        row.querySelector('.status').textContent = exception ? 'Accepted variation' : 'Simulated applied';
+        row.querySelector('.reopen-title').hidden = !exception;
+        row.querySelector('.revert-title').hidden = true;
+        editor.setAttribute('contenteditable', 'false');
+        editor.setAttribute('role', 'text');
+        editor.removeAttribute('aria-label');
+        editor.removeAttribute('aria-multiline');
+        editor.tabIndex = -1;
+        box.checked = false;
+        box.disabled = true;
+      });
+      document.querySelector('#bulk-result').textContent = `Simulated ${renamed} rename${renamed === 1 ? '' : 's'} and ${kept} kept title${kept === 1 ? '' : 's'}. No Paperless documents were changed.`;
+      refreshSelection();
+    });
+    const previewDialog = document.querySelector('#document-preview');
+    let previewTrigger = null;
+    document.querySelectorAll('.doc-preview-link[data-preview]').forEach((button) => {
+      button.addEventListener('click', () => {
+        previewTrigger = button;
+        const row = button.closest('tr');
+        document.querySelector('#preview-title').textContent = button.textContent;
+        document.querySelector('#preview-meta').textContent = `Document #${button.dataset.preview} · Fictional example`;
+        document.querySelector('#preview-source').textContent = row.hasAttribute('data-rule-row') ? 'EXAMPLE EMPLOYER' : 'HARBOR BANK';
+        document.querySelector('#preview-kind').textContent = row.hasAttribute('data-rule-row') ? 'Tax document' : 'Checking account statement';
+        document.querySelector('#preview-period').textContent = row.querySelector('small').textContent.split(' · ')[1];
+        previewDialog.showModal();
+        document.querySelector('#close-preview').focus();
+      });
+    });
+    document.querySelector('#close-preview').addEventListener('click', () => previewDialog.close());
+    previewDialog.addEventListener('close', () => previewTrigger?.focus());
+    const ruleRows = [...document.querySelectorAll('[data-rule-row]')];
+    function refreshRuleRows() {
+      let selected = 0;
+      ruleRows.forEach((row) => {
+        const checked = row.querySelector('.rule-check').checked;
+        const label = row.querySelector('.rule-label'), input = row.querySelector('.rule-input');
+        row.classList.toggle('is-unselected', !checked);
+        label.disabled = !checked;
+        input.disabled = !checked;
+        if (!checked) { input.hidden = true; label.hidden = false; }
+        row.querySelector('.rule-revert').hidden = !checked || input.value === row.dataset.suggested;
+        row.querySelector('.status').textContent = !checked ? 'Not selected — no change' : input.value === row.dataset.suggested ? 'Ready' : 'Edited';
+        if (checked) selected++;
+      });
+      document.querySelector('#rule-apply').textContent = `Apply ${selected} selection${selected === 1 ? '' : 's'}`;
+      document.querySelector('#rule-apply').disabled = selected === 0;
+    }
+    ruleRows.forEach((row) => {
+      const label = row.querySelector('.rule-label'), input = row.querySelector('.rule-input');
+      row.querySelector('.rule-check').addEventListener('change', refreshRuleRows);
+      label.addEventListener('click', () => { label.hidden = true; input.hidden = false; input.focus(); });
+      input.addEventListener('input', () => { label.textContent = input.value; refreshRuleRows(); });
+      input.addEventListener('blur', () => { input.hidden = true; label.hidden = false; });
+      row.querySelector('.rule-revert').addEventListener('click', () => { input.value = row.dataset.suggested; label.textContent = input.value; refreshRuleRows(); });
+    });
+    document.querySelector('#rule-apply').addEventListener('click', () => {
+      const selected = ruleRows.filter((row) => row.querySelector('.rule-check').checked);
+      if (selected.some((row) => !row.querySelector('.rule-input').value.trim())) {
+        document.querySelector('#rule-bulk-result').textContent = 'Enter a title for each selected document.';
+        return;
+      }
+      document.querySelector('#rule-bulk-result').textContent = `Simulated review of ${selected.length} title${selected.length === 1 ? '' : 's'}. No Paperless documents changed.`;
+    });
+    document.querySelector('#save-settings').addEventListener('click', () => {
+      futureMode = document.querySelector('input[name=future]:checked').value;
+      document.querySelector('#overview-mode').textContent = {prompt:'Prompt to review',auto:'Automatic after confirmed membership',off:'Do not suggest on addition'}[futureMode];
+      document.querySelector('#auto-option').hidden = futureMode !== 'auto';
+      document.querySelector(`input[name=add-action][value=${futureMode === 'auto' ? 'auto' : futureMode === 'off' ? 'keep' : 'review'}]`).checked = true;
+      const queueEnabled = document.querySelector('#queue-enabled').checked;
+      document.querySelector('#queue-item').hidden = !queueEnabled;
+      document.querySelector('#queue-empty').hidden = queueEnabled;
+      document.querySelector('#queue-empty').textContent = 'Title findings are not shown in Needs Review for this example. Review remains available from series detail. Other queue items are not shown.';
+      document.querySelector('#settings-result').textContent = 'Example future behavior saved for this session only. The title editor is a preview; no Paperless titles changed.';
+    });
+    const exampleCases = {
+      checking: {template:'{period} - {series}', period:'2026-10', series:'Checking 4821', document_date:'2026-10-31', kind:'Statement', document_type:'Statement', correspondent:'Harbor Bank', subject:'[subject unavailable]', extracted_text:'[reviewed field unavailable]', provenance:'Covered period: October 2026 · Series: Checking 4821'},
+      tax: {template:'{period} - {tag_form} - {tag_person}', period:'2025', series:'Tax forms', document_date:'2026-01-31', kind:'Tax Document', document_type:'Tax Document', correspondent:'Example Employer', subject:'[subject unavailable]', tag_form:'W-2', tag_person:'Avery', provenance:'Confirmed tax year: 2025 · Tax Form: W-2 · Family: Avery'},
+      family: {template:'{period} - EOB - {tag_person}', period:'2026-10', series:'EOB', document_date:'2026-11-02', kind:'Record', document_type:'Explanation of Benefits', correspondent:'Northline Health', subject:'Avery', tag_person:'Avery', provenance:'Covered period: October 2026 · Family: Avery'},
+    };
+    let activeExample = 'checking';
+    const templateInput = document.querySelector('#title-template');
+    function renderTitleExample() {
+      const sample = exampleCases[activeExample];
+      document.querySelector('#title-example').textContent = templateInput.value.replace(/\{([^{}]+)\}/g, (match, key) => sample[key] ?? `[unavailable: ${key}]`) || 'Enter a template to preview.';
+      document.querySelector('#title-provenance').textContent = sample.provenance;
+    }
+    document.querySelectorAll('[data-token]').forEach((button) => button.addEventListener('click', () => {
+      const start = templateInput.selectionStart, end = templateInput.selectionEnd;
+      templateInput.setRangeText(button.dataset.token, start, end, 'end');
+      templateInput.focus();
+      renderTitleExample();
+    }));
+    document.querySelectorAll('[data-example]').forEach((button) => button.addEventListener('click', () => {
+      activeExample = button.dataset.example;
+      templateInput.value = exampleCases[activeExample].template;
+      document.querySelectorAll('[data-example]').forEach((item) => item.setAttribute('aria-pressed', String(item === button)));
+      document.querySelector('#advanced-fields').open = activeExample !== 'checking';
+      renderTitleExample();
+    }));
+    templateInput.addEventListener('input', renderTitleExample);
+    document.querySelector('#new-rule-scope').addEventListener('change', (event) => {
+      document.querySelector('#new-rule-conditions').hidden = event.target.value === 'manual';
+      document.querySelector('#new-rule-manual').hidden = event.target.value !== 'manual';
+    });
+    document.querySelector('#save-rule-example').addEventListener('click', () => {
+      document.querySelector('#rule-result').textContent = 'Example rule saved for this session only. No documents changed.';
+    });
+    const inboxTitle = document.querySelector('#inbox-title');
+    let titleBeforeSuggestion = inboxTitle.value;
+    document.querySelector('#inbox-case').addEventListener('change', (event) => {
+      const state = event.target.value;
+      document.querySelector('#inbox-suggestion').hidden = !['match', 'series'].includes(state);
+      document.querySelector('#inbox-conflict').hidden = state !== 'conflict';
+      document.querySelector('#inbox-missing').hidden = state !== 'missing';
+      document.querySelector('#inbox-proposal').textContent = state === 'series' ? '2025 - Tax forms' : '2026-01-31 - W-2';
+      document.querySelector('#inbox-reason').textContent = state === 'series' ? 'Series convention takes precedence · confirmed 2025 period' : 'Tax Document rule · document date and Tax Form: W-2';
+      document.querySelector('#undo-inbox-title').hidden = true;
+      document.querySelector('#inbox-result').textContent = '';
+    });
+    document.querySelector('#use-inbox-title').addEventListener('click', () => {
+      titleBeforeSuggestion = inboxTitle.value;
+      inboxTitle.value = document.querySelector('#inbox-proposal').textContent;
+      document.querySelector('#undo-inbox-title').hidden = false;
+    });
+    document.querySelector('#undo-inbox-title').addEventListener('click', () => {
+      inboxTitle.value = titleBeforeSuggestion;
+      document.querySelector('#undo-inbox-title').hidden = true;
+    });
+    document.querySelector('#inbox-save').addEventListener('click', () => {
+      document.querySelector('#inbox-result').textContent = 'Example draft saved in this prototype only. No Paperless documents changed.';
+    });
+    document.querySelector('#confirm-add').addEventListener('click', () => {
+      const choice = document.querySelector('input[name=add-action]:checked').value;
+      document.querySelector('#add-review').hidden = choice !== 'review';
+      document.querySelector('#add-result').textContent = choice === 'auto' ? 'Simulated membership and automatic title update. Nothing was changed in Paperless.' : choice === 'keep' ? 'Simulated membership; existing title kept. No Paperless documents changed.' : '';
+    });
+    document.querySelector('#apply-add').addEventListener('click', () => { document.querySelector('#add-review').hidden = true; document.querySelector('#add-result').textContent = 'Simulated title change. No Paperless documents changed.'; });
+    document.querySelector('#keep-add').addEventListener('click', () => { document.querySelector('#add-review').hidden = true; document.querySelector('#add-result').textContent = 'Simulated membership; existing title kept. No Paperless documents changed.'; });
+    refreshSelection();
+  </script>
+</body>
+</html>

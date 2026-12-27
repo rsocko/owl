@@ -350,7 +350,7 @@ function ScheduleEditor({ series, expectation, acquisitionSources, onSaved }: {
   };
   const save = async (event: React.FormEvent) => {
     event.preventDefault();
-    if (needsAnchor || needsTiming) return;
+    if (needsAnchor || needsTiming || invalidTitleConvention) return;
     const patch: Partial<SeriesSchedule> = {};
     for (const key of editableKeys) {
       if (changed(key)) Object.assign(patch, { [key]: draft[key] });
@@ -381,6 +381,14 @@ function ScheduleEditor({ series, expectation, acquisitionSources, onSaved }: {
     (['recurring', 'periodic'].includes(draft.expectation_mode) && !cadence)
     || (draft.expectation_mode === 'one_off' && calendar?.rule_type !== 'one_off')
   );
+  const tagBindings = draft.title_convention?.tag_bindings ?? [];
+  const tagNames = tagBindings.map((binding) => binding.name);
+  const referencedTags = [...(draft.title_convention?.template.matchAll(/\{tag_([a-z][a-z0-9_]{0,31})\}/g) ?? [])].map((match) => match[1]);
+  const invalidTagBindings = tagBindings.some((binding) => !/^[a-z][a-z0-9_]{0,31}$/.test(binding.name)
+    || !binding.parent.split(/::|:|\/|>|›/).some((part) => part.trim()))
+    || new Set(tagNames).size !== tagNames.length
+    || referencedTags.some((name) => !tagNames.includes(name));
+  const invalidTitleConvention = Boolean(draft.title_convention && (!draft.title_convention.template.trim() || !draft.title_convention.example?.trim() || invalidTagBindings));
   const updateCalendar = (patch: Partial<CalendarRule>) => {
     if (calendar) update({ calendar_rule: { ...calendar, ...patch } });
   };
@@ -502,12 +510,66 @@ function ScheduleEditor({ series, expectation, acquisitionSources, onSaved }: {
           {draft.title_convention ? <>
             <div className="series-settings-fields">
               <label>Paperless title convention<input required maxLength={256} value={draft.title_convention.template} onChange={(event) => update({ title_convention: { ...draft.title_convention!, template: event.target.value } })} /></label>
-              {!expectation.title_convention ? <label>Example title<input required maxLength={128} value={draft.title_convention.example ?? ''} onChange={(event) => update({ title_convention: { ...draft.title_convention!, example: event.target.value } })} /></label> : null}
+              <label>Example title<input required maxLength={128} value={draft.title_convention.example ?? ''} onChange={(event) => update({ title_convention: { ...draft.title_convention!, example: event.target.value } })} /></label>
+              <label>Date basis<select value={draft.title_convention.date_basis} onChange={(event) => update({ title_convention: { ...draft.title_convention!, date_basis: event.target.value } })}>
+                <option value="period">Covered period</option><option value="document_date">Document date</option>
+              </select></label>
             </div>
-            <p>Editing the template preserves its stored date basis and example. Saving does not rewrite Paperless documents.</p>
-          </> : <p>No title convention is recorded.{' '}
-            <Button type="button" onClick={() => update({ title_convention: { template: '{correspondent} - {period}', date_basis: 'document_date', example: '' } })}>Add title convention</Button>
-          </p>}
+            <details className="series-settings-title-fields">
+              <summary>Available placeholders</summary>
+              <dl>
+                <dt><code>{'{period}'}</code></dt><dd>Confirmed covered period in title review.</dd>
+                <dt><code>{'{series}'}</code></dt><dd>Series name in title review.</dd>
+                <dt><code>{'{correspondent}'}</code></dt><dd>Paperless correspondent name.</dd>
+                <dt><code>{'{kind}'}</code></dt><dd>OWL document kind, not necessarily the Paperless document type.</dd>
+                <dt><code>{'{document_type}'}</code></dt><dd>Paperless document type name.</dd>
+                <dt><code>{'{document_date}'}</code></dt><dd>Paperless document date.</dd>
+                <dt><code>{'{subject}'}</code></dt><dd>The single matching tag in the schedule's any-of metadata policy.</dd>
+              </dl>
+              {tagBindings.map((binding, bindingIndex) => (
+                <div key={bindingIndex}>
+                  <dt><code>{`{tag_${binding.name || 'name'}}`}</code></dt>
+                  <dd>{binding.parent || 'Choose a parent'} · {binding.mode === 'leaf' ? 'leaf name' : 'full tag path'}</dd>
+                </div>
+              ))}
+              <p>Missing or ambiguous values require review.</p>
+            </details>
+            <details className="series-settings-title-fields">
+              <summary>Tag-derived placeholders</summary>
+              <p>Use a named tag below a parent, such as <code>Tax Form: W-2</code> or <code>Family: Avery</code>. Exactly one matching assigned tag is required. Names may appear in titles, downloads, and storage paths.</p>
+              {tagBindings.map((binding, bindingIndex) => (
+                <fieldset key={bindingIndex} className="series-settings-fields">
+                  <legend>Tag placeholder {bindingIndex + 1}</legend>
+                  <label>Name<input value={binding.name} maxLength={32} placeholder="form"
+                    onChange={(event) => update({ title_convention: { ...draft.title_convention!, tag_bindings: tagBindings.map((item, i) => i === bindingIndex ? { ...item, name: event.target.value } : item) } })} /></label>
+                  <label>Parent tag path<input value={binding.parent} maxLength={128} placeholder="Tax Form"
+                    onChange={(event) => update({ title_convention: { ...draft.title_convention!, tag_bindings: tagBindings.map((item, i) => i === bindingIndex ? { ...item, parent: event.target.value } : item) } })} /></label>
+                  <label>Insert<select value={binding.mode} onChange={(event) => update({ title_convention: { ...draft.title_convention!, tag_bindings: tagBindings.map((item, i) => i === bindingIndex ? { ...item, mode: event.target.value as 'leaf' | 'full_path' } : item) } })}>
+                    <option value="leaf">Leaf name (W-2)</option><option value="full_path">Full path (Tax Form: W-2)</option>
+                  </select></label>
+                  <Button type="button" onClick={() => update({ title_convention: { ...draft.title_convention!, tag_bindings: tagBindings.filter((_, i) => i !== bindingIndex) } })}>Remove tag placeholder {bindingIndex + 1}</Button>
+                </fieldset>
+              ))}
+              <Button type="button" disabled={tagBindings.length >= 4} onClick={() => update({ title_convention: { ...draft.title_convention!, tag_bindings: [...tagBindings, { name: '', parent: '', mode: 'leaf' }] } })}>Add tag placeholder</Button>
+              {invalidTagBindings ? <p role="alert">Use unique lowercase names starting with a letter, choose a parent for each, and configure every tag placeholder used in the title.</p> : null}
+            </details>
+            <p>The example is descriptive; the template determines the proposed title. Saving does not rewrite Paperless documents.</p>
+            <label>When a document joins this series
+              <select value={draft.title_convention.on_add ?? 'review'} onChange={(event) => {
+                const value = event.target.value;
+                if (value === 'review' || value === 'automatic') {
+                  update({ title_convention: { ...draft.title_convention!, on_add: value } });
+                }
+              }}>
+                <option value="review">Ask me to review the title</option>
+                <option value="automatic">Automatically rename when evidence is complete</option>
+              </select>
+            </label>
+            <p>Automatic naming only runs after membership is confirmed, requires Paperless writes and a single unambiguous convention, and never changes accepted variations. Missing evidence and failures remain for review.</p>
+            <label><input type="checkbox" checked={draft.title_convention.queue_enabled ?? true} onChange={(event) => update({ title_convention: { ...draft.title_convention!, queue_enabled: event.target.checked } })} /> Show title findings in Needs Review</label>
+            <Button type="button" onClick={() => update({ title_convention: null })}>Remove title convention</Button>
+          </> : <><p>No title convention is recorded.</p>
+            <Button type="button" onClick={() => update({ title_convention: { template: '{period} - {series}', date_basis: 'period', example: '' } })}>Add title convention</Button></>}
         </section>
         <details className="series-settings-record">
           <summary>Review complete stored expectation</summary>
@@ -517,7 +579,7 @@ function ScheduleEditor({ series, expectation, acquisitionSources, onSaved }: {
         {error ? <p className="series-settings-error" role="alert">Could not save this schedule: {error} Your edits are still here; try again.</p> : null}
         {saved ? <p role="status">Schedule saved.</p> : null}
         <div className="series-settings-actions">
-          <Button type="submit" variant="primary" disabled={!dirty || !draft.name.trim() || needsAnchor || needsTiming}>Save this schedule</Button>
+          <Button type="submit" variant="primary" disabled={!dirty || !draft.name.trim() || needsAnchor || needsTiming || invalidTitleConvention}>Save this schedule</Button>
           <Button type="button" disabled={!dirty} onClick={() => { setDraft(expectation); setError(null); setSaved(false); }}>Discard changes</Button>
           <Link to={schedulePolicyTarget(series.source_correspondent_id, `?series=${encodeURIComponent(series.id)}`)} onClick={(event) => {
             if (dirty && !window.confirm('Discard unsaved schedule changes and open guided policy setup?')) event.preventDefault();
