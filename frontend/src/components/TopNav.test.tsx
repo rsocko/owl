@@ -66,8 +66,25 @@ describe('TopNav', () => {
       'href',
       '/document-views',
     );
-    expect(screen.getAllByRole('link', { name: 'Series' }).some((link) => link.getAttribute('href') === '/series')).toBe(true);
+    expect(screen.getByRole('link', { name: 'Series' })).toHaveAttribute('href', '/series');
     expect(screen.getByRole('link', { name: 'Correspondents' })).toHaveAttribute('href', '/correspondents-home');
+  });
+
+  it('keeps active legacy tools in Browse without a separate All attention entry', () => {
+    render(<MemoryRouter><TopNav /></MemoryRouter>);
+    fireEvent.click(screen.getByRole('button', { name: 'Browse' }));
+
+    expect(screen.queryByRole('link', { name: 'All attention' })).not.toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Document Coverage' })).toHaveAttribute('href', '/coverage');
+    expect(screen.getByRole('link', { name: 'Corrections' })).toHaveAttribute('href', '/corrections');
+
+    fireEvent.click(screen.getByRole('button', { name: 'Open navigation menu' }));
+    const mobileMenu = document.getElementById('topnav-mobile-menu')!;
+    fireEvent.click(within(mobileMenu).getByRole('button', { name: 'Browse' }));
+    expect(within(mobileMenu).getByRole('link', { name: 'Series' })).toHaveAttribute('href', '/series');
+    expect(within(mobileMenu).queryByRole('link', { name: 'All attention' })).not.toBeInTheDocument();
+    expect(within(mobileMenu).getByRole('link', { name: 'Document Coverage' })).toHaveAttribute('href', '/coverage');
+    expect(within(mobileMenu).getByRole('link', { name: 'Corrections' })).toHaveAttribute('href', '/corrections');
   });
 
   it('shows pinned Paperless views and opens their saved-view URLs', async () => {
