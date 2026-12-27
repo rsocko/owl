@@ -84,6 +84,14 @@ it('navigates periods without selecting one or offering a schedule selector', as
   expect(screen.queryByRole('button', { name: 'Review period match' })).not.toBeInTheDocument();
 });
 
+it('reports when the requested period is unavailable without selecting a different period', async () => {
+  render(<SeriesPeriodReview documentId={1} documentDate="2026-10-14" seriesId="s1"
+    initialPeriodId="missing-period" initialPeriodKey="2026-10" onCompare={() => {}} />);
+  expect(await screen.findByRole('alert')).toHaveTextContent('The requested period is not available');
+  expect(screen.getByRole('radio', { name: /2026-10/ })).not.toBeChecked();
+  expect(screen.queryByRole('button', { name: 'Review period match' })).not.toBeInTheDocument();
+});
+
 it('requires explicit acknowledgment for each document conflict', async () => {
   recognition.mockResolvedValue({
     conflicts: [{ code: 'document_type', expected: 2, actual: 3 }], unverified: ['covered_period'],

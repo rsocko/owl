@@ -21,12 +21,16 @@ function localToday(): string {
   return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
 }
 
-export default function SeriesPeriodReview({ documentId, documentDate, seriesId, isMember = true, onCheckDuplicates, onCompare }: {
+export default function SeriesPeriodReview({ documentId, documentDate, seriesId, isMember = true, initialPeriodId, initialPeriodKey, showDateSuggestion = true, onConfirmed, onCheckDuplicates, onCompare }: {
   documentId: number;
   documentDate?: string | null;
   seriesId: string;
   isMember?: boolean;
-  onCheckDuplicates: () => void;
+  initialPeriodId?: string;
+  initialPeriodKey?: string;
+  showDateSuggestion?: boolean;
+  onConfirmed?: () => void;
+  onCheckDuplicates?: () => void;
   onCompare: (otherId: number, periodKey: string) => void;
 }) {
   const [periods, setPeriods] = useState<CoveragePeriodReview[] | null>(null);
@@ -50,7 +54,8 @@ export default function SeriesPeriodReview({ documentId, documentDate, seriesId,
   const loadPeriods = useCallback(async () => {
     const request = ++requestId.current;
     const today = localToday();
-    const reference = validDocumentDate(documentDate) ?? today;
+    const periodYear = initialPeriodKey?.match(/^\d{4}(?:-|$)/)?.[0].slice(0, 4);
+    const reference = (periodYear ? `${periodYear}-01-01` : null) ?? validDocumentDate(documentDate) ?? today;
     const year = Number(reference.slice(0, 4));
     setLoading(true);
     setError('');
@@ -61,16 +66,18 @@ export default function SeriesPeriodReview({ documentId, documentDate, seriesId,
       const result = await endpoints.coverage.seriesPeriods(seriesId, `${year + 1}-12-31`, `${year - 1}-01-01`, today);
       if (mounted.current && request === requestId.current) {
         setPeriods(result);
-        setSelectedId('');
-        setPrimaryId(null);
-        setPage(pageNearDocument(result, reference));
+        const requestedIndex = initialPeriodId ? result.findIndex((period) => period.id === initialPeriodId) : -1;
+        const requested = requestedIndex >= 0 ? result[requestedIndex] : null;
+        setSelectedId(isMember && requested ? requested.id : '');
+        setPrimaryId(isMember && requested && !requested.period_document_ids.some((id) => id !== documentId) ? documentId : null);
+        setPage(requestedIndex >= 0 ? Math.floor(requestedIndex / 6) : pageNearDocument(result, reference));
       }
     } catch (reason) {
       if (mounted.current && request === requestId.current) setError(reason instanceof Error ? reason.message : 'Coverage periods could not be loaded.');
     } finally {
       if (mounted.current && request === requestId.current) setLoading(false);
     }
-  }, [documentDate, seriesId]);
+  }, [documentDate, documentId, initialPeriodId, initialPeriodKey, isMember, seriesId]);
 
   useEffect(() => {
     void loadPeriods();
@@ -82,7 +89,7 @@ export default function SeriesPeriodReview({ documentId, documentDate, seriesId,
   const assignedPeriod = timeline.find((period) => period.period_document_ids.includes(documentId));
   const pendingPeriod = timeline.find((period) => period.pending_document_id === documentId);
   const dateMonth = validDocumentDate(documentDate)?.slice(0, 7);
-  const suggestedPeriod = !assignedPeriod && !pendingPeriod && /^\d{4}-\d{2}$/.test(dateMonth ?? '')
+  const suggestedPeriod = showDateSuggestion && !assignedPeriod && !pendingPeriod && /^\d{4}-\d{2}$/.test(dateMonth ?? '')
     ? timeline.find((period) => period.period_key === dateMonth)
     : undefined;
   const existingPrimary = selected?.fulfilled_document_id ?? null;
@@ -125,6 +132,7 @@ export default function SeriesPeriodReview({ documentId, documentDate, seriesId,
           : period) ?? null);
         setMessage('Period confirmed. All documents are retained when a period is shared.');
         resetReview();
+        onConfirmed?.();
       }
     } catch (reason) {
       if (mounted.current) {
@@ -143,6 +151,8 @@ export default function SeriesPeriodReview({ documentId, documentDate, seriesId,
     </Button>
     {error ? <p role="alert">{error}</p> : null}
     {message ? <p role="status">{message}</p> : null}
+    {initialPeriodId && periods && !periods.some((period) => period.id === initialPeriodId)
+      ? <p role="alert">The requested period is not available for this active schedule. Refresh or review the series settings.</p> : null}
     {!validDocumentDate(documentDate) ? <p>No valid document date is available; showing periods near today without a date-based suggestion.</p> : null}
     {periods?.length === 0 ? <p>No monitored periods are available in this date range.</p> : null}
     {periods?.length ? <>
@@ -186,7 +196,7 @@ export default function SeriesPeriodReview({ documentId, documentDate, seriesId,
           <Button size="sm" onClick={() => onCompare(id, selected.period_key)}>Compare document #{id}</Button>
         </div>)}
         <label><input type="radio" name={`primary-${selectedId}`} checked={primaryId === documentId} onChange={() => { setPrimaryId(documentId); resetReview(); }} /> Make this document primary</label>
-        <Button size="sm" onClick={onCheckDuplicates}>Check possible duplicates</Button>
+        {onCheckDuplicates ? <Button size="sm" onClick={onCheckDuplicates}>Check possible duplicates</Button> : null}
       </fieldset> : null}
       {selected && !reviews ? <Button size="sm" disabled={saving || primaryId === null} onClick={() => void review()}>
         {saving ? 'Loading evidence…' : 'Review period match'}
