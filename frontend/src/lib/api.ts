@@ -166,6 +166,9 @@ export const endpoints = {
     updateView: (id: number, body: unknown) => api.put(`/api/document-views/browse/views/${id}`, body),
     groups: () => api.get('/api/document-views/browse/groups'),
     saveGroups: (body: unknown) => api.put('/api/document-views/browse/groups', body),
+    customFields: () => api.get('/api/document-views/browse/custom-fields'),
+    fieldSettings: () => api.get('/api/document-views/browse/field-settings'),
+    saveFieldSettings: (body: unknown) => api.put('/api/document-views/browse/field-settings', body),
   },
   paperlessHealth: () => api.get('/api/paperless/health'),
   settings: {

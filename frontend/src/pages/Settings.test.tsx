@@ -68,8 +68,16 @@ vi.mock('../lib/api', () => ({
     paperlessHealth: vi.fn().mockResolvedValue({ status: 'ok' }),
     documentViews: {
       groups: vi.fn().mockResolvedValue({ groups: [] }),
-      browseCatalog: vi.fn().mockResolvedValue({ views: [] }),
+      browseCatalog: vi.fn().mockResolvedValue({
+        views: [{ id: 7, name: 'Bills' }],
+        document_types: [{ id: 11, name: 'Invoice' }],
+      }),
       saveGroups: vi.fn(),
+      customFields: vi.fn().mockResolvedValue({
+        custom_fields: [{ id: 3, name: 'Invoice number', data_type: 'string' }],
+      }),
+      fieldSettings: vi.fn().mockResolvedValue({ document_types: [], saved_views: [] }),
+      saveFieldSettings: vi.fn().mockImplementation(async (body) => body),
     },
     statements: {
       externalCandidateConnection: getTyrionMock,
@@ -129,6 +137,20 @@ beforeEach(() => {
 });
 
 describe('Action Queue settings', () => {
+  it('saves an explicit saved-view field override', async () => {
+    render(<Settings />);
+    fireEvent.change(await screen.findByLabelText('Configure'), { target: { value: 'saved_views' } });
+    fireEvent.change(screen.getByRole('combobox', { name: 'Saved view' }), { target: { value: '7' } });
+    fireEvent.click(screen.getByLabelText('Invoice number · string'));
+    fireEvent.click(screen.getByRole('button', { name: 'Save fields' }));
+
+    expect(await screen.findByText('Display fields saved.')).toBeInTheDocument();
+    expect(endpoints.documentViews.saveFieldSettings).toHaveBeenCalledWith({
+      document_types: [],
+      saved_views: [{ subject_id: 7, field_ids: [3] }],
+    });
+  });
+
   it('finds settings by their controls and links to the matching section', async () => {
     render(<Settings />);
     await screen.findByLabelText('Default currency');
