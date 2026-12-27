@@ -29,13 +29,14 @@ type ApplyResult = {
 const MAX_SELECTIONS = 100;
 
 export default function SeriesTitlePreview({
-  schedule, seriesName, documents, memberCount, onPreview, autoOpen = false,
+  schedule, seriesName, documents, memberCount, onPreview, onApplied, autoOpen = false,
 }: {
   schedule: DocumentExpectation;
   seriesName: string;
   documents: SourceDocument[];
   memberCount: number;
   onPreview: (document: SourceDocument) => void;
+  onApplied?: () => void;
   autoOpen?: boolean;
 }) {
   const [result, setResult] = useState<TitleReview | null>(null);
@@ -114,6 +115,7 @@ export default function SeriesTitlePreview({
       setSelected((current) => Object.fromEntries(Object.entries(current).filter(([id]) => !succeeded.some((item) => item.document_id === Number(id)))));
       setMessage(`${succeeded.length} reviewed. ${failed.map((item) => `Document #${item.document_id}: ${item.message}`).join(' ')}`.trim());
       await previewTitles(true);
+      if (succeeded.length) onApplied?.();
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : 'Title changes could not be applied.');
       setLoading(false);
@@ -142,7 +144,7 @@ export default function SeriesTitlePreview({
       <h3>{seriesName}</h3>
       <p>Pattern: <code>{schedule.title_convention?.template}</code></p>
       {schedule.title_convention?.example ? <p>Example: {schedule.title_convention.example}</p> : null}
-      <Button disabled={loading} onClick={() => { setMessage(''); void previewTitles(); }}>{loading ? 'Loading title review…' : 'Review title differences'}</Button>
+      <Button disabled={loading} onClick={() => { setMessage(''); void previewTitles(); }}>{loading ? 'Loading title review…' : autoOpen ? 'Refresh title review' : 'Review title differences'}</Button>
       {error ? <p role="alert">{error}</p> : null}
       {message ? <p role="status">{message}</p> : null}
       {result ? (
