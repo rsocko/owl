@@ -1,0 +1,109 @@
+{
+  "schemaVersion": 2,
+  "generatedAt": "2026-12-26T18:47:28-05:00",
+  "title": "Design System: OWL",
+  "extensions": {
+    "shadows": [
+      {
+        "name": "card-light",
+        "value": "0 1px 2px rgba(16, 24, 40, 0.04)",
+        "purpose": "Current light-theme card separation; dark cards use no shadow."
+      }
+    ],
+    "motion": [
+      {
+        "name": "current-transition",
+        "value": "150ms",
+        "purpose": "Current common control and theme transitions; reduced-motion behavior requires remediation."
+      }
+    ],
+    "breakpoints": [
+      { "name": "current-navigation", "value": "1150px" },
+      { "name": "current-shell-compact", "value": "720px" },
+      { "name": "current-header-wrap", "value": "380px" }
+    ]
+  },
+  "components": [
+    {
+      "name": "Button",
+      "kind": "button",
+      "refersTo": "button",
+      "description": "Current shared secondary button, with target keyboard focus shown.",
+      "html": "<button class=\"ds-button\">Review</button>",
+      "css": ".ds-button { border: 1px solid #e0e3ea; background: #fff; color: #1a1d2e; border-radius: 6px; padding: 8px 14px; font: 600 12.5px -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif; cursor: pointer; } .ds-button:hover { border-color: #3498db; background: #f8f9fc; } .ds-button:focus-visible { outline: 3px solid #2e86c1; outline-offset: 2px; } .ds-button:active { background: #eef6ff; }"
+    },
+    {
+      "name": "Primary Button",
+      "kind": "button",
+      "refersTo": "button-primary",
+      "description": "Current primary fill; its white-text contrast is a known gap, not an approved accessible combination.",
+      "html": "<button class=\"ds-primary\">Save changes</button>",
+      "css": ".ds-primary { border: 1px solid #3498db; background: #3498db; color: #fff; border-radius: 6px; padding: 8px 14px; font: 600 12.5px -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif; cursor: pointer; } .ds-primary:hover { background: #2e86c1; } .ds-primary:focus-visible { outline: 3px solid #1a1d2e; outline-offset: 2px; } .ds-primary:active { background: #2e86c1; }"
+    },
+    {
+      "name": "Form Input",
+      "kind": "input",
+      "refersTo": "input",
+      "description": "Labeled field based on the current form, with target keyboard focus and hover shown.",
+      "html": "<label class=\"ds-label\" for=\"ds-title\">Document title</label><input class=\"ds-input\" id=\"ds-title\" value=\"Monthly statement\" />",
+      "css": ".ds-label { display: block; margin-bottom: 4px; color: #6b7280; font: 600 12.8px -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif; } .ds-input { box-sizing: border-box; width: 100%; padding: 8px 12px; background: #f5f6fa; border: 1px solid #e0e3ea; border-radius: 6px; color: #1a1d2e; font: 13.6px -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif; } .ds-input:hover { border-color: #6b7280; } .ds-input:focus-visible { outline: 3px solid #2e86c1; outline-offset: 2px; } .ds-input:active { border-color: #2e86c1; }"
+    },
+    {
+      "name": "Status Badge",
+      "kind": "chip",
+      "description": "Current shared badge shape with an illustrative legible text color and textual status.",
+      "html": "<span class=\"ds-badge\">Review required</span>",
+      "css": ".ds-badge { display: inline-block; padding: 2px 8px; border-radius: 10px; background: rgba(107, 114, 128, 0.12); color: #1a1d2e; font: 700 11.2px -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif; white-space: nowrap; }"
+    },
+    {
+      "name": "Card",
+      "kind": "card",
+      "refersTo": "card",
+      "description": "Current bordered content container with modest light-theme elevation.",
+      "html": "<section class=\"ds-card\"><h2 class=\"ds-card-title\">Document evidence</h2><p class=\"ds-card-copy\">Review the source before deciding.</p></section>",
+      "css": ".ds-card { background: #fff; color: #1a1d2e; border: 1px solid #e0e3ea; border-radius: 10px; box-shadow: 0 1px 2px rgba(16, 24, 40, 0.04); padding: 18px; font: 14px/1.5 -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif; } .ds-card-title { margin: 0 0 8px; font-size: 15.2px; } .ds-card-copy { margin: 0; }"
+    },
+    {
+      "name": "Navigation Link",
+      "kind": "nav",
+      "description": "Selected navigation based on current shape, with target text and keyboard focus shown.",
+      "html": "<nav aria-label=\"Example navigation\"><a class=\"ds-nav-link\" href=\"#\" aria-current=\"page\">Inbox</a></nav>",
+      "css": ".ds-nav-link { display: inline-block; padding: 7px 12px; border-radius: 6px; background: #eef6ff; color: #1a1d2e; font: 600 12.5px -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif; text-decoration: underline; } .ds-nav-link:hover { background: #f8f9fc; } .ds-nav-link:focus-visible { outline: 3px solid #2e86c1; outline-offset: 2px; } .ds-nav-link:active { background: #eef6ff; }"
+    }
+  ],
+  "narrative": {
+    "northStar": "The Watchful Workbench",
+    "overview": "OWL is a branded, evidence-led workspace for making careful document decisions. Its character is calm, precise, and quietly watchful: a family resemblance to Mission Control's blue actions, cool surfaces, and compact operational language, with OWL's own owl identity and a more generous document-reading canvas. Keep queues dense enough to scan and reading surfaces calm enough to inspect. Brand strengthens orientation, never competes with evidence or implies urgency.",
+    "keyCharacteristics": [
+      "Balanced density: compact work lists, spacious evidence and document reading.",
+      "Cool, restrained surfaces with one blue action voice and readable semantic signals.",
+      "A recognizable owl identity, sparingly applied and distinct from warning color.",
+      "Evidence, provenance, uncertainty, and recovery remain visible at decision time.",
+      "Both themes and keyboard, touch, and reduced-motion use are first-class."
+    ],
+    "rules": [
+      {
+        "name": "The Signal Separation Rule",
+        "body": "Brand gold is confined to the identity mark or clearly decorative illustrations, not action controls, selected states, badges, alerts, charts, or nearby status indicators. Amber means caution where it conveys state. Labels and, when useful, icons or shape distinguish success, warning, error, informational, neutral, selected, and disabled states. Technical processing/failed states and business blocked/review-required decisions are different concepts even if a visual tone overlaps.",
+        "section": "colors"
+      },
+      {
+        "name": "The Contrast Before Color Rule",
+        "body": "Normal text, including small buttons and badges, must reach 4.5:1 against its actual background; large text at least 3:1. Required control boundaries, state indicators, and focus indicators need 3:1 against adjacent colors. Check composited colors, hover, selected, both themes, and overlays. Disabled controls remain legible, although WCAG exempts inactive controls from minimum contrast. Do not claim existing tokens comply globally: white against current light `--accent`, `--success`, and `--danger` is approximately 3.15:1, 2.10:1, and 3.82:1 respectively. Repair the underlying role pairs rather than darkening an entire palette without checking semantics.",
+        "section": "colors"
+      }
+    ],
+    "dos": [
+      "Do use the current product and journey documents to preserve evidence, correction, and system-ownership boundaries.",
+      "Do use semantic tokens and shared controls, and check real theme/state combinations rather than assuming any one hex value is accessible.",
+      "Do distinguish technical state, business decisions, provenance, and action priority with labels and appropriate visual treatment.",
+      "Do identify deviations and add them to the rollout plan."
+    ],
+    "donts": [
+      "Don't use owl gold as an operational warning, action accent, or status cue.",
+      "Don't replace the document context with oversized decorative cards or recreate Mission Control's task dashboard inside OWL.",
+      "Don't introduce another interface icon family, page-local color meaning, or a new shared primitive without a documented reason and migration path.",
+      "Don't describe a planned interaction or component as already implemented, or silently change ownership and behavior for visual consistency."
+    ]
+  }
+}
