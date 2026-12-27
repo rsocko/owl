@@ -1,11 +1,12 @@
 import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import * as Popover from '@radix-ui/react-popover';
-import { ChevronDown, Download, ExternalLink, FileText, FolderOpen, X } from 'lucide-react';
+import { ArrowLeft, ChevronDown, Download, ExternalLink, FileText, FolderOpen, PanelRightClose, PanelRightOpen, X } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import { endpoints, type DocumentSummaryModel } from '../lib/api';
 import DocumentSummary from './DocumentSummary';
 import MonarchDeliveryAction from './MonarchDeliveryAction';
 import DocumentPreviewPane from './document-workspace/DocumentPreviewPane';
+import DocumentPreviewDetails from './document-workspace/DocumentPreviewDetails';
 import { documentSummaryLabel } from './documentSummaryFormat';
 import '../styles/document-preview.css';
 
@@ -38,31 +39,59 @@ export default function DocumentViewerModal({
 }: DocumentViewerModalProps) {
   const dialogRef = useRef<HTMLDialogElement>(null);
   const closeRef = useRef<HTMLButtonElement>(null);
+  const backRef = useRef<HTMLButtonElement>(null);
+  const detailsToggleRef = useRef<HTMLButtonElement>(null);
+  const navigationFocus = useRef(false);
   const titleId = useId();
-  const previewSrc = `${endpoints.documents.previewUrl(documentId)}#page=1&view=FitH`;
-  const downloadUrl = endpoints.documents.downloadUrl(documentId);
+  const detailsId = useId();
+  const [detailsOpen, setDetailsOpen] = useState(false);
+  const [detailsVisited, setDetailsVisited] = useState(false);
+  const [initialTab, setInitialTab] = useState<'details' | 'related'>('details');
+  const [history, setHistory] = useState<{ rootId: number; documents: Array<{ id: number; title: string }> }>({
+    rootId: documentId, documents: [],
+  });
+  const documents = history.rootId === documentId ? history.documents : [];
+  const nested = documents.at(-1);
+  const currentId = nested?.id ?? documentId;
+  const currentTitle = nested?.title ?? title;
+  const currentSummary = nested ? undefined : summary;
+  const currentPaperlessUrl = nested ? undefined : paperlessUrl;
+  const previewSrc = `${endpoints.documents.previewUrl(currentId)}#page=1&view=FitH`;
+  const downloadUrl = endpoints.documents.downloadUrl(currentId);
   const [openOptions, setOpenOptions] = useState(false);
   const [paperlessLookup, setPaperlessLookup] = useState<{
     documentId: number;
     url: string | null;
     failed: boolean;
   } | null>(null);
-  const resolvedPaperlessUrl = paperlessUrl || (paperlessLookup?.documentId === documentId ? paperlessLookup.url : null);
+  const resolvedPaperlessUrl = currentPaperlessUrl || (paperlessLookup?.documentId === currentId ? paperlessLookup.url : null);
 
   useEffect(() => {
-    if (paperlessUrl) return;
+    setHistory({ rootId: documentId, documents: [] });
+    setInitialTab('details');
+  }, [documentId]);
+
+  useEffect(() => {
+    if (!navigationFocus.current) return;
+    navigationFocus.current = false;
+    if (nested) backRef.current?.focus();
+    else detailsToggleRef.current?.focus();
+  }, [currentId, nested]);
+
+  useEffect(() => {
+    if (currentPaperlessUrl) return;
     let cancelled = false;
-    endpoints.documents.metadata(documentId)
+    endpoints.documents.metadata(currentId)
       .then(
         (metadata) => {
-          if (!cancelled) setPaperlessLookup({ documentId, url: metadata.paperless_url ?? null, failed: false });
+          if (!cancelled) setPaperlessLookup({ documentId: currentId, url: metadata.paperless_url ?? null, failed: false });
         },
         () => {
-          if (!cancelled) setPaperlessLookup({ documentId, url: null, failed: true });
+          if (!cancelled) setPaperlessLookup({ documentId: currentId, url: null, failed: true });
         },
       );
     return () => { cancelled = true; };
-  }, [documentId, paperlessUrl]);
+  }, [currentId, currentPaperlessUrl]);
 
   useEffect(() => {
     const dialog = dialogRef.current;
@@ -86,6 +115,19 @@ export default function DocumentViewerModal({
     }
   };
 
+  const previewRelated = (document: { id: number; title: string }) => {
+    setOpenOptions(false);
+    setInitialTab('details');
+    navigationFocus.current = true;
+    setHistory({ rootId: documentId, documents: [...documents, document] });
+  };
+  const goBack = () => {
+    setOpenOptions(false);
+    setInitialTab('related');
+    navigationFocus.current = true;
+    setHistory({ rootId: documentId, documents: documents.slice(0, -1) });
+  };
+
   return (
     <dialog ref={dialogRef} className="doc-viewer-overlay" aria-labelledby={titleId}
       onClick={handleOverlayClick} onCancel={(event) => {
@@ -93,15 +135,25 @@ export default function DocumentViewerModal({
         if (openOptions) setOpenOptions(false);
         else onClose();
       }}>
-      <div className="doc-viewer-container">
+      <div className={`doc-viewer-container${detailsOpen ? ' with-details' : ''}`}>
         <div className="doc-viewer-header">
+          {nested ? <button ref={backRef} type="button" className="doc-viewer-back" onClick={goBack} aria-label="Back to previous document">
+            <ArrowLeft size={16} aria-hidden="true" /> Back
+          </button> : null}
           <div id={titleId} className="doc-viewer-title">
-            {summary ? <DocumentSummary summary={summary} /> : title ?? `Document #${documentId}`}
+            {currentSummary ? <DocumentSummary summary={currentSummary} /> : currentTitle ?? `Document #${currentId}`}
           </div>
           <div className="doc-viewer-header-actions">
-            {showMonarchDelivery ? <MonarchDeliveryAction documentId={documentId} /> : null}
+            <button ref={detailsToggleRef} type="button" aria-expanded={detailsOpen} aria-controls={detailsId} onClick={() => {
+              setDetailsVisited(true);
+              setDetailsOpen((value) => !value);
+            }}>
+              {detailsOpen ? <PanelRightClose size={15} aria-hidden="true" /> : <PanelRightOpen size={15} aria-hidden="true" />}
+              {detailsOpen ? 'Hide details' : 'Show details'}
+            </button>
+            {showMonarchDelivery ? <MonarchDeliveryAction documentId={currentId} /> : null}
             <span className="doc-viewer-open-group">
-              <Link className="doc-viewer-open-primary" to={`/document-views/${documentId}`}
+              <Link className="doc-viewer-open-primary" to={`/document-views/${currentId}`}
                 target={preserveContext ? '_blank' : undefined} rel={preserveContext ? 'noopener noreferrer' : undefined}>
                 <FolderOpen size={15} aria-hidden="true" /> {preserveContext ? 'Open in OWL in new tab' : 'Open in OWL'}
               </Link>
@@ -114,7 +166,7 @@ export default function DocumentViewerModal({
                 <Popover.Portal container={dialogRef.current}>
                   <Popover.Content className="doc-viewer-open-menu" sideOffset={5} align="end" aria-label="OWL open options">
                     <Popover.Close asChild>
-                      <Link to={`/document-views/${documentId}`} target={preserveContext ? undefined : '_blank'}
+                      <Link to={`/document-views/${currentId}`} target={preserveContext ? undefined : '_blank'}
                         rel={preserveContext ? undefined : 'noopener noreferrer'}>
                         <ExternalLink size={15} aria-hidden="true" /> {preserveContext ? 'Open in OWL here (leaves this page)' : 'Open in OWL in new tab'}
                       </Link>
@@ -127,7 +179,7 @@ export default function DocumentViewerModal({
               <a className="doc-viewer-paperless" href={resolvedPaperlessUrl} target="_blank" rel="noopener noreferrer">
                 <ExternalLink size={15} aria-hidden="true" /> Open in Paperless
               </a>
-            ) : paperlessLookup?.documentId === documentId ? (
+            ) : paperlessLookup?.documentId === currentId ? (
               <span className="doc-viewer-link-status" role="status">
                 {paperlessLookup.failed ? 'Could not load Paperless link' : 'Paperless link unavailable'}
               </span>
@@ -143,19 +195,24 @@ export default function DocumentViewerModal({
             <X size={18} aria-hidden="true" />
           </button>
         </div>
-        {navigation || onSideBySide ? (
+        {!nested && (navigation || onSideBySide) ? (
           <div className="doc-viewer-header-actions doc-viewer-browse-controls">
             {navigation}
             {onSideBySide ? <button type="button" onClick={onSideBySide}>View side by side</button> : null}
           </div>
         ) : null}
-        <div className="doc-viewer-preview">
-          <DocumentPreviewPane
-            previewUrl={previewSrc}
-            title={summary ? documentSummaryLabel(summary) : title ?? 'Document preview'}
-            iframeTitle={summary ? documentSummaryLabel(summary) : title ?? 'Document preview'}
-            paperlessUrl={resolvedPaperlessUrl}
-          />
+        <div className="doc-viewer-body">
+          <div className="doc-viewer-preview">
+            <DocumentPreviewPane
+              previewUrl={previewSrc}
+              title={currentSummary ? documentSummaryLabel(currentSummary) : currentTitle ?? 'Document preview'}
+              iframeTitle={currentSummary ? documentSummaryLabel(currentSummary) : currentTitle ?? 'Document preview'}
+              paperlessUrl={resolvedPaperlessUrl}
+            />
+          </div>
+          <aside id={detailsId} className="doc-viewer-details" aria-label="Document details" hidden={!detailsOpen}>
+            {detailsVisited ? <DocumentPreviewDetails key={currentId} documentId={currentId} initialTab={initialTab} onPreview={previewRelated} /> : null}
+          </aside>
         </div>
       </div>
     </dialog>

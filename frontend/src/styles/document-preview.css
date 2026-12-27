@@ -265,6 +265,104 @@
   overflow: hidden;
 }
 
+.doc-viewer-container.with-details {
+  max-width: 1440px;
+}
+
+.doc-viewer-body {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+  min-width: 0;
+}
+
+.doc-viewer-details {
+  display: flex;
+  flex-direction: column;
+  flex: 0 0 min(42%, 520px);
+  min-width: 0;
+  overflow: hidden;
+  border-left: 1px solid var(--border);
+  color: var(--text);
+}
+
+.doc-viewer-details[hidden] {
+  display: none;
+}
+
+.doc-viewer-tabs {
+  flex: 0 0 auto;
+  overflow-x: auto;
+}
+
+.doc-viewer-tabs button {
+  min-width: max-content;
+  padding-inline: .5rem;
+}
+
+.doc-viewer-tab-content {
+  overflow: auto;
+  padding: 1rem;
+}
+
+.doc-viewer-detail-list {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+}
+
+.doc-viewer-detail-list li {
+  display: flex;
+  flex-direction: column;
+  gap: .25rem;
+  padding: .75rem 0;
+  border-bottom: 1px solid var(--border);
+}
+
+.doc-viewer-detail-list li span {
+  color: var(--text-muted);
+}
+
+.doc-viewer-detail-list p {
+  margin: 0;
+}
+
+.doc-viewer-related-link {
+  align-self: flex-start;
+  border: 0;
+  padding: 0;
+  background: transparent;
+  color: var(--accent);
+  cursor: pointer;
+  font: inherit;
+  font-weight: 600;
+  text-align: left;
+  text-decoration: underline;
+}
+
+.doc-viewer-ocr-text {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.doc-viewer-back {
+  display: inline-flex;
+  align-items: center;
+  gap: .25rem;
+  padding: .4rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  color: var(--text);
+  background: var(--card);
+  cursor: pointer;
+}
+
+.doc-viewer-back:focus-visible,
+.doc-viewer-related-link:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
 .doc-viewer-header {
   display: flex;
   align-items: center;
@@ -614,6 +712,15 @@
 
 /* Responsive: stack vertically on narrow screens */
 @media (max-width: 768px) {
+  .doc-viewer-body:has(.doc-viewer-details:not([hidden])) .doc-viewer-preview {
+    display: none;
+  }
+
+  .doc-viewer-details {
+    flex: 1;
+    border-left: 0;
+  }
+
   .doc-sbs-body {
     flex-direction: column;
   }

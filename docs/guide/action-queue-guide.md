@@ -123,9 +123,16 @@ If a linked document is not found in Paperless, OWL retains the link, identifies
 the unavailable document by ID, and still shows other links and suggestions. Review
 the missing document and remove the link from Related if it is no longer needed.
 
+Document previews open with the PDF only. Select **Show details** for read-only
+Details, Actions, Related, Notes, History, and OCR tabs; **Hide details** returns
+to the PDF. On smaller screens the details pane replaces the PDF until hidden.
+Opening a linked document from Related stays in the same preview; **Back** returns
+to the previous document. Closing the preview returns to the original workspace.
+
 In a related document's preview, **Open in OWL** opens its document details in
 the current tab; its adjacent menu offers **Open in OWL in new tab** to keep
-the current workspace open. **Open in Paperless** opens the source document
+the current workspace open. Some review contexts reverse those defaults to
+preserve the current work. **Open in Paperless** opens the source document
 when its link is available, while **PDF in new tab** opens only the PDF preview.
 
 Choose **Find related** to search Paperless by text, document ID, or a
