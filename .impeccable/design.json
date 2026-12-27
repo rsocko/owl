@@ -1,6 +1,6 @@
 {
   "schemaVersion": 2,
-  "generatedAt": "2026-12-27T00:00:52-05:00",
+  "generatedAt": "2026-12-27T11:16:10-05:00",
   "title": "Design System: OWL",
   "extensions": {
     "shadows": [
@@ -73,7 +73,7 @@
   ],
   "narrative": {
     "northStar": "The Watchful Workbench",
-    "overview": "OWL is a branded, evidence-led workspace for making careful document decisions. Its character is calm, precise, and quietly watchful: a family resemblance to Mission Control's blue actions, cool surfaces, and compact operational language, with OWL's own owl identity and a more generous document-reading canvas. Keep queues dense enough to scan and reading surfaces calm enough to inspect. Brand strengthens orientation, never competes with evidence or implies urgency.",
+    "overview": "OWL is a branded, evidence-led workspace for making careful document decisions. Its character is calm, precise, and quietly watchful: a family resemblance to Mission Control's blue actions, cool surfaces, and compact operational language, with OWL's own owl identity and a more generous document-reading canvas. Keep queues dense enough to scan and reading surfaces calm enough to inspect. Brand strengthens orientation, never competes with evidence or implies urgency.\n\nThis is the **target contract**, not a claim that every existing screen conforms. Frontmatter inventories the values currently in [`theme.css`](frontend/src/styles/theme.css) and [`components.css`](frontend/src/styles/components.css), including values known to need correction. Do not copy a value without checking its actual text, background, and state. Proposed tokens and migration work are tracked in the [implementation plan](docs/design/active/ui-design-system-implementation-plan.md). The [visual review guide](mockups/design-system/index.html) illustrates the current marks and palette alongside proposed component examples; this document remains the authoritative contract. The [product context](PRODUCT.md), [journeys](docs/design/active/use-case-catalog-and-user-journeys.md), and [branding rationale](docs/design/active/branding-rationale.md) provide product and domain context; domain-specific contracts remain authoritative.\n\nThe navigation architecture is still being decided in [#286](https://github.com/rsocko/owl/issues/286). Existing routes are examples, not an approved sitemap; do not infer a new hierarchy from this document. When the navigation decision is approved, update this contract and the rollout plan instead of implementing a competing model.",
     "keyCharacteristics": [
       "Balanced density: compact work lists, spacious evidence and document reading.",
       "Cool, restrained surfaces with one blue action voice and readable semantic signals.",
@@ -89,7 +89,7 @@
       },
       {
         "name": "The Contrast Before Color Rule",
-        "body": "Normal text, including small buttons and badges, must reach 4.5:1 against its actual background; large text at least 3:1. Required control boundaries, state indicators, and focus indicators need 3:1 against adjacent colors. Check composited colors, hover, selected, both themes, and overlays. Disabled controls remain legible, although WCAG exempts inactive controls from minimum contrast. Do not claim existing tokens comply globally: white against current light `--accent`, `--success`, and `--danger` is approximately 3.15:1, 2.10:1, and 3.82:1 respectively. Repair the underlying role pairs rather than darkening an entire palette without checking semantics.",
+        "body": "Normal text, including small buttons and badges, must reach 4.5:1 against its actual background; large text at least 3:1. The selected compact light amber described above is a documented departure from this rule and must not be represented as meeting it. Required control boundaries, state indicators, and focus indicators need 3:1 against adjacent colors. Check composited colors, hover, selected, both themes, and overlays. Disabled controls remain legible, although WCAG exempts inactive controls from minimum contrast. Do not claim existing tokens comply globally: white against current light `--accent`, `--success`, and `--danger` is approximately 3.15:1, 2.10:1, and 3.82:1 respectively. Repair the underlying role pairs rather than darkening an entire palette without checking semantics.",
         "section": "colors"
       }
     ],
@@ -97,7 +97,7 @@
       "Do use the current product and journey documents to preserve evidence, correction, and system-ownership boundaries.",
       "Do use semantic tokens and shared controls, and check real theme/state combinations rather than assuming any one hex value is accessible.",
       "Do distinguish technical state, business decisions, provenance, and action priority with labels and appropriate visual treatment.",
-      "Do identify deviations and add them to the rollout plan."
+      "Do identify deviations and add them to the [rollout plan](docs/design/active/ui-design-system-implementation-plan.md)."
     ],
     "donts": [
       "Don't use owl gold as an operational warning, action accent, or status cue.",
