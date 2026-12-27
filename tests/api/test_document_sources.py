@@ -2389,10 +2389,11 @@ def test_document_series_suggestions_match_invoice_number_without_account_eviden
     assert candidates[0]["possible_overlap"] is True
 
 
+@pytest.mark.parametrize("legacy_occurrence_id", [False, True])
 def test_period_confirmation_checks_source_membership_and_stale_primary(
-    client, app, mock_paperless, tmp_path
+    client, app, mock_paperless, tmp_path, legacy_occurrence_id
 ) -> None:
-    _configure_database(app, tmp_path)
+    database_path = _configure_database(app, tmp_path)
     mock_paperless.list_correspondents.return_value = [{"id": 42, "name": "Bank"}]
     client.post("/api/sources/sync")
     series = client.post(
@@ -2429,6 +2430,18 @@ def test_period_confirmation_checks_source_membership_and_stale_primary(
         params={"horizon_start": "2026-09-01", "as_of": "2026-09-30"},
     ).json()
     occurrence = periods[0]
+    if legacy_occurrence_id:
+        with sqlite3.connect(database_path) as conn:
+            conn.execute(
+                "UPDATE coverage_occurrences SET id = ? WHERE id = ?",
+                ("legacy-period-id", occurrence["id"]),
+            )
+        periods = client.get(
+            f"/api/series/{series['id']}/coverage-periods",
+            params={"horizon_start": "2026-09-01", "as_of": "2026-09-30"},
+        ).json()
+        occurrence = periods[0]
+        assert occurrence["id"] == "legacy-period-id"
     assert occurrence["fulfilled_document_id"] is None
     path = f"/api/coverage/occurrences/{occurrence['id']}/confirm-period"
 
