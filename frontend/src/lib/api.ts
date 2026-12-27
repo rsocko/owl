@@ -720,6 +720,7 @@ export const endpoints = {
       api.post<{ affected: number }>('/api/triage/queue/bulk-confirm-threshold', body),
     stats: () => api.get('/api/triage/stats'),
     populate: () => api.post('/api/triage/queue/populate'),
+    scanNaming: () => api.post<{ items_created: number; incomplete_groups: number }>('/api/triage/queue/naming-scan'),
     orphans: {
       findMatch: (id: string) => api.post(`/api/triage/orphans/${id}/find-match`),
       defer: (id: string) => api.post(`/api/triage/orphans/${id}/defer`),

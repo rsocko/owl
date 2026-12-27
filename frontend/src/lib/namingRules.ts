@@ -8,7 +8,7 @@ export type NamingRuleInput = {
   mode?: 'matching' | 'manual';
   match_tag_id?: number | null;
   match_tag_mode?: 'exact' | 'descendant';
-  convention: { template: string; date_basis: 'document_date'; example: string; tag_bindings: TagBinding[] };
+  convention: { template: string; date_basis: 'document_date'; example: string; tag_bindings: TagBinding[]; queue_enabled?: boolean };
 };
 export type NamingRule = NamingRuleInput & { id: string; created_at: string; updated_at: string };
 export type NamingMetadata = {

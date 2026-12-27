@@ -1030,7 +1030,7 @@ async def _preview_naming_rule(
             (database.deployment_id, body.document_id),
         ).fetchall()
         if len(schedules) > 1:
-            return {"status": "conflict", "reason": "Multiple series schedules have title conventions."}
+            return {"status": "conflict", "series_conflict": True, "reason": "Multiple series schedules have title conventions."}
         if schedules:
             return {
                 "status": "series", "series_id": schedules[0]["series_id"],
@@ -1104,6 +1104,7 @@ async def _preview_naming_rule(
                 return {
                     "status": "conflict", "reason": "Multiple naming rules match without a clear winner.",
                     "rule_names": [candidate.name for candidate in winners],
+                    "rule_ids": [candidate.id for candidate in winners],
                 }
             rule = winners[0]
     finally:
@@ -1118,11 +1119,11 @@ async def _preview_naming_rule(
     required = {field for _, field, _, _ in Formatter().parse(rule.convention.template) if field}
     missing = sorted(field for field in required if not values.get(field))
     if missing:
-        return {"status": "missing", "rule_name": rule.name, "missing_fields": missing}
+        return {"status": "missing", "rule_id": rule.id, "rule_name": rule.name, "missing_fields": missing}
     try:
         title = rule.convention.render(values)
     except ValueError as exc:
-        return {"status": "missing", "rule_name": rule.name, "reason": str(exc)}
+        return {"status": "missing", "rule_id": rule.id, "rule_name": rule.name, "reason": str(exc)}
     return {"status": "suggestion", "rule_id": rule.id, "rule_name": rule.name, "title": title}
 
 
@@ -1200,6 +1201,10 @@ async def review_naming_rule(
             }
             if resolved["status"] != "suggestion":
                 row["reason"] = resolved.get("reason") or ", ".join(resolved.get("missing_fields", []))
+                if (resolved.get("rule_id") and resolved["rule_id"] != rule.id) or (
+                    resolved.get("rule_ids") and rule.id not in resolved["rule_ids"]
+                ) or resolved.get("series_conflict"):
+                    row.update(status="overridden", reason="Another convention takes precedence.")
             elif resolved["rule_id"] != rule.id:
                 row.update(status="overridden", reason=f"Uses {resolved['rule_name']} instead.")
             elif resolved["title"] == row["current_title"]:
@@ -1208,12 +1213,19 @@ async def review_naming_rule(
                 operation = _naming_operation(rule, draft, document, resolved["title"], metadata[1], metadata[2])
                 preview_id = policy_operation_id(operation, signing_key=client.token)
                 accepted = None if rule.mode == "manual" else database.connect().execute(
-                    """SELECT preview_id FROM document_title_rule_exceptions
+                    """SELECT preview_id, rule_updated_at FROM document_title_rule_exceptions
                        WHERE deployment_id = ? AND rule_id = ? AND document_id = ?""",
                     (database.deployment_id, rule.id, draft.document_id),
                 ).fetchone()
+                accepted_id = preview_id
+                if accepted is not None and accepted["rule_updated_at"]:
+                    prior_rule = rule.model_copy(update={"updated_at": accepted["rule_updated_at"]})
+                    prior_operation = _naming_operation(
+                        prior_rule, draft, document, resolved["title"], metadata[1], metadata[2]
+                    )
+                    accepted_id = policy_operation_id(prior_operation, signing_key=client.token)
                 row.update(
-                    status="accepted" if accepted is not None and accepted["preview_id"] == preview_id else "ready",
+                    status="accepted" if accepted is not None and accepted["preview_id"] == accepted_id else "ready",
                     proposed_title=resolved["title"], preview_id=preview_id,
                 )
             findings.append(row)
@@ -1369,6 +1381,12 @@ def update_naming_rule(request: Request, rule_id: str, body: NamingRuleUpdate) -
         now = datetime.now(UTC).isoformat()
         try:
             with conn:
+                current = _get_naming_rule(database, rule_id)
+                before = current.model_dump(exclude={"id", "created_at", "updated_at"})
+                after = body.model_dump(exclude={"expected_updated_at"})
+                before_queue = before["convention"].pop("queue_enabled")
+                after_queue = after["convention"].pop("queue_enabled")
+                queue_only = before_queue != after_queue and before == after
                 updated = conn.execute(
                     """UPDATE document_title_rules SET name = ?, correspondent_id = ?,
                        document_type_id = ?, mode = ?, match_tag_id = ?, match_tag_mode = ?,
@@ -1381,6 +1399,12 @@ def update_naming_rule(request: Request, rule_id: str, body: NamingRuleUpdate) -
                 )
                 if updated.rowcount != 1:
                     raise_api_error(409, "title_rule_stale", "The rule changed or was removed; refresh.")
+                conn.execute(
+                    """UPDATE document_title_rule_exceptions SET rule_updated_at =
+                       CASE WHEN ? THEN COALESCE(rule_updated_at, ?) ELSE NULL END
+                       WHERE deployment_id = ? AND rule_id = ?""",
+                    (queue_only, current.updated_at, database.deployment_id, rule_id),
+                )
         except sqlite3.IntegrityError:
             raise_api_error(409, "title_rule_scope_exists", "A rule already exists for that scope.")
         return _naming_rule(conn.execute(

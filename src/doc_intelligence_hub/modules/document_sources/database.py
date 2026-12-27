@@ -179,6 +179,7 @@ CREATE TABLE IF NOT EXISTS document_title_rule_exceptions (
     rule_id TEXT NOT NULL REFERENCES document_title_rules(id) ON DELETE CASCADE,
     document_id INTEGER NOT NULL,
     preview_id TEXT NOT NULL,
+    rule_updated_at TEXT,
     PRIMARY KEY (deployment_id, rule_id, document_id)
 );
 
@@ -509,6 +510,23 @@ class SourceDatabase:
             self._connection.execute("PRAGMA foreign_keys = ON")
             self._connection.executescript(_SCHEMA)
             self._migrate_naming_rules()
+            exception_rule_columns = {
+                row["name"] for row in self._connection.execute(
+                    "PRAGMA table_info(document_title_rule_exceptions)"
+                )
+            }
+            if "rule_updated_at" not in exception_rule_columns:
+                self._connection.execute("BEGIN IMMEDIATE")
+                exception_rule_columns = {
+                    row["name"] for row in self._connection.execute(
+                        "PRAGMA table_info(document_title_rule_exceptions)"
+                    )
+                }
+                if "rule_updated_at" not in exception_rule_columns:
+                    self._connection.execute(
+                        "ALTER TABLE document_title_rule_exceptions ADD COLUMN rule_updated_at TEXT"
+                    )
+                self._connection.commit()
             self._connection.execute("""CREATE UNIQUE INDEX IF NOT EXISTS idx_title_rules_conditions
                 ON document_title_rules(deployment_id, COALESCE(correspondent_id, 0),
                     COALESCE(document_type_id, 0), COALESCE(match_tag_id, 0),
@@ -2491,6 +2509,15 @@ class SourceDatabase:
         )
         data.update(update.model_dump(exclude_unset=True))
         validated = DocumentExpectationCreate.model_validate(data)
+        previous = current.model_dump(
+            exclude={"id", "created_at", "updated_at", "schedule_review_required"}
+        )
+        updated = validated.model_dump()
+        queue_only = False
+        if previous.get("title_convention") and updated.get("title_convention"):
+            previous_queue = previous["title_convention"].pop("queue_enabled")
+            updated_queue = updated["title_convention"].pop("queue_enabled")
+            queue_only = previous_queue != updated_queue and previous == updated
         if validated.source_correspondent_id != current.source_correspondent_id:
             raise ValueError("expectation source cannot change")
         if validated.kind != current.kind:
@@ -2537,6 +2564,7 @@ class SourceDatabase:
                 raise ValueError(
                     "Resolve the pending recognition review before changing the schedule periods."
                 )
+            updated_at = _now()
             conn.execute(
                 """UPDATE source_expectations SET
                        series_id = ?, name = ?, expectation_mode = ?, status = ?,
@@ -2571,11 +2599,18 @@ class SourceDatabase:
                     validated.acquisition_source_id,
                     validated.acquisition_notes,
                     validated.covered_period_convention,
-                    _now(),
+                    updated_at,
                     self.deployment_id,
                     expectation_id,
                 ),
             )
+            if queue_only:
+                conn.execute(
+                    """UPDATE source_title_exceptions SET expectation_updated_at = ?
+                       WHERE deployment_id = ? AND expectation_id = ?
+                       AND expectation_updated_at = ?""",
+                    (updated_at, self.deployment_id, expectation_id, current.updated_at.isoformat()),
+                )
         result = self.get_expectation(expectation_id)
         assert result is not None
         return result

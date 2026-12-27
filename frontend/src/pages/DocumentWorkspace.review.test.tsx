@@ -29,6 +29,7 @@ vi.mock('../lib/api', () => ({
       bulk: vi.fn(),
       bulkConfirmThreshold: vi.fn(),
       populate: vi.fn(),
+      scanNaming: vi.fn().mockResolvedValue({ items_created: 0, incomplete_groups: 0 }),
     },
     intake: {
       documentCore: coreMock,
@@ -79,6 +80,7 @@ beforeEach(() => {
   saveMock.mockReset();
   seriesSuggestionsMock.mockReset();
   relationshipsMock.mockReset();
+  vi.mocked(endpoints.triage.scanNaming).mockReset().mockResolvedValue({ items_created: 0, incomplete_groups: 0 });
   seriesSuggestionsMock.mockResolvedValue({ candidates: [], limited: false });
   relationshipsMock.mockResolvedValue({ relationships: [] });
   coreMock.mockResolvedValue({
@@ -121,6 +123,32 @@ beforeEach(() => {
 });
 
 describe('Needs Review actions', () => {
+  it('opens a grouped series title review without generic decision actions', async () => {
+    queueMock.mockResolvedValue({
+      items: [{
+        id: 'naming-1', item_type: 'naming_review', priority: 20,
+        status: 'pending', source: 'naming_scan', target_type: 'series', target_id: 'series 1',
+        reason: '2 title finding(s).', metadata: { name: 'Checking', schedule_id: 'schedule 1' },
+        deferred_until: null, resolved_at: null, resolved_action: null, created_at: null,
+      }],
+      count: 1, total: 1, offset: 0, limit: 200,
+    });
+    render(<MemoryRouter initialEntries={['/needs-review?item=naming-1']}><DocumentWorkspace mode="review" /></MemoryRouter>);
+    expect(await screen.findByRole('link', { name: 'Review series titles' }))
+      .toHaveAttribute('href', '/coverage/series/series%201?titleSchedule=schedule%201');
+    expect(screen.queryByRole('button', { name: /^confirm/i })).not.toBeInTheDocument();
+    fireEvent.keyDown(window, { key: 'y' });
+    expect(resolveMock).not.toHaveBeenCalled();
+  });
+
+  it('reports incomplete title scans and allows a refresh', async () => {
+    vi.mocked(endpoints.triage.scanNaming).mockResolvedValueOnce({ items_created: 0, incomplete_groups: 1 });
+    render(<MemoryRouter><DocumentWorkspace mode="review" /></MemoryRouter>);
+    expect(await screen.findByRole('alert')).toHaveTextContent('1 title checks could not finish');
+    fireEvent.click(screen.getByRole('button', { name: 'Refresh title checks' }));
+    await waitFor(() => expect(endpoints.triage.scanNaming).toHaveBeenCalledTimes(2));
+  });
+
   it('flags OCR concerns on an action review document', async () => {
     vi.mocked(endpoints.ocrQuality.documentDetail).mockResolvedValueOnce({
       document_id: 777, review_status: 'UNCERTAIN', reasons: [],

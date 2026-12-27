@@ -2352,6 +2352,12 @@ def test_title_only_preview_uses_confirmed_period_without_other_policy_changes(
     assert kept.status_code == 200, kept.text
     assert kept.json()["results"][0]["status"] == "succeeded"
     assert len(client.post(review_url).json()["accepted_exceptions"]) == 1
+    assert client.post("/api/triage/queue/naming-scan").json()["items_created"] == 0
+    convention = {**expectation.json()["title_convention"], "queue_enabled": False}
+    toggled = client.patch(f"/api/expectations/{expectation_id}", json={"title_convention": convention})
+    assert toggled.status_code == 200, toggled.text
+    assert len(client.post(review_url).json()["accepted_exceptions"]) == 1
+    body["expectation_updated_at"] = toggled.json()["updated_at"]
     mock_paperless.update_document.assert_not_awaited()
     assert client.delete(f"/api/expectations/{expectation_id}/title-exceptions/101").status_code == 204
     review = client.post(review_url).json()
@@ -2401,6 +2407,10 @@ def test_title_only_preview_uses_confirmed_period_without_other_policy_changes(
         }],
     })
     assert conflict.status_code == 409
+    assert client.post("/api/triage/queue/naming-scan").json()["items_created"] == 1
+    naming_item = client.get("/api/triage/queue?type=naming_review").json()["items"][0]
+    assert naming_item["target_id"] == series["id"]
+    assert "Multiple" in naming_item["reason"]
     assert mock_paperless.update_document.await_count == 1
 
 
@@ -2558,11 +2568,99 @@ def test_reusable_naming_rule_bulk_review_rechecks_evidence_and_records_variatio
     mock_paperless.get_document.return_value = document
     assert client.post(apply_url, json=body).json()["results"][0]["status"] == "succeeded"
     assert client.post(review_url, json={}).json()["findings"][0]["status"] == "accepted"
+    change = {key: value for key, value in rule.items() if key not in {"id", "created_at", "updated_at"}}
+    change["expected_updated_at"] = rule["updated_at"]
+    change["convention"]["queue_enabled"] = False
+    toggled = client.put(f"/api/title-rules/{rule['id']}", json=change)
+    assert toggled.status_code == 200, toggled.text
+    assert client.post(review_url, json={}).json()["findings"][0]["status"] == "accepted"
+    change["expected_updated_at"] = toggled.json()["updated_at"]
+    change["convention"]["queue_enabled"] = True
+    toggled = client.put(f"/api/title-rules/{rule['id']}", json=change)
+    assert toggled.status_code == 200
+    assert client.post(review_url, json={}).json()["findings"][0]["status"] == "accepted"
+    body["expected_updated_at"] = toggled.json()["updated_at"]
     mock_paperless.update_document.assert_not_awaited()
     assert client.delete(f"/api/title-rules/{rule['id']}/title-exceptions/101").status_code == 204
+    selection["preview_id"] = client.post(review_url, json={}).json()["findings"][0]["preview_id"]
     selection["title"] = "2026-07-03 - Statement"
     assert client.post(apply_url, json=body).json()["results"][0]["status"] == "succeeded"
     mock_paperless.update_document.assert_awaited_once_with(101, {"title": selection["title"]})
+
+
+def test_naming_review_queue_lifecycle_and_deployment_isolation(client, app, mock_paperless, tmp_path, monkeypatch):
+    _configure_database(app, tmp_path)
+    app.state.hub_settings.write_to_paperless = True
+    mock_paperless.fetch_all_metadata.return_value = ({42: "Example Bank"}, {}, {3: "Statement"})
+    document = {"id": 101, "correspondent": 42, "document_type": 3, "created": "2026-07-03", "title": "Original", "tags": []}
+    mock_paperless.list_document_page.return_value = PaperlessPage((document,), None, 1)
+    mock_paperless.get_document.return_value = document
+    rule = client.post("/api/title-rules", json={
+        "name": "Bank", "correspondent_id": 42,
+        "convention": {"template": "{document_date} - {document_type}", "date_basis": "document_date", "example": "2026-07-03 - Statement"},
+    }).json()
+
+    scan = client.post("/api/triage/queue/naming-scan")
+    assert scan.status_code == 200, scan.text
+    assert scan.json() == {"items_created": 1, "incomplete_groups": 0}
+    item = client.get("/api/triage/queue?type=naming_review").json()["items"][0]
+    assert item["target_id"] == rule["id"]
+    assert client.post("/api/triage/queue/naming-scan").json()["items_created"] == 0
+    assert client.post(f"/api/triage/queue/{item['id']}/resolve", json={"action": "confirm"}).status_code == 422
+    assert client.post(f"/api/triage/queue/{item['id']}/dismiss").status_code == 422
+    assert client.post("/api/triage/queue/bulk", json={"item_ids": [item["id"]], "action": "confirm"}).status_code == 422
+    assert client.post(f"/api/triage/queue/{item['id']}/defer").status_code == 200
+    assert client.post("/api/triage/queue/naming-scan").status_code == 200
+    assert client.get("/api/triage/queue?type=naming_review&status=deferred").json()["count"] == 1
+    from doc_intelligence_hub.api.routers import document_sources
+
+    original_review = document_sources.review_naming_rule
+    async def unavailable(*args, **kwargs):
+        raise HTTPException(status_code=503, detail="Paperless unavailable")
+    monkeypatch.setattr(document_sources, "review_naming_rule", unavailable)
+    assert client.post("/api/triage/queue/naming-scan").json()["incomplete_groups"] == 1
+    assert client.get("/api/triage/queue?type=naming_review&status=deferred").json()["count"] == 1
+    monkeypatch.setattr(document_sources, "review_naming_rule", original_review)
+
+    finding = client.post(f"/api/title-rules/{rule['id']}/title-review", json={}).json()["findings"][0]
+    response = client.post(f"/api/title-rules/{rule['id']}/title-apply", json={
+        "expected_updated_at": rule["updated_at"],
+        "selections": [{"document_id": 101, "preview_id": finding["preview_id"], "title": "Original"}],
+    })
+    assert response.json()["results"][0]["status"] == "succeeded"
+    assert client.post("/api/triage/queue/naming-scan").status_code == 200
+    assert client.get("/api/triage/queue?type=naming_review&status=deferred").json()["count"] == 0
+    assert client.get("/api/triage/queue?type=naming_review&status=resolved").json()["count"] == 1
+
+    app.state.hub_settings.paperless_url = "http://different-paperless.test"
+    assert client.get("/api/triage/queue?type=naming_review&status=resolved").json()["count"] == 0
+    assert client.get("/api/triage/stats").json()["by_type"].get("naming_review", 0) == 0
+    assert client.get(f"/api/triage/queue/{item['id']}").status_code == 404
+    assert client.post(f"/api/triage/queue/{item['id']}/undo").status_code == 404
+    assert client.post(f"/api/triage/queue/{item['id']}/defer").status_code == 404
+
+
+def test_naming_scan_does_not_reconcile_when_source_changes(client, app, mock_paperless, tmp_path, monkeypatch):
+    database_path = _configure_database(app, tmp_path)
+    mock_paperless.fetch_all_metadata.return_value = ({42: "Example Bank"}, {}, {3: "Statement"})
+    document = {"id": 101, "correspondent": 42, "document_type": 3, "created": "2026-07-03", "title": "Original", "tags": []}
+    mock_paperless.list_document_page.return_value = PaperlessPage((document,), None, 1)
+    rule = client.post("/api/title-rules", json={
+        "name": "Bank", "correspondent_id": 42,
+        "convention": {"template": "{document_date} - {document_type}", "date_basis": "document_date", "example": "2026-07-03 - Statement"},
+    }).json()
+    assert client.post("/api/triage/queue/naming-scan").status_code == 200
+    from doc_intelligence_hub.api.routers import document_sources
+
+    original_review = document_sources.review_naming_rule
+    async def change_during_scan(*args, **kwargs):
+        result = await original_review(*args, **kwargs)
+        with sqlite3.connect(database_path) as connection:
+            connection.execute("UPDATE document_title_rules SET name = ? WHERE id = ?", ("Changed", rule["id"]))
+        return result
+    monkeypatch.setattr(document_sources, "review_naming_rule", change_during_scan)
+    assert client.post("/api/triage/queue/naming-scan").status_code == 409
+    assert client.get("/api/triage/queue?type=naming_review").json()["count"] == 1
 
 
 def test_reusable_naming_review_paginates_and_blocks_competing_rules(client, app, mock_paperless, tmp_path):

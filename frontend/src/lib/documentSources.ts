@@ -233,6 +233,7 @@ export interface DocumentExpectation {
     example?: string | null;
     tag_bindings?: { name: string; parent: string; mode: 'leaf' | 'full_path' }[];
     on_add?: 'review' | 'automatic';
+    queue_enabled?: boolean;
   } | null;
   acquisition_source_id?: string | null;
   acquisition_notes?: string | null;

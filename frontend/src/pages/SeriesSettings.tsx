@@ -455,6 +455,7 @@ function ScheduleEditor({ expectation, index, acquisitionSources, onSaved }: {
               </select>
             </label>
             <p>Automatic naming only runs after membership is confirmed, requires Paperless writes and a single unambiguous convention, and never changes accepted variations. Missing evidence and failures remain for review.</p>
+            <label><input type="checkbox" checked={draft.title_convention.queue_enabled ?? true} onChange={(event) => update({ title_convention: { ...draft.title_convention!, queue_enabled: event.target.checked } })} /> Show title findings in Needs Review</label>
             <Button type="button" onClick={() => update({ title_convention: null })}>Remove title convention</Button>
           </> : <><p>No title convention is recorded.</p>
             <Button type="button" onClick={() => update({ title_convention: { template: '{period} - {series}', date_basis: 'period', example: '' } })}>Add title convention</Button></>}

@@ -19,6 +19,7 @@ from sqlalchemy import (
     Integer,
     String,
     Text,
+    case,
     create_engine,
     func,
 )
@@ -26,6 +27,7 @@ from sqlalchemy.orm import DeclarativeBase, Session, sessionmaker
 
 _DEFAULT_DB_URL = "sqlite:///data/triage.db"
 _db_url: str = _DEFAULT_DB_URL
+_ALL_NAMING_DEPLOYMENTS = object()
 
 
 class Base(DeclarativeBase):
@@ -343,6 +345,19 @@ def _migrate_missing_columns(engine):
 # ------------------------------------------------------------------
 
 
+def _naming_deployment_filter(deployment: str | None):
+    if deployment is None:
+        return TriageQueueItem.item_type != "naming_review"
+    stored = case(
+        (
+            func.json_valid(TriageQueueItem.metadata_json),
+            func.json_extract(TriageQueueItem.metadata_json, "$.deployment_id"),
+        ),
+        else_=None,
+    )
+    return (TriageQueueItem.item_type != "naming_review") | (stored == deployment)
+
+
 def list_queue_items(
     *,
     item_type: str | None = None,
@@ -352,11 +367,14 @@ def list_queue_items(
     sort: str = "priority",
     limit: int = 50,
     offset: int = 0,
+    naming_deployment: Any = _ALL_NAMING_DEPLOYMENTS,
 ) -> list[dict[str, Any]]:
     """List triage queue items with optional filters."""
     session = get_session()
     try:
         query = session.query(TriageQueueItem)
+        if naming_deployment is not _ALL_NAMING_DEPLOYMENTS:
+            query = query.filter(_naming_deployment_filter(naming_deployment))
 
         if item_type:
             query = query.filter(TriageQueueItem.item_type == item_type)
@@ -531,19 +549,18 @@ def dismiss_queue_item(item_id: str) -> dict[str, Any] | None:
         session.close()
 
 
-def get_queue_stats() -> dict[str, Any]:
+def get_queue_stats(*, naming_deployment: Any = _ALL_NAMING_DEPLOYMENTS) -> dict[str, Any]:
     """Get counts of queue items by type and status."""
     session = get_session()
     try:
-        rows = (
-            session.query(
-                TriageQueueItem.item_type,
-                TriageQueueItem.status,
-                func.count(TriageQueueItem.id),
-            )
-            .group_by(TriageQueueItem.item_type, TriageQueueItem.status)
-            .all()
+        query = session.query(
+            TriageQueueItem.item_type,
+            TriageQueueItem.status,
+            func.count(TriageQueueItem.id),
         )
+        if naming_deployment is not _ALL_NAMING_DEPLOYMENTS:
+            query = query.filter(_naming_deployment_filter(naming_deployment))
+        rows = query.group_by(TriageQueueItem.item_type, TriageQueueItem.status).all()
 
         by_type: dict[str, int] = {}
         by_status: dict[str, int] = {}
@@ -573,6 +590,7 @@ def count_queue_items(
     status: str = "pending",
     search: str | None = None,
     ocr_review_status: str | None = None,
+    naming_deployment: Any = _ALL_NAMING_DEPLOYMENTS,
 ) -> int:
     """Count queue items matching one exact OWL-native view contract."""
     session = get_session()
@@ -580,6 +598,8 @@ def count_queue_items(
         query = session.query(func.count(TriageQueueItem.id)).filter(
             TriageQueueItem.status == status
         )
+        if naming_deployment is not _ALL_NAMING_DEPLOYMENTS:
+            query = query.filter(_naming_deployment_filter(naming_deployment))
         if item_type is not None:
             query = query.filter(TriageQueueItem.item_type == item_type)
         if search:
@@ -1262,7 +1282,7 @@ def get_latest_label_anchor(correspondent: str | None, field_name: str) -> str |
 # ------------------------------------------------------------------
 
 
-def get_dashboard_stats() -> dict[str, Any]:
+def get_dashboard_stats(*, naming_deployment: Any = _ALL_NAMING_DEPLOYMENTS) -> dict[str, Any]:
     """Aggregate dashboard metrics: key stats, queue breakdown, and activity summary."""
     from datetime import timedelta
 
@@ -1271,8 +1291,13 @@ def get_dashboard_stats() -> dict[str, Any]:
         now = datetime.now(UTC)
         month_ago = now - timedelta(days=30)
 
+        visibility = (
+            _naming_deployment_filter(naming_deployment)
+            if naming_deployment is not _ALL_NAMING_DEPLOYMENTS
+            else True
+        )
         # Pending count
-        pending = session.query(TriageQueueItem).filter(TriageQueueItem.status == "pending").count()
+        pending = session.query(TriageQueueItem).filter(TriageQueueItem.status == "pending", visibility).count()
 
         # Triaged this month (resolved items)
         triaged_this_month = (
@@ -1280,6 +1305,7 @@ def get_dashboard_stats() -> dict[str, Any]:
             .filter(
                 TriageQueueItem.status == "resolved",
                 TriageQueueItem.resolved_at >= month_ago,
+                visibility,
             )
             .count()
         )
@@ -1287,7 +1313,7 @@ def get_dashboard_stats() -> dict[str, Any]:
         # Queue breakdown by type (pending only)
         type_rows = (
             session.query(TriageQueueItem.item_type, func.count(TriageQueueItem.id))
-            .filter(TriageQueueItem.status == "pending")
+            .filter(TriageQueueItem.status == "pending", visibility)
             .group_by(TriageQueueItem.item_type)
             .all()
         )
@@ -1296,6 +1322,7 @@ def get_dashboard_stats() -> dict[str, Any]:
         # Status breakdown
         status_rows = (
             session.query(TriageQueueItem.status, func.count(TriageQueueItem.id))
+            .filter(visibility)
             .group_by(TriageQueueItem.status)
             .all()
         )

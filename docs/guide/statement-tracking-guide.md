@@ -281,9 +281,13 @@ guessing. A manual-only pattern has no matching conditions and is excluded from
 Inbox suggestions. Choose **Choose documents**, select one or more documents,
 and review the titles to apply it once—even for series members. It does not
 assign a pattern or save accepted variations; other conventions still apply.
-Naming findings are not yet
-added to the Needs Review queue, and reusable rules do not automatically rename
-documents.
+Needs Review checks enabled series conventions and matching rules when opened.
+Title findings are grouped by series or rule at low priority; open a group to
+review the current titles, or defer it for later. Accepted variations are not
+flagged. Use **Refresh title checks** to scan again; a warning means some
+checks could not finish and should be retried. Disable these checks per
+convention in its settings. Manual-only patterns are not scanned, and reusable
+rules do not automatically rename documents.
 
 Use **Sync Paperless** in the Correspondents directory. Review correspondent
 decisions and possible series in the workspace, and edit supported schedule

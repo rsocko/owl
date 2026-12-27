@@ -1,7 +1,7 @@
 import { parseApiDate } from '../../../lib/dateTime';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import * as Popover from '@radix-ui/react-popover';
-import { useSearchParams } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
 import { ChevronLeft, ChevronRight } from 'lucide-react';
 import {
   Badge,
@@ -73,7 +73,7 @@ interface StatsResponse {
   pending: number;
 }
 
-type ItemTypeFilter = 'all' | 'action_classification' | 'eob_match_review' | 'grouping_anomaly' | 'orphan_document' | 'duplicate_document' | 'ocr_quality_review';
+type ItemTypeFilter = 'all' | 'action_classification' | 'eob_match_review' | 'grouping_anomaly' | 'orphan_document' | 'duplicate_document' | 'ocr_quality_review' | 'naming_review';
 type StatusFilter = 'pending' | 'deferred' | 'resolved';
 type OcrReviewStatusFilter = '' | 'UNCERTAIN' | 'REVIEW_RECOMMENDED' | 'FAILED';
 type ReviewDocumentTab = 'actions' | 'metadata' | 'ocr' | 'related';
@@ -108,6 +108,7 @@ const ITEM_TYPE_FILTERS: ReadonlySet<ItemTypeFilter> = new Set([
   'orphan_document',
   'duplicate_document',
   'ocr_quality_review',
+  'naming_review',
 ]);
 
 function itemTypeFilterFromQuery(value: string | null): ItemTypeFilter {
@@ -183,6 +184,7 @@ function typeLabel(itemType: string): string {
     case 'orphan_document': return 'ORPHAN';
     case 'duplicate_document': return 'DUPLICATE';
     case 'ocr_quality_review': return 'OCR';
+    case 'naming_review': return 'TITLES';
     default: return itemType.toUpperCase();
   }
 }
@@ -195,6 +197,7 @@ function typeBadgeTone(itemType: string) {
     case 'orphan_document': return 'danger' as const;
     case 'duplicate_document': return 'warning' as const;
     case 'ocr_quality_review': return 'info' as const;
+    case 'naming_review': return 'info' as const;
     default: return 'muted' as const;
   }
 }
@@ -213,6 +216,7 @@ function priorityBadgeTone(priority: number) {
 
 function itemTitle(item: TriageItem): string {
   const meta = item.metadata || {};
+  if (item.item_type === 'naming_review') return `Titles: ${String(meta.name || item.target_id)}`;
   if (item.item_type === 'action_classification') {
     return String(meta.title || meta.document_title || `Action #${meta.action_id ?? item.target_id}`);
   }
@@ -575,7 +579,10 @@ export default function ReviewWorkflow() {
   // Data loading
   // ------------------------------------------------------------------
 
+  const dataRequest = useRef(0);
+  useEffect(() => () => { dataRequest.current += 1; }, []);
   const loadData = useCallback(async () => {
+    const requestId = ++dataRequest.current;
     setLoading(true);
     setError(null);
     try {
@@ -598,21 +605,38 @@ export default function ReviewWorkflow() {
         endpoints.triage.stats() as Promise<StatsResponse>,
       ]);
 
+      if (requestId !== dataRequest.current) return;
       setItems([
         ...(queueRes?.items ?? []),
         ...(dismissedRes?.items ?? []),
       ]);
       setStats(statsRes ?? null);
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to load items needing review.');
+      if (requestId === dataRequest.current) setError(err instanceof Error ? err.message : 'Failed to load items needing review.');
     } finally {
-      setLoading(false);
+      if (requestId === dataRequest.current) setLoading(false);
     }
   }, [ocrReviewStatus, query, statusFilter, typeFilter]);
 
   useEffect(() => {
     void loadData();
   }, [loadData]);
+  const loadDataRef = useRef(loadData);
+  useEffect(() => { loadDataRef.current = loadData; }, [loadData]);
+  const [namingScanError, setNamingScanError] = useState('');
+  const [namingScanning, setNamingScanning] = useState(false);
+  const scanNaming = useCallback(async () => {
+    setNamingScanning(true);
+    setNamingScanError('');
+    try {
+      const result = await endpoints.triage.scanNaming();
+      if (result.incomplete_groups) setNamingScanError(`${result.incomplete_groups} title checks could not finish. Open the affected items or retry.`);
+      await loadDataRef.current();
+    } catch (reason) {
+      setNamingScanError(`Title checks could not run: ${reason instanceof Error ? reason.message : 'Unknown error'}. Retry the title scan.`);
+    } finally { setNamingScanning(false); }
+  }, []);
+  useEffect(() => { void scanNaming(); }, [scanNaming]);
 
   // Auto-clear toast
   useEffect(() => {
@@ -636,7 +660,7 @@ export default function ReviewWorkflow() {
   );
   const bulkEligibleItems = useMemo(
     () => visibleItems.filter(
-      (item) => !['action_classification', 'ocr_quality_review'].includes(item.item_type),
+      (item) => !['action_classification', 'ocr_quality_review', 'naming_review'].includes(item.item_type),
     ),
     [visibleItems],
   );
@@ -678,7 +702,7 @@ export default function ReviewWorkflow() {
         if (startIdx >= 0 && endIdx >= 0) {
           const [lo, hi] = startIdx < endIdx ? [startIdx, endIdx] : [endIdx, startIdx];
           for (let i = lo; i <= hi; i++) {
-            if (!['action_classification', 'ocr_quality_review'].includes(visibleItems[i].item_type)) {
+            if (!['action_classification', 'ocr_quality_review', 'naming_review'].includes(visibleItems[i].item_type)) {
               next.add(visibleItems[i].id);
             }
           }
@@ -910,7 +934,7 @@ export default function ReviewWorkflow() {
       if (tag === 'input' || tag === 'textarea' || target?.isContentEditable) return;
 
       // When an EOB match review item is selected, EobMatchDetail owns Y/N/S/R
-      const itemOwnsDecisionShortcuts = ['eob_match_review', 'ocr_quality_review'].includes(
+      const itemOwnsDecisionShortcuts = ['eob_match_review', 'ocr_quality_review', 'naming_review'].includes(
         selectedItem?.item_type ?? '',
       );
 
@@ -1056,6 +1080,7 @@ export default function ReviewWorkflow() {
                           { value: 'action_classification', label: 'Actions', count: currentTypeCounts.action_classification ?? 0 },
                           { value: 'eob_match_review', label: 'EOB', count: currentTypeCounts.eob_match_review ?? 0 },
                           { value: 'ocr_quality_review', label: 'OCR', count: currentTypeCounts.ocr_quality_review ?? 0 },
+                          { value: 'naming_review', label: 'Titles', count: currentTypeCounts.naming_review ?? 0 },
                           { value: 'grouping_anomaly', label: 'Groups', count: currentTypeCounts.grouping_anomaly ?? 0 },
                           { value: 'orphan_document', label: 'Orphans', count: currentTypeCounts.orphan_document ?? 0 },
                           { value: 'duplicate_document', label: 'Duplicates', count: currentTypeCounts.duplicate_document ?? 0 },
@@ -1081,6 +1106,7 @@ export default function ReviewWorkflow() {
                           action_classification: 'Actions',
                           eob_match_review: 'EOB',
                           ocr_quality_review: 'OCR',
+                          naming_review: 'Titles',
                           grouping_anomaly: 'Groups',
                           orphan_document: 'Orphans',
                           duplicate_document: 'Duplicates',
@@ -1196,10 +1222,15 @@ export default function ReviewWorkflow() {
                   ) : (
                     <span />
                   )}
+                  <Button size="sm" disabled={namingScanning} onClick={() => void scanNaming()}>
+                    {namingScanning ? 'Checking titles…' : 'Refresh title checks'}
+                  </Button>
                   <Button size="sm" onClick={() => void handlePopulate()} disabled={populating}>
                     {populating ? 'Scanning…' : '🔄 Populate'}
                   </Button>
                 </div>
+                {namingScanning && <p role="status">Checking title conventions…</p>}
+                {namingScanError && <p role="alert">{namingScanError}</p>}
 
                 {/* Queue list */}
                 <div className="triage-queue-list">
@@ -1237,7 +1268,7 @@ export default function ReviewWorkflow() {
                         ) : <div className="triage-item-thumbnail-placeholder">{typeLabel(item.item_type).slice(0, 1)}</div>}
                         <div className="triage-item-content">
                           <div className="triage-item-top">
-                            {statusFilter === 'pending' && !['action_classification', 'ocr_quality_review'].includes(item.item_type) && (
+                            {statusFilter === 'pending' && !['action_classification', 'ocr_quality_review', 'naming_review'].includes(item.item_type) && (
                               <input
                                 type="checkbox"
                                 checked={checkedIds.has(item.id)}
@@ -1600,6 +1631,22 @@ export default function ReviewWorkflow() {
                       onToast={(message, tone) => setToast({ message, tone })} />
                   ) : null}
                 </DocumentWorkspaceDocumentView>
+              ) : selectedItem.item_type === 'naming_review' ? (
+                <>
+                  <TriageDetailBreadcrumb item={selectedItem} />
+                  <div className="triage-detail-header"><div>
+                    <div className="triage-detail-title">{itemTitle(selectedItem)}</div>
+                    <p>{selectedItem.reason}</p>
+                    <p>Title findings are refreshed when Needs Review opens. Review the current evidence before changing any titles.</p>
+                    {selectedItem.target_type === 'series' && typeof selectedItem.metadata?.schedule_id === 'string' ? (
+                      <Link to={`/coverage/series/${encodeURIComponent(selectedItem.target_id)}?titleSchedule=${encodeURIComponent(selectedItem.metadata.schedule_id)}`}>Review series titles</Link>
+                    ) : selectedItem.target_type === 'rule' ? (
+                      <Link to={`/settings?titleRule=${encodeURIComponent(selectedItem.target_id)}#naming-rules`}>Review matching titles</Link>
+                    ) : <p role="alert">This title review is unavailable. Retry the title scan.</p>}
+                  </div>
+                  {selectedItem.status === 'pending' && <Button disabled={busyAction !== null} onClick={() => void handleDefer(selectedItem.id)}>Review later</Button>}
+                  </div>
+                </>
               ) : selectedItem.item_type === 'orphan_document' ? (
                 /* Orphan Document — rich detail component (#831) */
                 <>

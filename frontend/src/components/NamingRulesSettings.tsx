@@ -19,7 +19,7 @@ function errorMessage(error: unknown) {
   return error instanceof Error ? error.message : 'Please try again.';
 }
 
-export default function NamingRulesSettings() {
+export default function NamingRulesSettings({ reviewRuleId }: { reviewRuleId?: string | null }) {
   const [rules, setRules] = useState<NamingRule[] | null>(null);
   const [metadata, setMetadata] = useState<NamingMetadata | null>(null);
   const [draft, setDraft] = useState<NamingRuleInput | null>(null);
@@ -41,6 +41,13 @@ export default function NamingRulesSettings() {
     }
   }
   useEffect(() => { void load(); }, []);
+  useEffect(() => {
+    if (rules && reviewRuleId) {
+      const rule = rules.find(item => item.id === reviewRuleId);
+      if (rule) setReviewing(rule);
+      else setError('This naming rule is no longer available. Refresh Needs Review.');
+    }
+  }, [rules, reviewRuleId]);
 
   function edit(rule: NamingRule) {
     setEditing(rule);
@@ -146,6 +153,7 @@ export default function NamingRulesSettings() {
           <p className="text-muted">Choose at least one condition. All chosen conditions must match. Tag conditions select documents; tag placeholders supply title text.</p>
           </>}
           {draft.mode === 'manual' && <p className="text-muted">Choose documents at review time. Applying this pattern is a one-time change, not a persistent assignment.</p>}
+          {draft.mode !== 'manual' && <label><input type="checkbox" checked={draft.convention.queue_enabled ?? true} onChange={event => updateConvention({ queue_enabled: event.target.checked })} /> Show title findings in Needs Review</label>}
           <div className="field"><label htmlFor="naming-rule-template">Title pattern</label><input id="naming-rule-template" required value={draft.convention.template} onChange={event => updateConvention({ template: event.target.value })} /></div>
           <p className="text-muted">Placeholders: {'{document_date}'}, {'{correspondent}'}, {'{document_type}'}, and named tag placeholders such as {'{tag_form}'}. Missing or ambiguous values require review.</p>
           <div className="field"><label htmlFor="naming-rule-example">Example title</label><input id="naming-rule-example" required value={draft.convention.example} onChange={event => updateConvention({ example: event.target.value })} /></div>

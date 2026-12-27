@@ -318,6 +318,7 @@ class TitleConvention(PolicyModel):
     example: str = Field(min_length=1, max_length=128)
     tag_bindings: list[TitleTagBinding] = Field(default_factory=list, max_length=4)
     on_add: Literal["review", "automatic"] = "review"
+    queue_enabled: bool = True
 
     @field_validator("template")
     @classmethod

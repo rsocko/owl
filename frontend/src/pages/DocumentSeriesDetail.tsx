@@ -1,6 +1,6 @@
 import { ArrowLeft, Merge, Scissors, Trash2 } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Link, useParams } from 'react-router-dom';
+import { Link, useLocation, useParams } from 'react-router-dom';
 import { Button, Toast } from '../components/ui';
 import { SourceDocumentInspector, SourceDocumentList } from '../components/SourceDocumentEvidence';
 import SeriesTitlePreview from '../components/SeriesTitlePreview';
@@ -32,6 +32,8 @@ type CorrectionPreview = {
 
 export default function DocumentSeriesDetail() {
   const { seriesId = '' } = useParams();
+  const { search: locationSearch } = useLocation();
+  const titleSchedule = new URLSearchParams(locationSearch).get('titleSchedule');
   const [series, setSeries] = useState<DocumentSeries | null>(null);
   const [allSeries, setAllSeries] = useState<DocumentSeries[]>([]);
   const [expectations, setExpectations] = useState<DocumentExpectation[]>([]);
@@ -81,6 +83,12 @@ export default function DocumentSeriesDetail() {
     }
   }, [seriesId]);
   useEffect(() => { void load(); }, [load]);
+  useEffect(() => {
+    if (series && titleSchedule) {
+      titleReviewRef.current?.scrollIntoView?.({ block: 'start' });
+      titleReviewRef.current?.focus();
+    }
+  }, [series, titleSchedule]);
   useEffect(() => { setOfferTitleReview(false); }, [seriesId]);
   useEffect(() => { if (correctionPreview) correctionPreviewRef.current?.focus(); }, [correctionPreview]);
   useEffect(() => {
@@ -189,9 +197,13 @@ export default function DocumentSeriesDetail() {
       <section ref={titleReviewRef} tabIndex={-1} className="series-policy-boundary" aria-label="Document title conventions">
         <h2>Document titles</h2>
         <p>Title conventions belong to individual confirmed schedules. Saving a convention does not rename existing documents.</p>
+        {titleSchedule && !attached.some((schedule) => schedule.id === titleSchedule && schedule.status === 'confirmed' && schedule.expectation_mode !== 'not_expected' && schedule.title_convention) &&
+          <p role="alert">This title convention is no longer available. Refresh Needs Review.</p>}
+        {attached.filter((schedule) => schedule.status === 'confirmed' && schedule.expectation_mode !== 'not_expected' && schedule.title_convention).length > 1 &&
+          <p role="alert">Multiple schedules have title conventions. Resolve the conflict in <Link to={`/coverage/series/${encodeURIComponent(series.id)}/settings`}>Series settings</Link> before applying titles.</p>}
         {attached.filter((schedule) => schedule.status === 'confirmed' && schedule.expectation_mode !== 'not_expected' && schedule.title_convention).map((schedule) =>
           <SeriesTitlePreview key={`${schedule.id}:${schedule.updated_at}:${schedule.title_convention?.template}:${series.membership_revision}`}
-            schedule={schedule} documents={documents} memberCount={series.document_ids.length} onPreview={setPreview} />)}
+            schedule={schedule} documents={documents} memberCount={series.document_ids.length} onPreview={setPreview} autoOpen={titleSchedule === schedule.id} />)}
         {!attached.some((schedule) => schedule.status === 'confirmed' && schedule.expectation_mode !== 'not_expected' && schedule.title_convention) ?
           <p>No confirmed schedule has a title convention. Review Series settings to configure one.</p> : null}
       </section>

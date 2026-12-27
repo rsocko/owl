@@ -256,7 +256,7 @@ const DEFAULT_RETENTION: RetentionPolicy = {
 
 export default function Settings() {
   const [settingsQuery, setSettingsQuery] = useState('');
-  const { hash } = useLocation();
+  const { hash, search } = useLocation();
   const activeSection = hash.slice(1);
   const searchWords = settingsQuery.trim().toLowerCase().split(/\s+/).filter(Boolean);
   const matchingGroups = SETTINGS_GROUPS.map((group) => ({
@@ -1101,7 +1101,7 @@ export default function Settings() {
           </div>
 
           <h2 className="settings-group-heading">Documents &amp; automation</h2>
-          <div className="section" id="naming-rules"><NamingRulesSettings /></div>
+          <div className="section" id="naming-rules"><NamingRulesSettings reviewRuleId={new URLSearchParams(search).get('titleRule')} /></div>
           <div className="section" id="series-tags"><SeriesTagProjection /></div>
           <div className="section" id="schedules">
             <Card title="Schedules" actions={<Badge tone="info">{`${enabledSchedules} of 6 enabled`}</Badge>}>

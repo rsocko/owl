@@ -1,5 +1,5 @@
 import { Undo2 } from 'lucide-react';
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Button } from './ui';
 import { endpoints } from '../lib/api';
 import type { DocumentExpectation, SourceDocument } from '../lib/documentSources';
@@ -29,12 +29,13 @@ type ApplyResult = {
 const MAX_SELECTIONS = 100;
 
 export default function SeriesTitlePreview({
-  schedule, documents, memberCount, onPreview,
+  schedule, documents, memberCount, onPreview, autoOpen = false,
 }: {
   schedule: DocumentExpectation;
   documents: SourceDocument[];
   memberCount: number;
   onPreview: (document: SourceDocument) => void;
+  autoOpen?: boolean;
 }) {
   const [result, setResult] = useState<TitleReview | null>(null);
   const [drafts, setDrafts] = useState<Record<number, string>>({});
@@ -52,7 +53,7 @@ export default function SeriesTitlePreview({
     if (selectAll.current) selectAll.current.indeterminate = count > 0 && count < available.length;
   }, [result, selected]);
 
-  const previewTitles = async (preserve = false) => {
+  const previewTitles = useCallback(async (preserve = false) => {
     const current = ++request.current;
     setLoading(true);
     setError('');
@@ -82,7 +83,10 @@ export default function SeriesTitlePreview({
     } finally {
       if (request.current === current) setLoading(false);
     }
-  };
+  }, [schedule.id]);
+  useEffect(() => {
+    if (autoOpen) void previewTitles();
+  }, [autoOpen, previewTitles]);
   const chosen = result?.findings.filter((item) => selected[item.operation.document_id] && !item.unresolved_violations.length) ?? [];
   const firstAvailable = result?.findings.filter((item) => !item.unresolved_violations.length).slice(0, MAX_SELECTIONS) ?? [];
   const invalid = chosen.some((item) => !drafts[item.operation.document_id]?.trim() || Array.from(drafts[item.operation.document_id]).length > 128);
