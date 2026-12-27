@@ -243,8 +243,10 @@ documents marked not recurring until all applicable exclusions are restored
 or those documents are deselected.
 The workspace provides an explicit, reversible OWL-only category edit.
 The directory can search, group and filter by category, including uncategorized
-correspondents. Source decisions have an impact preview and reject stale source
-or schedule revisions before confirmation. Waiting for history retains the
+correspondents. Source decisions show their impact automatically and are saved
+with correspondent settings; stale source or schedule revisions are rejected.
+The decision, OWL metadata, and Paperless settings are separate writes, so a
+later failure reports any earlier successful save. Waiting for history retains the
 existing monitoring state, including one-time items; it does not restart
 monitoring previously stopped by a no-series decision. Existing waiting records
 retain their previous unmonitored state on migration. Clearing a no-series

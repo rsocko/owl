@@ -6,7 +6,7 @@ import CorrespondentRelationships from './CorrespondentRelationships';
 
 const mocks = vi.hoisted(() => ({ list: vi.fn(), series: vi.fn(), suggestions: vi.fn(), addMembers: vi.fn(), documents: vi.fn(), activity: vi.fn(), signals: vi.fn(), coverage: vi.fn(), get: vi.fn(), post: vi.fn(), setMetadata: vi.fn(), paperlessSettings: vi.fn(), updatePaperlessSettings: vi.fn(), getSource: vi.fn(), eligibility: vi.fn(), setDisposition: vi.fn(), reopen: vi.fn(), websiteSettings: vi.fn(), website: vi.fn(), getSeriesAnalysis: vi.fn() }));
 const saveRelationship = vi.hoisted(() => vi.fn());
-vi.mock('../lib/api', () => ({ endpoints: {
+vi.mock('../lib/api', () => ({ ApiError: class extends Error { status = 500; }, endpoints: {
   documents: { previewUrl: (id: number) => `/preview/${id}`, downloadUrl: (id: number) => `/download/${id}`, metadata: () => new Promise(() => {}) },
   documentSources: { list: mocks.list, series: mocks.series, seriesSuggestions: mocks.suggestions, addSeriesMembers: mocks.addMembers, documents: mocks.documents, activity: mocks.activity, externalSignals: mocks.signals, setExternalSignalRelationship: saveRelationship, setMetadata: mocks.setMetadata, paperlessSettings: mocks.paperlessSettings, updatePaperlessSettings: mocks.updatePaperlessSettings, get: mocks.getSource, seriesScheduleCoverageEligibility: mocks.eligibility, setDisposition: mocks.setDisposition, reopen: mocks.reopen, websiteLookupSettings: mocks.websiteSettings, websiteLookup: mocks.website, getSeriesAnalysis: mocks.getSeriesAnalysis },
   coverage: { list: mocks.coverage },
@@ -153,7 +153,7 @@ describe('Correspondent workspace', () => {
     expect(within(dialog).getByRole('region', { name: 'Correspondent decision' })).toBeInTheDocument();
   });
 
-  it('previews all monitoring impacts including one-time items before confirming a source decision', async () => {
+  it('shows monitoring impacts automatically and saves the decision with other settings', async () => {
     const schedules = [
       { ...series, schedule: policies[0], schedule_updated_at: policies[0].updated_at },
       { ...series, id: 's3', schedule: policies[2], schedule_updated_at: policies[2].updated_at },
@@ -161,39 +161,96 @@ describe('Correspondent workspace', () => {
     mocks.series.mockResolvedValueOnce([series]).mockResolvedValue(schedules);
     renderWorkspace();
     await screen.findByRole('heading', { name: 'Harbor Bank' });
-    const lifecycle = within(openSettingsDialog()).getByRole('region', { name: 'Correspondent decision' });
-    fireEvent.click(within(lifecycle).getByRole('button', { name: 'Review source decision' }));
+    const dialog = openSettingsDialog();
+    const lifecycle = within(dialog).getByRole('region', { name: 'Correspondent decision' });
+    const updated = { ...source, disposition: 'no_series_expected', review_state: 'resolved', updated_at: '2026-10-11T00:00:00Z' };
+    mocks.setDisposition.mockResolvedValue(updated);
+    mocks.setMetadata.mockResolvedValue({ ...updated, category: 'Utilities' });
+    fireEvent.change(within(dialog).getByLabelText('Category'), { target: { value: 'Utilities' } });
     fireEvent.change(within(lifecycle).getByLabelText('Decision'), { target: { value: 'no_series_expected' } });
     fireEvent.change(within(lifecycle).getByLabelText('Review note'), { target: { value: 'No further statements' } });
     expect(mocks.setDisposition).not.toHaveBeenCalled();
-    fireEvent.click(within(lifecycle).getByRole('button', { name: 'Preview impact' }));
     const preview = await within(lifecycle).findByLabelText('Decision impact preview');
     expect(within(preview).getByText(/2 currently eligible schedules will stop monitoring/)).toBeInTheDocument();
     const oneOff = within(preview).getAllByRole('listitem').find((item) => item.textContent?.includes('One Off'));
     expect(oneOff).toHaveTextContent('Checking');
     expect(mocks.setDisposition).not.toHaveBeenCalled();
-    fireEvent.click(within(preview).getByRole('button', { name: 'Confirm decision' }));
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Save settings' }));
     await waitFor(() => expect(mocks.setDisposition).toHaveBeenCalledWith(1, {
       disposition: 'no_series_expected', waiting_revisit_date: null, notes: 'No further statements',
       if_unchanged: { source_updated_at: source.updated_at, schedules: schedules.map((item) => ({ series_id: item.id, updated_at: item.schedule_updated_at })) },
     }));
+    await waitFor(() => expect(mocks.setMetadata).toHaveBeenCalledWith(1, expect.objectContaining({ category: 'Utilities', expected_updated_at: updated.updated_at })));
   });
 
-  it('preserves note and revisit input on a stale preview failure and requires a new preview', async () => {
+  it('preserves the draft on a stale decision failure and requires a fresh impact check', async () => {
     mocks.setDisposition.mockRejectedValue(new Error('Source or schedules changed since preview.'));
     renderWorkspace();
     await screen.findByRole('heading', { name: 'Harbor Bank' });
-    const lifecycle = within(openSettingsDialog()).getByRole('region', { name: 'Correspondent decision' });
-    fireEvent.click(within(lifecycle).getByRole('button', { name: 'Review source decision' }));
+    const dialog = openSettingsDialog();
+    const lifecycle = within(dialog).getByRole('region', { name: 'Correspondent decision' });
     fireEvent.change(within(lifecycle).getByLabelText('Decision'), { target: { value: 'waiting_for_history' } });
     fireEvent.change(within(lifecycle).getByLabelText('Revisit date'), { target: { value: '2027-01-01' } });
     fireEvent.change(within(lifecycle).getByLabelText('Review note'), { target: { value: 'Review later' } });
-    fireEvent.click(within(lifecycle).getByRole('button', { name: 'Preview impact' }));
-    fireEvent.click(await within(lifecycle).findByRole('button', { name: 'Confirm decision' }));
-    expect(await within(lifecycle).findByRole('alert')).toHaveTextContent(/preview again/i);
+    await within(lifecycle).findByLabelText('Decision impact preview');
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Save settings' }));
+    expect(await within(lifecycle).findByRole('alert')).toHaveTextContent(/reload the impact/i);
     expect(within(lifecycle).getByLabelText('Revisit date')).toHaveValue('2027-01-01');
     expect(within(lifecycle).getByLabelText('Review note')).toHaveValue('Review later');
-    expect(within(lifecycle).queryByRole('button', { name: 'Confirm decision' })).not.toBeInTheDocument();
+    expect(within(dialog).getByRole('button', { name: 'Save settings' })).toBeDisabled();
+    fireEvent.click(within(lifecycle).getByRole('button', { name: 'Reload impact' }));
+    await waitFor(() => expect(within(dialog).getByRole('button', { name: 'Save settings' })).toBeEnabled());
+  });
+
+  it('reports a saved decision if a later settings write fails', async () => {
+    mocks.setMetadata.mockRejectedValue(new Error('Offline'));
+    renderWorkspace();
+    await screen.findByRole('heading', { name: 'Harbor Bank' });
+    const dialog = openSettingsDialog();
+    const lifecycle = within(dialog).getByRole('region', { name: 'Correspondent decision' });
+    fireEvent.change(within(dialog).getByLabelText('Category'), { target: { value: 'Utilities' } });
+    fireEvent.change(within(lifecycle).getByLabelText('Decision'), { target: { value: 'no_series_expected' } });
+    await within(lifecycle).findByLabelText('Decision impact preview');
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Save settings' }));
+    expect(await within(dialog).findByRole('alert')).toHaveTextContent('The decision was saved. OWL settings could not be confirmed');
+    expect(mocks.setDisposition).toHaveBeenCalledOnce();
+    expect(within(dialog).getByLabelText('Category')).toHaveValue('Utilities');
+  });
+
+  it('blocks saving until the selected decision impact is loaded and valid', async () => {
+    let finishEligibility!: (value: { eligible: boolean }) => void;
+    mocks.eligibility.mockReturnValue(new Promise((resolve) => { finishEligibility = resolve; }));
+    renderWorkspace();
+    await screen.findByRole('heading', { name: 'Harbor Bank' });
+    const dialog = openSettingsDialog();
+    const lifecycle = within(dialog).getByRole('region', { name: 'Correspondent decision' });
+    fireEvent.change(within(lifecycle).getByLabelText('Decision'), { target: { value: 'waiting_for_history' } });
+    await waitFor(() => expect(mocks.eligibility).toHaveBeenCalled());
+    expect(within(dialog).getByRole('button', { name: 'Save settings' })).toBeDisabled();
+    await act(async () => { finishEligibility({ eligible: true }); });
+    await within(lifecycle).findByLabelText('Decision impact preview');
+    expect(within(dialog).getByRole('button', { name: 'Save settings' })).toBeDisabled();
+    fireEvent.change(within(lifecycle).getByLabelText('Revisit date'), { target: { value: '2027-01-01' } });
+    expect(within(dialog).getByRole('button', { name: 'Save settings' })).toBeEnabled();
+    expect(mocks.setDisposition).not.toHaveBeenCalled();
+  });
+
+  it('does not use an earlier impact response after the decision changes', async () => {
+    let finishFirst!: (value: { eligible: boolean }) => void;
+    mocks.eligibility.mockReturnValueOnce(new Promise((resolve) => { finishFirst = resolve; }))
+      .mockResolvedValue({ eligible: false });
+    renderWorkspace();
+    await screen.findByRole('heading', { name: 'Harbor Bank' });
+    const dialog = openSettingsDialog();
+    const lifecycle = within(dialog).getByRole('region', { name: 'Correspondent decision' });
+    fireEvent.change(within(lifecycle).getByLabelText('Decision'), { target: { value: 'no_series_expected' } });
+    await waitFor(() => expect(mocks.eligibility).toHaveBeenCalledTimes(1));
+    fireEvent.change(within(lifecycle).getByLabelText('Decision'), { target: { value: 'waiting_for_history' } });
+    fireEvent.change(within(lifecycle).getByLabelText('Revisit date'), { target: { value: '2027-01-01' } });
+    await within(lifecycle).findByText(/Existing monitoring stays off/);
+    await act(async () => { finishFirst({ eligible: true }); });
+    expect(within(lifecycle).getByText(/Not eligible now/)).toBeInTheDocument();
+    expect(within(dialog).getByRole('button', { name: 'Save settings' })).toBeEnabled();
   });
 
   it('requires confirmation to clear no-series and explains monitoring remains off', async () => {
