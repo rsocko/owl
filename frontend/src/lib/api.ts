@@ -290,6 +290,10 @@ export const endpoints = {
     getSeriesSetup: (requestId: string) => api.get(`/api/series/setup-requests/${encodeURIComponent(requestId)}`),
     createSeries: (body: unknown) => api.post('/api/series', body),
     updateSeries: (seriesId: string, body: unknown) => api.patch(`/api/series/${seriesId}`, body),
+    uploadSeriesIcon: (seriesId: string, expectedUpdatedAt: string, file: File) =>
+      request<import('./documentSources').DocumentSeries>(`/api/series/${encodeURIComponent(seriesId)}/custom-icon?expected_updated_at=${encodeURIComponent(expectedUpdatedAt)}`, {
+        method: 'PUT', body: file, headers: { 'Content-Type': file.type || 'application/octet-stream' },
+      }),
     createSeriesSchedule: (seriesId: string, body: unknown) =>
       api.post<import('./documentSources').DocumentSeries>(`/api/series/${encodeURIComponent(seriesId)}/schedule`, body),
     updateSeriesSchedule: (seriesId: string, body: unknown) =>

@@ -3,6 +3,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { Button } from '../components/ui';
 import CoveredPeriodConventionSelect from '../components/CoveredPeriodConventionSelect';
+import SeriesIconSettings from '../components/SeriesIconSettings';
 import { endpoints } from '../lib/api';
 import { CALENDAR_MONTHS, humanize, type AcquisitionSource, type DocumentExpectation, type DocumentSeries, type ExternalSignal, type SeriesSchedule } from '../lib/documentSources';
 import './SeriesSettings.css';
@@ -87,6 +88,7 @@ export default function SeriesSettings() {
             </nav>
             <div className="series-settings-content">
               <GeneralSettings series={data.series} saving={seriesSaving} setSaving={setSeriesSaving} onSaved={(series) => setData((current) => current && { ...current, series })} />
+              <SeriesIconSettings series={data.series} saving={seriesSaving} setSaving={setSeriesSaving} onSaved={updateSaved} onReload={() => setAttempt((value) => value + 1)} />
               <PaymentSettings series={data.series} saving={seriesSaving} setSaving={setSeriesSaving} onSaved={(series) => setData((current) => current && { ...current, series })} />
               <div className="series-settings-intro" id="series-schedules">
                 <h2>Monitoring and recognition</h2>
