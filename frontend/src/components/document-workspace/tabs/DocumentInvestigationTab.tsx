@@ -30,6 +30,7 @@ interface LinkedDocument {
 const MAX_RELATED_DOCUMENTS = 4;
 const MAX_QUESTION_LENGTH = 2000;
 const POLL_INTERVAL_MS = 2000;
+const MAX_RETRY_INTERVAL_MS = 30_000;
 const STARTER_PROMPTS = [
   'Summarize this document and identify its key dates, amounts, and obligations.',
   'What should I verify in this document before taking action?',
@@ -99,13 +100,14 @@ function InvestigationPanel({
   const [linksError, setLinksError] = useState<string | null>(null);
   const [linksAttempt, setLinksAttempt] = useState(0);
   const [investigation, setInvestigation] = useState<Investigation | null>(null);
-  const [restoring, setRestoring] = useState(false);
+  const [jobId, setJobId] = useState<string | null>(() => safeReadJobId(documentId));
+  const [restoring, setRestoring] = useState(() => Boolean(safeReadJobId(documentId)));
+  const [pollRevision, setPollRevision] = useState(0);
   const [submitError, setSubmitError] = useState<string | null>(null);
   const [pollError, setPollError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const requestNumber = useRef(0);
-  const activeJobId = investigation?.id;
-  const activeJobStatus = investigation?.status;
+  const jobStatus = useRef<InvestigationStatus | null>(null);
 
   useEffect(() => () => {
     requestNumber.current += 1;
@@ -156,81 +158,62 @@ function InvestigationPanel({
   }, [documentId, linksAttempt]);
 
   useEffect(() => {
-    const id = safeReadJobId(documentId);
-    if (!id) return;
-    let active = true;
-    const request = ++requestNumber.current;
-    setRestoring(true);
-    setPollError(null);
-    void api.get<Investigation>(`/api/investigations/${encodeURIComponent(id)}`)
-      .then((result) => {
-        if (active && request === requestNumber.current) setInvestigation(result);
-      })
-      .catch((reason: unknown) => {
-        if (active && request === requestNumber.current) {
-          if ([403, 404].includes(responseStatus(reason) ?? 0)) safeClearJobId(documentId);
-          setInvestigation(null);
-          setPollError(`${errorMessage(reason)} No cached answer is retained.`);
-        }
-      })
-      .finally(() => {
-        if (active && request === requestNumber.current) setRestoring(false);
-      });
-    return () => { active = false; };
-  }, [documentId]);
-
-  useEffect(() => {
-    if (!activeJobId || !activeJobStatus || activeJobStatus === 'failed') return;
+    if (!jobId) return;
     let active = true;
     let timer: number | undefined;
+    let failures = 0;
     const controller = new AbortController();
-    const delay = activeJobStatus === 'completed' ? COMPLETED_REFRESH_INTERVAL_MS : POLL_INTERVAL_MS;
     const poll = async () => {
       try {
         const result = await api.get<Investigation>(
-          `/api/investigations/${encodeURIComponent(activeJobId)}`,
+          `/api/investigations/${encodeURIComponent(jobId)}`,
           controller.signal,
         );
         if (!active) return;
+        failures = 0;
+        jobStatus.current = result.status;
         setPollError(null);
         setInvestigation(result);
+        setRestoring(false);
+        if (result.status !== 'failed') {
+          timer = window.setTimeout(() => void poll(),
+            result.status === 'completed' ? COMPLETED_REFRESH_INTERVAL_MS : POLL_INTERVAL_MS);
+        }
       } catch (reason) {
         if (active && !controller.signal.aborted) {
-          if ([403, 404].includes(responseStatus(reason) ?? 0)) safeClearJobId(documentId);
-          setInvestigation(null);
-          setPollError(`${errorMessage(reason)} The saved report was cleared because access could not be verified.`);
+          const status = responseStatus(reason);
+          setRestoring(false);
+          if (status === 403 || status === 404) {
+            safeClearJobId(documentId);
+            jobStatus.current = null;
+            setJobId(null);
+            setInvestigation(null);
+            setPollError(`${errorMessage(reason)} The saved report was cleared because it is unavailable or access was revoked.`);
+            return;
+          }
+          setInvestigation((current) => current
+            ? { ...current, answer: null, sources: [], error: null } : null);
+          setPollError(status === 503
+            ? 'The investigation service or document source is temporarily unavailable, or investigations are disabled. The job is preserved; retrying automatically. The report is hidden until access can be verified.'
+            : `Could not reach the investigation service: ${errorMessage(reason)} The job is preserved; retrying automatically. The report is hidden until access can be verified.`);
+          const retryDelay = Math.min(POLL_INTERVAL_MS * 2 ** Math.min(failures, 4), MAX_RETRY_INTERVAL_MS);
+          failures += 1;
+          timer = window.setTimeout(() => void poll(), retryDelay);
         }
-      } finally {
-        if (active) timer = window.setTimeout(() => void poll(), delay);
       }
     };
-    timer = window.setTimeout(() => void poll(), delay);
+    if (pollRevision > 0 || !jobStatus.current) {
+      void poll();
+    } else if (jobStatus.current !== 'failed') {
+      timer = window.setTimeout(() => void poll(),
+        jobStatus.current === 'completed' ? COMPLETED_REFRESH_INTERVAL_MS : POLL_INTERVAL_MS);
+    }
     return () => {
       active = false;
       controller.abort();
       if (timer !== undefined) window.clearTimeout(timer);
     };
-  }, [activeJobId, activeJobStatus, documentId]);
-
-  async function retrySavedInvestigation() {
-    const id = safeReadJobId(documentId);
-    if (!id || restoring) return;
-    const request = ++requestNumber.current;
-    setInvestigation(null);
-    setPollError(null);
-    setRestoring(true);
-    try {
-      const result = await api.get<Investigation>(`/api/investigations/${encodeURIComponent(id)}`);
-      if (request === requestNumber.current) setInvestigation(result);
-    } catch (reason) {
-      if (request === requestNumber.current) {
-        if ([403, 404].includes(responseStatus(reason) ?? 0)) safeClearJobId(documentId);
-        setPollError(`${errorMessage(reason)} No cached answer is retained.`);
-      }
-    } finally {
-      if (request === requestNumber.current) setRestoring(false);
-    }
-  }
+  }, [documentId, jobId, pollRevision]);
 
   function toggleRelated(id: number) {
     setSelectedIds((current) => current.includes(id)
@@ -247,6 +230,8 @@ function InvestigationPanel({
     setSubmitError(null);
     setPollError(null);
     setInvestigation(null);
+    setJobId(null);
+    jobStatus.current = null;
     setConsented(false);
     const request = ++requestNumber.current;
     try {
@@ -258,7 +243,9 @@ function InvestigationPanel({
       });
       if (request !== requestNumber.current) return;
       safeSaveJobId(documentId, result.id);
+      jobStatus.current = result.status;
       setInvestigation(result);
+      setJobId(result.id);
     } catch (reason) {
       if (request === requestNumber.current) setSubmitError(submissionErrorMessage(reason));
     } finally {
@@ -266,7 +253,7 @@ function InvestigationPanel({
     }
   }
 
-  const busy = submitting || restoring || Boolean(investigation && ['queued', 'running'].includes(investigation.status));
+  const busy = submitting || restoring || Boolean(jobId && (!investigation || ['queued', 'running'].includes(investigation.status)));
   const relatedLimitReached = selectedIds.length >= MAX_RELATED_DOCUMENTS;
 
   return (
@@ -360,7 +347,7 @@ function InvestigationPanel({
       {pollError ? (
         <div role="alert" className="document-investigation-error">
           <p>Could not refresh investigation status: {pollError}</p>
-          {safeReadJobId(documentId) ? <Button size="sm" onClick={() => void retrySavedInvestigation()}>Retry loading saved investigation</Button> : null}
+          {jobId ? <Button size="sm" onClick={() => setPollRevision((revision) => revision + 1)}>Retry loading saved investigation</Button> : null}
         </div>
       ) : null}
 
@@ -375,7 +362,7 @@ function InvestigationPanel({
             ? <p role="status">OWL is preparing an answer. This page will refresh the status automatically. If a server restart interrupts it, the job is not resumed and will fail after 5 minutes.</p> : null}
           {investigation.status === 'failed'
             ? <p role="alert">{investigation.error || 'The investigation failed. Review your question and consent before trying again.'}</p> : null}
-          {investigation.status === 'completed' ? (
+          {investigation.status === 'completed' && !pollError ? (
             <>
               <h4>Answer</h4>
               <p className="document-investigation-answer">{investigation.answer || 'No answer was returned.'}</p>

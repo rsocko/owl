@@ -184,9 +184,105 @@ describe('DocumentInvestigationTab', () => {
       : Promise.reject(Object.assign(new Error('Investigation not found.'), { status: 404 })));
     renderInvestigation();
 
-    expect(await screen.findByRole('alert')).toHaveTextContent('No cached answer is retained.');
+    expect(await screen.findByRole('alert')).toHaveTextContent('saved report was cleared');
     expect(window.localStorage.getItem('owl:investigation:last-job:1')).toBeNull();
     expect(screen.queryByRole('button', { name: 'Retry loading saved investigation' })).not.toBeInTheDocument();
+  });
+
+  it('keeps polling a running job through transient outages with capped backoff', async () => {
+    vi.useFakeTimers();
+    window.localStorage.setItem('owl:investigation:last-job:1', 'running-job');
+    let reads = 0;
+    mocks.get.mockImplementation((path: string) => {
+      if (path.includes('/api/relationships/documents/')) return Promise.resolve({ relationships: [] });
+      reads += 1;
+      if (reads === 1) return Promise.resolve({ id: 'running-job', status: 'running', answer: null, sources: [], error: null });
+      if (reads <= 7) return Promise.reject(Object.assign(new Error('Unavailable'), { status: 503 }));
+      return Promise.resolve({ id: 'running-job', status: 'completed', answer: 'Recovered answer', sources: [], error: null });
+    });
+    renderInvestigation();
+    await act(async () => { await Promise.resolve(); await Promise.resolve(); });
+    expect(screen.getByText('running')).toBeInTheDocument();
+    await act(async () => { await vi.advanceTimersByTimeAsync(2000); });
+    expect(screen.getByRole('alert')).toHaveTextContent('temporarily unavailable');
+    expect(screen.getByText('running')).toBeInTheDocument();
+    expect(window.localStorage.getItem('owl:investigation:last-job:1')).toBe('running-job');
+    expect(screen.getByRole('button', { name: 'Investigation in progress…' })).toBeDisabled();
+
+    for (const delay of [2000, 4000, 8000, 16000, 30000]) {
+      const previousReads = reads;
+      await act(async () => { await vi.advanceTimersByTimeAsync(delay - 1); });
+      expect(reads).toBe(previousReads);
+      await act(async () => { await vi.advanceTimersByTimeAsync(1); });
+      expect(reads).toBe(previousReads + 1);
+    }
+    await act(async () => { await vi.advanceTimersByTimeAsync(30000); });
+    expect(screen.getByText('Recovered answer')).toBeInTheDocument();
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+  });
+
+  it('hides a completed report during a transient recheck failure and restores it only after successful verification', async () => {
+    vi.useFakeTimers();
+    window.localStorage.setItem('owl:investigation:last-job:1', 'completed-job');
+    let reads = 0;
+    mocks.get.mockImplementation((path: string) => {
+      if (path.includes('/api/relationships/documents/')) return Promise.resolve({ relationships: [] });
+      reads += 1;
+      if (reads === 2) return Promise.reject(new Error('Network offline'));
+      return Promise.resolve({
+        id: 'completed-job', status: 'completed', answer: 'Sensitive answer',
+        sources: [{ id: 2, title: 'Sensitive source' }], error: null,
+      });
+    });
+    renderInvestigation();
+    await act(async () => { await Promise.resolve(); await Promise.resolve(); });
+    expect(screen.getByText('Sensitive answer')).toBeInTheDocument();
+    await act(async () => { await vi.advanceTimersByTimeAsync(30_000); });
+    expect(screen.queryByText('Sensitive answer')).not.toBeInTheDocument();
+    expect(screen.queryByText('Sensitive source')).not.toBeInTheDocument();
+    expect(screen.getByRole('alert')).toHaveTextContent('report is hidden');
+    expect(window.localStorage.getItem('owl:investigation:last-job:1')).toBe('completed-job');
+    await act(async () => { await vi.advanceTimersByTimeAsync(2000); });
+    expect(screen.getByText('Sensitive answer')).toBeInTheDocument();
+    expect(screen.getByText('Sensitive source')).toBeInTheDocument();
+  });
+
+  it('automatically retries a transient outage during saved job restoration', async () => {
+    vi.useFakeTimers();
+    window.localStorage.setItem('owl:investigation:last-job:1', 'restoring-job');
+    let reads = 0;
+    mocks.get.mockImplementation((path: string) => {
+      if (path.includes('/api/relationships/documents/')) return Promise.resolve({ relationships: [] });
+      reads += 1;
+      return reads === 1 ? Promise.reject(Object.assign(new Error('Unavailable'), { status: 503 }))
+        : Promise.resolve({ id: 'restoring-job', status: 'running', answer: null, sources: [], error: null });
+    });
+    renderInvestigation();
+    await act(async () => { await Promise.resolve(); await Promise.resolve(); });
+    expect(screen.getByRole('alert')).toHaveTextContent('job is preserved');
+    expect(window.localStorage.getItem('owl:investigation:last-job:1')).toBe('restoring-job');
+    await act(async () => { await vi.advanceTimersByTimeAsync(2000); });
+    expect(screen.getByText('running')).toBeInTheDocument();
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+  });
+
+  it('stops retrying and removes the saved job when a retry returns 404', async () => {
+    vi.useFakeTimers();
+    window.localStorage.setItem('owl:investigation:last-job:1', 'missing-job');
+    let reads = 0;
+    mocks.get.mockImplementation((path: string) => {
+      if (path.includes('/api/relationships/documents/')) return Promise.resolve({ relationships: [] });
+      reads += 1;
+      return Promise.reject(Object.assign(new Error('Unavailable'), { status: reads === 1 ? 503 : 404 }));
+    });
+    renderInvestigation();
+    await act(async () => { await Promise.resolve(); await Promise.resolve(); });
+    expect(screen.getByRole('alert')).toHaveTextContent('retrying automatically');
+    await act(async () => { await vi.advanceTimersByTimeAsync(2000); });
+    expect(screen.getByRole('alert')).toHaveTextContent('saved report was cleared');
+    expect(window.localStorage.getItem('owl:investigation:last-job:1')).toBeNull();
+    await act(async () => { await vi.advanceTimersByTimeAsync(60_000); });
+    expect(reads).toBe(2);
   });
 
   it.each([404, 503])('explains when the investigation service is unavailable (%s)', async (status) => {
