@@ -1673,7 +1673,7 @@ def test_series_correction_api_resolves_schedule_matches(
             "document_ids": [1, 2],
         },
     ).json()
-    expectation = _post_series_schedule(
+    _post_series_schedule(
         client,
         json={
             "source_correspondent_id": 42,
@@ -4465,7 +4465,7 @@ def test_occurrence_recovery_is_scoped_idempotent_and_preserves_policy(
             "document_ids": [1],
         },
     ).json()
-    expectation = _post_series_schedule(
+    _post_series_schedule(
         client,
         json={
             "source_correspondent_id": 42,

@@ -10,7 +10,6 @@ from doc_intelligence_hub.modules.statements.correspondent_models import (
     paperless_deployment_identity,
 )
 from doc_intelligence_hub.modules.statements.database import Database
-from doc_intelligence_hub.modules.triage.database import list_correction_events
 
 
 def _configure_statement_database(app, tmp_path, *, tyrion_base_url: str | None = None) -> str:
