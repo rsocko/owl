@@ -51,6 +51,30 @@ const reviewedAccount = {
 };
 
 describe('Guided series setup', () => {
+  it('offers a reviewed-date timing suggestion without changing settings until applied', async () => {
+    mocks.series.mockResolvedValue([]);
+    mocks.documents.mockResolvedValue([
+      { id: 1, title: 'January statement', created: '2026-01-30', document_type: 'Statement', tags: [] },
+      { id: 2, title: 'February statement', created: '2026-02-28', document_type: 'Statement', tags: [] },
+      { id: 3, title: 'March statement', created: '2026-03-31', document_type: 'Statement', tags: [] },
+    ]);
+    renderSetup();
+    fireEvent.change(await screen.findByLabelText('What document do you expect?'), { target: { value: 'Statements' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Find possible matches' }));
+    screen.getAllByRole('checkbox', { name: /^Select / }).forEach((checkbox) => fireEvent.click(checkbox));
+    fireEvent.click(screen.getByRole('checkbox', { name: /I reviewed the selected documents/ }));
+    fireEvent.click(screen.getByRole('button', { name: 'Continue to settings' }));
+
+    expect(await screen.findByRole('region', { name: 'Advisory timing suggestion' }))
+      .toHaveTextContent('day 30 with 1 extra days');
+    expect(screen.getByLabelText('Expected near day of the month')).toHaveValue(28);
+    fireEvent.click(screen.getByRole('button', { name: 'Use timing suggestion' }));
+    expect(screen.getByLabelText('Expected near day of the month')).toHaveValue(30);
+    expect(screen.getByLabelText('Extra days before alert')).toHaveValue(1);
+    expect(mocks.setupSeries).not.toHaveBeenCalled();
+    expect(screen.getByText(/may not be when it was available or received/i)).toBeInTheDocument();
+  });
+
   it('uses the scoped account to prioritize real document evidence without selecting or activating anything', async () => {
     mocks.externalSignals.mockResolvedValue([reviewedAccount]);
     mocks.documents.mockResolvedValue([
