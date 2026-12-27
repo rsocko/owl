@@ -1,0 +1,203 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>OWL · Document investigation concept</title>
+  <style>
+    :root { color-scheme: light; --bg: #f5f6fa; --surface: #fff; --border: #dfe3eb; --text: #1a1d2e; --muted: #626b7a; --blue: #2579b8; --soft: #eaf4fb; --green: #18794e; }
+    * { box-sizing: border-box; }
+    body { margin: 0; min-width: 320px; background: var(--bg); color: var(--text); font: 14px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
+    a { color: #17679f; }
+    button, textarea { font: inherit; }
+    button { cursor: pointer; }
+    button:focus-visible, a:focus-visible, textarea:focus-visible { outline: 3px solid #78b9e6; outline-offset: 2px; }
+    .bar { background: #1a2636; color: #fff; padding: 10px clamp(16px, 3vw, 40px); display: flex; flex-wrap: wrap; justify-content: space-between; gap: 8px; }
+    .bar a { color: #fff; }
+    header, main { width: min(1320px, calc(100% - 32px)); margin: auto; }
+    header { padding: 28px 0 20px; }
+    h1, h2, h3, p { margin-top: 0; }
+    h1 { font-size: clamp(26px, 3vw, 36px); letter-spacing: -.035em; margin-bottom: 8px; }
+    h2 { font-size: 21px; letter-spacing: -.02em; }
+    h3 { font-size: 15px; }
+    .muted, .intro { color: var(--muted); }
+    .intro { max-width: 85ch; margin-bottom: 0; }
+    .badge { display: inline-block; padding: 3px 8px; border-radius: 20px; background: var(--soft); color: #165b89; font-size: 12px; font-weight: 700; }
+    .banner { margin-bottom: 18px; padding: 12px 16px; border: 1px solid #bcd8ea; border-radius: 8px; background: var(--soft); }
+    .stage-nav { display: flex; flex-wrap: wrap; gap: 8px; margin: 16px 0; }
+    button, .button { border: 1px solid #bcc7d4; border-radius: 6px; background: #fff; color: var(--text); padding: 8px 12px; text-decoration: none; }
+    .stage-nav button[aria-pressed="true"], .primary { background: #176da8; border-color: #176da8; color: #fff; }
+    .workspace { display: grid; grid-template-columns: minmax(270px, .85fr) minmax(0, 1.15fr); gap: 12px; align-items: start; }
+    .panel, .card { background: var(--surface); border: 1px solid var(--border); border-radius: 10px; }
+    .panel { padding: 18px; min-width: 0; }
+    .panel-heading { display: flex; justify-content: space-between; align-items: start; gap: 12px; border-bottom: 1px solid var(--border); margin: -2px 0 16px; padding-bottom: 12px; }
+    .panel-heading h2 { font-size: 17px; margin: 0; }
+    .panel-heading p { margin: 3px 0 0; font-size: 12px; }
+    .document { border: 1px solid var(--border); padding: clamp(18px, 4vw, 38px); min-height: 350px; background: #fdfdfd; }
+    .document h3 { font-size: 21px; margin: 32px 0 4px; }
+    .document dl, .facts { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+    dt { color: var(--muted); font-size: 12px; }
+    dd { margin: 0; font-weight: 650; }
+    .document hr { border: 0; border-top: 1px solid var(--border); margin: 24px 0; }
+    .amount { font-size: 24px; font-weight: 750; }
+    .state[hidden] { display: none; }
+    .state h3 { font-size: 19px; margin-bottom: 6px; }
+    .prompts { display: grid; gap: 8px; margin: 16px 0; }
+    .prompt { text-align: left; color: #165b89; background: #f8fbfd; border-color: #c9dce9; }
+    textarea { display: block; width: 100%; min-height: 85px; margin: 6px 0 12px; padding: 10px; border: 1px solid #bcc7d4; border-radius: 6px; resize: vertical; }
+    .scope, .notice { padding: 12px; border-radius: 7px; background: #f5f7fa; border: 1px solid var(--border); margin: 12px 0; }
+    .scope strong, .notice strong { display: block; }
+    .row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin-top: 14px; }
+    .steps { padding-left: 20px; }
+    .steps li { padding: 4px 0; }
+    .success { color: var(--green); font-weight: 700; }
+    .evidence { border-left: 3px solid #87b9d9; padding: 8px 12px; margin: 10px 0; background: #f7fafc; }
+    .sections { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; margin: 30px 0; }
+    .card { padding: 20px; }
+    .card.wide { grid-column: 1 / -1; }
+    .card p:last-child, .card ul:last-child, .card ol:last-child { margin-bottom: 0; }
+    .card li { margin: 7px 0; }
+    .table-wrap { overflow-x: auto; }
+    table { width: 100%; border-collapse: collapse; text-align: left; }
+    th, td { padding: 10px; border-bottom: 1px solid var(--border); vertical-align: top; }
+    th { color: var(--muted); font-size: 12px; }
+    footer { padding: 0 0 30px; color: var(--muted); }
+    @media (max-width: 760px) { .workspace, .sections { grid-template-columns: 1fr; } .card.wide { grid-column: auto; } .document { min-height: 0; } }
+  </style>
+</head>
+<body>
+  <div class="bar"><a href="../index.html">← All OWL mockups</a><span>Design study · synthetic data · no services or writes</span></div>
+  <header>
+    <span class="badge">Proposed · decision needed</span>
+    <h1>Investigate from a document</h1>
+    <p class="intro">Start with the evidence in front of you, ask a question, and return to a cited report. This prototype explores the experience and the trade-offs; it does not connect to an AI model or execute actions.</p>
+  </header>
+  <main>
+    <div class="banner"><strong>Suggested direction:</strong> a document-scoped, read-only investigation that can finish in the background. Add approved Owl actions and scheduled checks only after trust and usefulness are established.</div>
+    <h2 id="mockups">Walk through the mockups</h2>
+    <p class="muted">Choose a stage to compare states. Controls are illustrative; switching stages does not start a run.</p>
+    <nav class="stage-nav" aria-label="Investigation mockup stages">
+      <button type="button" data-stage="start" aria-pressed="true">1 · Start</button>
+      <button type="button" data-stage="running" aria-pressed="false">2 · Running</button>
+      <button type="button" data-stage="report" aria-pressed="false">3 · Report</button>
+      <button type="button" data-stage="approval" aria-pressed="false">4 · Proposed action</button>
+      <button type="button" data-stage="schedule" aria-pressed="false">5 · Periodic check</button>
+    </nav>
+    <div class="workspace">
+      <section class="panel" aria-labelledby="document-title">
+        <div class="panel-heading"><div><h2 id="document-title">Document workspace</h2><p class="muted">Statements / Northstar Energy / January 2026</p></div><span class="badge">Source</span></div>
+        <div class="document">
+          <strong>NORTHSTAR ENERGY</strong>
+          <h3>Monthly statement</h3>
+          <p class="muted">January 2026 · Account ending 0421</p>
+          <hr>
+          <dl><div><dt>Statement date</dt><dd>Jan 31, 2026</dd></div><div><dt>Amount due</dt><dd class="amount">$148.00</dd></div><div><dt>Usage</dt><dd>820 kWh</dd></div><div><dt>Due date</dt><dd>Feb 20, 2026</dd></div></dl>
+          <hr><p class="muted">Synthetic example · Paperless document #1043</p>
+        </div>
+        <p class="muted">Proposed entry point: <strong>Investigate with AI</strong> in the shared document workspace, alongside existing evidence and actions.</p>
+      </section>
+      <section class="panel" aria-label="Investigation panel">
+        <div class="panel-heading"><div><h2>Investigation</h2><p class="muted">Anchored to Paperless #1043</p></div><span class="badge">Concept</span></div>
+        <div class="state" id="start">
+          <h3>What would you like to understand?</h3>
+          <p class="muted">Choose a starting point or write your own question.</p>
+          <div class="prompts">
+            <button type="button" class="prompt" data-prompt="Explain month-over-month changes and highlight exceptions.">Explain month-over-month changes and highlight exceptions</button>
+            <button type="button" class="prompt" data-prompt="What changed since the previous statement, and what needs my attention?">What changed since the previous statement?</button>
+            <button type="button" class="prompt" data-prompt="Find related documents and identify anything missing or inconsistent.">Find related documents and missing or inconsistent evidence</button>
+          </div>
+          <label for="question"><strong>Your question</strong></label>
+          <textarea id="question">Explain month-over-month changes and highlight exceptions.</textarea>
+          <div class="scope"><strong>Proposed read scope</strong> This document and related statements in Paperless. Other sources require explicit selection and authorization. No changes will be made.</div>
+          <button type="button" class="primary" data-go="running">Preview running state →</button>
+          <p class="muted">In a real run, confirm scope and data shared with the selected provider before starting.</p>
+        </div>
+        <div class="state" id="running" hidden>
+          <h3>Investigating in the background</h3>
+          <p class="muted">You could leave this document and return from an investigation list or notification.</p>
+          <ol class="steps"><li><span class="success">✓</span> Read January statement</li><li><span class="success">✓</span> Find related statements</li><li>◌ Compare amounts and usage</li><li>○ Prepare a cited report</li></ol>
+          <div class="notice"><strong>Still in progress</strong> Illustrative status, not a live job. A real run should show progress, elapsed time, cancellation, and a link back to its source.</div>
+          <div class="row"><button type="button" data-go="report" class="primary">Preview completed report →</button><button type="button" data-go="start">Back to setup</button></div>
+          <p class="muted">If a source is unavailable or access is denied, show the error and partial coverage; allow retry or cancellation, never silently imply a complete search.</p>
+        </div>
+        <div class="state" id="report" hidden>
+          <h3>January increased by $28</h3>
+          <p class="muted">Example report · completed · read-only · 2 statements consulted</p>
+          <p>Charges rose from $120 to $148 (+23%). Usage rose from 700 to 820 kWh; the increase may help explain the change, but this comparison does not establish a cause.</p>
+          <div class="evidence" id="evidence-jan"><strong>[1] January statement · p. 1</strong><br>$148 due · 820 kWh · current document</div>
+          <div class="evidence" id="evidence-dec"><strong>[2] December statement · p. 1</strong><br>$120 due · 700 kWh · related statement</div>
+          <div class="notice"><strong>Coverage and limits</strong> Only two statements were available in this example. Tariff changes were not verified. A real report links each claim to accessible source evidence and records unavailable sources.</div>
+          <div class="row"><button type="button" class="primary" data-go="approval">Preview suggested action →</button><button type="button" data-go="schedule">Preview recurring check</button></div>
+        </div>
+        <div class="state" id="approval" hidden>
+          <h3>Review a proposed Owl action</h3>
+          <p class="muted">Nothing has been created. The operator decides whether to proceed.</p>
+          <div class="scope"><strong>Review energy charges</strong>Type: Review · Source: January statement #1043<br>Reason: amount rose 23% from December [1, 2].<br>Destination: Owl action queue</div>
+          <div class="notice"><strong>Approval boundary</strong> A real approval would show editable fields, destination and exact effect, then create only this action after explicit confirmation. Dismissal makes no change.</div>
+          <div class="row"><button type="button" data-go="report">Back to report</button><span class="muted">No approval or write is performed in this prototype.</span></div>
+        </div>
+        <div class="state" id="schedule" hidden>
+          <h3>Preview a periodic check</h3>
+          <p class="muted">A possible later phase, not an active schedule.</p>
+          <div class="scope"><strong>Monthly · Northstar Energy statements</strong>Compare the newest statement with the previous month; flag changes over 20%.<br>Read scope: related Paperless statements only.<br>Delivery: Owl review list · notification preference to be decided.</div>
+          <div class="notice"><strong>Before enabling</strong> Confirm schedule, timezone, source scope, retention and delivery. Runs are read-only; proposed actions still require individual approval. Show last/next run, failures, pause and delete controls.</div>
+          <div class="row"><button type="button" data-go="report">Back to report</button><span class="muted">No schedule is created.</span></div>
+        </div>
+      </section>
+    </div>
+
+    <div class="sections">
+      <section class="card wide">
+        <h2>Where this helps</h2>
+        <div class="table-wrap"><table><thead><tr><th>Starting point</th><th>Question and evidence</th><th>Useful outcome / limit</th></tr></thead><tbody>
+          <tr><td>Monthly utility statement</td><td>Compare amount and usage with previous statements in the same series.</td><td>A cited exception report; do not infer a cause without supporting evidence.</td></tr>
+          <tr><td>Bill or medical statement</td><td>Find related receipts, coverage documents or correspondence and explain discrepancies.</td><td>Surface missing or conflicting evidence for review, not a payment decision.</td></tr>
+          <tr><td>Renewal notice</td><td>Compare terms and dates with prior notices and relevant correspondence.</td><td>Suggest a review action with citations; the user decides whether to create it.</td></tr>
+          <tr><td>Unfamiliar document</td><td>Summarize what it says, what may require attention and where the claims appear.</td><td>A concise, traceable explanation; flag unreadable or incomplete source material.</td></tr>
+        </tbody></table></div>
+      </section>
+      <section class="card">
+        <h2>Interaction &amp; lifecycle</h2>
+        <ol><li>Open from a document; choose a starter prompt or write a question. Inspect source and provider scope before starting.</li><li>Show immediate progress without making the user wait. Persist a run ID and source link so they can navigate away and return.</li><li>Surface queued, running, completed, failed and cancelled states; include partial results, retry and cancellation where applicable. Notify only according to user preferences.</li><li>Show a report with citations, sources consulted, gaps and uncertainty; retain a history subject to a chosen retention policy.</li></ol>
+        <p><strong>Why hybrid?</strong> Quick answers can appear in place; longer or multi-source work continues asynchronously. This avoids forcing a wait while preserving the original context.</p>
+      </section>
+      <section class="card">
+        <h2>Tool and trust boundaries</h2>
+        <ul><li>Start with the current document and explicitly selected related Paperless evidence; enforce access restrictions at every read. Existing document views use Owl's configured Paperless account, so per-user authorization must not be assumed.</li><li>Treat Tyrion, Mission Control and other integrations as optional, scoped adapters, not assumed capabilities. Show what each would access and handle unavailable or denied sources.</li><li>Treat documents and tool output as untrusted content, not instructions. Restrict tool access, minimize provider data, and log source access and decisions without exposing unnecessary sensitive content.</li><li>Default to no writes. Owl actions are proposals until the user reviews and approves the exact effect. External writes, including Tyrion, need separate authorization, previews and an audit trail; defer them initially.</li></ul>
+      </section>
+      <section class="card wide">
+        <h2>Build in Owl, use a harness, or both?</h2>
+        <div class="table-wrap"><table><thead><tr><th>Option</th><th>Strength</th><th>Cost / risk</th></tr></thead><tbody>
+          <tr><td>Owl-native</td><td>Contextual entry, familiar evidence review, consistent approvals and return path.</td><td>Owl owns orchestration, execution, history, provider configuration and ongoing maintenance.</td></tr>
+          <tr><td>MCP + skills for an external harness</td><td>Reuse a harness such as OpenClaw, Open WebUI or GitHub Copilot; expose reusable Owl context and tools.</td><td>Capability, access controls, approval semantics and user experience vary by client; a document-to-report loop is not guaranteed.</td></tr>
+          <tr><td>Hybrid</td><td>Define scoped domain operations separately from the UI; evaluate exposing them through MCP while prototyping the Owl entry point.</td><td>Two surfaces to support; MCP is a candidate interface, not a security or approval boundary by itself.</td></tr>
+        </tbody></table></div>
+        <p><strong>Recommendation:</strong> validate the workflow with read-only, scoped operations first; compare an external harness spike against a thin Owl experience before committing to a full native agent. Reuse existing domain APIs and permissions rather than duplicating business logic. This is a proposal, not a claim that these interfaces already exist.</p>
+        <p class="muted">Existing foundations to evaluate: <a href="../../docs/architecture/index.md">Owl architecture</a>, <a href="../../docs/guide/document-browsing-api.md">Paperless document access</a>, <a href="../../docs/guide/mission-control-integration.md">Mission Control integration</a>, and the <a href="../../src/doc_intelligence_hub/core/scheduler.py">scheduler</a>. Existing in-process background tasks do not by themselves guarantee durable investigations; job persistence and recovery need a separate design. Gateway MCP tool filtering is not an Owl MCP server.</p>
+      </section>
+      <section class="card">
+        <h2>Phasing &amp; success criteria</h2>
+        <ol><li><strong>Validate:</strong> test the scenarios and harness alternative with synthetic examples; decide provider and data boundaries.</li><li><strong>Read-only pilot:</strong> source-scoped runs, progress/history, citations, failure handling and return to document. Success: users can verify claims and identify missing coverage.</li><li><strong>Proposals:</strong> review and explicitly approve an Owl action; audit the result. Success: nothing is created on report generation or dismissal.</li><li><strong>Automation:</strong> opt-in periodic checks with scope, delivery, pause/delete, run history and failure visibility. Consider external writes only as a separate decision.</li></ol>
+      </section>
+      <section class="card">
+        <h2>Decisions for review</h2>
+        <ol><li>Should the first experiment be Owl-native, a harness using MCP/skills, or a head-to-head hybrid spike? Which harnesses matter most?</li><li>Should a run default to this document only, or include related documents after scope confirmation? Which provider may receive document contents?</li><li>Where should completed reports and failures surface, and should users be notified when they leave the page?</li><li>Which sources are highest priority: Paperless, Tyrion, Mission Control, or others? What permissions and read scopes should each have?</li><li>Should approved Owl action creation be in the first release? Are external writes ever in scope, and what approval is required?</li><li>Are recurring checks wanted initially? What triggers, delivery, retention and cost limits should apply?</li></ol>
+      </section>
+    </div>
+    <footer>Design exploration for issue #536 · All amounts, documents, reports and statuses are illustrative.</footer>
+  </main>
+  <script>
+    const stages = [...document.querySelectorAll("[data-stage]")];
+    function showStage(id) {
+      document.querySelectorAll(".state").forEach((state) => { state.hidden = state.id !== id; });
+      stages.forEach((button) => { button.setAttribute("aria-pressed", String(button.dataset.stage === id)); });
+    }
+    stages.forEach((button) => button.addEventListener("click", () => showStage(button.dataset.stage)));
+    document.querySelectorAll("[data-go]").forEach((button) => button.addEventListener("click", () => showStage(button.dataset.go)));
+    document.querySelectorAll("[data-prompt]").forEach((button) => button.addEventListener("click", () => {
+      document.getElementById("question").value = button.dataset.prompt;
+      document.getElementById("question").focus();
+    }));
+  </script>
+</body>
+</html>
