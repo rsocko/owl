@@ -7,6 +7,7 @@ import logging
 import sqlite3
 import uuid
 from datetime import UTC, date, datetime
+from decimal import Decimal
 from string import Formatter
 from typing import Annotated, Any, Literal
 
@@ -28,6 +29,7 @@ from doc_intelligence_hub.core.paperless import (
     PaperlessClient,
     PaperlessMetadataResolver,
     ResolvedMetadataSchema,
+    resolve_metadata_schema,
     resolve_metadata_value,
 )
 from doc_intelligence_hub.core.resilience import CircuitOpenError, PaperlessError
@@ -196,13 +198,18 @@ def _paperless_settings(
     )
 
 
+class _SourceEvidenceRecord(DocumentRecord):
+    document_amount: str | None = None
+    document_currency: str | None = None
+
+
 async def _source_documents(
     client: PaperlessClient,
     correspondent_id: int,
     *,
     selected_ids: set[int] | None = None,
     recent_limit: int | None = None,
-) -> list[DocumentRecord]:
+) -> list[_SourceEvidenceRecord]:
     correspondents, tags, document_types = await client.fetch_all_metadata()
     raw_documents = await client.list_documents(correspondent_id=correspondent_id)
     raw_documents = [
@@ -216,7 +223,10 @@ async def _source_documents(
                 "Some selected documents are unavailable or no longer belong to this source.",
             )
         raw_documents = [item for item in raw_documents if item["id"] in selected_ids]
-    schema = await PaperlessMetadataResolver(client).resolve((MetadataFieldKey.ACCOUNT_IDENTIFIER,))
+    definitions = await client.list_custom_fields()
+    schema = resolve_metadata_schema(
+        definitions, (MetadataFieldKey.ACCOUNT_IDENTIFIER, MetadataFieldKey.DOCUMENT_AMOUNT)
+    )
     if recent_limit is not None:
         records = build_document_records(
             raw_documents, correspondents, tags, document_types, metadata_schema=schema
@@ -228,9 +238,64 @@ async def _source_documents(
             )[:recent_limit]
         }
         raw_documents = [item for item in raw_documents if item["id"] in recent_ids]
-    return await _records_with_accounts(
+    records = await _records_with_accounts(
         client, raw_documents, correspondents, tags, document_types, schema
     )
+    raw_by_id = {item["id"]: item for item in raw_documents}
+    currency_fields = {
+        field["id"]: field
+        for field in definitions
+        if isinstance(field, dict)
+        and isinstance(field.get("id"), int)
+        and str(field.get("name") or "").strip().casefold().replace("_", " ")
+        in {"currency", "currency code"}
+    }
+    enriched = []
+    for record in records:
+        fields = raw_by_id[record.id].get("custom_fields")
+        if not isinstance(fields, list):
+            enriched.append(_SourceEvidenceRecord(**record.model_dump()))
+            continue
+        valid_fields = [item for item in fields if isinstance(item, dict)]
+        amount = resolve_metadata_value(MetadataFieldKey.DOCUMENT_AMOUNT, valid_fields, schema)
+        amount_value = (
+            str(amount.value)
+            if isinstance(amount.value, Decimal)
+            and amount.value.is_finite()
+            and not amount.validation_error
+            and not amount.conflict
+            else None
+        )
+        currency = None
+        for field in valid_fields:
+            field_id = field.get("field")
+            definition = currency_fields.get(field_id) if isinstance(field_id, int) else None
+            value = field.get("value")
+            if definition is None or value is None:
+                continue
+            if definition.get("data_type") == "select":
+                extra = definition.get("extra_data")
+                options = extra.get("select_options", []) if isinstance(extra, dict) else []
+                if not isinstance(options, list):
+                    options = []
+                value = next(
+                    (
+                        option.get("label")
+                        for option in options
+                        if isinstance(option, dict) and str(option.get("id")) == str(value)
+                    ),
+                    value,
+                )
+            currency = str(value).strip() if value is not None else None
+            break
+        enriched.append(
+            _SourceEvidenceRecord(
+                **record.model_dump(),
+                document_amount=amount_value,
+                document_currency=currency or None,
+            )
+        )
+    return enriched
 
 
 async def _records_with_accounts(
@@ -288,7 +353,7 @@ async def _records_with_accounts(
     return list(await asyncio.gather(*(enrich(document) for document in documents)))
 
 
-def _document_evidence(document: DocumentRecord) -> SourceSeriesAnalysisDocument:
+def _document_evidence(document: _SourceEvidenceRecord) -> SourceSeriesAnalysisDocument:
     return SourceSeriesAnalysisDocument(
         id=document.id,
         title=document.title,
@@ -297,6 +362,8 @@ def _document_evidence(document: DocumentRecord) -> SourceSeriesAnalysisDocument
         tags=document.tags,
         account_identifier_display=document.account_identifier,
         account_identifier_source=document.account_identifier_source,
+        document_amount=document.document_amount,
+        document_currency=document.document_currency,
     )
 
 

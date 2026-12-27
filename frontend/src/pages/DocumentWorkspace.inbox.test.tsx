@@ -1070,7 +1070,7 @@ describe('DocumentWorkspace inbox mode', () => {
     ]);
     renderPage('/inbox?document=1&tab=related');
     expect(await screen.findByText(/In series:/)).toHaveTextContent('Monthly utility');
-    expect(await screen.findByRole('radio', { name: /2026-10.*missing.*Possible match/ })).not.toBeChecked();
+    expect(await screen.findByRole('radio', { name: /2026-10.*missing.*Possible match/i })).not.toBeChecked();
     expect(screen.getByText('Recent documents (not coverage)')).toBeInTheDocument();
     const recent = await screen.findByLabelText('Recent series documents');
     expect(within(recent).queryByText(/Current statement/)).not.toBeInTheDocument();

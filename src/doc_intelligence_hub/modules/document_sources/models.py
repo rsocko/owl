@@ -652,6 +652,8 @@ class SourceSeriesAnalysisDocument(ContractModel):
     tags: list[str] = Field(default_factory=list)
     account_identifier_display: str | None = None
     account_identifier_source: Literal["stored", "extracted", "extraction_failed"] | None = None
+    document_amount: str | None = None
+    document_currency: str | None = None
 
 
 class SeriesMembersAdd(ContractModel):

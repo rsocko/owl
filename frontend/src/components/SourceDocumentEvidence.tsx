@@ -1,9 +1,18 @@
 import { ChevronLeft, ChevronRight, ExternalLink, X } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { endpoints } from '../lib/api';
+import { formatDocumentCurrency } from '../lib/currency';
 import { formatDate, type SourceDocument } from '../lib/documentSources';
+import { useCurrencySettings } from './CurrencySettings';
 import DocumentViewerModal from './DocumentViewerModal';
 import './source-document-evidence.css';
+
+export function SourceDocumentAmount({ document }: { document: SourceDocument }) {
+  const { defaultCurrency } = useCurrencySettings();
+  if (document.document_amount == null) return null;
+  const amount = formatDocumentCurrency(document.document_amount, document.document_currency, defaultCurrency);
+  return <span>Document amount: {amount ?? `${document.document_amount} (currency unavailable)`}</span>;
+}
 
 export function SourceDocumentList({
   documents, selected, onToggle, onPreview, getStatus, disabled,
@@ -30,6 +39,7 @@ export function SourceDocumentList({
           <div className="source-document-copy">
             <strong>{document.title}</strong>
             <small>{formatDate(document.created)} · {document.document_type ?? 'Unknown document type'}</small>
+            {document.document_amount != null ? <small><SourceDocumentAmount document={document} /></small> : null}
             {document.tags.length ? <small>{document.tags.join(' · ')}</small> : null}
             <small>{document.account_identifier_display && document.account_identifier_source !== 'extraction_failed'
               ? `Account ${document.account_identifier_display} · ${document.account_identifier_source === 'extracted' ? 'from existing OCR' : document.account_identifier_source === 'stored' ? 'stored metadata' : 'source unspecified'}`

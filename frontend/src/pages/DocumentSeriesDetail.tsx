@@ -4,7 +4,7 @@ import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { Button, Toast } from '../components/ui';
 import { OccurrenceDrawer } from '../components/CoverageOccurrenceReview';
 import DocumentViewerModal from '../components/DocumentViewerModal';
-import { SourceDocumentInspector, SourceDocumentList } from '../components/SourceDocumentEvidence';
+import { SourceDocumentAmount, SourceDocumentInspector, SourceDocumentList } from '../components/SourceDocumentEvidence';
 import DocumentComparisonDialog from '../components/document-workspace/DocumentComparisonDialog';
 import SeriesPeriodReview from '../components/document-workspace/SeriesPeriodReview';
 import SeriesTitlePreview from '../components/SeriesTitlePreview';
@@ -55,6 +55,21 @@ function possibleDocumentMonth(document: SourceDocument, assignment: SeriesDocum
   if (!date || !/^\d{4}-\d{2}-\d{2}$/.test(date)) return null;
   const parsed = new Date(`${date}T00:00:00Z`);
   return !Number.isNaN(parsed.valueOf()) && parsed.toISOString().slice(0, 10) === date ? date.slice(0, 7) : null;
+}
+
+function DocumentDateEvidence({ document, period }: { document: SourceDocument; period: CoveragePeriodReview }) {
+  const date = document.created?.slice(0, 10);
+  const valid = (value: string | undefined) => {
+    if (!value || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
+    const parsed = new Date(`${value}T00:00:00Z`);
+    return !Number.isNaN(parsed.valueOf()) && parsed.toISOString().slice(0, 10) === value;
+  };
+  if (!date || !valid(date)) return <small>Document date unavailable</small>;
+  const comparable = valid(period.due_start) && valid(period.due_end);
+  const inside = comparable && date >= period.due_start && date <= period.due_end;
+  return <small className={comparable ? (inside ? 'series-date-within' : 'series-date-outside') : undefined}>
+    Document date: {formatDate(date)} · {comparable ? (inside ? 'Within expected window' : 'Outside expected window') : 'Expected window unavailable'}
+  </small>;
 }
 
 function formatPeriodWindow(start: string, end: string) {
@@ -129,7 +144,9 @@ function PeriodDetailsDialog({
           onClick={() => onPreview(sourceDocument)}>
           <img src={endpoints.statements.documentThumb(String(id))} alt="" loading="lazy" />
         </button> : null}
-        <div><strong>{title}</strong><small>{role} · Paperless #{id}</small></div>
+        <div><strong>{title}</strong><small>{role} · Paperless #{id}</small>
+          {sourceDocument ? <><DocumentDateEvidence document={sourceDocument} period={period} />
+            {sourceDocument.document_amount != null ? <small><SourceDocumentAmount document={sourceDocument} /></small> : null}</> : null}</div>
         {sourceDocument ? <Button size="sm" onClick={() => onPreview(sourceDocument)}>Preview</Button> : null}
       </article>
     );
@@ -172,7 +189,9 @@ function PeriodDetailsDialog({
             <button type="button" className="series-period-thumb" aria-label={`Preview ${document.title}`} onClick={() => onPreview(document)}>
               <img src={endpoints.statements.documentThumb(String(document.id))} alt="" loading="lazy" />
             </button>
-            <div><strong>{document.title}</strong><small>{formatDate(document.created)} · Paperless #{document.id}</small></div>
+            <div><strong>{document.title}</strong><small>Possible match · not assigned · Paperless #{document.id}</small>
+              <DocumentDateEvidence document={document} period={period} />
+              {document.document_amount != null ? <small><SourceDocumentAmount document={document} /></small> : null}</div>
             <Button size="sm" aria-label={`Review suggestion for ${document.title}, document ${document.id}`} onClick={() => onAssign(document, period)}>Review suggestion</Button>
           </article>)}
         </section> : null}
@@ -225,7 +244,7 @@ function MemberPeriodDialog({ document: sourceDocument, seriesId, period, onClos
       if (previous instanceof HTMLElement && previous.isConnected) previous.focus();
     };
   }, []);
-  return <dialog ref={dialog} className="series-period-dialog" aria-labelledby="member-period-dialog-title"
+  return <dialog ref={dialog} className="series-period-dialog series-assignment-dialog" aria-labelledby="member-period-dialog-title"
     onCancel={(event) => { event.preventDefault(); onClose(); }}>
     <header><div><h2 id="member-period-dialog-title">Review period assignment</h2>
       <p>{sourceDocument.title} · {formatDate(sourceDocument.created)} · Paperless #{sourceDocument.id}</p></div>
@@ -631,7 +650,9 @@ export default function DocumentSeriesDetail() {
                               onClick={() => setPreview(sourceDocument)}>
                               <img src={endpoints.statements.documentThumb(String(id))} alt="" loading="lazy" />
                             </button> : null}
-                            <div><strong>{title}</strong><small>{role} · Paperless #{id}</small></div>
+                            <div><strong>{title}</strong><small>{role} · Paperless #{id}</small>
+                              {sourceDocument ? <><DocumentDateEvidence document={sourceDocument} period={period} />
+                                {sourceDocument.document_amount != null ? <small><SourceDocumentAmount document={sourceDocument} /></small> : null}</> : null}</div>
                           </article>;
                         })}
                         {period.pending_document_id != null ? <article className="series-period-evidence">
@@ -640,19 +661,23 @@ export default function DocumentSeriesDetail() {
                             <img src={endpoints.statements.documentThumb(String(potentialId))} alt="" loading="lazy" />
                           </button> : null}
                           <div><strong>{potentialDocument?.title ?? `Document #${potentialId} unavailable`}</strong>
-                            <small>Potential match · not confirmed · Paperless #{potentialId}</small></div>
+                            <small>Potential match · not confirmed · Paperless #{potentialId}</small>
+                            {potentialDocument ? <><DocumentDateEvidence document={potentialDocument} period={period} />
+                              {potentialDocument.document_amount != null ? <small><SourceDocumentAmount document={potentialDocument} /></small> : null}</> : null}</div>
                         </article> : null}
                         {suggestedMembers.map(({ document }) => <article className="series-period-evidence" key={`suggested:${document.id}`}>
                           <button type="button" className="series-period-thumb" aria-label={`Preview ${document.title}`} onClick={() => setPreview(document)}>
                             <img src={endpoints.statements.documentThumb(String(document.id))} alt="" loading="lazy" />
                           </button>
-                          <div><strong>{document.title}</strong><small>Possible match based on document date · not assigned · Paperless #{document.id}</small></div>
-                          <Button size="sm" aria-label={`Review suggestion for ${document.title}, document ${document.id}`}
-                            onClick={() => setReviewDocument({ document, period: { id: period.id, key: period.period_key } })}>Review suggestion</Button>
+                          <div><strong>{document.title}</strong><small>Possible match · not assigned · Paperless #{document.id}</small>
+                            <DocumentDateEvidence document={document} period={period} />
+                            {document.document_amount != null ? <small><SourceDocumentAmount document={document} /></small> : null}
+                            <Button size="sm" className="series-suggestion-action" aria-label={`Review suggestion for ${document.title}, document ${document.id}`}
+                              onClick={() => setReviewDocument({ document, period: { id: period.id, key: period.period_key } })}>Review suggestion</Button>
+                          </div>
                         </article>)}
                         {!ids.length && period.pending_document_id == null ? <div className="series-period-empty">
                           <strong>{period.state === 'upcoming' ? 'No document expected yet' : 'No confirmed document'}</strong>
-                          <small>Expected {formatDate(period.due_start)} – {formatDate(period.due_end)}</small>
                         </div> : null}
                         {ids.length > 1 ? <p className="series-period-evidence-note">Multiple documents are assigned; compare them before deciding whether they overlap. This is not a duplicate finding.</p> : null}
                         {period.pending_document_id != null ? <p className="series-period-evidence-note">

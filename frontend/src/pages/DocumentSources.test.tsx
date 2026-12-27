@@ -635,6 +635,7 @@ describe('Document Sources', () => {
 
     const secondSeriesCheckbox = screen.getByRole('checkbox', { name: /Savings statements/ });
     fireEvent.click(secondSeriesCheckbox);
+    expect(secondSeriesCheckbox).toBeChecked();
     fireEvent.click(screen.getByRole('button', { name: /save relationship review/i }));
     await waitFor(() => expect(endpoints.documentSources.setExternalSignalRelationship).toHaveBeenCalledWith(signal.id, {
       source_correspondent_id: 41,

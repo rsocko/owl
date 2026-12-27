@@ -69,8 +69,8 @@ describe('DocumentSeriesDetail', () => {
     mocks.createSeries.mockReset().mockResolvedValue({});
     mocks.updateExpectation.mockReset();
     mocks.documents.mockReset().mockResolvedValue([
-      { id: 1, title: 'January checking statement', created: '2026-01-31', document_type: 'Statement', tags: ['Finance'] },
-      { id: 2, title: 'February checking statement', created: '2026-02-28', document_type: 'Statement', tags: [] },
+      { id: 1, title: 'January checking statement', created: '2026-01-31', document_type: 'Statement', tags: ['Finance'], document_amount: '123.45', document_currency: 'USD' },
+      { id: 2, title: 'February checking statement', created: '2026-02-28', document_type: 'Statement', tags: [], document_amount: '0', document_currency: 'USD' },
       { id: 3, title: 'Savings statement', created: '2026-01-31', document_type: 'Statement', tags: [] },
       { id: 4, title: 'March checking statement', created: '2026-03-31', document_type: 'Statement', tags: ['Finance'], account_identifier_display: 'ending 1234', account_identifier_source: 'extracted' },
     ]);
@@ -395,6 +395,10 @@ describe('DocumentSeriesDetail', () => {
     expect(await within(periodRows).findByText('January checking statement')).toBeInTheDocument();
     expect(within(periodRows).getByText('Current · primary · Paperless #1')).toBeInTheDocument();
     expect(within(periodRows).getByText('Also assigned · not primary · Paperless #2')).toBeInTheDocument();
+    expect(within(periodRows).getByText(/Jan 31, 2026 · Outside expected window/)).toHaveClass('series-date-outside');
+    expect(within(periodRows).getByText(/Feb 28, 2026 · Within expected window/)).toHaveClass('series-date-within');
+    expect(within(periodRows).getByText('Document amount: $123.45')).toBeInTheDocument();
+    expect(within(periodRows).getByText('Document amount: $0.00')).toBeInTheDocument();
     expect(within(periodRows).getByText('March checking statement')).toBeInTheDocument();
     expect(within(periodRows).getByText('Potential match · not confirmed · Paperless #4')).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Compare potential with current' }));
@@ -449,13 +453,15 @@ describe('DocumentSeriesDetail', () => {
       <Route path="/coverage/series/:seriesId" element={<DocumentSeriesDetail />} />
     </Routes></MemoryRouter>);
     const rows = await screen.findByRole('list', { name: 'Period details' });
-    expect(await within(rows).findByText('Possible match based on document date · not assigned · Paperless #1')).toBeInTheDocument();
+    expect(await within(rows).findByText('Possible match · not assigned · Paperless #1')).toBeInTheDocument();
+    expect(within(rows).getByText(/Jan 31, 2026 · Within expected window/)).toHaveClass('series-date-within');
+    expect(within(rows).getByText('Document amount: $123.45')).toBeInTheDocument();
     expect(mocks.confirmPeriod).not.toHaveBeenCalled();
     const members = screen.getByRole('region', { name: 'Members needing period review' });
     expect(members).toHaveTextContent('Possible 2026-01 period based on the document date; not assigned.');
     expect(within(members).getByRole('button', { name: 'View January checking statement' }).querySelector('img')).toHaveAttribute('src', '/thumb/1');
     fireEvent.change(screen.getByLabelText('Show periods'), { target: { value: 'review' } });
-    expect(within(rows).getByText('Possible match based on document date · not assigned · Paperless #1')).toBeInTheDocument();
+    expect(within(rows).getByText('Possible match · not assigned · Paperless #1')).toBeInTheDocument();
     fireEvent.click(within(rows).getByRole('button', { name: 'Review suggestion for January checking statement, document 1' }));
     const dialog = await screen.findByRole('dialog', { name: 'Review period assignment' });
     expect(await within(dialog).findByRole('radio', { name: /2026-01/ })).toBeChecked();
@@ -464,9 +470,8 @@ describe('DocumentSeriesDetail', () => {
     expect(await screen.findByTitle('Preview of January checking statement')).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Close document preview' }));
     expect(within(dialog).getByRole('radio', { name: /2026-01/ })).toBeChecked();
-    fireEvent.click(within(dialog).getByRole('button', { name: 'Review period match' }));
-    fireEvent.click(await within(dialog).findByLabelText('I confirm document #1 for this schedule and period'));
-    fireEvent.click(within(dialog).getByRole('button', { name: 'Confirm period match' }));
+    fireEvent.click(await within(dialog).findByLabelText('I confirm document #1 for this series and period'));
+    fireEvent.click(await within(dialog).findByRole('button', { name: 'Confirm period match' }));
     await waitFor(() => expect(mocks.confirmPeriod).toHaveBeenCalledWith(
       'period-1', 1, 1, null, [], expect.any(Object), expect.any(Object),
     ));
@@ -504,7 +509,7 @@ describe('DocumentSeriesDetail', () => {
     const members = await screen.findByRole('region', { name: 'Members needing period review' });
     await waitFor(() => expect(members).toHaveTextContent('Assignment status is unknown for 1 member'));
     expect(members).not.toHaveTextContent('Possible 2026-01 period');
-    expect(screen.queryByText(/Possible match based on document date/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/Possible match · not assigned/)).not.toBeInTheDocument();
   });
 
   it('loads earlier periods without leaving a gap between windows', async () => {
