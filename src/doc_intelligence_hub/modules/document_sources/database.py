@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import re
 import sqlite3
 import uuid
 from calendar import monthrange
@@ -3360,12 +3361,11 @@ class SourceDatabase:
         return self._series_assignment_groups(None)
 
     def dismiss_period_suggestion(self, series_id: str, document_id: int, period_key: str) -> None:
-        try:
-            parsed = datetime.strptime(period_key, "%Y-%m")
-        except ValueError as exc:
-            raise ValueError("Invalid monthly period.") from exc
-        if parsed.strftime("%Y-%m") != period_key:
-            raise ValueError("Invalid monthly period.")
+        if not (
+            re.fullmatch(r"[0-9]{4}-(?:0[1-9]|1[0-2]|Q[1-4])", period_key)
+            and period_key[:4] != "0000"
+        ):
+            raise ValueError("Invalid monthly or quarterly period.")
         conn = self.connect()
         with _attachment_transaction(conn):
             assignments = self.series_assignments(series_id)

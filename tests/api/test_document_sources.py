@@ -1229,7 +1229,15 @@ def test_dismiss_date_period_suggestion_is_scoped_and_persistent(
     assert assignments[0]["dismissed_period_suggestions"] == ["2026-01"]
     assert assignments[1]["dismissed_period_suggestions"] == []
     assert assignments[0]["confirmed"] == []
+    quarter = f"{base}/members/2/period-suggestions/2026-Q1/dismiss"
+    assert client.post(quarter).status_code == 200
+    assert client.post(quarter).status_code == 200
+    assert client.get(f"{base}/assignments").json()[1]["dismissed_period_suggestions"] == [
+        "2026-Q1"
+    ]
     assert client.post(f"{base}/members/2/period-suggestions/2026-13/dismiss").status_code == 409
+    assert client.post(f"{base}/members/2/period-suggestions/2026-Q5/dismiss").status_code == 409
+    assert client.post(f"{base}/members/2/period-suggestions/0000-Q1/dismiss").status_code == 409
     assert client.post(f"{base}/members/3/period-suggestions/2026-01/dismiss").status_code == 404
     assert (
         client.post("/api/series/unknown/members/1/period-suggestions/2026-01/dismiss").status_code
