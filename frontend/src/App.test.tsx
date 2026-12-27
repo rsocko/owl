@@ -1,7 +1,56 @@
-import { describe, expect, it } from 'vitest';
+import { render, screen } from '@testing-library/react';
+import { MemoryRouter, Route, Routes } from 'react-router-dom';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { CanonicalActionRedirect } from './App';
+import { endpoints } from './lib/api';
 import { canonicalActionTarget } from './lib/canonicalAction';
 import { legacyOcrQueueTarget } from './lib/ocrNavigation';
 import { legacySourceTarget } from './lib/routeTargets';
+
+describe('CanonicalActionRedirect', () => {
+  afterEach(() => vi.restoreAllMocks());
+
+  function renderAction(id: string) {
+    render(
+      <MemoryRouter initialEntries={[`/actions/${id}`]}>
+        <Routes>
+          <Route path="/actions/:actionId" element={<CanonicalActionRedirect />} />
+          <Route path="/actions" element={<div>Queue destination</div>} />
+          <Route path="/needs-review" element={<div>Review destination</div>} />
+        </Routes>
+      </MemoryRouter>,
+    );
+  }
+
+  it('looks up an action and opens its queue destination', async () => {
+    const lookup = vi.spyOn(endpoints.actionQueue, 'action').mockResolvedValue({ id: 306, status: 'completed' });
+    renderAction('306');
+    expect(await screen.findByText('Queue destination')).toBeInTheDocument();
+    expect(lookup).toHaveBeenCalledWith('306');
+  });
+
+  it('opens the current review item when an action needs review', async () => {
+    vi.spyOn(endpoints.actionQueue, 'action').mockResolvedValue({
+      id: 306, review_state: 'needs_review', needs_review_url: '#/needs-review?item=abc',
+    });
+    renderAction('306');
+    expect(await screen.findByText('Review destination')).toBeInTheDocument();
+  });
+
+  it('explains unavailable actions and offers the queue', async () => {
+    vi.spyOn(endpoints.actionQueue, 'action').mockRejectedValue(new Error('not found'));
+    renderAction('999');
+    expect(await screen.findByRole('alert')).toHaveTextContent('could not be found or is unavailable');
+    expect(screen.getByRole('link', { name: 'Open Action Queue' })).toHaveAttribute('href', '/actions');
+  });
+
+  it('rejects invalid action IDs without calling the API', async () => {
+    const lookup = vi.spyOn(endpoints.actionQueue, 'action');
+    renderAction('invalid');
+    expect(await screen.findByRole('alert')).toBeInTheDocument();
+    expect(lookup).not.toHaveBeenCalled();
+  });
+});
 
 describe('canonicalActionTarget', () => {
   it('routes actions needing review to their current review item', () => {
