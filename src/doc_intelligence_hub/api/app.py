@@ -39,6 +39,7 @@ from doc_intelligence_hub.api.routers import (
     investigations,
     mc_connector,
     metadata,
+    metadata_extraction,
     monarch_delivery,
     ocr_quality,
     ocr_quality_candidates,
@@ -504,6 +505,7 @@ def create_app(settings: HubSettings | None = None) -> FastAPI:
     app.include_router(duplicates.router)
     app.include_router(relationships.router)
     app.include_router(metadata.router)
+    app.include_router(metadata_extraction.router)
     app.include_router(monarch_delivery.router)
     app.include_router(analysis.router)
     app.include_router(insights.router)

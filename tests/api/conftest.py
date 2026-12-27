@@ -156,6 +156,7 @@ def mock_paperless():
         "doc_intelligence_hub.api.routers.duplicates.make_paperless_client",
         "doc_intelligence_hub.api.routers.check_extraction.make_paperless_client",
         "doc_intelligence_hub.api.routers.metadata.make_paperless_client",
+        "doc_intelligence_hub.api.routers.metadata_extraction.make_paperless_client",
         # "doc_intelligence_hub.api.routers.stats.make_paperless_client",  # stats doesn't import this
     ]
     patches = [patch(t, return_value=mock) for t in targets]

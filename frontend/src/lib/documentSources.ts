@@ -46,6 +46,7 @@ export interface DocumentSource {
   waiting_revisit_date?: string | null;
   aliases: string[];
   category?: string | null;
+  category_tag_id?: number | null;
   website_url?: string | null;
   icon?: string | null;
   waiting_monitoring_enabled?: boolean;

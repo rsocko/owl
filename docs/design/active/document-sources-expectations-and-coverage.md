@@ -466,14 +466,17 @@ require separate policy review. Previously completed setup requests remain
 retryable and recoverable. The evaluator currently applies both grace fields.
 
 Each schedule can record `covered_period_convention` as `start_date`,
-`end_date`, or `ask_me`. Guided setup requires an explicit choice; existing
-schedules retain a null convention until reviewed. The convention only suggests
+`end_date`, or `ask_me`. This choice is optional in guided setup; existing
+schedules retain their convention. The convention only suggests
 a period from a manually entered complete covered-date range, never from the
 Paperless document date, and never confirms a match. Suggestions are currently
 limited to monthly cadences without a separate calendar rule, and ranges
 shorter than one cadence cycle. Quarterly and annual occurrence keys identify
 the anchored due cycle, but the schedule does not specify how that cycle maps
-to covered dates; an operator must select the period manually. The entered
+to covered dates; an operator must select the period manually. Separately, a
+document date can suggest its calendar month or calendar quarter for an
+anchored quarterly schedule. This is advisory and does not confirm coverage;
+annual schedules and calendar rules do not get quarterly date suggestions. The entered
 dates are not yet saved; covered-date extraction and durable confirmation are
 separate integrations.
 

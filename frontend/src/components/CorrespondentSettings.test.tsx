@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import CorrespondentSettings from './CorrespondentSettings';
 import type { DocumentSource } from '../lib/documentSources';
 
-const mocks = vi.hoisted(() => ({ read: vi.fn(), update: vi.fn(), metadata: vi.fn(), upload: vi.fn(), get: vi.fn(), websiteSettings: vi.fn(), setWebsiteSettings: vi.fn(), website: vi.fn(), startWebsite: vi.fn(), applyWebsite: vi.fn() }));
+const mocks = vi.hoisted(() => ({ read: vi.fn(), update: vi.fn(), metadata: vi.fn(), upload: vi.fn(), get: vi.fn(), websiteSettings: vi.fn(), setWebsiteSettings: vi.fn(), website: vi.fn(), startWebsite: vi.fn(), applyWebsite: vi.fn(), categoryTags: vi.fn(), createTag: vi.fn() }));
 const githubIconUrl = 'https://cdn.jsdelivr.net/npm/simple-icons@v16/icons/github.svg';
 vi.mock('../lib/api', () => ({
   ApiError: class extends Error {
@@ -16,7 +16,11 @@ vi.mock('../lib/api', () => ({
       this.details = details;
     }
   },
-  endpoints: { documentSources: { paperlessSettings: mocks.read, updatePaperlessSettings: mocks.update, setMetadata: mocks.metadata, uploadCustomIcon: mocks.upload, get: mocks.get, websiteLookupSettings: mocks.websiteSettings, setWebsiteLookupSettings: mocks.setWebsiteSettings, websiteLookup: mocks.website, startWebsiteLookup: mocks.startWebsite, applyWebsiteLookup: mocks.applyWebsite } },
+  endpoints: {
+    documentSources: { paperlessSettings: mocks.read, updatePaperlessSettings: mocks.update, setMetadata: mocks.metadata, uploadCustomIcon: mocks.upload, get: mocks.get, websiteLookupSettings: mocks.websiteSettings, setWebsiteLookupSettings: mocks.setWebsiteSettings, websiteLookup: mocks.website, startWebsiteLookup: mocks.startWebsite, applyWebsiteLookup: mocks.applyWebsite },
+    sourceCategoryTags: { get: mocks.categoryTags },
+    intake: { createTaxonomy: mocks.createTag },
+  },
 }));
 
 const source: DocumentSource = {
@@ -48,6 +52,8 @@ beforeEach(() => {
   mocks.website.mockReset().mockResolvedValue(null);
   mocks.startWebsite.mockReset().mockResolvedValue({});
   mocks.applyWebsite.mockReset().mockResolvedValue({ ...source, icon: 'upload' });
+  mocks.categoryTags.mockReset().mockResolvedValue({ tag_ids: [2], tags: [{ id: 2, name: 'Medical' }], available: true });
+  mocks.createTag.mockReset().mockResolvedValue({ value: { id: 3, name: 'Utilities' } });
 });
 
 afterEach(() => vi.unstubAllGlobals());
@@ -158,6 +164,32 @@ describe('Correspondent settings', () => {
     await waitFor(() => expect(mocks.update).toHaveBeenCalledWith(7, { name: 'Updated Bank', match: '', matching_algorithm: 6, is_insensitive: true, expected_revision: 'r1' }));
     expect(await screen.findByRole('status')).toHaveTextContent('Correspondent settings saved');
     expect(onSaved).toHaveBeenCalledWith(expect.objectContaining({ current_name: 'Updated Bank' }));
+  });
+
+  it('saves an existing tag link separately from the OWL category text', async () => {
+    renderSettings();
+    await edit();
+    fireEvent.change(screen.getByLabelText('Category'), { target: { value: 'Health' } });
+    fireEvent.change(screen.getByLabelText('Linked Paperless tag'), { target: { value: '2' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save settings' }));
+    await waitFor(() => expect(mocks.metadata).toHaveBeenCalledWith(7, expect.objectContaining({
+      category: 'Health',
+      category_tag_id: 2,
+    })));
+  });
+
+  it('creates a Paperless tag only after explicit action and links it in the draft', async () => {
+    renderSettings();
+    await edit();
+    fireEvent.change(screen.getByLabelText('New Paperless tag name'), { target: { value: 'Utilities' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Create and link tag' }));
+    await waitFor(() => expect(mocks.createTag).toHaveBeenCalledWith('tag', 'Utilities'));
+    expect(await screen.findByRole('status')).toHaveTextContent('created in Paperless and linked in this draft');
+    fireEvent.click(screen.getByRole('button', { name: 'Save settings' }));
+    await waitFor(() => expect(mocks.metadata).toHaveBeenCalledWith(7, expect.objectContaining({
+      category: 'Utilities',
+      category_tag_id: 3,
+    })));
   });
 
   it('preserves local success and requires a Paperless reload after an uncertain write', async () => {
