@@ -101,7 +101,7 @@ def test_classifier_requires_provider_and_obligation_identity():
     )
 
 
-def test_payment_receipt_supports_invoice_and_auto_creates():
+def test_payment_receipt_suggests_supporting_invoice_without_auto_create():
     proposal = classify_related_notice(
         10,
         {
@@ -123,7 +123,7 @@ def test_payment_receipt_supports_invoice_and_auto_creates():
     assert proposal.source_document_id == 20
     assert proposal.target_document_id == 10
     assert proposal.relationship_type == "supports"
-    assert proposal.auto_create is True
+    assert proposal.auto_create is False
     assert proposal.reason_codes == (
         "provider_match",
         "title_reference_match",

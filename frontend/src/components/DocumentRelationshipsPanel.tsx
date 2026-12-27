@@ -1074,6 +1074,9 @@ export default function DocumentRelationshipsPanel({
             {candidate?.medical_match ? <span className="related-relationship-badge">{
               candidate.recommendation.reason_codes.includes('possible_eob') ? 'Possible EOB' : 'Possible medical bill'
             }</span> : null}
+            {candidate?.recommendation.reason_codes.includes('possible_payment_receipt')
+              ? <span className="related-relationship-badge tone-payment">Suggested payment evidence</span>
+              : null}
             {duplicate ? <span className="related-relationship-badge tone-duplicate">Possible duplicate</span> : null}
           </div>
           <RelatedDocumentDetails document={cardDocument} current={matchingDocument || document} reasons={candidate?.recommendation.reason_codes} />

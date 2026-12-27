@@ -468,6 +468,8 @@ def scan_all_duplicates(
         meta_a, meta_b = meta_cache[doc_a_id], meta_cache[doc_b_id]
         try:
             proposal = classify_related_notice(doc_a_id, meta_a, doc_b_id, meta_b)
+            if proposal and "payment_evidence" in proposal.reason_codes:
+                continue
             overall, breakdown = score_documents(meta_a, meta_b)
             if proposal is None and overall < DUPLICATE_THRESHOLD:
                 continue
@@ -663,6 +665,8 @@ def on_document_ingested(document_id: int) -> dict[str, Any]:
         proposal = (
             classify_related_notice(document_id, meta_a, other_id, meta_b) if meta_a else None
         )
+        if proposal and "payment_evidence" in proposal.reason_codes:
+            continue
 
         relationship_conflict = False
         if proposal and proposal.auto_create and proposal.relationship_type != "same_sequence":

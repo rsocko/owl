@@ -1061,6 +1061,14 @@ def _relationship_amount(value: Any) -> Decimal | None:
         return None
 
 
+def _relationship_amounts_close(left: Decimal | None, right: Decimal | None) -> bool:
+    if left is None or right is None:
+        return False
+    return abs(left - right) <= max(
+        Decimal("1"), max(abs(left), abs(right)) * Decimal("0.05")
+    )
+
+
 def _relationship_date(value: Any) -> date | None:
     if not value:
         return None
@@ -1087,6 +1095,8 @@ def _payment_suggestion_rank(
     rank = (
         100 * int(identity_match)
         + 30 * int("amount_match" in reasons)
+        + 20 * int("amount_close" in reasons and "amount_match" not in reasons)
+        + 10 * int("correspondent_match" in reasons)
         + 20 * int("paid_check_correspondent_match" in reasons)
     )
     if invoice_date is None or receipt_date is None:
@@ -2040,6 +2050,9 @@ async def get_intake_relationship_candidates(
             candidate_metadata = _relationship_metadata(document, taxonomies)
             medical_score = None
             candidate_role = medical_role(candidate_metadata)
+            current_role = classify_document_role(current_metadata)
+            candidate_document_role = classify_document_role(candidate_metadata)
+            payment_pair = {current_role, candidate_document_role} == {"invoice", "receipt"}
             candidate_category = medical_categories.get(document.get("correspondent"))
             if (
                 medical_current_role
@@ -2161,6 +2174,21 @@ async def get_intake_relationship_candidates(
                 recommendation["reason_codes"].append(
                     "possible_medical_bill" if medical_current_role == "eob" else "possible_eob"
                 )
+            if payment_pair:
+                receipt_id = document_id if current_role == "receipt" else candidate_id
+                invoice_id = document_id if current_role == "invoice" else candidate_id
+                recommendation["relationship_type"] = "supports"
+                recommendation["source_document_id"] = receipt_id
+                recommendation["target_document_id"] = invoice_id
+                recommendation["auto_create"] = False
+                if "possible_payment_receipt" not in recommendation["reason_codes"]:
+                    recommendation["reason_codes"].append("possible_payment_receipt")
+                if (
+                    current.get("correspondent") is not None
+                    and current.get("correspondent") == document.get("correspondent")
+                    and "correspondent_match" not in recommendation["reason_codes"]
+                ):
+                    recommendation["reason_codes"].append("correspondent_match")
             reference_amount = (
                 amount
                 if search
@@ -2169,6 +2197,16 @@ async def get_intake_relationship_candidates(
             candidate_amount = _relationship_amount(candidate_metadata.get("amount"))
             if reference_amount is not None and candidate_amount == reference_amount:
                 recommendation["reason_codes"].append("amount_match")
+            current_amount = _relationship_amount(current_metadata.get("amount"))
+            if (
+                payment_pair
+                and not query
+                and not search
+                and current_amount != candidate_amount
+                and _relationship_amounts_close(current_amount, candidate_amount)
+                and "amount_close" not in recommendation["reason_codes"]
+            ):
+                recommendation["reason_codes"].append("amount_close")
             if query.isdecimal() and is_paid_check:
                 check_field_ids = {
                     field["id"]
@@ -2203,15 +2241,8 @@ async def get_intake_relationship_candidates(
                         recommendation["reason_codes"].append("on_or_after_document_date")
                 except ValueError:
                     pass
-            possible_receipt = (
-                classify_document_role(current_metadata) == "invoice"
-                and classify_document_role(candidate_metadata) == "receipt"
-            )
-            if possible_receipt:
-                recommendation["reason_codes"].append("possible_payment_receipt")
-                if proposal is None:
-                    recommendation["relationship_type"] = "supports"
-            if is_paid_check and classify_document_role(current_metadata) not in {
+            possible_receipt = payment_pair
+            if is_paid_check and current_role not in {
                 "receipt",
                 "received_check",
             }:
@@ -2234,18 +2265,21 @@ async def get_intake_relationship_candidates(
                 )
             )
             payment_rank = None
+            current_date = _relationship_date(current_relationship_metadata.get("document_date"))
+            related_date = _relationship_date(candidate_metadata.get("document_date"))
             if payment_candidate:
+                if payment_pair:
+                    invoice_date = current_date if current_role == "invoice" else related_date
+                    receipt_date = current_date if current_role == "receipt" else related_date
+                else:
+                    invoice_date, receipt_date = current_date, related_date
                 payment_rank, payment_eligible = _payment_suggestion_rank(
-                    recommendation["reason_codes"],
-                    _relationship_date(current_relationship_metadata.get("document_date")),
-                    _relationship_date(candidate_metadata.get("document_date")),
+                    recommendation["reason_codes"], invoice_date, receipt_date
                 )
             else:
                 payment_eligible = False
-            if payment_eligible:
+            if payment_eligible and (not payment_pair or candidate_document_role == "receipt"):
                 eligible_payment_ids.add(candidate_id)
-            current_date = _relationship_date(current_relationship_metadata.get("document_date"))
-            related_date = _relationship_date(candidate_metadata.get("document_date"))
             candidates.append(
                 {
                     "document": {
@@ -2260,6 +2294,8 @@ async def get_intake_relationship_candidates(
                     "related_evidence_rank": (
                         int("amount_match" in recommendation["reason_codes"])
                         + int(possible_receipt)
+                        + int("amount_close" in recommendation["reason_codes"])
+                        + int("correspondent_match" in recommendation["reason_codes"])
                         + (1 + medical_score["score"] / 100 if medical_score else 0)
                         + 3 * int("check_number_match" in recommendation["reason_codes"])
                         + 3
