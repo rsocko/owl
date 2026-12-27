@@ -1079,6 +1079,11 @@ class PaperlessClient:
                     and isinstance(item.get("id"), int)
                     and isinstance(item.get("name"), str)
                 }
+                paid_field_ids = {
+                    field_id
+                    for field_id, definition in definitions_by_id.items()
+                    if definition["name"].strip().casefold() == "paid"
+                }
                 currency_definitions = {
                     item["id"]: item
                     for item in definitions
@@ -1113,6 +1118,7 @@ class PaperlessClient:
                         configured_ids = (
                             (display_fields_by_type or {}).get(source.get("document_type"))
                         )
+                    target["display_fields_configured"] = configured_ids is not None
                     names = (
                         {
                             field_id: aliases.get(
@@ -1124,6 +1130,7 @@ class PaperlessClient:
                         if configured_ids is not None
                         else aliases
                     )
+                    names.update({field_id: "Paid" for field_id in paid_field_ids})
                     has_canonical_amount = any(
                         isinstance(field, dict)
                         and isinstance(field.get("field"), int)

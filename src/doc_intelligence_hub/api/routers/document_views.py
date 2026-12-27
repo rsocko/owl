@@ -380,6 +380,8 @@ async def browse_custom_fields(request: Request) -> dict[str, list[dict[str, Any
     paperless = make_paperless_client(request, timeout=15.0)
     try:
         definitions = await paperless.list_custom_fields()
+        if not isinstance(definitions, list):
+            raise ValueError("Paperless returned an invalid custom-field catalog")
         return {
             "custom_fields": [
                 {
@@ -396,7 +398,14 @@ async def browse_custom_fields(request: Request) -> dict[str, list[dict[str, Any
                 and item["name"].strip()
             ]
         }
-    except (PaperlessError, CircuitOpenError, httpx.HTTPError, RuntimeError, ValidationError) as exc:
+    except (
+        PaperlessError,
+        CircuitOpenError,
+        httpx.HTTPError,
+        RuntimeError,
+        ValueError,
+        ValidationError,
+    ) as exc:
         raise _browse_error(exc) from exc
     finally:
         await paperless.aclose()

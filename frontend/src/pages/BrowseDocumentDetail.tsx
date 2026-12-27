@@ -25,6 +25,8 @@ type Navigation = { previous: boolean; next: boolean; onPrevious: () => void; on
 type BrowsePage = {
   results: Array<{
     id: number;
+    tags?: number[];
+    display_fields_configured?: boolean;
     display_fields?: Array<{ label: string; value: string | number | boolean }>;
   }>;
   next_page: number | null;
@@ -211,7 +213,16 @@ export function BrowseDocument({ documentId, embedded = false, onDirtyChange, na
   if (!core || error) return <ErrorState message={`Document unavailable: ${error}`} onRetry={() => void loadCore()} />;
   const correspondent = core.taxonomies.correspondents.find((item) => item.id === core.document.correspondent);
   const documentType = core.taxonomies.document_types.find((item) => item.id === core.document.document_type);
-  const displayFields = browsePage?.results.find((item) => item.id === documentId)?.display_fields ?? [];
+  const browseDocument = browsePage?.results.find((item) => item.id === documentId);
+  const displayFields = browseDocument?.display_fields ?? [];
+  const paidTag = browseDocument?.tags?.some((id) =>
+    core.taxonomies.tags.find((tag) => tag.id === id)?.name.trim().toLocaleLowerCase() === 'paid',
+  ) ?? false;
+  const paidField = displayFields.some((field) => field.label === 'Paid' && field.value === true);
+  const visibleDisplayFields = displayFields.filter((field) => field.label !== 'Paid'
+    && (!(paidTag || paidField) || field.label !== 'Due date')
+    && (browseDocument?.display_fields_configured || field.label !== 'Check number'
+      || /\b(?:check|cheque)\b/i.test(documentType?.name || '')));
   return <div className={`browse-document-detail${embedded ? ' browse-document-detail--embedded' : ''}`}>
     {dirty && controls ? <p role="status">Save or discard your changes before moving to another document.</p> : null}
     {message ? <p role="status">{message}</p> : null}
@@ -275,9 +286,10 @@ export function BrowseDocument({ documentId, embedded = false, onDirtyChange, na
       tabs={[{ key: 'details', label: 'Details' }, { key: 'actions', label: 'Actions' }, { key: 'related', label: 'Related' }, { key: 'notes', label: 'Notes' }, { key: 'history', label: 'History' }, ocrTab(ocr.assessment)]}
     >
       {tab === 'details' ? <>
-        {displayFields.length ? <section aria-label="Configured Paperless fields" className="browse-configured-fields">
+        {visibleDisplayFields.length || paidTag || paidField ? <section aria-label="Configured Paperless fields" className="browse-configured-fields">
           <h2>Configured Paperless fields</h2>
-          <dl>{displayFields.map((field) => <div key={`${field.label}-${String(field.value)}`}>
+          {paidTag ? <p>PAID tag in Paperless</p> : paidField ? <p>Paid · Paperless field</p> : null}
+          <dl>{visibleDisplayFields.map((field) => <div key={`${field.label}-${String(field.value)}`}>
             <dt>{field.label}</dt><dd>{String(field.value)}</dd>
           </div>)}</dl>
         </section> : null}

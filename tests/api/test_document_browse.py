@@ -682,6 +682,30 @@ def test_display_field_settings_persist_and_validate(client):
     assert client.get(path).json() == body
 
 
+def test_custom_field_catalog_exposes_existing_field_definitions_read_only(
+    client, paperless_transport
+):
+    responses, _ = paperless_transport
+    responses["/api/custom_fields/", 1] = (
+        200,
+        _page(
+            [
+                {"id": 3, "name": "Account number", "data_type": "string"},
+                {"id": 4, "name": "   ", "data_type": "string"},
+                {"id": 5, "name": "Ignored", "data_type": "string"},
+            ]
+        ),
+    )
+    result = client.get("/api/document-views/browse/custom-fields")
+    assert result.status_code == 200
+    assert result.json() == {
+        "custom_fields": [
+            {"id": 3, "name": "Account number", "data_type": "string"},
+            {"id": 5, "name": "Ignored", "data_type": "string"},
+        ]
+    }
+
+
 def test_saved_view_display_fields_override_document_type_defaults(client, paperless_transport):
     responses, _ = paperless_transport
     responses["/api/saved_views/7/", 1] = (
@@ -700,6 +724,8 @@ def test_saved_view_display_fields_override_document_type_defaults(client, paper
                         {"field": 3, "value": "type default"},
                         {"field": 4, "value": "second type default"},
                         {"field": 5, "value": "saved view"},
+                        {"field": 6, "value": "2026-03-01"},
+                        {"field": 7, "value": True},
                     ],
                 }
             ]
@@ -712,19 +738,23 @@ def test_saved_view_display_fields_override_document_type_defaults(client, paper
                 {"id": 3, "name": "Type default"},
                 {"id": 4, "name": "Second type default"},
                 {"id": 5, "name": "Saved-view field"},
+                {"id": 6, "name": "Document Due Date"},
+                {"id": 7, "name": "Paid", "data_type": "boolean"},
             ]
         ),
     )
     settings = {
-        "document_types": [{"subject_id": 11, "field_ids": [3, 4]}],
-        "saved_views": [{"subject_id": 7, "field_ids": [5]}],
+        "document_types": [{"subject_id": 11, "field_ids": [3, 4, 6]}],
+        "saved_views": [{"subject_id": 7, "field_ids": [5, 6]}],
     }
     assert client.put("/api/document-views/browse/field-settings", json=settings).status_code == 200
 
     viewed = client.get("/api/document-views/browse/documents?saved_view=7")
     assert viewed.status_code == 200
     assert viewed.json()["results"][0]["display_fields"] == [
-        {"label": "Saved-view field", "value": "saved view"}
+        {"label": "Saved-view field", "value": "saved view"},
+        {"label": "Due date", "value": "2026-03-01"},
+        {"label": "Paid", "value": True},
     ]
 
     typed = client.get("/api/document-views/browse/documents")
@@ -732,6 +762,8 @@ def test_saved_view_display_fields_override_document_type_defaults(client, paper
     assert typed.json()["results"][0]["display_fields"] == [
         {"label": "Type default", "value": "type default"},
         {"label": "Second type default", "value": "second type default"},
+        {"label": "Due date", "value": "2026-03-01"},
+        {"label": "Paid", "value": True},
     ]
 
 

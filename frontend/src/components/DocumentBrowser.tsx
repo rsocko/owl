@@ -23,7 +23,7 @@ export type SavedViewNavigationMetadata = {
   checked_at: string;
 };
 type SavedViewNavigationMetadataMap = Record<number, SavedViewNavigationMetadata>;
-type Document = { id: number; title: string; created?: string; correspondent?: number | null; document_type?: number | null; tags?: number[]; currency?: string | null; display_fields?: Array<{ label: string; value: string | number | boolean }> };
+type Document = { id: number; title: string; created?: string; correspondent?: number | null; document_type?: number | null; tags?: number[]; currency?: string | null; display_fields_configured?: boolean; display_fields?: Array<{ label: string; value: string | number | boolean }> };
 type Page = { results: Document[]; count: number; next_page: number | null; custom_fields_available?: boolean };
 type SplitPage = Page & { pageNumber: number };
 type ViewRefinements = { saved_view?: number; search?: string; correspondent?: number; document_type?: number; tag?: number; ordering?: string };
@@ -111,7 +111,8 @@ function documentEvidence(document: Document, tagNames: Map<number, string>, doc
   const paidField = document.display_fields?.some((field) => field.label === 'Paid' && field.value === true);
   const fields = document.display_fields?.filter((field) => field.label !== 'Paid'
     && (!(paidTag || paidField) || field.label !== 'Due date')
-    && (field.label !== 'Check number' || /\b(?:check|cheque)\b/i.test(documentType))) ?? [];
+    && (document.display_fields_configured || field.label !== 'Check number'
+      || /\b(?:check|cheque)\b/i.test(documentType))) ?? [];
   return { paidTag, paidField, fields };
 }
 
