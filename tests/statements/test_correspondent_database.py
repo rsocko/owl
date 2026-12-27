@@ -160,9 +160,12 @@ def test_correspondent_schema_migration_preserves_series_history(tmp_path) -> No
             "external_candidate_expectations",
         } <= tables
         assert "document_expectations" not in tables
-        assert conn.execute(
-            "SELECT type FROM sqlite_master WHERE name = 'document_expectations'"
-        ).fetchone()["type"] == "view"
+        assert (
+            conn.execute(
+                "SELECT type FROM sqlite_master WHERE name = 'document_expectations'"
+            ).fetchone()["type"]
+            == "view"
+        )
     finally:
         migrated.close()
 

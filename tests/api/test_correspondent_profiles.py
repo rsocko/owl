@@ -33,9 +33,7 @@ def _configure_statement_database(app, tmp_path, *, tyrion_base_url: str | None 
     return database_path
 
 
-def test_profile_and_acquisition_contract(
-    client, app, mock_paperless, tmp_path
-) -> None:
+def test_profile_and_acquisition_contract(client, app, mock_paperless, tmp_path) -> None:
     _configure_statement_database(app, tmp_path)
     mock_paperless.list_correspondents.return_value = [{"id": 42, "name": "Example Bank"}]
 
@@ -88,6 +86,7 @@ def test_profile_and_acquisition_contract(
     )
     assert source_update.status_code == 200
     assert source_update.json()["automation_state"] == "available"
+
 
 def test_sync_marks_deleted_correspondent_orphaned(client, app, mock_paperless, tmp_path) -> None:
     _configure_statement_database(app, tmp_path)
@@ -342,6 +341,7 @@ def test_external_candidate_poll_and_review_contract(client, app, tmp_path) -> N
     assert documentless.json()["outcome"] == "not_applicable"
     assert documentless.json()["expectation_id"] is None
     assert documentless.json()["expectation_ids"] == []
+
 
 def test_saved_external_connection_drives_candidate_sync(client, app, tmp_path) -> None:
     _configure_statement_database(app, tmp_path)

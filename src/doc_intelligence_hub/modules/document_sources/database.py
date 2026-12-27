@@ -960,14 +960,18 @@ class SourceDatabase:
     def resolve_series_id(self, series_id_or_legacy_id: str) -> str | None:
         if self.get_series(series_id_or_legacy_id) is not None:
             return series_id_or_legacy_id
-        row = self.connect().execute(
-            """SELECT a.series_id
+        row = (
+            self.connect()
+            .execute(
+                """SELECT a.series_id
                FROM document_series_legacy_aliases a
                JOIN document_series_v2 s
                  ON s.deployment_id = a.deployment_id AND s.id = a.series_id
                WHERE a.deployment_id = ? AND a.legacy_id = ?""",
-            (self.deployment_id, series_id_or_legacy_id),
-        ).fetchone()
+                (self.deployment_id, series_id_or_legacy_id),
+            )
+            .fetchone()
+        )
         return row["series_id"] if row else None
 
     @staticmethod
@@ -989,14 +993,20 @@ class SourceDatabase:
                             updated_at DESC, id"""
             ).fetchall()
             old_to_series: dict[str, str] = {}
-            statement_series_exists = conn.execute(
-                """SELECT 1 FROM sqlite_master
+            statement_series_exists = (
+                conn.execute(
+                    """SELECT 1 FROM sqlite_master
                    WHERE type = 'table' AND name = 'statement_series'"""
-            ).fetchone() is not None
-            series_documents_exists = conn.execute(
-                """SELECT 1 FROM sqlite_master
+                ).fetchone()
+                is not None
+            )
+            series_documents_exists = (
+                conn.execute(
+                    """SELECT 1 FROM sqlite_master
                    WHERE type = 'table' AND name = 'series_documents'"""
-            ).fetchone() is not None
+                ).fetchone()
+                is not None
+            )
 
             for row in rows:
                 deployment_id = row["deployment_id"]
@@ -1096,9 +1106,9 @@ class SourceDatabase:
                         series_id = exact_matches[0]["id"]
                 if series_id is None and not member_ids and legacy_series:
                     legacy_name = legacy_series["name"]
-                    discriminator = row["series_discriminator"] or legacy_series[
-                        "account_identifier"
-                    ]
+                    discriminator = (
+                        row["series_discriminator"] or legacy_series["account_identifier"]
+                    )
                     named_matches = [
                         item
                         for item in candidates
@@ -1251,9 +1261,7 @@ class SourceDatabase:
                     item["name"]
                     for item in conn.execute(f'PRAGMA table_info("{table}")').fetchall()
                 }
-                foreign_keys = conn.execute(
-                    f'PRAGMA foreign_key_list("{table}")'
-                ).fetchall()
+                foreign_keys = conn.execute(f'PRAGMA foreign_key_list("{table}")').fetchall()
                 if old_to_series and "expectation_id" in columns:
                     conn.execute(
                         f"""UPDATE "{table}" SET expectation_id =
@@ -1322,9 +1330,7 @@ class SourceDatabase:
         conn.execute("PRAGMA foreign_keys = OFF")
         try:
             conn.execute("BEGIN IMMEDIATE")
-            policy_rows = conn.execute(
-                "SELECT * FROM source_expectations ORDER BY id"
-            ).fetchall()
+            policy_rows = conn.execute("SELECT * FROM source_expectations ORDER BY id").fetchall()
             # Older schema versions can contain schedules without a series; the preceding
             # series migration must have converted those before policies are folded in.
             if conn.execute(
@@ -1363,9 +1369,12 @@ class SourceDatabase:
             old_to_series: dict[str, str] = {}
             for row in policy_rows:
                 series_id = row["series_id"]
-                if conn.execute(
-                    "SELECT 1 FROM document_series_v2 WHERE id = ?", (series_id,)
-                ).fetchone() is None:
+                if (
+                    conn.execute(
+                        "SELECT 1 FROM document_series_v2 WHERE id = ?", (series_id,)
+                    ).fetchone()
+                    is None
+                ):
                     raise sqlite3.IntegrityError(
                         f"Schedule {row['id']} refers to missing series {series_id}."
                     )
@@ -3538,17 +3547,11 @@ class SourceDatabase:
         current = self.get_expectation(expectation_id)
         if current is None:
             raise KeyError("document_expectation_not_found")
-        data = {
-            name: getattr(current, name)
-            for name in DocumentExpectationPolicy.model_fields
-        }
+        data = {name: getattr(current, name) for name in DocumentExpectationPolicy.model_fields}
         data.update(update.model_dump(exclude_unset=True))
         validated = DocumentExpectationPolicy.model_validate(data)
         previous = DocumentExpectationPolicy.model_validate(
-            {
-                name: getattr(current, name)
-                for name in DocumentExpectationPolicy.model_fields
-            }
+            {name: getattr(current, name) for name in DocumentExpectationPolicy.model_fields}
         ).model_dump()
         updated = validated.model_dump()
         queue_only = False

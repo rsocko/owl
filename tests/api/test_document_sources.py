@@ -1804,9 +1804,7 @@ def test_series_correction_api_resolves_schedule_matches(
     )
     preview = client.post(f"/api/series/{series['id']}/correction/preview", json=correction).json()
     assert preview["affected_schedule_matches"][0]["series_id"] == series["id"]
-    assert (
-        preview["affected_schedule_matches"][0]["series_name"] == series["name"]
-    )
+    assert preview["affected_schedule_matches"][0]["series_name"] == series["name"]
     assert "expectations" not in preview
     assert "expectation_id" not in preview["affected_schedule_matches"][0]
     assert preview["schedules"][0]["series_id"] == series["id"]

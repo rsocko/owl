@@ -118,9 +118,7 @@ def _sync_bank(database: SourceDatabase) -> None:
 
 
 def _use_legacy_expectation_table(conn: sqlite3.Connection) -> dict[str, str]:
-    conn.execute(
-        "CREATE TABLE source_expectations_legacy AS SELECT * FROM source_expectations"
-    )
+    conn.execute("CREATE TABLE source_expectations_legacy AS SELECT * FROM source_expectations")
     conn.execute("DROP VIEW source_expectations")
     conn.execute("ALTER TABLE source_expectations_legacy RENAME TO source_expectations")
     return {
@@ -261,10 +259,13 @@ def test_series_schedule_is_inline_and_history_references_series(tmp_path):
         assert conn.execute(
             "SELECT schedule_json FROM document_series_v2 WHERE id = ?", (series.id,)
         ).fetchone()["schedule_json"]
-        assert conn.execute(
-            "SELECT \"table\" FROM pragma_foreign_key_list('coverage_occurrences') "
-            "WHERE \"from\" = 'expectation_id'"
-        ).fetchone()[0] == "document_series_v2"
+        assert (
+            conn.execute(
+                "SELECT \"table\" FROM pragma_foreign_key_list('coverage_occurrences') "
+                "WHERE \"from\" = 'expectation_id'"
+            ).fetchone()[0]
+            == "document_series_v2"
+        )
         assert conn.execute("PRAGMA foreign_key_check").fetchall() == []
     finally:
         database.close()
@@ -283,9 +284,7 @@ def test_series_schedule_migration_rolls_back_on_failure(tmp_path, monkeypatch):
         conn.execute("UPDATE document_series_v2 SET name = 'unfinished'")
         raise RuntimeError("migration interrupted")
 
-    monkeypatch.setattr(
-        SourceDatabase, "_migrate_series_policy_into_series", staticmethod(fail)
-    )
+    monkeypatch.setattr(SourceDatabase, "_migrate_series_policy_into_series", staticmethod(fail))
     database = _database(tmp_path)
     with pytest.raises(RuntimeError, match="migration interrupted"):
         database.connect()
@@ -1742,11 +1741,13 @@ def test_guided_setup_rejects_standalone_schedule_identity(tmp_path) -> None:
         policy = _expectation(database, series.id)
         assert "standalone_expectation_id" not in GuidedSeriesSetup.model_fields
         with pytest.raises(ValueError, match="Extra inputs are not permitted"):
-            GuidedSeriesSetup.model_validate({
-                "request_id": "attach-atomic",
-                "series": {"source_correspondent_id": 42, "name": "New", "kind": "statement"},
-                "standalone_expectation_id": policy.id,
-            })
+            GuidedSeriesSetup.model_validate(
+                {
+                    "request_id": "attach-atomic",
+                    "series": {"source_correspondent_id": 42, "name": "New", "kind": "statement"},
+                    "standalone_expectation_id": policy.id,
+                }
+            )
         assert [item.id for item in database.list_series()] == [series.id]
         assert database.get_expectation(policy.id) == policy
         assert database.get_guided_setup("attach-atomic") is None
