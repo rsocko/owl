@@ -394,6 +394,41 @@ describe('DocumentSeriesDetail', () => {
     expect(screen.getByRole('link', { name: 'View all documents in this series' })).toHaveAttribute('href', '/document-views?correspondent=42&series=series-a');
   });
 
+  it('counts missing periods across history and jumps to the oldest one', async () => {
+    const formatDate = (date: Date) => `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
+    const now = new Date();
+    const currentStart = new Date(now.getFullYear(), Math.floor(now.getMonth() / 6) * 6, 1);
+    const oldestDate = new Date(now.getFullYear(), now.getMonth() - 18, 1);
+    const targetStart = new Date(oldestDate.getFullYear(), Math.floor(oldestDate.getMonth() / 6) * 6, 1);
+    const targetEnd = new Date(targetStart.getFullYear(), targetStart.getMonth() + 6, 0);
+    const periodKey = `${oldestDate.getFullYear()}-${String(oldestDate.getMonth() + 1).padStart(2, '0')}`;
+    const oldestMissing = {
+      id: 'oldest-missing', period_key: periodKey, series_name: 'Monthly checking',
+      due_start: `${periodKey}-01`, due_end: `${periodKey}-${String(new Date(oldestDate.getFullYear(), oldestDate.getMonth() + 1, 0).getDate()).padStart(2, '0')}`,
+      state: 'missing', period_document_ids: [],
+    };
+    const currentReceived = {
+      id: 'current-received', period_key: `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`,
+      series_name: 'Monthly checking', due_start: formatDate(now), due_end: formatDate(now),
+      state: 'fulfilled', fulfilled_document_id: 1, period_document_ids: [1],
+    };
+    mocks.periods.mockImplementation((_seriesId: string, _asOf: string, horizonStart: string) => Promise.resolve(
+      horizonStart < formatDate(currentStart) ? [oldestMissing] : [currentReceived],
+    ));
+    render(<MemoryRouter initialEntries={['/coverage/series/series-a']}><Routes>
+      <Route path="/coverage/series/:seriesId" element={<DocumentSeriesDetail />} />
+    </Routes></MemoryRouter>);
+
+    const missingSummary = await screen.findByRole('region', { name: 'Missing periods' });
+    expect(missingSummary).toHaveTextContent(/1 missing period in the last three years/);
+    fireEvent.click(screen.getByRole('button', { name: /Jump to oldest missing/ }));
+    await waitFor(() => expect(mocks.periods).toHaveBeenCalledWith(
+      'series-a', formatDate(targetEnd), formatDate(targetStart), expect.any(String),
+    ));
+    expect(await screen.findByRole('button', { name: `Inspect period ${periodKey}` })).toBeInTheDocument();
+    await waitFor(() => expect(document.getElementById('series-period-oldest-missing')).toHaveFocus());
+  });
+
   it.each([
     [null, 'In receipt window'],
     [{ id: 'portal', channel: 'portal_manual', delivery_mode: 'pull' }, 'Ready to download'],
@@ -543,18 +578,21 @@ describe('DocumentSeriesDetail', () => {
   });
 
   it('lets an operator skip a missing period without leaving the series', async () => {
-    mocks.periods.mockResolvedValue([
-      { id: 'period-1', period_key: '2026-01', series_name: 'Monthly', due_start: '2026-01-01', due_end: '2026-01-31', state: 'missing', period_document_ids: [] },
-    ]);
+    const missing = { id: 'period-1', period_key: '2026-01', series_name: 'Monthly', due_start: '2026-01-01', due_end: '2026-01-31', state: 'missing', period_document_ids: [] };
+    const skipped = { ...missing, state: 'skipped' };
+    mocks.periods.mockImplementation(() => Promise.resolve(mocks.skip.mock.calls.length ? [skipped] : [missing]));
     render(<MemoryRouter initialEntries={['/coverage/series/series-a']}><Routes>
       <Route path="/coverage/series/:seriesId" element={<DocumentSeriesDetail />} />
     </Routes></MemoryRouter>);
+    const missingSummary = await screen.findByRole('region', { name: 'Missing periods' });
+    expect(missingSummary).toHaveTextContent(/1 missing period in the last three years/);
     fireEvent.click(await screen.findByRole('button', { name: 'Inspect period 2026-01' }));
     fireEvent.click(screen.getByText('Other period actions and evidence'));
     fireEvent.click(await screen.findByRole('button', { name: 'Skip this period' }));
     await waitFor(() => expect(mocks.skip).toHaveBeenCalledWith('period-1'));
     expect(await screen.findByText('This period was skipped. It is not counted as a received document.')).toBeInTheDocument();
     expect(screen.queryByRole('dialog', { name: /Period 2026-01/ })).not.toBeInTheDocument();
+    expect(await within(missingSummary).findByText('No missing periods in the last three years.')).toBeInTheDocument();
   });
 
   it('does not invent date-based monthly suggestions for another cadence or unknown assignment history', async () => {
@@ -586,20 +624,25 @@ describe('DocumentSeriesDetail', () => {
     expect(earlierButton.parentElement).toHaveClass('series-timeline-window--earlier');
     expect(laterButton.parentElement).toHaveClass('series-timeline-window--later');
     expect(screen.getByText(/^Evaluated /).parentElement).toHaveClass('series-timeline-period');
-    const first = mocks.periods.mock.calls.at(-1)!;
+    const pageCalls = () => mocks.periods.mock.calls.filter((call) => {
+      const start = new Date(`${call[2]}T12:00:00`);
+      const end = new Date(`${call[1]}T12:00:00`);
+      return (end.getFullYear() - start.getFullYear()) * 12 + end.getMonth() - start.getMonth() + 1 === 6;
+    });
+    const first = pageCalls()[0];
     const firstStart = new Date(`${first[2]}T12:00:00`);
     const firstEnd = new Date(`${first[1]}T12:00:00`);
     expect((firstEnd.getFullYear() - firstStart.getFullYear()) * 12 + firstEnd.getMonth() - firstStart.getMonth() + 1).toBe(6);
     fireEvent.click(screen.getByRole('button', { name: 'Earlier periods' }));
-    await waitFor(() => expect(mocks.periods).toHaveBeenCalledTimes(2));
-    const earlier = mocks.periods.mock.calls.at(-1)!;
+    await waitFor(() => expect(pageCalls()).toHaveLength(2));
+    const earlier = pageCalls().at(-1)!;
     const dayAfterEnd = new Date(`${earlier[1]}T00:00:00Z`);
     dayAfterEnd.setUTCDate(dayAfterEnd.getUTCDate() + 1);
     expect(dayAfterEnd.toISOString().slice(0, 10)).toBe(first[2]);
     expect(earlier[3]).toBe(first[3]);
     fireEvent.click(screen.getByRole('button', { name: 'Later periods' }));
-    await waitFor(() => expect(mocks.periods).toHaveBeenCalledTimes(3));
-    expect(mocks.periods.mock.calls.at(-1)).toEqual(first);
+    await waitFor(() => expect(pageCalls()).toHaveLength(3));
+    expect(pageCalls().at(-1)).toEqual(first);
   });
 
   it('keeps selected members across period windows and previews a split without a duplicate member list', async () => {
@@ -607,9 +650,15 @@ describe('DocumentSeriesDetail', () => {
       id, period_key: key, series_name: 'Monthly', due_start: `${key}-01`, due_end: `${key}-28`,
       state: 'fulfilled', fulfilled_document_id: documentId, period_document_ids: [documentId],
     });
-    mocks.periods.mockResolvedValueOnce([period('later', '2026-02', 2)])
-      .mockResolvedValueOnce([period('earlier', '2026-01', 1)])
-      .mockResolvedValueOnce([period('later', '2026-02', 2)]);
+    const now = new Date();
+    const formatDate = (date: Date) => `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
+    const currentStart = formatDate(new Date(now.getFullYear(), Math.floor(now.getMonth() / 6) * 6, 1));
+    const earlierDate = new Date(now.getFullYear(), now.getMonth() - 6, 1);
+    const earlierStart = formatDate(new Date(earlierDate.getFullYear(), Math.floor(earlierDate.getMonth() / 6) * 6, 1));
+    mocks.periods.mockImplementation((_seriesId: string, _asOf: string, horizonStart: string) => Promise.resolve(
+      horizonStart === currentStart ? [period('later', '2026-02', 2)]
+        : horizonStart === earlierStart ? [period('earlier', '2026-01', 1)] : [],
+    ));
     render(<MemoryRouter initialEntries={['/coverage/series/series-a']}><Routes>
       <Route path="/coverage/series/:seriesId" element={<DocumentSeriesDetail />} />
     </Routes></MemoryRouter>);

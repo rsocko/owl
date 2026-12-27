@@ -26,6 +26,21 @@ function coverageWindow(offset: number) {
   return { today: formatLocalDate(now), start: formatLocalDate(first), end: formatLocalDate(last) };
 }
 
+function coverageHistoryStart(today: string) {
+  const start = new Date(`${today}T00:00:00Z`);
+  start.setUTCDate(start.getUTCDate() - 1098);
+  return start.toISOString().slice(0, 10);
+}
+
+function periodWindowOffset(dueStart: string) {
+  const year = Number(dueStart.slice(0, 4));
+  const month = Number(dueStart.slice(5, 7)) - 1;
+  const now = new Date();
+  const currentWindowMonth = Math.floor(now.getMonth() / 6) * 6;
+  const currentWindowIndex = now.getFullYear() * 12 + currentWindowMonth;
+  return Math.floor((year * 12 + month - currentWindowIndex) / 6);
+}
+
 function periodDocumentIds(period: CoveragePeriodReview) {
   return Array.from(new Set([...period.period_document_ids, ...(period.fulfilled_document_id ? [period.fulfilled_document_id] : [])]));
 }
@@ -382,6 +397,10 @@ export default function DocumentSeriesDetail() {
   const [periods, setPeriods] = useState<CoveragePeriodReview[] | null>(null);
   const [periodError, setPeriodError] = useState<string | null>(null);
   const [periodRevision, setPeriodRevision] = useState(0);
+  const [missingSummaryPeriods, setMissingSummaryPeriods] = useState<CoveragePeriodReview[] | null>(null);
+  const [missingSummaryError, setMissingSummaryError] = useState<string | null>(null);
+  const [missingSummaryRevision, setMissingSummaryRevision] = useState(0);
+  const [pendingMissingJump, setPendingMissingJump] = useState<{ periodId: string; windowOffset: number } | null>(null);
   const [acquisitionSource, setAcquisitionSource] = useState<AcquisitionSource | null>(null);
   const [acquisitionSourceError, setAcquisitionSourceError] = useState<string | null>(null);
   const [acquisitionSourceRevision, setAcquisitionSourceRevision] = useState(0);
@@ -440,6 +459,7 @@ export default function DocumentSeriesDetail() {
     setSelectedPeriodId(null);
     setComparison(null);
     setWindowOffset(0);
+    setPendingMissingJump(null);
     setCorrectionPreview(null);
     setTitleDialogOpen(false);
     setMembershipAction(null);
@@ -465,6 +485,28 @@ export default function DocumentSeriesDetail() {
     });
     return () => { active = false; };
   }, [seriesId, periodRevision, windowOffset]);
+  useEffect(() => {
+    let active = true;
+    const { today } = coverageWindow(0);
+    setMissingSummaryPeriods(null);
+    setMissingSummaryError(null);
+    void endpoints.coverage.seriesPeriods(seriesId, today, coverageHistoryStart(today), today).then((result) => {
+      if (active) setMissingSummaryPeriods(result);
+    }).catch((reason: unknown) => {
+      if (active) setMissingSummaryError(reason instanceof Error ? reason.message : 'Missing-period summary could not be loaded.');
+    });
+    return () => { active = false; };
+  }, [seriesId, periodRevision, missingSummaryRevision]);
+  useEffect(() => {
+    if (!pendingMissingJump || pendingMissingJump.windowOffset !== windowOffset || !periods) return;
+    const period = periods.find((item) => item.id === pendingMissingJump.periodId);
+    if (!period) return;
+    setSelectedPeriodId(period.id);
+    const row = document.getElementById(`series-period-${encodeURIComponent(period.id)}`);
+    row?.focus();
+    row?.scrollIntoView?.({ block: 'nearest', behavior: 'smooth' });
+    setPendingMissingJump(null);
+  }, [pendingMissingJump, periods, windowOffset]);
   useEffect(() => {
     let active = true;
     setAssignments(null);
@@ -535,6 +577,13 @@ export default function DocumentSeriesDetail() {
       .filter(Boolean).join(' ').toLowerCase().includes(reviewSearch.trim().toLowerCase());
   });
   const { today: evaluationDate, start: windowStart, end: windowEnd } = coverageWindow(windowOffset);
+  const missingSummary = (missingSummaryPeriods ?? [])
+    .filter((period) => !series?.migration_review_required && period.state === 'missing')
+    .sort((a, b) => a.due_start.localeCompare(b.due_start));
+  const firstMissingPeriod = missingSummary[0] ?? null;
+  const hasActiveSchedule = series?.schedule?.status === 'confirmed'
+    && series?.schedule?.expectation_mode !== 'not_expected'
+    && series?.schedule?.monitoring_mode !== 'none';
   const sortedPeriods = (periods ?? []).map((period) => series?.migration_review_required ? { ...period, state: 'unmonitored' as const } : period)
     .sort((a, b) => a.due_start.localeCompare(b.due_start) || a.series_name.localeCompare(b.series_name));
   const matchesPeriodFilter = (period: CoveragePeriodReview) => {
@@ -703,6 +752,25 @@ export default function DocumentSeriesDetail() {
         <div><h1>{series.name}</h1><p>{humanize(series.kind)} series · membership revision {series.membership_revision}</p></div>
         <Link className="coverage-primary-link" to={`/coverage/series/${series.id}/settings`}>Series settings</Link>
       </header>
+      <section className="series-missing-summary" aria-label="Missing periods">
+        <strong>Missing periods</strong>
+        <div aria-live="polite">
+          {series.migration_review_required ? <span>Monitoring is paused until the series migration review is complete.</span>
+            : !hasActiveSchedule ? <span>Confirm an active schedule to track missing periods.</span>
+              : missingSummaryError ? <><span role="alert">Count unavailable: {missingSummaryError}</span>
+                <Button size="sm" onClick={() => setMissingSummaryRevision((value) => value + 1)}>Retry count</Button></>
+                : missingSummaryPeriods === null ? <span role="status">Checking the last three years…</span>
+                  : missingSummary.length ? <>
+                    <span><b>{missingSummary.length}</b> missing {missingSummary.length === 1 ? 'period' : 'periods'} in the last three years</span>
+                    {firstMissingPeriod ? <Button size="sm" onClick={() => {
+                      const targetOffset = periodWindowOffset(firstMissingPeriod.due_start);
+                      setPeriodFilter('missing');
+                      setPendingMissingJump({ periodId: firstMissingPeriod.id, windowOffset: targetOffset });
+                      setWindowOffset(targetOffset);
+                    }}>Jump to oldest missing · {firstMissingPeriod.period_key}</Button> : null}
+                  </> : <span>No missing periods in the last three years.</span>}
+        </div>
+      </section>
       <section className="series-review-prompts" aria-label="Series review actions">
         <div><strong>Members needing period review</strong>
           <a href="#members-period-review" onClick={(event) => {
