@@ -85,7 +85,9 @@ class MetadataScope(BaseModel):
     def valid_scope(self) -> MetadataScope:
         if not self.correspondent_id and not self.document_ids:
             raise ValueError("specify a correspondent or document IDs")
-        if any(type(document_id) is not int or document_id <= 0 for document_id in self.document_ids):
+        if any(
+            type(document_id) is not int or document_id <= 0 for document_id in self.document_ids
+        ):
             raise ValueError("document IDs must be positive")
         if len(set(self.document_ids)) != len(self.document_ids):
             raise ValueError("document IDs must be unique")
@@ -124,9 +126,7 @@ async def _scope_documents(client: Any, scope: MetadataScope) -> tuple[list[dict
         if scope.correspondent_id and any(
             document.get("correspondent") != scope.correspondent_id for document in documents
         ):
-            raise_api_error(
-                409, "scope_changed", "Some selected documents are no longer in scope."
-            )
+            raise_api_error(409, "scope_changed", "Some selected documents are no longer in scope.")
         return documents, False
     if scope.correspondent_id:
         page = await client.list_document_page(
@@ -145,7 +145,9 @@ def _stored_result(run: dict[str, Any] | None) -> dict[str, Any] | None:
     try:
         return json.loads(run["result_json"])
     except (TypeError, json.JSONDecodeError):
-        logger.error("Stored metadata extraction result is invalid for doc_id=%s", run["document_id"])
+        logger.error(
+            "Stored metadata extraction result is invalid for doc_id=%s", run["document_id"]
+        )
         return None
 
 
@@ -253,7 +255,14 @@ def _latest_run(document_id: int) -> dict[str, Any] | None:
         return None
     return {
         key: run[key]
-        for key in ("document_id", "correspondent_id", "status", "attempted_at", "completed_at", "error")
+        for key in (
+            "document_id",
+            "correspondent_id",
+            "status",
+            "attempted_at",
+            "completed_at",
+            "error",
+        )
     }
 
 
@@ -282,7 +291,9 @@ async def preview_metadata_extraction(body: MetadataScope, request: Request) -> 
 @router.post("/run")
 async def run_metadata_extraction(body: MetadataScope, request: Request) -> dict[str, Any]:
     if not body.document_ids:
-        raise_api_error(422, "selection_required", "Select documents from the preview before extraction.")
+        raise_api_error(
+            422, "selection_required", "Select documents from the preview before extraction."
+        )
     client = make_paperless_client(request, timeout=60.0)
     results: list[dict[str, Any]] = []
     failures: list[dict[str, Any]] = []
@@ -305,7 +316,10 @@ async def run_metadata_extraction(body: MetadataScope, request: Request) -> dict
             )
             try:
                 full_document = await client.get_document(document_id)
-                if body.correspondent_id and full_document.get("correspondent") != body.correspondent_id:
+                if (
+                    body.correspondent_id
+                    and full_document.get("correspondent") != body.correspondent_id
+                ):
                     raise ValueError("Document is no longer in the selected correspondent scope.")
                 if full_document.get("content") is None:
                     full_document["content"] = await client.get_document_content(document_id)
@@ -369,12 +383,16 @@ async def get_metadata_extraction_status(
 
 
 @router.post("/apply")
-async def apply_metadata_suggestions(body: MetadataApplyRequest, request: Request) -> dict[str, Any]:
+async def apply_metadata_suggestions(
+    body: MetadataApplyRequest, request: Request
+) -> dict[str, Any]:
     _init_database()
     run = get_metadata_extraction_run(body.document_id)
     result = _stored_result(run)
     if not run or run["status"] != "succeeded" or not result:
-        raise_api_error(409, "extraction_unavailable", "Run metadata extraction before applying suggestions.")
+        raise_api_error(
+            409, "extraction_unavailable", "Run metadata extraction before applying suggestions."
+        )
     if result.get("source_modified") != body.expected_modified:
         raise_api_error(409, "source_revision_conflict", "The document changed after extraction.")
     suggestions = {
@@ -386,7 +404,9 @@ async def apply_metadata_suggestions(body: MetadataApplyRequest, request: Reques
     try:
         document = await client.get_document(body.document_id)
         if document.get("modified") != body.expected_modified:
-            raise_api_error(409, "source_revision_conflict", "The document changed after extraction.")
+            raise_api_error(
+                409, "source_revision_conflict", "The document changed after extraction."
+            )
         keys = [FIELD_KEYS[name] for name in suggestions]
         if not keys:
             raise_api_error(422, "suggestion_unavailable", "No selected suggestions are available.")
@@ -424,11 +444,23 @@ async def apply_metadata_suggestions(body: MetadataApplyRequest, request: Reques
                         if not normalized_value.is_finite():
                             raise ValueError("Amount must be finite.")
                     update = build_metadata_update(key, normalized_value, schema)
-                    persisted_value = str(normalized_value) if isinstance(normalized_value, Decimal) else normalized_value
+                    persisted_value = (
+                        str(normalized_value)
+                        if isinstance(normalized_value, Decimal)
+                        else normalized_value
+                    )
                 updates.append(update)
                 pending.append((field_name, suggestion, persisted_value))
-            except (MetadataSchemaError, MetadataValueError, InvalidOperation, ValueError, KeyError) as exc:
-                outcomes.append({"field_name": field_name, "status": "not_saved", "message": str(exc)})
+            except (
+                MetadataSchemaError,
+                MetadataValueError,
+                InvalidOperation,
+                ValueError,
+                KeyError,
+            ) as exc:
+                outcomes.append(
+                    {"field_name": field_name, "status": "not_saved", "message": str(exc)}
+                )
         if updates:
             if request.app.state.hub_settings.write_to_paperless:
                 numeric_ids = (
@@ -444,9 +476,16 @@ async def apply_metadata_suggestions(body: MetadataApplyRequest, request: Reques
                         expected_modified=document.get("modified"),
                     )
                 except Exception:
-                    logger.exception("Metadata-only suggestions could not be verified for doc_id=%s", body.document_id)
+                    logger.exception(
+                        "Metadata-only suggestions could not be verified for doc_id=%s",
+                        body.document_id,
+                    )
                     outcomes.extend(
-                        {"field_name": field_name, "status": "not_saved", "message": "Paperless could not confirm this update."}
+                        {
+                            "field_name": field_name,
+                            "status": "not_saved",
+                            "message": "Paperless could not confirm this update.",
+                        }
                         for field_name, _, _ in pending
                     )
                     pending = []
@@ -477,7 +516,10 @@ async def apply_metadata_suggestions(body: MetadataApplyRequest, request: Reques
                         }
                     )
                 except Exception:
-                    logger.exception("Metadata saved but OWL correction history failed for doc_id=%s", body.document_id)
+                    logger.exception(
+                        "Metadata saved but OWL correction history failed for doc_id=%s",
+                        body.document_id,
+                    )
                     outcomes.append(
                         {
                             "field_name": field_name,
