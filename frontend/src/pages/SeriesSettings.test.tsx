@@ -39,6 +39,13 @@ beforeEach(() => {
 });
 
 describe('Series settings', () => {
+  it('keeps schedule settings available when document history cannot be loaded', async () => {
+    vi.mocked(endpoints.documentSources.documents).mockRejectedValue(new Error('Offline'));
+    renderPage();
+    expect(await screen.findByRole('heading', { name: 'Schedule settings' })).toBeInTheDocument();
+    expect(screen.getByText(/Timing suggestions are unavailable because document history could not be loaded/)).toBeInTheDocument();
+  });
+
   it('shows a material timing change and requires applying and saving it explicitly', async () => {
     vi.mocked(endpoints.documentSources.series).mockResolvedValue([{
       ...series, schedule: first, document_ids: [1, 2, 3],

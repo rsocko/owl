@@ -13,6 +13,7 @@ type SettingsData = {
   series: DocumentSeries;
   acquisitionSources: AcquisitionSource[];
   documents: SourceDocument[];
+  documentHistoryUnavailable: boolean;
 };
 type CalendarRule = NonNullable<DocumentExpectation['calendar_rule']> & {
   expected_month?: number | null;
@@ -42,14 +43,17 @@ export default function SeriesSettings() {
         const allSeries = await endpoints.documentSources.series() as DocumentSeries[];
         const series = allSeries.find((item) => item.id === seriesId);
         if (!series) throw new Error('This series could not be found. Return to Document Coverage or retry.');
-        const [acquisitionSources, documents] = await Promise.all([
+        const [acquisitionSources, documentHistory] = await Promise.all([
           endpoints.documentSources.acquisitionSources() as Promise<AcquisitionSource[]>,
-          endpoints.documentSources.documents(series.source_correspondent_id) as Promise<SourceDocument[]>,
+          (endpoints.documentSources.documents(series.source_correspondent_id) as Promise<SourceDocument[]>)
+            .then((documents) => ({ documents, unavailable: false }))
+            .catch(() => ({ documents: [] as SourceDocument[], unavailable: true })),
         ]);
         if (active) setData({
           series,
           acquisitionSources,
-          documents,
+          documents: documentHistory.documents,
+          documentHistoryUnavailable: documentHistory.unavailable,
         });
       } catch (requestError) {
         if (active) setError(errorMessage(requestError));
@@ -98,6 +102,7 @@ export default function SeriesSettings() {
               <div className="series-settings-intro" id="series-schedules">
                 <h2>Monitoring and recognition</h2>
                 <p>Changes apply to this series; document membership and history are not changed.</p>
+                {data.documentHistoryUnavailable ? <p className="series-settings-warning">Timing suggestions are unavailable because document history could not be loaded. Existing settings are unaffected.</p> : null}
               </div>
               {data.series.migration_review_required ? <MigrationReview series={data.series} onSaved={updateSaved} /> : null}
               {!data.series.schedule ? (
