@@ -68,7 +68,9 @@ def test_title_convention_rejects_unconfigured_or_ambiguous_tag_bindings() -> No
         TitleConvention(template="{tag_form}", date_basis="document_date", example="W-2")
     with pytest.raises(ValidationError, match="unique"):
         TitleConvention(
-            template="{tag_form}", date_basis="document_date", example="W-2",
+            template="{tag_form}",
+            date_basis="document_date",
+            example="W-2",
             tag_bindings=[
                 {"name": "form", "parent": "Tax"},
                 {"name": "form", "parent": "Other"},
@@ -76,7 +78,9 @@ def test_title_convention_rejects_unconfigured_or_ambiguous_tag_bindings() -> No
         )
     with pytest.raises(ValidationError, match="parent name"):
         TitleConvention(
-            template="{tag_form}", date_basis="document_date", example="W-2",
+            template="{tag_form}",
+            date_basis="document_date",
+            example="W-2",
             tag_bindings=[{"name": "form", "parent": "::: /"}],
         )
 

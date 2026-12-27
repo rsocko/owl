@@ -258,7 +258,7 @@ def title_tag_values(
             if not name:
                 continue
             path = _tag_path(name)
-            if len(path) > len(parent) and [part.casefold() for part in path[:len(parent)]] == [
+            if len(path) > len(parent) and [part.casefold() for part in path[: len(parent)]] == [
                 part.casefold() for part in parent
             ]:
                 matches.append(name if binding.mode == "full_path" else path[-1])

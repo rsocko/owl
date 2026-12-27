@@ -521,14 +521,16 @@ class SourceDatabase:
             self._connection.executescript(_SCHEMA)
             self._migrate_naming_rules()
             exception_rule_columns = {
-                row["name"] for row in self._connection.execute(
+                row["name"]
+                for row in self._connection.execute(
                     "PRAGMA table_info(document_title_rule_exceptions)"
                 )
             }
             if "rule_updated_at" not in exception_rule_columns:
                 self._connection.execute("BEGIN IMMEDIATE")
                 exception_rule_columns = {
-                    row["name"] for row in self._connection.execute(
+                    row["name"]
+                    for row in self._connection.execute(
                         "PRAGMA table_info(document_title_rule_exceptions)"
                     )
                 }
@@ -543,14 +545,16 @@ class SourceDatabase:
                     CASE WHEN match_tag_id IS NULL THEN '' ELSE match_tag_mode END)
                 WHERE mode = 'matching'""")
             exception_columns = {
-                row["name"] for row in self._connection.execute(
+                row["name"]
+                for row in self._connection.execute(
                     "PRAGMA table_info(source_title_exceptions)"
                 ).fetchall()
             }
             if "member_created_at" not in exception_columns:
                 self._connection.execute("BEGIN IMMEDIATE")
                 exception_columns = {
-                    row["name"] for row in self._connection.execute(
+                    row["name"]
+                    for row in self._connection.execute(
                         "PRAGMA table_info(source_title_exceptions)"
                     ).fetchall()
                 }
@@ -705,12 +709,16 @@ class SourceDatabase:
     def _migrate_naming_rules(self) -> None:
         assert self._connection is not None
         conn = self._connection
-        if "mode" in {row["name"] for row in conn.execute("PRAGMA table_info(document_title_rules)")}:
+        if "mode" in {
+            row["name"] for row in conn.execute("PRAGMA table_info(document_title_rules)")
+        }:
             return
         conn.execute("PRAGMA foreign_keys = OFF")
         try:
             conn.execute("BEGIN IMMEDIATE")
-            if "mode" not in {row["name"] for row in conn.execute("PRAGMA table_info(document_title_rules)")}:
+            if "mode" not in {
+                row["name"] for row in conn.execute("PRAGMA table_info(document_title_rules)")
+            }:
                 conn.execute("""CREATE TABLE document_title_rules_new (
                     id TEXT PRIMARY KEY, deployment_id TEXT NOT NULL, name TEXT NOT NULL,
                     correspondent_id INTEGER, document_type_id INTEGER,
@@ -728,7 +736,9 @@ class SourceDatabase:
                 conn.execute("DROP TABLE document_title_rules")
                 conn.execute("ALTER TABLE document_title_rules_new RENAME TO document_title_rules")
                 if conn.execute("PRAGMA foreign_key_check").fetchone():
-                    raise sqlite3.IntegrityError("Naming rule migration failed foreign key validation")
+                    raise sqlite3.IntegrityError(
+                        "Naming rule migration failed foreign key validation"
+                    )
             conn.commit()
         except BaseException:
             conn.rollback()
@@ -2931,7 +2941,12 @@ class SourceDatabase:
                     """UPDATE source_title_exceptions SET expectation_updated_at = ?
                        WHERE deployment_id = ? AND expectation_id = ?
                        AND expectation_updated_at = ?""",
-                    (updated_at, self.deployment_id, expectation_id, current.updated_at.isoformat()),
+                    (
+                        updated_at,
+                        self.deployment_id,
+                        expectation_id,
+                        current.updated_at.isoformat(),
+                    ),
                 )
         result = self.get_expectation(expectation_id)
         assert result is not None

@@ -57,9 +57,17 @@ DeliveryMode = Literal["push", "pull", "physical"]
 AutomationState = Literal["not_applicable", "candidate", "available", "configured", "blocked"]
 BrowserFeasibility = Literal["not_assessed", "likely", "mfa_or_captcha", "unsupported"]
 
-TITLE_FIELDS = frozenset({
-    "correspondent", "series", "kind", "document_type", "period", "document_date", "subject",
-})
+TITLE_FIELDS = frozenset(
+    {
+        "correspondent",
+        "series",
+        "kind",
+        "document_type",
+        "period",
+        "document_date",
+        "subject",
+    }
+)
 
 
 class PolicyModel(BaseModel):

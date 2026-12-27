@@ -107,12 +107,17 @@ class NamingRuleInput(ContractModel):
             raise ValueError("Manual patterns cannot have matching conditions")
         allowed = {"correspondent", "document_type", "document_date"}
         fields = {
-            field for _, field, _, _ in Formatter().parse(self.convention.template)
+            field
+            for _, field, _, _ in Formatter().parse(self.convention.template)
             if field is not None
         }
-        unsupported = {field for field in fields if field not in allowed and not field.startswith("tag_")}
+        unsupported = {
+            field for field in fields if field not in allowed and not field.startswith("tag_")
+        }
         if unsupported:
-            raise ValueError(f"These fields require a series schedule: {', '.join(sorted(unsupported))}")
+            raise ValueError(
+                f"These fields require a series schedule: {', '.join(sorted(unsupported))}"
+            )
         return self
 
 

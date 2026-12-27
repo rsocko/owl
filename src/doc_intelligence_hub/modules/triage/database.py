@@ -1297,7 +1297,11 @@ def get_dashboard_stats(*, naming_deployment: Any = _ALL_NAMING_DEPLOYMENTS) -> 
             else True
         )
         # Pending count
-        pending = session.query(TriageQueueItem).filter(TriageQueueItem.status == "pending", visibility).count()
+        pending = (
+            session.query(TriageQueueItem)
+            .filter(TriageQueueItem.status == "pending", visibility)
+            .count()
+        )
 
         # Triaged this month (resolved items)
         triaged_this_month = (

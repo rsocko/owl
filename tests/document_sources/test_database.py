@@ -58,7 +58,10 @@ def test_naming_rule_migration_preserves_existing_rules_and_exceptions(tmp_path)
     rule = conn.execute("SELECT * FROM document_title_rules WHERE id = 'r'").fetchone()
     assert rule["mode"] == "matching"
     assert rule["correspondent_id"] == 42
-    assert conn.execute("SELECT preview_id FROM document_title_rule_exceptions").fetchone()[0] == "evidence"
+    assert (
+        conn.execute("SELECT preview_id FROM document_title_rule_exceptions").fetchone()[0]
+        == "evidence"
+    )
     assert not conn.execute("PRAGMA foreign_key_check").fetchall()
     assert conn.execute("PRAGMA foreign_keys").fetchone()[0] == 1
     database.close()

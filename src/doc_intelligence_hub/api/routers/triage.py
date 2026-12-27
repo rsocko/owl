@@ -221,7 +221,9 @@ async def bulk_action(body: BulkActionRequest) -> dict[str, Any]:
     item_types = {
         item_id: (get_queue_item(item_id) or {}).get("item_type") for item_id in body.item_ids
     }
-    if any(item_type in {"ocr_quality_review", "naming_review"} for item_type in item_types.values()):
+    if any(
+        item_type in {"ocr_quality_review", "naming_review"} for item_type in item_types.values()
+    ):
         raise HTTPException(
             status_code=422,
             detail="OCR and naming reviews are excluded from generic bulk actions",
@@ -588,7 +590,9 @@ async def _resolve_action_classification(
 
 
 @router.post("/queue/{item_id}/defer")
-async def defer_item(item_id: str, request: Request, body: DeferRequest | None = None) -> dict[str, Any]:
+async def defer_item(
+    item_id: str, request: Request, body: DeferRequest | None = None
+) -> dict[str, Any]:
     """Defer a triage queue item."""
     _check_naming_visibility(get_queue_item(item_id), request)
     until = body.until if body else None
