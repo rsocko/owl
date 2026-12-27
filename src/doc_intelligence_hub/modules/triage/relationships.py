@@ -278,13 +278,7 @@ def classify_related_notice(
             reason_codes=tuple(dict.fromkeys([*reasons, "payment_evidence"])),
             priority_adjustment=0,
             priority_explanation="No relationship priority adjustment",
-            auto_create=(
-                confidence >= AUTOMATIC_CONFIDENCE_THRESHOLD
-                and all(
-                    str(item.get("document_type_name") or "").strip().casefold() != "check - paid"
-                    for item in (left, right)
-                )
-            ),
+            auto_create=False,
         )
 
     left_date, right_date = _parse_date(left), _parse_date(right)
