@@ -5,9 +5,11 @@ import type { TimingSuggestion } from '../lib/seriesTiming';
 export default function SeriesTimingSuggestion({
   suggestion,
   onApply,
+  applyNote,
 }: {
   suggestion: TimingSuggestion;
   onApply: () => void;
+  applyNote?: string;
 }) {
   const [ignored, setIgnored] = useState(false);
   if (ignored) return null;
@@ -25,6 +27,7 @@ export default function SeriesTimingSuggestion({
         or delayed imports can mislead. This will not change saved settings or alert timing unless
         you apply, review, and save it.
       </p>
+      {applyNote ? <p>{applyNote}</p> : null}
       <Button type="button" onClick={onApply}>Use timing suggestion</Button>
       {' '}<Button type="button" onClick={() => setIgnored(true)}>Ignore</Button>
     </section>

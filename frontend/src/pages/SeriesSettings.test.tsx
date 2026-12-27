@@ -6,7 +6,7 @@ import type { DocumentSeries, SeriesSchedule } from '../lib/documentSources';
 import SeriesSettings from './SeriesSettings';
 
 vi.mock('../lib/api', () => ({
-  endpoints: { documentSources: { series: vi.fn(), acquisitionSources: vi.fn(), updateSeriesSchedule: vi.fn(), createSeriesSchedule: vi.fn(), completeSeriesMigrationReview: vi.fn(), discardMigratedSeries: vi.fn(), externalSignals: vi.fn(), updateSeries: vi.fn() } },
+  endpoints: { documentSources: { series: vi.fn(), documents: vi.fn(), acquisitionSources: vi.fn(), updateSeriesSchedule: vi.fn(), createSeriesSchedule: vi.fn(), completeSeriesMigrationReview: vi.fn(), discardMigratedSeries: vi.fn(), externalSignals: vi.fn(), updateSeries: vi.fn() } },
 }));
 
 const series: DocumentSeries = {
@@ -33,11 +33,42 @@ function renderPage() {
 beforeEach(() => {
   vi.resetAllMocks();
   vi.mocked(endpoints.documentSources.series).mockResolvedValue([{ ...series, schedule: first }]);
+  vi.mocked(endpoints.documentSources.documents).mockResolvedValue([]);
   vi.mocked(endpoints.documentSources.acquisitionSources).mockResolvedValue([{ id: 'portal', channel: 'portal_manual', delivery_mode: 'pull' }]);
   vi.mocked(endpoints.documentSources.externalSignals).mockResolvedValue([{ id: 'account-1', active: true, kind: 'accountStatementCandidate', account_name: 'Checking', account_last_four: '1234' }]);
 });
 
 describe('Series settings', () => {
+  it('shows a material timing change and requires applying and saving it explicitly', async () => {
+    vi.mocked(endpoints.documentSources.series).mockResolvedValue([{
+      ...series, schedule: first, document_ids: [1, 2, 3],
+    }]);
+    vi.mocked(endpoints.documentSources.documents).mockResolvedValue([
+      { id: 1, title: 'January', created: '2026-01-28', document_type: 'Statement', tags: [] },
+      { id: 2, title: 'February', created: '2026-02-28', document_type: 'Statement', tags: [] },
+      { id: 3, title: 'March', created: '2026-03-31', document_type: 'Statement', tags: [] },
+    ]);
+    vi.mocked(endpoints.documentSources.updateSeriesSchedule).mockResolvedValue({
+      ...series,
+      schedule: { ...first, cadence: { ...first.cadence!, expected_day: 30 }, grace_period_days: 1 },
+    });
+    renderPage();
+
+    const suggestion = await screen.findByRole('region', { name: 'Advisory timing suggestion' });
+    expect(suggestion).toHaveTextContent('day 28 with 3 extra days');
+    expect(screen.getByLabelText('Expected near day')).toHaveValue(15);
+    fireEvent.click(screen.getByRole('button', { name: 'Use timing suggestion' }));
+    expect(screen.getByLabelText('Expected near day')).toHaveValue(28);
+    expect(screen.getByLabelText('Schedule grace period (days)')).toHaveValue(3);
+    expect(endpoints.documentSources.updateSeriesSchedule).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Save this schedule' }));
+    await waitFor(() => expect(endpoints.documentSources.updateSeriesSchedule).toHaveBeenCalledWith('series-1', {
+      cadence: { ...first.cadence, expected_day: 28, grace_period_days: 0 },
+      grace_period_days: 3,
+    }));
+  });
+
   it('creates a title convention for one schedule without rewriting documents', async () => {
     const convention = { template: '{period} - {series}', date_basis: 'period', example: '2026-01 - Checking' };
     vi.mocked(endpoints.documentSources.updateSeriesSchedule).mockResolvedValue({ ...series, schedule: { ...first, title_convention: convention } });
