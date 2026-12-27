@@ -85,6 +85,10 @@ If a future service is primarily about message delivery, bridging systems, or vi
 - **Mission Control** — Unified frontend dashboard (consumes OWL's API among others)
 - **Paperless-ngx** — Document storage/ingestion (upstream of OWL)
 
+OWL is independently owned and maintained. It is designed to complement and
+work with Paperless-ngx, but is a separate platform and is not affiliated with
+or endorsed by the Paperless-ngx project.
+
 OWL is a standalone app with its own rich UI AND a headless API consumed by Mission Control. The brand appears in:
 - The app's own top nav, favicon, and login screen
 - Docker container names and compose labels
@@ -121,6 +125,13 @@ The temptation exists to work owl sounds into the UI -- "Hoo's watching your doc
 
 The brand kit (`branding-owl.html`) and the production UI (`frontend/src/styles/theme.css`) are **separate design systems**. The brand kit is an aspirational identity exploration; the production UI was built for usability with standard SaaS conventions (system fonts, blue accent, light-first).
 
+**Current direction:** The root [OWL design system](../../../DESIGN.md) and its
+[implementation plan](ui-design-system-implementation-plan.md) supersede this
+historical alignment guide for new frontend work. The original palette and icon
+explorations remain useful evidence, not proof that the current product meets
+the target contract. OWL uses the selected winged mark; matching Mission Control
+adoption is coordinated separately.
+
 ### Guiding Principle: Usability > Aesthetics
 
 The app processes financial documents, medical EOBs, and time-sensitive actions. Users need:
@@ -145,7 +156,7 @@ The app processes financial documents, medical EOBs, and time-sensitive actions.
 
 - **Blue accent** (`#3498db` light / `#4f8ff7` dark) -- trustworthy, medical-appropriate, distinct from all status colors
 - **System font stack** -- fast, accessible, familiar
-- **Light theme as default** -- data-heavy apps are more readable in light mode for most users
+- **Both themes** -- preserve a saved user preference; without one, the current app follows the system preference
 - **Semantic status colors** -- green/yellow/red are non-negotiable for a finance/medical tool
 - **Minimal card shadows** -- current `0 1px 2px` is subtle and clean
 

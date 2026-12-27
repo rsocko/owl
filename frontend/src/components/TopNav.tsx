@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { Link, NavLink, useLocation } from 'react-router-dom';
-import { ChevronDown, ChevronRight, FileText, Menu, Moon, Sun, X } from 'lucide-react';
+import { ChevronDown, ChevronRight, Menu, Moon, Sun, X } from 'lucide-react';
 import { useTheme } from '../hooks/useTheme';
+import owlMark from '../assets/owl-mark.svg';
 import { endpoints } from '../lib/api';
 import GlobalDocumentSearch from './GlobalDocumentSearch';
 
@@ -270,7 +271,7 @@ export function TopNav() {
 
   return (
     <nav className="topnav" ref={navRef} aria-label="Primary navigation">
-      <NavLink className="topnav-brand" to="/" aria-label="OWL home"><FileText size={17} aria-hidden="true" /> OWL</NavLink>
+      <NavLink className="topnav-brand" to="/" aria-label="OWL home"><img src={owlMark} alt="" width="24" height="24" />OWL</NavLink>
       <div className="topnav-links">
         {NAV_ENTRIES.map((entry) => {
           if (!isNavGroup(entry)) {

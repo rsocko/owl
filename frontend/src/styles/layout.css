@@ -14,8 +14,9 @@
   z-index: 200;
   flex-wrap: nowrap;
 }
-.topnav-brand { display: inline-flex; align-items: center; gap: 7px; font-weight: 800; font-size: 15px; color: var(--text); white-space: nowrap; text-decoration: none; }
-.topnav-brand svg { color: var(--accent); }
+.topnav-brand { display: inline-flex; align-items: center; gap: 6px; font-weight: 800; font-size: 15px; color: #2866a8; white-space: nowrap; text-decoration: none; }
+.topnav-brand img { display: block; flex: none; width: 24px; height: 24px; }
+[data-theme='dark'] .topnav-brand { color: #8fb8e0; }
 .topnav-links { display: flex; gap: 2px; flex: 1; min-width: 0; align-items: center; }
 .topnav-link {
   padding: 8px 10px; border-radius: var(--radius-sm); font-size: 12.5px; font-weight: 600;

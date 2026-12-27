@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 -5 76 74"><g transform="translate(5 -4) scale(.13)"><path d="M 90 490 H 365" fill="none" stroke="#557a99" stroke-width="19" stroke-linecap="round" /></g><g transform="translate(5 0)"><path fill="#24324a" d="M12 14 24 20h16l12-6-4 16v14c0 9-7 16-16 16S16 53 16 44V30z" stroke="#8aa8c7" stroke-width="2" stroke-linejoin="round" />
+  <circle cx="24" cy="34" r="8" fill="#ffffff" />
+  <circle cx="40" cy="34" r="8" fill="#ffffff" />
+  <circle cx="24" cy="34" r="3" fill="#f5b942" />
+  <circle cx="40" cy="34" r="3" fill="#f5b942" />
+  <path fill="#f5b942" d="M32 37.5 L35.2 42 L32 47 L28.8 42 Z" />
+</g><g transform="translate(5 -4) scale(.13)"><path fill="#3aa76d" fill-rule="evenodd" d="M 335 481 C 357 455 383 451 410 460 C 445 472 469 485 500 482 C 480 502 456 516 428 516 C 390 514 359 502 335 481 Z M 350 482 C 376 465 403 466 429 475 C 443 480 455 484 469 485 C 449 484 434 481 423 478 C 394 470 374 472 350 482 Z" transform="translate(436 370) rotate(58) scale(.72) translate(100 120) rotate(-58) rotate(-10) scale(1.17 1.5795) translate(-420 -485)" /></g></svg>

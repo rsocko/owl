@@ -4,6 +4,10 @@
 
 The **Document Intelligence Hub** is a unified platform that consolidates three Paperless-ngx–centric document analysis experiments into a single service with a unified web UI. It runs as a single Docker container on the homelab alongside the existing n8n instance.
 
+**OWL is an independent platform**, designed to complement and work with
+Paperless-ngx. OWL is separately owned and maintained; it is not part of,
+affiliated with, or endorsed by the Paperless-ngx project.
+
 This replaces the previous approach of building three separate services (Statement Tracking, EOB Matching, Action Queue) that each had their own FastAPI backend, SQLite database, and dashboard.
 
 ## Problem Statement
