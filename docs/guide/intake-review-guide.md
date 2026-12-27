@@ -81,6 +81,14 @@ can be assigned. Recent document links show series members, not coverage status.
 Each series has at most one schedule; resolve any migration review before
 relying on its schedule.
 
+The period review compares the document date with the selected period's
+expected arrival window: within is green, outside by up to 30 days is amber,
+and more than 30 days outside is red. This is not proof of covered dates.
+An occupied period requires a primary-document choice. Conflicts show the
+schedule's requirements and the document's values; correct the metadata or
+explicitly acknowledge each conflict before confirming. Adding a missing tag
+preserves the other tags and refreshes the evidence.
+
 If period evidence refers to an unavailable period, OWL refreshes the periods
 and retries once, retaining the selected period and primary document when still
 available. If that retry fails, the error stays visible; use **Retry evidence**

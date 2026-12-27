@@ -10,6 +10,21 @@ export interface TaxonomyValue {
   data_type?: string | null;
 }
 
+export function normalizeTagColour(tag?: TaxonomyValue): string | null {
+  const raw = tag?.colour || tag?.color;
+  const match = raw?.trim().match(/^#?([0-9a-f]{3}|[0-9a-f]{6})$/i);
+  if (!match) return null;
+  const hex = match[1].length === 3 ? match[1].split('').map((value) => value + value).join('') : match[1];
+  return `#${hex}`;
+}
+
+export function contrastText(colour: string | null): string {
+  if (!colour) return '#243147';
+  const hex = colour.slice(1);
+  const [r, g, b] = [0, 2, 4].map((index) => Number.parseInt(hex.slice(index, index + 2), 16));
+  return (r * 299 + g * 587 + b * 114) / 1000 > 150 ? '#172033' : '#ffffff';
+}
+
 export interface Suggestion {
   field: 'title' | 'created' | 'correspondent' | 'document_type' | 'storage_path' | 'tags' | 'custom_fields';
   source: 'paperless_ml' | 'paperless_ai' | 'check_extraction';
