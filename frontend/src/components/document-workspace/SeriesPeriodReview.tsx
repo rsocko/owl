@@ -161,7 +161,7 @@ export default function SeriesPeriodReview({ documentId, documentDate, seriesId,
           : suggestedPeriod ? <p><strong>May match {suggestedPeriod.period_key}</strong> based on the document date.
             Verify the covered dates and schedule; this is not an assignment.</p> : null}
       <fieldset className="intake-period-timeline" disabled={saving}>
-        <legend>Series coverage periods · {periods[0].schedule_name}</legend>
+        <legend>Series coverage periods · {periods[0].series_name}</legend>
         <p>{isMember ? 'Choose the period represented by this document; selection does not confirm it.' : 'Review these periods; membership and period confirmation are separate decisions.'}</p>
         <div className="intake-period-list">
           {visiblePeriods.map((period) => {
@@ -187,7 +187,7 @@ export default function SeriesPeriodReview({ documentId, documentDate, seriesId,
           <Button size="sm" disabled={(page + 1) * 6 >= timeline.length || saving} onClick={() => setPage((value) => value + 1)}>Later periods</Button>
         </div> : null}
       </fieldset>
-      {selected ? <p>Selected period: {selected.period_key} · {selected.schedule_name}</p> : null}
+      {selected ? <p>Selected period: {selected.period_key} · {selected.series_name}</p> : null}
       {otherDocuments.length > 0 && selected ? <fieldset disabled={saving}>
         <legend>Choose the primary document for this period</legend>
         <p>Other documents are assigned to this period. They may be duplicates, but all documents will be kept.</p>
@@ -202,7 +202,7 @@ export default function SeriesPeriodReview({ documentId, documentDate, seriesId,
         {saving ? 'Loading evidence…' : 'Review period match'}
       </Button> : null}
       {selected && reviews ? <section aria-label="Review period evidence">
-        <p>Review and confirm each document for {selected.schedule_name}, {selected.period_key}.</p>
+        <p>Review and confirm each document for {selected.series_name}, {selected.period_key}.</p>
         {reviewIds.map((id) => {
           const item = reviews[id];
           const covered = item.evidence?.covered_dates;

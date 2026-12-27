@@ -1,7 +1,7 @@
 import { render, screen } from '@testing-library/react';
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
 import { describe, expect, it } from 'vitest';
-import { LegacyStatementSeriesRedirect, LegacyStatementsRedirect } from './App';
+import { LegacyStatementsRedirect } from './App';
 
 function Location() {
   const location = useLocation();
@@ -14,8 +14,4 @@ describe('legacy statement routes', () => {
     expect(await screen.findByText('/coverage?kind=statement')).toBeInTheDocument();
   });
 
-  it('redirects series detail to the canonical Coverage editor', async () => {
-    render(<MemoryRouter initialEntries={['/statements/checking']}><Routes><Route path="/statements/:seriesId" element={<LegacyStatementSeriesRedirect />} /><Route path="/coverage/series/:seriesId" element={<Location />} /></Routes></MemoryRouter>);
-    expect(await screen.findByText('/coverage/series/checking')).toBeInTheDocument();
-  });
 });

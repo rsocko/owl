@@ -223,7 +223,6 @@ function SeriesSetup({ sourceId, signalId }: { sourceId: number; signalId: strin
       return;
     }
     const policy = {
-      name: targetName,
       expectation_mode: mode,
       covered_period_convention: periodConvention || null,
       status: 'confirmed',

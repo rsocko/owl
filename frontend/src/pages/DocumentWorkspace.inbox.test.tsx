@@ -986,7 +986,7 @@ describe('DocumentWorkspace inbox mode', () => {
   it('adds both documents to their suggested reviewed series, not a pairwise link', async () => {
     const series = { id: 'series-1', name: 'Monthly utility', document_ids: [7], source_correspondent_id: 1 };
     seriesPeriodsMock.mockResolvedValue([{
-      id: 'oct', period_key: '2026-10', series_id: 'e1', schedule_name: 'Monthly utility',
+      id: 'oct', period_key: '2026-10', series_id: 'e1', series_name: 'Monthly utility',
       due_end: '2026-10-31', state: 'missing', fulfilled_document_id: null, period_document_ids: [],
     }]);
     seriesContextMock.mockResolvedValue({ correspondent_id: 1, series: [series] });
@@ -1056,7 +1056,7 @@ describe('DocumentWorkspace inbox mode', () => {
 
   it('shows recent series members with a preview and excludes the current document', async () => {
     seriesPeriodsMock.mockResolvedValue([{
-      id: 'oct', period_key: '2026-10', series_id: 'e1', schedule_name: 'Monthly utility',
+      id: 'oct', period_key: '2026-10', series_id: 'e1', series_name: 'Monthly utility',
       due_end: '2026-10-31', state: 'missing', fulfilled_document_id: null, period_document_ids: [],
     }]);
     seriesContextMock.mockResolvedValue({

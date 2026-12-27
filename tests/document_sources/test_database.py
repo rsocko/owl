@@ -117,27 +117,54 @@ def _sync_bank(database: SourceDatabase) -> None:
     database.sync_sources([{"id": 42, "name": "Example Bank"}])
 
 
-def test_legacy_schedule_convention_migrates_without_inference(tmp_path) -> None:
+def _use_legacy_expectation_table(conn: sqlite3.Connection) -> dict[str, str]:
+    conn.execute(
+        "CREATE TABLE source_expectations_legacy AS SELECT * FROM source_expectations"
+    )
+    conn.execute("DROP VIEW source_expectations")
+    conn.execute("ALTER TABLE source_expectations_legacy RENAME TO source_expectations")
+    return {
+        row["id"]: row["id"]
+        for row in conn.execute("SELECT id FROM source_expectations").fetchall()
+    }
+
+
+def _create_legacy_signal_expectation_links(conn: sqlite3.Connection) -> None:
+    conn.execute(
+        """CREATE TABLE external_signal_expectation_links (
+               deployment_id TEXT NOT NULL, signal_id TEXT NOT NULL,
+               expectation_id TEXT NOT NULL, created_at TEXT NOT NULL,
+               PRIMARY KEY (deployment_id, signal_id, expectation_id)
+           )"""
+    )
+
+
+def test_series_schedule_convention_persists_without_inference(tmp_path) -> None:
     database = _database(tmp_path)
     _sync_bank(database)
     series = _series(database)
-    legacy = _expectation(database, series.id, frequency="annual", anchor_month=3)
-    database.connect().execute(
-        "ALTER TABLE source_expectations DROP COLUMN covered_period_convention"
+    _expectation(database, series.id, frequency="annual", anchor_month=3)
+    database.close()
+
+    database = _database(tmp_path)
+    restored_series = database.get_series(series.id)
+    assert restored_series.schedule is not None
+    assert restored_series.schedule.covered_period_convention is None
+    assert restored_series.schedule.cadence.anchor.month == 3
+    updated = database.update_expectation(
+        series.id, DocumentExpectationUpdate(acquisition_notes="Portal")
     )
-    database.connect().commit()
+    assert updated.covered_period_convention is None
+    assert updated.cadence.anchor.month == 3
+    assert updated.acquisition_notes == "Portal"
     database.close()
 
     database = _database(tmp_path)
     try:
-        restored = database.get_expectation(legacy.id)
+        restored = database.get_series(series.id).schedule
+        assert restored is not None
+        assert restored.acquisition_notes == "Portal"
         assert restored.covered_period_convention is None
-        assert restored.cadence.anchor.month == 3
-        updated = database.update_expectation(
-            legacy.id, DocumentExpectationUpdate(acquisition_notes="Portal")
-        )
-        assert updated.covered_period_convention is None
-        assert updated.cadence.anchor.month == 3
     finally:
         database.close()
 
@@ -179,7 +206,6 @@ def _expectation(
         DocumentExpectationCreate(
             source_correspondent_id=42,
             series_id=series_id,
-            name="Monthly checking statement",
             kind=kind,
             expectation_mode="recurring",
             status="confirmed",
@@ -209,99 +235,37 @@ def test_series_exposes_one_schedule_and_rejects_another(tmp_path):
         series = _series(database)
         assert database.get_series(series.id).schedule is None
         policy = _expectation(database, series.id)
-        assert database.get_series(series.id).schedule.name == policy.name
+        schedule = database.get_series(series.id).schedule
+        assert schedule is not None
+        assert schedule.expectation_mode == policy.expectation_mode
+        assert schedule.cadence == policy.cadence
+        assert database.get_expectation(series.id).name == series.name
         with pytest.raises(ValueError, match="already has a schedule"):
             _expectation(database, series.id)
-        with pytest.raises(ValueError, match="cannot be moved"):
-            database.update_expectation(policy.id, DocumentExpectationUpdate(series_id=None))
+        assert "series_id" not in DocumentExpectationUpdate.model_fields
     finally:
         database.close()
 
 
-def test_series_schedule_migration_surfaces_ambiguous_and_standalone_records(tmp_path):
-    database = _database(tmp_path)
-    _sync_bank(database)
-    series = _series(database)
-    policy = _expectation(database, series.id)
-    database.update_source(42, DocumentSourceUpdate(disposition="expectations_configured"))
-    occurrence = database.evaluate_coverage(date(2026, 1, 31), date(2026, 1, 1))[0]
-    _confirm(database, occurrence.id, 101, date(2026, 1, 5))
-    database.set_external_relationship(
-        "signal",
-        ExternalSignalRelationshipUpdate(source_correspondent_id=42, resolution="linked"),
-    )
-    conn = database.connect()
-    with conn:
-        conn.execute(
-            "INSERT INTO external_signal_expectation_links VALUES (?, ?, ?, ?)",
-            (database.deployment_id, "signal", policy.id, "2026-01-01"),
-        )
-        conn.execute("DROP INDEX idx_source_expectations_series")
-        conn.execute("DROP TRIGGER source_expectation_series_required_insert")
-        conn.execute("DROP TRIGGER source_expectation_series_required_update")
-        columns = [row["name"] for row in conn.execute("PRAGMA table_info(source_expectations)")]
-        selected = ", ".join(
-            "'second'" if column == "id" else "'Second schedule'" if column == "name" else column
-            for column in columns
-        )
-        conn.execute(
-            f"INSERT INTO source_expectations ({', '.join(columns)}) "
-            f"SELECT {selected} FROM source_expectations WHERE id = ?",
-            (policy.id,),
-        )
-        selected = ", ".join(
-            "'standalone'" if column == "id" else "NULL" if column == "series_id" else column
-            for column in columns
-        )
-        conn.execute(
-            f"INSERT INTO source_expectations ({', '.join(columns)}) "
-            f"SELECT {selected} FROM source_expectations WHERE id = ?",
-            (policy.id,),
-        )
-        conn.execute("UPDATE document_source_schema_version SET version = 6")
-    database.close()
-
+def test_series_schedule_is_inline_and_history_references_series(tmp_path):
     database = _database(tmp_path)
     try:
+        _sync_bank(database)
+        series = _series(database)
+        _expectation(database, series.id)
         conn = database.connect()
+        expectation_schema = conn.execute(
+            "SELECT type FROM sqlite_master WHERE name = 'source_expectations'"
+        ).fetchone()
+        assert expectation_schema["type"] == "view"
+        assert conn.execute(
+            "SELECT schedule_json FROM document_series_v2 WHERE id = ?", (series.id,)
+        ).fetchone()["schedule_json"]
+        assert conn.execute(
+            "SELECT \"table\" FROM pragma_foreign_key_list('coverage_occurrences') "
+            "WHERE \"from\" = 'expectation_id'"
+        ).fetchone()[0] == "document_series_v2"
         assert conn.execute("PRAGMA foreign_key_check").fetchall() == []
-        records = database.list_series(42)
-        assert len(records) == 4
-        assert database.get_series(series.id).document_ids == [101, 102]
-        assert database.get_series(series.id).schedule is None
-        converted = [record for record in records if record.id != series.id]
-        assert all(record.schedule and record.migration_review_required for record in converted)
-        assert all(not record.document_ids for record in converted)
-        assert {
-            database.get_expectation(value).series_id
-            for value in (policy.id, "second", "standalone")
-        } == {record.id for record in converted}
-        assert (
-            conn.execute("SELECT COUNT(*) FROM series_schedule_migration_review").fetchone()[0] == 3
-        )
-        migrated_policy = database.get_expectation(policy.id)
-        assert database.get_external_relationship("signal").series_ids == [
-            migrated_policy.series_id
-        ]
-        assert database.get_occurrence_detail(occurrence.id).occurrence.fulfilled_document_id == 101
-        migrated_assignments = database.series_assignments(migrated_policy.series_id)
-        assert migrated_assignments[0]["document_id"] == 101
-        assert not migrated_assignments[0]["is_member"]
-        assert migrated_assignments[0]["confirmed"][0]["occurrence_id"] == occurrence.id
-        with pytest.raises(ValueError, match="not series members"):
-            database.complete_series_migration_review(migrated_policy.series_id)
-        clean_series = next(
-            record for record in converted if record.id != migrated_policy.series_id
-        )
-        reviewed = database.complete_series_migration_review(clean_series.id)
-        assert not reviewed.migration_review_required
-        with pytest.raises(ValueError, match="does not need migration review"):
-            database.complete_series_migration_review(clean_series.id)
-        with pytest.raises(sqlite3.IntegrityError):
-            conn.execute(
-                "UPDATE source_expectations SET series_id = NULL WHERE id = ?", (policy.id,)
-            )
-        conn.rollback()
     finally:
         database.close()
 
@@ -312,20 +276,22 @@ def test_series_schedule_migration_rolls_back_on_failure(tmp_path, monkeypatch):
     series = _series(database)
     _expectation(database, series.id)
     with database.connect() as conn:
-        conn.execute("UPDATE document_source_schema_version SET version = 6")
+        conn.execute("UPDATE document_source_schema_version SET version = 7")
     database.close()
 
     def fail(conn):
         conn.execute("UPDATE document_series_v2 SET name = 'unfinished'")
         raise RuntimeError("migration interrupted")
 
-    monkeypatch.setattr(SourceDatabase, "_migrate_series_schedules", staticmethod(fail))
+    monkeypatch.setattr(
+        SourceDatabase, "_migrate_series_policy_into_series", staticmethod(fail)
+    )
     database = _database(tmp_path)
     with pytest.raises(RuntimeError, match="migration interrupted"):
         database.connect()
     conn = sqlite3.connect(database.path)
     try:
-        assert conn.execute("SELECT version FROM document_source_schema_version").fetchone()[0] == 6
+        assert conn.execute("SELECT version FROM document_source_schema_version").fetchone()[0] == 7
         assert conn.execute("SELECT name FROM document_series_v2").fetchone()[0] == "Checking 1234"
     finally:
         conn.close()
@@ -427,7 +393,10 @@ def test_series_assignments_distinguish_all_history_and_unverified_candidates(tm
         conn = database.connect()
         with conn:
             conn.execute(
-                "UPDATE source_expectations SET status = 'retired' WHERE id = ?", (policy.id,)
+                """UPDATE document_series_v2
+                   SET schedule_json = json_set(schedule_json, '$.status', 'retired')
+                   WHERE id = ?""",
+                (policy.id,),
             )
             conn.execute(
                 """INSERT INTO coverage_schedule_matches
@@ -596,7 +565,6 @@ def test_source_and_series_external_links_are_independent(tmp_path) -> None:
             DocumentExpectationCreate(
                 source_correspondent_id=84,
                 series_id=other_series.id,
-                name="Other statement",
                 kind="statement",
                 expectation_mode="irregular",
                 status="confirmed",
@@ -1113,7 +1081,6 @@ def test_expectation_eligibility_requires_source_disposition_and_monitoring_poli
             DocumentExpectationCreate(
                 source_correspondent_id=42,
                 series_id=_empty_series(database, "Irregular").id,
-                name="Recognized but not monitored",
                 kind="statement",
                 expectation_mode="irregular",
                 status="confirmed",
@@ -1143,7 +1110,6 @@ def test_empty_series_can_monitor_before_documents_arrive(
             DocumentExpectationCreate(
                 source_correspondent_id=42,
                 series_id=series.id,
-                name="Annual account tax form",
                 kind="tax_document",
                 expectation_mode="periodic",
                 status="confirmed",
@@ -1508,7 +1474,6 @@ def test_calendar_rules_keep_their_existing_schedule_and_review_status(tmp_path)
             DocumentExpectationCreate(
                 source_correspondent_id=42,
                 series_id=_empty_series(database, "Tax").id,
-                name="Tax document",
                 kind="statement",
                 expectation_mode="periodic",
                 status="confirmed",
@@ -1571,7 +1536,6 @@ def test_cross_kind_coverage_evaluates_missing_fulfilled_and_unmonitored(tmp_pat
             DocumentExpectationCreate(
                 source_correspondent_id=42,
                 series_id=tax_series.id,
-                name="Annual tax form",
                 kind="tax_document",
                 expectation_mode="periodic",
                 status="confirmed",
@@ -1714,7 +1678,6 @@ def test_guided_setup_rolls_back_after_disposition_failure(tmp_path, monkeypatch
                 "request_id": "atomic",
                 "series": {"source_correspondent_id": 42, "name": "New", "kind": "record"},
                 "expectation": {
-                    "name": "Policy",
                     "expectation_mode": "irregular",
                     "status": "confirmed",
                     "evidence": {"source": "user"},
@@ -1771,25 +1734,22 @@ def test_concurrent_guided_setup_retries_create_one_result(tmp_path) -> None:
         database.close()
 
 
-def test_guided_setup_cannot_move_a_schedule_from_another_series(tmp_path) -> None:
+def test_guided_setup_rejects_standalone_schedule_identity(tmp_path) -> None:
     database = _database(tmp_path)
     try:
         _sync_bank(database)
         series = _series(database)
         policy = _expectation(database, series.id)
-        setup = GuidedSeriesSetup.model_validate(
-            {
+        assert "standalone_expectation_id" not in GuidedSeriesSetup.model_fields
+        with pytest.raises(ValueError, match="Extra inputs are not permitted"):
+            GuidedSeriesSetup.model_validate({
                 "request_id": "attach-atomic",
                 "series": {"source_correspondent_id": 42, "name": "New", "kind": "statement"},
                 "standalone_expectation_id": policy.id,
-                "disposition": "expectations_configured",
-            }
-        )
-        with pytest.raises(ValueError, match="already belongs to a series"):
-            database.create_guided_setup(setup)
+            })
         assert [item.id for item in database.list_series()] == [series.id]
         assert database.get_expectation(policy.id) == policy
-        assert database.get_guided_setup(setup.request_id) is None
+        assert database.get_guided_setup("attach-atomic") is None
     finally:
         database.close()
 
@@ -1814,7 +1774,6 @@ def test_standalone_migration_preserves_existing_cadence_and_evaluated_history(
             DocumentExpectationCreate(
                 source_correspondent_id=42,
                 series_id=series.id,
-                name="Existing schedule",
                 kind="statement",
                 expectation_mode="recurring",
                 status="confirmed",
@@ -1842,28 +1801,53 @@ def test_standalone_migration_preserves_existing_cadence_and_evaluated_history(
         before = database.evaluate_coverage(as_of, start)
         conn = database.connect()
         with conn:
+            legacy_ids = _use_legacy_expectation_table(conn)
+            _create_legacy_signal_expectation_links(conn)
             conn.execute(
                 "INSERT INTO external_signal_expectation_links VALUES (?, ?, ?, ?)",
-                (database.deployment_id, "signal", standalone.id, "2026-01-01"),
+                (database.deployment_id, "signal", legacy_ids[standalone.id], "2026-01-01"),
             )
-            conn.execute("DROP TRIGGER source_expectation_series_required_update")
             conn.execute(
-                "UPDATE source_expectations SET series_id = NULL WHERE id = ?", (standalone.id,)
+                "UPDATE source_expectations SET series_id = NULL WHERE id = ?",
+                (legacy_ids[standalone.id],),
             )
             conn.execute("UPDATE document_source_schema_version SET version = 6")
         database.close()
         database = _database(tmp_path)
-        migrated = database.get_expectation(standalone.id)
-        assert migrated.model_dump(exclude={"series_id", "updated_at"}) == (
-            standalone.model_dump(exclude={"series_id", "updated_at"})
+        migrated_series = next(
+            item for item in database.list_series(42) if item.migration_review_required
         )
-        assert database.get_series(migrated.series_id).migration_review_required
-        assert database.get_external_relationship("signal").series_ids == [migrated.series_id]
+        migrated = database.get_expectation(migrated_series.id)
+        assert migrated.model_dump(exclude={"id", "series_id", "updated_at"}) == (
+            standalone.model_dump(exclude={"id", "series_id", "updated_at"})
+        )
+        assert migrated_series.id == migrated.series_id
+        assert database.get_external_relationship("signal").series_ids == [migrated_series.id]
+        migrated_occurrences = [
+            database.get_occurrence_detail(item.id).occurrence for item in before
+        ]
         assert [
-            database.get_occurrence_detail(item.id).occurrence.model_dump(exclude={"series_id"})
+            (
+                item.id,
+                item.period_key,
+                item.due_start,
+                item.due_end,
+                item.fulfilled_document_id,
+                item.fulfilled_at,
+            )
+            for item in migrated_occurrences
+        ] == [
+            (
+                item.id,
+                item.period_key,
+                item.due_start,
+                item.due_end,
+                item.fulfilled_document_id,
+                item.fulfilled_at,
+            )
             for item in before
-        ] == [item.model_dump(exclude={"series_id"}) for item in before]
-        assert not database.expectation_is_coverage_eligible(standalone.id)
+        ]
+        assert not database.expectation_is_coverage_eligible(migrated_series.id)
     finally:
         database.close()
 
@@ -1879,7 +1863,7 @@ def test_guided_setup_retry_accepts_request_saved_before_attachment_field(tmp_pa
             }
         )
         result = database.create_guided_setup(setup)
-        old_request = setup.model_dump(mode="json", exclude={"standalone_expectation_id"})
+        old_request = setup.model_dump(mode="json")
         with database.connect() as conn:
             conn.execute(
                 "UPDATE guided_series_setup_requests SET request_json = ? WHERE request_id = ?",
@@ -1900,7 +1884,6 @@ def test_guided_setup_replays_previously_committed_unmonitored_annual_policy(tmp
                 "request_id": "previous-annual",
                 "series": {"source_correspondent_id": 42, "name": "Annual", "kind": "record"},
                 "expectation": {
-                    "name": "Annual",
                     "expectation_mode": "recurring",
                     "status": "confirmed",
                     "cadence": {"frequency": "annual"},
@@ -1953,7 +1936,6 @@ def test_series_schedule_preserves_policy_links_and_coverage_history(tmp_path) -
             DocumentExpectationCreate(
                 source_correspondent_id=42,
                 series_id=series.id,
-                name="Tax form",
                 kind="tax_document",
                 expectation_mode="periodic",
                 status="confirmed",
@@ -1982,12 +1964,8 @@ def test_series_schedule_preserves_policy_links_and_coverage_history(tmp_path) -
         fulfilled = _confirm(
             database, occurrences[0].id, 501, date(2026, 1, 15), as_of=date(2026, 12, 1)
         )
-        attached = database.attach_standalone_expectation(series.id, standalone.id)
-        assert attached.model_dump(exclude={"series_id", "updated_at"}) == standalone.model_dump(
-            exclude={"series_id", "updated_at"}
-        )
-        assert attached.series_id == series.id
-        assert database.attach_standalone_expectation(series.id, standalone.id) == attached
+        assert standalone.id == series.id
+        assert database.get_series(series.id).name == series.name
         assert database.get_external_relationship("signal").series_ids == [series.id]
         assert database.get_occurrence_detail(fulfilled.id).occurrence == fulfilled
         reevaluated = database.evaluate_coverage(
@@ -2457,6 +2435,8 @@ def test_legacy_period_snapshot_does_not_inherit_matches_from_another_series(tmp
     database.close()
 
     with sqlite3.connect(tmp_path / "sources.db") as conn:
+        conn.row_factory = sqlite3.Row
+        _use_legacy_expectation_table(conn)
         conn.execute("UPDATE document_source_schema_version SET version = 1")
         conn.execute("DROP TABLE coverage_schedule_match_events")
         conn.execute("DROP TABLE coverage_schedule_matches")
@@ -2586,12 +2566,11 @@ def test_legacy_snapshot_preserves_standalone_and_attached_occurrence_precedence
     series = _series(database)
     database.record_series_member_period(series.id, 101, date(2026, 1, 5), "2026-01")
 
-    def policy(name, series_id):
+    def policy(series_id):
         return database.create_expectation(
             DocumentExpectationCreate(
                 source_correspondent_id=42,
                 series_id=series_id,
-                name=name,
                 kind="statement",
                 expectation_mode="recurring",
                 status="confirmed",
@@ -2604,8 +2583,8 @@ def test_legacy_snapshot_preserves_standalone_and_attached_occurrence_precedence
             )
         )
 
-    attached = policy("Attached", series.id)
-    separate = policy("Separate", _empty_series(database, "Separate").id)
+    attached = policy(series.id)
+    separate = policy(_empty_series(database, "Separate").id)
     database.update_source(42, DocumentSourceUpdate(disposition="expectations_configured"))
     occurrences = database.evaluate_coverage(date(2026, 1, 31), date(2026, 1, 1))
     with database.connect() as conn:
@@ -2626,18 +2605,22 @@ def test_legacy_snapshot_preserves_standalone_and_attached_occurrence_precedence
             "INSERT INTO standalone_occurrence_attachments (occurrence_id, series_id) VALUES (?, ?)",
             (attached_occurrence.id, series.id),
         )
-        conn.execute("DROP TRIGGER source_expectation_series_required_update")
-        conn.execute("UPDATE source_expectations SET series_id = NULL WHERE id = ?", (separate.id,))
+        legacy_ids = _use_legacy_expectation_table(conn)
+        conn.execute(
+            "UPDATE source_expectations SET series_id = NULL WHERE id = ?",
+            (legacy_ids[separate.id],),
+        )
     database.close()
     with sqlite3.connect(tmp_path / "sources.db") as conn:
         conn.execute("UPDATE document_source_schema_version SET version = 1")
     database = _database(tmp_path)
     try:
+        migrated_separate = next(
+            item for item in database.list_series(42) if item.migration_review_required
+        )
         assert database._schedule_fulfillment(attached.id, "2026-01")["document_id"] == 201
-        assert database._schedule_fulfillment(separate.id, "2026-01")["document_id"] == 202
-        assert database.get_series(
-            database.get_expectation(separate.id).series_id
-        ).migration_review_required
+        assert database._schedule_fulfillment(migrated_separate.id, "2026-01")["document_id"] == 202
+        assert migrated_separate.id != separate.id
         assert database._member_periods(series.id)["2026-01"]["document_id"] == 101
         assert {
             row["provenance"]

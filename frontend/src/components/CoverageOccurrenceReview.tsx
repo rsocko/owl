@@ -214,11 +214,11 @@ export function OccurrenceDrawer({
   const migrationPaused = Boolean(detail?.series?.migration_review_required);
 
   return (
-    <aside className={`coverage-drawer${embedded ? ' coverage-drawer-embedded' : ''}`} aria-label={`Coverage detail for ${occurrence.schedule_name}`}>
+    <aside className={`coverage-drawer${embedded ? ' coverage-drawer-embedded' : ''}`} aria-label={`Coverage detail for ${occurrence.series_name}`}>
       {!embedded ? <header>
         <div>
           <span>{humanize(occurrence.kind)} · {occurrence.period_key}</span>
-          <h2>{occurrence.schedule_name}</h2>
+          <h2>{occurrence.series_name}</h2>
           <p>{occurrence.source_name}</p>
         </div>
         <button type="button" onClick={onClose} aria-label="Close coverage detail"><X /></button>

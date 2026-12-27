@@ -7,11 +7,11 @@ vi.mock('../../lib/api', () => ({ endpoints: { coverage: { seriesPeriods: period
 
 beforeEach(() => {
   periods.mockReset().mockResolvedValue([{
-    id: 'period-1', period_key: '2026-10', series_id: 's1', schedule_name: 'Monthly bill', due_end: '2026-10-31', state: 'fulfilled',
+    id: 'period-1', period_key: '2026-10', series_id: 's1', series_name: 'Monthly bill', due_end: '2026-10-31', state: 'fulfilled',
     fulfilled_document_id: 7, period_document_ids: [7],
   }]);
   confirm.mockReset().mockResolvedValue({
-    id: 'period-1', period_key: '2026-10', schedule_name: 'Monthly bill',
+    id: 'period-1', period_key: '2026-10', series_name: 'Monthly bill',
     fulfilled_document_id: 7,
   });
   recognition.mockReset().mockResolvedValue({ conflicts: [], unverified: ['covered_period'] });
@@ -39,7 +39,7 @@ it('requires an explicit primary for an occupied period and keeps both documents
 
 it('requires choosing a primary when older overlapping documents have none', async () => {
   periods.mockResolvedValue([{
-    id: 'period-1', period_key: '2026-10', series_id: 's1', schedule_name: 'Monthly bill', due_end: '2026-10-31', state: 'missing',
+    id: 'period-1', period_key: '2026-10', series_id: 's1', series_name: 'Monthly bill', due_end: '2026-10-31', state: 'missing',
     fulfilled_document_id: null, period_document_ids: [1, 7, 8],
   }]);
   render(<SeriesPeriodReview documentId={1} documentDate="2026-10-14" seriesId="s1"
@@ -71,7 +71,7 @@ it('navigates periods without selecting one or offering a schedule selector', as
   periods.mockResolvedValue([
     ...Array.from({ length: 8 }, (_, index) => ({
       id: `p${index}`, period_key: `2026-0${index + 1}`, series_id: 's1',
-      schedule_name: 'Monthly bill', due_end: `2026-0${index + 1}-28`,
+      series_name: 'Monthly bill', due_end: `2026-0${index + 1}-28`,
       state: 'missing', period_document_ids: [], fulfilled_document_id: null,
     })),
   ]);
@@ -110,11 +110,11 @@ it('requires explicit acknowledgment for each document conflict', async () => {
 
 it('shows date-based suggestions and period states without assigning a period', async () => {
   periods.mockResolvedValue([
-    { id: 'oct', period_key: '2026-10', series_id: 'e1', schedule_name: 'Monthly bill',
+    { id: 'oct', period_key: '2026-10', series_id: 'e1', series_name: 'Monthly bill',
       due_end: '2026-10-31', state: 'fulfilled', fulfilled_document_id: 7, period_document_ids: [7] },
-    { id: 'nov', period_key: '2026-11', series_id: 'e1', schedule_name: 'Monthly bill',
+    { id: 'nov', period_key: '2026-11', series_id: 'e1', series_name: 'Monthly bill',
       due_end: '2026-11-30', state: 'missing', fulfilled_document_id: null, period_document_ids: [] },
-    { id: 'dec', period_key: '2026-12', series_id: 'e1', schedule_name: 'Monthly bill',
+    { id: 'dec', period_key: '2026-12', series_id: 'e1', series_name: 'Monthly bill',
       due_end: '2026-12-31', state: 'upcoming', fulfilled_document_id: null, period_document_ids: [] },
   ]);
   render(<SeriesPeriodReview documentId={1} documentDate="2026-11-27" seriesId="s1"
@@ -129,7 +129,7 @@ it('shows date-based suggestions and period states without assigning a period', 
 
 it('shows a candidate series timeline without allowing a period selection', async () => {
   periods.mockResolvedValue([{
-    id: 'nov', period_key: '2026-11', series_id: 'e1', schedule_name: 'Monthly bill',
+    id: 'nov', period_key: '2026-11', series_id: 'e1', series_name: 'Monthly bill',
     due_end: '2026-11-30', state: 'missing', fulfilled_document_id: null, period_document_ids: [],
   }]);
   render(<SeriesPeriodReview documentId={1} documentDate="2026-11-27" seriesId="s1" isMember={false}
@@ -142,9 +142,9 @@ it('shows a candidate series timeline without allowing a period selection', asyn
 
 it('reports an existing assignment instead of suggesting another month', async () => {
   periods.mockResolvedValue([
-    { id: 'oct', period_key: '2026-10', series_id: 'e1', schedule_name: 'Monthly bill',
+    { id: 'oct', period_key: '2026-10', series_id: 'e1', series_name: 'Monthly bill',
       due_end: '2026-10-31', state: 'fulfilled', fulfilled_document_id: 1, period_document_ids: [1] },
-    { id: 'nov', period_key: '2026-11', series_id: 'e1', schedule_name: 'Monthly bill',
+    { id: 'nov', period_key: '2026-11', series_id: 'e1', series_name: 'Monthly bill',
       due_end: '2026-11-30', state: 'missing', fulfilled_document_id: null, period_document_ids: [] },
   ]);
   render(<SeriesPeriodReview documentId={1} documentDate="2026-11-27" seriesId="s1"

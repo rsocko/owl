@@ -22,7 +22,7 @@ export default function useUnsavedWorkspaceWarning(dirty: boolean) {
         event.preventDefault();
         event.stopPropagation();
       } else {
-        navigation?.approveLink(anchor.href);
+        navigation?.approveNavigation(anchor.href);
       }
     };
     window.addEventListener('beforeunload', beforeUnload);

@@ -20,8 +20,8 @@ const expectations = [
 ];
 const series = [{ id: 's1', source_correspondent_id: 1, name: 'Checking', discriminator: '4821', kind: 'statement', schedule: expectations[0] }];
 const occurrences = [
-  { id: 'o1', series_id: 's1', source_correspondent_id: 1, source_name: 'Harbor Bank', schedule_name: 'Monthly statement', state: 'missing', kind: 'statement', importance: 'routine', period_key: '2026-10', due_start: '2026-10-01', due_end: '2026-10-31' },
-  { id: 'o2', series_id: 's1', source_correspondent_id: 1, source_name: 'Harbor Bank', schedule_name: 'Monthly statement', state: 'fulfilled', kind: 'statement', importance: 'routine', period_key: '2026-09', due_start: '2026-09-01', due_end: '2026-09-30' },
+  { id: 'o1', series_id: 's1', source_correspondent_id: 1, source_name: 'Harbor Bank', series_name: 'Monthly statement', state: 'missing', kind: 'statement', importance: 'routine', period_key: '2026-10', due_start: '2026-10-01', due_end: '2026-10-31' },
+  { id: 'o2', series_id: 's1', source_correspondent_id: 1, source_name: 'Harbor Bank', series_name: 'Monthly statement', state: 'fulfilled', kind: 'statement', importance: 'routine', period_key: '2026-09', due_start: '2026-09-01', due_end: '2026-09-30' },
 ];
 beforeEach(() => {
   mocks.list.mockReset().mockResolvedValue(sources);
@@ -311,7 +311,8 @@ describe('Correspondents', () => {
     render(<MemoryRouter><Correspondents /></MemoryRouter>);
     expect(await screen.findByRole('link', { name: 'Checking' })).toHaveAttribute('href', '/coverage/series/checking%2Fa');
     expect(screen.getByRole('link', { name: 'Review series settings for Checking' })).toHaveAttribute('href', '/coverage/series/checking%2Fa/settings');
-    expect(screen.getByText(/Monthly statement ·/)).toHaveTextContent('Confirmed');
+    expect(screen.getByText('Checking')).toBeInTheDocument();
+    expect(screen.queryByText('Monthly statement')).not.toBeInTheDocument();
     expect(screen.queryByText('Standalone schedules / unavailable series')).not.toBeInTheDocument();
   });
 });

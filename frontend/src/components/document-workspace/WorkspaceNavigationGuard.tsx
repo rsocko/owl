@@ -3,18 +3,23 @@ import { useBlocker, useNavigate } from 'react-router-dom';
 
 export const WorkspaceNavigationContext = createContext<{
   setDirty: (dirty: boolean) => void;
-  approveLink: (url: string) => void;
+  approveNavigation: (url: string) => void;
 } | null>(null);
 
 export function WorkspaceNavigationProvider({ children }: { children: ReactNode }) {
   const [dirty, setDirty] = useState(false);
   const approvedLink = useRef('');
   const navigate = useNavigate();
-  const approveLink = useCallback((url: string) => {
+  const approveNavigation = useCallback((url: string) => {
     const target = new URL(url, window.location.href);
-    if (target.origin !== window.location.origin || !target.hash.startsWith('#/')) return;
-    approvedLink.current = target.hash.slice(1);
-    window.setTimeout(() => { approvedLink.current = ''; }, 0);
+    if (target.origin !== window.location.origin) return;
+    const destination = target.hash.startsWith('#/')
+      ? target.hash.slice(1)
+      : `${target.pathname}${target.search}${target.hash}`;
+    approvedLink.current = destination;
+    window.setTimeout(() => {
+      if (approvedLink.current === destination) approvedLink.current = '';
+    }, 0);
   }, []);
   const blocker = useBlocker(({ currentLocation, nextLocation, historyAction }) => {
     if (!dirty) return false;
@@ -47,6 +52,6 @@ export function WorkspaceNavigationProvider({ children }: { children: ReactNode 
     document.addEventListener('click', navigateHashLink);
     return () => document.removeEventListener('click', navigateHashLink);
   }, [navigate]);
-  const value = useMemo(() => ({ setDirty, approveLink }), [approveLink]);
+  const value = useMemo(() => ({ setDirty, approveNavigation }), [approveNavigation]);
   return <WorkspaceNavigationContext.Provider value={value}>{children}</WorkspaceNavigationContext.Provider>;
 }

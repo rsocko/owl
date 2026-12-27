@@ -45,7 +45,7 @@ from doc_intelligence_hub.modules.document_sources.series_tag_projection_schema 
 )
 from doc_intelligence_hub.modules.statements.correspondent_models import ExpectationPolicySuggestion
 
-SOURCE_SCHEMA_VERSION = 7
+SOURCE_SCHEMA_VERSION = 9
 
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS document_source_schema_version (
@@ -101,6 +101,7 @@ CREATE TABLE IF NOT EXISTS document_series_v2 (
     discriminator TEXT,
     paid_from_account_id TEXT,
     expected_payment_mode TEXT,
+    schedule_json TEXT,
     membership_revision INTEGER NOT NULL DEFAULT 1,
     created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL,
@@ -126,39 +127,6 @@ CREATE TABLE IF NOT EXISTS document_series_corrections (
     resolutions_json TEXT NOT NULL,
     created_at TEXT NOT NULL
 );
-
-CREATE TABLE IF NOT EXISTS source_expectations (
-    id TEXT PRIMARY KEY,
-    deployment_id TEXT NOT NULL,
-    source_correspondent_id INTEGER NOT NULL,
-    series_id TEXT,
-    name TEXT NOT NULL,
-    kind TEXT NOT NULL,
-    expectation_mode TEXT NOT NULL,
-    status TEXT NOT NULL,
-    cadence_json TEXT,
-    covered_period_convention TEXT,
-    importance TEXT NOT NULL,
-    monitoring_mode TEXT NOT NULL,
-    calendar_rule_json TEXT,
-    availability_window_json TEXT,
-    grace_period_days INTEGER NOT NULL,
-    escalation_policy_json TEXT NOT NULL,
-    fulfillment_rule_json TEXT NOT NULL,
-    evidence_json TEXT NOT NULL,
-    title_convention_json TEXT,
-    metadata_policy_json TEXT NOT NULL,
-    acquisition_source_id TEXT,
-    acquisition_notes TEXT,
-    created_at TEXT NOT NULL,
-    updated_at TEXT NOT NULL,
-    FOREIGN KEY (deployment_id, source_correspondent_id)
-        REFERENCES document_sources(deployment_id, correspondent_id) ON DELETE RESTRICT,
-    FOREIGN KEY (series_id) REFERENCES document_series_v2(id) ON DELETE RESTRICT
-);
-
-CREATE INDEX IF NOT EXISTS idx_source_expectations_source
-    ON source_expectations(deployment_id, source_correspondent_id, status);
 
 CREATE TABLE IF NOT EXISTS document_title_rules (
     id TEXT PRIMARY KEY,
@@ -186,7 +154,7 @@ CREATE TABLE IF NOT EXISTS document_title_rule_exceptions (
 
 CREATE TABLE IF NOT EXISTS source_title_exceptions (
     deployment_id TEXT NOT NULL,
-    expectation_id TEXT NOT NULL REFERENCES source_expectations(id) ON DELETE CASCADE,
+    expectation_id TEXT NOT NULL REFERENCES document_series_v2(id) ON DELETE CASCADE,
     document_id INTEGER NOT NULL,
     title TEXT NOT NULL,
     preview_id TEXT NOT NULL,
@@ -200,11 +168,24 @@ CREATE TABLE IF NOT EXISTS source_title_exceptions (
 CREATE TABLE IF NOT EXISTS series_schedule_migration_review (
     deployment_id TEXT NOT NULL,
     series_id TEXT NOT NULL REFERENCES document_series_v2(id) ON DELETE CASCADE,
-    expectation_id TEXT NOT NULL REFERENCES source_expectations(id) ON DELETE CASCADE,
+    expectation_id TEXT NOT NULL REFERENCES document_series_v2(id) ON DELETE CASCADE,
     previous_series_id TEXT,
     reason TEXT NOT NULL,
     PRIMARY KEY (deployment_id, series_id)
 );
+
+CREATE TABLE IF NOT EXISTS document_series_legacy_aliases (
+    deployment_id TEXT NOT NULL,
+    legacy_id TEXT NOT NULL,
+    series_id TEXT NOT NULL REFERENCES document_series_v2(id) ON DELETE CASCADE,
+    provider_key TEXT,
+    created_at TEXT NOT NULL,
+    PRIMARY KEY (deployment_id, legacy_id)
+);
+
+CREATE UNIQUE INDEX IF NOT EXISTS idx_series_legacy_provider_key
+    ON document_series_legacy_aliases(deployment_id, provider_key)
+    WHERE provider_key IS NOT NULL;
 
 CREATE TABLE IF NOT EXISTS guided_series_setup_requests (
     deployment_id TEXT NOT NULL,
@@ -232,15 +213,6 @@ CREATE TABLE IF NOT EXISTS external_signal_relationships (
         REFERENCES document_sources(deployment_id, correspondent_id) ON DELETE RESTRICT
 );
 
-CREATE TABLE IF NOT EXISTS external_signal_expectation_links (
-    deployment_id TEXT NOT NULL,
-    signal_id TEXT NOT NULL,
-    expectation_id TEXT NOT NULL,
-    created_at TEXT NOT NULL,
-    PRIMARY KEY (deployment_id, signal_id, expectation_id),
-    FOREIGN KEY (expectation_id) REFERENCES source_expectations(id) ON DELETE RESTRICT
-);
-
 CREATE TABLE IF NOT EXISTS external_signal_series_links (
     deployment_id TEXT NOT NULL,
     signal_id TEXT NOT NULL,
@@ -262,7 +234,7 @@ CREATE TABLE IF NOT EXISTS coverage_occurrences (
     fulfilled_at TEXT,
     evaluated_at TEXT NOT NULL,
     UNIQUE (deployment_id, expectation_id, period_key),
-    FOREIGN KEY (expectation_id) REFERENCES source_expectations(id) ON DELETE CASCADE
+    FOREIGN KEY (expectation_id) REFERENCES document_series_v2(id) ON DELETE CASCADE
 );
 
 CREATE TABLE IF NOT EXISTS coverage_occurrence_overrides (
@@ -278,7 +250,7 @@ CREATE TABLE IF NOT EXISTS coverage_occurrence_skips (
 
 CREATE TABLE IF NOT EXISTS coverage_period_primaries (
     deployment_id TEXT NOT NULL,
-    expectation_id TEXT NOT NULL REFERENCES source_expectations(id) ON DELETE CASCADE,
+    expectation_id TEXT NOT NULL REFERENCES document_series_v2(id) ON DELETE CASCADE,
     period_key TEXT NOT NULL,
     document_id INTEGER NOT NULL,
     PRIMARY KEY (deployment_id, expectation_id, period_key)
@@ -397,7 +369,7 @@ CREATE TABLE IF NOT EXISTS source_payee_suggestion_dismissals (
 
 _MATCH_SCHEMA = (
     """CREATE TABLE IF NOT EXISTS coverage_schedule_matches (
-           expectation_id TEXT NOT NULL REFERENCES source_expectations(id) ON DELETE RESTRICT,
+           expectation_id TEXT NOT NULL REFERENCES document_series_v2(id) ON DELETE RESTRICT,
            period_key TEXT NOT NULL,
            document_id INTEGER NOT NULL,
            document_date TEXT,
@@ -407,7 +379,7 @@ _MATCH_SCHEMA = (
        )""",
     """CREATE TABLE IF NOT EXISTS coverage_schedule_match_events (
            id TEXT PRIMARY KEY,
-           expectation_id TEXT NOT NULL REFERENCES source_expectations(id) ON DELETE RESTRICT,
+           expectation_id TEXT NOT NULL REFERENCES document_series_v2(id) ON DELETE RESTRICT,
            period_key TEXT NOT NULL,
            document_id INTEGER NOT NULL,
            document_date TEXT,
@@ -415,7 +387,7 @@ _MATCH_SCHEMA = (
            created_at TEXT NOT NULL
        )""",
     """CREATE TABLE IF NOT EXISTS coverage_schedule_documents (
-           expectation_id TEXT NOT NULL REFERENCES source_expectations(id) ON DELETE RESTRICT,
+           expectation_id TEXT NOT NULL REFERENCES document_series_v2(id) ON DELETE RESTRICT,
            period_key TEXT NOT NULL,
            document_id INTEGER NOT NULL,
            document_date TEXT,
@@ -600,7 +572,10 @@ class SourceDatabase:
                     "PRAGMA table_info(source_expectations)"
                 ).fetchall()
             }
-            if not {"acquisition_notes", "covered_period_convention"}.issubset(expectation_columns):
+            if expectation_columns and not {
+                "acquisition_notes",
+                "covered_period_convention",
+            }.issubset(expectation_columns):
                 if not self._connection.in_transaction:
                     self._connection.execute("BEGIN IMMEDIATE")
                 expectation_columns = {
@@ -623,7 +598,11 @@ class SourceDatabase:
                     "PRAGMA table_info(document_series_v2)"
                 ).fetchall()
             }
-            if not {"paid_from_account_id", "expected_payment_mode"}.issubset(series_columns):
+            if not {
+                "paid_from_account_id",
+                "expected_payment_mode",
+                "schedule_json",
+            }.issubset(series_columns):
                 if not self._connection.in_transaction:
                     self._connection.execute("BEGIN IMMEDIATE")
                 series_columns = {
@@ -632,7 +611,7 @@ class SourceDatabase:
                         "PRAGMA table_info(document_series_v2)"
                     ).fetchall()
                 }
-                for column in ("paid_from_account_id", "expected_payment_mode"):
+                for column in ("paid_from_account_id", "expected_payment_mode", "schedule_json"):
                     if column not in series_columns:
                         self._connection.execute(
                             f"ALTER TABLE document_series_v2 ADD COLUMN {column} TEXT"
@@ -651,6 +630,8 @@ class SourceDatabase:
                         4,
                         5,
                         6,
+                        7,
+                        8,
                         SOURCE_SCHEMA_VERSION,
                     }:
                         raise RuntimeError(
@@ -688,23 +669,818 @@ class SourceDatabase:
                             "UPDATE document_source_schema_version SET version = ?",
                             (SOURCE_SCHEMA_VERSION,),
                         )
-                    self._connection.execute(
-                        """CREATE UNIQUE INDEX IF NOT EXISTS idx_source_expectations_series
-                           ON source_expectations(series_id)"""
-                    )
-                    for action in ("INSERT", "UPDATE OF series_id"):
-                        trigger = "insert" if action == "INSERT" else "update"
-                        self._connection.execute(
-                            f"""CREATE TRIGGER IF NOT EXISTS source_expectation_series_required_{trigger}
-                                BEFORE {action} ON source_expectations
-                                WHEN NEW.series_id IS NULL
-                                BEGIN SELECT RAISE(ABORT, 'schedule requires a series'); END"""
-                        )
             except BaseException:
                 self._connection.close()
                 self._connection = None
                 raise
+            if row is not None and row["version"] < SOURCE_SCHEMA_VERSION:
+                self._migrate_series_policy_into_series(self._connection)
+            self._migrate_statement_expectations_into_series(self._connection)
+            self._create_series_schedule_view(self._connection)
+            self._create_document_expectations_compatibility_view(self._connection)
         return self._connection
+
+    @staticmethod
+    def _create_series_schedule_view(conn: sqlite3.Connection) -> None:
+        conn.execute(
+            """CREATE VIEW IF NOT EXISTS source_expectations AS
+               SELECT s.id, s.deployment_id, s.source_correspondent_id,
+                      s.id AS series_id, s.name, s.kind,
+                      json_extract(s.schedule_json, '$.expectation_mode') AS expectation_mode,
+                      json_extract(s.schedule_json, '$.status') AS status,
+                      json_extract(s.schedule_json, '$.document_type_id') AS document_type_id,
+                      json_extract(s.schedule_json, '$.cadence') AS cadence_json,
+                      json_extract(s.schedule_json, '$.covered_period_convention')
+                          AS covered_period_convention,
+                      json_extract(s.schedule_json, '$.importance') AS importance,
+                      json_extract(s.schedule_json, '$.monitoring_mode') AS monitoring_mode,
+                      json_extract(s.schedule_json, '$.calendar_rule') AS calendar_rule_json,
+                      json_extract(s.schedule_json, '$.availability_window')
+                          AS availability_window_json,
+                      json_extract(s.schedule_json, '$.grace_period_days') AS grace_period_days,
+                      json_extract(s.schedule_json, '$.escalation_policy')
+                          AS escalation_policy_json,
+                      json_extract(s.schedule_json, '$.fulfillment_rule') AS fulfillment_rule_json,
+                      json_extract(s.schedule_json, '$.evidence') AS evidence_json,
+                      json_extract(s.schedule_json, '$.title_convention')
+                          AS title_convention_json,
+                      json_extract(s.schedule_json, '$.metadata_policy') AS metadata_policy_json,
+                      json_extract(s.schedule_json, '$.acquisition_source_id')
+                          AS acquisition_source_id,
+                      json_extract(s.schedule_json, '$.acquisition_notes') AS acquisition_notes,
+                      json_extract(s.schedule_json, '$.created_at') AS created_at,
+                      json_extract(s.schedule_json, '$.updated_at') AS updated_at
+               FROM document_series_v2 s
+               WHERE s.schedule_json IS NOT NULL"""
+        )
+
+    @staticmethod
+    def _create_document_expectations_compatibility_view(conn: sqlite3.Connection) -> None:
+        conn.execute(
+            """CREATE VIEW IF NOT EXISTS document_expectations AS
+               SELECT s.id, s.deployment_id,
+                      s.source_correspondent_id AS correspondent_id,
+                      s.kind,
+                      json_extract(s.schedule_json, '$.document_type_id') AS document_type_id,
+                      s.id AS statement_series_id,
+                      COALESCE(
+                          (SELECT json_group_array(m.document_id)
+                           FROM document_series_members_v2 m
+                           WHERE m.series_id = s.id),
+                          '[]'
+                      ) AS document_ids_json,
+                      s.discriminator AS series_discriminator,
+                      json_extract(s.schedule_json, '$.expectation_mode') AS expectation_mode,
+                      json_extract(s.schedule_json, '$.status') AS status,
+                      json_extract(s.schedule_json, '$.cadence') AS cadence_json,
+                      json_extract(s.schedule_json, '$.covered_period_convention')
+                          AS covered_period_convention,
+                      json_extract(s.schedule_json, '$.importance') AS importance,
+                      json_extract(s.schedule_json, '$.monitoring_mode') AS monitoring_mode,
+                      json_extract(s.schedule_json, '$.calendar_rule') AS calendar_rule_json,
+                      json_extract(s.schedule_json, '$.availability_window')
+                          AS availability_window_json,
+                      json_extract(s.schedule_json, '$.grace_period_days') AS grace_period_days,
+                      json_extract(s.schedule_json, '$.escalation_policy')
+                          AS escalation_policy_json,
+                      json_extract(s.schedule_json, '$.fulfillment_rule') AS fulfillment_rule_json,
+                      json_extract(s.schedule_json, '$.evidence') AS evidence_json,
+                      json_extract(s.schedule_json, '$.title_convention')
+                          AS title_convention_json,
+                      json_extract(s.schedule_json, '$.metadata_policy') AS metadata_policy_json,
+                      json_extract(s.schedule_json, '$.acquisition_source_id')
+                          AS acquisition_source_id,
+                      json_extract(s.schedule_json, '$.acquisition_notes') AS acquisition_notes,
+                      (SELECT a.provider_key
+                       FROM document_series_legacy_aliases a
+                       WHERE a.deployment_id = s.deployment_id AND a.series_id = s.id
+                         AND a.provider_key IS NOT NULL
+                       ORDER BY a.legacy_id LIMIT 1) AS legacy_provider_key,
+                      json_extract(s.schedule_json, '$.created_at') AS created_at,
+                      json_extract(s.schedule_json, '$.updated_at') AS updated_at
+               FROM document_series_v2 s
+               WHERE s.schedule_json IS NOT NULL"""
+        )
+        conn.executescript(
+            """
+            CREATE TRIGGER IF NOT EXISTS document_expectations_insert
+            INSTEAD OF INSERT ON document_expectations
+            BEGIN
+                INSERT OR IGNORE INTO document_sources (
+                    deployment_id, correspondent_id, current_name, review_state,
+                    lifecycle, reopen_reasons_json, created_at, updated_at
+                )
+                SELECT NEW.deployment_id, NEW.correspondent_id,
+                       COALESCE(
+                           (SELECT current_name FROM document_sources
+                            WHERE deployment_id = NEW.deployment_id
+                              AND correspondent_id = NEW.correspondent_id),
+                           'Correspondent ' || NEW.correspondent_id
+                       ),
+                       'needs_review', 'active', '["new_source"]',
+                       datetime('now'), datetime('now');
+
+                INSERT OR IGNORE INTO document_series_v2 (
+                    id, deployment_id, source_correspondent_id, name, kind,
+                    discriminator, membership_revision, created_at, updated_at
+                )
+                SELECT COALESCE(
+                           (SELECT series_id FROM document_series_legacy_aliases
+                            WHERE deployment_id = NEW.deployment_id
+                              AND legacy_id = NEW.statement_series_id),
+                           NEW.statement_series_id,
+                           NEW.id
+                       ),
+                       NEW.deployment_id, NEW.correspondent_id,
+                       COALESCE(
+                           (SELECT current_name FROM document_sources
+                            WHERE deployment_id = NEW.deployment_id
+                              AND correspondent_id = NEW.correspondent_id),
+                           'Correspondent ' || NEW.correspondent_id
+                       ),
+                       NEW.kind, NEW.series_discriminator, 1,
+                       COALESCE(NEW.created_at, datetime('now')),
+                       COALESCE(NEW.updated_at, datetime('now'));
+
+                SELECT CASE WHEN EXISTS (
+                    SELECT 1 FROM document_series_v2
+                    WHERE id = COALESCE(
+                        (SELECT series_id FROM document_series_legacy_aliases
+                         WHERE deployment_id = NEW.deployment_id
+                           AND legacy_id = NEW.statement_series_id),
+                        NEW.statement_series_id,
+                        NEW.id
+                    ) AND schedule_json IS NOT NULL
+                ) THEN RAISE(ABORT, 'This series already has a schedule') END;
+
+                INSERT OR IGNORE INTO document_series_members_v2 (
+                    series_id, document_id, created_at
+                )
+                SELECT COALESCE(
+                           (SELECT series_id FROM document_series_legacy_aliases
+                            WHERE deployment_id = NEW.deployment_id
+                              AND legacy_id = NEW.statement_series_id),
+                           NEW.statement_series_id,
+                           NEW.id
+                       ),
+                       CAST(value AS INTEGER), datetime('now')
+                FROM json_each(COALESCE(NEW.document_ids_json, '[]'))
+                WHERE CAST(value AS INTEGER) > 0;
+
+                UPDATE document_series_v2
+                SET schedule_json = json_object(
+                    'expectation_mode', NEW.expectation_mode,
+                    'status', NEW.status,
+                    'document_type_id', NEW.document_type_id,
+                    'cadence', CASE WHEN NEW.cadence_json IS NULL THEN NULL
+                                    ELSE json(NEW.cadence_json) END,
+                    'covered_period_convention', NEW.covered_period_convention,
+                    'importance', NEW.importance,
+                    'monitoring_mode', NEW.monitoring_mode,
+                    'calendar_rule', CASE WHEN NEW.calendar_rule_json IS NULL THEN NULL
+                                          ELSE json(NEW.calendar_rule_json) END,
+                    'availability_window',
+                        CASE WHEN NEW.availability_window_json IS NULL THEN NULL
+                             ELSE json(NEW.availability_window_json) END,
+                    'grace_period_days', NEW.grace_period_days,
+                    'escalation_policy', json(NEW.escalation_policy_json),
+                    'fulfillment_rule', json(NEW.fulfillment_rule_json),
+                    'evidence', json(NEW.evidence_json),
+                    'title_convention',
+                        CASE WHEN NEW.title_convention_json IS NULL THEN NULL
+                             ELSE json(NEW.title_convention_json) END,
+                    'metadata_policy', json(NEW.metadata_policy_json),
+                    'acquisition_source_id', NEW.acquisition_source_id,
+                    'acquisition_notes', NEW.acquisition_notes,
+                    'created_at', COALESCE(NEW.created_at, datetime('now')),
+                    'updated_at', COALESCE(NEW.updated_at, datetime('now'))
+                ),
+                updated_at = COALESCE(NEW.updated_at, datetime('now'))
+                WHERE id = COALESCE(
+                    (SELECT series_id FROM document_series_legacy_aliases
+                     WHERE deployment_id = NEW.deployment_id
+                       AND legacy_id = NEW.statement_series_id),
+                    NEW.statement_series_id,
+                    NEW.id
+                );
+
+                INSERT OR IGNORE INTO document_series_legacy_aliases (
+                    deployment_id, legacy_id, series_id, created_at
+                )
+                SELECT NEW.deployment_id, NEW.id, id, datetime('now')
+                FROM document_series_v2
+                WHERE id = COALESCE(
+                    (SELECT series_id FROM document_series_legacy_aliases
+                     WHERE deployment_id = NEW.deployment_id
+                       AND legacy_id = NEW.statement_series_id),
+                    NEW.statement_series_id,
+                    NEW.id
+                );
+
+                INSERT OR IGNORE INTO document_series_legacy_aliases (
+                    deployment_id, legacy_id, series_id, created_at
+                )
+                SELECT NEW.deployment_id, NEW.statement_series_id, id, datetime('now')
+                FROM document_series_v2
+                WHERE NEW.statement_series_id IS NOT NULL
+                  AND id = COALESCE(
+                      (SELECT series_id FROM document_series_legacy_aliases
+                       WHERE deployment_id = NEW.deployment_id
+                         AND legacy_id = NEW.statement_series_id),
+                      NEW.statement_series_id,
+                      NEW.id
+                  );
+
+                UPDATE document_series_legacy_aliases
+                SET provider_key = NEW.legacy_provider_key
+                WHERE deployment_id = NEW.deployment_id AND legacy_id = NEW.id
+                  AND NEW.legacy_provider_key IS NOT NULL
+                  AND NOT EXISTS (
+                      SELECT 1 FROM document_series_legacy_aliases
+                      WHERE deployment_id = NEW.deployment_id
+                        AND provider_key = NEW.legacy_provider_key
+                  );
+            END;
+
+            CREATE TRIGGER IF NOT EXISTS document_expectations_update
+            INSTEAD OF UPDATE ON document_expectations
+            BEGIN
+                UPDATE document_series_v2
+                SET discriminator = NEW.series_discriminator,
+                    schedule_json = json_object(
+                        'expectation_mode', NEW.expectation_mode,
+                        'status', NEW.status,
+                        'document_type_id', NEW.document_type_id,
+                        'cadence', CASE WHEN NEW.cadence_json IS NULL THEN NULL
+                                        ELSE json(NEW.cadence_json) END,
+                        'covered_period_convention', NEW.covered_period_convention,
+                        'importance', NEW.importance,
+                        'monitoring_mode', NEW.monitoring_mode,
+                        'calendar_rule', CASE WHEN NEW.calendar_rule_json IS NULL THEN NULL
+                                              ELSE json(NEW.calendar_rule_json) END,
+                        'availability_window',
+                            CASE WHEN NEW.availability_window_json IS NULL THEN NULL
+                                 ELSE json(NEW.availability_window_json) END,
+                        'grace_period_days', NEW.grace_period_days,
+                        'escalation_policy', json(NEW.escalation_policy_json),
+                        'fulfillment_rule', json(NEW.fulfillment_rule_json),
+                        'evidence', json(NEW.evidence_json),
+                        'title_convention',
+                            CASE WHEN NEW.title_convention_json IS NULL THEN NULL
+                                 ELSE json(NEW.title_convention_json) END,
+                        'metadata_policy', json(NEW.metadata_policy_json),
+                        'acquisition_source_id', NEW.acquisition_source_id,
+                        'acquisition_notes', NEW.acquisition_notes,
+                        'created_at', NEW.created_at,
+                        'updated_at', COALESCE(NEW.updated_at, datetime('now'))
+                    ),
+                    updated_at = COALESCE(NEW.updated_at, datetime('now'))
+                WHERE deployment_id = NEW.deployment_id AND id = NEW.id;
+
+                DELETE FROM document_series_members_v2
+                WHERE series_id = NEW.id
+                  AND NEW.document_ids_json IS NOT OLD.document_ids_json;
+                INSERT OR IGNORE INTO document_series_members_v2 (
+                    series_id, document_id, created_at
+                )
+                SELECT NEW.id, CAST(value AS INTEGER), datetime('now')
+                FROM json_each(COALESCE(NEW.document_ids_json, '[]'))
+                WHERE CAST(value AS INTEGER) > 0
+                  AND NEW.document_ids_json IS NOT OLD.document_ids_json;
+
+                UPDATE document_series_legacy_aliases
+                SET provider_key = NEW.legacy_provider_key
+                WHERE deployment_id = NEW.deployment_id AND series_id = NEW.id
+                  AND legacy_id = OLD.id
+                  AND NEW.legacy_provider_key IS NOT OLD.legacy_provider_key;
+            END;
+            """
+        )
+
+    def resolve_series_id(self, series_id_or_legacy_id: str) -> str | None:
+        if self.get_series(series_id_or_legacy_id) is not None:
+            return series_id_or_legacy_id
+        row = self.connect().execute(
+            """SELECT a.series_id
+               FROM document_series_legacy_aliases a
+               JOIN document_series_v2 s
+                 ON s.deployment_id = a.deployment_id AND s.id = a.series_id
+               WHERE a.deployment_id = ? AND a.legacy_id = ?""",
+            (self.deployment_id, series_id_or_legacy_id),
+        ).fetchone()
+        return row["series_id"] if row else None
+
+    @staticmethod
+    def _migrate_statement_expectations_into_series(conn: sqlite3.Connection) -> None:
+        legacy = conn.execute(
+            """SELECT type FROM sqlite_master
+               WHERE name = 'document_expectations'"""
+        ).fetchone()
+        if legacy is None or legacy["type"] != "table":
+            return
+
+        conn.execute("PRAGMA foreign_keys = OFF")
+        try:
+            conn.execute("BEGIN IMMEDIATE")
+            rows = conn.execute(
+                """SELECT * FROM document_expectations
+                   ORDER BY CASE status WHEN 'confirmed' THEN 0
+                                        WHEN 'suggested' THEN 1 ELSE 2 END,
+                            updated_at DESC, id"""
+            ).fetchall()
+            old_to_series: dict[str, str] = {}
+            statement_series_exists = conn.execute(
+                """SELECT 1 FROM sqlite_master
+                   WHERE type = 'table' AND name = 'statement_series'"""
+            ).fetchone() is not None
+            series_documents_exists = conn.execute(
+                """SELECT 1 FROM sqlite_master
+                   WHERE type = 'table' AND name = 'series_documents'"""
+            ).fetchone() is not None
+
+            for row in rows:
+                deployment_id = row["deployment_id"]
+                correspondent_id = row["correspondent_id"]
+                legacy_series = None
+                member_ids: list[int] = []
+                if row["statement_series_id"] and statement_series_exists:
+                    legacy_series = conn.execute(
+                        "SELECT * FROM statement_series WHERE id = ?",
+                        (row["statement_series_id"],),
+                    ).fetchone()
+                    if legacy_series and series_documents_exists:
+                        member_ids = [
+                            int(item["document_id"])
+                            for item in conn.execute(
+                                """SELECT document_id FROM series_documents
+                                   WHERE series_id = ? ORDER BY document_id""",
+                                (row["statement_series_id"],),
+                            ).fetchall()
+                            if str(item["document_id"]).isdigit() and int(item["document_id"]) > 0
+                        ]
+                if not member_ids:
+                    try:
+                        member_ids = sorted(
+                            {
+                                int(item)
+                                for item in json.loads(row["document_ids_json"] or "[]")
+                                if str(item).isdigit() and int(item) > 0
+                            }
+                        )
+                    except (TypeError, ValueError, json.JSONDecodeError):
+                        member_ids = []
+
+                source = conn.execute(
+                    """SELECT current_name FROM document_sources
+                       WHERE deployment_id = ? AND correspondent_id = ?""",
+                    (deployment_id, correspondent_id),
+                ).fetchone()
+                profile = conn.execute(
+                    """SELECT current_name FROM correspondent_profiles
+                       WHERE deployment_id = ? AND correspondent_id = ?""",
+                    (deployment_id, correspondent_id),
+                ).fetchone()
+                source_name = (
+                    source["current_name"]
+                    if source
+                    else profile["current_name"]
+                    if profile
+                    else legacy_series["correspondent_name"]
+                    if legacy_series
+                    else f"Correspondent {correspondent_id}"
+                )
+                now = _now()
+                conn.execute(
+                    """INSERT OR IGNORE INTO document_sources (
+                           deployment_id, correspondent_id, current_name, review_state,
+                           disposition, lifecycle, reopen_reasons_json, created_at, updated_at
+                       ) VALUES (?, ?, ?, 'needs_review', NULL, 'active', '["new_source"]', ?, ?)""",
+                    (deployment_id, correspondent_id, source_name, now, now),
+                )
+
+                series_id = None
+                candidates = conn.execute(
+                    """SELECT id, name, discriminator, schedule_json
+                       FROM document_series_v2
+                       WHERE deployment_id = ? AND source_correspondent_id = ? AND kind = ?
+                       ORDER BY id""",
+                    (deployment_id, correspondent_id, row["kind"]),
+                ).fetchall()
+                if row["statement_series_id"]:
+                    series_id = next(
+                        (
+                            item["id"]
+                            for item in candidates
+                            if item["id"] == row["statement_series_id"]
+                            and item["schedule_json"] is None
+                        ),
+                        None,
+                    )
+                if series_id is None and member_ids:
+                    expected_members = set(member_ids)
+                    exact_matches = []
+                    for candidate in candidates:
+                        if candidate["schedule_json"] is not None:
+                            continue
+                        candidate_members = {
+                            item["document_id"]
+                            for item in conn.execute(
+                                """SELECT document_id FROM document_series_members_v2
+                                   WHERE series_id = ?""",
+                                (candidate["id"],),
+                            ).fetchall()
+                        }
+                        if candidate_members == expected_members:
+                            exact_matches.append(candidate)
+                    if len(exact_matches) == 1:
+                        series_id = exact_matches[0]["id"]
+                if series_id is None and not member_ids and legacy_series:
+                    legacy_name = legacy_series["name"]
+                    discriminator = row["series_discriminator"] or legacy_series[
+                        "account_identifier"
+                    ]
+                    named_matches = [
+                        item
+                        for item in candidates
+                        if item["name"] == legacy_name
+                        and item["discriminator"] == discriminator
+                        and item["schedule_json"] is None
+                    ]
+                    if len(named_matches) == 1:
+                        series_id = named_matches[0]["id"]
+
+                if series_id is None:
+                    series_id = uuid.uuid4().hex
+                    series_name = (
+                        legacy_series["name"]
+                        if legacy_series and legacy_series["name"]
+                        else row["series_discriminator"]
+                        or f"{source_name} {row['kind'].replace('_', ' ').title()}"
+                    )
+                    discriminator = row["series_discriminator"] or (
+                        legacy_series["account_identifier"] if legacy_series else None
+                    )
+                    created_at = (
+                        legacy_series["created_at"] if legacy_series else row["created_at"]
+                    ) or now
+                    conn.execute(
+                        """INSERT INTO document_series_v2 (
+                               id, deployment_id, source_correspondent_id, name, kind,
+                               discriminator, membership_revision, created_at, updated_at
+                           ) VALUES (?, ?, ?, ?, ?, ?, 1, ?, ?)""",
+                        (
+                            series_id,
+                            deployment_id,
+                            correspondent_id,
+                            str(series_name)[:200],
+                            row["kind"],
+                            discriminator,
+                            created_at,
+                            row["updated_at"] or now,
+                        ),
+                    )
+                    conn.executemany(
+                        """INSERT OR IGNORE INTO document_series_members_v2 (
+                               series_id, document_id, created_at
+                           ) VALUES (?, ?, ?)""",
+                        [(series_id, document_id, now) for document_id in member_ids],
+                    )
+
+                json_fields = (
+                    "cadence",
+                    "calendar_rule",
+                    "availability_window",
+                    "escalation_policy",
+                    "fulfillment_rule",
+                    "evidence",
+                    "title_convention",
+                    "metadata_policy",
+                )
+                policy: dict[str, Any] = {
+                    "expectation_mode": row["expectation_mode"],
+                    "status": row["status"],
+                    "covered_period_convention": None,
+                    "importance": row["importance"],
+                    "monitoring_mode": row["monitoring_mode"],
+                    "grace_period_days": row["grace_period_days"],
+                    "acquisition_source_id": row["acquisition_source_id"],
+                    "acquisition_notes": None,
+                    "document_type_id": row["document_type_id"],
+                    "created_at": row["created_at"] or now,
+                    "updated_at": row["updated_at"] or now,
+                }
+                for field in json_fields:
+                    raw = row[f"{field}_json"]
+                    policy[field] = json.loads(raw) if raw else None
+                if policy["escalation_policy"] is None:
+                    policy["escalation_policy"] = {}
+                if policy["fulfillment_rule"] is None:
+                    policy["fulfillment_rule"] = {}
+                if policy["evidence"] is None:
+                    policy["evidence"] = {}
+                if policy["metadata_policy"] is None:
+                    policy["metadata_policy"] = {}
+
+                existing = conn.execute(
+                    "SELECT schedule_json FROM document_series_v2 WHERE id = ?",
+                    (series_id,),
+                ).fetchone()
+                if existing is None:
+                    raise sqlite3.IntegrityError("Legacy expectation target series disappeared.")
+                if existing["schedule_json"] is None:
+                    conn.execute(
+                        """UPDATE document_series_v2 SET schedule_json = ?, updated_at = ?
+                           WHERE id = ?""",
+                        (json.dumps(policy), policy["updated_at"], series_id),
+                    )
+                old_to_series[row["id"]] = series_id
+                if row["statement_series_id"]:
+                    conn.execute(
+                        """INSERT OR IGNORE INTO document_series_legacy_aliases (
+                               deployment_id, legacy_id, series_id, created_at
+                           ) VALUES (?, ?, ?, ?)""",
+                        (
+                            deployment_id,
+                            row["statement_series_id"],
+                            series_id,
+                            now,
+                        ),
+                    )
+                conn.execute(
+                    """INSERT OR IGNORE INTO document_series_legacy_aliases (
+                           deployment_id, legacy_id, series_id, created_at
+                       ) VALUES (?, ?, ?, ?)""",
+                    (row["deployment_id"], row["id"], series_id, _now()),
+                )
+                if row["legacy_provider_key"]:
+                    conn.execute(
+                        """UPDATE document_series_legacy_aliases SET provider_key = ?
+                           WHERE deployment_id = ? AND legacy_id = ?
+                             AND NOT EXISTS (
+                                 SELECT 1 FROM document_series_legacy_aliases
+                                 WHERE deployment_id = ? AND provider_key = ?
+                             )""",
+                        (
+                            row["legacy_provider_key"],
+                            deployment_id,
+                            row["id"],
+                            deployment_id,
+                            row["legacy_provider_key"],
+                        ),
+                    )
+
+            if old_to_series:
+                conn.execute(
+                    """CREATE TEMP TABLE legacy_statement_expectation_map (
+                           legacy_id TEXT PRIMARY KEY, series_id TEXT NOT NULL
+                       )"""
+                )
+                conn.executemany(
+                    "INSERT INTO legacy_statement_expectation_map VALUES (?, ?)",
+                    list(old_to_series.items()),
+                )
+            child_tables = []
+            for table_row in conn.execute(
+                """SELECT name, sql FROM sqlite_master
+                   WHERE type = 'table' AND name NOT LIKE 'sqlite_%'"""
+            ).fetchall():
+                table = table_row["name"]
+                if table == "document_expectations":
+                    continue
+                columns = {
+                    item["name"]
+                    for item in conn.execute(f'PRAGMA table_info("{table}")').fetchall()
+                }
+                foreign_keys = conn.execute(
+                    f'PRAGMA foreign_key_list("{table}")'
+                ).fetchall()
+                if old_to_series and "expectation_id" in columns:
+                    conn.execute(
+                        f"""UPDATE "{table}" SET expectation_id =
+                               (SELECT series_id FROM legacy_statement_expectation_map
+                                WHERE legacy_id = "{table}".expectation_id)
+                           WHERE expectation_id IN
+                               (SELECT legacy_id FROM legacy_statement_expectation_map)"""
+                    )
+                if any(item["table"] == "document_expectations" for item in foreign_keys):
+                    child_tables.append((table, table_row["sql"]))
+
+            for table, create_sql in child_tables:
+                if not create_sql:
+                    continue
+                indexes = conn.execute(
+                    """SELECT sql FROM sqlite_master
+                       WHERE type = 'index' AND tbl_name = ? AND sql IS NOT NULL""",
+                    (table,),
+                ).fetchall()
+                triggers = conn.execute(
+                    "SELECT sql FROM sqlite_master WHERE type = 'trigger' AND tbl_name = ?",
+                    (table,),
+                ).fetchall()
+                temporary = f"{table}_series_schedule_new"
+                rebuilt_sql = create_sql.replace(
+                    f"CREATE TABLE {table}", f"CREATE TABLE {temporary}", 1
+                ).replace(
+                    "REFERENCES document_expectations(id)",
+                    "REFERENCES document_series_v2(id)",
+                )
+                conn.execute(rebuilt_sql)
+                conn.execute(f'INSERT OR IGNORE INTO "{temporary}" SELECT * FROM "{table}"')
+                conn.execute(f'DROP TABLE "{table}"')
+                conn.execute(f'ALTER TABLE "{temporary}" RENAME TO "{table}"')
+                for index in indexes:
+                    conn.execute(index["sql"])
+                for trigger in triggers:
+                    conn.execute(trigger["sql"])
+
+            conn.execute("DROP TABLE document_expectations")
+            conn.execute("DROP TABLE IF EXISTS legacy_statement_expectation_map")
+            violations = conn.execute("PRAGMA foreign_key_check").fetchall()
+            if violations:
+                raise sqlite3.IntegrityError(
+                    f"Statement schedule migration left {len(violations)} foreign-key violation(s)."
+                )
+            conn.commit()
+        except BaseException:
+            conn.rollback()
+            raise
+        finally:
+            conn.execute("PRAGMA foreign_keys = ON")
+
+    @staticmethod
+    def _migrate_series_policy_into_series(conn: sqlite3.Connection) -> None:
+        if not conn.execute(
+            "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'source_expectations'"
+        ).fetchone():
+            conn.execute(
+                "UPDATE document_source_schema_version SET version = ?",
+                (SOURCE_SCHEMA_VERSION,),
+            )
+            conn.commit()
+            return
+
+        conn.execute("PRAGMA foreign_keys = OFF")
+        try:
+            conn.execute("BEGIN IMMEDIATE")
+            policy_rows = conn.execute(
+                "SELECT * FROM source_expectations ORDER BY id"
+            ).fetchall()
+            # Older schema versions can contain schedules without a series; the preceding
+            # series migration must have converted those before policies are folded in.
+            if conn.execute(
+                "SELECT 1 FROM source_expectations WHERE series_id IS NULL LIMIT 1"
+            ).fetchone():
+                raise sqlite3.IntegrityError("A schedule without a series cannot be folded.")
+
+            policy_fields = (
+                "expectation_mode",
+                "status",
+                "cadence",
+                "covered_period_convention",
+                "importance",
+                "monitoring_mode",
+                "calendar_rule",
+                "availability_window",
+                "grace_period_days",
+                "escalation_policy",
+                "fulfillment_rule",
+                "evidence",
+                "title_convention",
+                "metadata_policy",
+                "acquisition_source_id",
+                "acquisition_notes",
+            )
+            json_fields = {
+                "cadence",
+                "calendar_rule",
+                "availability_window",
+                "escalation_policy",
+                "fulfillment_rule",
+                "evidence",
+                "title_convention",
+                "metadata_policy",
+            }
+            old_to_series: dict[str, str] = {}
+            for row in policy_rows:
+                series_id = row["series_id"]
+                if conn.execute(
+                    "SELECT 1 FROM document_series_v2 WHERE id = ?", (series_id,)
+                ).fetchone() is None:
+                    raise sqlite3.IntegrityError(
+                        f"Schedule {row['id']} refers to missing series {series_id}."
+                    )
+                policy = {}
+                for field in policy_fields:
+                    column = f"{field}_json" if field in json_fields else field
+                    value = row[column]
+                    policy[field] = json.loads(value) if field in json_fields and value else value
+                policy["created_at"] = row["created_at"]
+                policy["updated_at"] = row["updated_at"]
+                conn.execute(
+                    "UPDATE document_series_v2 SET schedule_json = ? WHERE id = ?",
+                    (json.dumps(policy), series_id),
+                )
+                old_to_series[row["id"]] = series_id
+                conn.execute(
+                    """INSERT OR IGNORE INTO document_series_legacy_aliases (
+                           deployment_id, legacy_id, series_id, created_at
+                       ) VALUES (?, ?, ?, ?)""",
+                    (row["deployment_id"], row["id"], series_id, _now()),
+                )
+
+            if old_to_series:
+                match_document_triggers = conn.execute(
+                    """SELECT name, sql FROM sqlite_master
+                       WHERE type = 'trigger'
+                         AND name IN ('coverage_schedule_match_document_insert',
+                                      'coverage_schedule_match_document_update')"""
+                ).fetchall()
+                for trigger in match_document_triggers:
+                    conn.execute(f'DROP TRIGGER "{trigger["name"]}"')
+                for table_row in conn.execute(
+                    """SELECT name FROM sqlite_master
+                       WHERE type = 'table' AND name NOT LIKE 'sqlite_%'"""
+                ).fetchall():
+                    table = table_row["name"]
+                    if table in {"source_expectations", "external_signal_expectation_links"}:
+                        continue
+                    columns = {
+                        item["name"]
+                        for item in conn.execute(f'PRAGMA table_info("{table}")').fetchall()
+                    }
+                    if "expectation_id" not in columns:
+                        continue
+                    conn.execute(
+                        f"""UPDATE "{table}" SET expectation_id =
+                               (SELECT series_id FROM source_expectations
+                                WHERE source_expectations.id = "{table}".expectation_id)
+                           WHERE expectation_id IN
+                               (SELECT id FROM source_expectations)"""
+                    )
+                for trigger in match_document_triggers:
+                    conn.execute(trigger["sql"])
+
+            child_tables = []
+            for table_row in conn.execute(
+                """SELECT name, sql FROM sqlite_master
+                   WHERE type = 'table' AND name NOT LIKE 'sqlite_%'"""
+            ).fetchall():
+                table = table_row["name"]
+                if table == "source_expectations":
+                    continue
+                if any(
+                    foreign_key["table"] == "source_expectations"
+                    for foreign_key in conn.execute(
+                        f'PRAGMA foreign_key_list("{table}")'
+                    ).fetchall()
+                ):
+                    child_tables.append((table, table_row["sql"]))
+            for table, create_sql in child_tables:
+                if not create_sql:
+                    continue
+                indexes = conn.execute(
+                    """SELECT sql FROM sqlite_master
+                       WHERE type = 'index' AND tbl_name = ? AND sql IS NOT NULL""",
+                    (table,),
+                ).fetchall()
+                triggers = conn.execute(
+                    """SELECT sql FROM sqlite_master
+                       WHERE type = 'trigger' AND tbl_name = ?""",
+                    (table,),
+                ).fetchall()
+                temporary = f"{table}_series_policy_new"
+                rebuilt_sql = create_sql.replace(
+                    f"CREATE TABLE {table}", f"CREATE TABLE {temporary}", 1
+                ).replace(
+                    "REFERENCES source_expectations(id)",
+                    "REFERENCES document_series_v2(id)",
+                )
+                conn.execute(rebuilt_sql)
+                conn.execute(f'INSERT INTO "{temporary}" SELECT * FROM "{table}"')
+                conn.execute(f'DROP TABLE "{table}"')
+                conn.execute(f'ALTER TABLE "{temporary}" RENAME TO "{table}"')
+                for index in indexes:
+                    conn.execute(index["sql"])
+                for trigger in triggers:
+                    conn.execute(trigger["sql"])
+
+            conn.execute("DROP TABLE IF EXISTS external_signal_expectation_links")
+            conn.execute("DROP TABLE source_expectations")
+            conn.execute(
+                "UPDATE document_source_schema_version SET version = ?",
+                (SOURCE_SCHEMA_VERSION,),
+            )
+            violations = conn.execute("PRAGMA foreign_key_check").fetchall()
+            if violations:
+                raise sqlite3.IntegrityError(
+                    f"Series policy migration left {len(violations)} foreign-key violation(s)."
+                )
+            conn.commit()
+        except BaseException:
+            conn.rollback()
+            raise
+        finally:
+            conn.execute("PRAGMA foreign_keys = ON")
 
     def _migrate_naming_rules(self) -> None:
         assert self._connection is not None
@@ -789,15 +1565,19 @@ class SourceDatabase:
                    VALUES (?, ?, ?, ?, ?)""",
                 (row["deployment_id"], series_id, row["id"], previous_series_id, reason),
             )
-        conn.execute(
-            """INSERT OR IGNORE INTO external_signal_series_links
-                   (deployment_id, signal_id, series_id, created_at)
-               SELECT l.deployment_id, l.signal_id, e.series_id, l.created_at
-               FROM external_signal_expectation_links l
-               JOIN source_expectations e
-                 ON e.id = l.expectation_id AND e.deployment_id = l.deployment_id"""
-        )
-        conn.execute("DELETE FROM external_signal_expectation_links")
+        if conn.execute(
+            """SELECT 1 FROM sqlite_master
+               WHERE type = 'table' AND name = 'external_signal_expectation_links'"""
+        ).fetchone():
+            conn.execute(
+                """INSERT OR IGNORE INTO external_signal_series_links
+                       (deployment_id, signal_id, series_id, created_at)
+                   SELECT l.deployment_id, l.signal_id, e.series_id, l.created_at
+                   FROM external_signal_expectation_links l
+                   JOIN source_expectations e
+                     ON e.id = l.expectation_id AND e.deployment_id = l.deployment_id"""
+            )
+            conn.execute("DELETE FROM external_signal_expectation_links")
 
     @staticmethod
     def _snapshot_legacy_matches(conn: sqlite3.Connection) -> None:
@@ -2062,7 +2842,7 @@ class SourceDatabase:
         schedule_matches = [
             dict(row)
             for row in conn.execute(
-                f"""SELECT d.expectation_id, e.name AS expectation_name,
+                f"""SELECT d.expectation_id, s.name AS series_name,
                     e.status AS expectation_status, d.period_key, d.document_id,
                     d.document_date, COALESCE(m.provenance, 'additional') AS provenance,
                     d.updated_at, m.document_id IS NOT NULL AS is_primary,
@@ -2071,6 +2851,7 @@ class SourceDatabase:
                     h.review_required AS human_review_required, h.updated_at AS human_updated_at
                 FROM coverage_schedule_documents d
                 JOIN source_expectations e ON e.id = d.expectation_id
+                JOIN document_series_v2 s ON s.id = e.series_id
                 LEFT JOIN coverage_schedule_matches m
                   ON m.expectation_id = d.expectation_id AND m.period_key = d.period_key
                   AND m.document_id = d.document_id
@@ -2085,9 +2866,11 @@ class SourceDatabase:
         expectations = [
             dict(row)
             for row in conn.execute(
-                """SELECT id, series_id, name, status, updated_at FROM source_expectations
-                   WHERE deployment_id = ? AND series_id IN (?, ?)
-                   ORDER BY id""",
+                """SELECT e.id, e.series_id, s.name AS series_name, e.status, e.updated_at
+                   FROM source_expectations e
+                   JOIN document_series_v2 s ON s.id = e.series_id
+                   WHERE e.deployment_id = ? AND e.series_id IN (?, ?)
+                   ORDER BY e.id""",
                 (self.deployment_id, source.id, target.id if target else ""),
             )
         ]
@@ -2369,13 +3152,14 @@ class SourceDatabase:
             else None
         )
         payload = {
-            "id": row["id"],
+            "id": row["series_id"],
             "source_correspondent_id": row["source_correspondent_id"],
             "series_id": row["series_id"],
             "name": row["name"],
             "kind": row["kind"],
             "expectation_mode": row["expectation_mode"],
             "status": row["status"],
+            "document_type_id": row["document_type_id"],
             "cadence": cadence,
             "covered_period_convention": row["covered_period_convention"],
             "importance": row["importance"],
@@ -2420,53 +3204,32 @@ class SourceDatabase:
             create.acquisition_source_id
         ):
             raise KeyError("acquisition_source_not_found")
-        expectation_id = uuid.uuid4().hex
         now = _now()
         conn = self.connect()
         with _attachment_transaction(conn):
             if conn.execute(
-                "SELECT 1 FROM source_expectations WHERE series_id = ?", (create.series_id,)
+                """SELECT 1 FROM document_series_v2
+                   WHERE deployment_id = ? AND id = ? AND schedule_json IS NOT NULL""",
+                (self.deployment_id, create.series_id),
             ).fetchone():
                 raise ValueError("This series already has a schedule.")
+            schedule = create.model_dump(
+                mode="json",
+                exclude={"source_correspondent_id", "series_id", "kind"},
+            )
+            schedule["created_at"] = now
+            schedule["updated_at"] = now
             conn.execute(
-                """INSERT INTO source_expectations (
-                       id, deployment_id, source_correspondent_id, series_id, name, kind,
-                       expectation_mode, status, cadence_json, importance, monitoring_mode,
-                       calendar_rule_json, availability_window_json, grace_period_days,
-                       escalation_policy_json, fulfillment_rule_json, evidence_json,
-                       title_convention_json, metadata_policy_json, acquisition_source_id,
-                       acquisition_notes, covered_period_convention, created_at, updated_at
-                   ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                """UPDATE document_series_v2 SET schedule_json = ?, updated_at = ?
+                   WHERE deployment_id = ? AND id = ? AND schedule_json IS NULL""",
                 (
-                    expectation_id,
+                    json.dumps(schedule),
+                    now,
                     self.deployment_id,
-                    create.source_correspondent_id,
                     create.series_id,
-                    create.name,
-                    create.kind,
-                    create.expectation_mode,
-                    create.status,
-                    create.cadence.model_dump_json() if create.cadence else None,
-                    create.importance,
-                    create.monitoring_mode,
-                    create.calendar_rule.model_dump_json() if create.calendar_rule else None,
-                    create.availability_window.model_dump_json()
-                    if create.availability_window
-                    else None,
-                    create.grace_period_days,
-                    create.escalation_policy.model_dump_json(),
-                    create.fulfillment_rule.model_dump_json(),
-                    create.evidence.model_dump_json(),
-                    create.title_convention.model_dump_json() if create.title_convention else None,
-                    create.metadata_policy.model_dump_json(),
-                    create.acquisition_source_id,
-                    create.acquisition_notes,
-                    create.covered_period_convention,
-                    now,
-                    now,
                 ),
             )
-        result = self.get_expectation(expectation_id)
+        result = self.get_expectation(create.series_id)
         assert result is not None
         return result
 
@@ -2663,13 +3426,8 @@ class SourceDatabase:
                 (expectation.id,),
             )
             conn.execute(
-                "DELETE FROM external_signal_expectation_links WHERE expectation_id = ?",
-                (expectation.id,),
-            )
-            conn.execute(
                 "DELETE FROM external_signal_series_links WHERE series_id = ?", (series_id,)
             )
-            conn.execute("DELETE FROM source_expectations WHERE id = ?", (expectation.id,))
             conn.execute(
                 "DELETE FROM document_series_v2 WHERE deployment_id = ? AND id = ?",
                 (self.deployment_id, series_id),
@@ -2734,10 +3492,6 @@ class SourceDatabase:
                     kind=series.kind,
                 )
                 expectation = self.create_expectation(policy)
-            elif setup.standalone_expectation_id is not None:
-                expectation = self.attach_standalone_expectation(
-                    series.id, setup.standalone_expectation_id
-                )
             if setup.disposition is not None:
                 self.update_source(
                     series.source_correspondent_id,
@@ -2756,56 +3510,6 @@ class SourceDatabase:
                     result.model_dump_json(),
                 ),
             )
-        return result
-
-    def attach_standalone_expectation(
-        self, series_id: str, expectation_id: str
-    ) -> DocumentExpectation:
-        conn = self.connect()
-        with _attachment_transaction(conn):
-            series = self.get_series(series_id)
-            if series is None:
-                raise KeyError("document_series_not_found")
-            expectation = self.get_expectation(expectation_id)
-            if expectation is None:
-                raise KeyError("document_expectation_not_found")
-            if expectation.series_id == series_id:
-                return expectation
-            if expectation.series_id is not None:
-                raise ValueError("expectation already belongs to a series")
-            if expectation.source_correspondent_id != series.source_correspondent_id:
-                raise ValueError("series belongs to a different document source")
-            if expectation.kind != series.kind:
-                raise ValueError("expectation kind must match its reviewed series")
-            if conn.execute(
-                """SELECT 1 FROM coverage_recognition_pending p
-                   JOIN coverage_occurrences o ON o.id = p.occurrence_id
-                   WHERE o.expectation_id = ? LIMIT 1""",
-                (expectation_id,),
-            ).fetchone():
-                raise ValueError(
-                    "Resolve the pending recognition review before attaching this schedule."
-                )
-            if conn.execute(
-                "SELECT 1 FROM source_expectations WHERE deployment_id = ? AND series_id = ?",
-                (self.deployment_id, series_id),
-            ).fetchone():
-                raise ValueError("series already has an expectation")
-            conn.execute(
-                """UPDATE source_expectations SET series_id = ?, updated_at = ?
-                   WHERE deployment_id = ? AND id = ?""",
-                (series_id, _now(), self.deployment_id, expectation_id),
-            )
-            conn.execute(
-                """INSERT INTO standalone_occurrence_attachments (occurrence_id, series_id)
-                   SELECT id, ? FROM coverage_occurrences
-                   WHERE deployment_id = ? AND expectation_id = ?
-                     AND fulfilled_document_id IS NOT NULL AND fulfilled_at IS NOT NULL
-                   ON CONFLICT(occurrence_id) DO UPDATE SET series_id = excluded.series_id""",
-                (series_id, self.deployment_id, expectation_id),
-            )
-            result = self.get_expectation(expectation_id)
-            assert result is not None
         return result
 
     def get_expectation(self, expectation_id: str) -> DocumentExpectation | None:
@@ -2834,30 +3538,30 @@ class SourceDatabase:
         current = self.get_expectation(expectation_id)
         if current is None:
             raise KeyError("document_expectation_not_found")
-        data = current.model_dump(
-            exclude={"id", "created_at", "updated_at", "schedule_review_required"}
-        )
-        if "series_id" in update.model_fields_set and update.series_id != current.series_id:
-            raise ValueError("A series schedule cannot be moved to another series.")
+        data = {
+            name: getattr(current, name)
+            for name in DocumentExpectationPolicy.model_fields
+        }
         data.update(update.model_dump(exclude_unset=True))
-        validated = DocumentExpectationCreate.model_validate(data)
-        previous = current.model_dump(
-            exclude={"id", "created_at", "updated_at", "schedule_review_required"}
-        )
+        validated = DocumentExpectationPolicy.model_validate(data)
+        previous = DocumentExpectationPolicy.model_validate(
+            {
+                name: getattr(current, name)
+                for name in DocumentExpectationPolicy.model_fields
+            }
+        ).model_dump()
         updated = validated.model_dump()
         queue_only = False
         if previous.get("title_convention") and updated.get("title_convention"):
             previous_queue = previous["title_convention"].pop("queue_enabled")
             updated_queue = updated["title_convention"].pop("queue_enabled")
             queue_only = previous_queue != updated_queue and previous == updated
-        if validated.source_correspondent_id != current.source_correspondent_id:
-            raise ValueError("expectation source cannot change")
-        if validated.kind != current.kind:
-            raise ValueError("expectation kind cannot change")
-        series = self.get_series(validated.series_id) if validated.series_id else None
-        if series and series.source_correspondent_id != current.source_correspondent_id:
+        series = self.get_series(current.series_id or "")
+        if series is None:
+            raise KeyError("document_series_not_found")
+        if series.source_correspondent_id != current.source_correspondent_id:
             raise ValueError("series belongs to a different document source")
-        if series and series.kind != validated.kind:
+        if series.kind != current.kind:
             raise ValueError("expectation kind must match its reviewed series")
         if validated.acquisition_source_id and not self._acquisition_source_exists(
             validated.acquisition_source_id
@@ -2868,22 +3572,10 @@ class SourceDatabase:
             if self.get_expectation(expectation_id) != current:
                 raise ValueError("The schedule changed. Refresh and try again.")
             changes_periods = (
-                validated.series_id != current.series_id
-                or validated.expectation_mode != current.expectation_mode
+                validated.expectation_mode != current.expectation_mode
                 or validated.cadence != current.cadence
                 or validated.calendar_rule != current.calendar_rule
             )
-            if (
-                validated.series_id != current.series_id
-                and conn.execute(
-                    "SELECT 1 FROM coverage_schedule_matches WHERE expectation_id = ? LIMIT 1",
-                    (expectation_id,),
-                ).fetchone()
-            ):
-                raise ValueError(
-                    "A schedule with confirmed matches cannot change series until "
-                    "schedule-match correction is available."
-                )
             if (
                 changes_periods
                 and conn.execute(
@@ -2897,43 +3589,17 @@ class SourceDatabase:
                     "Resolve the pending recognition review before changing the schedule periods."
                 )
             updated_at = _now()
+            schedule = validated.model_dump(mode="json")
+            schedule["created_at"] = current.created_at.isoformat()
+            schedule["updated_at"] = updated_at
             conn.execute(
-                """UPDATE source_expectations SET
-                       series_id = ?, name = ?, expectation_mode = ?, status = ?,
-                       cadence_json = ?, importance = ?, monitoring_mode = ?,
-                       calendar_rule_json = ?, availability_window_json = ?,
-                       grace_period_days = ?, escalation_policy_json = ?,
-                       fulfillment_rule_json = ?, evidence_json = ?,
-                       title_convention_json = ?, metadata_policy_json = ?,
-                       acquisition_source_id = ?, acquisition_notes = ?,
-                       covered_period_convention = ?, updated_at = ?
+                """UPDATE document_series_v2 SET schedule_json = ?, updated_at = ?
                    WHERE deployment_id = ? AND id = ?""",
                 (
-                    validated.series_id,
-                    validated.name,
-                    validated.expectation_mode,
-                    validated.status,
-                    validated.cadence.model_dump_json() if validated.cadence else None,
-                    validated.importance,
-                    validated.monitoring_mode,
-                    validated.calendar_rule.model_dump_json() if validated.calendar_rule else None,
-                    validated.availability_window.model_dump_json()
-                    if validated.availability_window
-                    else None,
-                    validated.grace_period_days,
-                    validated.escalation_policy.model_dump_json(),
-                    validated.fulfillment_rule.model_dump_json(),
-                    validated.evidence.model_dump_json(),
-                    validated.title_convention.model_dump_json()
-                    if validated.title_convention
-                    else None,
-                    validated.metadata_policy.model_dump_json(),
-                    validated.acquisition_source_id,
-                    validated.acquisition_notes,
-                    validated.covered_period_convention,
+                    json.dumps(schedule),
                     updated_at,
                     self.deployment_id,
-                    expectation_id,
+                    current.series_id,
                 ),
             )
             if queue_only:
@@ -3222,7 +3888,7 @@ class SourceDatabase:
                     grace_extended_until,
                 )
                 results.append(occurrence)
-        return sorted(results, key=lambda item: (item.due_end, item.expectation_name, item.id))
+        return sorted(results, key=lambda item: (item.due_end, item.series_name, item.id))
 
     def _schedule_fulfillment(self, expectation_id: str, period_key: str) -> sqlite3.Row | None:
         return (
@@ -4112,14 +4778,15 @@ class SourceDatabase:
         assert source is not None
         if expectation.series_id is None:
             raise ValueError("Coverage schedule has no series")
+        series = self.get_series(expectation.series_id)
+        assert series is not None
         return CoverageOccurrence(
             id=row["id"],
             expectation_id=expectation.id,
             series_id=expectation.series_id,
             source_correspondent_id=expectation.source_correspondent_id,
             source_name=source.current_name,
-            expectation_name=expectation.name,
-            schedule_name=expectation.name,
+            series_name=series.name,
             kind=expectation.kind,
             period_key=row["period_key"],
             due_start=row["due_start"],
@@ -4160,6 +4827,8 @@ class SourceDatabase:
         conn = self.connect()
         if expectation.series_id is None:
             raise ValueError("Coverage schedule has no series")
+        series = self.get_series(expectation.series_id)
+        assert series is not None
         occurrence_id = self._occurrence_id(expectation.id, period_key)
         evaluated_at = _now()
         fulfilled_document_id = fulfilled["document_id"] if fulfilled else None
@@ -4195,8 +4864,7 @@ class SourceDatabase:
             series_id=expectation.series_id,
             source_correspondent_id=expectation.source_correspondent_id,
             source_name=source_name,
-            expectation_name=expectation.name,
-            schedule_name=expectation.name,
+            series_name=series.name,
             kind=expectation.kind,
             period_key=period_key,
             due_start=due_start,

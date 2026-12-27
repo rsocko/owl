@@ -84,6 +84,7 @@ from doc_intelligence_hub.modules.document_sources.models import (
     SeriesMembersAdd,
     SeriesPolicyApply,
     SeriesPolicyApplyResponse,
+    SeriesPolicyUndo,
     SeriesPolicyPreview,
     SeriesSetupRequest,
     SeriesSetupResult,
@@ -137,6 +138,7 @@ from doc_intelligence_hub.modules.statements.correspondent_models import (
     PolicyApplyResponse,
     PolicyOperationResult,
     PolicyPatchOperation,
+    PolicyUndoRequest,
     SelectedPolicyOperation,
     paperless_deployment_identity,
 )
@@ -150,7 +152,10 @@ from doc_intelligence_hub.modules.statements.payee_review import (
     PayeeReviewAction,
     PayeeReviewService,
 )
-from doc_intelligence_hub.modules.statements.policy_corrections import apply_policy_operations
+from doc_intelligence_hub.modules.statements.policy_corrections import (
+    apply_policy_operations,
+    undo_policy_operation,
+)
 from doc_intelligence_hub.modules.statements.policy_evaluation import (
     _tag_path,
     evaluate_expectation_policy,
@@ -2429,8 +2434,6 @@ async def update_series_schedule(
     database = _database(request)
     try:
         try:
-            if "series_id" in body.model_fields_set:
-                raise ValueError("A series schedule cannot be moved to another series.")
             if database.get_series(series_id) is None:
                 raise KeyError("document_series_not_found")
             schedule = database.get_series_expectation(series_id)
@@ -2490,10 +2493,9 @@ def _public_series_correction_preview(preview: dict) -> dict:
                 **{
                     key: value
                     for key, value in match.items()
-                    if key not in {"expectation_id", "expectation_name", "expectation_status"}
+                    if key not in {"expectation_id", "expectation_status"}
                 },
                 "series_id": schedule_series[match["expectation_id"]],
-                "schedule_name": match["expectation_name"],
                 "schedule_status": match["expectation_status"],
             }
             for match in preview["affected_schedule_matches"]
@@ -3249,6 +3251,53 @@ async def apply_series_schedule_policy(
         PolicyApplyRequest(actor=body.actor, reason=body.reason, operations=operations),
     )
     return SeriesPolicyApplyResponse(series_id=series_id, results=result.results)
+
+
+@router.post(
+    "/series/{series_id}/schedule/policy-corrections/{event_id}/undo",
+    response_model=PolicyOperationResult,
+)
+async def undo_series_schedule_policy(
+    request: Request, series_id: str, event_id: str, body: SeriesPolicyUndo
+) -> PolicyOperationResult:
+    if body.operation.series_id != series_id:
+        raise_api_error(
+            409, "policy_series_mismatch", "Policy operation belongs to another series."
+        )
+    database = _database(request)
+    try:
+        expectation = database.get_series_expectation(series_id)
+        if expectation is None:
+            raise_api_error(404, "series_schedule_not_found", "Series schedule not found.")
+    finally:
+        database.close()
+
+    internal_request = PolicyUndoRequest.model_validate(
+        {
+            "actor": body.actor,
+            "reason": body.reason,
+            "preview_id": body.preview_id,
+            "operation": {
+                "expectation_id": expectation.id,
+                "document_id": body.operation.document_id,
+                "expected": body.operation.expected.model_dump(mode="json"),
+                "patch": body.operation.patch.model_dump(mode="json", exclude_none=True),
+            },
+        }
+    )
+    client = make_paperless_client(request, timeout=60.0)
+    try:
+        _, tags, document_types = await client.fetch_all_metadata()
+        return await undo_policy_operation(
+            event_id=event_id,
+            request=internal_request,
+            client=client,
+            tag_names=tags,
+            document_type_names=document_types,
+            preview_signing_key=client.token,
+        )
+    finally:
+        await client.aclose()
 
 
 @router.post("/acquisition-sources", response_model=AcquisitionSource, status_code=201)

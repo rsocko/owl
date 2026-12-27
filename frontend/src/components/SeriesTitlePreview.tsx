@@ -29,9 +29,10 @@ type ApplyResult = {
 const MAX_SELECTIONS = 100;
 
 export default function SeriesTitlePreview({
-  schedule, documents, memberCount, onPreview, autoOpen = false,
+  schedule, seriesName, documents, memberCount, onPreview, autoOpen = false,
 }: {
   schedule: DocumentExpectation;
+  seriesName: string;
   documents: SourceDocument[];
   memberCount: number;
   onPreview: (document: SourceDocument) => void;
@@ -138,7 +139,7 @@ export default function SeriesTitlePreview({
 
   return (
     <div className="series-title-schedule">
-      <h3>{schedule.name}</h3>
+      <h3>{seriesName}</h3>
       <p>Pattern: <code>{schedule.title_convention?.template}</code></p>
       {schedule.title_convention?.example ? <p>Example: {schedule.title_convention.example}</p> : null}
       <Button disabled={loading} onClick={() => { setMessage(''); void previewTitles(); }}>{loading ? 'Loading title review…' : 'Review title differences'}</Button>

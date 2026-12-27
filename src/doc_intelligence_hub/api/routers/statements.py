@@ -51,10 +51,6 @@ from doc_intelligence_hub.modules.statements.correspondent_models import (
     CorrespondentProfile,
     CorrespondentProfileUpdate,
     CorrespondentSyncResult,
-    DocumentExpectation,
-    DocumentExpectationCreate,
-    DocumentExpectationUpdate,
-    ExpectationPolicyPreview,
     ExternalCandidatePollRequest,
     ExternalCandidateReview,
     ExternalCandidateSnapshotResult,
@@ -64,10 +60,6 @@ from doc_intelligence_hub.modules.statements.correspondent_models import (
     ExternalSignalConnectionUpdate,
     ExternalSignalSyncRequest,
     LegacyOverrideReviewItem,
-    PolicyApplyRequest,
-    PolicyApplyResponse,
-    PolicyOperationResult,
-    PolicyUndoRequest,
     RelinkProfileRequest,
     paperless_deployment_identity,
 )
@@ -93,10 +85,6 @@ from doc_intelligence_hub.modules.statements.payee_review import (
     PayeeReviewService,
     PayeeSnapshotResult,
     TyrionPayeePatternsClient,
-)
-from doc_intelligence_hub.modules.statements.policy_corrections import (
-    apply_policy_operations,
-    undo_policy_operation,
 )
 from doc_intelligence_hub.modules.statements.service import run_discovery, run_recommendations
 
@@ -598,68 +586,6 @@ async def relink_correspondent_profile(
 
 
 @router.get(
-    "/correspondent-profiles/{correspondent_id}/expectations",
-    response_model=list[DocumentExpectation],
-    summary="List a correspondent's document expectations",
-)
-async def list_profile_expectations(
-    request: Request, correspondent_id: int
-) -> list[DocumentExpectation]:
-    service = _get_policy_service(request)
-    try:
-        if service.get_profile(correspondent_id) is None:
-            raise_api_error(
-                404,
-                "correspondent_profile_not_found",
-                "Correspondent profile not found.",
-            )
-        return service.list_expectations(correspondent_id)
-    finally:
-        service.close()
-
-
-@router.post(
-    "/correspondent-profiles/{correspondent_id}/expectations",
-    response_model=DocumentExpectation,
-    status_code=201,
-    summary="Create a reviewed document expectation",
-)
-async def create_document_expectation(
-    request: Request,
-    correspondent_id: int,
-    body: DocumentExpectationCreate,
-) -> DocumentExpectation:
-    service = _get_policy_service(request)
-    try:
-        try:
-            return service.create_expectation(correspondent_id, body)
-        except (KeyError, ValueError) as exc:
-            _raise_policy_error(exc)
-    finally:
-        service.close()
-
-
-@router.patch(
-    "/document-expectations/{expectation_id}",
-    response_model=DocumentExpectation,
-    summary="Update a document expectation",
-)
-async def update_document_expectation(
-    request: Request,
-    expectation_id: str,
-    body: DocumentExpectationUpdate,
-) -> DocumentExpectation:
-    service = _get_policy_service(request)
-    try:
-        try:
-            return service.update_expectation(expectation_id, body)
-        except (KeyError, ValueError) as exc:
-            _raise_policy_error(exc)
-    finally:
-        service.close()
-
-
-@router.get(
     "/correspondent-profiles/{correspondent_id}/candidate-overrides",
     response_model=list[CandidateOverride],
     summary="List reviewed candidate membership overrides for a correspondent",
@@ -727,118 +653,6 @@ async def clear_candidate_overrides(
             )
         cleared = service.clear_candidate_overrides(correspondent_id, body.document_ids)
         return {"cleared": cleared}
-    finally:
-        service.close()
-
-
-@router.post(
-    "/document-expectations/{expectation_id}/policy-preview",
-    response_model=ExpectationPolicyPreview,
-    summary="Preview confirmed expectation policy violations",
-)
-async def preview_document_expectation_policy(
-    request: Request, expectation_id: str
-) -> ExpectationPolicyPreview:
-    client = make_paperless_client(request, timeout=60.0)
-    service = _get_policy_service(request)
-    try:
-        correspondents, tags, document_types = await client.fetch_all_metadata()
-        raw_documents = await client.list_documents()
-        documents = build_document_records(raw_documents, correspondents, tags, document_types)
-        try:
-            return service.preview_expectation_policy(
-                expectation_id,
-                documents,
-                tag_names=tags,
-                document_type_names=document_types,
-                preview_signing_key=client.token,
-            )
-        except (KeyError, ValueError) as exc:
-            _raise_policy_error(exc)
-    finally:
-        service.close()
-        await client.aclose()
-
-
-@router.post(
-    "/document-expectations/{expectation_id}/policy-apply",
-    response_model=PolicyApplyResponse,
-    summary="Apply selected expectation policy preview operations",
-)
-async def apply_document_expectation_policy(
-    request: Request,
-    expectation_id: str,
-    body: PolicyApplyRequest,
-) -> PolicyApplyResponse:
-    client = make_paperless_client(request, timeout=60.0)
-    service = _get_policy_service(request)
-    try:
-        expectation = service.get_expectation(expectation_id)
-        if expectation is None:
-            raise_api_error(
-                404,
-                "document_expectation_not_found",
-                "Document expectation not found.",
-            )
-        if expectation.status != "confirmed":
-            raise_api_error(
-                409,
-                "expectation_not_confirmed",
-                "Only confirmed expectations can apply policy corrections.",
-            )
-        _, tags, document_types = await client.fetch_all_metadata()
-        return await apply_policy_operations(
-            expectation_id=expectation_id,
-            request=body,
-            client=client,
-            tag_names=tags,
-            document_type_names=document_types,
-            preview_signing_key=client.token,
-        )
-    finally:
-        service.close()
-        await client.aclose()
-
-
-@router.post(
-    "/policy-corrections/{event_id}/undo",
-    response_model=PolicyOperationResult,
-    summary="Undo one audited expectation policy correction",
-)
-async def undo_document_expectation_policy(
-    request: Request,
-    event_id: str,
-    body: PolicyUndoRequest,
-) -> PolicyOperationResult:
-    client = make_paperless_client(request, timeout=60.0)
-    try:
-        _, tags, document_types = await client.fetch_all_metadata()
-        return await undo_policy_operation(
-            event_id=event_id,
-            request=body,
-            client=client,
-            tag_names=tags,
-            document_type_names=document_types,
-            preview_signing_key=client.token,
-        )
-    finally:
-        await client.aclose()
-
-
-@router.get(
-    "/document-expectations/{expectation_id}/missing-alert-eligibility",
-    summary="Evaluate the missing-document alert contract",
-)
-async def get_missing_alert_eligibility(
-    request: Request, expectation_id: str
-) -> dict[str, str | bool]:
-    service = _get_policy_service(request)
-    try:
-        try:
-            eligible = service.can_emit_missing_alert(expectation_id)
-        except (KeyError, ValueError) as exc:
-            _raise_policy_error(exc)
-        return {"expectation_id": expectation_id, "eligible": eligible}
     finally:
         service.close()
 
@@ -1894,7 +1708,6 @@ async def merge_series(request: Request, body: MergeSeriesRequest) -> dict[str, 
             "same_series",
             "Source and target series must be different.",
         )
-    deployment_id = _get_deployment_id_or_none(request)
     db = _get_db(request)
     try:
         source = db.get_series(body.source_series_id)
@@ -1920,27 +1733,10 @@ async def merge_series(request: Request, body: MergeSeriesRequest) -> dict[str, 
                 "cross_correspondent_merge",
                 "Statement series from different correspondents cannot be merged.",
             )
-        if deployment_id is not None:
-            try:
-                db.validate_expectations_for_series_merge(
-                    deployment_id,
-                    body.source_series_id,
-                    body.target_series_id,
-                )
-            except (KeyError, ValueError) as exc:
-                _raise_policy_error(exc)
-
         # Move all source documents to target
         source_docs = db.get_series_documents(body.source_series_id)
         if source_docs:
             db.add_documents_to_series(body.target_series_id, source_docs)
-
-        if deployment_id is not None:
-            db.reconcile_expectations_for_series_merge(
-                deployment_id,
-                body.source_series_id,
-                body.target_series_id,
-            )
 
         # Record override on target
         override_id = uuid.uuid4().hex[:12]
