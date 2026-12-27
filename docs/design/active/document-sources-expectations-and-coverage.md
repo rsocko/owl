@@ -192,7 +192,8 @@ Correspondents is the landing view. Each correspondent shows its own actionable
 attention items; the directory prototype links **Needs Review** to the unified
 `series-coverage-direction.html#needs-review` destination. The legacy local
 attention scenario remains reachable through older prototype links, not as a
-second navigation entry. The live `/attention` route remains until queue parity.
+second navigation entry. The live `/attention` route remains accessible from
+Correspondents until queue parity, but is no longer a separate Browse entry.
 Timelines appear only inside a correspondent, with monthly, quarterly, annual and one-time
 scales. The previous Sources and Coverage mockups remain available for comparison.
 Production also offers a real-data directory at `/correspondents-home` and an
