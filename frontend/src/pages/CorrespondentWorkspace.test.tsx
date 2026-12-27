@@ -32,6 +32,10 @@ function renderWorkspace(path = '/correspondents-home/1') {
     <Route path="/correspondents-home/:correspondentId/relationships" element={<CorrespondentRelationships />} />
   </Routes></MemoryRouter>);
 }
+function openSettingsDialog() {
+  fireEvent.click(screen.getByRole('button', { name: 'Edit' }));
+  return screen.getByRole('dialog', { name: 'Correspondent settings' });
+}
 function account(id: string, display_hint: string, resolution = 'linked', series_ids: string[] = [], sourceId = 1) {
   return { id, kind: 'accountStatementCandidate', active: true, display_hint, account_last_four: '4821',
     basis: ['account_type'], confidence: .8, source_as_of: '2026-11-01',
@@ -123,7 +127,7 @@ describe('Correspondent workspace', () => {
     expect(within(settings).getByRole('button', { name: 'Edit' })).toBeInTheDocument();
     expect(within(settings).queryByRole('button', { name: 'Review settings' })).not.toBeInTheDocument();
     expect(within(settings).getByRole('link', { name: 'View series' })).toHaveAttribute('href', '#correspondent-series');
-    expect(within(settings).getByRole('link', { name: 'Review series decision' })).toHaveAttribute('href', '#correspondent-decision');
+    expect(within(settings).getByRole('link', { name: 'Review correspondent decision' })).toHaveAttribute('href', '#correspondent-settings-dialog');
     expect(within(context).getByRole('region', { name: 'Tyrion relationships' })).toBeInTheDocument();
     expect(within(context).getByRole('region', { name: 'Latest activity' })).toBeInTheDocument();
 
@@ -134,6 +138,21 @@ describe('Correspondent workspace', () => {
     });
   });
 
+  it('opens the correspondent decision inside the settings dialog', async () => {
+    renderWorkspace();
+    const summary = await screen.findByRole('region', { name: 'Correspondent settings' });
+    fireEvent.click(within(summary).getByRole('link', { name: 'Review correspondent decision' }));
+    const dialog = screen.getByRole('dialog', { name: 'Correspondent settings' });
+    expect(within(dialog).getByRole('region', { name: 'Correspondent decision' })).toBeInTheDocument();
+    expect(screen.getAllByRole('region', { name: 'Correspondent decision' })).toHaveLength(1);
+  });
+
+  it('opens the settings dialog for a correspondent decision deep link', async () => {
+    renderWorkspace('/correspondents-home/1?section=decision');
+    const dialog = await screen.findByRole('dialog', { name: 'Correspondent settings' });
+    expect(within(dialog).getByRole('region', { name: 'Correspondent decision' })).toBeInTheDocument();
+  });
+
   it('previews all monitoring impacts including one-time items before confirming a source decision', async () => {
     const schedules = [
       { ...series, schedule: policies[0], schedule_updated_at: policies[0].updated_at },
@@ -142,7 +161,7 @@ describe('Correspondent workspace', () => {
     mocks.series.mockResolvedValueOnce([series]).mockResolvedValue(schedules);
     renderWorkspace();
     await screen.findByRole('heading', { name: 'Harbor Bank' });
-    const lifecycle = screen.getByRole('region', { name: 'Correspondent decision' });
+    const lifecycle = within(openSettingsDialog()).getByRole('region', { name: 'Correspondent decision' });
     fireEvent.click(within(lifecycle).getByRole('button', { name: 'Review source decision' }));
     fireEvent.change(within(lifecycle).getByLabelText('Decision'), { target: { value: 'no_series_expected' } });
     fireEvent.change(within(lifecycle).getByLabelText('Review note'), { target: { value: 'No further statements' } });
@@ -164,7 +183,7 @@ describe('Correspondent workspace', () => {
     mocks.setDisposition.mockRejectedValue(new Error('Source or schedules changed since preview.'));
     renderWorkspace();
     await screen.findByRole('heading', { name: 'Harbor Bank' });
-    const lifecycle = screen.getByRole('region', { name: 'Correspondent decision' });
+    const lifecycle = within(openSettingsDialog()).getByRole('region', { name: 'Correspondent decision' });
     fireEvent.click(within(lifecycle).getByRole('button', { name: 'Review source decision' }));
     fireEvent.change(within(lifecycle).getByLabelText('Decision'), { target: { value: 'waiting_for_history' } });
     fireEvent.change(within(lifecycle).getByLabelText('Revisit date'), { target: { value: '2027-01-01' } });
@@ -182,7 +201,7 @@ describe('Correspondent workspace', () => {
     mocks.list.mockResolvedValue([stopped]);
     renderWorkspace();
     await screen.findByRole('heading', { name: 'Harbor Bank' });
-    const lifecycle = screen.getByRole('region', { name: 'Correspondent decision' });
+    const lifecycle = within(openSettingsDialog()).getByRole('region', { name: 'Correspondent decision' });
     fireEvent.click(within(lifecycle).getByRole('button', { name: 'Clear no-series decision' }));
     expect(within(lifecycle).getByText(/monitoring stays off/)).toBeInTheDocument();
     expect(mocks.reopen).not.toHaveBeenCalled();
@@ -321,14 +340,16 @@ describe('Correspondent workspace', () => {
     expect(within(attention).getAllByRole('link')[0]).toHaveAttribute('href', '/actions/9');
   });
 
-  it('keeps in-page shortcuts from navigating the hash router away', async () => {
+  it('keeps in-page shortcuts and decision review from navigating the hash router away', async () => {
     renderWorkspace();
     await screen.findByRole('heading', { name: 'Harbor Bank' });
     const scroll = vi.spyOn(window, 'scrollTo').mockImplementation(() => {});
     try {
       expect(fireEvent.click(screen.getByRole('link', { name: /Needs attention/ }))).toBe(false);
       expect(fireEvent.click(screen.getByRole('link', { name: 'Review correspondent' }))).toBe(false);
-      await waitFor(() => expect(scroll).toHaveBeenCalledTimes(2));
+      await waitFor(() => expect(scroll).toHaveBeenCalledTimes(1));
+      expect(screen.getByRole('dialog', { name: 'Correspondent settings' })).toBeInTheDocument();
+      expect(within(screen.getByRole('dialog', { name: 'Correspondent settings' })).getByRole('region', { name: 'Correspondent decision' })).toBeInTheDocument();
       expect(screen.getByRole('heading', { name: 'Harbor Bank' })).toBeInTheDocument();
     } finally {
       scroll.mockRestore();

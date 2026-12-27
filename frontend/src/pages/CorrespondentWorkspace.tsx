@@ -85,11 +85,13 @@ function scrollToSection(id: string, behavior: ScrollBehavior) {
   window.scrollTo({ top: window.scrollY + target.getBoundingClientRect().top - navHeight - 16, behavior });
 }
 
-function SettingsDialog({ source, onSaved, onReload, onClose }: {
+function SettingsDialog({ source, onSaved, onReload, onClose, onDecisionChanged, lifecycleMessage }: {
   source: DocumentSource;
   onSaved: (source: DocumentSource) => void;
   onReload: () => void;
   onClose: () => void;
+  onDecisionChanged: (source: DocumentSource, message: string) => void;
+  lifecycleMessage: string | null;
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
   const closeButton = useRef<HTMLButtonElement>(null);
@@ -105,7 +107,7 @@ function SettingsDialog({ source, onSaved, onReload, onClose }: {
       if (previous instanceof HTMLElement) previous.focus();
     };
   }, []);
-  return <dialog ref={dialog} className="correspondent-settings-dialog" aria-labelledby="correspondent-settings-title"
+  return <dialog id="correspondent-settings-dialog" ref={dialog} className="correspondent-settings-dialog" aria-labelledby="correspondent-settings-title"
     onCancel={(event) => { event.preventDefault(); if (!busy) onClose(); }}>
     <header className="correspondent-settings-dialog-header">
       <h2 id="correspondent-settings-title">Correspondent settings</h2>
@@ -113,6 +115,8 @@ function SettingsDialog({ source, onSaved, onReload, onClose }: {
     </header>
     <p className="correspondent-settings-dialog-hint">Closing discards unsaved changes. Uploaded icons and website lookup changes are saved immediately.</p>
     <CorrespondentSettings source={source} onSaved={onSaved} onReload={onReload} onBusyChange={setBusy} initialEditing />
+    <CorrespondentLifecycle source={source} onChanged={onDecisionChanged} />
+    {lifecycleMessage ? <p role="status" className="correspondents-notice">{lifecycleMessage}</p> : null}
   </dialog>;
 }
 
@@ -153,7 +157,12 @@ export default function CorrespondentWorkspace() {
   directoryParams.delete('section');
   const directoryQuery = directoryParams.toString();
   useEffect(() => {
-    if (loading || error || !loadedSourceId || (section !== 'decision' && section !== 'relationships')) return;
+    if (loading || error || !loadedSourceId) return;
+    if (section === 'decision') {
+      setSettingsOpen(true);
+      return;
+    }
+    if (section !== 'relationships') return;
     const frame = window.requestAnimationFrame(() => scrollToSection(`correspondent-${section}`, 'auto'));
     return () => window.cancelAnimationFrame(frame);
   }, [error, loadedSourceId, loading, section]);
@@ -311,7 +320,7 @@ export default function CorrespondentWorkspace() {
     ...urgentPayments.map((item) => paymentItem(item, true)),
     ...(source?.review_state === 'needs_review' ? [{
       id: 'correspondent', type: 'Correspondent',
-      content: <div className="correspondent-attention-line"><span>Correspondent review · {source.reopen_reasons.length ? source.reopen_reasons.map(humanize).join(', ') : 'Manual review'}</span><a href="#correspondent-decision" onClick={(event) => jumpTo(event, 'correspondent-decision')}>Review correspondent</a></div>,
+      content: <div className="correspondent-attention-line"><span>Correspondent review · {source.reopen_reasons.length ? source.reopen_reasons.map(humanize).join(', ') : 'Manual review'}</span><a href="#correspondent-settings-dialog" onClick={(event) => { event.preventDefault(); setSettingsOpen(true); }}>Review correspondent</a></div>,
     }] : []),
     ...reviewSchedules.map((item): AttentionItem => {
       const context = [item.migration_review_required ? 'Migration needs review' : null, item.schedule_review_required ? 'Needs schedule review' : null, item.schedule?.status === 'suggested' ? 'Suggested schedule' : null].filter(Boolean).join(' · ');
@@ -407,7 +416,7 @@ export default function CorrespondentWorkspace() {
             </div>
             <dl>
               <div><dt>Document matching</dt><dd>{matchingState?.sourceId !== sourceId ? 'Loading…' : matchingState.error ? 'Unavailable' : matchingAlgorithms[matchingState.settings?.matching_algorithm ?? -1] ?? 'Unknown'}</dd></div>
-              <div><dt className="correspondent-decision-label"><span>Series decision</span><a href="#correspondent-decision" onClick={(event) => jumpTo(event, 'correspondent-decision')}>Review series decision</a><a href="#correspondent-series" onClick={(event) => jumpTo(event, 'correspondent-series')}>View series</a></dt><dd>{source.disposition ? humanize(source.disposition) : 'No disposition recorded'}{source.review_state === 'needs_review' ? ' · Review needed' : ''}</dd></div>
+              <div><dt className="correspondent-decision-label"><span>Correspondent decision</span><a href="#correspondent-settings-dialog" onClick={(event) => { event.preventDefault(); setSettingsOpen(true); }}>Review correspondent decision</a><a href="#correspondent-series" onClick={(event) => jumpTo(event, 'correspondent-series')}>View series</a></dt><dd>{source.disposition ? humanize(source.disposition) : 'No disposition recorded'}{source.review_state === 'needs_review' ? ' · Review needed' : ''}</dd></div>
               <div><dt>Category</dt><dd>{source.category || 'Uncategorized'}</dd></div>
             </dl>
           </section>
@@ -445,11 +454,10 @@ export default function CorrespondentWorkspace() {
           </section>
         </aside>
       </div>
-      <section>
-        {lifecycleMessage ? <p role="status" className="correspondents-notice">{lifecycleMessage}</p> : null}
-        <CorrespondentLifecycle key={`lifecycle:${source.correspondent_id}`} source={source} onChanged={(updated, message) => { replaceSource(updated); setLifecycleMessage(message); retry(); }} />
-      </section>
-      {settingsOpen ? <SettingsDialog key={sourceId} source={source} onSaved={replaceSource} onReload={retry} onClose={() => { setSettingsOpen(false); setMatchingRevision((value) => value + 1); }} /> : null}
+      {settingsOpen ? <SettingsDialog key={sourceId} source={source} onSaved={replaceSource} onReload={retry}
+        onDecisionChanged={(updated, message) => { replaceSource(updated); setLifecycleMessage(message); retry(); }}
+        lifecycleMessage={lifecycleMessage}
+        onClose={() => { setSettingsOpen(false); setLifecycleMessage(null); setMatchingRevision((value) => value + 1); }} /> : null}
       {preview ? <SourceDocumentInspector document={preview} documents={orderedDocuments.some((document) => document.id === preview.id) ? orderedDocuments : [...orderedDocuments, preview]} onChange={setPreview} onClose={() => setPreview(null)} /> : null}
     </> : null}
   </div>;
