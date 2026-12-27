@@ -1,10 +1,10 @@
 import { IconPicker } from '@rsocko/icon-picker';
 import { parseIconValue } from '@rsocko/icon-picker/core';
 import '@rsocko/icon-picker/styles.css';
-import { Building2 } from 'lucide-react';
-import { DynamicIcon, iconNames } from 'lucide-react/dynamic';
+import { iconNames } from 'lucide-react/dynamic';
 import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
+import { CorrespondentIcon } from './CorrespondentIcon';
 import { ApiError, endpoints } from '../lib/api';
 import { correspondentTarget } from '../lib/routeTargets';
 import { matchingAlgorithms, type DocumentSource, type PaperlessCorrespondentSettings } from '../lib/documentSources';
@@ -15,18 +15,6 @@ import { useCorrespondentDecision } from './useCorrespondentDecision';
 
 type LocalDraft = { category: string; website: string; icon: string | null };
 type PaperlessDraft = Pick<PaperlessCorrespondentSettings, 'name' | 'match' | 'matching_algorithm' | 'is_insensitive'>;
-
-export function CorrespondentIcon({ value, correspondentId, revision }: { value?: string | null; correspondentId?: number; revision?: string }) {
-  if (value === 'upload' && correspondentId) return <img className="correspondent-uploaded-icon"
-    src={`/api/sources/${correspondentId}/custom-icon?revision=${encodeURIComponent(revision ?? '')}`} alt="" />;
-  const parsed = parseIconValue(value);
-  if (parsed?.source === 'lucide') {
-    const name = iconNames.find((item) => item === parsed.name);
-    if (name) return <DynamicIcon name={name} size={24} aria-hidden="true" />;
-  }
-  if (parsed?.source === 'emoji') return <span aria-hidden="true">{parsed.name}</span>;
-  return <Building2 size={24} aria-hidden="true" />;
-}
 
 function localDraft(source: DocumentSource): LocalDraft {
   return { category: source.category ?? '', website: source.website_url ?? '', icon: source.icon ?? null };

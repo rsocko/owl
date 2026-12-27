@@ -1,6 +1,7 @@
 import { useMemo, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { Button } from '../components/ui';
+import { CorrespondentIcon } from '../components/CorrespondentIcon';
 import { endpoints } from '../lib/api';
 import { correspondentTarget } from '../lib/routeTargets';
 import { formatDate, humanize, type CoverageOccurrence, type DocumentSeries } from '../lib/documentSources';
@@ -108,13 +109,14 @@ export default function Correspondents({ attention = false }: { attention?: bool
     && (!kind || series.kind === kind)
     && (!importance || series.schedule?.importance === importance));
   const attentionGroups = useMemo(() => {
-    const groups = new Map<string, { name: string; source: string; reviews: DocumentSeries[]; items: CoverageOccurrence[] }>();
+    const groups = new Map<string, { name: string; source: string; correspondent?: CorrespondentData['sources'][number]; reviews: DocumentSeries[]; items: CoverageOccurrence[] }>();
     if (!data) return [];
     const sources = data.sources;
     function getGroup(source: number, series: DocumentSeries | undefined, seriesId: string, fallbackName: string, fallbackSource?: string) {
       const key = `${source}:series:${seriesId}`;
       const current = groups.get(key) ?? {
         name: series?.name ?? fallbackName,
+        correspondent: sources.find((item) => item.correspondent_id === source),
         source: sources.find((item) => item.correspondent_id === source)?.current_name ?? fallbackSource ?? `Correspondent #${source}`,
         reviews: [], items: [],
       };
@@ -154,8 +156,8 @@ export default function Correspondents({ attention = false }: { attention?: bool
         <label>Importance<select value={importance} onChange={(event) => setFilter('importance', event.target.value)}><option value="">All importance</option><option value="critical">Critical</option><option value="important">Important</option><option value="routine">Routine</option></select></label>
       </div>
       <p className="correspondents-hint">Coverage uses the last 12 months and the current evaluation. Source decisions are hidden when filtering by kind or importance. Coverage-state filters show periods only. A series without a schedule is valid. Open a correspondent to review its suggested matches.</p>
-      {!show && !kind && !importance && reviews.length > 0 ? <section className="correspondents-group"><h2>Correspondent reviews</h2>{reviews.map((source) => <article key={source.correspondent_id} className="correspondents-row"><div><strong>{source.current_name}</strong><p>{source.reopen_reasons.length ? source.reopen_reasons.map(humanize).join(', ') : 'Manual review'}</p></div><Link to={correspondentLink(source.correspondent_id, 'decision')}>Review correspondent</Link></article>)}</section> : null}
-      {attentionGroups.map(([key, group]) => <section key={key} className="correspondents-group"><h2>{group.name} · {group.source}</h2>
+      {!show && !kind && !importance && reviews.length > 0 ? <section className="correspondents-group"><h2>Correspondent reviews</h2>{reviews.map((source) => <article key={source.correspondent_id} className="correspondents-row"><div><div className="correspondents-icon-line"><CorrespondentIcon value={source.icon} correspondentId={source.correspondent_id} revision={source.updated_at} /><strong>{source.current_name}</strong></div><p>{source.reopen_reasons.length ? source.reopen_reasons.map(humanize).join(', ') : 'Manual review'}</p></div><Link to={correspondentLink(source.correspondent_id, 'decision')}>Review correspondent</Link></article>)}</section> : null}
+      {attentionGroups.map(([key, group]) => <section key={key} className="correspondents-group"><h2 className="correspondents-attention-heading"><CorrespondentIcon value={group.correspondent?.icon} correspondentId={group.correspondent?.correspondent_id} revision={group.correspondent?.updated_at} /><span>{group.name} · {group.source}</span></h2>
         {group.reviews.map((series) => {
           const reason = [series.migration_review_required ? 'Migration needs review' : '', series.schedule_review_required ? 'Needs schedule review' : '', series.schedule?.status === 'suggested' ? 'Suggested schedule' : ''].filter(Boolean).join(' · ');
           return <article className="correspondents-row" key={`review:${series.id}`}><div><strong>{series.name}</strong><p>{reason}</p></div><Link to={scheduleLink(series.id)}>Review {series.name}</Link></article>;
@@ -188,7 +190,7 @@ export default function Correspondents({ attention = false }: { attention?: bool
           {sources.map((source) => {
           const sourceSeries = data.series.filter((item) => item.source_correspondent_id === source.correspondent_id);
           return <article className="correspondents-row correspondents-directory-row" key={source.correspondent_id} aria-label={source.current_name}>
-            <div className="correspondents-identity"><Link className="correspondents-name" to={correspondentLink(source.correspondent_id)}>{source.current_name}</Link>
+            <div className="correspondents-identity"><div className="correspondents-icon-line"><CorrespondentIcon value={source.icon} correspondentId={source.correspondent_id} revision={source.updated_at} /><Link className="correspondents-name" to={correspondentLink(source.correspondent_id)}>{source.current_name}</Link></div>
               <p>{source.category ?? 'Uncategorized'}</p>
               <p>{source.review_state === 'needs_review' ? <span className="correspondents-status review">Correspondent review needed</span> : humanize(source.disposition ?? 'reviewed')}</p>
             </div>

@@ -95,6 +95,25 @@ describe('Correspondents', () => {
     expect(correspondent).toHaveAttribute('href', '/correspondents-home/1?q=Harbor&sort=name&group=category&category=category%3AFinancial&show=review&activityDate=2026-10-01');
   });
 
+  it('shows saved correspondent icons in the directory and attention review entries', async () => {
+    mocks.list.mockResolvedValue([{ ...sources[0], icon: 'upload', updated_at: 'rev/1' }]);
+    render(<MemoryRouter><Correspondents /></MemoryRouter>);
+    const directoryRow = await screen.findByRole('article', { name: 'Harbor Bank' });
+    expect(directoryRow.querySelector('.correspondent-icon img')).toHaveAttribute(
+      'src', '/api/sources/1/custom-icon?revision=rev%2F1',
+    );
+
+    render(<MemoryRouter><Correspondents attention /></MemoryRouter>);
+    const reviewLink = await screen.findByRole('link', { name: 'Review correspondent' });
+    expect(reviewLink.closest('article')?.querySelector('.correspondent-icon img')).toHaveAttribute(
+      'src', '/api/sources/1/custom-icon?revision=rev%2F1',
+    );
+    const attentionHeading = screen.getByRole('heading', { name: 'Checking · Harbor Bank' });
+    expect(attentionHeading.querySelector('.correspondent-icon img')).toHaveAttribute(
+      'src', '/api/sources/1/custom-icon?revision=rev%2F1',
+    );
+  });
+
   it('keeps series settings reviewable and hides no-series-expected sources by default', async () => {
     render(<MemoryRouter><Correspondents /></MemoryRouter>);
     expect(await screen.findByText('Checking')).toBeInTheDocument();
