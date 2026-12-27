@@ -59,7 +59,7 @@ it('suggests and dismisses the calendar quarter containing the document date wit
     { id: 'q2', period_key: '2026-Q2', series_name: 'Quarterly', due_end: '2026-05-15', state: 'missing', period_document_ids: [] },
   ]);
   const { unmount } = render(<SeriesPeriodReview documentId={1} documentDate="2026-03-31" seriesId="s1" quarterlyDateSuggestion preselectSuggestion onCompare={() => {}} />);
-  expect(await screen.findByRole('radio', { name: /2026-Q1/ })).toBeChecked();
+  await waitFor(() => expect(screen.getByRole('radio', { name: /2026-Q1/ })).toBeChecked());
   expect(screen.getByRole('radio', { name: /2026-Q2/ })).not.toBeChecked();
   expect(confirm).not.toHaveBeenCalled();
   fireEvent.click(await screen.findByRole('button', { name: 'Dismiss 2026-Q1 suggestion' }));
@@ -402,7 +402,7 @@ it('preselects an eligible suggestion without assigning it', async () => {
   periods.mockResolvedValue([{ id: 'a', period_key: '2026-10', series_name: 'Monthly', due_end: '2026-10-31',
     state: 'missing', fulfilled_document_id: null, period_document_ids: [] }]);
   render(<SeriesPeriodReview documentId={1} documentDate="2026-10-14" seriesId="s1" preselectSuggestion onCompare={() => {}} />);
-  expect(await screen.findByRole('radio', { name: /2026-10/ })).toBeChecked();
+  await waitFor(() => expect(screen.getByRole('radio', { name: /2026-10/ })).toBeChecked());
   expect(await screen.findByRole('button', { name: 'Confirm period match' })).toBeEnabled();
   expect(screen.queryByRole('checkbox')).not.toBeInTheDocument();
   expect(confirm).not.toHaveBeenCalled();

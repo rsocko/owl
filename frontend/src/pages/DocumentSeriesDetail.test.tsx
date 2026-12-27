@@ -646,7 +646,7 @@ describe('DocumentSeriesDetail', () => {
     const rows = await screen.findByRole('list', { name: 'Period details' });
     fireEvent.click(await within(rows).findByRole('button', { name: 'Review suggestion for January checking statement, document 1' }));
     const dialog = await screen.findByRole('dialog', { name: 'Match document to period' });
-    expect(await within(dialog).findByRole('radio', { name: /2026-Q1/ })).toBeChecked();
+    await waitFor(() => expect(within(dialog).getByRole('radio', { name: /2026-Q1/ })).toBeChecked());
     expect(mocks.confirmPeriod).not.toHaveBeenCalled();
   });
 
