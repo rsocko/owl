@@ -4940,12 +4940,21 @@ def test_correspondent_metadata_is_local_validated_and_rejects_stale_updates(
             client.put("/api/sources/42/metadata", json={**payload, "website_url": url}).status_code
             == 422
         )
-    assert (
-        client.put(
-            "/api/sources/42/metadata", json={**payload, "icon": "https://example.test/icon.svg"}
-        ).status_code
-        == 422
-    )
+    for icon in (
+        "https://example.test/icon.svg",
+        "si:../github",
+        "mdi:home@#nothex",
+        "dash:nextcloud@#3b82f6",
+    ):
+        assert (
+            client.put("/api/sources/42/metadata", json={**payload, "icon": icon}).status_code
+            == 422
+        )
+    for icon in ("si:github@#3b82f6", "mdi:home", "ph:house", "dash:nextcloud"):
+        payload.update(icon=icon, expected_updated_at=saved.json()["updated_at"])
+        saved = client.put("/api/sources/42/metadata", json=payload)
+        assert saved.status_code == 200
+        assert client.get("/api/sources/42").json()["icon"] == icon
     assert not mock_paperless.mock_calls
 
 

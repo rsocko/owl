@@ -249,13 +249,17 @@ class SourceMetadataUpdate(ContractModel):
             return None
         if value == "upload":
             return value
-        if re.fullmatch(r"lucide:[a-z0-9]+(?:-[a-z0-9]+)*", value):
+        if re.fullmatch(
+            r"(?:lucide|mdi|ph|si):[a-zA-Z0-9][a-zA-Z0-9._-]*(?:@#[0-9a-fA-F]{6})?", value
+        ):
+            return value
+        if re.fullmatch(r"dash:[a-zA-Z0-9][a-zA-Z0-9._-]*", value):
             return value
         if any(ord(char) > 127 for char in value) and all(
             (ord(char) > 127 and not char.isspace()) or char in "0123456789#*" for char in value
         ):
             return value
-        raise ValueError("Choose a Lucide icon or emoji.")
+        raise ValueError("Choose an icon from a supported provider or an emoji.")
 
 
 class WebsiteLookupSettingUpdate(ContractModel):

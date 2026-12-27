@@ -46,6 +46,9 @@ export function RelatedDocumentDetails({
       {formattedAmount !== null ? <span><span className="related-field-label">Amount</span>
         {formattedAmount}
         {check('Amount', currencyMatches && amount !== null && ((currentAmount !== null && amount === currentAmount) || reasons.includes('amount_match')))}
+        {reasons.includes('amount_close') && !reasons.includes('amount_match')
+          ? <span className="related-field-label">Similar amount</span>
+          : null}
       </span> : null}
       <span><span className="related-field-label">{!document.document_date && document.created ? 'Created date' : 'Date'}</span>
         {day === null ? 'Date unavailable' : new Date(day).toLocaleDateString(undefined, { timeZone: 'UTC' })}

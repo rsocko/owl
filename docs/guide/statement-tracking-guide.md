@@ -336,11 +336,14 @@ Correspondent settings combine OWL's category, website, and icon with
 Paperless's name and automatic-matching settings. Paperless changes require
 write access and a fresh settings revision; another writer can still change
 Paperless between OWL's check and the update. If a save cannot be confirmed,
-reload the affected settings before trying again. The icon picker contacts
-public providers only after you choose to continue; do not enter private data
-in its search. OWL supports Lucide icons, emoji, and uploaded PNG, JPEG, or
-WebP images up to 1 MB. Uploading an icon saves it immediately; other settings
-remain drafts until saved. Website metadata lookup is off by default and can
+reload the affected settings before trying again. **Choose icon** opens the
+picker directly. Search can send terms to public icon providers; do not enter
+private data. Select a preset color or use the theme color for icons that
+support tinting. Emoji and Dashboard Icons retain their original colors.
+Selected icons and colors are applied when you save settings. PNG, JPEG, or
+WebP images up to 1 MB can also be uploaded. Uploading an icon saves it
+immediately; other settings remain drafts until saved.
+Website metadata lookup is off by default and can
 be enabled in correspondent settings. When enabled, saving or changing a website
 may start a lookup; you can also run one manually. Lookup contacts the public
 website and any advertised icon provider. Review and explicitly apply suggested

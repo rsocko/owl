@@ -1,11 +1,11 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import CorrespondentSettings from './CorrespondentSettings';
 import type { DocumentSource } from '../lib/documentSources';
 
 const mocks = vi.hoisted(() => ({ read: vi.fn(), update: vi.fn(), metadata: vi.fn(), upload: vi.fn(), get: vi.fn(), websiteSettings: vi.fn(), setWebsiteSettings: vi.fn(), website: vi.fn(), startWebsite: vi.fn(), applyWebsite: vi.fn() }));
-vi.mock('@rsocko/icon-picker', () => ({ IconPicker: () => <div>External picker loaded</div> }));
+const githubIconUrl = 'https://cdn.jsdelivr.net/npm/simple-icons@v16/icons/github.svg';
 vi.mock('../lib/api', () => ({
   ApiError: class extends Error {
     status: number;
@@ -50,6 +50,18 @@ beforeEach(() => {
   mocks.applyWebsite.mockReset().mockResolvedValue({ ...source, icon: 'upload' });
 });
 
+afterEach(() => vi.unstubAllGlobals());
+
+function openIconPicker() {
+  vi.stubGlobal('fetch', vi.fn(async (url: string) => Response.json(
+    url.includes('simple-icons') ? ['github'] : url.includes('iconify') ? { icons: {} } : ['nextcloud'],
+  )));
+  const trigger = screen.getByRole('button', { name: 'Choose icon' });
+  trigger.focus();
+  fireEvent.click(trigger);
+  return { trigger, dialog: screen.getByRole('dialog', { name: 'Choose an icon' }) };
+}
+
 describe('Correspondent settings', () => {
   it('reviews website suggestions without replacing an existing icon', async () => {
     mocks.website.mockResolvedValue({ id: 'lookup', website_url: 'https://example.com', status: 'ready', site_title: 'Example', category: 'Finance', has_icon: true, warning: null, error: null });
@@ -69,14 +81,40 @@ describe('Correspondent settings', () => {
     expect(await screen.findByRole('button', { name: 'Use website icon' })).toBeDisabled();
     expect(screen.getByText('Your existing icon will not be replaced.')).toBeInTheDocument();
   });
-  it('only mounts the external picker after informed consent', async () => {
-    renderSettings();
+  it('opens directly and saves a brand icon with the chosen color', async () => {
+    const { container } = renderSettings();
     await edit();
-    fireEvent.click(screen.getByRole('button', { name: 'Choose icon' }));
-    expect(screen.getByText(/do not enter correspondent names or private data/)).toBeInTheDocument();
-    expect(screen.queryByText('External picker loaded')).not.toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: 'Continue to external icon picker' }));
-    expect(screen.getByText('External picker loaded')).toBeInTheDocument();
+    const { trigger, dialog } = openIconPicker();
+    const picker = within(dialog);
+    expect(dialog).toHaveAccessibleDescription(/do not enter private data/i);
+    fireEvent.click(picker.getByRole('button', { name: 'Brands' }));
+    fireEvent.change(picker.getByRole('searchbox'), { target: { value: 'github' } });
+    fireEvent.click(picker.getByRole('button', { name: 'Set icon color to #3b82f6' }));
+    const brand = await picker.findByRole('button', { name: 'Select si:github' });
+    const brandImage = brand.querySelector('img')!;
+    fireEvent.error(brandImage);
+    expect(brandImage).toHaveAttribute('src', githubIconUrl);
+    fireEvent.click(brand);
+    expect(dialog).not.toBeInTheDocument();
+    expect(trigger).toHaveFocus();
+    expect(container.querySelector('.correspondent-icon-choice img')).toHaveAttribute('src', githubIconUrl);
+    expect(container.querySelector('.correspondent-brand-icon')).toHaveStyle({ color: 'rgb(59, 130, 246)' });
+    expect(mocks.metadata).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Save settings' }));
+    await waitFor(() => expect(mocks.metadata).toHaveBeenCalledWith(7, expect.objectContaining({ icon: 'si:github@#3b82f6' })));
+  });
+
+  it('restores the saved color and can reset it without choosing a new icon', async () => {
+    renderSettings({ ...source, icon: 'mdi:home@#3b82f6' });
+    await edit();
+    const { dialog } = openIconPicker();
+    const picker = within(dialog);
+    expect(picker.getByRole('button', { name: 'Set icon color to #3b82f6' })).toHaveAttribute('aria-pressed', 'true');
+    fireEvent.click(picker.getByRole('button', { name: 'Use theme color' }));
+    fireEvent.click(picker.getByRole('button', { name: 'Close' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Save settings' }));
+    await waitFor(() => expect(mocks.metadata).toHaveBeenCalledWith(7, expect.objectContaining({ icon: 'mdi:home' })));
   });
 
   it('saves an uploaded icon separately while retaining other draft changes', async () => {
