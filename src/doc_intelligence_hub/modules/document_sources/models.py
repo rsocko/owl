@@ -495,6 +495,13 @@ class SeriesPolicyApply(ContractModel):
     operations: list[SeriesSelectedPolicyOperation] = Field(min_length=1, max_length=100)
 
 
+class SeriesPolicyUndo(ContractModel):
+    actor: str = Field(default="user", min_length=1, max_length=64)
+    reason: str = Field(min_length=1, max_length=200)
+    preview_id: str = Field(min_length=64, max_length=64, pattern=r"^[a-f0-9]{64}$")
+    operation: SeriesPolicyOperation
+
+
 class SeriesPolicyApplyResponse(ContractModel):
     series_id: str
     results: list[PolicyOperationResult]
@@ -671,9 +678,9 @@ class SourceSeriesAnalysisResult(CorrespondentAnalysisResult):
 
 
 class DocumentExpectationPolicy(ContractModel):
-    name: str = Field(min_length=1, max_length=200)
     expectation_mode: ExpectationMode
     status: ExpectationStatus = "suggested"
+    document_type_id: int | None = Field(default=None, gt=0)
     cadence: Cadence | None = None
     covered_period_convention: Literal["start_date", "end_date", "ask_me"] | None = None
     importance: ExpectationImportance = "routine"
@@ -728,8 +735,6 @@ class DocumentExpectationCreate(DocumentExpectationPolicy):
 
 
 class DocumentExpectationUpdate(ContractModel):
-    name: str | None = Field(default=None, min_length=1, max_length=200)
-    series_id: str | None = Field(default=None, min_length=1, max_length=64)
     expectation_mode: ExpectationMode | None = None
     status: ExpectationStatus | None = None
     cadence: Cadence | None = None
@@ -750,6 +755,7 @@ class DocumentExpectationUpdate(ContractModel):
 
 class DocumentExpectation(DocumentExpectationCreate):
     id: str
+    name: str
     created_at: datetime
     updated_at: datetime
     schedule_review_required: bool = False
@@ -771,13 +777,10 @@ class GuidedSeriesSetup(ContractModel):
     request_id: str = Field(min_length=1, max_length=128)
     series: DocumentSeriesCreate
     expectation: DocumentExpectationPolicy | None = None
-    standalone_expectation_id: str | None = Field(default=None, min_length=1, max_length=64)
     disposition: Literal["expectations_configured"] | None = None
 
     @model_validator(mode="after")
     def validate_supported_monitoring(self) -> GuidedSeriesSetup:
-        if self.expectation is not None and self.standalone_expectation_id is not None:
-            raise ValueError("expectation and standalone_expectation_id are mutually exclusive")
         policy = self.expectation
         if policy and policy.monitoring_mode != "none" and policy.cadence:
             if policy.cadence.grace_period_days and policy.grace_period_days:
@@ -809,10 +812,6 @@ class SeriesSetupRequest(ContractModel):
 
 class SeriesSetupResult(ContractModel):
     series: DocumentSeries
-
-
-class AttachStandaloneExpectation(ContractModel):
-    expectation_id: str = Field(min_length=1, max_length=64)
 
 
 class ExternalSignalRelationshipUpdate(ContractModel):
@@ -861,7 +860,7 @@ class SeriesCoverageOccurrence(ContractModel):
     series_id: str
     source_correspondent_id: int
     source_name: str
-    schedule_name: str
+    series_name: str
     kind: DocumentKind
     period_key: str
     due_start: date
@@ -880,8 +879,7 @@ class SeriesCoverageOccurrence(ContractModel):
 
 
 class CoverageOccurrence(SeriesCoverageOccurrence):
-    expectation_id: str
-    expectation_name: str
+    expectation_id: str = Field(exclude=True)
 
 
 class SeriesCoveragePeriodReview(SeriesCoverageOccurrence):
@@ -889,8 +887,7 @@ class SeriesCoveragePeriodReview(SeriesCoverageOccurrence):
 
 
 class CoveragePeriodReview(SeriesCoveragePeriodReview):
-    expectation_id: str
-    expectation_name: str
+    pass
 
 
 class CoverageEvaluationRequest(ContractModel):

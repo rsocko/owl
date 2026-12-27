@@ -99,7 +99,7 @@ export default function Correspondents({ attention = false }: { attention?: bool
     .filter((item) => !sourceId || String(item.source_correspondent_id) === sourceId)
     .filter((item) => !kind || item.kind === kind)
     .filter((item) => !importance || item.importance === importance)
-    .sort((a, b) => a.source_name.localeCompare(b.source_name) || a.schedule_name.localeCompare(b.schedule_name) || a.due_end.localeCompare(b.due_end)),
+    .sort((a, b) => a.source_name.localeCompare(b.source_name) || a.series_name.localeCompare(b.series_name) || a.due_end.localeCompare(b.due_end)),
   [data, show, sourceId, kind, importance]);
   const reviews = (data?.sources ?? []).filter((source) => source.review_state === 'needs_review' && (!sourceId || String(source.correspondent_id) === sourceId));
   const setupReviews = (data?.series ?? []).filter((series) =>
@@ -126,7 +126,7 @@ export default function Correspondents({ attention = false }: { attention?: bool
     }
     for (const item of visibleOccurrences) {
       const linked = data.series.find((candidate) => candidate.id === item.series_id && candidate.source_correspondent_id === item.source_correspondent_id);
-      getGroup(item.source_correspondent_id, linked, item.series_id, item.schedule_name, item.source_name).items.push(item);
+      getGroup(item.source_correspondent_id, linked, item.series_id, item.series_name, item.source_name).items.push(item);
     }
     return Array.from(groups.entries()).sort(([, a], [, b]) => a.source.localeCompare(b.source) || a.name.localeCompare(b.name));
   }, [data, visibleOccurrences, show, setupReviews]);
@@ -161,9 +161,9 @@ export default function Correspondents({ attention = false }: { attention?: bool
           return <article className="correspondents-row" key={`review:${series.id}`}><div><strong>{series.name}</strong><p>{reason}</p></div><Link to={scheduleLink(series.id)}>Review {series.name}</Link></article>;
         })}
         {group.items.map((item) => {
-        const linked = data.series.some((candidate) => candidate.id === item.series_id && candidate.source_correspondent_id === item.source_correspondent_id);
+        const linked = data.series.find((candidate) => candidate.id === item.series_id && candidate.source_correspondent_id === item.source_correspondent_id);
         return <article key={item.id} className="correspondents-row">
-          <div><strong>{item.schedule_name}</strong><p>{linked ? 'Schedule' : 'Linked series unavailable'}</p>
+          <div><strong>{linked?.name ?? item.series_name}</strong><p>{linked ? 'Series' : 'Linked series unavailable'}</p>
             <p>{item.period_key} · {formatDate(item.due_start)} – {formatDate(item.due_end)} · {humanize(item.kind)} · {humanize(item.importance)}</p></div>
           <div><span className={`correspondents-status ${item.state}`}>{humanize(item.state)}</span>{item.confirmed_by_user ? <p>Confirmed by you{item.confirmation_review_required ? ' · Evidence changed; review needed' : ''}</p> : null}{item.pending_document_id && item.state !== 'unverified' ? <p>Unverified proposal: Paperless #{item.pending_document_id}</p> : null}<p><Link to={`/coverage?occurrence=${encodeURIComponent(item.id)}`}>Inspect coverage</Link></p></div>
         </article>;
@@ -197,7 +197,7 @@ export default function Correspondents({ attention = false }: { attention?: bool
                 const periods = data.occurrences.filter((item) => item.series_id === series.id);
                 return <div className="correspondents-series" key={series.id}><Link className="correspondents-series-name" to={`/coverage/series/${encodeURIComponent(series.id)}`}>{series.name}</Link>
                   <div className="correspondents-series-health">{seriesHealth(source, series, periods, coverageError).map((label) => <span className={`correspondents-status ${label.tone}`} key={label.text}>{label.text}</span>)}</div>
-                  {series.schedule ? <p className="correspondents-schedule-summary">{series.schedule.name !== series.name ? `${series.schedule.name} · ` : ''}{humanize(series.schedule.status)}</p> : null}
+                  {series.schedule ? <p className="correspondents-schedule-summary">{humanize(series.schedule.status)}</p> : null}
                   <Link className="correspondents-schedule-link" aria-label={`${series.schedule ? 'Review series settings' : 'Configure schedule'} for ${series.name}`} to={scheduleLink(series.id)}>{series.schedule ? 'Review series settings' : 'Configure schedule'}</Link></div>;
               })}
               {!sourceSeries.length ? <p>No reviewed series</p> : null}

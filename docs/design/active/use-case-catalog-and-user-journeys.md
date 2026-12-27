@@ -397,9 +397,9 @@ provider/account context, dates, amounts, match factors, relationship direction,
 confidence, alternatives, current lifecycle, coverage or balance differences,
 and provenance for external payment evidence.
 
-**Current entry points:** `/eob`, `/orphans`, `/statements`,
-`/statements/:seriesId`, action relationship views, payment checks, and Needs
-Review.
+**Current entry points:** `/eob`, `/orphans`, `/coverage`,
+`/coverage/series/:seriesId`, action relationship views, payment checks, and
+Needs Review.
 
 **Relationship patterns:**
 

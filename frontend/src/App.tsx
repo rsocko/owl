@@ -13,7 +13,6 @@ import Correspondents from './pages/Correspondents';
 import CorrespondentWorkspace from './pages/CorrespondentWorkspace';
 import CorrespondentRelationships from './pages/CorrespondentRelationships';
 import TyrionRelationships from './pages/TyrionRelationships';
-import ExpectationSetup from './pages/ExpectationSetup';
 import GuidedSeriesSetup from './pages/GuidedSeriesSetup';
 import SeriesSettings from './pages/SeriesSettings';
 import EobWorkspace from './pages/EobWorkspace';
@@ -37,7 +36,7 @@ import OcrFocusInspectorPage from './pages/OcrFocusInspectorPage';
 import { endpoints } from './lib/api';
 import { canonicalActionTarget, type CanonicalActionLocation } from './lib/canonicalAction';
 import { legacyOcrQueueTarget } from './lib/ocrNavigation';
-import { legacySourceTarget, schedulePolicyTarget } from './lib/routeTargets';
+import { legacySourceTarget } from './lib/routeTargets';
 import { WorkspaceNavigationProvider } from './components/document-workspace/WorkspaceNavigationGuard';
 import { CurrencySettingsProvider } from './components/CurrencySettings';
 
@@ -60,12 +59,6 @@ function LegacySourceRedirect() {
   const { correspondentId } = useParams();
   const { search } = useLocation();
   return <Navigate to={legacySourceTarget(correspondentId, search)} replace />;
-}
-
-function LegacyScheduleRedirect() {
-  const { correspondentId = '' } = useParams();
-  const { search } = useLocation();
-  return <Navigate to={schedulePolicyTarget(correspondentId, search)} replace />;
 }
 
 function LegacyInboxRedirect() {
@@ -126,18 +119,14 @@ function AppShell() {
             <Route path="/coverage/series/:seriesId" element={<DocumentSeriesDetail />} />
             <Route path="/coverage/series/:seriesId/settings" element={<SeriesSettings />} />
             <Route path="/statements" element={<LegacyStatementsRedirect />} />
-            <Route path="/statements/:seriesId" element={<LegacyStatementSeriesRedirect />} />
             <Route path="/sources" element={<LegacySourceRedirect />} />
             <Route path="/sources/:correspondentId" element={<LegacySourceRedirect />} />
-            <Route path="/sources/:correspondentId/expectations/new" element={<LegacyScheduleRedirect />} />
             <Route path="/correspondents-home" element={<Correspondents />} />
             <Route path="/correspondents-home/:correspondentId" element={<CorrespondentWorkspace />} />
             <Route path="/correspondents-home/:correspondentId/relationships" element={<CorrespondentRelationships />} />
-            <Route path="/correspondents-home/:correspondentId/schedule-policy" element={<ExpectationSetup />} />
             <Route path="/tyrion-relationships" element={<TyrionRelationships />} />
             <Route path="/attention" element={<Correspondents attention />} />
             <Route path="/sources/:correspondentId/series/new" element={<GuidedSeriesSetup />} />
-            <Route path="/sources/:correspondentId/series/review/:expectationId" element={<LegacySourceRedirect />} />
             <Route path="/correspondents" element={<LegacySourceRedirect />} />
             <Route path="/correspondents/:correspondentId" element={<LegacySourceRedirect />} />
             <Route path="/eob" element={<EobWorkspace />} />
@@ -189,11 +178,6 @@ const router = createHashRouter([{ path: '*', element: <AppShell /> }]);
 
 function App() {
   return <RouterProvider router={router} />;
-}
-
-export function LegacyStatementSeriesRedirect() {
-  const { seriesId } = useParams();
-  return <Navigate to={`/coverage/series/${encodeURIComponent(seriesId ?? '')}`} replace />;
 }
 
 export default App;

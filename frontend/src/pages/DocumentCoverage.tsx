@@ -144,7 +144,7 @@ export default function DocumentCoverage() {
     .filter((item) => !kindFilter || item.kind === kindFilter)
     .filter((item) => !importanceFilter || item.importance === importanceFilter)
     .filter((item) => !sourceFilter || item.source_name === sourceFilter)
-    .filter((item) => !search.trim() || [item.source_name, item.schedule_name, item.kind, item.period_key].some((value) => value.toLowerCase().includes(search.trim().toLowerCase())))
+    .filter((item) => !search.trim() || [item.source_name, item.series_name, item.kind, item.period_key].some((value) => value.toLowerCase().includes(search.trim().toLowerCase())))
     .sort((left, right) => {
       const state = STATE_ORDER.indexOf(left.state) - STATE_ORDER.indexOf(right.state);
       return state || left.due_end.localeCompare(right.due_end);
@@ -254,7 +254,7 @@ export default function DocumentCoverage() {
         {!loading && !error && visible.length === 0 ? <div className="coverage-state-panel"><strong>No occurrences match these filters</strong><span>Clear a filter or manage source expectations to change what Coverage evaluates.</span></div> : null}
         {!loading && !error ? visible.map((item) => (
           <button type="button" className="coverage-row" key={item.id} onClick={() => setSelected(item)}>
-            <span className="coverage-row-title"><strong>{item.source_name}</strong><span>{item.schedule_name} · {humanize(item.kind)} · {humanize(item.importance)}</span></span>
+            <span className="coverage-row-title"><strong>{item.source_name}</strong><span>{item.series_name} · {humanize(item.kind)} · {humanize(item.importance)}</span></span>
             <span><strong>{formatDate(item.due_start)} – {formatDate(item.due_end)}</strong><small>{item.period_key}{item.grace_extended_until ? ` · extended to ${formatDate(item.grace_extended_until)}` : ''}</small></span>
             <span className={`coverage-status ${item.state}`}><StateIcon state={item.state} />{stateLabel(item.state)}</span>
             <span><strong>{item.fulfilled_document_id ? `Paperless #${item.fulfilled_document_id}` : item.pending_document_id ? `Unverified: Paperless #${item.pending_document_id}` : 'No qualifying document'}</strong><small>{item.confirmed_by_user ? `Confirmed by you${item.confirmation_review_required ? ' · Evidence changed; review needed' : ''}` : item.fulfilled_document_id && item.pending_document_id ? `Unverified proposal: Paperless #${item.pending_document_id}` : item.fulfilled_at ? formatDate(item.fulfilled_at) : 'Inspect evidence and recovery options'}</small>{item.confirmed_by_user && item.pending_document_id ? <small>Unverified proposal: Paperless #{item.pending_document_id}</small> : null}</span>

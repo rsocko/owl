@@ -7,15 +7,21 @@ vi.mock('../../lib/api', () => ({ endpoints: { coverage: { seriesPeriods: period
 
 beforeEach(() => {
   periods.mockReset().mockResolvedValue([{
-    id: 'period-1', period_key: '2026-10', series_id: 's1', schedule_name: 'Monthly bill', due_end: '2026-10-31', state: 'fulfilled',
+    id: 'period-1', period_key: '2026-10', series_id: 's1', series_name: 'Monthly bill', due_end: '2026-10-31', state: 'fulfilled',
     fulfilled_document_id: 7, period_document_ids: [7],
   }]);
   confirm.mockReset().mockResolvedValue({
-    id: 'period-1', period_key: '2026-10', schedule_name: 'Monthly bill',
+    id: 'period-1', period_key: '2026-10', series_name: 'Monthly bill',
     fulfilled_document_id: 7,
   });
   recognition.mockReset().mockResolvedValue({ conflicts: [], unverified: ['covered_period'] });
 });
+
+async function confirmDocuments(...ids: number[]) {
+  for (const id of ids) {
+    fireEvent.click(await screen.findByLabelText(`I confirm document #${id} for this series and period`));
+  }
+}
 
 it('requires an explicit primary for an occupied period and keeps both documents', async () => {
   const compare = vi.fn();
@@ -27,6 +33,7 @@ it('requires an explicit primary for an occupied period and keeps both documents
   fireEvent.click(screen.getByRole('button', { name: 'Compare document #7' }));
   expect(compare).toHaveBeenCalledWith(7, '2026-10');
   fireEvent.click(screen.getByLabelText('Keep document #7 as primary'));
+  await confirmDocuments(1, 7);
   fireEvent.click(await screen.findByRole('button', { name: 'Confirm period match' }));
   await waitFor(() => expect(confirm).toHaveBeenCalledWith('period-1', 1, 7, 7, [7],
     { 1: { conflicts: [], unverified: ['covered_period'] }, 7: { conflicts: [], unverified: ['covered_period'] } },
@@ -36,7 +43,7 @@ it('requires an explicit primary for an occupied period and keeps both documents
 
 it('requires choosing a primary when older overlapping documents have none', async () => {
   periods.mockResolvedValue([{
-    id: 'period-1', period_key: '2026-10', series_id: 's1', schedule_name: 'Monthly bill', due_end: '2026-10-31', state: 'missing',
+    id: 'period-1', period_key: '2026-10', series_id: 's1', series_name: 'Monthly bill', due_end: '2026-10-31', state: 'missing',
     fulfilled_document_id: null, period_document_ids: [1, 7, 8],
   }]);
   render(<SeriesPeriodReview documentId={1} documentDate="2026-10-14" seriesId="s1"
@@ -44,6 +51,7 @@ it('requires choosing a primary when older overlapping documents have none', asy
   fireEvent.click(await screen.findByRole('radio', { name: /2026-10/ }));
   expect(screen.queryByRole('button', { name: 'Confirm period match' })).not.toBeInTheDocument();
   fireEvent.click(screen.getByLabelText('Make document #8 primary'));
+  await confirmDocuments(1, 8);
   fireEvent.click(await screen.findByRole('button', { name: 'Confirm period match' }));
   await waitFor(() => expect(confirm).toHaveBeenCalledWith('period-1', 1, 8, null, [1, 7, 8], expect.any(Object), expect.any(Object)));
 });
@@ -54,6 +62,7 @@ it('surfaces conflicting updates without reporting success', async () => {
     onCheckDuplicates={() => {}} onCompare={() => {}} />);
   fireEvent.click(await screen.findByRole('radio', { name: /2026-10/ }));
   fireEvent.click(screen.getByLabelText('Make this document primary'));
+  await confirmDocuments(1);
   fireEvent.click(await screen.findByRole('button', { name: 'Confirm period match' }));
   expect(await screen.findByRole('alert')).toHaveTextContent('Period changed');
   expect(screen.queryByText(/Period confirmed/)).not.toBeInTheDocument();
@@ -63,7 +72,7 @@ it('navigates periods without selecting one or offering a schedule selector', as
   periods.mockResolvedValue([
     ...Array.from({ length: 8 }, (_, index) => ({
       id: `p${index}`, period_key: `2026-0${index + 1}`, series_id: 's1',
-      schedule_name: 'Monthly bill', due_end: `2026-0${index + 1}-28`,
+      series_name: 'Monthly bill', due_end: `2026-0${index + 1}-28`,
       state: 'missing', period_document_ids: [], fulfilled_document_id: null,
     })),
   ]);
@@ -95,6 +104,7 @@ it('requires explicit acknowledgment for each document conflict', async () => {
   await screen.findByLabelText('Override these conflicts for document #1');
   expect(screen.getByRole('button', { name: 'Confirm period match' })).toBeDisabled();
   fireEvent.click(screen.getByLabelText('Override these conflicts for document #1'));
+  await confirmDocuments(1);
   fireEvent.click(screen.getByRole('button', { name: 'Confirm period match' }));
   await waitFor(() => expect(confirm).toHaveBeenCalled());
 });
@@ -109,6 +119,7 @@ it('requires conflict acknowledgment for both the new document and an existing p
   fireEvent.click(await screen.findByLabelText('Override these conflicts for document #1'));
   expect(screen.getByRole('button', { name: 'Confirm period match' })).toBeDisabled();
   fireEvent.click(screen.getByLabelText('Override these conflicts for document #7'));
+  await confirmDocuments(1, 7);
   fireEvent.click(screen.getByRole('button', { name: 'Confirm period match' }));
   await waitFor(() => expect(confirm).toHaveBeenCalled());
 });
@@ -117,8 +128,8 @@ it('ignores stale evidence when the selected period changes', async () => {
   let resolveFirst!: (value: { conflicts: never[]; unverified: string[] }) => void;
   const firstReview = new Promise<{ conflicts: never[]; unverified: string[] }>((resolve) => { resolveFirst = resolve; });
   periods.mockResolvedValue([
-    { id: 'a', period_key: '2026-10', schedule_name: 'Monthly', due_end: '2026-10-31', state: 'missing', fulfilled_document_id: null, period_document_ids: [] },
-    { id: 'b', period_key: '2026-11', schedule_name: 'Monthly', due_end: '2026-11-30', state: 'missing', fulfilled_document_id: null, period_document_ids: [] },
+    { id: 'a', period_key: '2026-10', series_name: 'Monthly', due_end: '2026-10-31', state: 'missing', fulfilled_document_id: null, period_document_ids: [] },
+    { id: 'b', period_key: '2026-11', series_name: 'Monthly', due_end: '2026-11-30', state: 'missing', fulfilled_document_id: null, period_document_ids: [] },
   ]);
   recognition.mockImplementation((id: string) => id === 'a'
     ? firstReview : Promise.resolve({ conflicts: [], unverified: ['document_type'] }));
@@ -129,6 +140,7 @@ it('ignores stale evidence when the selected period changes', async () => {
   expect(await screen.findByText(/Not automatically verified: Document Type/)).toBeInTheDocument();
   await act(async () => { resolveFirst({ conflicts: [], unverified: ['covered_period'] }); await firstReview; });
   expect(screen.queryByText(/Not automatically verified: Covered Period/)).not.toBeInTheDocument();
+  await confirmDocuments(1);
   fireEvent.click(screen.getByRole('button', { name: 'Confirm period match' }));
   await waitFor(() => expect(confirm).toHaveBeenCalledWith('b', 1, 1, null, [], expect.any(Object), expect.any(Object)));
 });
@@ -136,24 +148,27 @@ it('ignores stale evidence when the selected period changes', async () => {
 it('allows retrying failed evidence before confirming', async () => {
   recognition.mockRejectedValueOnce(new Error('Evidence unavailable'))
     .mockResolvedValue({ conflicts: [], unverified: ['covered_period'] });
-  periods.mockResolvedValue([{ id: 'a', period_key: '2026-10', schedule_name: 'Monthly', due_end: '2026-10-31',
+  periods.mockResolvedValue([{ id: 'a', period_key: '2026-10', series_name: 'Monthly', due_end: '2026-10-31',
     state: 'missing', fulfilled_document_id: null, period_document_ids: [] }]);
   render(<SeriesPeriodReview documentId={1} documentDate="2026-10-14" seriesId="s1" onCompare={() => {}} />);
   fireEvent.click(await screen.findByRole('radio', { name: /2026-10/ }));
   expect(await screen.findByRole('alert')).toHaveTextContent('Evidence unavailable');
   expect(confirm).not.toHaveBeenCalled();
   fireEvent.click(screen.getByRole('button', { name: 'Retry evidence' }));
-  expect(await screen.findByRole('button', { name: 'Confirm period match' })).toBeEnabled();
+  await screen.findByLabelText('I confirm document #1 for this series and period');
+  expect(screen.getByRole('button', { name: 'Confirm period match' })).toBeDisabled();
+  await confirmDocuments(1);
+  expect(screen.getByRole('button', { name: 'Confirm period match' })).toBeEnabled();
   expect(confirm).not.toHaveBeenCalled();
 });
 
 it('shows date-based suggestions and period states without assigning a period', async () => {
   periods.mockResolvedValue([
-    { id: 'oct', period_key: '2026-10', series_id: 'e1', schedule_name: 'Monthly bill',
+    { id: 'oct', period_key: '2026-10', series_id: 'e1', series_name: 'Monthly bill',
       due_end: '2026-10-31', state: 'fulfilled', fulfilled_document_id: 7, period_document_ids: [7] },
-    { id: 'nov', period_key: '2026-11', series_id: 'e1', schedule_name: 'Monthly bill',
+    { id: 'nov', period_key: '2026-11', series_id: 'e1', series_name: 'Monthly bill',
       due_end: '2026-11-30', state: 'missing', fulfilled_document_id: null, period_document_ids: [] },
-    { id: 'dec', period_key: '2026-12', series_id: 'e1', schedule_name: 'Monthly bill',
+    { id: 'dec', period_key: '2026-12', series_id: 'e1', series_name: 'Monthly bill',
       due_end: '2026-12-31', state: 'upcoming', fulfilled_document_id: null, period_document_ids: [] },
   ]);
   render(<SeriesPeriodReview documentId={1} documentDate="2026-11-27" seriesId="s1"
@@ -168,7 +183,7 @@ it('shows date-based suggestions and period states without assigning a period', 
 
 it('shows a candidate series timeline without allowing a period selection', async () => {
   periods.mockResolvedValue([{
-    id: 'nov', period_key: '2026-11', series_id: 'e1', schedule_name: 'Monthly bill',
+    id: 'nov', period_key: '2026-11', series_id: 'e1', series_name: 'Monthly bill',
     due_end: '2026-11-30', state: 'missing', fulfilled_document_id: null, period_document_ids: [],
   }]);
   render(<SeriesPeriodReview documentId={1} documentDate="2026-11-27" seriesId="s1" isMember={false}
@@ -181,9 +196,9 @@ it('shows a candidate series timeline without allowing a period selection', asyn
 
 it('reports an existing assignment instead of suggesting another month', async () => {
   periods.mockResolvedValue([
-    { id: 'oct', period_key: '2026-10', series_id: 'e1', schedule_name: 'Monthly bill',
+    { id: 'oct', period_key: '2026-10', series_id: 'e1', series_name: 'Monthly bill',
       due_end: '2026-10-31', state: 'fulfilled', fulfilled_document_id: 1, period_document_ids: [1] },
-    { id: 'nov', period_key: '2026-11', series_id: 'e1', schedule_name: 'Monthly bill',
+    { id: 'nov', period_key: '2026-11', series_id: 'e1', series_name: 'Monthly bill',
       due_end: '2026-11-30', state: 'missing', fulfilled_document_id: null, period_document_ids: [] },
   ]);
   render(<SeriesPeriodReview documentId={1} documentDate="2026-11-27" seriesId="s1"

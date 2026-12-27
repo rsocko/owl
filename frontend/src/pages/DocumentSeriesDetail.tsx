@@ -156,7 +156,7 @@ function PeriodDetailsDialog({
     <dialog ref={dialog} className="series-period-dialog" aria-labelledby="series-period-dialog-title"
       onCancel={(event) => { event.preventDefault(); onClose(); }}>
       <header>
-        <div><h2 id="series-period-dialog-title">Period {period.period_key}</h2><p>{seriesName} · {period.schedule_name}</p></div>
+        <div><h2 id="series-period-dialog-title">Period {period.period_key}</h2><p>{seriesName}</p></div>
         <Button onClick={onClose}>Close</Button>
       </header>
       <div className="series-period-dialog-content">
@@ -271,9 +271,9 @@ type CorrectionPreview = {
   target: DocumentSeries | null;
   source_members: { document_id: number; period_key: string | null }[];
   target_members: { document_id: number; period_key: string | null }[];
-  schedules: { series_id: string; name: string; status: string; updated_at: string }[];
+  schedules: { series_id: string; series_name: string; status: string; updated_at: string }[];
   affected_matches: { document_id: number; document_date: string | null; period_key: string }[];
-  affected_schedule_matches: { series_id: string; schedule_name: string; schedule_status: string; document_id: number; document_date: string | null; period_key: string }[];
+  affected_schedule_matches: { series_id: string; series_name: string; schedule_status: string; document_id: number; document_date: string | null; period_key: string }[];
   can_apply: boolean;
 };
 
@@ -431,7 +431,7 @@ export default function DocumentSeriesDetail() {
   });
   const { today: evaluationDate, start: windowStart, end: windowEnd } = coverageWindow(windowOffset);
   const sortedPeriods = (periods ?? []).map((period) => series?.migration_review_required ? { ...period, state: 'unmonitored' as const } : period)
-    .sort((a, b) => a.due_start.localeCompare(b.due_start) || a.schedule_name.localeCompare(b.schedule_name));
+    .sort((a, b) => a.due_start.localeCompare(b.due_start) || a.series_name.localeCompare(b.series_name));
   const matchesPeriodFilter = (period: CoveragePeriodReview) => {
     const needsReview = periodNeedsReview(period) || dateSuggestions.some((item) => item.month === period.period_key);
     return periodFilter === 'all'
@@ -544,7 +544,7 @@ export default function DocumentSeriesDetail() {
         {series.migration_review_required && <p role="alert">Complete the series migration review before reviewing titles.</p>}
         {!series.migration_review_required && seriesScheduleViews([series]).filter((schedule) => schedule.status === 'confirmed' && schedule.expectation_mode !== 'not_expected' && schedule.title_convention).map((schedule) =>
           <SeriesTitlePreview key={`${schedule.id}:${schedule.updated_at}:${schedule.title_convention?.template}:${series.membership_revision}`}
-            schedule={schedule} documents={documents} memberCount={series.document_ids.length} onPreview={setPreview} autoOpen={titleReview} />)}
+            schedule={schedule} seriesName={series.name} documents={documents} memberCount={series.document_ids.length} onPreview={setPreview} autoOpen={titleReview} />)}
         {!series.schedule || series.schedule.status !== 'confirmed' || series.schedule.expectation_mode === 'not_expected' || !series.schedule.title_convention ?
           <p>No confirmed schedule has a title convention. Review Series settings to configure one.</p> : null}
       </section>
@@ -768,7 +768,7 @@ export default function DocumentSeriesDetail() {
             {' '}{correctionPreview.source_members.length - correctionPreview.correction.document_ids.length} {correctionPreview.source_members.length - correctionPreview.correction.document_ids.length === 1 ? 'member remains' : 'members remain'} in {correctionPreview.source.name}.</p>
           <ul>{correctionPreview.correction.document_ids.map((id) => <li key={id}>{documents.find((document) => document.id === id)?.title ?? `Document #${id}`}</li>)}</ul>
           {correctionPreview.schedules.length ? <div><p>Monitoring policies stay attached to their current series. Coverage may change when a match is cleared.</p>
-            <ul>{correctionPreview.schedules.map((item) => <li key={item.series_id}>{item.name} ({item.status}) — {item.series_id === correctionPreview.source.id ? correctionPreview.source.name : correctionPreview.target?.name}</li>)}</ul>
+            <ul>{correctionPreview.schedules.map((item) => <li key={item.series_id}>{item.series_name} ({item.status})</li>)}</ul>
           </div> : null}
           {correctionPreview.affected_schedule_matches.length ? (
             <div><strong>Resolve each affected schedule match</strong>
@@ -776,7 +776,7 @@ export default function DocumentSeriesDetail() {
               {correctionPreview.affected_schedule_matches.map((item) => {
                 const key = JSON.stringify([item.series_id, item.period_key, item.document_id]);
                 const title = documents.find((document) => document.id === item.document_id)?.title ?? `Document #${item.document_id}`;
-                return <label key={key}>{title} · {item.schedule_name} ({item.schedule_status}) · {item.period_key}{item.document_date ? ` · ${item.document_date}` : ''}
+                return <label key={key}>{title} · {item.series_name} ({item.schedule_status}) · {item.period_key}{item.document_date ? ` · ${item.document_date}` : ''}
                   <select value={resolutions[key] ?? ''} onChange={(event) => setResolutions((current) => ({ ...current, [key]: event.target.value as 'unmatch' }))}>
                     <option value="">Choose a resolution</option>
                     <option value="unmatch">Clear this schedule match</option>

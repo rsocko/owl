@@ -53,7 +53,7 @@ from doc_intelligence_hub.modules.statements.models import (
     RecommendationResult,
 )
 
-SCHEMA_VERSION = 12
+SCHEMA_VERSION = 13
 
 _SCHEMA_SQL = """
 CREATE TABLE IF NOT EXISTS schema_version (
@@ -245,53 +245,6 @@ CREATE TABLE IF NOT EXISTS acquisition_sources (
 CREATE INDEX IF NOT EXISTS idx_acquisition_sources_deployment
     ON acquisition_sources(deployment_id);
 
-CREATE TABLE IF NOT EXISTS document_expectations (
-    id TEXT PRIMARY KEY,
-    deployment_id TEXT NOT NULL,
-    correspondent_id INTEGER NOT NULL,
-    kind TEXT NOT NULL
-        CHECK (kind IN ('statement', 'invoice', 'bill', 'receipt', 'record', 'other')),
-    document_type_id INTEGER,
-    statement_series_id TEXT,
-    document_ids_json TEXT NOT NULL DEFAULT '[]',
-    series_discriminator TEXT,
-    expectation_mode TEXT NOT NULL
-        CHECK (expectation_mode IN ('recurring', 'periodic', 'one_off', 'irregular', 'not_expected')),
-    status TEXT NOT NULL
-        CHECK (status IN ('suggested', 'confirmed', 'dismissed', 'retired')),
-    cadence_json TEXT,
-    importance TEXT NOT NULL DEFAULT 'routine'
-        CHECK (importance IN ('routine', 'important', 'critical')),
-    monitoring_mode TEXT NOT NULL DEFAULT 'none'
-        CHECK (monitoring_mode IN ('none', 'presence', 'deadline')),
-    calendar_rule_json TEXT,
-    availability_window_json TEXT,
-    grace_period_days INTEGER NOT NULL DEFAULT 0,
-    escalation_policy_json TEXT NOT NULL DEFAULT '{}',
-    fulfillment_rule_json TEXT NOT NULL DEFAULT '{}',
-    evidence_json TEXT NOT NULL,
-    title_convention_json TEXT,
-    metadata_policy_json TEXT NOT NULL DEFAULT '{}',
-    acquisition_source_id TEXT,
-    legacy_provider_key TEXT,
-    created_at TEXT NOT NULL DEFAULT (datetime('now')),
-    updated_at TEXT NOT NULL DEFAULT (datetime('now')),
-    FOREIGN KEY (deployment_id, correspondent_id)
-        REFERENCES correspondent_profiles(deployment_id, correspondent_id)
-        ON UPDATE CASCADE ON DELETE RESTRICT
-);
-
-CREATE INDEX IF NOT EXISTS idx_expectations_profile
-    ON document_expectations(deployment_id, correspondent_id);
-CREATE INDEX IF NOT EXISTS idx_expectations_alert_policy
-    ON document_expectations(deployment_id, status, expectation_mode);
-CREATE UNIQUE INDEX IF NOT EXISTS idx_expectations_active_statement_series
-    ON document_expectations(deployment_id, statement_series_id)
-    WHERE statement_series_id IS NOT NULL AND status != 'retired';
-CREATE UNIQUE INDEX IF NOT EXISTS idx_expectations_legacy_key
-    ON document_expectations(deployment_id, legacy_provider_key)
-    WHERE legacy_provider_key IS NOT NULL;
-
 CREATE TABLE IF NOT EXISTS legacy_override_migrations (
     deployment_id TEXT NOT NULL,
     provider_key TEXT NOT NULL,
@@ -380,7 +333,7 @@ CREATE TABLE IF NOT EXISTS external_document_candidates (
     created_at TEXT NOT NULL DEFAULT (datetime('now')),
     updated_at TEXT NOT NULL DEFAULT (datetime('now')),
     UNIQUE (deployment_id, connector_ref, series_ref),
-    FOREIGN KEY (expectation_id) REFERENCES document_expectations(id) ON DELETE RESTRICT
+    FOREIGN KEY (expectation_id) REFERENCES document_series_v2(id) ON DELETE RESTRICT
 );
 
 CREATE INDEX IF NOT EXISTS idx_external_candidates_review
@@ -396,7 +349,7 @@ CREATE TABLE IF NOT EXISTS external_candidate_expectations (
     created_at TEXT NOT NULL DEFAULT (datetime('now')),
     PRIMARY KEY (deployment_id, candidate_id, expectation_id),
     FOREIGN KEY (candidate_id) REFERENCES external_document_candidates(id) ON DELETE CASCADE,
-    FOREIGN KEY (expectation_id) REFERENCES document_expectations(id) ON DELETE RESTRICT
+    FOREIGN KEY (expectation_id) REFERENCES document_series_v2(id) ON DELETE RESTRICT
 );
 
 CREATE INDEX IF NOT EXISTS idx_external_candidate_expectations_expectation
@@ -468,7 +421,7 @@ CREATE TABLE IF NOT EXISTS tyrion_payee_expectations (
     created_at TEXT NOT NULL DEFAULT (datetime('now')),
     PRIMARY KEY (deployment_id, candidate_id, expectation_id),
     FOREIGN KEY (candidate_id) REFERENCES tyrion_payee_candidates(id) ON DELETE CASCADE,
-    FOREIGN KEY (expectation_id) REFERENCES document_expectations(id) ON DELETE RESTRICT
+    FOREIGN KEY (expectation_id) REFERENCES document_series_v2(id) ON DELETE RESTRICT
 );
 
 CREATE TABLE IF NOT EXISTS tyrion_payee_review_events (
@@ -522,36 +475,45 @@ class Database:
         }
         if "statement_name" not in provider_columns:
             conn.execute("ALTER TABLE providers ADD COLUMN statement_name TEXT")
-        expectation_columns = {
-            row["name"]
-            for row in conn.execute("PRAGMA table_info(document_expectations)").fetchall()
-        }
-        if "document_ids_json" not in expectation_columns:
-            conn.execute(
-                "ALTER TABLE document_expectations "
-                "ADD COLUMN document_ids_json TEXT NOT NULL DEFAULT '[]'"
-            )
-        expectation_migrations = {
-            "importance": "TEXT NOT NULL DEFAULT 'routine'",
-            "monitoring_mode": "TEXT NOT NULL DEFAULT 'none'",
-            "calendar_rule_json": "TEXT",
-            "availability_window_json": "TEXT",
-            "grace_period_days": "INTEGER NOT NULL DEFAULT 0",
-            "escalation_policy_json": "TEXT NOT NULL DEFAULT '{}'",
-            "fulfillment_rule_json": "TEXT NOT NULL DEFAULT '{}'",
-        }
-        added_monitoring_mode = "monitoring_mode" not in expectation_columns
-        for column, definition in expectation_migrations.items():
-            if column not in expectation_columns:
-                conn.execute(f"ALTER TABLE document_expectations ADD COLUMN {column} {definition}")
-        if added_monitoring_mode:
-            conn.execute(
-                """UPDATE document_expectations
-                   SET monitoring_mode = 'presence'
-                   WHERE status = 'confirmed'
-                     AND expectation_mode IN ('recurring', 'periodic')
-                     AND cadence_json IS NOT NULL"""
-            )
+        legacy_expectation_table = conn.execute(
+            """SELECT 1 FROM sqlite_master
+               WHERE type = 'table' AND name = 'document_expectations'"""
+        ).fetchone()
+        if legacy_expectation_table:
+            expectation_columns = {
+                row["name"]
+                for row in conn.execute("PRAGMA table_info(document_expectations)").fetchall()
+            }
+            if "document_ids_json" not in expectation_columns:
+                conn.execute(
+                    "ALTER TABLE document_expectations "
+                    "ADD COLUMN document_ids_json TEXT NOT NULL DEFAULT '[]'"
+                )
+            expectation_migrations = {
+                "document_type_id": "INTEGER",
+                "importance": "TEXT NOT NULL DEFAULT 'routine'",
+                "monitoring_mode": "TEXT NOT NULL DEFAULT 'none'",
+                "calendar_rule_json": "TEXT",
+                "availability_window_json": "TEXT",
+                "grace_period_days": "INTEGER NOT NULL DEFAULT 0",
+                "escalation_policy_json": "TEXT NOT NULL DEFAULT '{}'",
+                "fulfillment_rule_json": "TEXT NOT NULL DEFAULT '{}'",
+                "legacy_provider_key": "TEXT",
+            }
+            added_monitoring_mode = "monitoring_mode" not in expectation_columns
+            for column, definition in expectation_migrations.items():
+                if column not in expectation_columns:
+                    conn.execute(
+                        f"ALTER TABLE document_expectations ADD COLUMN {column} {definition}"
+                    )
+            if added_monitoring_mode:
+                conn.execute(
+                    """UPDATE document_expectations
+                       SET monitoring_mode = 'presence'
+                       WHERE status = 'confirmed'
+                         AND expectation_mode IN ('recurring', 'periodic')
+                         AND cadence_json IS NOT NULL"""
+                )
         connection_columns = {
             row["name"]
             for row in conn.execute("PRAGMA table_info(external_signal_connections)").fetchall()
@@ -599,6 +561,23 @@ class Database:
                 "ALTER TABLE external_candidate_expectations "
                 "ADD COLUMN sort_order INTEGER NOT NULL DEFAULT 0"
             )
+        if legacy_expectation_table:
+            conn.execute(
+                """UPDATE document_expectations
+                   SET status = 'suggested', updated_at = datetime('now')
+                   WHERE status = 'confirmed'
+                     AND kind != 'statement'
+                     AND expectation_mode != 'not_expected'
+                     AND document_ids_json = '[]'"""
+            )
+        conn.commit()
+        from doc_intelligence_hub.modules.document_sources.database import SourceDatabase
+
+        source_database = SourceDatabase(self._db_path, "")
+        try:
+            source_database.connect()
+        finally:
+            source_database.close()
         conn.execute(
             """INSERT OR IGNORE INTO external_candidate_expectations (
                    deployment_id, candidate_id, expectation_id, sort_order
@@ -606,14 +585,6 @@ class Database:
                SELECT deployment_id, id, expectation_id, 0
                FROM external_document_candidates
                WHERE expectation_id IS NOT NULL"""
-        )
-        conn.execute(
-            """UPDATE document_expectations
-               SET status = 'suggested', updated_at = datetime('now')
-               WHERE status = 'confirmed'
-                 AND kind != 'statement'
-                 AND expectation_mode != 'not_expected'
-                 AND document_ids_json = '[]'"""
         )
         row = conn.execute("SELECT version FROM schema_version LIMIT 1").fetchone()
         if row is None:
@@ -1656,6 +1627,20 @@ class Database:
                 (new_correspondent_id, new_name, old_correspondent_id),
             )
             conn.execute(
+                """INSERT OR IGNORE INTO document_sources (
+                       deployment_id, correspondent_id, current_name, review_state,
+                       disposition, lifecycle, reopen_reasons_json, created_at, updated_at
+                   ) VALUES (?, ?, ?, 'needs_review', NULL, 'active', '["new_source"]',
+                             datetime('now'), datetime('now'))""",
+                (deployment_id, new_correspondent_id, new_name),
+            )
+            conn.execute(
+                """UPDATE document_series_v2
+                   SET source_correspondent_id = ?, updated_at = datetime('now')
+                   WHERE deployment_id = ? AND source_correspondent_id = ?""",
+                (new_correspondent_id, deployment_id, old_correspondent_id),
+            )
+            conn.execute(
                 """UPDATE external_document_candidates
                    SET correspondent_id = ?, updated_at = datetime('now')
                    WHERE deployment_id = ? AND correspondent_id = ?""",
@@ -1871,10 +1856,29 @@ class Database:
         if self.get_correspondent_profile(deployment_id, correspondent_id) is None:
             raise KeyError("correspondent_profile_not_found")
         if expectation.statement_series_id:
-            series = self.get_series(expectation.statement_series_id)
+            conn = self.connect()
+            series = conn.execute(
+                """SELECT s.source_correspondent_id
+                   FROM document_series_v2 s
+                   WHERE s.deployment_id = ? AND s.id = COALESCE(
+                       (SELECT series_id FROM document_series_legacy_aliases
+                        WHERE deployment_id = ? AND legacy_id = ?),
+                       ?
+                   )""",
+                (
+                    deployment_id,
+                    deployment_id,
+                    expectation.statement_series_id,
+                    expectation.statement_series_id,
+                ),
+            ).fetchone()
             if series is None:
-                raise KeyError("statement_series_not_found")
-            if series.get("correspondent_id") not in (None, correspondent_id):
+                legacy_series = self.get_series(expectation.statement_series_id)
+                if legacy_series is None:
+                    raise KeyError("statement_series_not_found")
+                if legacy_series.get("correspondent_id") not in (None, correspondent_id):
+                    raise ValueError("StatementSeries belongs to a different correspondent")
+            elif series["source_correspondent_id"] != correspondent_id:
                 raise ValueError("StatementSeries belongs to a different correspondent")
         if (
             expectation.acquisition_source_id
@@ -1904,7 +1908,8 @@ class Database:
                 expectation_id=expectation_id,
                 legacy_provider_key=legacy_provider_key,
             )
-        created = self.get_document_expectation(deployment_id, expectation_id)
+        series_id = expectation.statement_series_id or expectation_id
+        created = self.get_document_expectation(deployment_id, series_id)
         assert created is not None
         return created
 
@@ -1964,8 +1969,13 @@ class Database:
     ) -> DocumentExpectation | None:
         conn = self.connect()
         row = conn.execute(
-            "SELECT * FROM document_expectations WHERE deployment_id = ? AND id = ?",
-            (deployment_id, expectation_id),
+            """SELECT * FROM document_expectations
+               WHERE deployment_id = ? AND id = COALESCE(
+                   (SELECT series_id FROM document_series_legacy_aliases
+                    WHERE deployment_id = ? AND legacy_id = ?),
+                   ?
+               )""",
+            (deployment_id, deployment_id, expectation_id, expectation_id),
         ).fetchone()
         return self._expectation_row_to_model(row) if row else None
 
@@ -2034,10 +2044,10 @@ class Database:
                     validated.metadata_policy.model_dump_json(),
                     validated.acquisition_source_id,
                     deployment_id,
-                    expectation_id,
+                    current.id,
                 ),
             )
-        result = self.get_document_expectation(deployment_id, expectation_id)
+        result = self.get_document_expectation(deployment_id, current.id)
         assert result is not None
         return result
 
@@ -2727,76 +2737,6 @@ class Database:
                 candidate_id,
             ),
         )
-
-    def reconcile_expectations_for_series_merge(
-        self, deployment_id: str, source_series_id: str, target_series_id: str
-    ) -> None:
-        """Rebind or retire source policy without deleting its review history."""
-        conn = self.connect()
-        source = conn.execute(
-            """SELECT * FROM document_expectations
-               WHERE deployment_id = ? AND statement_series_id = ? AND status != 'retired'""",
-            (deployment_id, source_series_id),
-        ).fetchone()
-        if source is None:
-            return
-        target = conn.execute(
-            """SELECT * FROM document_expectations
-               WHERE deployment_id = ? AND statement_series_id = ? AND status != 'retired'""",
-            (deployment_id, target_series_id),
-        ).fetchone()
-        with conn:
-            if target is None:
-                conn.execute(
-                    """UPDATE document_expectations
-                       SET statement_series_id = ?, updated_at = datetime('now')
-                       WHERE id = ?""",
-                    (target_series_id, source["id"]),
-                )
-            else:
-                conn.execute(
-                    """UPDATE document_expectations
-                       SET status = 'retired', updated_at = datetime('now')
-                       WHERE id = ?""",
-                    (source["id"],),
-                )
-            self._insert_profile_event(
-                conn,
-                deployment_id,
-                source["correspondent_id"],
-                "expectation_series_merged",
-                {
-                    "expectation_id": source["id"],
-                    "source_series_id": source_series_id,
-                    "target_series_id": target_series_id,
-                    "resolution": "rebound" if target is None else "retired_duplicate",
-                },
-            )
-
-    def validate_expectations_for_series_merge(
-        self, deployment_id: str, source_series_id: str, target_series_id: str
-    ) -> None:
-        """Fail before mutation when a merge would cross correspondent policy."""
-        conn = self.connect()
-        target_series = conn.execute(
-            "SELECT correspondent_id FROM statement_series WHERE id = ?",
-            (target_series_id,),
-        ).fetchone()
-        if target_series is None:
-            raise KeyError("statement_series_not_found")
-        source_expectation = conn.execute(
-            """SELECT correspondent_id FROM document_expectations
-               WHERE deployment_id = ? AND statement_series_id = ?
-                 AND status != 'retired'""",
-            (deployment_id, source_series_id),
-        ).fetchone()
-        if source_expectation is not None and target_series["correspondent_id"] not in (
-            None,
-            source_expectation["correspondent_id"],
-        ):
-            raise ValueError(
-                "Cannot merge a statement expectation into another correspondent's series"
-            )
 
     def migrate_legacy_provider_overrides(self, deployment_id: str) -> tuple[int, int]:
         """Migrate only overrides that resolve to exactly one existing series."""

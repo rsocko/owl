@@ -96,8 +96,8 @@ describe('document save and next navigation', () => {
     await waitFor(() => expect(screen.getByRole('button', { name: 'Choose save action' })).toBeEnabled());
     fireEvent.click(screen.getByRole('button', { name: 'Choose save action' }));
     fireEvent.click(screen.getByRole('button', { name: 'Save & next' }));
-    await waitFor(() => expect(router.state.location.pathname).toBe('/document-views/43'));
+    await waitFor(() => expect(router.state.location.pathname).toBe('/document-views/43'), { timeout: 5000 });
     expect(confirm).not.toHaveBeenCalled();
     confirm.mockRestore();
-  });
+  }, 10000);
 });

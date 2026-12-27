@@ -986,7 +986,7 @@ describe('DocumentWorkspace inbox mode', () => {
   it('adds both documents to their suggested reviewed series, not a pairwise link', async () => {
     const series = { id: 'series-1', name: 'Monthly utility', document_ids: [7], source_correspondent_id: 1 };
     seriesPeriodsMock.mockResolvedValue([{
-      id: 'oct', period_key: '2026-10', series_id: 'e1', schedule_name: 'Monthly utility',
+      id: 'oct', period_key: '2026-10', series_id: 'e1', series_name: 'Monthly utility',
       due_end: '2026-10-31', state: 'missing', fulfilled_document_id: null, period_document_ids: [],
     }]);
     seriesContextMock.mockResolvedValue({ correspondent_id: 1, series: [series] });
@@ -1056,7 +1056,7 @@ describe('DocumentWorkspace inbox mode', () => {
 
   it('shows recent series members with a preview and excludes the current document', async () => {
     seriesPeriodsMock.mockResolvedValue([{
-      id: 'oct', period_key: '2026-10', series_id: 'e1', schedule_name: 'Monthly utility',
+      id: 'oct', period_key: '2026-10', series_id: 'e1', series_name: 'Monthly utility',
       due_end: '2026-10-31', state: 'missing', fulfilled_document_id: null, period_document_ids: [],
     }]);
     seriesContextMock.mockResolvedValue({
@@ -1070,7 +1070,7 @@ describe('DocumentWorkspace inbox mode', () => {
     ]);
     renderPage('/inbox?document=1&tab=related');
     expect(await screen.findByText(/In series:/)).toHaveTextContent('Monthly utility');
-    expect(await screen.findByRole('radio', { name: /2026-10.*missing.*Possible match/ })).not.toBeChecked();
+    expect(await screen.findByRole('radio', { name: /2026-10.*missing.*Possible match/i })).not.toBeChecked();
     expect(screen.getByText('Recent documents (not coverage)')).toBeInTheDocument();
     const recent = await screen.findByLabelText('Recent series documents');
     expect(within(recent).queryByText(/Current statement/)).not.toBeInTheDocument();

@@ -272,8 +272,8 @@ export default function CorrespondentWorkspace() {
   const renderOccurrence = (item: CoverageOccurrence) => {
     const linked = series.find((candidate) => candidate.id === item.series_id);
     const proposedDocument = currentDocuments.find((document) => document.id === item.pending_document_id);
-    const title = linked?.name ?? item.schedule_name;
-    const context = [linked && linked.name !== item.schedule_name ? item.schedule_name : null, item.period_key, item.pending_document_id != null ? `Pending proposal: Paperless #${item.pending_document_id}` : null].filter(Boolean).join(' · ');
+    const title = linked?.name ?? item.series_name;
+    const context = [linked && linked.name !== item.series_name ? item.series_name : null, item.period_key, item.pending_document_id != null ? `Pending proposal: Paperless #${item.pending_document_id}` : null].filter(Boolean).join(' · ');
     return <div key={item.id}><div className="correspondent-attention-line correspondent-attention-compact">
       <div className="correspondent-attention-copy"><strong>{title}</strong><small>{context}</small></div>
       <div className="correspondent-attention-end"><span className={`correspondents-status ${item.state}`}>{humanize(item.state)}</span><Link to={occurrenceLink(item)} aria-label={`Inspect coverage: ${title} · ${context}`}>Inspect coverage</Link></div>
