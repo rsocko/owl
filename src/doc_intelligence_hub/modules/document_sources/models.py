@@ -363,9 +363,12 @@ class DocumentSeriesCreate(ContractModel):
 class DocumentSeriesUpdate(ContractModel):
     name: str | None = Field(default=None, min_length=1, max_length=200)
     discriminator: str | None = Field(default=None, max_length=200)
+    icon: str | None = Field(default=None, min_length=1, max_length=120)
     document_ids: list[int] | None = Field(default=None, max_length=5000)
     paid_from_account_id: str | None = Field(default=None, min_length=1, max_length=200)
     expected_payment_mode: Literal["autopay", "manual"] | None = None
+
+    _validate_icon = field_validator("icon")(SourceMetadataUpdate.validate_icon.__func__)
 
     @field_validator("document_ids")
     @classmethod
@@ -385,6 +388,7 @@ class DocumentSeries(ContractModel):
     name: str
     kind: DocumentKind
     discriminator: str | None = None
+    icon: str | None = None
     paid_from_account_id: str | None = None
     expected_payment_mode: Literal["autopay", "manual"] | None = None
     schedule: DocumentExpectationPolicy | None = None

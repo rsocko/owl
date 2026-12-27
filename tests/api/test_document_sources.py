@@ -4325,6 +4325,68 @@ def test_custom_icon_upload_is_validated_scoped_and_removed_with_icon(
     assert client.get(url).status_code == 404
 
 
+def test_series_icons_are_independent_validated_and_persisted(
+    client, app, mock_paperless, tmp_path
+) -> None:
+    _configure_database(app, tmp_path)
+    mock_paperless.list_correspondents.return_value = [{"id": 42, "name": "Example"}]
+    client.post("/api/sources/sync")
+    payload = {"source_correspondent_id": 42, "name": "Mortgage", "kind": "statement"}
+    first = client.post("/api/series", json=payload).json()
+    second = client.post("/api/series", json={**payload, "name": "Card"}).json()
+    url = f"/api/series/{first['id']}/custom-icon"
+    assert first["icon"] is None
+    assert (
+        client.patch(
+            f"/api/series/{first['id']}", json={"icon": "https://example.com/a"}
+        ).status_code
+        == 422
+    )
+    assert client.patch(f"/api/series/{first['id']}", json={"icon": "upload"}).status_code == 409
+    selected = client.patch(f"/api/series/{first['id']}", json={"icon": "lucide:house@#123456"})
+    assert selected.status_code == 200 and selected.json()["icon"] == "lucide:house@#123456"
+    query = {"expected_updated_at": selected.json()["updated_at"]}
+    image = io.BytesIO()
+    Image.new("RGB", (4, 4), "red").save(image, format="PNG")
+    assert client.put(url, params=query, content=b"<svg/>").status_code == 422
+    assert client.put(url, params=query, content=b"x" * (1024 * 1024 + 1)).status_code == 413
+    saved = client.put(url, params=query, content=image.getvalue())
+    assert saved.status_code == 200 and saved.json()["icon"] == "upload"
+    response = client.get(url)
+    assert response.status_code == 200 and response.headers["content-type"] == "image/png"
+    assert response.headers["x-content-type-options"] == "nosniff"
+    assert client.put(url, params=query, content=image.getvalue()).status_code == 409
+    assert client.get(f"/api/series/{second['id']}/custom-icon").status_code == 404
+    assert client.get("/api/sources/42/custom-icon").status_code == 404
+    assert (
+        client.patch(f"/api/series/{first['id']}", json={"name": "Home"}).json()["icon"] == "upload"
+    )
+    assert client.get(url).content == response.content
+    listed = {item["id"]: item for item in client.get("/api/series").json()}
+    assert listed[first["id"]]["icon"] == "upload" and listed[second["id"]]["icon"] is None
+    assert client.patch(f"/api/series/{first['id']}", json={"icon": None}).json()["icon"] is None
+    assert client.get(url).status_code == 404
+
+
+def test_series_icon_columns_are_added_to_existing_database(tmp_path) -> None:
+    path = tmp_path / "series-icon-upgrade.sqlite"
+    original = SourceDatabase(path, "deployment")
+    conn = original.connect()
+    with conn:
+        conn.execute("ALTER TABLE document_series_v2 DROP COLUMN icon")
+        conn.execute("ALTER TABLE document_series_v2 DROP COLUMN icon_image")
+    original.close()
+    reopened = SourceDatabase(path, "deployment")
+    try:
+        columns = {
+            row["name"]
+            for row in reopened.connect().execute("PRAGMA table_info(document_series_v2)")
+        }
+        assert {"icon", "icon_image"} <= columns
+    finally:
+        reopened.close()
+
+
 @pytest.mark.parametrize("kind", ["truncated", "animated", "dimensions", "gif"])
 def test_custom_icon_rejects_unsafe_or_unsupported_images(
     client, app, mock_paperless, tmp_path, kind

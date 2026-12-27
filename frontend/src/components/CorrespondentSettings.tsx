@@ -1,9 +1,10 @@
 import { IconPicker } from '@rsocko/icon-picker/picker';
-import { getIconUrl, parseIconValue, type ParsedIcon } from '@rsocko/icon-picker/core';
-import { useEffect, useId, useRef, useState, type SyntheticEvent } from 'react';
+import { getIconUrl, parseIconValue } from '@rsocko/icon-picker/core';
+import { useEffect, useId, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { brandAsset, brandAssetBase, CorrespondentIcon, splitIcon } from './CorrespondentIcon';
+import { CorrespondentIcon, splitIcon } from './CorrespondentIcon';
 import { ApiError, endpoints } from '../lib/api';
+import { recoverPickerBrand, supportsColor, withColor } from '../lib/iconPicker';
 import { correspondentTarget } from '../lib/routeTargets';
 import { matchingAlgorithms, type DocumentSource, type PaperlessCorrespondentSettings } from '../lib/documentSources';
 import { Button } from './ui';
@@ -19,22 +20,6 @@ type CategoryTagSettings = {
   error?: string;
 };
 type PaperlessDraft = Pick<PaperlessCorrespondentSettings, 'name' | 'match' | 'matching_algorithm' | 'is_insensitive'>;
-
-function supportsColor(icon: ParsedIcon) {
-  return icon.source !== 'emoji' && icon.source !== 'dash';
-}
-
-function withColor(icon: string, parsed: ParsedIcon, color?: string) {
-  return color && supportsColor(parsed) ? `${icon}@${color}` : icon;
-}
-
-function recoverPickerBrand(event: SyntheticEvent) {
-  const image = event.target;
-  if (!(image instanceof HTMLImageElement)) return;
-  const alternate = brandAsset(image.src);
-  if (alternate) image.src = alternate;
-  else if (image.src.startsWith(brandAssetBase)) image.dataset.unavailable = '';
-}
 
 function localDraft(source: DocumentSource): LocalDraft {
   return {
