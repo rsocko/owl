@@ -1115,8 +1115,8 @@ class PaperlessClient:
                         else None
                     )
                     if configured_ids is None:
-                        configured_ids = (
-                            (display_fields_by_type or {}).get(source.get("document_type"))
+                        configured_ids = (display_fields_by_type or {}).get(
+                            source.get("document_type")
                         )
                     target["display_fields_configured"] = configured_ids is not None
                     names = (
