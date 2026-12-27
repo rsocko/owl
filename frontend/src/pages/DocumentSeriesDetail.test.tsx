@@ -617,7 +617,13 @@ describe('DocumentSeriesDetail', () => {
     render(<MemoryRouter initialEntries={['/coverage/series/series-a']}><Routes>
       <Route path="/coverage/series/:seriesId" element={<DocumentSeriesDetail />} />
     </Routes></MemoryRouter>);
-    await screen.findByRole('button', { name: 'Earlier periods' });
+    const earlierButton = await screen.findByRole('button', { name: 'Earlier periods' });
+    const laterButton = screen.getByRole('button', { name: 'Later periods' });
+    expect(earlierButton.querySelector('svg')).toHaveAttribute('aria-hidden', 'true');
+    expect(laterButton.querySelector('svg')).toHaveAttribute('aria-hidden', 'true');
+    expect(earlierButton.parentElement).toHaveClass('series-timeline-window--earlier');
+    expect(laterButton.parentElement).toHaveClass('series-timeline-window--later');
+    expect(screen.getByText(/^Evaluated /).parentElement).toHaveClass('series-timeline-period');
     const pageCalls = () => mocks.periods.mock.calls.filter((call) => {
       const start = new Date(`${call[2]}T12:00:00`);
       const end = new Date(`${call[1]}T12:00:00`);

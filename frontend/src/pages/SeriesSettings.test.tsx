@@ -389,6 +389,25 @@ describe('Series settings', () => {
     }));
   });
 
+  it('saves optional recurring-series date bounds with the cadence', async () => {
+    vi.mocked(endpoints.documentSources.updateSeriesSchedule).mockResolvedValue({
+      ...series, schedule: {
+        ...first,
+        cadence: { ...first.cadence!, start_date: '2026-03-10', end_date: '2026-04-05' },
+      },
+    });
+    renderPage();
+    const form = (await screen.findByRole('heading', { name: 'Schedule settings' })).closest('form')!;
+    expect(within(form).getByLabelText('Series start date')).toHaveValue('');
+    expect(within(form).getByLabelText('Series end date')).toHaveValue('');
+    fireEvent.change(within(form).getByLabelText('Series start date'), { target: { value: '2026-03-10' } });
+    fireEvent.change(within(form).getByLabelText('Series end date'), { target: { value: '2026-04-05' } });
+    fireEvent.click(within(form).getByRole('button', { name: 'Save this schedule' }));
+    await waitFor(() => expect(endpoints.documentSources.updateSeriesSchedule).toHaveBeenCalledWith('series-1', {
+      cadence: { ...first.cadence, start_date: '2026-03-10', end_date: '2026-04-05' },
+    }));
+  });
+
   it('adds a missing title convention without touching other policy', async () => {
     vi.mocked(endpoints.documentSources.updateSeriesSchedule).mockResolvedValue({ ...series, schedule: first });
     renderPage();

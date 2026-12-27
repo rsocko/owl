@@ -1,4 +1,4 @@
-import { ArrowLeft, ClipboardList, Pencil, ScanText } from 'lucide-react';
+import { ArrowLeft, ChevronLeft, ChevronRight, ClipboardList, Pencil, ScanText } from 'lucide-react';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { Button, Toast } from '../components/ui';
@@ -804,10 +804,15 @@ export default function DocumentSeriesDetail() {
         </div>
         <div className="series-timeline-shell">
           <header className="series-timeline-header">
-            <div><strong>{formatPeriodWindow(windowStart, windowEnd)}</strong><br /><span>Evaluated {formatDate(evaluationDate)}</span></div>
-            <div className="series-timeline-window">
-              <Button onClick={() => setWindowOffset((value) => value - 1)}>Earlier periods</Button>
-              <Button disabled={windowOffset === 0} onClick={() => setWindowOffset((value) => value + 1)}>Later periods</Button>
+            <div className="series-timeline-window series-timeline-window--earlier">
+              <Button size="sm" onClick={() => setWindowOffset((value) => value - 1)}><ChevronLeft size={16} aria-hidden="true" /> Earlier periods</Button>
+            </div>
+            <div className="series-timeline-period">
+              <strong>{formatPeriodWindow(windowStart, windowEnd)}</strong>
+              <span>Evaluated {formatDate(evaluationDate)}</span>
+            </div>
+            <div className="series-timeline-window series-timeline-window--later">
+              <Button size="sm" disabled={windowOffset === 0} onClick={() => setWindowOffset((value) => value + 1)}>Later periods <ChevronRight size={16} aria-hidden="true" /></Button>
             </div>
           </header>
           {periodError || !periods?.length ? selectionControls : null}
