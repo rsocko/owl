@@ -3296,7 +3296,11 @@ class SourceDatabase:
         with _attachment_transaction(conn):
             assignments = self.series_assignments(series_id)
             member = next(
-                (item for item in assignments if item["document_id"] == document_id and item["is_member"]),
+                (
+                    item
+                    for item in assignments
+                    if item["document_id"] == document_id and item["is_member"]
+                ),
                 None,
             )
             if member is None:
@@ -3307,7 +3311,9 @@ class SourceDatabase:
                 or member["candidates"]
                 or member["pending"]
             ):
-                raise ValueError("The document's assignment history changed. Refresh before dismissing.")
+                raise ValueError(
+                    "The document's assignment history changed. Refresh before dismissing."
+                )
             conn.execute(
                 """INSERT OR IGNORE INTO document_series_period_suggestion_dismissals
                    (series_id, document_id, period_key, created_at) VALUES (?, ?, ?, ?)""",
