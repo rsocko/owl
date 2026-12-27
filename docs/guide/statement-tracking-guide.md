@@ -118,8 +118,8 @@ Adding a document to a series does not assign it to a period. In the document
 workspace, choose a period for the relevant schedule, select a primary if the
 period already has other documents, and review and confirm the selected
 documents. Acknowledge any conflicts for each document separately. Other
-documents remain attached to that period; it counts only once. Each schedule
-requires its own confirmation.
+documents remain attached to that period; it counts only once. A series has
+at most one schedule, and membership alone never confirms a period.
 
 If older records contain several documents without a recorded primary, choose
 one after review. Removing a primary match does not automatically promote
@@ -291,16 +291,24 @@ rules do not automatically rename documents.
 
 Use **Sync Paperless** in the Correspondents directory. Review correspondent
 decisions and possible series in the workspace, and edit supported schedule
-settings from the series. Relationship editing and the full schedule policy
-editor show an unavailable message instead of opening the old Document Sources
-screen. Existing Tyrion links are still visible in the workspace.
+settings from the series. Confirm suggested schedules or reactivate retired
+ones explicitly in Series settings; confirming can resume monitoring when the
+correspondent is eligible. A migrated series remains paused until its separate
+migration review is complete. Guided policy setup is also available for
+selected schedule fields; it preserves other stored policy. Tyrion links are
+visible and editable from the correspondent workspace.
 
 **Needs attention** shows five items at a time, with due or missing items before
 other reviews. Sort by due date or type within each group, and expand **Preview
 evidence** on an item to inspect its documents. On-demand payee suggestions are
 under **Tyrion relationships**, separate from the attention count.
 
-Open a Tyrion relationship by its account or obligation label. Reviewed series
+Open **Documents → Tyrion relationships** to review all signals, including
+unassociated accounts and obligations. Choose an existing Paperless correspondent
+explicitly when linking; a suggested name is not a confirmed match. Filter the
+list to see reviewed or inactive evidence.
+
+From a correspondent, open a Tyrion relationship by its account or obligation label. Reviewed series
 and schedules are linked only from saved relationship records. An active,
 reviewed account without a linked series or applicable no-document decision can
 offer **Start series**. The wizard shows the selected account and can prioritize

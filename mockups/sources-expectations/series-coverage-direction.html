@@ -1,0 +1,439 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>OWL · Series and coverage direction</title>
+  <style>
+    :root { color-scheme:light; --ink:#18283a; --muted:#516578; --line:#d8e1e9; --blue:#1c6098; --bg:#f3f5f8; --paper:#fff; --red:#9e292b; --amber:#805314; --green:#186a4a; }
+    * { box-sizing:border-box; }
+    [hidden] { display:none!important; }
+    body { margin:0; color:var(--ink); background:var(--bg); font:15px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif; }
+    button,input,select { font:inherit; color:inherit; }
+    button,select,input { min-height:42px; }
+    button { cursor:pointer; }
+    button:focus-visible,input:focus-visible,select:focus-visible,a:focus-visible,summary:focus-visible { outline:3px solid #78b9e8; outline-offset:3px; }
+    a { color:var(--blue); text-underline-offset:3px; }
+    .prototype { background:#182a3d; color:#fff; padding:9px 24px; font-size:12px; }
+    .prototype a { color:#fff; margin-left:12px; }
+    .topbar { display:flex; align-items:center; gap:30px; padding:13px 28px; background:#fff; border-bottom:1px solid var(--line); }
+    .brand { font-size:20px; font-weight:750; letter-spacing:-.02em; }
+    .nav { display:flex; flex-wrap:wrap; gap:5px; }
+    .nav button { border:0; background:transparent; padding:8px 13px; border-radius:6px; font-weight:650; }
+    .nav button[aria-current="page"] { color:var(--blue); background:#eaf4fb; }
+    main { max-width:1210px; margin:auto; padding:30px 28px 80px; }
+    h1,h2,h3,p { margin:0; }
+    h1 { font-size:30px; line-height:1.2; letter-spacing:-.025em; }
+    h2 { font-size:20px; line-height:1.25; }
+    h3 { font-size:16px; }
+    p { max-width:78ch; }
+    .muted,small { color:var(--muted); }
+    .intro { margin-top:7px; color:var(--muted); }
+    .heading { display:flex; align-items:start; justify-content:space-between; gap:20px; margin-bottom:22px; }
+    .heading-actions,.actions { display:flex; flex-wrap:wrap; gap:8px; align-items:center; }
+    .btn { display:inline-flex; align-items:center; justify-content:center; min-height:40px; padding:8px 13px; border:1px solid #b9cad8; border-radius:7px; background:#fff; font-weight:650; text-decoration:none; }
+    .btn:hover { border-color:var(--blue); background:#edf5fb; }
+    .btn.primary { color:#fff; background:var(--blue); border-color:var(--blue); }
+    .btn.primary:hover { background:#164e7b; }
+    .btn.small { min-height:34px; padding:5px 10px; font-size:13px; }
+    .text-button { padding:0; min-height:0; border:0; background:none; color:var(--blue); text-decoration:underline; text-underline-offset:3px; font-weight:650; }
+    .back { margin:0 0 17px; }
+    .breadcrumbs { display:flex; flex-wrap:wrap; gap:8px 18px; margin-bottom:17px; }
+    .breadcrumbs .back { margin:0; }
+    .series-switch { width:min(100%,325px); }
+    .review-shortcut { display:flex; flex-wrap:wrap; align-items:center; gap:8px 14px; margin:18px 0 0; padding:11px 14px; border:1px solid #d5c192; border-radius:8px; background:#fff9eb; }
+    .review-shortcut span { color:#62481c; font-size:13px; }
+    .notice { padding:13px 16px; margin:18px 0; border:1px solid #d5c192; border-radius:8px; background:#fff9eb; color:#62481c; }
+    .notice strong { color:#513b19; }
+    .context { display:flex; flex-wrap:wrap; gap:8px 20px; margin:10px 0 0; color:var(--muted); }
+    .context span { white-space:nowrap; }
+    .toolbar { display:flex; gap:12px; align-items:end; flex-wrap:wrap; margin:20px 0; }
+    label { display:grid; gap:5px; font-size:13px; font-weight:650; }
+    label.search { flex:1; min-width:220px; }
+    input,select { border:1px solid #b9cad8; border-radius:7px; padding:8px 10px; background:#fff; }
+    .list { background:var(--paper); border:1px solid var(--line); border-radius:9px; overflow:hidden; }
+    .list-row { display:grid; grid-template-columns:minmax(0,1.4fr) minmax(0,1fr) minmax(0,.8fr) auto; gap:16px; align-items:center; padding:17px 18px; border-top:1px solid var(--line); }
+    .list-row:first-child { border-top:0; }
+    .list-row strong,.list-row small { display:block; }
+    .list-row small { margin-top:3px; }
+    .badge { display:inline-block; width:fit-content; padding:3px 8px; border-radius:5px; background:#edf2f6; color:#42586b; font-size:12px; font-weight:700; white-space:nowrap; }
+    .badge.received { color:var(--green); background:#e7f4ec; }
+    .badge.missing { color:var(--red); background:#ffeded; }
+    .badge.review { color:var(--amber); background:#fff1d7; }
+    .badge.upcoming { color:#245d87; background:#eaf4fb; }
+    .section-heading { display:flex; justify-content:space-between; align-items:end; gap:15px; flex-wrap:wrap; margin:30px 0 14px; }
+    .section-heading p { margin-top:4px; color:var(--muted); }
+    .timeline-shell { border:1px solid var(--line); border-radius:9px; background:#fff; overflow:hidden; }
+    .timeline-header { display:flex; align-items:center; justify-content:space-between; gap:12px; flex-wrap:wrap; padding:17px 18px; border-bottom:1px solid var(--line); }
+    .timeline-header strong { font-size:14px; }
+    .timeline-header span { color:var(--muted); font-size:13px; }
+    .timeline { display:grid; grid-template-columns:repeat(auto-fit,minmax(105px,1fr)); gap:0; padding:20px 18px 17px; }
+    .period-marker { position:relative; border:0; border-bottom:4px solid #c6d6e2; background:transparent; min-width:0; text-align:left; padding:0 8px 14px; }
+    .period-marker::after { content:""; position:absolute; bottom:-7px; left:8px; width:10px; height:10px; border-radius:50%; background:#879aab; }
+    .period-marker.received { border-color:#81b49a; }
+    .period-marker.received::after { background:#2a815b; }
+    .period-marker.missing { border-color:#d5a5a3; }
+    .period-marker.missing::after { background:#b34a48; }
+    .period-marker.review { border-color:#d9bd80; }
+    .period-marker.review::after { background:#a56c19; }
+    .period-marker.upcoming { border-color:#a6c7df; }
+    .period-marker.upcoming::after { background:#538eb9; }
+    .period-marker strong,.period-marker span { display:block; }
+    .period-marker span { color:var(--muted); font-size:12px; }
+    .period-marker[aria-pressed="true"] { background:#edf5fb; }
+    .period-marker .marker-review { color:var(--amber); font-weight:700; }
+    .timeline-gap { min-height:64px; border:0; border-bottom:4px dashed #b7c8d6; padding:0 8px 10px; text-align:left; background:#f7f9fb; color:var(--muted); font-size:12px; }
+    .timeline-gap strong { display:block; font-size:18px; line-height:1; color:#637b8c; letter-spacing:3px; }
+    .period-list { list-style:none; margin:0; padding:0 18px; }
+    .period-list>li { display:grid; grid-template-columns:115px minmax(0,1fr) auto; gap:18px; align-items:start; padding:17px 0; border-top:1px solid var(--line); scroll-margin-top:15px; }
+    .period-list>li:focus { outline:2px solid #78b9e8; outline-offset:2px; }
+    .period-title strong,.period-title small,.evidence strong,.evidence small { display:block; }
+    .period-title small,.evidence small { margin-top:3px; }
+    .evidence { display:flex; gap:12px; align-items:center; }
+    .evidence-stack { display:grid; gap:12px; }
+    .evidence-status { color:var(--muted); font-size:12px; }
+    .period-list .period-gap-row { display:block; padding:12px 0; color:var(--muted); font-size:13px; }
+    .filter-bar { display:flex; align-items:end; gap:16px; flex-wrap:wrap; margin:0 0 14px; }
+    .filter-bar p { font-size:13px; color:var(--muted); }
+    .thumb { width:48px; height:60px; flex:none; border:1px solid #cbd6df; border-radius:3px; background:#fff; padding:7px; color:#587084; font-size:11px; font-weight:700; text-align:left; line-height:1.1; }
+    .thumb::after { content:""; display:block; height:27px; margin-top:5px; background:repeating-linear-gradient(to bottom,#cbd8e2 0 2px,transparent 2px 6px); }
+    .period-list .actions { justify-content:end; }
+    .member-row { display:grid; grid-template-columns:minmax(0,1fr) auto; gap:15px; align-items:center; padding:15px 18px; border-top:1px solid var(--line); }
+    .member-row:first-child { border:0; }
+    .explanation { color:var(--muted); font-size:13px; margin:11px 0; }
+    .legend { padding:12px 18px; border-top:1px solid var(--line); color:var(--muted); font-size:13px; }
+    .summary { display:flex; flex-wrap:wrap; gap:8px; margin-top:10px; }
+    .notes { margin-top:28px; padding:18px 20px; border:1px solid var(--line); border-radius:9px; background:#fff; }
+    .notes p { margin-top:8px; color:var(--muted); }
+    .notes ul { margin-bottom:0; padding-left:20px; }
+    .notes li { margin:6px 0; }
+    dialog { width:min(940px,calc(100% - 32px)); max-height:calc(100% - 32px); padding:0; border:0; border-radius:10px; color:var(--ink); box-shadow:0 18px 60px #0004; }
+    dialog::backdrop { background:#13273b99; }
+    .dialog-header,.dialog-tools { display:flex; align-items:center; justify-content:space-between; gap:12px; flex-wrap:wrap; padding:14px 18px; border-bottom:1px solid var(--line); }
+    .dialog-content { display:grid; grid-template-columns:minmax(0,1fr); gap:16px; padding:20px; background:#eef2f6; overflow:auto; }
+    .dialog-content.compare { grid-template-columns:repeat(2,minmax(0,1fr)); }
+    .sample-page { min-height:370px; padding:32px; border:1px solid var(--line); background:white; }
+    .sample-page p { margin:14px 0; color:var(--muted); }
+    .sample-lines { height:110px; background:repeating-linear-gradient(to bottom,#dce5eb 0 2px,transparent 2px 16px); }
+    .period-dialog { width:min(660px,calc(100% - 32px)); }
+    .period-dialog-body { padding:20px; overflow:auto; }
+    .period-dialog-body h3 { margin:20px 0 8px; }
+    .period-dialog-body p { margin:8px 0; }
+    .period-dialog-body ul { padding-left:22px; }
+    .period-dialog-body li { margin:6px 0; }
+    .period-dialog-body .actions { margin-top:12px; }
+    @media(max-width:720px) {
+      .topbar { padding:12px 16px; flex-wrap:wrap; gap:8px 18px; }
+      .nav { flex-basis:100%; }
+      main { padding:24px 16px 55px; }
+      h1 { font-size:25px; }
+      .heading { flex-direction:column; }
+      .list-row { grid-template-columns:1fr; gap:7px; }
+      .list-row .actions { justify-content:start; }
+      .timeline { grid-template-columns:repeat(auto-fit,minmax(94px,1fr)); gap:14px 0; }
+      .period-list>li { grid-template-columns:1fr; gap:10px; }
+      .period-list .actions { justify-content:start; }
+      .member-row { grid-template-columns:1fr; }
+      .dialog-content.compare { grid-template-columns:1fr; }
+    }
+  </style>
+</head>
+<body>
+  <div class="prototype"><strong>Design prototype</strong> · Synthetic examples; nothing is saved or connected to OWL.
+    <a href="correspondents.html">Correspondents prototype</a><a href="document-coverage.html">Previous Coverage mockup</a>
+  </div>
+  <header class="topbar">
+    <span class="brand">OWL</span>
+    <nav class="nav" aria-label="Prototype views">
+      <button type="button" data-view="inventory">Series</button>
+      <button type="button" data-view="attention">Needs Review</button>
+      <button type="button" data-view="detail" aria-current="page">Series detail</button>
+    </nav>
+  </header>
+  <main>
+    <section id="detail" aria-labelledby="detail-heading">
+      <nav class="breadcrumbs" aria-label="Series navigation">
+        <a href="correspondents.html?route=source&amp;correspondent=harbor">← Harbor Bank workspace</a>
+        <button class="text-button back" type="button" data-view="inventory">All series</button>
+      </nav>
+      <div class="heading">
+        <div><h1 id="detail-heading">Checking statements</h1><p class="intro" id="series-context">Harbor Bank · account ending 4821</p>
+          <div class="context"><span id="schedule-summary">Monthly</span><span id="member-count">13 reviewed members</span><span>Monitoring on</span></div></div>
+        <div class="heading-actions"><button class="btn" type="button" data-note="Membership editing stays available, including previewed add, move, split and merge.">Manage membership</button><button class="btn" type="button" data-note="Series settings contain the series frequency, timing, recognition and monitoring controls.">Series settings</button></div>
+      </div>
+      <label class="series-switch">Series at Harbor Bank
+        <select id="series-switch"><option value="checking">Checking statements · 4821</option><option value="savings">Savings statements · 1394</option></select>
+      </label>
+      <div class="review-shortcut" id="review-shortcut">
+        <button class="text-button" type="button" id="jump-to-members">2 series members need period review</button>
+        <span>Confirmed members, not all documents from Harbor Bank.</span>
+      </div>
+      <div class="section-heading"><div><h2>Coverage timeline</h2><p>See what arrived and what still needs attention for each period.</p></div></div>
+      <div class="filter-bar">
+        <label>Show periods <select id="period-filter"><option value="all">All periods</option><option value="missing">Missing</option><option value="review">Needs review</option><option value="attention">Missing or needs review</option><option value="received">Received</option><option value="upcoming">Upcoming</option></select></label>
+        <p>Filtered periods stay in their place as a labeled gap.</p>
+      </div>
+      <div class="timeline-shell">
+        <div class="timeline-header"><div><strong id="window-title">July – December 2026</strong><br><span id="window-help">Evaluated December 26, 2026 · future periods are illustrative</span></div>
+          <div class="actions"><button class="btn small" type="button" id="earlier">Earlier</button><button class="btn small" type="button" id="later" disabled>Later</button></div></div>
+        <div class="timeline" id="timeline" aria-label="Coverage periods"></div>
+        <ol class="period-list" id="period-list" aria-label="Period details"></ol>
+        <div class="legend">Status is shown in words and on the timeline. A series member does not automatically fulfill a period.</div>
+      </div>
+      <section id="members-review" aria-labelledby="members-review-heading">
+      <div class="section-heading"><div><h2 id="members-review-heading" tabindex="-1">Members needing period review <span class="badge review">2</span></h2>
+        <p>Confirmed members of this series with no confirmed period match in the complete example history.</p></div>
+        <button class="text-button" type="button" data-note="Browse all members, including those already shown in a timeline period.">View all 13 members</button>
+      </div>
+      <div class="list">
+        <div class="member-row"><div class="evidence"><button class="thumb preview" type="button" data-document="5" aria-label="Preview proposed November statement">DOC</button><div><strong>Checking statement copy · November</strong><small>Confirmed series member · proposed for November, not a confirmed period match</small></div></div><button class="btn small" type="button" data-open-period="2026-11">Review proposal</button></div>
+        <div class="member-row"><div class="evidence"><button class="thumb preview" type="button" data-document="6" aria-label="Preview account notice">DOC</button><div><strong>Account notice</strong><small>Confirmed series member · stored period hint: October, not a confirmed period match</small></div></div><button class="btn small" type="button" data-note="Review the stored hint and choose a period; the hint alone does not confirm coverage.">Review period</button></div>
+      </div>
+      <p class="explanation">This list excludes unrelated correspondent documents. Documents only suggested for membership belong in a separate, explicitly labeled membership-review list until confirmed. A document assigned outside this window is not unassigned; if assignment history cannot be loaded, show “Assignment unknown” instead.</p>
+      </section>
+      <details class="notes"><summary>How this fits the existing workflow</summary><ul>
+        <li>Inspect a period to review its expected window, current and possible evidence, confirmation history and recovery actions.</li>
+        <li>Keep all documents when a period has multiple associated members; identify the primary separately.</li>
+        <li>The Collapse schedules into series work defines the proposed single-schedule-per-series direction. Frequency and timing belong in Series settings; no schedule selector appears here.</li>
+        <li>Existing multiple schedules and standalone expectations require explicit migration or operator review. This prototype does not claim that migration is complete.</li>
+      </ul></details>
+    </section>
+
+    <section id="inventory" hidden aria-labelledby="inventory-heading">
+      <div class="heading"><div><h1 id="inventory-heading">Series</h1><p class="intro">Browse what you track across correspondents, including series without a schedule.</p></div><button class="btn primary" type="button" data-note="The existing guided setup starts a new series; this prototype does not save changes.">Set up a series</button></div>
+      <div class="notice"><strong>Proposed inventory.</strong> One row per series, not one row per period. Existing standalone schedules stay visible for review until migrated.</div>
+      <div class="toolbar"><label class="search">Search series or correspondent<input type="search" id="search" placeholder="Name, correspondent, or account"></label><label>Show<select id="inventory-filter"><option value="all">All series and standalone schedules</option><option value="review">Needs review</option><option value="monitored">Monitored</option></select></label></div>
+      <div class="list" id="inventory-list">
+        <article class="list-row inventory-row" data-search="checking statements harbor bank 4821" data-filter="monitored review"><div><strong>Checking statements</strong><small>Harbor Bank · account ending 4821</small></div><div>Monthly<small>13 reviewed members</small></div><span class="badge missing">1 missing · 2 review</span><button class="btn small" type="button" data-view="detail" data-series="checking">Open series</button></article>
+        <article class="list-row inventory-row" data-search="savings statements harbor bank 1394" data-filter="monitored"><div><strong>Savings statements</strong><small>Harbor Bank · account ending 1394</small></div><div>Monthly<small>1 reviewed member</small></div><span class="badge received">Up to date</span><button class="btn small" type="button" data-view="detail" data-series="savings">Open series</button></article>
+        <article class="list-row inventory-row" data-search="home insurance pine mutual" data-filter="monitored"><div><strong>Home insurance</strong><small>Pine Mutual</small></div><div>Annual<small>3 reviewed members</small></div><span class="badge received">Up to date</span><button class="btn small" type="button" data-note="This is an illustrative series row. The Checking statements example opens the timeline.">Open series</button></article>
+        <article class="list-row inventory-row" data-search="account notices harbor bank" data-filter="unmonitored"><div><strong>Account notices</strong><small>Harbor Bank</small></div><div>No schedule<small>2 reviewed members</small></div><span class="badge">No schedule</span><button class="btn small" type="button" data-note="A series without a schedule remains browseable; setting one up is a separate choice.">View series</button></article>
+        <article class="list-row inventory-row" data-search="property assessment county tax" data-filter="review"><div><strong>Property assessment</strong><small>County Tax Office · standalone schedule</small></div><div>One-time<small>No reviewed series</small></div><span class="badge review">Review setup</span><button class="btn small" type="button" data-note="A standalone one-time schedule is retained for review, not silently converted or dropped.">Review schedule</button></article>
+      </div>
+      <p class="explanation" id="inventory-empty" hidden>No examples match these filters. Clear the search or change Show.</p>
+    </section>
+
+    <section id="attention" hidden aria-labelledby="attention-heading">
+      <div class="heading"><div><h1 id="attention-heading">Needs Review</h1><p class="intro">One place for OWL decisions, including series and coverage issues.</p></div><button class="btn" type="button" data-view="inventory">Browse series</button></div>
+      <div class="notice"><strong>Proposed integration.</strong> Series issues appear here and in Series, linked to the same underlying item. This is not how the current OWL queue works yet.</div>
+      <div class="toolbar"><label>Show <select id="attention-filter"><option value="all">All review items</option><option value="series">Series and coverage</option><option value="other">Other review items</option></select></label></div>
+      <p class="explanation" id="attention-description">The global queue is for actionable items; received and upcoming periods remain in their series timeline.</p>
+      <div class="list" id="attention-list">
+        <article class="list-row" data-review-kind="series"><div><strong>Checking statements · October</strong><small>Harbor Bank · monthly schedule</small></div><div>Expected Oct 28 – Nov 4</div><span class="badge missing">Missing</span><button class="btn small" type="button" data-view="detail" data-series="checking" data-go-period="2026-10">Open timeline</button></article>
+        <article class="list-row" data-review-kind="series"><div><strong>Checking statements · November</strong><small>Harbor Bank · monthly schedule</small></div><div>Current #103 · proposed #104</div><span class="badge review">Needs review</span><button class="btn small" type="button" data-view="detail" data-series="checking" data-go-period="2026-11">Open timeline</button></article>
+        <article class="list-row" data-review-kind="series"><div><strong>Checking statements · September</strong><small>Harbor Bank · monthly schedule</small></div><div>Two assigned documents · compare</div><span class="badge review">Needs review</span><button class="btn small" type="button" data-view="detail" data-series="checking" data-go-period="2026-09">Open timeline</button></article>
+        <article class="list-row" data-review-kind="other"><div><strong>Property assessment</strong><small>County Tax Office · standalone schedule</small></div><div>One-time expectation · not yet a series</div><span class="badge review">Review setup</span><button class="btn small" type="button" data-note="Review the existing standalone schedule without silently changing its identity.">Review</button></article>
+        <article class="list-row" data-review-kind="other"><div><strong>Document text needs review</strong><small>Illustrative OCR review · Paperless #210</small></div><div>Existing document-review workflow</div><span class="badge review">Review text</span><button class="btn small" type="button" data-note="Open the existing document review workflow; this example is synthetic.">Review</button></article>
+      </div>
+      <details class="notes"><summary>How the unified queue would work</summary><p>Keep the current document-review workflows and include actionable series, correspondent and standalone-schedule issues, even when there is no document. Show the same source item in both places without duplicate tasks or counts; decisions and refreshes must stay synchronized.</p><p>Keep the current Coverage page and occurrence links until all-period browsing, one-time and standalone schedules, evidence review, recovery actions, and deep links are preserved. This example proposes a direction, not a finished replacement.</p></details>
+    </section>
+    <p id="feedback" class="notice" role="status" hidden></p>
+  </main>
+  <dialog id="period-dialog" class="period-dialog" aria-labelledby="period-dialog-title">
+    <div class="dialog-header"><div><h2 id="period-dialog-title">Period details</h2><p class="muted" id="period-dialog-subtitle"></p></div><button class="btn small" type="button" id="close-period">Close</button></div>
+    <div class="period-dialog-body" id="period-dialog-body"></div>
+  </dialog>
+  <dialog id="preview-dialog" aria-labelledby="preview-title">
+    <div class="dialog-header"><div><h2 id="preview-title">Document preview</h2><p class="muted">Synthetic preview · no Paperless document loaded</p></div><button class="btn small" type="button" id="close-preview">Close</button></div>
+    <div class="dialog-tools"><div class="actions"><button class="btn small" id="previous-doc" type="button">Previous</button><span id="preview-position"></span><button class="btn small" id="next-doc" type="button">Next</button></div><button class="btn small" id="compare" type="button" aria-pressed="false">Side-by-side view</button></div>
+    <div class="dialog-content" id="dialog-content"><div class="sample-page"><strong>HARBOR BANK</strong><p id="sample-title"></p><div class="sample-lines"></div><p>Illustrative document only</p></div><div class="sample-page" id="comparison" hidden><strong>HARBOR BANK</strong><p id="comparison-title">Comparison document · illustrative</p><div class="sample-lines"></div></div></div>
+  </dialog>
+  <script>
+    const $ = (selector) => document.querySelector(selector);
+    const $$ = (selector) => [...document.querySelectorAll(selector)];
+    const docs = ['Checking statement · July','Checking statement · August','Checking statement · September','Checking statement copy · September','Checking statement · November','Checking statement copy · November','Account notice','Savings statement · November'];
+    const examples = [
+      { month:'Jul', key:'2026-07', state:'received', label:'Received', due:'Jul 28 – Aug 4, 2026', linked:[{id:98,doc:0,role:'Current · primary'}] },
+      { month:'Aug', key:'2026-08', state:'received', label:'Received', due:'Aug 28 – Sep 4, 2026', linked:[{id:100,doc:1,role:'Current · primary'}] },
+      { month:'Sep', key:'2026-09', state:'received', label:'Received', due:'Sep 28 – Oct 4, 2026', linked:[{id:101,doc:2,role:'Current · primary'},{id:102,doc:3,role:'Also assigned · not primary'}], review:true },
+      { month:'Oct', key:'2026-10', state:'missing', label:'Missing', due:'Oct 28 – Nov 4, 2026', detail:'No confirmed document' },
+      { month:'Nov', key:'2026-11', state:'received', label:'Received', due:'Nov 28 – Dec 4, 2026', linked:[{id:103,doc:4,role:'Current · primary'}], candidate:{id:104,doc:5}, review:true },
+      { month:'Dec', key:'2026-12', state:'upcoming', label:'Upcoming', due:'Dec 28, 2026 – Jan 4, 2027', detail:'No document expected yet' },
+    ];
+    const older = [
+      { month:'Jan', key:'2026-01', state:'received', label:'Received', detail:'A confirmed document is outside the recent window' },
+      { month:'Feb', key:'2026-02', state:'received', label:'Received', detail:'Confirmed document in complete example history' },
+      { month:'Mar', key:'2026-03', state:'received', label:'Received', detail:'Confirmed document in complete example history' },
+      { month:'Apr', key:'2026-04', state:'received', label:'Received', detail:'Confirmed document in complete example history' },
+      { month:'May', key:'2026-05', state:'received', label:'Received', detail:'Confirmed document in complete example history' },
+      { month:'Jun', key:'2026-06', state:'received', label:'Received', detail:'Confirmed document in complete example history' },
+    ];
+    const savings = [{ month:'Nov', key:'2026-11', state:'received', label:'Received', due:'Nov 28 – Dec 4, 2026', linked:[{id:110,doc:7,role:'Current · primary'}] }, { month:'Dec', key:'2026-12', state:'upcoming', label:'Upcoming', due:'Dec 28, 2026 – Jan 4, 2027', detail:'No document expected yet' }];
+    let windowName = 'recent';
+    let currentDoc = 0;
+    let opener = null;
+    let periodOpener = null;
+    let returnToPeriod = false;
+    let displayedPeriods = [];
+    const feedback = $('#feedback');
+    function showView(name) {
+      ['inventory','attention','detail'].forEach((view) => { $('#'+view).hidden = view !== name; });
+      $$('.nav button').forEach((button) => button.toggleAttribute('aria-current', button.dataset.view === name));
+      const current = $('.nav button[aria-current]');
+      if (current) current.setAttribute('aria-current','page');
+      feedback.hidden = true;
+      window.scrollTo(0,0);
+    }
+    function currentPeriods() {
+      if ($('#series-switch').value === 'savings') return savings;
+      return windowName === 'recent' ? examples : older;
+    }
+    function evidenceMarkup(p) {
+      const linked = (p.linked ?? []).map((item) => `<div class="evidence"><button class="thumb preview" type="button" data-document="${item.doc}" aria-label="Preview ${docs[item.doc]}">DOC</button><div><strong>${docs[item.doc]}</strong><small>${item.role} · Paperless #${item.id}</small></div></div>`).join('');
+      const candidate = p.candidate ? `<div class="evidence"><button class="thumb preview" type="button" data-document="${p.candidate.doc}" aria-label="Preview ${docs[p.candidate.doc]}">DOC</button><div><strong>${docs[p.candidate.doc]}</strong><small>Potential match · not confirmed · Paperless #${p.candidate.id}</small></div></div>` : '';
+      const explanation = p.linked?.length > 1 ? '<p class="evidence-status">Both assigned; possible overlap is not yet a duplicate finding.</p>' : p.candidate ? '<p class="evidence-status">The current match remains in place while the proposal is reviewed.</p>' : '';
+      return linked || candidate ? `<div class="evidence-stack">${linked}${candidate}${explanation}</div>` : `<div><strong>${p.detail}</strong><small>${p.due ? `Expected ${p.due}` : 'Confirmed for this schedule'}</small></div>`;
+    }
+    function matchesFilter(p, filter) {
+      if (filter === 'all') return true;
+      if (filter === 'attention') return p.state === 'missing' || Boolean(p.review);
+      if (filter === 'review') return Boolean(p.review);
+      return p.state === filter;
+    }
+    function makeGroups(periods, filter) {
+      const groups = [];
+      for (const p of periods) {
+        if (matchesFilter(p, filter)) groups.push({ period:p });
+        else if (groups.length && groups[groups.length - 1].hidden) groups[groups.length - 1].hidden.push(p);
+        else groups.push({ hidden:[p] });
+      }
+      return groups;
+    }
+    function renderTimeline() {
+      const isSavings = $('#series-switch').value === 'savings';
+      displayedPeriods = currentPeriods();
+      const groups = makeGroups(displayedPeriods, $('#period-filter').value);
+      $('#window-title').textContent = isSavings ? 'November – December 2026' : windowName === 'recent' ? 'July – December 2026' : 'January – June 2026';
+      $('#earlier').disabled = isSavings || windowName === 'older';
+      $('#later').disabled = isSavings || windowName === 'recent';
+      $('#timeline').innerHTML = groups.map((group) => {
+        if (group.hidden) {
+          const first = group.hidden[0], last = group.hidden[group.hidden.length-1];
+          const label = `${group.hidden.length} filtered period${group.hidden.length === 1 ? '' : 's'}: ${first.month}${first === last ? '' : ' – '+last.month}`;
+          return `<button type="button" class="timeline-gap" data-show-all aria-label="${label}. Show all periods"><strong aria-hidden="true">···</strong>${label}</button>`;
+        }
+        const p = group.period;
+        const review = p.candidate ? '1 current · 1 potential' : p.linked?.length > 1 ? `${p.linked.length} assigned · review` : '';
+        return `<button class="period-marker ${p.state}" type="button" data-period="${p.key}" aria-pressed="false"><strong>${p.month}</strong><span>${p.label}</span>${review ? `<span class="marker-review">${review}</span>` : ''}</button>`;
+      }).join('');
+      $('#period-list').innerHTML = groups.map((group) => {
+        if (group.hidden) {
+          const first = group.hidden[0], last = group.hidden[group.hidden.length-1];
+          return `<li class="period-gap-row">${group.hidden.length} filtered period${group.hidden.length === 1 ? '' : 's'} (${first.key}${first === last ? '' : ' – '+last.key}) · <button class="text-button" type="button" data-show-all>Show all periods</button></li>`;
+        }
+        const p = group.period;
+        const compare = p.linked?.length > 1 ? `<button class="btn small" type="button" data-compare="${p.linked[0].doc}" data-other="${p.linked[1].doc}">Compare documents</button>` : p.candidate ? `<button class="btn small" type="button" data-compare="${p.linked[0].doc}" data-other="${p.candidate.doc}">Compare documents</button>` : '';
+        return `<li id="period-${p.key}" tabindex="-1"><div class="period-title"><strong>${p.key}</strong><span class="badge ${p.state}">${p.label}</span>${p.review ? '<br><span class="badge review">Needs review</span>' : ''}</div>${evidenceMarkup(p)}<div class="actions">${compare}<button class="btn small" type="button" data-open-period="${p.key}">Inspect period</button></div></li>`;
+      }).join('');
+    }
+    function updateSeries() {
+      const isSavings = $('#series-switch').value === 'savings';
+      $('#detail-heading').textContent = isSavings ? 'Savings statements' : 'Checking statements';
+      $('#series-context').textContent = `Harbor Bank · account ending ${isSavings ? '1394' : '4821'}`;
+      $('#schedule-summary').textContent = 'Monthly';
+      $('#member-count').textContent = isSavings ? '1 reviewed member' : '13 reviewed members';
+      $('#members-review').hidden = isSavings;
+      $('#review-shortcut').hidden = isSavings;
+      $('#period-filter').value = 'all';
+      windowName = 'recent';
+      renderTimeline();
+    }
+    function openPeriod(key, trigger) {
+      let p = displayedPeriods.find((item) => item.key === key);
+      if (!p && $('#series-switch').value === 'checking') {
+        windowName = 'recent';
+        renderTimeline();
+        p = displayedPeriods.find((item) => item.key === key);
+      }
+      if (!p) return;
+      periodOpener = trigger;
+      $('#period-dialog-title').textContent = `Period ${p.key}`;
+      $('#period-dialog-subtitle').textContent = `${$('#detail-heading').textContent} · Monthly`;
+      const items = (p.linked ?? []).map((item) => `<li><strong>${item.role}:</strong> ${docs[item.doc]} · #${item.id}</li>`).join('');
+      const candidate = p.candidate ? `<li><strong>Potential match:</strong> ${docs[p.candidate.doc]} · #${p.candidate.id} · not confirmed</li>` : '';
+      const compare = p.linked?.length > 1 ? `<button class="btn small" type="button" data-compare="${p.linked[0].doc}" data-other="${p.linked[1].doc}">Compare documents</button>` : p.candidate ? `<button class="btn small" type="button" data-compare="${p.linked[0].doc}" data-other="${p.candidate.doc}">Compare documents</button>` : '';
+      $('#period-dialog-body').innerHTML = `<span class="badge ${p.state}">${p.label}</span>${p.review ? ' <span class="badge review">Needs review</span>' : ''}<p><strong>Expected window:</strong> ${p.due ?? 'Shown in the coverage record'}</p><h3>Document evidence</h3>${items || candidate ? `<ul>${items}${candidate}</ul>` : `<p>${p.detail ?? 'No document details in this example.'}</p>`}${p.linked?.length > 1 ? '<p>Both documents remain assigned. Compare them before deciding whether they overlap; this is not a duplicate finding.</p>' : ''}${p.candidate ? '<p>The current document remains primary unless an explicit review changes it. The potential match is not confirmed.</p>' : ''}<div class="actions">${compare}${p.candidate ? '<button class="btn small" type="button" data-period-action="Review the candidate evidence and conflicts, then explicitly confirm or dismiss the proposal.">Review potential match</button>' : ''}</div><h3>Coverage review</h3><p>This panel would show the recorded confirmation and evidence, near matches, expected dates and grace. Opening it does not change coverage.</p><div class="actions"><button class="btn small" type="button" data-period-action="Open near matches and inspect evidence before confirming a period match.">Find near matches</button><button class="btn small" type="button" data-period-action="Extend the grace date for this occurrence only after an explicit save.">Extend grace</button>${p.state === 'missing' ? '<button class="btn small" type="button" data-period-action="Skip is an explicit, reversible decision; it does not mark the document received.">Skip period</button>' : ''}</div><p class="explanation" id="period-action-result" role="status">Actions are illustrative; no changes are saved.</p>`;
+      $('#period-dialog').showModal();
+    }
+    function openPreview(doc, trigger, other = null) {
+      opener = trigger;
+      currentDoc = Number(doc);
+      returnToPeriod = $('#period-dialog').open;
+      if (returnToPeriod) $('#period-dialog').close();
+      const compare = other !== null;
+      $('#comparison').hidden = !compare;
+      $('#dialog-content').classList.toggle('compare',compare);
+      $('#compare').setAttribute('aria-pressed',String(compare));
+      $('#comparison-title').textContent = compare ? docs[Number(other)] : 'Comparison document · illustrative';
+      updatePreview();
+      $('#preview-dialog').showModal();
+    }
+    function filterInventory() {
+      const text = $('#search').value.trim().toLowerCase();
+      const filter = $('#inventory-filter').value;
+      let count = 0;
+      $$('.inventory-row').forEach((row) => {
+        row.hidden = !row.dataset.search.includes(text) || (filter !== 'all' && !row.dataset.filter.split(' ').includes(filter));
+        if (!row.hidden) count++;
+      });
+      $('#inventory-empty').hidden = count > 0;
+    }
+    function updatePreview() {
+      $('#preview-title').textContent = docs[currentDoc];
+      $('#sample-title').textContent = docs[currentDoc];
+      $('#preview-position').textContent = `${currentDoc + 1} of ${docs.length}`;
+      $('#previous-doc').disabled = currentDoc === 0;
+      $('#next-doc').disabled = currentDoc === docs.length - 1;
+    }
+    document.addEventListener('click', (event) => {
+      const button = event.target.closest('button');
+      if (!button) return;
+      if (button.dataset.series) { $('#series-switch').value = button.dataset.series; updateSeries(); }
+      if (button.dataset.view) showView(button.dataset.view);
+      if (button.dataset.goPeriod) { $(`#period-${button.dataset.goPeriod}`)?.focus(); }
+      if (button.dataset.note) { feedback.textContent = button.dataset.note; feedback.hidden = false; feedback.scrollIntoView({block:'nearest'}); }
+      if (button.hasAttribute('data-show-all')) { $('#period-filter').value = 'all'; renderTimeline(); $('#period-filter').focus(); }
+      if (button.dataset.period) {
+        $$('.period-marker').forEach((item) => item.setAttribute('aria-pressed',String(item === button)));
+        $('#period-'+button.dataset.period).focus();
+      }
+      if (button.dataset.openPeriod) openPeriod(button.dataset.openPeriod, button);
+      if (button.dataset.periodAction) $('#period-action-result').textContent = button.dataset.periodAction;
+      if (button.dataset.compare !== undefined) openPreview(button.dataset.compare,button,button.dataset.other);
+      else if (button.classList.contains('preview')) openPreview(button.dataset.document,button);
+    });
+    $('#jump-to-members').addEventListener('click',() => $('#members-review-heading').focus());
+    $('#series-switch').addEventListener('change',updateSeries);
+    $('#period-filter').addEventListener('change',renderTimeline);
+    $('#earlier').addEventListener('click',() => { windowName='older'; renderTimeline(); });
+    $('#later').addEventListener('click',() => { windowName='recent'; renderTimeline(); });
+    $('#search').addEventListener('input',filterInventory);
+    $('#inventory-filter').addEventListener('change',filterInventory);
+    $('#attention-filter').addEventListener('change',(event) => {
+      const filter = event.target.value;
+      $$('#attention-list [data-review-kind]').forEach((row) => { row.hidden = filter !== 'all' && row.dataset.reviewKind !== filter; });
+    });
+    $('#close-period').addEventListener('click',() => $('#period-dialog').close());
+    $('#period-dialog').addEventListener('close',() => { if (!returnToPeriod && periodOpener?.isConnected) periodOpener.focus(); });
+    $('#close-preview').addEventListener('click',() => $('#preview-dialog').close());
+    $('#preview-dialog').addEventListener('close',() => {
+      if (returnToPeriod) { returnToPeriod = false; $('#period-dialog').showModal(); }
+      if (opener?.isConnected) opener.focus();
+    });
+    $('#previous-doc').addEventListener('click',() => { currentDoc--; updatePreview(); });
+    $('#next-doc').addEventListener('click',() => { currentDoc++; updatePreview(); });
+    $('#compare').addEventListener('click',(event) => {
+      const active = event.currentTarget.getAttribute('aria-pressed') !== 'true';
+      event.currentTarget.setAttribute('aria-pressed',String(active));
+      $('#comparison').hidden = !active;
+      $('#dialog-content').classList.toggle('compare',active);
+    });
+    renderTimeline();
+    function openLinkedView() {
+      if (window.location.hash === '#needs-review') showView('attention');
+    }
+    window.addEventListener('hashchange', openLinkedView);
+    openLinkedView();
+  </script>
+</body>
+</html>

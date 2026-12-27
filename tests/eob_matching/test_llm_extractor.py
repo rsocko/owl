@@ -40,20 +40,21 @@ class TestValidateEOBExtraction:
         eob = self._make_eob()
         assert validate_eob_extraction(eob) is None
 
-    def test_rejects_empty_provider_name(self) -> None:
+    def test_accepts_empty_provider_name(self) -> None:
         eob = self._make_eob(provider_name=None)
-        assert "provider_name" in validate_eob_extraction(eob)
+        assert validate_eob_extraction(eob) is None
 
-    def test_rejects_blank_provider_name(self) -> None:
+    def test_accepts_blank_provider_name(self) -> None:
         eob = self._make_eob(provider_name="")
-        assert "provider_name" in validate_eob_extraction(eob)
+        assert validate_eob_extraction(eob) is None
 
-    def test_rejects_null_date_of_service(self) -> None:
+    def test_accepts_amount_without_date_of_service(self) -> None:
         eob = self._make_eob(date_of_service=None)
-        assert "date_of_service" in validate_eob_extraction(eob)
+        assert validate_eob_extraction(eob) is None
 
     def test_rejects_all_amounts_null_or_zero(self) -> None:
         eob = self._make_eob(
+            date_of_service=None,
             total_billed=None,
             total_allowed=0,
             total_plan_pays=None,
@@ -91,16 +92,16 @@ class TestValidateBillExtraction:
         bill = self._make_bill()
         assert validate_bill_extraction(bill) is None
 
-    def test_rejects_empty_provider(self) -> None:
+    def test_accepts_empty_provider(self) -> None:
         bill = self._make_bill(provider_name=None)
-        assert "provider_name" in validate_bill_extraction(bill)
+        assert validate_bill_extraction(bill) is None
 
-    def test_rejects_null_date(self) -> None:
+    def test_accepts_amount_without_date(self) -> None:
         bill = self._make_bill(date_of_service=None)
-        assert "date_of_service" in validate_bill_extraction(bill)
+        assert validate_bill_extraction(bill) is None
 
     def test_rejects_all_amounts_zero(self) -> None:
-        bill = self._make_bill(total_amount=0, balance_due=None)
+        bill = self._make_bill(date_of_service=None, total_amount=0, balance_due=None)
         assert "amount" in validate_bill_extraction(bill)
 
     def test_accepts_if_balance_due_nonzero(self) -> None:

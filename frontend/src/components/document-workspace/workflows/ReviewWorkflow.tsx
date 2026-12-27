@@ -9,7 +9,6 @@ import {
   Card,
   ConfidenceBadge,
   EmptyState,
-  ErrorState,
   SkeletonLoader,
   Toast,
 } from '../../ui';
@@ -17,6 +16,9 @@ import EobMatchDetail from '../../EobMatchDetail';
 import OrphanDetail from '../../triage/OrphanDetail';
 import DocumentPreview from '../../DocumentPreview';
 import { endpoints } from '../../../lib/api';
+import { useCorrespondentData } from '../../../lib/correspondentWorkspace';
+import { buildContextReviews, incompleteAssignmentHistory, type ContextReviewItem } from '../../../lib/contextReviews';
+import { useSeriesAssignmentHistory } from '../../../lib/useSeriesAssignmentHistory';
 import { getToastDuration } from '../../../lib/toast';
 import { StatementGroupingDetail } from '../../triage/StatementGroupingDetail';
 import DuplicateDetail from '../../../pages/DuplicateDetail';
@@ -55,6 +57,7 @@ interface TriageItem {
   resolved_at: string | null;
   resolved_action: string | null;
   created_at: string | null;
+  contextReview?: ContextReviewItem['contextReview'];
 }
 
 interface QueueResponse {
@@ -73,7 +76,7 @@ interface StatsResponse {
   pending: number;
 }
 
-type ItemTypeFilter = 'all' | 'action_classification' | 'eob_match_review' | 'grouping_anomaly' | 'orphan_document' | 'duplicate_document' | 'ocr_quality_review' | 'naming_review';
+type ItemTypeFilter = 'all' | 'action_classification' | 'eob_match_review' | 'grouping_anomaly' | 'orphan_document' | 'duplicate_document' | 'ocr_quality_review' | 'naming_review' | 'source_coverage';
 type StatusFilter = 'pending' | 'deferred' | 'resolved';
 type OcrReviewStatusFilter = '' | 'UNCERTAIN' | 'REVIEW_RECOMMENDED' | 'FAILED';
 type ReviewDocumentTab = 'actions' | 'metadata' | 'ocr' | 'related';
@@ -109,6 +112,7 @@ const ITEM_TYPE_FILTERS: ReadonlySet<ItemTypeFilter> = new Set([
   'duplicate_document',
   'ocr_quality_review',
   'naming_review',
+  'source_coverage',
 ]);
 
 function itemTypeFilterFromQuery(value: string | null): ItemTypeFilter {
@@ -185,6 +189,7 @@ function typeLabel(itemType: string): string {
     case 'duplicate_document': return 'DUPLICATE';
     case 'ocr_quality_review': return 'OCR';
     case 'naming_review': return 'TITLES';
+    case 'source_coverage': return 'SERIES';
     default: return itemType.toUpperCase();
   }
 }
@@ -198,6 +203,7 @@ function typeBadgeTone(itemType: string) {
     case 'duplicate_document': return 'warning' as const;
     case 'ocr_quality_review': return 'info' as const;
     case 'naming_review': return 'info' as const;
+    case 'source_coverage': return 'info' as const;
     default: return 'muted' as const;
   }
 }
@@ -215,6 +221,7 @@ function priorityBadgeTone(priority: number) {
 }
 
 function itemTitle(item: TriageItem): string {
+  if (item.contextReview) return item.contextReview.title;
   const meta = item.metadata || {};
   if (item.item_type === 'naming_review') return `Titles: ${String(meta.name || item.target_id)}`;
   if (item.item_type === 'action_classification') {
@@ -294,6 +301,11 @@ function itemCreatedAt(item: TriageItem) {
 
 function sortReviewItems(items: TriageItem[], sort: ReviewSort) {
   return [...items].sort((left, right) => {
+    if (Boolean(left.contextReview) !== Boolean(right.contextReview)) return left.contextReview ? -1 : 1;
+    if (left.contextReview && right.contextReview) {
+      return left.contextReview.correspondent.localeCompare(right.contextReview.correspondent)
+        || left.contextReview.title.localeCompare(right.contextReview.title);
+    }
     if (sort === 'confidence') {
       return itemConfidence(left) - itemConfidence(right)
         || itemCreatedAt(left) - itemCreatedAt(right);
@@ -441,6 +453,8 @@ function ActionCorrectionEditor({
 
 export default function ReviewWorkflow() {
   const { defaultCurrency } = useCurrencySettings();
+  const context = useCorrespondentData();
+  const assignments = useSeriesAssignmentHistory();
   const [searchParams, setSearchParams] = useSearchParams();
   const queryTypeFilter = itemTypeFilterFromQuery(searchParams.get('type'));
   const queryItemId = searchParams.get('item');
@@ -449,7 +463,7 @@ export default function ReviewWorkflow() {
   const queryOcrReviewStatus = searchParams.get('ocr_review_status');
 
   // Data state
-  const [items, setItems] = useState<TriageItem[]>([]);
+  const [queueItems, setQueueItems] = useState<TriageItem[]>([]);
   const [stats, setStats] = useState<StatsResponse | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -464,6 +478,15 @@ export default function ReviewWorkflow() {
     || queryOcrReviewStatus === 'REVIEW_RECOMMENDED'
     || queryOcrReviewStatus === 'FAILED'
   ) ? queryOcrReviewStatus : '';
+  const contextItems = useMemo(() => !context.loading && !context.error && context.data ? buildContextReviews(context.data, assignments.data ?? []) : [], [assignments.data, context.data, context.error, context.loading]);
+  const incompleteAssignments = Boolean(context.data && assignments.data && incompleteAssignmentHistory(context.data, assignments.data));
+  const items = useMemo<TriageItem[]>(() => {
+    const filter = query.trim().toLowerCase();
+    const matchingContext = statusFilter === 'pending' && (typeFilter === 'all' || typeFilter === 'source_coverage')
+      ? contextItems.filter((item) => !filter || [item.contextReview.title, item.contextReview.correspondent, item.reason].some((value) => value.toLowerCase().includes(filter)))
+      : [];
+    return [...(typeFilter === 'source_coverage' ? [] : queueItems), ...matchingContext];
+  }, [contextItems, query, queueItems, statusFilter, typeFilter]);
 
   // Selection
   const [selectedId, setSelectedId] = useState<string | null>(null);
@@ -587,7 +610,7 @@ export default function ReviewWorkflow() {
     setError(null);
     try {
       const params = new URLSearchParams();
-      if (typeFilter !== 'all') params.set('type', typeFilter);
+      if (typeFilter !== 'all' && typeFilter !== 'source_coverage') params.set('type', typeFilter);
       params.set('status', statusFilter);
       if (query.trim()) params.set('search', query.trim());
       if (typeFilter === 'ocr_quality_review' && ocrReviewStatus) {
@@ -598,45 +621,55 @@ export default function ReviewWorkflow() {
       const dismissedParams = new URLSearchParams(params);
       dismissedParams.set('status', 'dismissed');
       const [queueRes, dismissedRes, statsRes] = await Promise.all([
-        endpoints.triage.queue(params.toString()) as Promise<QueueResponse>,
-        statusFilter === 'resolved'
+        typeFilter === 'source_coverage'
+          ? Promise.resolve(null)
+          : endpoints.triage.queue(params.toString()) as Promise<QueueResponse>,
+        statusFilter === 'resolved' && typeFilter !== 'source_coverage'
           ? endpoints.triage.queue(dismissedParams.toString()) as Promise<QueueResponse>
           : Promise.resolve(null),
         endpoints.triage.stats() as Promise<StatsResponse>,
       ]);
 
-      if (requestId !== dataRequest.current) return;
-      setItems([
+      if (requestId !== dataRequest.current) return false;
+      setQueueItems([
         ...(queueRes?.items ?? []),
         ...(dismissedRes?.items ?? []),
       ]);
       setStats(statsRes ?? null);
+      return true;
     } catch (err) {
-      if (requestId === dataRequest.current) setError(err instanceof Error ? err.message : 'Failed to load items needing review.');
+      if (requestId === dataRequest.current) {
+        setQueueItems([]);
+        setStats(null);
+        setError(err instanceof Error ? err.message : 'Failed to load items needing review.');
+      }
+      return false;
     } finally {
       if (requestId === dataRequest.current) setLoading(false);
     }
   }, [ocrReviewStatus, query, statusFilter, typeFilter]);
 
+  const initialLoad = useRef<Promise<boolean> | null>(null);
   useEffect(() => {
-    void loadData();
+    const request = loadData();
+    if (!initialLoad.current) initialLoad.current = request;
   }, [loadData]);
   const loadDataRef = useRef(loadData);
   useEffect(() => { loadDataRef.current = loadData; }, [loadData]);
   const [namingScanError, setNamingScanError] = useState('');
   const [namingScanning, setNamingScanning] = useState(false);
-  const scanNaming = useCallback(async () => {
+  const scanNaming = useCallback(async (initial = false) => {
     setNamingScanning(true);
     setNamingScanError('');
     try {
       const result = await endpoints.triage.scanNaming();
       if (result.incomplete_groups) setNamingScanError(`${result.incomplete_groups} title checks could not finish. Open the affected items or retry.`);
-      await loadDataRef.current();
+      if (!initial || await initialLoad.current) await loadDataRef.current();
     } catch (reason) {
       setNamingScanError(`Title checks could not run: ${reason instanceof Error ? reason.message : 'Unknown error'}. Retry the title scan.`);
     } finally { setNamingScanning(false); }
   }, []);
-  useEffect(() => { void scanNaming(); }, [scanNaming]);
+  useEffect(() => { void scanNaming(true); }, [scanNaming]);
 
   // Auto-clear toast
   useEffect(() => {
@@ -660,7 +693,7 @@ export default function ReviewWorkflow() {
   );
   const bulkEligibleItems = useMemo(
     () => visibleItems.filter(
-      (item) => !['action_classification', 'ocr_quality_review', 'naming_review'].includes(item.item_type),
+      (item) => !item.contextReview && !['action_classification', 'ocr_quality_review', 'naming_review'].includes(item.item_type),
     ),
     [visibleItems],
   );
@@ -702,7 +735,7 @@ export default function ReviewWorkflow() {
         if (startIdx >= 0 && endIdx >= 0) {
           const [lo, hi] = startIdx < endIdx ? [startIdx, endIdx] : [endIdx, startIdx];
           for (let i = lo; i <= hi; i++) {
-            if (!['action_classification', 'ocr_quality_review', 'naming_review'].includes(visibleItems[i].item_type)) {
+            if (!visibleItems[i].contextReview && !['action_classification', 'ocr_quality_review', 'naming_review'].includes(visibleItems[i].item_type)) {
               next.add(visibleItems[i].id);
             }
           }
@@ -934,7 +967,7 @@ export default function ReviewWorkflow() {
       if (tag === 'input' || tag === 'textarea' || target?.isContentEditable) return;
 
       // When an EOB match review item is selected, EobMatchDetail owns Y/N/S/R
-      const itemOwnsDecisionShortcuts = ['eob_match_review', 'ocr_quality_review', 'naming_review'].includes(
+      const itemOwnsDecisionShortcuts = Boolean(selectedItem?.contextReview) || ['eob_match_review', 'ocr_quality_review', 'naming_review'].includes(
         selectedItem?.item_type ?? '',
       );
 
@@ -974,7 +1007,7 @@ export default function ReviewWorkflow() {
         e.preventDefault();
         // Skip — move to next
         moveSelection(1);
-      } else if (e.key.toLowerCase() === 'd' && selectedId) {
+      } else if (e.key.toLowerCase() === 'd' && selectedId && !selectedItem?.contextReview) {
         e.preventDefault();
         void handleDefer(selectedId);
       } else if (e.key.toLowerCase() === 'f') {
@@ -1001,7 +1034,8 @@ export default function ReviewWorkflow() {
   // Derived counts
   // ------------------------------------------------------------------
 
-  const pendingCount = stats?.pending ?? 0;
+  const pendingCount = (stats?.pending ?? 0) + contextItems.length;
+  const contextUnavailable = Boolean(error || context.loading || !context.data || context.error || context.coverageError || assignments.loading || assignments.error || incompleteAssignments);
   const statusCounts = stats?.by_status ?? {};
   const currentTypeCounts = Object.fromEntries(
     Object.entries(stats?.by_type_status ?? {}).map(([itemType, counts]) => [
@@ -1011,7 +1045,8 @@ export default function ReviewWorkflow() {
         : counts[statusFilter] ?? 0,
     ]),
   );
-  const currentTotal = Object.values(currentTypeCounts).reduce((sum, count) => sum + count, 0);
+  const currentContextCount = statusFilter === 'pending' ? contextItems.length : 0;
+  const currentTotal = Object.values(currentTypeCounts).reduce((sum, count) => sum + count, 0) + currentContextCount;
 
   // ------------------------------------------------------------------
   // Render
@@ -1021,8 +1056,6 @@ export default function ReviewWorkflow() {
     <>
       {loading && !items.length ? (
         <SkeletonLoader variant="table" rows={8} />
-      ) : error ? (
-        <ErrorState message={error} onRetry={() => void loadData()} />
       ) : (
         <DocumentWorkspaceFrame
           collapsed={collapsed}
@@ -1035,7 +1068,7 @@ export default function ReviewWorkflow() {
               <div className="triage-queue-header-content">
                 <div className="triage-queue-title">
                   <strong>Needs Review</strong>
-                  <span>{pendingCount} pending · {visibleItems.length} shown</span>
+                  <span>{contextUnavailable ? 'At least ' : ''}{pendingCount} pending · {visibleItems.length} shown</span>
                 </div>
                 <button
                   type="button"
@@ -1058,7 +1091,7 @@ export default function ReviewWorkflow() {
                       value: statusFilter,
                       ariaLabel: 'Review status',
                       options: [
-                        { value: 'pending', label: 'Pending', count: statusCounts.pending ?? 0 },
+                        { value: 'pending', label: 'Pending', count: (statusCounts.pending ?? 0) + contextItems.length },
                         { value: 'deferred', label: 'Review later', count: statusCounts.deferred ?? 0 },
                         {
                           value: 'resolved',
@@ -1084,6 +1117,7 @@ export default function ReviewWorkflow() {
                           { value: 'grouping_anomaly', label: 'Groups', count: currentTypeCounts.grouping_anomaly ?? 0 },
                           { value: 'orphan_document', label: 'Orphans', count: currentTypeCounts.orphan_document ?? 0 },
                           { value: 'duplicate_document', label: 'Duplicates', count: currentTypeCounts.duplicate_document ?? 0 },
+                          { value: 'source_coverage', label: 'Series & coverage', count: currentContextCount },
                         ],
                       },
                       ...(typeFilter === 'ocr_quality_review' ? [{
@@ -1110,8 +1144,9 @@ export default function ReviewWorkflow() {
                           grouping_anomaly: 'Groups',
                           orphan_document: 'Orphans',
                           duplicate_document: 'Duplicates',
+                          source_coverage: 'Series & coverage',
                         }[typeFilter],
-                        count: currentTypeCounts[typeFilter] ?? 0,
+                        count: typeFilter === 'source_coverage' ? currentContextCount : currentTypeCounts[typeFilter] ?? 0,
                         onRemove: () => handleTypeFilterChange('all'),
                       }] : []),
                       ...(ocrReviewStatus ? [{
@@ -1175,6 +1210,23 @@ export default function ReviewWorkflow() {
               </div>
             ) : (
               <>
+                {context.loading ? <p className="triage-context-notice" role="status">Loading series and coverage reviews…</p> : null}
+                {error ? <div className="triage-context-notice" role="alert">
+                  Document reviews could not be loaded: {error}
+                  {' '}<Button size="sm" onClick={() => void loadData()}>Retry document reviews</Button>
+                </div> : null}
+                {context.error || context.coverageError ? <div className="triage-context-notice" role="alert">
+                  Series or coverage reviews could not be fully loaded: {context.error ?? context.coverageError}
+                  {' '}<Button size="sm" onClick={context.retry}>Retry</Button>
+                </div> : null}
+                {assignments.loading ? <p className="triage-context-notice" role="status">Loading member assignment history…</p> : null}
+                {assignments.error || incompleteAssignments ? <div className="triage-context-notice" role="alert">
+                  Member period reviews are incomplete: {assignments.error ?? 'Some series or members were missing from assignment history.'}
+                  {' '}<Button size="sm" onClick={assignments.retry}>Retry assignment history</Button>
+                </div> : null}
+                {!context.loading && context.data && !context.coverageError ? <p className="triage-context-notice">
+                  Series and coverage reviews appear first. Coverage includes the past 12 months. <Link to="/coverage">Browse coverage history</Link>.
+                </p> : null}
                 {/* Bulk action bar — only for pending items (bulk ops target pending status) */}
                 {checkedIds.size > 0 && statusFilter === 'pending' && (
                   <div className="triage-bulk-bar">
@@ -1241,7 +1293,7 @@ export default function ReviewWorkflow() {
                         query.trim()
                           ? 'No review items match the current search.'
                           : statusFilter === 'pending'
-                          ? 'No items need review. Use "Populate" to scan for new flagged items.'
+                          ? contextUnavailable ? 'Some reviews are unavailable. Retry loading them.' : 'No items need review. Use "Populate" to scan for new flagged items.'
                           : `No ${statusFilter} items found.`
                       }
                     />
@@ -1257,6 +1309,14 @@ export default function ReviewWorkflow() {
                           checkedIds.has(item.id) ? 'checked' : '',
                         ].filter(Boolean).join(' ')}
                         onClick={() => selectItem(item.id)}
+                        role={item.contextReview ? 'button' : undefined}
+                        tabIndex={item.contextReview ? 0 : undefined}
+                        onKeyDown={item.contextReview ? (event) => {
+                          if (event.key === 'Enter' || event.key === ' ') {
+                            event.preventDefault();
+                            selectItem(item.id);
+                          }
+                        } : undefined}
                       >
                         {documentId ? (
                           <img
@@ -1268,7 +1328,7 @@ export default function ReviewWorkflow() {
                         ) : <div className="triage-item-thumbnail-placeholder">{typeLabel(item.item_type).slice(0, 1)}</div>}
                         <div className="triage-item-content">
                           <div className="triage-item-top">
-                            {statusFilter === 'pending' && !['action_classification', 'ocr_quality_review', 'naming_review'].includes(item.item_type) && (
+                            {statusFilter === 'pending' && !item.contextReview && !['action_classification', 'ocr_quality_review', 'naming_review'].includes(item.item_type) && (
                               <input
                                 type="checkbox"
                                 checked={checkedIds.has(item.id)}
@@ -1276,7 +1336,9 @@ export default function ReviewWorkflow() {
                                 onClick={(e) => e.stopPropagation()}
                               />
                             )}
-                            <Badge tone={typeBadgeTone(item.item_type)}>{typeLabel(item.item_type)}</Badge>
+                            <Badge tone={typeBadgeTone(item.item_type)}>{item.contextReview
+                              ? ({ correspondent: 'CORRESPONDENT', series: 'SERIES', occurrence: 'PERIOD', expectation: 'SCHEDULE', member_review: 'MEMBERS' } as const)[item.contextReview.kind]
+                              : typeLabel(item.item_type)}</Badge>
                             {item.metadata && typeof item.metadata.score_pct === 'number' && (
                               <ConfidenceBadge pct={item.metadata.score_pct as number} />
                             )}
@@ -1294,11 +1356,11 @@ export default function ReviewWorkflow() {
                           <div className="triage-item-title">{itemTitle(item)}</div>
                           <div className="triage-item-reason">{item.reason || 'Flagged for review'}</div>
                           <div className="triage-item-meta">
-                            <Badge tone={priorityBadgeTone(item.priority)}>{priorityLabel(item.priority)}</Badge>
+                            {item.contextReview ? <span>{item.contextReview.correspondent}</span> : <Badge tone={priorityBadgeTone(item.priority)}>{priorityLabel(item.priority)}</Badge>}
                             {item.item_type === 'ocr_quality_review' ? (
                               <span>Candidate: {String(item.metadata?.candidate_state ?? 'none')}</span>
                             ) : null}
-                            <span>{timeAgo(item.created_at)}</span>
+                            {!item.contextReview ? <span>{timeAgo(item.created_at)}</span> : null}
                           </div>
                         </div>
                       </article>
@@ -1320,7 +1382,19 @@ export default function ReviewWorkflow() {
               : '',
           ].filter(Boolean).join(' ')}>
             {selectedItem ? (
-              selectedItem.item_type === 'action_classification' ? (
+              selectedItem.contextReview ? (
+                <div className="triage-context-detail">
+                  <Badge tone="info">Series &amp; coverage</Badge>
+                  <h2>{selectedItem.contextReview.title}</h2>
+                  <p>{selectedItem.contextReview.correspondent}</p>
+                  <p>{selectedItem.reason}</p>
+                  <p>Review this item in its original workflow. It is not a separate document-triage task.</p>
+                  <div className="triage-context-links">
+                    <Link to={selectedItem.contextReview.href}>{selectedItem.contextReview.action}</Link>
+                    {selectedItem.contextReview.seriesHref ? <Link to={selectedItem.contextReview.seriesHref}>Open series timeline</Link> : null}
+                  </div>
+                </div>
+              ) : selectedItem.item_type === 'action_classification' ? (
                 <DocumentWorkspaceDocumentView
                   className="document-review-document"
                   document={{
@@ -1638,8 +1712,8 @@ export default function ReviewWorkflow() {
                     <div className="triage-detail-title">{itemTitle(selectedItem)}</div>
                     <p>{selectedItem.reason}</p>
                     <p>Title findings are refreshed when Needs Review opens. Review the current evidence before changing any titles.</p>
-                    {selectedItem.target_type === 'series' && typeof selectedItem.metadata?.schedule_id === 'string' ? (
-                      <Link to={`/coverage/series/${encodeURIComponent(selectedItem.target_id)}?titleSchedule=${encodeURIComponent(selectedItem.metadata.schedule_id)}`}>Review series titles</Link>
+                    {selectedItem.target_type === 'series' ? (
+                      <Link to={`/coverage/series/${encodeURIComponent(selectedItem.target_id)}?titleReview=1`}>Review series titles</Link>
                     ) : selectedItem.target_type === 'rule' ? (
                       <Link to={`/settings?titleRule=${encodeURIComponent(selectedItem.target_id)}#naming-rules`}>Review matching titles</Link>
                     ) : <p role="alert">This title review is unavailable. Retry the title scan.</p>}
@@ -1916,7 +1990,7 @@ export default function ReviewWorkflow() {
             </div>
             <div className="triage-shortcuts-grid">
               <div className="triage-shortcut-section">
-                <div className="triage-shortcut-section-title">Actions</div>
+                <div className="triage-shortcut-section-title">Document review actions</div>
                 <div className="triage-shortcut-row"><kbd>Y</kbd><span>Accept selected item</span></div>
                 <div className="triage-shortcut-row"><kbd>N</kbd><span>Reject selected item</span></div>
                 <div className="triage-shortcut-row"><kbd>D</kbd><span>Review again in 7 days</span></div>
@@ -1934,6 +2008,7 @@ export default function ReviewWorkflow() {
                 <div className="triage-shortcut-row"><kbd>Esc</kbd><span>Close modal / deselect</span></div>
               </div>
             </div>
+            <p>Series and coverage decisions open in their own review workflow.</p>
             <div className="triage-modal-actions">
               <Button size="sm" onClick={() => setShowShortcuts(false)}>Close</Button>
             </div>
@@ -1943,7 +2018,8 @@ export default function ReviewWorkflow() {
 
       {/* Keyboard hint bar */}
       <div className="triage-keyboard-hint">
-        <kbd>Y</kbd> Accept · <kbd>N</kbd> Reject · <kbd>S</kbd> Skip · <kbd>D</kbd> Review later · <kbd>↑↓</kbd> Navigate · <kbd>F</kbd> Toggle queue ·{' '}
+        {!selectedItem?.contextReview ? <><kbd>Y</kbd> Accept · <kbd>N</kbd> Reject · <kbd>D</kbd> Review later · </> : null}
+        <kbd>S</kbd> Skip · <kbd>↑↓</kbd> Navigate · <kbd>F</kbd> Toggle queue ·{' '}
         <button type="button" className="triage-shortcuts-link" onClick={() => setShowShortcuts(true)}>
           <kbd>?</kbd> All shortcuts
         </button>

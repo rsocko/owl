@@ -151,7 +151,9 @@ async def _scan_naming_queue(
             "count": 0,
             "incomplete": False,
         }
-        if len(attached) > 1:
+        if series[series_id].migration_review_required:
+            group.update(incomplete=True, reason="Review the series migration before checking titles.")
+        elif len(attached) > 1:
             group.update(count=1, reason="Multiple series schedules have title conventions.")
         else:
             try:

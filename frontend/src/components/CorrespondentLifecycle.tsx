@@ -1,12 +1,13 @@
 import { useState } from 'react';
 import { endpoints } from '../lib/api';
-import { humanize, type DocumentExpectation, type DocumentSource, type SourceDisposition } from '../lib/documentSources';
+import { humanize, type DocumentSeries, type DocumentSource, type SeriesSchedule, type SourceDisposition } from '../lib/documentSources';
 import { Button } from './ui';
 
 type Decision = Extract<SourceDisposition, 'no_series_expected' | 'waiting_for_history' | 'expectations_configured'>;
+type ScheduledSeries = DocumentSeries & { schedule: SeriesSchedule; schedule_updated_at: string };
 type Preview = {
   source: DocumentSource;
-  expectations: DocumentExpectation[];
+  schedules: ScheduledSeries[];
   eligibleIds: number[];
 };
 
@@ -29,18 +30,19 @@ export default function CorrespondentLifecycle({ source, onChanged }: {
     setError(null);
     setPreview(null);
     try {
-      const [current, expectations] = await Promise.all([
+      const [current, series] = await Promise.all([
         endpoints.documentSources.get(source.correspondent_id) as Promise<DocumentSource>,
-        endpoints.documentSources.expectations(source.correspondent_id) as Promise<DocumentExpectation[]>,
+        endpoints.documentSources.series(source.correspondent_id) as Promise<DocumentSeries[]>,
       ]);
-      if (!current.updated_at || expectations.some((item) => !item.updated_at || item.source_correspondent_id !== source.correspondent_id)) {
+      if (!current.updated_at || series.some((item) => item.source_correspondent_id !== source.correspondent_id || (item.schedule && !item.schedule_updated_at))) {
         throw new Error('Source or schedule revisions are unavailable; the impact cannot be confirmed.');
       }
       if (current.updated_at !== source.updated_at) {
         throw new Error('The correspondent changed. Refresh the workspace before making a decision.');
       }
-      const statuses = await Promise.all(expectations.map((item) => endpoints.documentSources.coverageEligibility(item.id)));
-      setPreview({ source: current, expectations, eligibleIds: statuses.flatMap((status, index) => status.eligible ? [index] : []) });
+      const schedules = series.filter((item): item is ScheduledSeries => Boolean(item.schedule && item.schedule_updated_at));
+      const statuses = await Promise.all(schedules.map((item) => endpoints.documentSources.seriesScheduleCoverageEligibility(item.id)));
+      setPreview({ source: current, schedules, eligibleIds: statuses.flatMap((status, index) => status.eligible ? [index] : []) });
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : 'Impact could not be loaded.');
     } finally {
@@ -59,7 +61,7 @@ export default function CorrespondentLifecycle({ source, onChanged }: {
         notes: notes.trim() || null,
         if_unchanged: {
           source_updated_at: preview.source.updated_at,
-          expectations: preview.expectations.map((item) => ({ id: item.id, updated_at: item.updated_at })),
+          schedules: preview.schedules.map((item) => ({ series_id: item.id, updated_at: item.schedule_updated_at })),
         },
       }) as DocumentSource;
       onChanged(updated, 'Correspondent decision saved.');
@@ -114,10 +116,10 @@ export default function CorrespondentLifecycle({ source, onChanged }: {
         <h3>Impact before confirmation</h3>
         <p>Decision: <strong>{humanize(decision)}</strong>{decision === 'waiting_for_history' ? ` · Revisit ${revisit}` : ''}</p>
         {decision === 'no_series_expected' ? <p>{preview.eligibleIds.length} currently eligible {preview.eligibleIds.length === 1 ? 'schedule will' : 'schedules will'} stop monitoring. All schedule settings and documents remain intact.</p> : decision === 'waiting_for_history' ? <p>Existing monitoring stays {preview.source.disposition === 'expectations_configured' || preview.source.waiting_monitoring_enabled ? 'active where eligible' : 'off until configured'}; no schedule settings change.</p> : <p>Confirmed schedules with monitoring enabled can become eligible again; review each schedule before confirming.</p>}
-        {preview.expectations.length ? <ul>{preview.expectations.map((item, index) => <li key={item.id}><strong>{item.name}</strong> · {humanize(item.expectation_mode)} · {humanize(item.status)} · {humanize(item.monitoring_mode)} monitoring · {preview.eligibleIds.includes(index) ? 'Eligible now' : 'Not eligible now'}</li>)}</ul> : <p>No schedules are recorded.</p>}
+        {preview.schedules.length ? <ul>{preview.schedules.map((item, index) => <li key={item.id}><strong>{item.schedule.name}</strong> · {humanize(item.schedule.expectation_mode)} · {humanize(item.schedule.status)} · {humanize(item.schedule.monitoring_mode)} monitoring · {preview.eligibleIds.includes(index) ? 'Eligible now' : 'Not eligible now'}</li>)}</ul> : <p>No schedules are recorded.</p>}
         <p>Review note: {notes.trim() || 'None'}</p>
-        {decision === 'expectations_configured' && !preview.expectations.some((item) => item.status === 'confirmed' && item.expectation_mode !== 'not_expected') ? <p role="alert">Confirm at least one schedule before choosing expectations configured.</p> : null}
-        <Button variant="primary" disabled={busy || (decision === 'expectations_configured' && !preview.expectations.some((item) => item.status === 'confirmed' && item.expectation_mode !== 'not_expected'))} onClick={() => void save()}>{busy ? 'Saving…' : 'Confirm decision'}</Button>
+        {decision === 'expectations_configured' && !preview.schedules.some((item) => item.schedule.status === 'confirmed' && item.schedule.expectation_mode !== 'not_expected') ? <p role="alert">Confirm at least one schedule before choosing expectations configured.</p> : null}
+        <Button variant="primary" disabled={busy || (decision === 'expectations_configured' && !preview.schedules.some((item) => item.schedule.status === 'confirmed' && item.schedule.expectation_mode !== 'not_expected'))} onClick={() => void save()}>{busy ? 'Saving…' : 'Confirm decision'}</Button>
       </div> : null}
     </div> : null}
     {error ? <p role="alert">{error}</p> : null}

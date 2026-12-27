@@ -47,7 +47,7 @@ beforeEach(() => {
 const reviewedAccount = {
   id: 'account/1', kind: 'accountStatementCandidate', active: true, display_hint: 'Checking 123456789',
   account_last_four: '4821',
-  relationship: { signal_id: 'account/1', source_correspondent_id: 41, resolution: 'linked', series_ids: [], expectation_ids: [] },
+  relationship: { signal_id: 'account/1', source_correspondent_id: 41, resolution: 'linked', series_ids: [] },
 };
 
 describe('Guided series setup', () => {
@@ -118,13 +118,13 @@ describe('Guided series setup', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Create series' }));
     await waitFor(() => expect(mocks.setupSeries).toHaveBeenCalledWith(expect.objectContaining({
       series: expect.objectContaining({ source_correspondent_id: 41, document_ids: [1] }),
-      expectation: expect.objectContaining({
+      schedule: expect.objectContaining({
         cadence: expect.objectContaining({ grace_period_days: 0 }),
         grace_period_days: 7,
         covered_period_convention: 'start_date',
       }),
     })));
-    expect(mocks.setupSeries.mock.calls[0][0].expectation.cadence).not.toHaveProperty('anchor');
+    expect(mocks.setupSeries.mock.calls[0][0].schedule.cadence).not.toHaveProperty('anchor');
     expect(await screen.findByText('Series saved')).toBeInTheDocument();
   });
 
@@ -196,7 +196,7 @@ describe('Guided series setup', () => {
     expect(await screen.findByRole('alert')).toHaveTextContent('Save failed');
     expect(screen.getByRole('heading', { name: 'Check the setup result' })).toBeInTheDocument();
     expect(mocks.setupSeries).toHaveBeenCalledWith(expect.objectContaining({
-      series: expect.objectContaining({ document_ids: [] }), expectation: expect.objectContaining({ expectation_mode: 'one_off' }),
+      series: expect.objectContaining({ document_ids: [] }), schedule: expect.objectContaining({ expectation_mode: 'one_off' }),
     }));
     fireEvent.click(screen.getByRole('button', { name: 'Retry the same request' }));
     await screen.findByText('Series saved');
@@ -211,7 +211,7 @@ describe('Guided series setup', () => {
     expect(screen.queryByText(/proposed period match remains unverified/i)).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Create series' }));
     await waitFor(() => expect(mocks.setupSeries).toHaveBeenCalledWith(expect.objectContaining({
-      series: expect.objectContaining({ document_ids: [] }), expectation: null,
+      series: expect.objectContaining({ document_ids: [] }), schedule: null,
     })));
   });
 
@@ -229,7 +229,7 @@ describe('Guided series setup', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Create series' }));
     await waitFor(() => expect(mocks.setupSeries).toHaveBeenCalledWith(expect.objectContaining({
       disposition: 'expectations_configured',
-      expectation: expect.objectContaining({ covered_period_convention: 'end_date', cadence: expect.objectContaining({ frequency: 'annual', anchor: { version: 1, month: 4 } }) }),
+      schedule: expect.objectContaining({ covered_period_convention: 'end_date', cadence: expect.objectContaining({ frequency: 'annual', anchor: { version: 1, month: 4 } }) }),
     })));
   });
 
@@ -245,7 +245,7 @@ describe('Guided series setup', () => {
     fireEvent.change(screen.getByLabelText('How should a covered date range be labeled?'), { target: { value: 'ask_me' } });
     fireEvent.click(screen.getByRole('button', { name: 'Create series' }));
     await waitFor(() => expect(mocks.setupSeries).toHaveBeenCalledWith(expect.objectContaining({
-      expectation: expect.objectContaining({ cadence: expect.objectContaining({ frequency: 'quarterly', anchor: { version: 1, month: 2 } }), monitoring_mode: 'none' }),
+      schedule: expect.objectContaining({ cadence: expect.objectContaining({ frequency: 'quarterly', anchor: { version: 1, month: 2 } }), monitoring_mode: 'none' }),
     })));
     expect(await screen.findByRole('alert')).toHaveTextContent('Connection lost');
     fireEvent.click(screen.getByRole('button', { name: 'Retry the same request' }));

@@ -13,7 +13,6 @@ import {
   humanize,
   type AcquisitionSource,
   type DocumentKind,
-  type DocumentExpectation,
   type DocumentSeries,
   type DocumentSource,
   type ExternalSignal,
@@ -105,16 +104,12 @@ function SeriesSetup({ sourceId, signalId }: { sourceId: number; signalId: strin
       endpoints.documentSources.series(sourceId) as Promise<DocumentSeries[]>,
       endpoints.documentSources.documents(sourceId) as Promise<SourceDocument[]>,
       endpoints.documentSources.acquisitionSources() as Promise<AcquisitionSource[]>,
-      signalId === null ? null : Promise.all([
-        endpoints.documentSources.externalSignals(true) as Promise<ExternalSignal[]>,
-        endpoints.documentSources.expectations(sourceId) as Promise<DocumentExpectation[]>,
-      ]),
+      signalId === null ? null : endpoints.documentSources.externalSignals(true) as Promise<ExternalSignal[]>,
     ]).then(([nextSource, nextSeries, nextDocuments, nextAcquisition, evidence]) => {
       if (!active) return;
       if (evidence) {
-        const [signals, policies] = evidence;
-        const signal = signals.find((item) => item.id === signalId);
-        if (!signal || nextSource.correspondent_id !== sourceId || !relationshipContext(signal, nextSource, nextSeries, policies).canStart) {
+        const signal = evidence.find((item) => item.id === signalId);
+        if (!signal || nextSource.correspondent_id !== sourceId || !relationshipContext(signal, nextSource, nextSeries).canStart) {
           setError('This Tyrion account is not available for series setup. Review the current relationship before continuing.');
           return;
         }
@@ -252,7 +247,7 @@ function SeriesSetup({ sourceId, signalId }: { sourceId: number; signalId: strin
     const body = {
       request_id: requestId,
       series: { source_correspondent_id: sourceId, name: targetName, kind: targetKind, document_ids: targetDocuments },
-      expectation: mode === 'none' ? null : policy,
+      schedule: mode === 'none' ? null : policy,
       disposition: needsSourceConfirmation && enableSource ? 'expectations_configured' : null,
     };
     await submit(requestId, body, currentProposal && proposals ? { groups: proposals, groupId: currentProposal.id, selected, sourceActivated: Boolean(needsSourceConfirmation && enableSource) } : undefined);

@@ -163,6 +163,9 @@ class EOBMatchingService(BaseService):
                         date_of_service=str(extracted.date_of_service)
                         if extracted.date_of_service
                         else None,
+                        date_of_service_end=str(extracted.date_of_service_end)
+                        if extracted.date_of_service_end
+                        else None,
                         provider_name=extracted.provider_name,
                         total_billed=extracted.total_billed,
                         total_allowed=extracted.total_allowed,
@@ -199,6 +202,9 @@ class EOBMatchingService(BaseService):
                         date_of_service=str(extracted.date_of_service)
                         if extracted.date_of_service
                         else None,
+                        date_of_service_end=str(extracted.date_of_service_end)
+                        if extracted.date_of_service_end
+                        else None,
                         due_date=str(extracted.due_date) if extracted.due_date else None,
                         total_amount=extracted.total_amount,
                         balance_due=extracted.balance_due,
@@ -217,7 +223,7 @@ class EOBMatchingService(BaseService):
 
         # Step 2: Match
         matches = self.match(extracted_eobs, extracted_bills)
-        matched_eob_ids = {m.eob_id for m in matches}
+        matched_eob_ids = {m.eob_id for m in matches if m.score >= 50}
 
         high = sum(1 for m in matches if m.confidence.value == "HIGH")
         medium = sum(1 for m in matches if m.confidence.value == "MEDIUM")

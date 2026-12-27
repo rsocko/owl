@@ -21,11 +21,15 @@ from doc_intelligence_hub.modules.statements.correspondent_models import (
     Cadence,
     CalendarRule,
     CorrespondentAnalysisResult,
+    DocumentMetadataSnapshot,
     EscalationPolicy,
     ExpectationEvidence,
     ExpectationPolicyPreview,
     FulfillmentRule,
     MetadataPolicy,
+    PaperlessDocumentPatch,
+    PolicyOperationResult,
+    PolicyViolationCode,
     PolicyViolationPreview,
     TitleConvention,
 )
@@ -165,14 +169,14 @@ class TitleReviewApply(ContractModel):
     selections: list[TitleReviewSelection] = Field(min_length=1, max_length=100)
 
 
-class SourceExpectationRevision(ContractModel):
-    id: str
+class SourceScheduleRevision(ContractModel):
+    series_id: str
     updated_at: datetime
 
 
 class SourceDispositionPrecondition(ContractModel):
     source_updated_at: datetime
-    expectations: list[SourceExpectationRevision]
+    schedules: list[SourceScheduleRevision]
 
 
 class DocumentSourceUpdate(ContractModel):
@@ -372,11 +376,51 @@ class DocumentSeries(ContractModel):
     discriminator: str | None = None
     paid_from_account_id: str | None = None
     expected_payment_mode: Literal["autopay", "manual"] | None = None
+    schedule: DocumentExpectationPolicy | None = None
+    schedule_updated_at: datetime | None = None
+    schedule_review_required: bool = False
+    migration_review_required: bool = False
     document_ids: list[int] = Field(default_factory=list)
     membership_revision: int = Field(ge=1)
     created_at: datetime
     updated_at: datetime
     title_addition: TitleAdditionOutcome | None = None
+
+
+class SeriesLegacyPeriod(ContractModel):
+    period_key: str
+    document_date: date | None = None
+
+
+class SeriesAssignmentMatch(ContractModel):
+    period_key: str
+    occurrence_id: str | None = None
+    document_date: date | None = None
+    schedule_status: ExpectationStatus
+    is_primary: bool
+    provenance: str | None = None
+    review_required: bool
+
+
+class SeriesAssignmentPending(ContractModel):
+    period_key: str
+    occurrence_id: str
+    document_date: date | None = None
+    schedule_status: ExpectationStatus
+
+
+class SeriesDocumentAssignment(ContractModel):
+    document_id: int
+    is_member: bool
+    legacy_period: SeriesLegacyPeriod | None = None
+    confirmed: list[SeriesAssignmentMatch]
+    candidates: list[SeriesAssignmentMatch]
+    pending: list[SeriesAssignmentPending]
+
+
+class SeriesAssignmentGroup(ContractModel):
+    series_id: str
+    assignments: list[SeriesDocumentAssignment]
 
 
 class SeriesCorrection(ContractModel):
@@ -398,10 +442,57 @@ class SeriesMatchResolution(ContractModel):
     period_key: str | None = None
 
 
+class SeriesCorrectionResolution(ContractModel):
+    document_id: int = Field(gt=0)
+    action: Literal["unmatch", "move"]
+    series_id: str | None = None
+    period_key: str | None = None
+
+
 class SeriesCorrectionApply(ContractModel):
     correction: SeriesCorrection
     preview: dict
-    resolutions: list[SeriesMatchResolution] = Field(default_factory=list, max_length=50000)
+    resolutions: list[SeriesCorrectionResolution] = Field(default_factory=list, max_length=50000)
+
+
+class SeriesPolicyOperation(ContractModel):
+    series_id: str
+    document_id: int = Field(gt=0)
+    expected: DocumentMetadataSnapshot
+    patch: PaperlessDocumentPatch
+
+
+class SeriesPolicyFinding(ContractModel):
+    preview_id: str
+    operation: SeriesPolicyOperation
+    proposed: DocumentMetadataSnapshot
+    violations: list[PolicyViolationCode]
+    unresolved_violations: list[PolicyViolationCode] = Field(default_factory=list)
+    missing_title_fields: list[str] = Field(default_factory=list)
+
+
+class SeriesPolicyPreview(ContractModel):
+    series_id: str
+    correspondent_id: int = Field(gt=0)
+    matched_document_count: int = Field(ge=0)
+    compliant_document_count: int = Field(ge=0)
+    findings: list[SeriesPolicyFinding] = Field(default_factory=list)
+
+
+class SeriesSelectedPolicyOperation(ContractModel):
+    preview_id: str = Field(min_length=64, max_length=64, pattern=r"^[a-f0-9]{64}$")
+    operation: SeriesPolicyOperation
+
+
+class SeriesPolicyApply(ContractModel):
+    actor: str = Field(default="user", min_length=1, max_length=64)
+    reason: str = Field(min_length=1, max_length=200)
+    operations: list[SeriesSelectedPolicyOperation] = Field(min_length=1, max_length=100)
+
+
+class SeriesPolicyApplyResponse(ContractModel):
+    series_id: str
+    results: list[PolicyOperationResult]
 
 
 class SeriesMemberPeriod(ContractModel):
@@ -692,6 +783,27 @@ class GuidedSeriesSetupResult(ContractModel):
     expectation: DocumentExpectation | None = None
 
 
+class SeriesSetupRequest(ContractModel):
+    request_id: str = Field(min_length=1, max_length=128)
+    series: DocumentSeriesCreate
+    schedule: DocumentExpectationPolicy | None = None
+    disposition: Literal["expectations_configured"] | None = None
+
+    @model_validator(mode="after")
+    def validate_supported_monitoring(self) -> SeriesSetupRequest:
+        GuidedSeriesSetup(
+            request_id=self.request_id,
+            series=self.series,
+            expectation=self.schedule,
+            disposition=self.disposition,
+        )
+        return self
+
+
+class SeriesSetupResult(ContractModel):
+    series: DocumentSeries
+
+
 class AttachStandaloneExpectation(ContractModel):
     expectation_id: str = Field(min_length=1, max_length=64)
 
@@ -699,7 +811,6 @@ class AttachStandaloneExpectation(ContractModel):
 class ExternalSignalRelationshipUpdate(ContractModel):
     source_correspondent_id: int | None = Field(default=None, gt=0)
     series_ids: list[str] = Field(default_factory=list, max_length=100)
-    expectation_ids: list[str] = Field(default_factory=list, max_length=100)
     resolution: ExternalResolution
     safe_label: str | None = Field(default=None, max_length=200)
     revisit_date: date | None = None
@@ -707,15 +818,12 @@ class ExternalSignalRelationshipUpdate(ContractModel):
     @model_validator(mode="after")
     def validate_relationship(self) -> ExternalSignalRelationshipUpdate:
         self.series_ids = list(dict.fromkeys(self.series_ids))
-        self.expectation_ids = list(dict.fromkeys(self.expectation_ids))
-        if (self.series_ids or self.expectation_ids) and self.source_correspondent_id is None:
-            raise ValueError("series and expectation links require a source link")
+        if self.series_ids and self.source_correspondent_id is None:
+            raise ValueError("series links require a source link")
         if self.resolution == "linked" and self.source_correspondent_id is None:
             raise ValueError("linked relationships require a source")
-        if self.resolution in {"not_expected", "unresolved"} and (
-            self.series_ids or self.expectation_ids
-        ):
-            raise ValueError(f"{self.resolution} relationships cannot link series or expectations")
+        if self.resolution in {"not_expected", "unresolved"} and (self.series_ids):
+            raise ValueError(f"{self.resolution} relationships cannot link series")
         if self.resolution == "deferred" and self.revisit_date is None:
             raise ValueError("deferred relationships require revisit_date")
         return self
@@ -741,12 +849,12 @@ class ExternalSignalQueueItem(ContractModel):
     relationship: ExternalSignalRelationship | None = None
 
 
-class CoverageOccurrence(ContractModel):
+class SeriesCoverageOccurrence(ContractModel):
     id: str
-    expectation_id: str
+    series_id: str
     source_correspondent_id: int
     source_name: str
-    expectation_name: str
+    schedule_name: str
     kind: DocumentKind
     period_key: str
     due_start: date
@@ -764,8 +872,18 @@ class CoverageOccurrence(ContractModel):
     schedule_review_required: bool = False
 
 
-class CoveragePeriodReview(CoverageOccurrence):
+class CoverageOccurrence(SeriesCoverageOccurrence):
+    expectation_id: str
+    expectation_name: str
+
+
+class SeriesCoveragePeriodReview(SeriesCoverageOccurrence):
     period_document_ids: list[int]
+
+
+class CoveragePeriodReview(SeriesCoveragePeriodReview):
+    expectation_id: str
+    expectation_name: str
 
 
 class CoverageEvaluationRequest(ContractModel):
@@ -818,6 +936,14 @@ class CoverageOccurrenceDetail(ContractModel):
     occurrence: CoverageOccurrence
     expectation: DocumentExpectation
     series: DocumentSeries | None = None
+    recent_document_ids: list[int] = Field(default_factory=list)
+    pending_match: CoveragePendingMatch | None = None
+    human_confirmation: CoverageHumanConfirmation | None = None
+
+
+class SeriesCoverageOccurrenceDetail(ContractModel):
+    occurrence: SeriesCoverageOccurrence
+    series: DocumentSeries
     recent_document_ids: list[int] = Field(default_factory=list)
     pending_match: CoveragePendingMatch | None = None
     human_confirmation: CoverageHumanConfirmation | None = None

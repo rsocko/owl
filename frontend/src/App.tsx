@@ -8,13 +8,14 @@ import DashboardView from './pages/DashboardView';
 import CorrectionHistory from './pages/CorrectionHistory';
 import DocumentCoverage from './pages/DocumentCoverage';
 import DocumentSeriesDetail from './pages/DocumentSeriesDetail';
+import SeriesList from './pages/SeriesList';
 import Correspondents from './pages/Correspondents';
 import CorrespondentWorkspace from './pages/CorrespondentWorkspace';
 import CorrespondentRelationships from './pages/CorrespondentRelationships';
-import CorrespondentWorkflowUnavailable from './pages/CorrespondentWorkflowUnavailable';
+import TyrionRelationships from './pages/TyrionRelationships';
+import ExpectationSetup from './pages/ExpectationSetup';
 import GuidedSeriesSetup from './pages/GuidedSeriesSetup';
 import SeriesSettings from './pages/SeriesSettings';
-import StandaloneSeriesReview from './pages/StandaloneSeriesReview';
 import EobWorkspace from './pages/EobWorkspace';
 import DocumentWorkspace from './pages/DocumentWorkspace';
 import MobileTriage from './pages/MobileTriage';
@@ -30,6 +31,7 @@ import Settings from './pages/Settings';
 import NotFound from './pages/NotFound';
 import DocumentViews from './pages/DocumentViews';
 import BrowseDocumentDetail from './pages/BrowseDocumentDetail';
+import SearchResults from './pages/SearchResults';
 import OcrQualityDashboard from './pages/OcrQualityDashboard';
 import OcrFocusInspectorPage from './pages/OcrFocusInspectorPage';
 import { endpoints } from './lib/api';
@@ -117,8 +119,10 @@ function AppShell() {
             <Route path="/dashboard-view" element={<DashboardView />} />
             <Route path="/document-views" element={<DocumentViews />} />
             <Route path="/document-views/:documentId" element={<BrowseDocumentDetail />} />
+            <Route path="/search" element={<SearchResults />} />
             <Route path="/corrections" element={<CorrectionHistory />} />
             <Route path="/coverage" element={<DocumentCoverage />} />
+            <Route path="/series" element={<SeriesList />} />
             <Route path="/coverage/series/:seriesId" element={<DocumentSeriesDetail />} />
             <Route path="/coverage/series/:seriesId/settings" element={<SeriesSettings />} />
             <Route path="/statements" element={<LegacyStatementsRedirect />} />
@@ -129,11 +133,11 @@ function AppShell() {
             <Route path="/correspondents-home" element={<Correspondents />} />
             <Route path="/correspondents-home/:correspondentId" element={<CorrespondentWorkspace />} />
             <Route path="/correspondents-home/:correspondentId/relationships" element={<CorrespondentRelationships />} />
-            <Route path="/correspondents-home/:correspondentId/schedule-policy" element={<CorrespondentWorkflowUnavailable workflow="schedule" />} />
-            <Route path="/tyrion-relationships" element={<CorrespondentWorkflowUnavailable workflow="relationships" />} />
+            <Route path="/correspondents-home/:correspondentId/schedule-policy" element={<ExpectationSetup />} />
+            <Route path="/tyrion-relationships" element={<TyrionRelationships />} />
             <Route path="/attention" element={<Correspondents attention />} />
             <Route path="/sources/:correspondentId/series/new" element={<GuidedSeriesSetup />} />
-            <Route path="/sources/:correspondentId/series/review/:expectationId" element={<StandaloneSeriesReview />} />
+            <Route path="/sources/:correspondentId/series/review/:expectationId" element={<LegacySourceRedirect />} />
             <Route path="/correspondents" element={<LegacySourceRedirect />} />
             <Route path="/correspondents/:correspondentId" element={<LegacySourceRedirect />} />
             <Route path="/eob" element={<EobWorkspace />} />
@@ -148,6 +152,7 @@ function AppShell() {
             <Route path="/actions/operations" element={<ActionQueueOperations />} />
             <Route path="/actions/:actionId" element={<CanonicalActionRedirect />} />
             <Route path="/needs-review" element={<DocumentWorkspace mode="review" />} />
+            <Route path="/needs-review/series" element={<Navigate to="/needs-review?type=source_coverage" replace />} />
             <Route path="/mobile-triage" element={<MobileTriage />} />
             <Route path="/inbox-review" element={<LegacyRouteRedirect to="/inbox" />} />
             <Route path="/inbox-review/:documentId" element={<LegacyInboxRedirect />} />

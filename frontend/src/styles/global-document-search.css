@@ -1,14 +1,43 @@
-.global-document-search { position: relative; margin-left: auto; }
-.global-document-search form { display: flex; align-items: end; gap: 5px; }
-.global-document-search-label { display: grid; gap: 2px; font-size: .7rem; }
-.global-document-search input { width: 180px; padding: 6px 8px; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--card); }
-.global-document-suggestions { position: absolute; z-index: 20; right: 0; top: 100%; width: min(320px, 85vw); padding: 10px; background: var(--card); border: 1px solid var(--border); border-radius: var(--radius-sm); }
-.global-document-suggestions strong, .global-document-suggestions a { display: block; padding: 5px; }
-.global-document-suggestions a { overflow-wrap: anywhere; }
-@media (max-width: 720px) { .global-document-search input { width: 120px; } }
+.global-document-search { position: relative; margin-left: auto; min-width: 0; }
+.global-search-launch { display: flex; gap: 9px; align-items: center; width: 220px; padding: 8px 10px; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--card); color: var(--text-muted); cursor: pointer; text-align: left; }
+.global-search-launch span { flex: 1; }
+.global-search-launch kbd { border: 1px solid var(--border); border-radius: 4px; padding: 1px 5px; font: inherit; font-size: .72rem; white-space: nowrap; }
+.global-document-suggestions { position: absolute; z-index: 250; right: 0; top: calc(100% + 8px); width: min(575px, calc(100vw - 24px)); max-height: min(80vh, 44rem); overflow: auto; background: var(--card); border-radius: 10px; box-shadow: 0 12px 32px rgb(0 0 0 / 22%); padding: 14px 16px 0; }
+.global-search-form { display: flex; align-items: center; gap: 10px; padding: 0 10px; border: 1px solid var(--accent); border-radius: var(--radius-sm); color: var(--text-muted); }
+.global-search-form input { flex: 1; width: 0; min-width: 0; padding: 11px 0; border: 0; outline: 0; background: transparent; color: var(--text); font: inherit; }
+.global-search-submit { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.global-search-submit:focus-visible { position: static; width: auto; height: auto; clip-path: none; }
+.global-search-close { display: flex; border: 0; padding: 5px; border-radius: 5px; background: var(--surface-hover); color: var(--text-muted); cursor: pointer; }
+.global-search-filters { display: flex; gap: 6px; padding: 12px 0 4px; overflow-x: auto; }
+.global-search-filters button { flex: none; padding: 5px 10px; border: 1px solid var(--border); border-radius: 999px; background: var(--card); color: var(--text-muted); font: inherit; font-size: .8rem; cursor: pointer; }
+.global-search-filters button[aria-pressed="true"] { color: var(--accent); background: var(--accent-bg); border-color: var(--accent); font-weight: 700; }
+.global-search-group { padding-top: 11px; }
+.global-search-group-heading { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 0 2px 5px; }
+.global-search-group-heading strong { color: var(--text-muted); font-size: .72rem; text-transform: uppercase; letter-spacing: .03em; }
+.global-search-group-heading a, .global-search-footer a { display: inline-flex; align-items: center; gap: 4px; color: var(--accent); font-size: .78rem; font-weight: 700; text-decoration: none; }
+.global-search-group-heading a:hover, .global-search-footer a:hover { text-decoration: underline; }
+.global-document-suggestions [role="option"] { display: flex; align-items: center; gap: 10px; padding: 7px; border-radius: 6px; cursor: pointer; overflow-wrap: anywhere; }
+.global-document-suggestions [role="option"][aria-selected="true"] { background: var(--surface-hover); outline: 2px solid var(--accent); outline-offset: -2px; }
+.global-search-icon { display: grid; flex: none; place-items: center; width: 32px; height: 32px; border-radius: 6px; color: var(--accent); background: var(--accent-bg); }
+.global-search-item { flex: 1; min-width: 0; font-size: .875rem; font-weight: 600; }
+.global-search-item small, .search-results-group small { display: block; color: var(--text-muted); font-size: .75rem; font-weight: 400; }
+.global-search-arrow { color: var(--text-muted); flex: none; }
+.global-search-status, .global-search-hint { margin: 0; padding: 10px 4px; color: var(--text-muted); font-size: .8rem; }
+.global-search-footer { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin: 12px -16px 0; border-top: 1px solid var(--border); padding: 11px 16px; }
+.global-search-footer span { color: var(--text-muted); font-size: .72rem; }
+.search-results { max-width: 68rem; margin: 0 auto; padding: clamp(1rem, 3vw, 2rem); }
+.search-results form label { display: block; margin-bottom: .4rem; }
+.search-results form > div { display: flex; gap: .5rem; }
+.search-results input { flex: 1; min-width: 0; max-width: 36rem; padding: .6rem; color: var(--text); background: var(--card); border: 1px solid var(--border); border-radius: var(--radius-sm); }
+.search-results-filters { display: flex; flex-wrap: wrap; gap: .5rem; margin-top: 1.25rem; }
+.search-results-filters a { padding: .4rem .7rem; border-radius: var(--radius-sm); }
+.search-results-filters [aria-current="page"] { color: var(--accent); background: var(--accent-bg); font-weight: 700; }
+.search-results-group { border-top: 1px solid var(--border); padding: .5rem 0 1rem; }
+.search-results-group h2 { font-size: 1.1rem; }
+.search-results-group ul { padding: 0; list-style: none; }
+.search-results-group li { padding: .5rem 0; overflow-wrap: anywhere; }
+.search-results-pagination { display: flex; align-items: center; flex-wrap: wrap; gap: .75rem; }
+@media (max-width: 720px) { .global-search-launch { width: auto; } .global-search-launch kbd { display: none; } .global-document-suggestions { position: fixed; top: calc(var(--topnav-height) + 8px); left: 12px; right: 12px; width: auto; max-height: calc(100dvh - var(--topnav-height) - 20px); } .global-search-footer span { display: none; } }
 @media (max-width: 380px) {
-  .global-document-search form { align-items: center; }
-  .global-document-search-label { display: flex; align-items: center; flex: 1; min-width: 0; gap: 8px; white-space: nowrap; }
-  .global-document-search input { width: 100%; min-width: 0; }
-  .global-document-search input, .global-document-search button { min-height: 36px; }
+  .global-search-launch { width: 100%; min-height: 40px; }
 }

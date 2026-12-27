@@ -5,6 +5,7 @@ import { Button } from '../components/ui';
 import { endpoints } from '../lib/api';
 import {
   humanize,
+  seriesScheduleViews,
   type AcquisitionSource,
   type DocumentExpectation,
   type DocumentKind,
@@ -52,7 +53,7 @@ export default function ExpectationSetup() {
   const [tyrionSignalId, setTyrionSignalId] = useState(requestedSignalId);
   const [existingId, setExistingId] = useState('');
   const [initialSignalId, setInitialSignalId] = useState('');
-  const [signals, setSignals] = useState<Array<{ id: string; display_hint: string; relationship?: { source_correspondent_id?: number | null; series_ids: string[]; expectation_ids: string[] } | null }>>([]);
+  const [signals, setSignals] = useState<Array<{ id: string; display_hint: string; relationship?: { source_correspondent_id?: number | null; series_ids: string[] } | null }>>([]);
 
   const loadExpectation = (item: DocumentExpectation, signalId: string) => {
     setExistingId(item.id);
@@ -82,10 +83,10 @@ export default function ExpectationSetup() {
     void Promise.all([
       endpoints.documentSources.get(sourceId) as Promise<DocumentSource>,
       endpoints.documentSources.series(sourceId) as Promise<DocumentSeries[]>,
-      endpoints.documentSources.expectations(sourceId) as Promise<DocumentExpectation[]>,
       endpoints.documentSources.acquisitionSources() as Promise<AcquisitionSource[]>,
-      endpoints.documentSources.externalSignals() as Promise<Array<{ id: string; display_hint: string; relationship?: { source_correspondent_id?: number | null; series_ids: string[]; expectation_ids: string[] } | null }>>,
-    ]).then(([sourceData, seriesData, expectationData, acquisitionData, signalData]) => {
+      endpoints.documentSources.externalSignals() as Promise<Array<{ id: string; display_hint: string; relationship?: { source_correspondent_id?: number | null; series_ids: string[] } | null }>>,
+    ]).then(([sourceData, seriesData, acquisitionData, signalData]) => {
+      const expectationData = seriesScheduleViews(seriesData);
       setSource(sourceData);
       setSeries(seriesData);
       setExpectations(expectationData);
@@ -102,7 +103,7 @@ export default function ExpectationSetup() {
         setKind(selected.kind);
       }
       if (requestedExpectation) {
-        loadExpectation(requestedExpectation, signalData.find((signal) => signal.relationship?.expectation_ids.includes(requestedExpectation.id))?.id ?? '');
+        loadExpectation(requestedExpectation, signalData.find((signal) => signal.relationship?.series_ids.includes(requestedExpectation.id))?.id ?? '');
       } else if (requestedExpectationId) {
         setError('The requested expectation does not belong to this document source.');
       }
@@ -127,10 +128,10 @@ export default function ExpectationSetup() {
     acquisition: selectedAcquisition ? `${humanize(selectedAcquisition.channel)} · ${humanize(selectedAcquisition.delivery_mode)}` : acquisitionNotes || 'No acquisition guidance recorded',
   }), [acquisitionNotes, deadlineMonitored, dueEnd, dueStart, expectedDay, frequency, graceDays, kind, mode, monitored, selectedAcquisition, titleTemplate]);
 
-  const canContinue = step !== 0 || Boolean(name.trim());
+  const canContinue = step !== 0 || Boolean(name.trim() && selectedSeries);
 
   const save = async (status: 'suggested' | 'confirmed') => {
-    if (!source || !name.trim()) return;
+    if (!source || !name.trim() || !selectedSeries) return;
     setSaving(true);
     setError(null);
     try {
@@ -140,9 +141,11 @@ export default function ExpectationSetup() {
       if (existingExpectation && initialSignalId && tyrionSignalId !== initialSignalId) {
         throw new Error('Changing or removing an existing Tyrion relationship is not supported here. Keep the existing selection.');
       }
+      if (existingExpectation?.cadence && monitored && frequency !== existingExpectation.cadence.frequency) {
+        throw new Error('Change the frequency in Series settings so the first due month can be reviewed. No changes were saved.');
+      }
       const policy = {
         name: name.trim(),
-        series_id: selectedSeries?.id ?? null,
         expectation_mode: mode,
         status,
         cadence: monitored ? {
@@ -196,15 +199,9 @@ export default function ExpectationSetup() {
         acquisition_source_id: acquisitionSourceId || null,
         acquisition_notes: acquisitionNotes.trim() || null,
       };
-      const body = {
-        source_correspondent_id: source.correspondent_id,
-        kind,
-        ...policy,
-      };
       const changes: Record<string, unknown> = {};
       if (existingExpectation) {
         if (name !== existingExpectation.name) changes.name = name.trim();
-        if (seriesId !== (existingExpectation.series_id ?? '')) changes.series_id = seriesId || null;
         if (mode !== existingExpectation.expectation_mode) changes.expectation_mode = mode;
         if (status !== existingExpectation.status) changes.status = status;
         if (importance !== existingExpectation.importance) changes.importance = importance;
@@ -257,17 +254,16 @@ export default function ExpectationSetup() {
           }
         }
       }
-      const saved = existingExpectation
-        ? Object.keys(changes).length
-          ? await endpoints.documentSources.updateExpectation(existingExpectation.id, changes) as DocumentExpectation
-          : existingExpectation
-        : await endpoints.documentSources.createExpectation(body) as DocumentExpectation;
+      if (existingExpectation) {
+        if (Object.keys(changes).length) await endpoints.documentSources.updateSeriesSchedule(selectedSeries.id, changes);
+      } else {
+        await endpoints.documentSources.createSeriesSchedule(selectedSeries.id, policy);
+      }
       if (tyrionSignalId && (!existingExpectation || tyrionSignalId !== initialSignalId)) {
         const signal = signals.find((item) => item.id === tyrionSignalId);
         await endpoints.documentSources.setExternalSignalRelationship(tyrionSignalId, {
           source_correspondent_id: source.correspondent_id,
-          series_ids: signal?.relationship?.series_ids ?? [],
-          expectation_ids: Array.from(new Set([...(signal?.relationship?.expectation_ids ?? []), saved.id])),
+          series_ids: Array.from(new Set([...(signal?.relationship?.series_ids ?? []), selectedSeries.id])),
           resolution: 'linked',
           safe_label: signal?.display_hint ?? null,
           revisit_date: null,
@@ -320,7 +316,7 @@ export default function ExpectationSetup() {
           <span>Step {step + 1} of {STEPS.length}</span>
           <h2>{STEPS[step]}</h2>
           <p>{[
-            'Name the expected document. A reviewed series can provide evidence now or be attached later.',
+            'Choose the series and name its expected document.',
             'Decide whether another document should arrive. Irregular policy can still recognize and file documents without monitoring absence.',
             'Define the schedule only when absence has real meaning.',
             'Describe how OWL recognizes and files matching documents in Paperless.',
@@ -331,29 +327,28 @@ export default function ExpectationSetup() {
         <section className="expectation-step-panel">
           {step === 0 ? (
             <>
-              <label>Reviewed series <span>Optional</span><select value={seriesId} onChange={(event) => {
+              <label>Reviewed series <select value={seriesId} disabled={Boolean(existingExpectation)} onChange={(event) => {
                 const nextId = event.target.value;
                 const existing = !existingExpectation && nextId
                   ? expectations.find((item) => item.series_id === nextId)
                   : undefined;
                 if (existing) {
-                  loadExpectation(existing, signals.find((signal) => signal.relationship?.expectation_ids.includes(existing.id))?.id ?? '');
+                  loadExpectation(existing, signals.find((signal) => signal.relationship?.series_ids.includes(existing.id))?.id ?? '');
                 } else {
                   setSeriesId(nextId);
                   const next = series.find((item) => item.id === nextId);
                   if (next && !existingExpectation) { setName(next.name); setKind(next.kind); }
                 }
               }}>
-                <option value="">No reviewed series yet</option>
+                <option value="">Select a series</option>
                 {series.map((item) => <option key={item.id} value={item.id}>{item.name} · {item.document_ids.length} documents</option>)}
               </select></label>
-              {series.length === 0 ? <div className="expectation-note">Define the expectation now. OWL can monitor its schedule immediately and a reviewed series can be attached when documents arrive or are identified.</div> : null}
+              {series.length === 0 ? <div className="expectation-note">Create a series before configuring its schedule.</div> : null}
               <label>Expectation name<input value={name} onChange={(event) => setName(event.target.value)} placeholder="Harbor Bank checking statement" /></label>
-              <label>Document kind<select value={kind} disabled={Boolean(existingExpectation)} onChange={(event) => setKind(event.target.value as DocumentKind)}>
+              <label>Document kind<select value={kind} disabled>
                 {['statement', 'invoice', 'bill', 'receipt', 'tax_document', 'renewal', 'record', 'other'].map((value) => <option key={value} value={value}>{humanize(value)}</option>)}
               </select></label>
               {selectedSeries ? <div className="expectation-evidence"><FileCheck2 /><span><strong>{selectedSeries.document_ids.length} reviewed documents</strong><small>Membership revision {selectedSeries.membership_revision}; saving policy will not rewrite membership.</small></span></div> : null}
-              {!selectedSeries ? <div className="expectation-evidence"><ShieldCheck /><span><strong>Source-defined expectation</strong><small>No document evidence is required. Fulfillment can be assigned manually until OWL identifies a reviewed series.</small></span></div> : null}
             </>
           ) : null}
           {step === 1 ? (
@@ -428,9 +423,9 @@ export default function ExpectationSetup() {
         <footer className="expectation-actions">
           <Button disabled={step === 0} onClick={() => setStep((step - 1) as Step)}><ArrowLeft /> Previous</Button>
           <div>
-            {existingExpectation?.status !== 'confirmed' ? <Button disabled={saving || !name.trim()} onClick={() => void save('suggested')}>Save draft</Button> : null}
+            {existingExpectation?.status !== 'confirmed' ? <Button disabled={saving || !name.trim() || !selectedSeries} onClick={() => void save('suggested')}>Save draft</Button> : null}
             {step < 4 ? <Button variant="primary" disabled={!canContinue} onClick={() => setStep((step + 1) as Step)}>Continue <ArrowRight /></Button>
-              : <Button variant="primary" disabled={saving || !name.trim() || (deadlineMonitored && (!dueStart || !dueEnd))} onClick={() => void save('confirmed')}>{saving ? <LoaderCircle className="spin" /> : <Check />} Confirm policy</Button>}
+              : <Button variant="primary" disabled={saving || !name.trim() || !selectedSeries || (deadlineMonitored && (!dueStart || !dueEnd))} onClick={() => void save('confirmed')}>{saving ? <LoaderCircle className="spin" /> : <Check />} Confirm policy</Button>}
           </div>
         </footer>
       </main>

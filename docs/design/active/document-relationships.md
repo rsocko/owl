@@ -145,6 +145,14 @@ references matching more than three documents, and searches exceeding 200 substr
 matches fail closed. A resolved reference creates candidate evidence; it does not by
 itself create a typed relationship.
 
+Related discovery additionally checks EOBs against medical or uncategorized statements
+and invoices across correspondents, using the existing medical matcher for a
+review-only score. Provider is weighted when known, not a required identity.
+The medical score is displayed separately from relationship confidence and does not
+automatically create links. Search limits and unavailable source categories are
+surfaced. Medical dates use the existing Date of Service as the start and an optional
+Date of Service End; old single-date records are not rewritten.
+
 Each successful create or removal rebuilds the link field for both affected documents from
 OWL's active graph. Projection failure is explicit in the API response and audit state;
 it does not roll back the authoritative OWL relationship. The next sync can safely retry

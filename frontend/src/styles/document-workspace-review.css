@@ -258,6 +258,33 @@
   overflow: auto;
 }
 
+.triage-context-notice {
+  margin: 0;
+  padding: 10px 14px;
+  color: var(--text-muted);
+  font-size: .8rem;
+  line-height: 1.45;
+  border-bottom: 1px solid var(--border);
+}
+
+.triage-context-detail {
+  display: grid;
+  justify-items: start;
+  gap: 12px;
+  max-width: 65ch;
+}
+
+.triage-context-detail h2,
+.triage-context-detail p {
+  margin: 0;
+}
+
+.triage-context-links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 16px;
+}
+
 .triage-item {
   padding: 14px 16px;
   border-bottom: 1px solid var(--border);

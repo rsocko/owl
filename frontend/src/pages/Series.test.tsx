@@ -1,0 +1,31 @@
+import { fireEvent, render, screen } from '@testing-library/react';
+import { MemoryRouter } from 'react-router-dom';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import Series from './Series';
+
+const mocks = vi.hoisted(() => ({ series: vi.fn(), list: vi.fn() }));
+vi.mock('../lib/api', () => ({ endpoints: { documentSources: mocks } }));
+
+describe('Series', () => {
+  beforeEach(() => {
+    mocks.series.mockReset().mockResolvedValue([{ id: 'a/b', name: 'Checking', source_correspondent_id: 1, kind: 'statement', discriminator: '123' }]);
+    mocks.list.mockReset().mockResolvedValue([{ correspondent_id: 1, current_name: 'Harbor Bank' }]);
+  });
+
+  it('lists series with working detail links and filters by correspondent', async () => {
+    render(<MemoryRouter><Series /></MemoryRouter>);
+    expect(await screen.findByRole('link', { name: 'Checking' })).toHaveAttribute('href', '/coverage/series/a%2Fb');
+    fireEvent.change(screen.getByRole('searchbox', { name: 'Find a series' }), { target: { value: 'Harbor' } });
+    expect(screen.getByRole('link', { name: 'Checking' })).toBeInTheDocument();
+    fireEvent.change(screen.getByRole('searchbox', { name: 'Find a series' }), { target: { value: 'Other' } });
+    expect(screen.getByText(/No series match/)).toBeInTheDocument();
+  });
+
+  it('surfaces loading errors and retries', async () => {
+    mocks.series.mockRejectedValueOnce(new Error('Offline'));
+    render(<MemoryRouter><Series /></MemoryRouter>);
+    expect(await screen.findByRole('alert')).toHaveTextContent('Offline');
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
+    expect(await screen.findByRole('link', { name: 'Checking' })).toBeInTheDocument();
+  });
+});
