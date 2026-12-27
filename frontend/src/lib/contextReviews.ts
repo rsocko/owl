@@ -75,7 +75,7 @@ export function buildContextReviews(data: CorrespondentData, histories: SeriesAs
       occurrence.pending_document_id != null ? 'Potential document needs review' : '',
       occurrence.confirmation_review_required ? 'Confirmation evidence needs review' : '',
     ].filter(Boolean);
-    add('occurrence', occurrence.id, `${series?.name ?? occurrence.schedule_name} · ${occurrence.period_key}`,
+    add('occurrence', occurrence.id, `${series?.name ?? occurrence.series_name} · ${occurrence.period_key}`,
       occurrence.source_name, Array.from(new Set(reasons)).join(' · '),
       `/coverage?occurrence=${encodeURIComponent(occurrence.id)}`, 'Review period',
       series ? `/coverage/series/${encodeURIComponent(series.id)}` : undefined);

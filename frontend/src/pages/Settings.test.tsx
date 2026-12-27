@@ -26,7 +26,13 @@ const {
 
 vi.mock('../lib/api', () => ({
   api: {
-    get: vi.fn().mockResolvedValue({}),
+    get: vi.fn().mockImplementation((path: string) => {
+      if (path === '/api/title-rules') return Promise.resolve([]);
+      if (path === '/api/title-rules/metadata') {
+        return Promise.resolve({ correspondents: [], document_types: [], tags: [] });
+      }
+      return Promise.resolve({});
+    }),
   },
   endpoints: {
     settings: {
@@ -142,6 +148,7 @@ describe('Action Queue settings', () => {
     const scrollIntoView = vi.fn();
     expect(tyrionSection).not.toBeNull();
     Object.defineProperty(tyrionSection!, 'scrollIntoView', { value: scrollIntoView });
+    await waitFor(() => expect(currency).toHaveValue('USD'));
     fireEvent.change(currency, { target: { value: 'EUR' } });
     fireEvent.click(screen.getByRole('link', { name: /^Tyrion$/ }));
     expect(currency).toHaveValue('EUR');

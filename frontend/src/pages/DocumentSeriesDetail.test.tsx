@@ -101,7 +101,7 @@ describe('DocumentSeriesDetail', () => {
     mocks.recognition.mockReset().mockResolvedValue({ conflicts: [], unverified: ['covered_period'] });
     mocks.skip.mockReset().mockResolvedValue({});
     mocks.confirmPeriod.mockReset().mockResolvedValue({
-      id: 'period-1', period_key: '2026-01', schedule_name: 'Monthly', state: 'fulfilled', fulfilled_document_id: 1,
+      id: 'period-1', period_key: '2026-01', series_name: 'Monthly', state: 'fulfilled', fulfilled_document_id: 1,
     });
     mocks.seriesAssignments.mockReset().mockResolvedValue([
       { document_id: 1, is_member: true, legacy_period: null, confirmed: [{ period_key: '2025-01', document_date: null, schedule_status: 'retired', is_primary: true, provenance: null, review_required: false }], candidates: [], pending: [] },
@@ -301,8 +301,8 @@ describe('DocumentSeriesDetail', () => {
       target_members: [], schedules: [],
       affected_matches: [{ document_id: 1, document_date: '2026-01-31', period_key: '2026-01' }],
       affected_schedule_matches: [
-        { series_id: 'series-a', schedule_name: 'Monthly', schedule_status: 'confirmed', document_id: 1, document_date: '2026-01-31', period_key: '2026-01' },
-        { series_id: 'series-b', schedule_name: 'Retired policy', schedule_status: 'retired', document_id: 1, document_date: '2026-01-31', period_key: '2026-01' },
+        { series_id: 'series-a', series_name: 'Monthly', schedule_status: 'confirmed', document_id: 1, document_date: '2026-01-31', period_key: '2026-01' },
+        { series_id: 'series-b', series_name: 'Retired policy', schedule_status: 'retired', document_id: 1, document_date: '2026-01-31', period_key: '2026-01' },
       ],
       can_apply: true,
     });
@@ -353,8 +353,8 @@ describe('DocumentSeriesDetail', () => {
 
   it('shows chronological period details and review actions without leaving the series', async () => {
     mocks.periods.mockResolvedValue([
-      { id: 'period-1', period_key: '2026-01', schedule_name: 'Monthly checking', due_start: '2026-01-01', due_end: '2026-01-31', state: 'missing', period_document_ids: [] },
-      { id: 'period-2', period_key: '2026-02', schedule_name: 'Monthly checking', due_start: '2026-02-01', due_end: '2026-02-28', state: 'fulfilled', fulfilled_document_id: 1, period_document_ids: [1, 2] },
+      { id: 'period-1', period_key: '2026-01', series_name: 'Monthly checking', due_start: '2026-01-01', due_end: '2026-01-31', state: 'missing', period_document_ids: [] },
+      { id: 'period-2', period_key: '2026-02', series_name: 'Monthly checking', due_start: '2026-02-01', due_end: '2026-02-28', state: 'fulfilled', fulfilled_document_id: 1, period_document_ids: [1, 2] },
     ]);
     render(<MemoryRouter initialEntries={['/coverage/series/series-a']}><Routes>
       <Route path="/coverage/series/:seriesId" element={<DocumentSeriesDetail />} />
@@ -373,7 +373,7 @@ describe('DocumentSeriesDetail', () => {
     const original = await mocks.series();
     mocks.series.mockResolvedValue([{ ...original[0], migration_review_required: true }, original[1]]);
     mocks.periods.mockResolvedValue([
-      { id: 'period-1', period_key: '2026-01', schedule_name: 'Monthly checking', due_start: '2026-01-01', due_end: '2026-01-31', state: 'fulfilled', fulfilled_document_id: 1, period_document_ids: [1] },
+      { id: 'period-1', period_key: '2026-01', series_name: 'Monthly checking', due_start: '2026-01-01', due_end: '2026-01-31', state: 'fulfilled', fulfilled_document_id: 1, period_document_ids: [1] },
     ]);
     render(<MemoryRouter initialEntries={['/coverage/series/series-a']}><Routes>
       <Route path="/coverage/series/:seriesId" element={<DocumentSeriesDetail />} />
@@ -384,9 +384,9 @@ describe('DocumentSeriesDetail', () => {
 
   it('distinguishes current, associated and potential documents and preserves gaps when filtering', async () => {
     mocks.periods.mockResolvedValue([
-      { id: 'missing', period_key: '2026-03', schedule_name: 'Monthly', due_start: '2026-03-01', due_end: '2026-03-31', state: 'missing', period_document_ids: [] },
-      { id: 'received', period_key: '2026-02', schedule_name: 'Monthly', due_start: '2026-02-01', due_end: '2026-02-28', state: 'fulfilled', fulfilled_document_id: 1, pending_document_id: 4, confirmed_by_user: true, period_document_ids: [1, 2] },
-      { id: 'older', period_key: '2026-01', schedule_name: 'Monthly', due_start: '2026-01-01', due_end: '2026-01-31', state: 'missing', period_document_ids: [] },
+      { id: 'missing', period_key: '2026-03', series_name: 'Monthly', due_start: '2026-03-01', due_end: '2026-03-31', state: 'missing', period_document_ids: [] },
+      { id: 'received', period_key: '2026-02', series_name: 'Monthly', due_start: '2026-02-01', due_end: '2026-02-28', state: 'fulfilled', fulfilled_document_id: 1, pending_document_id: 4, confirmed_by_user: true, period_document_ids: [1, 2] },
+      { id: 'older', period_key: '2026-01', series_name: 'Monthly', due_start: '2026-01-01', due_end: '2026-01-31', state: 'missing', period_document_ids: [] },
     ]);
     render(<MemoryRouter initialEntries={['/coverage/series/series-a']}><Routes>
       <Route path="/coverage/series/:seriesId" element={<DocumentSeriesDetail />} />
@@ -418,9 +418,9 @@ describe('DocumentSeriesDetail', () => {
 
   it('adds the mockup review filters while preserving existing attention and skipped filters', async () => {
     mocks.periods.mockResolvedValue([
-      { id: 'missing', period_key: '2026-03', schedule_name: 'Monthly', due_start: '2026-03-01', due_end: '2026-03-31', state: 'missing', period_document_ids: [] },
-      { id: 'review', period_key: '2026-02', schedule_name: 'Monthly', due_start: '2026-02-01', due_end: '2026-02-28', state: 'fulfilled', fulfilled_document_id: 1, pending_document_id: 4, period_document_ids: [1] },
-      { id: 'received', period_key: '2026-01', schedule_name: 'Monthly', due_start: '2026-01-01', due_end: '2026-01-31', state: 'fulfilled', fulfilled_document_id: 2, period_document_ids: [2] },
+      { id: 'missing', period_key: '2026-03', series_name: 'Monthly', due_start: '2026-03-01', due_end: '2026-03-31', state: 'missing', period_document_ids: [] },
+      { id: 'review', period_key: '2026-02', series_name: 'Monthly', due_start: '2026-02-01', due_end: '2026-02-28', state: 'fulfilled', fulfilled_document_id: 1, pending_document_id: 4, period_document_ids: [1] },
+      { id: 'received', period_key: '2026-01', series_name: 'Monthly', due_start: '2026-01-01', due_end: '2026-01-31', state: 'fulfilled', fulfilled_document_id: 2, period_document_ids: [2] },
     ]);
     render(<MemoryRouter initialEntries={['/coverage/series/series-a']}><Routes>
       <Route path="/coverage/series/:seriesId" element={<DocumentSeriesDetail />} />
@@ -447,7 +447,7 @@ describe('DocumentSeriesDetail', () => {
       { document_id: 2, is_member: true, legacy_period: null, confirmed: [{ period_key: '2026-02', document_date: null, schedule_status: 'confirmed', is_primary: true, provenance: null, review_required: false }], candidates: [], pending: [] },
     ]);
     mocks.periods.mockResolvedValue([
-      { id: 'period-1', period_key: '2026-01', schedule_name: 'Monthly', due_start: '2026-01-01', due_end: '2026-01-31', state: 'missing', fulfilled_document_id: null, period_document_ids: [] },
+      { id: 'period-1', period_key: '2026-01', series_name: 'Monthly', due_start: '2026-01-01', due_end: '2026-01-31', state: 'missing', fulfilled_document_id: null, period_document_ids: [] },
     ]);
     render(<MemoryRouter initialEntries={['/coverage/series/series-a']}><Routes>
       <Route path="/coverage/series/:seriesId" element={<DocumentSeriesDetail />} />
@@ -470,6 +470,7 @@ describe('DocumentSeriesDetail', () => {
     expect(await screen.findByTitle('Preview of January checking statement')).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Close document preview' }));
     expect(within(dialog).getByRole('radio', { name: /2026-01/ })).toBeChecked();
+    fireEvent.click(await within(dialog).findByLabelText('I confirm document #1 for this series and period'));
     fireEvent.click(await within(dialog).findByRole('button', { name: 'Confirm period match' }));
     await waitFor(() => expect(mocks.confirmPeriod).toHaveBeenCalledWith(
       'period-1', 1, 1, null, [], expect.any(Object), expect.any(Object),
@@ -480,7 +481,7 @@ describe('DocumentSeriesDetail', () => {
 
   it('lets an operator skip a missing period without leaving the series', async () => {
     mocks.periods.mockResolvedValue([
-      { id: 'period-1', period_key: '2026-01', schedule_name: 'Monthly', due_start: '2026-01-01', due_end: '2026-01-31', state: 'missing', period_document_ids: [] },
+      { id: 'period-1', period_key: '2026-01', series_name: 'Monthly', due_start: '2026-01-01', due_end: '2026-01-31', state: 'missing', period_document_ids: [] },
     ]);
     render(<MemoryRouter initialEntries={['/coverage/series/series-a']}><Routes>
       <Route path="/coverage/series/:seriesId" element={<DocumentSeriesDetail />} />
@@ -500,7 +501,7 @@ describe('DocumentSeriesDetail', () => {
       { document_id: 1, is_member: true, legacy_period: null, confirmed: [], candidates: [], pending: [] },
     ]);
     mocks.periods.mockResolvedValue([
-      { id: 'period-1', period_key: '2026-01', schedule_name: 'Annual', due_start: '2026-01-01', due_end: '2026-01-31', state: 'missing', period_document_ids: [] },
+      { id: 'period-1', period_key: '2026-01', series_name: 'Annual', due_start: '2026-01-01', due_end: '2026-01-31', state: 'missing', period_document_ids: [] },
     ]);
     render(<MemoryRouter initialEntries={['/coverage/series/series-a']}><Routes>
       <Route path="/coverage/series/:seriesId" element={<DocumentSeriesDetail />} />

@@ -5,7 +5,3 @@ export function legacySourceTarget(correspondentId?: string, search = ''): strin
 export function correspondentTarget(id?: string | number): string {
   return id === undefined ? '/correspondents-home' : `/correspondents-home/${encodeURIComponent(id)}`;
 }
-
-export function schedulePolicyTarget(sourceId: string | number, search = ''): string {
-  return `${correspondentTarget(sourceId)}/schedule-policy${search}`;
-}

@@ -1,0 +1,1673 @@
+<!doctype html>
+<html lang="en" data-theme="light">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="A visual companion for reviewing OWL's design system.">
+  <title>OWL Design System | Visual Review</title>
+  <style>
+    :root {
+      color-scheme: light;
+      --page: #f5f6fa;
+      --surface: #fff;
+      --inset: #f8f9fc;
+      --line: #cbd2de;
+      --line-soft: #e0e3ea;
+      --ink: #1a1d2e;
+      --muted: #526071;
+      --link: #175f9c;
+      --selection: #eef6ff;
+      --focus: #155e9a;
+      --success: #17613c;
+      --success-bg: #e5f5ec;
+      --warning: #f39c12;
+      --danger: #a52e28;
+      --danger-bg: #fff0ef;
+      --brand-navy: #24324a;
+    }
+
+    html[data-theme="dark"] {
+      color-scheme: dark;
+      --page: #0f1117;
+      --surface: #1a1d27;
+      --inset: #222633;
+      --line: #566174;
+      --line-soft: #343c4a;
+      --ink: #e4e7ef;
+      --muted: #b4bfd0;
+      --link: #a4c7ff;
+      --selection: #1e2a3d;
+      --focus: #a4c7ff;
+      --success: #3dd68c;
+      --success-bg: #173a2b;
+      --warning: #f5a623;
+      --danger: #f67471;
+      --danger-bg: #48292b;
+      --brand-navy: #b9c9e6;
+    }
+
+    * { box-sizing: border-box; }
+    html { scroll-behavior: smooth; scroll-padding-top: 85px; }
+    body {
+      margin: 0;
+      background: var(--page);
+      color: var(--ink);
+      font: 14px/1.55 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    }
+    ::selection { background: #b8d7f4; color: #14213a; }
+    a { color: var(--link); text-underline-offset: 3px; }
+    button { font: inherit; }
+    button, a { -webkit-tap-highlight-color: transparent; }
+    :focus-visible { outline: 3px solid var(--focus); outline-offset: 3px; }
+    .skip { position: absolute; top: -80px; left: 16px; z-index: 20; padding: 8px; background: var(--surface); }
+    .skip:focus { top: 8px; }
+    .site-header { position: sticky; top: 0; z-index: 10; background: var(--surface); border-bottom: 1px solid var(--line-soft); }
+    .header-inner { width: min(1200px, calc(100% - 48px)); min-height: 64px; margin: auto; display: flex; align-items: center; gap: 24px; }
+    .identity { display: flex; align-items: center; gap: 10px; color: var(--ink); text-decoration: none; font-weight: 750; white-space: nowrap; }
+    .identity img { width: 30px; height: 30px; }
+    .identity span { font-weight: 500; color: var(--muted); }
+    .top-links { display: flex; align-items: center; gap: 20px; margin-left: auto; }
+    .top-links a { color: var(--muted); font-size: 13px; font-weight: 600; text-decoration: none; }
+    .top-links a:hover { color: var(--ink); text-decoration: underline; }
+    .theme-switch { display: flex; gap: 2px; padding: 3px; border: 1px solid var(--line); border-radius: 9px; }
+    .theme-switch button { min-height: 34px; padding: 0 11px; border: 0; border-radius: 6px; background: transparent; color: var(--muted); font-weight: 650; cursor: pointer; }
+    .theme-switch button[aria-pressed="true"] { background: var(--selection); color: var(--ink); }
+    .theme-switch button:hover { color: var(--ink); }
+    main { width: min(1200px, calc(100% - 48px)); margin: auto; padding: 48px 0 80px; }
+    .intro { display: grid; grid-template-columns: minmax(0, 1fr) 295px; gap: 56px; padding-bottom: 34px; border-bottom: 1px solid var(--line); }
+    h1 { margin: 0; font-size: clamp(32px, 4vw, 46px); line-height: 1.12; letter-spacing: -0.035em; }
+    .lead { max-width: 64ch; margin: 16px 0 0; color: var(--muted); font-size: 16px; line-height: 1.65; }
+    .intro-aside { align-self: end; padding: 18px; border-radius: 12px; background: var(--inset); }
+    .intro-aside strong { display: block; margin-bottom: 5px; }
+    .intro-aside p { margin: 0; color: var(--muted); font-size: 13px; }
+    .section { margin-top: 62px; }
+    .section-heading { display: flex; justify-content: space-between; align-items: end; gap: 24px; margin-bottom: 20px; }
+    .section-heading h2 { margin: 0 0 5px; font-size: 24px; line-height: 1.2; letter-spacing: -0.02em; }
+    .section-heading p { max-width: 70ch; margin: 0; color: var(--muted); }
+    .status { flex: 0 0 auto; padding: 4px 9px; border: 1px solid var(--line); border-radius: 999px; color: var(--muted); font-size: 12px; font-weight: 650; }
+    .mark-comparison { display: grid; grid-template-columns: 1fr 1fr; border: 1px solid var(--line-soft); border-radius: 12px; overflow: hidden; background: var(--surface); }
+    .mark-comparison + .mark-comparison { margin-top: 24px; }
+    .eye-comparison .mark-option:last-child, .branch-comparison .mark-option:last-child, .original-identity-comparison .mark-option:last-child { grid-column: 1 / -1; }
+    .mark-option { padding: 24px; }
+    .mark-option:nth-child(even) { border-left: 1px solid var(--line-soft); }
+    .mark-option:nth-child(n+3) { border-top: 1px solid var(--line-soft); }
+    .mark-option h3, .spec-title { margin: 0; font-size: 16px; }
+    .mark-option p { margin: 4px 0 18px; color: var(--muted); font-size: 13px; }
+    .mark-option .mark-observation { margin: 12px 0 0; }
+    .mark-stages { display: flex; align-items: end; gap: 20px; min-height: 108px; }
+    .editor-stages { flex-wrap: wrap; }
+    .variant-heading { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; }
+    .variant-heading a { font-size: 12px; }
+    .variant-palette { margin-top: 16px; }
+    .variant-palette strong { display: block; margin-bottom: 4px; font-size: 12px; }
+    .mark-stage { display: grid; justify-items: center; gap: 8px; color: var(--muted); font-size: 12px; }
+    .mark-ground { display: grid; place-items: center; width: 78px; height: 78px; border: 1px solid var(--line-soft); border-radius: 12px; background: var(--inset); }
+    .mark-ground img, .mark-ground svg { display: block; }
+    .mark-detail-ground { display: grid; place-items: center; padding: 12px; border: 1px solid var(--line-soft); border-radius: 12px; background: var(--inset); }
+    .mark-detail-ground img { display: block; width: min(100%, 300px); height: auto; }
+    .eye-closeup img { width: min(100%, 160px); }
+    .mark-ground img.theme-dark-mark, .mark-detail-ground img.theme-dark-mark { display: none; }
+    html[data-theme="dark"] .mark-ground img.theme-light-mark, html[data-theme="dark"] .mark-detail-ground img.theme-light-mark { display: none; }
+    html[data-theme="dark"] .mark-ground img.theme-dark-mark, html[data-theme="dark"] .mark-detail-ground img.theme-dark-mark { display: block; }
+    .context-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; margin: 14px 0; }
+    .context-switch { display: inline-flex; gap: 2px; padding: 3px; border: 1px solid var(--line); border-radius: 9px; }
+    .context-switch button { min-height: 34px; padding: 0 11px; border: 0; border-radius: 6px; background: transparent; color: var(--muted); font-weight: 650; cursor: pointer; }
+    .context-switch button[aria-pressed="true"] { background: var(--selection); color: var(--ink); }
+    .context-status { color: var(--muted); font-size: 12px; }
+    .context-comparison { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 20px; }
+    .context-candidate { min-width: 0; }
+    .context-candidate > h4 { margin: 0 0 12px; font-size: 15px; }
+    .context-label { margin: 18px 0 6px; color: var(--muted); font-size: 12px; font-weight: 650; }
+    .context-example { overflow: hidden; border: 1px solid var(--line-soft); border-radius: 8px; }
+    .context-example img { display: block; flex: none; }
+    .context-browser { background: var(--inset); padding: 8px 8px 0; }
+    .context-tabs { display: flex; align-items: end; gap: 4px; min-height: 36px; overflow: hidden; }
+    .context-tab { display: flex; align-items: center; gap: 8px; width: 180px; min-width: 0; height: 36px; padding: 0 12px; border-radius: 8px 8px 0 0; background: var(--surface); color: var(--ink); font-size: 12px; white-space: nowrap; }
+    .context-tab.inactive { width: 142px; background: transparent; color: var(--muted); }
+    .context-owl { --ctx-card: #fff; --ctx-bg: #f5f6fa; --ctx-text: #1a1d2e; --ctx-muted: #6b7280; --ctx-border: #e0e3ea; --ctx-accent: #3498db; --ctx-brand: #2866a8; --ctx-selected: #eef6ff; background: var(--ctx-bg); color: var(--ctx-text); }
+    html[data-theme="dark"] .context-owl { --ctx-card: #1a1d27; --ctx-bg: #0f1117; --ctx-text: #e4e7ef; --ctx-muted: #a4aebe; --ctx-border: #2a2e3b; --ctx-accent: #6ba0f9; --ctx-brand: #8fb8e0; --ctx-selected: #1e2a3d; }
+    .context-owl-nav { display: flex; align-items: center; gap: 16px; height: 52px; padding: 0 14px; border-bottom: 1px solid var(--ctx-border); background: var(--ctx-card); white-space: nowrap; }
+    .context-owl-brand { display: flex; align-items: center; gap: 6px; color: var(--ctx-brand); font-size: 15px; font-weight: 800; }
+    .context-owl-links { display: flex; align-items: center; gap: 4px; color: var(--ctx-muted); font-size: 12.5px; font-weight: 600; }
+    .context-owl-links span { padding: 7px 8px; border-radius: 6px; }
+    .context-owl-links .active { background: var(--ctx-selected); color: var(--ctx-accent); }
+    .context-owl-body { padding: 16px; }
+    .context-owl-body strong { font-size: 16px; }
+    .context-owl-body p { margin: 2px 0 12px; color: var(--ctx-muted); font-size: 12px; }
+    .context-row { display: flex; justify-content: space-between; gap: 10px; padding: 10px 12px; border: 1px solid var(--ctx-border); background: var(--ctx-card); font-size: 12px; }
+    .context-row + .context-row { border-top: 0; }
+    .context-row span:last-child { color: var(--ctx-muted); white-space: nowrap; }
+    .context-mc { background: #0b1120; color: #f8fafc; }
+    .context-mc-header { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; min-height: 56px; padding: 12px 14px; border-bottom: 1px solid #1e293b; }
+    .context-mc-title { display: flex; align-items: center; gap: 8px; font-size: 18px; font-weight: 600; }
+    .context-mc-title svg { flex: none; color: #818cf8; }
+    .context-attribution { display: inline-flex; align-items: center; gap: 6px; padding: 4px 10px 4px 6px; border: 1px solid #1e293b; border-radius: 999px; background: #1e293b; color: #8190a6; font-size: 11px; white-space: nowrap; }
+    .context-attribution strong { color: #94a3b8; font-weight: 600; }
+    .context-mc-body { padding: 14px; color: #c4cede; font-size: 12px; }
+    .context-mc-body strong { display: block; margin-bottom: 8px; color: #f8fafc; font-size: 13px; }
+    .context-mc-row { padding: 9px 10px; border-top: 1px solid #1e293b; }
+    .context-mc-comparison { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 20px; }
+    .context-task-surface { background: #111827; color: #f8fafc; }
+    .context-task-row { display: flex; align-items: center; gap: 12px; min-height: 48px; padding: 12px 16px; }
+    .context-task-status { flex: none; width: 20px; height: 20px; border: 2px solid #64748b; border-radius: 50%; }
+    .context-task-source { display: inline-flex; flex: none; align-items: center; justify-content: center; width: 16px; height: 16px; }
+    .context-task-text { min-width: 0; font-size: 14px; font-weight: 500; line-height: 1.4; }
+    .context-kanban { margin-top: 12px; padding: 12px; border: 1px solid #1e293b; border-radius: 6px; background: #111827; color: #f8fafc; }
+    .context-kanban-title { font-size: 14px; font-weight: 500; line-height: 1.25; }
+    .context-kanban-source { display: flex; align-items: center; gap: 6px; margin-top: 6px; color: #8190a6; font-size: 12px; }
+    .perch-navy { --owl-body: #24324a; --owl-face: #e6ecf5; --owl-wing: #456080; --owl-detail: #18263c; --owl-beak: #e8ab34; --owl-branch: #718198; --owl-leaf: #4a9b70; }
+    .perch-blue { --owl-body: #356ca5; --owl-face: #e9f2fc; --owl-wing: #264e79; --owl-detail: #18263c; --owl-beak: #e8ab34; --owl-branch: #718198; --owl-leaf: #4a9b70; }
+    html[data-theme="dark"] .perch-blue { --owl-head-base: #356ca5; }
+    .perch-slate { --owl-body: #9aacc2; --owl-face: #f5f7fa; --owl-wing: #5c7490; --owl-detail: #24324a; --owl-beak: #d9972c; --owl-branch: #718198; --owl-leaf: #337a55; }
+    .source-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(165px, 1fr)); gap: 12px; }
+    .source-reference { display: block; min-width: 0; padding: 14px; border: 1px solid var(--line-soft); border-radius: 10px; background: var(--surface); color: var(--ink); text-decoration: none; }
+    .source-reference:hover { border-color: var(--link); }
+    .source-stage { display: flex; align-items: end; justify-content: center; gap: 12px; height: 84px; padding: 10px; border-radius: 6px; background: #fff; }
+    .source-stage img { display: block; object-fit: contain; }
+    .source-reference strong, .source-reference small { display: block; margin-top: 7px; }
+    .source-reference strong { font-size: 13px; }
+    .source-reference small { color: var(--muted); font-size: 11px; }
+    .note { margin: 16px 0 0; color: var(--muted); font-size: 13px; }
+    .palette { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
+    .palette-panel { padding: 20px; border-radius: 12px; }
+    .palette-panel.light { background: #fff; color: #1a1d2e; border: 1px solid #e0e3ea; }
+    .palette-panel.dark { background: #1a1d27; color: #e4e7ef; border: 1px solid #343c4a; }
+    .palette-panel h3 { margin: 0 0 14px; font-size: 15px; }
+    .proposal-heading { margin: 32px 0 14px; }
+    .proposal-heading h3 { margin: 0 0 5px; font-size: 18px; }
+    .proposal-heading p { max-width: 72ch; margin: 0; color: var(--muted); }
+    #mission-control-task-context { scroll-margin-top: 100px; }
+    .palette-panel.navy-light { background: #f3f5f9; color: #18263c; border: 1px solid #cbd2de; }
+    .palette-panel.navy-dark { background: #111827; color: #eef3fb; border: 1px solid #46546a; }
+    .palette-panel .preview-surface { margin-bottom: 18px; padding: 16px; border-radius: 10px; }
+    .navy-light .preview-surface { background: #fff; color: #18263c; }
+    .navy-dark .preview-surface { background: #1c2738; color: #eef3fb; }
+    .preview-surface strong { display: block; font-size: 15px; }
+    .preview-surface p { margin: 5px 0 12px; font-size: 13px; }
+    .palette-marks { display: flex; flex-wrap: wrap; gap: 12px 20px; margin: 16px 0; }
+    .palette-mark { display: flex; align-items: center; gap: 7px; font-size: 12px; font-weight: 650; }
+    .sample-warning { display: inline-block; margin-top: 12px; font-size: 12px; font-weight: 700; }
+    .navy-light .sample-warning { color: #f39c12; }
+    .navy-light .danger-reference { color: #cb3b37; }
+    .navy-dark .sample-warning { color: #f5a623; }
+    .large-warning { display: block; margin-top: 12px; color: #d67600; font-size: 19px; font-weight: 700; line-height: 1.3; }
+    .warning-sample { margin-top: 12px; }
+    .warning-sample-label { display: block; color: #526179; font-size: 11px; font-weight: 600; }
+    .warning-sample .sample-warning, .warning-sample .large-warning { display: block; margin-top: 2px; }
+    .light-status-comparison { margin-top: 24px; padding: 20px; border: 1px solid #cbd2de; border-radius: 12px; background: #fff; color: #18263c; }
+    .light-status-comparison h3 { margin: 0 0 4px; font-size: 16px; }
+    .light-status-comparison > p { margin: 0; color: #526179; font-size: 13px; }
+    .light-status-comparison > p.note { margin-top: 16px; }
+    .status-variants { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px 24px; margin-top: 18px; }
+    .status-variant { min-width: 0; padding-top: 12px; border-top: 1px solid #e0e3ea; }
+    .status-variant small { display: block; color: #526179; font-size: 12px; }
+    .status-variant strong { display: block; margin-top: 4px; font-size: 14px; }
+    .status-variant strong.large-status { font-size: 19px; line-height: 1.3; }
+    .status-variant small.small-warning-label { margin-top: 12px; }
+    .sample-statuses { display: flex; flex-wrap: wrap; gap: 8px 18px; margin-top: 12px; font-size: 12px; font-weight: 700; }
+    .navy-dark .sample-success { color: #3dd68c; }
+    .navy-dark .sample-danger { color: #f67471; }
+    .navy-light .preview-surface p { color: #526179; }
+    .navy-dark .preview-surface p { color: #b2c0d3; }
+    .sample-action { display: inline-block; padding: 6px 10px; border-radius: 6px; color: #fff; font-size: 12px; font-weight: 700; }
+    .navy-light .sample-action { background: #1f5fa9; }
+    .navy-dark .sample-action { background: #2866a8; }
+    .swatch-list { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px 20px; }
+    .swatch { display: flex; align-items: center; gap: 9px; min-width: 0; }
+    .chip-color { flex: 0 0 28px; height: 28px; background: var(--swatch); border: 1px solid #8994a5; border-radius: 6px; }
+    .swatch-label { min-width: 0; font-size: 12px; line-height: 1.3; }
+    .swatch-label strong, .swatch-label span { display: block; }
+    .swatch-label span { font-variant-numeric: tabular-nums; opacity: .8; }
+    .warning-note { padding: 14px 16px; border: 1px solid var(--line); border-radius: 10px; background: var(--inset); }
+    .warning-note strong { color: var(--ink); }
+    .type-layout { display: grid; grid-template-columns: 1.3fr 1fr; gap: 32px; border-top: 1px solid var(--line-soft); }
+    .type-layout > div { padding-top: 20px; }
+    .type-line { display: flex; justify-content: space-between; align-items: baseline; gap: 20px; padding: 12px 0; border-bottom: 1px solid var(--line-soft); }
+    .type-line small { flex: 0 0 auto; color: var(--muted); }
+    .type-heading { font-size: 24px; font-weight: 700; }
+    .type-body { font-size: 14px; }
+    .type-label { font-size: 12.5px; font-weight: 600; }
+    .font-comparison { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; margin-top: 20px; }
+    .font-option { min-width: 0; padding: 20px; border: 1px solid var(--line-soft); border-radius: 12px; background: var(--surface); }
+    .font-option h3 { margin: 0 0 3px; font: 700 15px/1.4 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
+    .font-option .font-detail { min-height: 3em; margin: 0; color: var(--muted); font: 13px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
+    .font-option .sample-heading { margin: 20px 0 6px; font-size: 20px; font-weight: 700; line-height: 1.25; }
+    .font-option .sample-copy { margin: 0; font-size: 14px; line-height: 1.5; }
+    .font-option .sample-meta { margin: 14px 0 0; font-size: 12.5px; font-weight: 600; }
+    .font-system { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
+    .font-roboto { font-family: Roboto, "Segoe UI", sans-serif; }
+    .font-verdana { font-family: Verdana, Geneva, sans-serif; }
+    .rhythm { display: flex; align-items: end; gap: 14px; padding: 17px 0; }
+    .rhythm span { display: grid; justify-items: center; gap: 7px; color: var(--muted); font-size: 12px; }
+    .rhythm i { display: block; width: var(--size); height: var(--size); background: var(--link); border-radius: 3px; }
+    .showcase {
+      --page: #f3f5f9; --surface: #fff; --inset: #f3f5f9; --line: #77869b; --line-soft: #cbd2de;
+      --ink: #18263c; --muted: #526179; --link: #1f5fa9; --focus: #1f5fa9; --selection: #eaf2fe;
+      --action-fill: #1f5fa9; --action-hover: #174d89;
+      --success: #14804d; --success-bg: #f6fbf7; --warning: #d67600; --danger: #cb3b37; --danger-bg: #fff9f9;
+      display: grid; grid-template-columns: minmax(0, 1.4fr) minmax(260px, 1fr); gap: 16px; color: var(--ink);
+    }
+    html[data-theme="dark"] .showcase {
+      --page: #111827; --surface: #1c2738; --inset: #263347; --line: #8290a4; --line-soft: #46546a;
+      --ink: #eef3fb; --muted: #b2c0d3; --link: #a4c7ff; --focus: #a4c7ff; --selection: #263b58;
+      --action-fill: #2866a8; --action-hover: #20568f;
+      --success: #3dd68c; --success-bg: #173a2b; --warning: #f5a623; --danger: #f67471; --danger-bg: #48292b;
+    }
+    .showcase a { color: var(--link); }
+    .showcase :focus-visible { outline-color: var(--focus); }
+    .example { padding: 22px; background: var(--surface); border: 1px solid var(--line-soft); border-radius: 12px; }
+    .example h3 { margin: 0 0 4px; font-size: 16px; }
+    .example > p { margin: 0 0 16px; color: var(--muted); font-size: 13px; }
+    .controls { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+    .control { min-height: 38px; padding: 8px 14px; border: 1px solid var(--line); border-radius: 6px; background: var(--surface); color: var(--ink); font-weight: 600; cursor: pointer; }
+    .control:hover { background: var(--inset); }
+    .control.primary { color: #fff; background: var(--action-fill); border-color: var(--action-fill); }
+    .control.primary:hover { background: var(--action-hover); }
+    .control:disabled { opacity: .65; cursor: not-allowed; }
+    .control[aria-pressed="true"] { border-color: var(--link); background: var(--selection); }
+    .example-label { display: block; margin: 18px 0 6px; font-size: 13px; font-weight: 650; }
+    .example-input { width: 100%; min-height: 40px; padding: 8px 12px; border: 1px solid var(--line); border-radius: 6px; color: var(--ink); background: var(--page); font: inherit; }
+    .badges { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 18px; }
+    .badge { padding: 3px 9px; border-radius: 999px; font-size: 12px; font-weight: 700; }
+    .badge.success { color: var(--success); background: var(--success-bg); }
+    .badge.warning { padding-inline: 0; color: var(--warning); }
+    .badge.danger { color: var(--danger); background: var(--danger-bg); }
+    .badge.neutral { color: var(--ink); background: var(--inset); border: 1px solid var(--line-soft); }
+    .evidence { margin-top: 16px; padding: 16px; border: 1px solid var(--line); border-radius: 10px; }
+    .evidence-top { display: flex; align-items: start; justify-content: space-between; gap: 12px; }
+    .evidence-top strong { font-size: 14px; }
+    .evidence p { margin: 10px 0; color: var(--muted); font-size: 13px; }
+    .evidence a { font-size: 13px; font-weight: 650; }
+    .workflow { display: grid; grid-template-columns: 1fr 1fr 1fr; border: 1px solid var(--line-soft); border-radius: 12px; overflow: hidden; background: var(--surface); }
+    .workflow > div { padding: 20px; }
+    .workflow > div + div { border-left: 1px solid var(--line-soft); }
+    .workflow h3 { margin: 0 0 7px; font-size: 15px; }
+    .workflow p { margin: 0; color: var(--muted); font-size: 13px; }
+    footer { display: flex; justify-content: space-between; gap: 24px; margin-top: 64px; padding-top: 20px; border-top: 1px solid var(--line); color: var(--muted); font-size: 13px; }
+    @media (max-width: 850px) {
+      .top-links { display: none; }
+      .theme-switch { margin-left: auto; }
+      .intro { grid-template-columns: 1fr; gap: 22px; }
+      .intro-aside { max-width: 570px; }
+      .showcase { grid-template-columns: 1fr; }
+      .context-mc-comparison { grid-template-columns: 1fr; gap: 0; }
+    }
+    @media (max-width: 430px) {
+      .context-owl-links span:not(.active) { display: none; }
+    }
+    @media (max-width: 640px) {
+      .header-inner, main { width: calc(100% - 32px); }
+      .identity span { display: none; }
+      main { padding-top: 32px; }
+      .section { margin-top: 48px; }
+      .section-heading { align-items: start; flex-direction: column; gap: 10px; }
+      .mark-comparison, .palette, .type-layout, .workflow, .font-comparison { grid-template-columns: 1fr; }
+      .context-comparison { grid-template-columns: 1fr; gap: 28px; }
+      .mark-option:nth-child(even) { border-left: 0; }
+      .mark-option + .mark-option { border-top: 1px solid var(--line-soft); }
+      .font-option .font-detail { min-height: 0; }
+      .workflow > div + div { border-left: 0; border-top: 1px solid var(--line-soft); }
+      .type-layout { gap: 0; }
+      .mark-stages { gap: 12px; }
+      .mark-ground { width: 68px; height: 68px; }
+      footer { flex-direction: column; gap: 8px; }
+    }
+    @media (prefers-reduced-motion: reduce) { html { scroll-behavior: auto; } }
+  </style>
+</head>
+<body>
+  <a class="skip" href="#main">Skip to content</a>
+  <svg aria-hidden="true" width="0" height="0" style="position:absolute">
+    <symbol id="mc-owl" viewBox="0 0 32 32">
+      <rect width="32" height="32" rx="9" fill="#312E81"/>
+      <path d="M8 10.5 11.5 7l4.5 2 4.5-2 3.5 3.5V19c0 4.4-3.6 7-8 7s-8-2.6-8-7v-8.5Z" fill="#818CF8"/>
+      <circle cx="12.5" cy="15" r="3.5" fill="#EEF2FF"/>
+      <circle cx="19.5" cy="15" r="3.5" fill="#EEF2FF"/>
+      <circle cx="12.5" cy="15" r="1.5" fill="#1E1B4B"/>
+      <circle cx="19.5" cy="15" r="1.5" fill="#1E1B4B"/>
+      <path d="m16 17 2 2-2 2-2-2 2-2Z" fill="#FBBF24"/>
+    </symbol>
+    <symbol id="owl-outlined" viewBox="0 0 64 64">
+      <path fill="#24324a" stroke="#dbe9fb" stroke-width="2.5" stroke-linejoin="round" d="M12 14 24 20h16l12-6-4 16v14c0 9-7 16-16 16S16 53 16 44V30z"/>
+      <circle cx="24" cy="34" r="8" fill="#f5b942"/><circle cx="40" cy="34" r="8" fill="#f5b942"/>
+      <circle cx="24" cy="34" r="3" fill="#24324a"/><circle cx="40" cy="34" r="3" fill="#24324a"/>
+      <path fill="#f5b942" d="m32 38 5 6H27z"/>
+    </symbol>
+    <symbol id="owl-outline-thin-gray" viewBox="0 0 64 64">
+      <path fill="#24324a" stroke="#a4afbd" stroke-width="1.25" stroke-linejoin="round" d="M12 14 24 20h16l12-6-4 16v14c0 9-7 16-16 16S16 53 16 44V30z"/>
+      <circle cx="24" cy="34" r="8" fill="#f5b942"/><circle cx="40" cy="34" r="8" fill="#f5b942"/>
+      <circle cx="24" cy="34" r="3" fill="#24324a"/><circle cx="40" cy="34" r="3" fill="#24324a"/>
+      <path fill="#f5b942" d="m32 38 5 6H27z"/>
+    </symbol>
+    <symbol id="owl-outline-soft-blue" viewBox="0 0 64 64">
+      <path fill="#24324a" stroke="#8aa8c7" stroke-width="2" stroke-linejoin="round" d="M12 14 24 20h16l12-6-4 16v14c0 9-7 16-16 16S16 53 16 44V30z"/>
+      <circle cx="24" cy="34" r="8" fill="#f5b942"/><circle cx="40" cy="34" r="8" fill="#f5b942"/>
+      <circle cx="24" cy="34" r="3" fill="#24324a"/><circle cx="40" cy="34" r="3" fill="#24324a"/>
+      <path fill="#f5b942" d="m32 38 5 6H27z"/>
+    </symbol>
+    <symbol id="owl-blue" viewBox="0 0 64 64">
+      <path fill="#3b6ea8" stroke="#dbe9fb" stroke-width="2.5" stroke-linejoin="round" d="M12 14 24 20h16l12-6-4 16v14c0 9-7 16-16 16S16 53 16 44V30z"/>
+      <circle cx="24" cy="34" r="8" fill="#f5b942"/><circle cx="40" cy="34" r="8" fill="#f5b942"/>
+      <circle cx="24" cy="34" r="3" fill="#18263c"/><circle cx="40" cy="34" r="3" fill="#18263c"/>
+      <path fill="#f5b942" d="m32 38 5 6H27z"/>
+    </symbol>
+    <symbol id="owl-blue-soft-outline" viewBox="0 0 64 64">
+      <path fill="#3b6ea8" stroke="#8aa8c7" stroke-width="2" stroke-linejoin="round" d="M12 14 24 20h16l12-6-4 16v14c0 9-7 16-16 16S16 53 16 44V30z"/>
+      <circle cx="24" cy="34" r="8" fill="#f5b942"/><circle cx="40" cy="34" r="8" fill="#f5b942"/>
+      <circle cx="24" cy="34" r="3" fill="#18263c"/><circle cx="40" cy="34" r="3" fill="#18263c"/>
+      <path fill="#f5b942" d="m32 38 5 6H27z"/>
+    </symbol>
+    <symbol id="owl-blue-unoutlined" viewBox="0 0 64 64">
+      <path fill="#3b6ea8" d="M12 14 24 20h16l12-6-4 16v14c0 9-7 16-16 16S16 53 16 44V30z"/>
+      <circle cx="24" cy="34" r="8" fill="#f5b942"/><circle cx="40" cy="34" r="8" fill="#f5b942"/>
+      <circle cx="24" cy="34" r="3" fill="#18263c"/><circle cx="40" cy="34" r="3" fill="#18263c"/>
+      <path fill="#f5b942" d="m32 38 5 6H27z"/>
+    </symbol>
+    <symbol id="mc-owl-unboxed" viewBox="6 5 20 22">
+      <path d="M8 10.5 11.5 7l4.5 2 4.5-2 3.5 3.5V19c0 4.4-3.6 7-8 7s-8-2.6-8-7v-8.5Z" fill="#818CF8"/>
+      <circle cx="12.5" cy="15" r="3.5" fill="#EEF2FF"/><circle cx="19.5" cy="15" r="3.5" fill="#EEF2FF"/>
+      <circle cx="12.5" cy="15" r="1.5" fill="#1E1B4B"/><circle cx="19.5" cy="15" r="1.5" fill="#1E1B4B"/>
+      <path d="m16 17 2 2-2 2-2-2 2-2Z" fill="#FBBF24"/>
+    </symbol>
+    <symbol id="mc-owl-blue" viewBox="6 5 20 22">
+      <path d="M8 10.5 11.5 7l4.5 2 4.5-2 3.5 3.5V19c0 4.4-3.6 7-8 7s-8-2.6-8-7v-8.5Z" fill="#5185bd"/>
+      <circle cx="12.5" cy="15" r="3.5" fill="#f4f8ff"/><circle cx="19.5" cy="15" r="3.5" fill="#f4f8ff"/>
+      <circle cx="12.5" cy="15" r="1.5" fill="#18263c"/><circle cx="19.5" cy="15" r="1.5" fill="#18263c"/>
+      <path d="m16 17 2 2-2 2-2-2 2-2Z" fill="#f5b942"/>
+    </symbol>
+    <symbol id="owl-on-leaf" viewBox="0 0 96 96">
+      <path d="M11 80h74" fill="none" stroke="var(--owl-branch)" stroke-width="3" stroke-linecap="round"/>
+      <path d="M69 80c2-10 10-14 19-13-1 10-8 16-19 13Z" fill="var(--owl-leaf)"/>
+      <path d="M73 79c4-3 7-5 11-7" fill="none" stroke="var(--owl-face)" stroke-width="1.5" stroke-linecap="round"/>
+      <path d="M38 69v10m20-10v10" fill="none" stroke="var(--owl-detail)" stroke-width="4" stroke-linecap="round"/>
+      <path d="M27 37c-5 8-5 20 0 27 5 8 13 12 22 12 12 0 21-7 24-18 2-8-1-16-5-21Z" fill="var(--owl-body)"/>
+      <path d="M60 42c8 2 12 8 11 15-1 4-3 7-6 10-8-2-12-8-12-16Z" fill="var(--owl-wing)"/>
+      <circle cx="48" cy="29" r="23" fill="var(--owl-head-base, var(--owl-face))"/>
+      <path d="M26 29c3-5 8-7 13-7 4 0 7 2 9 5 2-3 5-5 9-5 5 0 10 2 13 7 0 12-10 22-22 22S26 41 26 29Z" fill="var(--owl-face)"/>
+      <path d="M26 27c4-12 11-20 22-20s19 8 22 20c-4-4-8-6-13-6-4 0-7 2-9 5-2-3-5-5-9-5-5 0-9 2-13 6Z" fill="var(--owl-body)"/>
+      <circle cx="39" cy="30" r="3.3" fill="var(--owl-detail)"/>
+      <circle cx="57" cy="30" r="3.3" fill="var(--owl-detail)"/>
+      <path d="m48 33 4 5-4 4-4-4Z" fill="var(--owl-beak)"/>
+    </symbol>
+  </svg>
+  <header class="site-header">
+    <div class="header-inner">
+      <a class="identity" href="#main"><img src="owl-196440-independent-two-leaf-review.svg" alt=""> OWL <span>Design system</span></a>
+      <nav class="top-links" aria-label="On this page">
+        <a href="#identity">Identity</a><a href="#color">Color</a><a href="#type">Type &amp; space</a><a href="#components">Components</a><a href="#review">Rollout</a>
+      </nav>
+      <div class="theme-switch" role="group" aria-label="Review theme">
+        <button type="button" data-theme-choice="light" aria-pressed="true">Light</button>
+        <button type="button" data-theme-choice="dark" aria-pressed="false">Dark</button>
+      </div>
+    </div>
+  </header>
+
+  <main id="main">
+    <div class="intro">
+      <div>
+        <h1>The watchful workbench.</h1>
+        <p class="lead">A visual companion for reviewing OWL's design system: compact where work needs scanning, calmer where evidence needs reading, and unmistakably OWL without making status harder to understand.</p>
+      </div>
+      <aside class="intro-aside">
+        <strong>A review guide, not a finished UI</strong>
+        <p>Current tokens and marks are labeled. Component examples illustrate the target direction and are not claims about shipped behavior.</p>
+      </aside>
+    </div>
+
+    <section class="section" id="identity" aria-labelledby="identity-title">
+      <div class="section-heading">
+        <div><h2 id="identity-title">Compare the owl marks</h2><p>The compact winged owl with its green leaf has been selected for all sizes. Earlier explorations are shown with OWL's custom leaf replacing the original reference artwork.</p></div>
+        <span class="status">Winged mark selected</span>
+      </div>
+      <div class="mark-comparison">
+        <div class="mark-option">
+          <h3>OWL application: current favicon</h3>
+          <p>The selected compact winged mark with a single custom leaf.</p>
+          <div class="mark-stages">
+            <div class="mark-stage"><div class="mark-ground"><img src="../../frontend/public/favicon.svg" width="16" height="16" alt=""></div><span>16 px</span></div>
+            <div class="mark-stage"><div class="mark-ground"><img src="../../frontend/public/favicon.svg" width="32" height="32" alt=""></div><span>32 px</span></div>
+            <div class="mark-stage"><div class="mark-ground"><img src="../../frontend/public/favicon.svg" width="64" height="64" alt=""></div><span>64 px</span></div>
+          </div>
+        </div>
+        <div class="mark-option">
+          <h3>Mission Control agent</h3>
+          <p>Current indigo OWL mark, reproduced from Mission Control's SVG.</p>
+          <div class="mark-stages">
+            <div class="mark-stage"><div class="mark-ground"><svg width="16" height="16" aria-hidden="true"><use href="#mc-owl"/></svg></div><span>16 px</span></div>
+            <div class="mark-stage"><div class="mark-ground"><svg width="32" height="32" aria-hidden="true"><use href="#mc-owl"/></svg></div><span>32 px</span></div>
+            <div class="mark-stage"><div class="mark-ground"><svg width="64" height="64" aria-hidden="true"><use href="#mc-owl"/></svg></div><span>64 px</span></div>
+          </div>
+        </div>
+        <div class="mark-option">
+          <h3>OWL with a light outline</h3>
+          <p>Proposal: the current navy/gold artwork with a pale edge to separate it from dark surfaces.</p>
+          <div class="mark-stages">
+            <div class="mark-stage"><div class="mark-ground"><svg width="16" height="16" aria-hidden="true"><use href="#owl-outlined"/></svg></div><span>16 px</span></div>
+            <div class="mark-stage"><div class="mark-ground"><svg width="32" height="32" aria-hidden="true"><use href="#owl-outlined"/></svg></div><span>32 px</span></div>
+            <div class="mark-stage"><div class="mark-ground"><svg width="64" height="64" aria-hidden="true"><use href="#owl-outlined"/></svg></div><span>64 px</span></div>
+          </div>
+        </div>
+        <div class="mark-option">
+          <h3>OWL with a thin gray outline</h3>
+          <p>Same navy and gold, with a thinner, softer gray edge.</p>
+          <div class="mark-stages">
+            <div class="mark-stage"><div class="mark-ground"><svg width="16" height="16" aria-hidden="true"><use href="#owl-outline-thin-gray"/></svg></div><span>16 px</span></div>
+            <div class="mark-stage"><div class="mark-ground"><svg width="32" height="32" aria-hidden="true"><use href="#owl-outline-thin-gray"/></svg></div><span>32 px</span></div>
+            <div class="mark-stage"><div class="mark-ground"><svg width="64" height="64" aria-hidden="true"><use href="#owl-outline-thin-gray"/></svg></div><span>64 px</span></div>
+          </div>
+        </div>
+        <div class="mark-option">
+          <h3>OWL with a soft blue outline</h3>
+          <p>Same navy and gold, with a slightly thinner, muted blue edge.</p>
+          <div class="mark-stages">
+            <div class="mark-stage"><div class="mark-ground"><svg width="16" height="16" aria-hidden="true"><use href="#owl-outline-soft-blue"/></svg></div><span>16 px</span></div>
+            <div class="mark-stage"><div class="mark-ground"><svg width="32" height="32" aria-hidden="true"><use href="#owl-outline-soft-blue"/></svg></div><span>32 px</span></div>
+            <div class="mark-stage"><div class="mark-ground"><svg width="64" height="64" aria-hidden="true"><use href="#owl-outline-soft-blue"/></svg></div><span>64 px</span></div>
+          </div>
+        </div>
+        <div class="mark-option">
+          <h3>Mission Control without the box</h3>
+          <p>Proposal: the existing indigo owl without its background, enlarged inside the same icon footprint.</p>
+          <div class="mark-stages">
+            <div class="mark-stage"><div class="mark-ground"><svg width="16" height="16" aria-hidden="true"><use href="#mc-owl-unboxed"/></svg></div><span>16 px</span></div>
+            <div class="mark-stage"><div class="mark-ground"><svg width="32" height="32" aria-hidden="true"><use href="#mc-owl-unboxed"/></svg></div><span>32 px</span></div>
+            <div class="mark-stage"><div class="mark-ground"><svg width="64" height="64" aria-hidden="true"><use href="#mc-owl-unboxed"/></svg></div><span>64 px</span></div>
+          </div>
+        </div>
+        <div class="mark-option">
+          <h3>OWL in workbench blue: outlined</h3>
+          <p>Proposal: OWL's silhouette with a lighter blue body, pale edge, and its original gold eyes.</p>
+          <div class="mark-stages">
+            <div class="mark-stage"><div class="mark-ground"><svg width="16" height="16" aria-hidden="true"><use href="#owl-blue"/></svg></div><span>16 px</span></div>
+            <div class="mark-stage"><div class="mark-ground"><svg width="32" height="32" aria-hidden="true"><use href="#owl-blue"/></svg></div><span>32 px</span></div>
+            <div class="mark-stage"><div class="mark-ground"><svg width="64" height="64" aria-hidden="true"><use href="#owl-blue"/></svg></div><span>64 px</span></div>
+          </div>
+        </div>
+        <div class="mark-option">
+          <h3>OWL in workbench blue: soft outline</h3>
+          <p>Workbench-blue body and gold eyes with the muted blue outline.</p>
+          <div class="mark-stages">
+            <div class="mark-stage"><div class="mark-ground"><svg width="16" height="16" aria-hidden="true"><use href="#owl-blue-soft-outline"/></svg></div><span>16 px</span></div>
+            <div class="mark-stage"><div class="mark-ground"><svg width="32" height="32" aria-hidden="true"><use href="#owl-blue-soft-outline"/></svg></div><span>32 px</span></div>
+            <div class="mark-stage"><div class="mark-ground"><svg width="64" height="64" aria-hidden="true"><use href="#owl-blue-soft-outline"/></svg></div><span>64 px</span></div>
+          </div>
+        </div>
+        <div class="mark-option">
+          <h3>OWL in workbench blue: no outline</h3>
+          <p>Proposal: the same workbench-blue owl and gold eyes, without the pale edge.</p>
+          <div class="mark-stages">
+            <div class="mark-stage"><div class="mark-ground"><svg width="16" height="16" aria-hidden="true"><use href="#owl-blue-unoutlined"/></svg></div><span>16 px</span></div>
+            <div class="mark-stage"><div class="mark-ground"><svg width="32" height="32" aria-hidden="true"><use href="#owl-blue-unoutlined"/></svg></div><span>32 px</span></div>
+            <div class="mark-stage"><div class="mark-ground"><svg width="64" height="64" aria-hidden="true"><use href="#owl-blue-unoutlined"/></svg></div><span>64 px</span></div>
+          </div>
+        </div>
+        <div class="mark-option">
+          <h3>Mission Control in workbench blue</h3>
+          <p>Proposal: the unboxed silhouette recolored blue with navy pupils and a small gold beak.</p>
+          <div class="mark-stages">
+            <div class="mark-stage"><div class="mark-ground"><svg width="16" height="16" aria-hidden="true"><use href="#mc-owl-blue"/></svg></div><span>16 px</span></div>
+            <div class="mark-stage"><div class="mark-ground"><svg width="32" height="32" aria-hidden="true"><use href="#mc-owl-blue"/></svg></div><span>32 px</span></div>
+            <div class="mark-stage"><div class="mark-ground"><svg width="64" height="64" aria-hidden="true"><use href="#mc-owl-blue"/></svg></div><span>64 px</span></div>
+          </div>
+        </div>
+      </div>
+      <p class="note">These earlier comparisons preserve the original navy OWL, outlined alternatives and Mission Control's indigo mark for reference. The compact winged owl below is the selected direction. The Mission Control mark is an inline snapshot; its <a href="https://github.com/rsocko/mission-control/blob/main/public/icons/agents/owl.svg">source SVG</a> remains in that repository. Gold is identity decoration, not an operational status color.</p>
+      <div class="proposal-heading">
+        <h3>Owl on a leaf: original concepts</h3>
+        <p>Original, moon-free explorations of a perched owl and leafy line, prompted by <a href="https://github.com/rsocko/owl/issues/186">issue #186</a> and its <a href="https://www.svgrepo.com/svg/299047/owl">SVG Repo reference</a>. The leaf suggests the Paperless connection; it is not the <a href="https://github.com/paperless-ngx/paperless-ngx/blob/dev/docs/assets/logo_leaf.svg">Paperless logo</a>.</p>
+      </div>
+      <div class="mark-comparison">
+        <div class="mark-option">
+          <h3>Perched owl · navy</h3>
+          <p>Navy body, pale face, gold beak, and green leaf.</p>
+          <div class="mark-stages">
+            <div class="mark-stage"><div class="mark-ground"><svg class="perch-navy" width="16" height="16" aria-hidden="true"><use href="#owl-on-leaf"/></svg></div><span>16 px</span></div>
+            <div class="mark-stage"><div class="mark-ground"><svg class="perch-navy" width="32" height="32" aria-hidden="true"><use href="#owl-on-leaf"/></svg></div><span>32 px</span></div>
+            <div class="mark-stage"><div class="mark-ground"><svg class="perch-navy" width="64" height="64" aria-hidden="true"><use href="#owl-on-leaf"/></svg></div><span>64 px</span></div>
+          </div>
+        </div>
+        <div class="mark-option">
+          <h3>Perched owl · workbench blue</h3>
+          <p>A blue body with the same leaf and pale face.</p>
+          <div class="mark-stages">
+            <div class="mark-stage"><div class="mark-ground"><svg class="perch-blue" width="16" height="16" aria-hidden="true"><use href="#owl-on-leaf"/></svg></div><span>16 px</span></div>
+            <div class="mark-stage"><div class="mark-ground"><svg class="perch-blue" width="32" height="32" aria-hidden="true"><use href="#owl-on-leaf"/></svg></div><span>32 px</span></div>
+            <div class="mark-stage"><div class="mark-ground"><svg class="perch-blue" width="64" height="64" aria-hidden="true"><use href="#owl-on-leaf"/></svg></div><span>64 px</span></div>
+          </div>
+        </div>
+        <div class="mark-option">
+          <h3>Perched owl · soft slate</h3>
+          <p>A lighter, quieter body with a deeper green leaf.</p>
+          <div class="mark-stages">
+            <div class="mark-stage"><div class="mark-ground"><svg class="perch-slate" width="16" height="16" aria-hidden="true"><use href="#owl-on-leaf"/></svg></div><span>16 px</span></div>
+            <div class="mark-stage"><div class="mark-ground"><svg class="perch-slate" width="32" height="32" aria-hidden="true"><use href="#owl-on-leaf"/></svg></div><span>32 px</span></div>
+            <div class="mark-stage"><div class="mark-ground"><svg class="perch-slate" width="64" height="64" aria-hidden="true"><use href="#owl-on-leaf"/></svg></div><span>64 px</span></div>
+          </div>
+        </div>
+      </div>
+      <p class="note">These are original concept drawings, not copies or edits of the referenced icon or Paperless logo. They use the full square without a moon. The branch and leaf become small at favicon size, so check that scale before choosing.</p>
+      <div class="proposal-heading">
+        <h3>SVG Repo editor explorations</h3>
+        <p>Compare 16 px for a browser tab, 24 and 32 px for navigation or app-mark sizes, and 64 px for detail. OWL's navigation uses the selected 24 px mark. A 64 px mark could serve a future about, welcome, or installation surface, but no such OWL placement has been established.</p>
+      </div>
+      <div class="proposal-heading" id="latest-identity-variations">
+        <h3>Original mark · tucked diamond beak</h3>
+        <p>The larger diamond sits close to, but does not touch, the eyes. The leaf is in front; 16 px examples omit it. The white-eyed version adds the earlier soft-blue outline in dark mode.</p>
+      </div>
+      <div class="mark-comparison original-identity-comparison">
+        <div class="mark-option">
+          <h3>Current triangular beak</h3>
+          <div class="mark-stages editor-stages">
+            <div class="mark-stage"><div class="mark-ground"><img src="../../frontend/public/favicon.svg" width="16" height="16" alt=""></div><span>16 px · no leaf</span></div>
+            <div class="mark-stage"><div class="mark-ground"><img src="owl-original-branch-sideways.svg" width="24" height="24" alt=""></div><span>24 px</span></div>
+            <div class="mark-stage"><div class="mark-ground"><img src="owl-original-branch-sideways.svg" width="32" height="32" alt=""></div><span>32 px</span></div>
+          </div>
+          <div class="mark-detail-ground eye-closeup"><img src="owl-original-branch-sideways.svg" width="160" height="160" alt="Original OWL mark and branch with triangular beak"></div>
+        </div>
+        <div class="mark-option">
+          <h3>Tucked diamond beak</h3>
+          <div class="mark-stages editor-stages">
+            <div class="mark-stage"><div class="mark-ground"><img src="owl-original-diamond.svg" width="16" height="16" alt=""></div><span>16 px · no leaf</span></div>
+            <div class="mark-stage"><div class="mark-ground"><img src="owl-original-branch-diamond.svg" width="24" height="24" alt=""></div><span>24 px</span></div>
+            <div class="mark-stage"><div class="mark-ground"><img src="owl-original-branch-diamond.svg" width="32" height="32" alt=""></div><span>32 px</span></div>
+          </div>
+          <div class="mark-detail-ground eye-closeup"><img src="owl-original-branch-diamond.svg" width="160" height="160" alt="Original OWL mark and branch with a diamond beak close to the eyes"></div>
+          <p class="mark-observation"><strong>Compare:</strong> The diamond now sits close to the eyes; check whether the narrow beak remains visible at favicon size.</p>
+        </div>
+        <div class="mark-option">
+          <h3>Tucked diamond · white eyes, yellow centers</h3>
+          <p>White replaces the original yellow eyes; yellow replaces the original dark pupils.</p>
+          <div class="mark-stages editor-stages">
+            <div class="mark-stage"><div class="mark-ground"><img class="theme-light-mark" src="owl-original-white-eyes-light.svg" width="16" height="16" alt=""><img class="theme-dark-mark" src="owl-original-white-eyes-dark.svg" width="16" height="16" alt=""></div><span>16 px · no leaf</span></div>
+            <div class="mark-stage"><div class="mark-ground"><img class="theme-light-mark" src="owl-original-branch-white-eyes-light.svg" width="24" height="24" alt=""><img class="theme-dark-mark" src="owl-original-branch-white-eyes-dark.svg" width="24" height="24" alt=""></div><span>24 px</span></div>
+            <div class="mark-stage"><div class="mark-ground"><img class="theme-light-mark" src="owl-original-branch-white-eyes-light.svg" width="32" height="32" alt=""><img class="theme-dark-mark" src="owl-original-branch-white-eyes-dark.svg" width="32" height="32" alt=""></div><span>32 px</span></div>
+          </div>
+          <div class="mark-detail-ground eye-closeup"><img class="theme-light-mark" src="owl-original-branch-white-eyes-light.svg" width="160" height="160" alt="Original OWL mark with white eyes, yellow centers and a diamond beak"><img class="theme-dark-mark" src="owl-original-branch-white-eyes-dark.svg" width="160" height="160" alt="Original OWL mark with white eyes, yellow centers, a diamond beak and a soft-blue dark-mode outline"></div>
+          <p class="mark-observation"><strong>Compare:</strong> The face now matches the white-and-yellow treatment; switch themes to see the soft-blue outline on the dark surface.</p>
+        </div>
+      </div>
+      <div class="proposal-heading" id="single-leaf-review">
+        <h3>Winged owl · leaf placement</h3>
+        <p>The owl and branch stay the same. Compare an earlier leaf placement with the selected custom leaf and its curved transparent vein.</p>
+      </div>
+      <div class="mark-comparison">
+        <section class="mark-option">
+          <h3>Earlier leaf placement</h3>
+          <p>Historical placement with OWL's custom leaf.</p>
+          <div class="mark-stages editor-stages">
+            <div class="mark-stage"><div class="mark-ground"><img src="owl-196440-one-leaf-raised-review.svg" width="12" height="12" alt=""></div><span>12 px</span></div>
+            <div class="mark-stage"><div class="mark-ground"><img src="owl-196440-one-leaf-raised-review.svg" width="14" height="14" alt=""></div><span>14 px</span></div>
+            <div class="mark-stage"><div class="mark-ground"><img src="owl-196440-one-leaf-raised-review.svg" width="16" height="16" alt=""></div><span>16 px</span></div>
+            <div class="mark-stage"><div class="mark-ground"><img src="owl-196440-one-leaf-raised-review.svg" width="24" height="24" alt=""></div><span>24 px</span></div>
+            <div class="mark-stage"><div class="mark-ground"><img src="owl-196440-one-leaf-raised-review.svg" width="32" height="32" alt=""></div><span>32 px</span></div>
+          </div>
+          <div class="mark-detail-ground eye-closeup"><img src="owl-196440-one-leaf-raised-review.svg" width="160" height="160" alt="Winged owl with custom leaf in an earlier placement"></div>
+        </section>
+        <section class="mark-option">
+          <h3>New leaf · curved vein</h3>
+          <p>A new shape with a transparent vein.</p>
+          <div class="mark-stages editor-stages">
+            <div class="mark-stage"><div class="mark-ground"><img src="owl-196440-independent-curved-leaf-review.svg" width="12" height="12" alt=""></div><span>12 px</span></div>
+            <div class="mark-stage"><div class="mark-ground"><img src="owl-196440-independent-curved-leaf-review.svg" width="14" height="14" alt=""></div><span>14 px</span></div>
+            <div class="mark-stage"><div class="mark-ground"><img src="owl-196440-independent-curved-leaf-review.svg" width="16" height="16" alt=""></div><span>16 px</span></div>
+            <div class="mark-stage"><div class="mark-ground"><img src="owl-196440-independent-curved-leaf-review.svg" width="24" height="24" alt=""></div><span>24 px</span></div>
+            <div class="mark-stage"><div class="mark-ground"><img src="owl-196440-independent-curved-leaf-review.svg" width="32" height="32" alt=""></div><span>32 px</span></div>
+          </div>
+          <div class="mark-detail-ground eye-closeup"><img src="owl-196440-independent-curved-leaf-review.svg" width="160" height="160" alt="Winged owl with newly drawn green leaf and curved transparent vein"></div>
+        </section>
+      </div>
+      <p class="note"><strong>Provenance:</strong> The retained historical mockups use the custom OWL leaf, replacing the earlier Paperless-derived artwork. The project owner confirmed clearance of the custom leaf. <a href="owl-196440-one-leaf-larger-review.svg">Earlier placement</a>, <a href="owl-196440-one-leaf-cutout-review.svg">another one-leaf placement</a>, <a href="owl-196440-compact-top-yellow-ring.svg">compact winged composition</a>, and an <a href="owl-196440-single-leaf-proposal.svg">earlier independently drawn proposal</a> remain available for reference.</p>
+      <div class="proposal-heading" id="independent-leaf-variations">
+        <h3>New leaf · one or two</h3>
+        <p>Use one leaf below 24 px and two leaves at 24 px and above. The rear leaf has its own transparent vein and a slightly darker green.</p>
+      </div>
+      <div class="mark-comparison">
+        <section class="mark-option">
+          <h3>Single leaf</h3>
+          <p>Curved leaf aligned with the branch.</p>
+          <div class="mark-stages editor-stages">
+            <div class="mark-stage"><div class="mark-ground"><img src="owl-196440-independent-curved-leaf-review.svg" width="12" height="12" alt=""></div><span>12 px</span></div>
+            <div class="mark-stage"><div class="mark-ground"><img src="owl-196440-independent-curved-leaf-review.svg" width="14" height="14" alt=""></div><span>14 px</span></div>
+            <div class="mark-stage"><div class="mark-ground"><img src="owl-196440-independent-curved-leaf-review.svg" width="16" height="16" alt=""></div><span>16 px</span></div>
+            <div class="mark-stage"><div class="mark-ground"><img src="owl-196440-independent-curved-leaf-review.svg" width="18" height="18" alt=""></div><span>18 px</span></div>
+            <div class="mark-stage"><div class="mark-ground"><img src="owl-196440-independent-curved-leaf-review.svg" width="24" height="24" alt=""></div><span>24 px</span></div>
+            <div class="mark-stage"><div class="mark-ground"><img src="owl-196440-independent-curved-leaf-review.svg" width="32" height="32" alt=""></div><span>32 px</span></div>
+          </div>
+          <div class="mark-detail-ground eye-closeup"><img src="owl-196440-independent-curved-leaf-review.svg" width="160" height="160" alt="Winged owl with one curved green leaf aligned with the branch"></div>
+        </section>
+        <section class="mark-option">
+          <h3>Size-aware treatment</h3>
+          <p>One leaf at small sizes, two at larger sizes.</p>
+          <div class="mark-stages editor-stages">
+            <div class="mark-stage"><div class="mark-ground"><img src="owl-196440-independent-curved-leaf-review.svg" width="12" height="12" alt=""></div><span>12 px</span></div>
+            <div class="mark-stage"><div class="mark-ground"><img src="owl-196440-independent-curved-leaf-review.svg" width="14" height="14" alt=""></div><span>14 px</span></div>
+            <div class="mark-stage"><div class="mark-ground"><img src="owl-196440-independent-curved-leaf-review.svg" width="16" height="16" alt=""></div><span>16 px</span></div>
+            <div class="mark-stage"><div class="mark-ground"><img src="owl-196440-independent-curved-leaf-review.svg" width="18" height="18" alt=""></div><span>18 px</span></div>
+            <div class="mark-stage"><div class="mark-ground"><img src="owl-196440-independent-two-leaf-review.svg" width="24" height="24" alt=""></div><span>24 px</span></div>
+            <div class="mark-stage"><div class="mark-ground"><img src="owl-196440-independent-two-leaf-review.svg" width="32" height="32" alt=""></div><span>32 px</span></div>
+          </div>
+          <div class="mark-detail-ground eye-closeup"><img src="owl-196440-independent-two-leaf-review.svg" width="160" height="160" alt="Winged owl with a smaller angled leaf behind the main green leaf"></div>
+        </section>
+      </div>
+      <div class="proposal-heading" id="identity-in-context">
+        <h3>Two leading owls · in context</h3>
+        <p>Illustrative examples, side by side at actual CSS icon sizes. OWL's header uses the selected winged mark and wordmark. Mission Control's Document Actions header and 18 px attribution badge are shown for comparison.</p>
+        <p>Switch the page theme for OWL and the browser preview. Mission Control stays dark to match its current interface. “Owl only” uses separate, slightly tighter-framed assets; no icon switches itself automatically.</p>
+      </div>
+      <div class="context-toolbar">
+        <div class="context-switch" role="group" aria-label="Icon artwork in context previews">
+          <button type="button" data-context-artwork="full" aria-pressed="true">With branch and leaf</button>
+          <button type="button" data-context-artwork="owl" aria-pressed="false">Owl only</button>
+        </div>
+        <span class="context-status" role="status">Both candidates show the full mark.</span>
+      </div>
+      <div class="context-comparison">
+        <section class="context-candidate" aria-labelledby="context-winged-title">
+          <h4 id="context-winged-title">Winged owl · yellow-surround eyes</h4>
+          <p class="context-label">Browser tab · 16 px</p>
+          <div class="context-example context-browser">
+            <div class="context-tabs">
+              <span class="context-tab"><img src="owl-196440-independent-curved-leaf-review.svg" data-full-src="owl-196440-independent-curved-leaf-review.svg" data-owl-src="owl-196440-compact-top-yellow-ring-owl-only.svg" width="16" height="16" alt="">OWL · Inbox</span>
+              <span class="context-tab inactive">Mission Control</span>
+            </div>
+          </div>
+          <p class="context-label">OWL application · proposed 24 px mark</p>
+          <div class="context-example context-owl">
+            <div class="context-owl-nav">
+              <span class="context-owl-brand"><img src="owl-196440-independent-two-leaf-review.svg" data-full-src="owl-196440-independent-two-leaf-review.svg" data-owl-src="owl-196440-compact-top-yellow-ring-owl-only.svg" width="24" height="24" alt="">OWL</span>
+              <div class="context-owl-links"><span>Overview</span><span class="active">Inbox</span><span>Actions</span></div>
+            </div>
+            <div class="context-owl-body"><strong>Inbox</strong><p>Review incoming documents</p><div class="context-row"><span>Document ready to review</span><span>Needs review</span></div><div class="context-row"><span>New correspondence</span><span>Ready</span></div></div>
+          </div>
+        </section>
+        <section class="context-candidate" aria-labelledby="context-block-title">
+          <h4 id="context-block-title">Horned block owl · foreground leaf</h4>
+          <p class="context-label">Browser tab · 16 px</p>
+          <div class="context-example context-browser">
+            <div class="context-tabs">
+              <span class="context-tab"><img src="owl-40347-horns-compact-balanced.svg" data-full-src="owl-40347-horns-compact-balanced.svg" data-owl-src="owl-40347-horns-compact-balanced-owl-only.svg" width="16" height="16" alt="">OWL · Inbox</span>
+              <span class="context-tab inactive">Mission Control</span>
+            </div>
+          </div>
+          <p class="context-label">OWL application · proposed 24 px mark</p>
+          <div class="context-example context-owl">
+            <div class="context-owl-nav">
+              <span class="context-owl-brand"><img src="owl-40347-horns-compact-balanced.svg" data-full-src="owl-40347-horns-compact-balanced.svg" data-owl-src="owl-40347-horns-compact-balanced-owl-only.svg" width="24" height="24" alt="">OWL</span>
+              <div class="context-owl-links"><span>Overview</span><span class="active">Inbox</span><span>Actions</span></div>
+            </div>
+            <div class="context-owl-body"><strong>Inbox</strong><p>Review incoming documents</p><div class="context-row"><span>Document ready to review</span><span>Needs review</span></div><div class="context-row"><span>New correspondence</span><span>Ready</span></div></div>
+          </div>
+        </section>
+      </div>
+      <div class="proposal-heading" id="mission-control-task-context">
+        <h3>Mission Control · task-list and Kanban icons</h3>
+        <p>Compare the 14 px task-list source icon in its 16 px slot and the 12 px Kanban source icon below a task title. The artwork switch changes both examples, including the branch and leaf.</p>
+      </div>
+      <div class="context-toolbar">
+        <div class="context-switch" role="group" aria-label="Icon artwork in task comparisons">
+          <button type="button" data-context-artwork="full" aria-pressed="true">With branch and leaf</button>
+          <button type="button" data-context-artwork="owl" aria-pressed="false">Owl only</button>
+        </div>
+        <span class="context-status" role="status">Both candidates show the full mark.</span>
+      </div>
+      <div class="context-comparison context-task-comparison">
+        <section class="context-candidate" aria-labelledby="context-task-winged-title">
+          <h4 id="context-task-winged-title">Winged owl · yellow-surround eyes</h4>
+          <p class="context-label">Task list · 14 px</p>
+          <div class="context-example context-task-surface">
+            <div class="context-task-row"><span class="context-task-status" aria-hidden="true"></span><span class="context-task-source"><img src="owl-196440-independent-curved-leaf-review.svg" data-full-src="owl-196440-independent-curved-leaf-review.svg" data-owl-src="owl-196440-compact-top-yellow-ring-owl-only.svg" width="14" height="14" alt=""></span><span class="context-task-text">Review document details</span></div>
+          </div>
+          <p class="context-label">Kanban card · 12 px</p>
+          <div class="context-kanban">
+            <div class="context-kanban-title">Review document details</div>
+            <div class="context-kanban-source"><img src="owl-196440-independent-curved-leaf-review.svg" data-full-src="owl-196440-independent-curved-leaf-review.svg" data-owl-src="owl-196440-compact-top-yellow-ring-owl-only.svg" width="12" height="12" alt=""><span>Documents</span></div>
+          </div>
+        </section>
+        <section class="context-candidate" aria-labelledby="context-task-block-title">
+          <h4 id="context-task-block-title">Horned block owl · foreground leaf</h4>
+          <p class="context-label">Task list · 14 px</p>
+          <div class="context-example context-task-surface">
+            <div class="context-task-row"><span class="context-task-status" aria-hidden="true"></span><span class="context-task-source"><img src="owl-40347-horns-compact-balanced.svg" data-full-src="owl-40347-horns-compact-balanced.svg" data-owl-src="owl-40347-horns-compact-balanced-owl-only.svg" width="14" height="14" alt=""></span><span class="context-task-text">Review document details</span></div>
+          </div>
+          <p class="context-label">Kanban card · 12 px</p>
+          <div class="context-kanban">
+            <div class="context-kanban-title">Review document details</div>
+            <div class="context-kanban-source"><img src="owl-40347-horns-compact-balanced.svg" data-full-src="owl-40347-horns-compact-balanced.svg" data-owl-src="owl-40347-horns-compact-balanced-owl-only.svg" width="12" height="12" alt=""><span>Documents</span></div>
+          </div>
+        </section>
+      </div>
+      <p class="note"><strong>Decision:</strong> Keep the green leaf at every size, including these small contexts. The owl-only switch preserves the earlier comparison, not the selected production direction. The row sizes follow <a href="https://github.com/rsocko/mission-control/blob/main/src/components/task-list/TaskRowIdentity.tsx">TaskRowIdentity</a> and <a href="https://github.com/rsocko/mission-control/blob/main/src/app/kanban/components/KanbanCard.tsx">KanbanCard</a>; task content is illustrative.</p>
+      <div class="context-mc-comparison">
+        <section aria-label="Mission Control badge with winged owl">
+          <p class="context-label">Mission Control · winged owl · 18 px</p>
+          <div class="context-example context-mc">
+            <div class="context-mc-header"><span class="context-mc-title"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6M8 13h8M8 17h8"/></svg>Document Actions</span><span class="context-attribution"><img src="owl-196440-independent-curved-leaf-review.svg" data-full-src="owl-196440-independent-curved-leaf-review.svg" data-owl-src="owl-196440-compact-top-yellow-ring-owl-only.svg" width="18" height="18" alt=""><span>Powered by</span><strong>OWL</strong></span></div>
+            <div class="context-mc-body"><strong>Actions requiring attention</strong><div class="context-mc-row">Review document details</div><div class="context-mc-row">Follow up on correspondence</div></div>
+          </div>
+        </section>
+        <section aria-label="Mission Control badge with horned block owl">
+          <p class="context-label">Mission Control · horned block owl · 18 px</p>
+          <div class="context-example context-mc">
+            <div class="context-mc-header"><span class="context-mc-title"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6M8 13h8M8 17h8"/></svg>Document Actions</span><span class="context-attribution"><img src="owl-40347-horns-compact-balanced.svg" data-full-src="owl-40347-horns-compact-balanced.svg" data-owl-src="owl-40347-horns-compact-balanced-owl-only.svg" width="18" height="18" alt=""><span>Powered by</span><strong>OWL</strong></span></div>
+            <div class="context-mc-body"><strong>Actions requiring attention</strong><div class="context-mc-row">Review document details</div><div class="context-mc-row">Follow up on correspondence</div></div>
+          </div>
+        </section>
+      </div>
+      <p class="note"><strong>Observation:</strong> The winged owl's yellow eyes and asymmetrical wing add character; the block owl's white face makes a simpler shape. At 16–18 px the leaf and internal details can disappear, so compare the owl-only assets before deciding. These are previews, not a substitute for checking the final icon in each application.</p>
+      <p class="note">The badge's label, 18 px image and styling follow Mission Control's <a href="https://github.com/rsocko/mission-control/blob/main/src/components/domains/AgentAttribution.tsx">AgentAttribution</a>; its placement follows <a href="https://github.com/rsocko/mission-control/blob/main/src/app/doc-intelligence/page.tsx">Document Actions</a>. Other content here is illustrative. Review these examples at 100% browser zoom.</p>
+      <div class="proposal-heading" id="balanced-identity-recommendations">
+        <h3>Top three · proportion comparisons</h3>
+        <p>Only the horned block has the newer, squatter proportions and larger ears. The winged owl and original OWL retain their earlier original and compact versions. Compare each pair at the same sizes.</p>
+        <p><strong>Selected: <a href="#compact-winged-yellow-eyes">compact winged owl with yellow-surround eyes and green leaf</a>.</strong> The <a href="#recommended-horned-block">squatter horned block</a> and <a href="#original-workbench-blue">compact original in workbench blue</a> remain here as historical alternatives.</p>
+      </div>
+      <div class="mark-comparison">
+        <div class="mark-option">
+          <h3>Horned block · previous compact</h3>
+          <div class="mark-stages editor-stages">
+            <div class="mark-stage"><div class="mark-ground"><img src="owl-40347-horns-compact-top.svg" width="16" height="16" alt=""></div><span>16 px</span></div>
+            <div class="mark-stage"><div class="mark-ground"><img src="owl-40347-horns-compact-top.svg" width="18" height="18" alt=""></div><span>18 px</span></div>
+            <div class="mark-stage"><div class="mark-ground"><img src="owl-40347-horns-compact-top.svg" width="24" height="24" alt=""></div><span>24 px</span></div>
+            <div class="mark-stage"><div class="mark-ground"><img src="owl-40347-horns-compact-top.svg" width="32" height="32" alt=""></div><span>32 px</span></div>
+          </div>
+          <div class="mark-detail-ground eye-closeup"><img src="owl-40347-horns-compact-top.svg" width="160" height="160" alt="Previous compact horned block owl"></div>
+        </div>
+        <div class="mark-option" id="recommended-horned-block">
+          <h3>2 · Horned block · balanced</h3>
+          <div class="mark-stages editor-stages">
+            <div class="mark-stage"><div class="mark-ground"><img src="owl-40347-horns-compact-balanced.svg" width="16" height="16" alt=""></div><span>16 px</span></div>
+            <div class="mark-stage"><div class="mark-ground"><img src="owl-40347-horns-compact-balanced.svg" width="18" height="18" alt=""></div><span>18 px</span></div>
+            <div class="mark-stage"><div class="mark-ground"><img src="owl-40347-horns-compact-balanced.svg" width="24" height="24" alt=""></div><span>24 px</span></div>
+            <div class="mark-stage"><div class="mark-ground"><img src="owl-40347-horns-compact-balanced.svg" width="32" height="32" alt=""></div><span>32 px</span></div>
+          </div>
+          <div class="mark-detail-ground eye-closeup"><img src="owl-40347-horns-compact-balanced.svg" width="160" height="160" alt="Balanced horned block owl with foreground leaf"></div>
+          <p class="mark-observation"><strong>Why second:</strong> The larger ears restore an owl-like outline while the broad eyes remain the strongest feature at small sizes. The foreground leaf is clear when enlarged but is still difficult to read at 16–18 px.</p>
+        </div>
+        <div class="mark-option">
+          <h3>Winged owl · original top</h3>
+          <div class="mark-stages editor-stages">
+            <div class="mark-stage"><div class="mark-ground"><img src="owl-196440-branch-tucked-sideways.svg" width="16" height="16" alt=""></div><span>16 px</span></div>
+            <div class="mark-stage"><div class="mark-ground"><img src="owl-196440-branch-tucked-sideways.svg" width="18" height="18" alt=""></div><span>18 px</span></div>
+            <div class="mark-stage"><div class="mark-ground"><img src="owl-196440-branch-tucked-sideways.svg" width="24" height="24" alt=""></div><span>24 px</span></div>
+            <div class="mark-stage"><div class="mark-ground"><img src="owl-196440-branch-tucked-sideways.svg" width="32" height="32" alt=""></div><span>32 px</span></div>
+          </div>
+          <div class="mark-detail-ground eye-closeup"><img src="owl-196440-branch-tucked-sideways.svg" width="160" height="160" alt="Winged owl with original top and tucked branch"></div>
+        </div>
+        <div class="mark-option">
+          <h3>Winged owl · earlier compact, original eyes</h3>
+          <div class="mark-stages editor-stages">
+            <div class="mark-stage"><div class="mark-ground"><img src="owl-196440-compact-top.svg" width="16" height="16" alt=""></div><span>16 px</span></div>
+            <div class="mark-stage"><div class="mark-ground"><img src="owl-196440-compact-top.svg" width="18" height="18" alt=""></div><span>18 px</span></div>
+            <div class="mark-stage"><div class="mark-ground"><img src="owl-196440-compact-top.svg" width="24" height="24" alt=""></div><span>24 px</span></div>
+            <div class="mark-stage"><div class="mark-ground"><img src="owl-196440-compact-top.svg" width="32" height="32" alt=""></div><span>32 px</span></div>
+          </div>
+          <div class="mark-detail-ground eye-closeup"><img src="owl-196440-compact-top.svg" width="160" height="160" alt="Earlier compact winged owl with tucked branch and leaf"></div>
+          <p class="mark-observation"><strong>Compare:</strong> The wing and outlined face give it character, but its finer strokes and smaller eyes compete for space at 16–18 px. The yellow-surround version below is my preferred winged variant.</p>
+        </div>
+        <div class="mark-option">
+          <h3>Original OWL · original top</h3>
+          <div class="mark-stages editor-stages">
+            <div class="mark-stage"><div class="mark-ground"><img class="theme-light-mark" src="owl-original-branch-white-eyes-light.svg" width="16" height="16" alt=""><img class="theme-dark-mark" src="owl-original-branch-white-eyes-dark.svg" width="16" height="16" alt=""></div><span>16 px</span></div>
+            <div class="mark-stage"><div class="mark-ground"><img class="theme-light-mark" src="owl-original-branch-white-eyes-light.svg" width="18" height="18" alt=""><img class="theme-dark-mark" src="owl-original-branch-white-eyes-dark.svg" width="18" height="18" alt=""></div><span>18 px</span></div>
+            <div class="mark-stage"><div class="mark-ground"><img class="theme-light-mark" src="owl-original-branch-white-eyes-light.svg" width="24" height="24" alt=""><img class="theme-dark-mark" src="owl-original-branch-white-eyes-dark.svg" width="24" height="24" alt=""></div><span>24 px</span></div>
+            <div class="mark-stage"><div class="mark-ground"><img class="theme-light-mark" src="owl-original-branch-white-eyes-light.svg" width="32" height="32" alt=""><img class="theme-dark-mark" src="owl-original-branch-white-eyes-dark.svg" width="32" height="32" alt=""></div><span>32 px</span></div>
+          </div>
+          <div class="mark-detail-ground eye-closeup"><img class="theme-light-mark" src="owl-original-branch-white-eyes-light.svg" width="160" height="160" alt="Original OWL with white eyes and original top"><img class="theme-dark-mark" src="owl-original-branch-white-eyes-dark.svg" width="160" height="160" alt="Original OWL with white eyes and original top, with dark-mode outline"></div>
+        </div>
+        <div class="mark-option">
+          <h3>Original OWL · earlier compact, navy</h3>
+          <div class="mark-stages editor-stages">
+            <div class="mark-stage"><div class="mark-ground"><img class="theme-light-mark" src="owl-original-compact-top-light.svg" width="16" height="16" alt=""><img class="theme-dark-mark" src="owl-original-compact-top-dark.svg" width="16" height="16" alt=""></div><span>16 px</span></div>
+            <div class="mark-stage"><div class="mark-ground"><img class="theme-light-mark" src="owl-original-compact-top-light.svg" width="18" height="18" alt=""><img class="theme-dark-mark" src="owl-original-compact-top-dark.svg" width="18" height="18" alt=""></div><span>18 px</span></div>
+            <div class="mark-stage"><div class="mark-ground"><img class="theme-light-mark" src="owl-original-compact-top-light.svg" width="24" height="24" alt=""><img class="theme-dark-mark" src="owl-original-compact-top-dark.svg" width="24" height="24" alt=""></div><span>24 px</span></div>
+            <div class="mark-stage"><div class="mark-ground"><img class="theme-light-mark" src="owl-original-compact-top-light.svg" width="32" height="32" alt=""><img class="theme-dark-mark" src="owl-original-compact-top-dark.svg" width="32" height="32" alt=""></div><span>32 px</span></div>
+          </div>
+          <div class="mark-detail-ground eye-closeup"><img class="theme-light-mark" src="owl-original-compact-top-light.svg" width="160" height="160" alt="Earlier compact original OWL with white eyes and foreground leaf"><img class="theme-dark-mark" src="owl-original-compact-top-dark.svg" width="160" height="160" alt="Earlier compact original OWL with white eyes, foreground leaf and dark-mode outline"></div>
+          <p class="mark-observation"><strong>Compare:</strong> The navy version preserves the original color identity and uses a soft-blue outline in dark mode. The unoutlined workbench-blue version below is my preferred original-mark variant.</p>
+        </div>
+      </div>
+      <div class="proposal-heading" id="compact-winged-yellow-eyes">
+        <h3>Compact winged owl · yellow-surround eyes</h3>
+        <p>The existing yellow-surround, white-center eyes on the earlier compact winged owl, compared directly with the favored horned block. Both examples include the full branch and leaf at every size.</p>
+      </div>
+      <div class="mark-comparison">
+        <div class="mark-option">
+          <h3>1 · Winged owl · compact, yellow eyes</h3>
+          <div class="mark-stages editor-stages">
+            <div class="mark-stage"><div class="mark-ground"><img src="owl-196440-compact-top-yellow-ring.svg" width="16" height="16" alt=""></div><span>16 px</span></div>
+            <div class="mark-stage"><div class="mark-ground"><img src="owl-196440-compact-top-yellow-ring.svg" width="18" height="18" alt=""></div><span>18 px</span></div>
+            <div class="mark-stage"><div class="mark-ground"><img src="owl-196440-compact-top-yellow-ring.svg" width="24" height="24" alt=""></div><span>24 px</span></div>
+            <div class="mark-stage"><div class="mark-ground"><img src="owl-196440-compact-top-yellow-ring.svg" width="32" height="32" alt=""></div><span>32 px</span></div>
+          </div>
+          <div class="mark-detail-ground eye-closeup"><img src="owl-196440-compact-top-yellow-ring.svg" width="160" height="160" alt="Compact winged owl with yellow eye surrounds, white centers and a tucked branch"></div>
+          <p class="mark-observation"><strong>Why first:</strong> The larger yellow surrounds make the eyes more prominent, while the wing gives it a distinctive silhouette. Compare at 16–18 px; its dark outline is subtler on dark surfaces.</p>
+        </div>
+        <div class="mark-option">
+          <h3>Horned block · compact, foreground leaf</h3>
+          <div class="mark-stages editor-stages">
+            <div class="mark-stage"><div class="mark-ground"><img src="owl-40347-horns-compact-balanced.svg" width="16" height="16" alt=""></div><span>16 px</span></div>
+            <div class="mark-stage"><div class="mark-ground"><img src="owl-40347-horns-compact-balanced.svg" width="18" height="18" alt=""></div><span>18 px</span></div>
+            <div class="mark-stage"><div class="mark-ground"><img src="owl-40347-horns-compact-balanced.svg" width="24" height="24" alt=""></div><span>24 px</span></div>
+            <div class="mark-stage"><div class="mark-ground"><img src="owl-40347-horns-compact-balanced.svg" width="32" height="32" alt=""></div><span>32 px</span></div>
+          </div>
+          <div class="mark-detail-ground eye-closeup"><img src="owl-40347-horns-compact-balanced.svg" width="160" height="160" alt="Compact horned block owl with a foreground leaf"></div>
+          <p class="mark-observation"><strong>Compare:</strong> The block owl has simpler shapes, while the selected winged owl's yellow eyes and distinctive wing offer a different small-size reading.</p>
+        </div>
+      </div>
+      <div class="proposal-heading" id="original-workbench-blue">
+        <h3>Original OWL · compact in workbench blue</h3>
+        <p>The earlier compact original, with the same eyes, beak, branch, leaf, and framing. Only the body color changes; the blue version has no outline in either theme.</p>
+      </div>
+      <div class="mark-comparison">
+        <div class="mark-option">
+          <h3>Earlier compact · navy</h3>
+          <div class="mark-stages editor-stages">
+            <div class="mark-stage"><div class="mark-ground"><img class="theme-light-mark" src="owl-original-compact-top-light.svg" width="16" height="16" alt=""><img class="theme-dark-mark" src="owl-original-compact-top-dark.svg" width="16" height="16" alt=""></div><span>16 px</span></div>
+            <div class="mark-stage"><div class="mark-ground"><img class="theme-light-mark" src="owl-original-compact-top-light.svg" width="18" height="18" alt=""><img class="theme-dark-mark" src="owl-original-compact-top-dark.svg" width="18" height="18" alt=""></div><span>18 px</span></div>
+            <div class="mark-stage"><div class="mark-ground"><img class="theme-light-mark" src="owl-original-compact-top-light.svg" width="24" height="24" alt=""><img class="theme-dark-mark" src="owl-original-compact-top-dark.svg" width="24" height="24" alt=""></div><span>24 px</span></div>
+            <div class="mark-stage"><div class="mark-ground"><img class="theme-light-mark" src="owl-original-compact-top-light.svg" width="32" height="32" alt=""><img class="theme-dark-mark" src="owl-original-compact-top-dark.svg" width="32" height="32" alt=""></div><span>32 px</span></div>
+          </div>
+          <div class="mark-detail-ground eye-closeup"><img class="theme-light-mark" src="owl-original-compact-top-light.svg" width="160" height="160" alt="Compact navy original OWL"><img class="theme-dark-mark" src="owl-original-compact-top-dark.svg" width="160" height="160" alt="Compact navy original OWL with dark-mode outline"></div>
+        </div>
+        <div class="mark-option">
+          <h3>3 · Earlier compact · workbench blue</h3>
+          <div class="mark-stages editor-stages">
+            <div class="mark-stage"><div class="mark-ground"><img src="owl-original-compact-top-workbench-blue.svg" width="16" height="16" alt=""></div><span>16 px</span></div>
+            <div class="mark-stage"><div class="mark-ground"><img src="owl-original-compact-top-workbench-blue.svg" width="18" height="18" alt=""></div><span>18 px</span></div>
+            <div class="mark-stage"><div class="mark-ground"><img src="owl-original-compact-top-workbench-blue.svg" width="24" height="24" alt=""></div><span>24 px</span></div>
+            <div class="mark-stage"><div class="mark-ground"><img src="owl-original-compact-top-workbench-blue.svg" width="32" height="32" alt=""></div><span>32 px</span></div>
+          </div>
+          <div class="mark-detail-ground eye-closeup"><img src="owl-original-compact-top-workbench-blue.svg" width="160" height="160" alt="Compact workbench-blue original OWL without an outline"></div>
+          <p class="mark-observation"><strong>Why third:</strong> The blue ties the familiar original silhouette to the workbench palette without an outline. Its body contrasts 2.55:1 against the dark-theme preview surface, so judge the edge at small sizes before adopting it.</p>
+        </div>
+      </div>
+      <p class="note">These historical comparisons show the complete mark at every size, with the original reference leaves replaced by OWL's custom leaf. The selected design retains a leaf at 16 and 18 px.</p>
+      <div class="proposal-heading" id="compact-top-comparisons">
+        <h3>Shorter tops · three identity candidates</h3>
+        <p>Each compact version shortens the dark-blue top and uses a tighter frame so the artwork can appear larger at the same display size. The comparisons below show the complete mark—including leaf—even at 16–18 px.</p>
+      </div>
+      <div class="mark-comparison">
+        <div class="mark-option">
+          <h3>Winged owl · original top</h3>
+          <div class="mark-stages editor-stages">
+            <div class="mark-stage"><div class="mark-ground"><img src="owl-196440-branch-tucked-sideways.svg" width="16" height="16" alt=""></div><span>16 px</span></div>
+            <div class="mark-stage"><div class="mark-ground"><img src="owl-196440-branch-tucked-sideways.svg" width="18" height="18" alt=""></div><span>18 px</span></div>
+            <div class="mark-stage"><div class="mark-ground"><img src="owl-196440-branch-tucked-sideways.svg" width="24" height="24" alt=""></div><span>24 px</span></div>
+            <div class="mark-stage"><div class="mark-ground"><img src="owl-196440-branch-tucked-sideways.svg" width="32" height="32" alt=""></div><span>32 px</span></div>
+          </div>
+          <div class="mark-detail-ground eye-closeup"><img src="owl-196440-branch-tucked-sideways.svg" width="160" height="160" alt="Winged owl with original top and tucked branch"></div>
+        </div>
+        <div class="mark-option">
+          <h3>Winged owl · shorter top</h3>
+          <div class="mark-stages editor-stages">
+            <div class="mark-stage"><div class="mark-ground"><img src="owl-196440-compact-top.svg" width="16" height="16" alt=""></div><span>16 px</span></div>
+            <div class="mark-stage"><div class="mark-ground"><img src="owl-196440-compact-top.svg" width="18" height="18" alt=""></div><span>18 px</span></div>
+            <div class="mark-stage"><div class="mark-ground"><img src="owl-196440-compact-top.svg" width="24" height="24" alt=""></div><span>24 px</span></div>
+            <div class="mark-stage"><div class="mark-ground"><img src="owl-196440-compact-top.svg" width="32" height="32" alt=""></div><span>32 px</span></div>
+          </div>
+          <div class="mark-detail-ground eye-closeup"><img src="owl-196440-compact-top.svg" width="160" height="160" alt="Winged owl with shortened top and tucked branch"></div>
+          <p class="mark-observation"><strong>Compare:</strong> The brow is shallower; the tighter frame also enlarges the owl in the same box.</p>
+        </div>
+        <div class="mark-option">
+          <h3>Horned block owl · original top</h3>
+          <div class="mark-stages editor-stages">
+            <div class="mark-stage"><div class="mark-ground"><img src="owl-40347-horns-branch-front.svg" width="16" height="16" alt=""></div><span>16 px</span></div>
+            <div class="mark-stage"><div class="mark-ground"><img src="owl-40347-horns-branch-front.svg" width="18" height="18" alt=""></div><span>18 px</span></div>
+            <div class="mark-stage"><div class="mark-ground"><img src="owl-40347-horns-branch-front.svg" width="24" height="24" alt=""></div><span>24 px</span></div>
+            <div class="mark-stage"><div class="mark-ground"><img src="owl-40347-horns-branch-front.svg" width="32" height="32" alt=""></div><span>32 px</span></div>
+          </div>
+          <div class="mark-detail-ground eye-closeup"><img src="owl-40347-horns-branch-front.svg" width="160" height="160" alt="Horned block owl with original top and foreground leaf"></div>
+        </div>
+        <div class="mark-option">
+          <h3>Horned block owl · shorter top</h3>
+          <div class="mark-stages editor-stages">
+            <div class="mark-stage"><div class="mark-ground"><img src="owl-40347-horns-compact-top.svg" width="16" height="16" alt=""></div><span>16 px</span></div>
+            <div class="mark-stage"><div class="mark-ground"><img src="owl-40347-horns-compact-top.svg" width="18" height="18" alt=""></div><span>18 px</span></div>
+            <div class="mark-stage"><div class="mark-ground"><img src="owl-40347-horns-compact-top.svg" width="24" height="24" alt=""></div><span>24 px</span></div>
+            <div class="mark-stage"><div class="mark-ground"><img src="owl-40347-horns-compact-top.svg" width="32" height="32" alt=""></div><span>32 px</span></div>
+          </div>
+          <div class="mark-detail-ground eye-closeup"><img src="owl-40347-horns-compact-top.svg" width="160" height="160" alt="Horned block owl with shortened top and foreground leaf"></div>
+          <p class="mark-observation"><strong>Compare:</strong> A shallower top gives a modest size increase; check whether the smaller horns still read as owl ears.</p>
+        </div>
+        <div class="mark-option">
+          <h3>Original OWL · original top</h3>
+          <div class="mark-stages editor-stages">
+            <div class="mark-stage"><div class="mark-ground"><img class="theme-light-mark" src="owl-original-branch-white-eyes-light.svg" width="16" height="16" alt=""><img class="theme-dark-mark" src="owl-original-branch-white-eyes-dark.svg" width="16" height="16" alt=""></div><span>16 px</span></div>
+            <div class="mark-stage"><div class="mark-ground"><img class="theme-light-mark" src="owl-original-branch-white-eyes-light.svg" width="18" height="18" alt=""><img class="theme-dark-mark" src="owl-original-branch-white-eyes-dark.svg" width="18" height="18" alt=""></div><span>18 px</span></div>
+            <div class="mark-stage"><div class="mark-ground"><img class="theme-light-mark" src="owl-original-branch-white-eyes-light.svg" width="24" height="24" alt=""><img class="theme-dark-mark" src="owl-original-branch-white-eyes-dark.svg" width="24" height="24" alt=""></div><span>24 px</span></div>
+            <div class="mark-stage"><div class="mark-ground"><img class="theme-light-mark" src="owl-original-branch-white-eyes-light.svg" width="32" height="32" alt=""><img class="theme-dark-mark" src="owl-original-branch-white-eyes-dark.svg" width="32" height="32" alt=""></div><span>32 px</span></div>
+          </div>
+          <div class="mark-detail-ground eye-closeup"><img class="theme-light-mark" src="owl-original-branch-white-eyes-light.svg" width="160" height="160" alt="Original OWL with white eyes and original top"><img class="theme-dark-mark" src="owl-original-branch-white-eyes-dark.svg" width="160" height="160" alt="Original OWL with white eyes and original top, with dark-mode outline"></div>
+        </div>
+        <div class="mark-option">
+          <h3>Original OWL · shorter top</h3>
+          <div class="mark-stages editor-stages">
+            <div class="mark-stage"><div class="mark-ground"><img class="theme-light-mark" src="owl-original-compact-top-light.svg" width="16" height="16" alt=""><img class="theme-dark-mark" src="owl-original-compact-top-dark.svg" width="16" height="16" alt=""></div><span>16 px</span></div>
+            <div class="mark-stage"><div class="mark-ground"><img class="theme-light-mark" src="owl-original-compact-top-light.svg" width="18" height="18" alt=""><img class="theme-dark-mark" src="owl-original-compact-top-dark.svg" width="18" height="18" alt=""></div><span>18 px</span></div>
+            <div class="mark-stage"><div class="mark-ground"><img class="theme-light-mark" src="owl-original-compact-top-light.svg" width="24" height="24" alt=""><img class="theme-dark-mark" src="owl-original-compact-top-dark.svg" width="24" height="24" alt=""></div><span>24 px</span></div>
+            <div class="mark-stage"><div class="mark-ground"><img class="theme-light-mark" src="owl-original-compact-top-light.svg" width="32" height="32" alt=""><img class="theme-dark-mark" src="owl-original-compact-top-dark.svg" width="32" height="32" alt=""></div><span>32 px</span></div>
+          </div>
+          <div class="mark-detail-ground eye-closeup"><img class="theme-light-mark" src="owl-original-compact-top-light.svg" width="160" height="160" alt="Original OWL with white eyes and shortened top"><img class="theme-dark-mark" src="owl-original-compact-top-dark.svg" width="160" height="160" alt="Original OWL with white eyes and shortened top, with dark-mode outline"></div>
+          <p class="mark-observation"><strong>Compare:</strong> Shorter horns and tighter framing make the face larger; the soft-blue outline appears in dark mode.</p>
+        </div>
+      </div>
+      <div class="proposal-heading">
+        <h3>Block owl · leaf placement and horns</h3>
+        <p>The leaf artwork is unchanged. The front version layers it over the owl while keeping the branch behind; compare the result before removing any part of the leaf.</p>
+      </div>
+      <div class="mark-comparison">
+        <div class="mark-option">
+          <h3>Leaf behind · mirrored block owl</h3>
+          <div class="mark-stages editor-stages">
+            <div class="mark-stage"><div class="mark-ground"><img src="owl-40347-branch-right-mirrored.svg" width="16" height="16" alt=""></div><span>16 px</span></div>
+            <div class="mark-stage"><div class="mark-ground"><img src="owl-40347-branch-right-mirrored.svg" width="24" height="24" alt=""></div><span>24 px</span></div>
+            <div class="mark-stage"><div class="mark-ground"><img src="owl-40347-branch-right-mirrored.svg" width="32" height="32" alt=""></div><span>32 px</span></div>
+          </div>
+          <div class="mark-detail-ground eye-closeup"><img src="owl-40347-branch-right-mirrored.svg" width="160" height="160" alt="Block owl with the leaf behind its body"></div>
+        </div>
+        <div class="mark-option">
+          <h3>Leaf in front · mirrored block owl</h3>
+          <div class="mark-stages editor-stages">
+            <div class="mark-stage"><div class="mark-ground"><img src="owl-40347-branch-right-front.svg" width="16" height="16" alt=""></div><span>16 px</span></div>
+            <div class="mark-stage"><div class="mark-ground"><img src="owl-40347-branch-right-front.svg" width="24" height="24" alt=""></div><span>24 px</span></div>
+            <div class="mark-stage"><div class="mark-ground"><img src="owl-40347-branch-right-front.svg" width="32" height="32" alt=""></div><span>32 px</span></div>
+          </div>
+          <div class="mark-detail-ground eye-closeup"><img src="owl-40347-branch-right-front.svg" width="160" height="160" alt="Block owl with the leaf in front of its body"></div>
+          <p class="mark-observation"><strong>Recommendation:</strong> Prefer the foreground leaf at larger sizes: both lobes remain visible with only a small overlap. Omit the leaf at 16 px rather than removing part of its artwork.</p>
+        </div>
+        <div class="mark-option">
+          <h3>Horns · no branch</h3>
+          <div class="mark-stages editor-stages">
+            <div class="mark-stage"><div class="mark-ground"><img src="owl-40347-horns.svg" width="16" height="16" alt=""></div><span>16 px</span></div>
+            <div class="mark-stage"><div class="mark-ground"><img src="owl-40347-horns.svg" width="24" height="24" alt=""></div><span>24 px</span></div>
+            <div class="mark-stage"><div class="mark-ground"><img src="owl-40347-horns.svg" width="32" height="32" alt=""></div><span>32 px</span></div>
+          </div>
+          <div class="mark-detail-ground eye-closeup"><img src="owl-40347-horns.svg" width="160" height="160" alt="Block owl with slight horns and no branch"></div>
+        </div>
+        <div class="mark-option">
+          <h3>Horns · branch and leaf</h3>
+          <div class="mark-stages editor-stages">
+            <div class="mark-stage"><div class="mark-ground"><img src="owl-40347-horns-branch-front.svg" width="16" height="16" alt=""></div><span>16 px</span></div>
+            <div class="mark-stage"><div class="mark-ground"><img src="owl-40347-horns-branch-front.svg" width="24" height="24" alt=""></div><span>24 px</span></div>
+            <div class="mark-stage"><div class="mark-ground"><img src="owl-40347-horns-branch-front.svg" width="32" height="32" alt=""></div><span>32 px</span></div>
+          </div>
+          <div class="mark-detail-ground eye-closeup"><img src="owl-40347-horns-branch-front.svg" width="160" height="160" alt="Horned block owl with branch and foreground leaf on the right"></div>
+          <p class="mark-observation"><strong>Earlier preference:</strong> The horned block owl with the right-side foreground leaf was a user-favored candidate before the winged owl was selected.</p>
+        </div>
+      </div>
+      <div class="proposal-heading">
+        <h3>Large eyes · thin outline and reversed colors</h3>
+        <p>Both treatments retain the larger eye size: one adds a thin navy outline around the white, while the other swaps the colors to a yellow surround and white center.</p>
+      </div>
+      <div class="mark-comparison">
+        <div class="mark-option">
+          <h3>Block owl · outlined white, yellow center</h3>
+          <div class="mark-stages editor-stages">
+            <div class="mark-stage"><div class="mark-ground"><img src="owl-40347-big-eyes-thin-outline.svg" width="16" height="16" alt=""></div><span>16 px</span></div>
+            <div class="mark-stage"><div class="mark-ground"><img src="owl-40347-big-eyes-thin-outline.svg" width="24" height="24" alt=""></div><span>24 px</span></div>
+            <div class="mark-stage"><div class="mark-ground"><img src="owl-40347-big-eyes-thin-outline.svg" width="32" height="32" alt=""></div><span>32 px</span></div>
+          </div>
+          <div class="mark-detail-ground eye-closeup"><img src="owl-40347-big-eyes-thin-outline.svg" width="160" height="160" alt="Block owl with thin navy eye outlines, white surrounds and yellow centers"></div>
+        </div>
+        <div class="mark-option">
+          <h3>Block owl · yellow surround, white center</h3>
+          <div class="mark-stages editor-stages">
+            <div class="mark-stage"><div class="mark-ground"><img src="owl-40347-big-eyes-yellow-ring.svg" width="16" height="16" alt=""></div><span>16 px</span></div>
+            <div class="mark-stage"><div class="mark-ground"><img src="owl-40347-big-eyes-yellow-ring.svg" width="24" height="24" alt=""></div><span>24 px</span></div>
+            <div class="mark-stage"><div class="mark-ground"><img src="owl-40347-big-eyes-yellow-ring.svg" width="32" height="32" alt=""></div><span>32 px</span></div>
+          </div>
+          <div class="mark-detail-ground eye-closeup"><img src="owl-40347-big-eyes-yellow-ring.svg" width="160" height="160" alt="Block owl with yellow eye surrounds and white centers"></div>
+          <p class="mark-observation"><strong>Observation:</strong> The yellow eyes blend with the similarly colored beak, making the beak less distinct.</p>
+        </div>
+        <div class="mark-option">
+          <h3>Winged owl · outlined white, yellow center</h3>
+          <div class="mark-stages editor-stages">
+            <div class="mark-stage"><div class="mark-ground"><img src="owl-196440-big-eyes-thin-outline.svg" width="16" height="16" alt=""></div><span>16 px · no leaf</span></div>
+            <div class="mark-stage"><div class="mark-ground"><img src="owl-196440-branch-big-eyes-thin-outline.svg" width="24" height="24" alt=""></div><span>24 px</span></div>
+            <div class="mark-stage"><div class="mark-ground"><img src="owl-196440-branch-big-eyes-thin-outline.svg" width="32" height="32" alt=""></div><span>32 px</span></div>
+          </div>
+          <div class="mark-detail-ground eye-closeup"><img src="owl-196440-branch-big-eyes-thin-outline.svg" width="160" height="160" alt="Winged owl with thin navy eye outlines, white surrounds and yellow centers"></div>
+        </div>
+        <div class="mark-option">
+          <h3>Winged owl · yellow surround, white center</h3>
+          <div class="mark-stages editor-stages">
+            <div class="mark-stage"><div class="mark-ground"><img src="owl-196440-big-eyes-yellow-ring.svg" width="16" height="16" alt=""></div><span>16 px · no leaf</span></div>
+            <div class="mark-stage"><div class="mark-ground"><img src="owl-196440-branch-big-eyes-yellow-ring.svg" width="24" height="24" alt=""></div><span>24 px</span></div>
+            <div class="mark-stage"><div class="mark-ground"><img src="owl-196440-branch-big-eyes-yellow-ring.svg" width="32" height="32" alt=""></div><span>32 px</span></div>
+          </div>
+          <div class="mark-detail-ground eye-closeup"><img src="owl-196440-branch-big-eyes-yellow-ring.svg" width="160" height="160" alt="Winged owl with yellow eye surrounds and white centers"></div>
+          <p class="mark-observation"><strong>Compare:</strong> The yellow surround separates the white centers from the pale face; the navy outer edge still needs dark-theme consideration.</p>
+        </div>
+      </div>
+      <div class="proposal-heading" id="larger-eye-comparison">
+        <h3>Larger eyes · block and winged owls</h3>
+        <p>Both new versions use a thick white surround and a solid yellow center, with no dark pupil. The winged owl uses a leaf-free asset at 16–18 px and the tucked sideways leaf at larger sizes. Enlarged previews make the eye shapes easier to inspect.</p>
+      </div>
+      <div class="mark-comparison">
+        <div class="mark-option">
+          <h3>Block owl · original eyes</h3>
+          <div class="mark-stages editor-stages">
+            <div class="mark-stage"><div class="mark-ground"><img src="owl-40347-flat.svg" width="16" height="16" alt=""></div><span>16 px</span></div>
+            <div class="mark-stage"><div class="mark-ground"><img src="owl-40347-flat.svg" width="18" height="18" alt=""></div><span>18 px</span></div>
+            <div class="mark-stage"><div class="mark-ground"><img src="owl-40347-flat.svg" width="24" height="24" alt=""></div><span>24 px</span></div>
+            <div class="mark-stage"><div class="mark-ground"><img src="owl-40347-flat.svg" width="32" height="32" alt=""></div><span>32 px</span></div>
+          </div>
+          <div class="mark-detail-ground eye-closeup"><img src="owl-40347-flat.svg" width="160" height="160" alt="Block owl with original eyes"></div>
+        </div>
+        <div class="mark-option">
+          <h3>Block owl · larger eyes</h3>
+          <div class="mark-stages editor-stages">
+            <div class="mark-stage"><div class="mark-ground"><img src="owl-40347-big-eyes.svg" width="16" height="16" alt=""></div><span>16 px</span></div>
+            <div class="mark-stage"><div class="mark-ground"><img src="owl-40347-big-eyes.svg" width="18" height="18" alt=""></div><span>18 px</span></div>
+            <div class="mark-stage"><div class="mark-ground"><img src="owl-40347-big-eyes.svg" width="24" height="24" alt=""></div><span>24 px</span></div>
+            <div class="mark-stage"><div class="mark-ground"><img src="owl-40347-big-eyes.svg" width="32" height="32" alt=""></div><span>32 px</span></div>
+          </div>
+          <div class="mark-detail-ground eye-closeup"><img src="owl-40347-big-eyes.svg" width="160" height="160" alt="Block owl with larger white and yellow eyes"></div>
+          <p class="mark-observation"><strong>Compare:</strong> The larger eyes make the face more prominent; check whether the white edges feel too wide for the square head.</p>
+        </div>
+        <div class="mark-option">
+          <h3>Winged owl · original eyes</h3>
+          <div class="mark-stages editor-stages">
+            <div class="mark-stage"><div class="mark-ground"><img src="owl-196440-blue.svg" width="16" height="16" alt=""></div><span>16 px · no leaf</span></div>
+            <div class="mark-stage"><div class="mark-ground"><img src="owl-196440-blue.svg" width="18" height="18" alt=""></div><span>18 px · no leaf</span></div>
+            <div class="mark-stage"><div class="mark-ground"><img src="owl-196440-branch-tucked-sideways.svg" width="24" height="24" alt=""></div><span>24 px</span></div>
+            <div class="mark-stage"><div class="mark-ground"><img src="owl-196440-branch-tucked-sideways.svg" width="32" height="32" alt=""></div><span>32 px</span></div>
+          </div>
+          <div class="mark-detail-ground eye-closeup"><img src="owl-196440-branch-tucked-sideways.svg" width="160" height="160" alt="Winged owl with original eyes and tucked sideways leaf"></div>
+        </div>
+        <div class="mark-option">
+          <h3>Winged owl · larger block-style eyes</h3>
+          <div class="mark-stages editor-stages">
+            <div class="mark-stage"><div class="mark-ground"><img src="owl-196440-big-eyes.svg" width="16" height="16" alt=""></div><span>16 px · no leaf</span></div>
+            <div class="mark-stage"><div class="mark-ground"><img src="owl-196440-big-eyes.svg" width="18" height="18" alt=""></div><span>18 px · no leaf</span></div>
+            <div class="mark-stage"><div class="mark-ground"><img src="owl-196440-branch-big-eyes.svg" width="24" height="24" alt=""></div><span>24 px</span></div>
+            <div class="mark-stage"><div class="mark-ground"><img src="owl-196440-branch-big-eyes.svg" width="32" height="32" alt=""></div><span>32 px</span></div>
+          </div>
+          <div class="mark-detail-ground eye-closeup"><img src="owl-196440-branch-big-eyes.svg" width="160" height="160" alt="Winged owl with larger white and yellow eyes and tucked sideways leaf"></div>
+          <p class="mark-observation"><strong>Compare:</strong> The larger white-and-yellow eyes echo the block owl, but change the winged owl’s quieter expression.</p>
+        </div>
+      </div>
+      <div class="proposal-heading" id="block-owl-explorations">
+        <h3>Block owl and original mark · new variations</h3>
+        <p>Both block-owl branch versions use the same tucked perch and custom leaf: the second mirrors the entire first composition left-to-right. The 16 px and 18 px examples include the leaf so its visibility can be judged honestly.</p>
+      </div>
+      <div class="mark-comparison">
+        <div class="mark-option">
+          <h3>Block owl · original, leaf left</h3>
+          <p>Unmirrored owl with the branch tucked behind it.</p>
+          <div class="mark-stages editor-stages">
+            <div class="mark-stage"><div class="mark-ground"><img src="owl-40347-branch-left.svg" width="16" height="16" alt=""></div><span>16 px</span></div>
+            <div class="mark-stage"><div class="mark-ground"><img src="owl-40347-branch-left.svg" width="18" height="18" alt=""></div><span>18 px</span></div>
+            <div class="mark-stage"><div class="mark-ground"><img src="owl-40347-branch-left.svg" width="24" height="24" alt=""></div><span>24 px</span></div>
+            <div class="mark-stage"><div class="mark-ground"><img src="owl-40347-branch-left.svg" width="32" height="32" alt=""></div><span>32 px</span></div>
+          </div>
+          <div class="mark-detail-ground"><img src="owl-40347-branch-left.svg" width="160" height="160" alt="Block owl with branch and leaf on the left"></div>
+          <p class="mark-observation"><strong>Compare:</strong> The leaf sits beside the rounded edge of the original block owl.</p>
+        </div>
+        <div class="mark-option">
+          <h3>Block owl · mirrored, leaf right</h3>
+          <p>The complete owl, branch, and leaf reflected horizontally.</p>
+          <div class="mark-stages editor-stages">
+            <div class="mark-stage"><div class="mark-ground"><img src="owl-40347-branch-right-mirrored.svg" width="16" height="16" alt=""></div><span>16 px</span></div>
+            <div class="mark-stage"><div class="mark-ground"><img src="owl-40347-branch-right-mirrored.svg" width="18" height="18" alt=""></div><span>18 px</span></div>
+            <div class="mark-stage"><div class="mark-ground"><img src="owl-40347-branch-right-mirrored.svg" width="24" height="24" alt=""></div><span>24 px</span></div>
+            <div class="mark-stage"><div class="mark-ground"><img src="owl-40347-branch-right-mirrored.svg" width="32" height="32" alt=""></div><span>32 px</span></div>
+          </div>
+          <div class="mark-detail-ground"><img src="owl-40347-branch-right-mirrored.svg" width="160" height="160" alt="Mirrored block owl with branch and leaf on the right"></div>
+          <p class="mark-observation"><strong>Compare:</strong> The same composition reversed; see which direction fits the surrounding interface.</p>
+        </div>
+        <div class="mark-option">
+          <h3>Block owl · slight horns</h3>
+          <p>Original simplified block owl with small raised ear tufts; no branch.</p>
+          <div class="mark-stages editor-stages">
+            <div class="mark-stage"><div class="mark-ground"><img src="owl-40347-horns.svg" width="16" height="16" alt=""></div><span>16 px</span></div>
+            <div class="mark-stage"><div class="mark-ground"><img src="owl-40347-horns.svg" width="18" height="18" alt=""></div><span>18 px</span></div>
+            <div class="mark-stage"><div class="mark-ground"><img src="owl-40347-horns.svg" width="24" height="24" alt=""></div><span>24 px</span></div>
+            <div class="mark-stage"><div class="mark-ground"><img src="owl-40347-horns.svg" width="32" height="32" alt=""></div><span>32 px</span></div>
+          </div>
+          <div class="mark-detail-ground"><img src="owl-40347-horns.svg" width="160" height="160" alt="Block owl with slight raised ear tufts"></div>
+          <p class="mark-observation"><strong>Compare:</strong> The tufts add an owl-like silhouette without changing the existing face.</p>
+        </div>
+        <div class="mark-option">
+          <h3>Original OWL mark · branch and leaf</h3>
+          <p>Earlier navy-and-gold favicon artwork with a tucked branch and custom leaf.</p>
+          <div class="mark-stages editor-stages">
+            <div class="mark-stage"><div class="mark-ground"><img src="owl-original-branch-sideways.svg" width="16" height="16" alt=""></div><span>16 px</span></div>
+            <div class="mark-stage"><div class="mark-ground"><img src="owl-original-branch-sideways.svg" width="18" height="18" alt=""></div><span>18 px</span></div>
+            <div class="mark-stage"><div class="mark-ground"><img src="owl-original-branch-sideways.svg" width="24" height="24" alt=""></div><span>24 px</span></div>
+            <div class="mark-stage"><div class="mark-ground"><img src="owl-original-branch-sideways.svg" width="32" height="32" alt=""></div><span>32 px</span></div>
+          </div>
+          <div class="mark-detail-ground"><img src="owl-original-branch-sideways.svg" width="160" height="160" alt="Original OWL mark with tucked branch and sideways leaf"></div>
+          <p class="mark-observation"><strong>Compare:</strong> Preserves the current brand, though the navy silhouette needs attention on dark backgrounds.</p>
+        </div>
+      </div>
+      <div class="proposal-heading" id="small-size-simplification">
+        <h3>Small-size simplification · detail on and off</h3>
+        <p>Compare separate leaf-free assets at the same actual sizes. Only the decorative body squares or wing marks have been removed; the outlines and faces stay the same.</p>
+      </div>
+      <div class="mark-comparison">
+        <div class="mark-option">
+          <h3>Block owl · body squares</h3>
+          <div class="mark-stages editor-stages">
+            <div class="mark-stage"><div class="mark-ground"><img src="owl-40347-flat.svg" width="16" height="16" alt=""></div><span>16 px</span></div>
+            <div class="mark-stage"><div class="mark-ground"><img src="owl-40347-flat.svg" width="18" height="18" alt=""></div><span>18 px</span></div>
+            <div class="mark-stage"><div class="mark-ground"><img src="owl-40347-flat.svg" width="24" height="24" alt=""></div><span>24 px</span></div>
+            <div class="mark-stage"><div class="mark-ground"><img src="owl-40347-flat.svg" width="32" height="32" alt=""></div><span>32 px</span></div>
+          </div>
+        </div>
+        <div class="mark-option">
+          <h3>Block owl · no body squares</h3>
+          <div class="mark-stages editor-stages">
+            <div class="mark-stage"><div class="mark-ground"><img src="owl-40347-small.svg" width="16" height="16" alt=""></div><span>16 px</span></div>
+            <div class="mark-stage"><div class="mark-ground"><img src="owl-40347-small.svg" width="18" height="18" alt=""></div><span>18 px</span></div>
+            <div class="mark-stage"><div class="mark-ground"><img src="owl-40347-small.svg" width="24" height="24" alt=""></div><span>24 px</span></div>
+            <div class="mark-stage"><div class="mark-ground"><img src="owl-40347-small.svg" width="32" height="32" alt=""></div><span>32 px</span></div>
+          </div>
+          <p class="mark-observation"><strong>Recommendation:</strong> Removing the tiny squares is a reasonable small-size adaptation if they blur rather than help identify the mark.</p>
+        </div>
+        <div class="mark-option">
+          <h3>Winged owl · wing marks</h3>
+          <div class="mark-stages editor-stages">
+            <div class="mark-stage"><div class="mark-ground"><img src="owl-196440-blue.svg" width="16" height="16" alt=""></div><span>16 px</span></div>
+            <div class="mark-stage"><div class="mark-ground"><img src="owl-196440-blue.svg" width="18" height="18" alt=""></div><span>18 px</span></div>
+            <div class="mark-stage"><div class="mark-ground"><img src="owl-196440-blue.svg" width="24" height="24" alt=""></div><span>24 px</span></div>
+            <div class="mark-stage"><div class="mark-ground"><img src="owl-196440-blue.svg" width="32" height="32" alt=""></div><span>32 px</span></div>
+          </div>
+        </div>
+        <div class="mark-option">
+          <h3>Winged owl · no wing marks</h3>
+          <div class="mark-stages editor-stages">
+            <div class="mark-stage"><div class="mark-ground"><img src="owl-196440-small.svg" width="16" height="16" alt=""></div><span>16 px</span></div>
+            <div class="mark-stage"><div class="mark-ground"><img src="owl-196440-small.svg" width="18" height="18" alt=""></div><span>18 px</span></div>
+            <div class="mark-stage"><div class="mark-ground"><img src="owl-196440-small.svg" width="24" height="24" alt=""></div><span>24 px</span></div>
+            <div class="mark-stage"><div class="mark-ground"><img src="owl-196440-small.svg" width="32" height="32" alt=""></div><span>32 px</span></div>
+          </div>
+          <p class="mark-observation"><strong>Recommendation:</strong> Keep the wing silhouette, face, and colors; omit the two internal strokes at small sizes if they disappear or become noise.</p>
+        </div>
+      </div>
+      <p class="note">These are exploratory adaptations, not production assets. Their earlier reference leaves have been replaced with OWL's custom leaf.</p>
+      <div class="proposal-heading" id="yellow-eye-comparison">
+        <h3>Winged owl · yellow eye comparisons</h3>
+        <p>The existing mark's yellow <code>#f5b942</code> replaces white in the eyes. “Outline” refers to the eye rings, not the owl's outer edge. These historical 16 px examples use separate leaf-free assets; the selected direction keeps the leaf. Mission Control's <a href="https://github.com/rsocko/mission-control/blob/main/src/components/domains/AgentAttribution.tsx">OWL attribution badge</a> currently renders its own SVG at 18 px.</p>
+      </div>
+      <div class="mark-comparison eye-comparison">
+        <div class="mark-option">
+          <h3>Yellow eyes · navy rings</h3>
+          <p>Yellow eyes retain the original dark rings.</p>
+          <div class="mark-stages editor-stages">
+            <div class="mark-stage"><div class="mark-ground"><img src="owl-196440-yellow-outlined.svg" width="16" height="16" alt=""></div><span>16 px · no leaf</span></div>
+            <div class="mark-stage"><div class="mark-ground"><img src="owl-196440-branch-yellow-outlined.svg" width="24" height="24" alt=""></div><span>24 px</span></div>
+            <div class="mark-stage"><div class="mark-ground"><img src="owl-196440-branch-yellow-outlined.svg" width="32" height="32" alt=""></div><span>32 px</span></div>
+            <div class="mark-stage"><div class="mark-ground"><img src="owl-196440-branch-yellow-outlined.svg" width="64" height="64" alt=""></div><span>64 px</span></div>
+          </div>
+          <p class="mark-observation"><strong>Compare:</strong> The rings frame the eyes, but may make the face busier at small sizes.</p>
+        </div>
+        <div class="mark-option">
+          <h3>Yellow eyes · no rings</h3>
+          <p>Yellow eyes without the dark rings.</p>
+          <div class="mark-stages editor-stages">
+            <div class="mark-stage"><div class="mark-ground"><img src="owl-196440-yellow-plain.svg" width="16" height="16" alt=""></div><span>16 px · no leaf</span></div>
+            <div class="mark-stage"><div class="mark-ground"><img src="owl-196440-branch-yellow-plain.svg" width="24" height="24" alt=""></div><span>24 px</span></div>
+            <div class="mark-stage"><div class="mark-ground"><img src="owl-196440-branch-yellow-plain.svg" width="32" height="32" alt=""></div><span>32 px</span></div>
+            <div class="mark-stage"><div class="mark-ground"><img src="owl-196440-branch-yellow-plain.svg" width="64" height="64" alt=""></div><span>64 px</span></div>
+          </div>
+          <p class="mark-observation"><strong>Observation:</strong> Yellow reads more strongly without rings. The owl's navy outer edge also needs a dark-theme treatment.</p>
+        </div>
+        <div class="mark-option">
+          <h3>Yellow eyes · thin navy rings</h3>
+          <p>Solid yellow circles with a lighter-weight ring; no pupils.</p>
+          <div class="mark-stages editor-stages">
+            <div class="mark-stage"><div class="mark-ground"><img src="owl-196440-yellow-thin.svg" width="16" height="16" alt=""></div><span>16 px · no leaf</span></div>
+            <div class="mark-stage"><div class="mark-ground"><img src="owl-196440-yellow-thin.svg" width="18" height="18" alt=""></div><span>18 px · MC</span></div>
+            <div class="mark-stage"><div class="mark-ground"><img src="owl-196440-branch-yellow-thin.svg" width="24" height="24" alt=""></div><span>24 px</span></div>
+            <div class="mark-stage"><div class="mark-ground"><img src="owl-196440-branch-yellow-thin.svg" width="32" height="32" alt=""></div><span>32 px</span></div>
+            <div class="mark-stage"><div class="mark-ground"><img src="owl-196440-branch-yellow-thin.svg" width="64" height="64" alt=""></div><span>64 px</span></div>
+          </div>
+          <p class="mark-observation"><strong>Compare:</strong> A compromise between a defined eye and more visible yellow; the fine ring may disappear at small sizes.</p>
+        </div>
+      </div>
+      <div class="proposal-heading" id="branch-detail">
+        <h3>Branch position · enlarged for inspection</h3>
+        <p>Same artwork as the size samples below, enlarged to inspect the branch—not a proposed application size. Compare the candidate's branch below the owl with a tucked branch, with and without mirroring the leaf.</p>
+      </div>
+      <div class="mark-comparison branch-comparison">
+        <div class="mark-option">
+          <h3>Earlier winged candidate · branch below</h3>
+          <div class="mark-detail-ground"><img src="owl-196440-branch-horizontal.svg" width="300" height="300" alt="Enlarged winged owl with branch below and sideways leaf"></div>
+        </div>
+        <div class="mark-option">
+          <h3>Alternative · tucked, mirrored leaf</h3>
+          <div class="mark-detail-ground"><img src="owl-196440-branch-simple.svg" width="300" height="300" alt="Enlarged winged owl with branch tucked behind and mirrored leaf"></div>
+        </div>
+        <div class="mark-option">
+          <h3>Alternative · tucked, original sideways leaf</h3>
+          <div class="mark-detail-ground"><img src="owl-196440-branch-tucked-sideways.svg" width="300" height="300" alt="Enlarged winged owl with branch tucked behind and original sideways leaf"></div>
+        </div>
+      </div>
+      <div class="proposal-heading" id="branch-size-comparison">
+        <h3>Sideways leaf · branch position at actual sizes</h3>
+        <p>Both rows show the complete mark, including the leaf, at every size. Compare the lower branch with the tucked branch; the leaf-free favicon remains an alternative at 16 px.</p>
+      </div>
+      <div class="mark-comparison">
+        <div class="mark-option">
+          <h3>Branch below · original sideways leaf</h3>
+          <div class="mark-stages editor-stages">
+            <div class="mark-stage"><div class="mark-ground"><img src="owl-196440-branch-horizontal.svg" width="16" height="16" alt=""></div><span>16 px</span></div>
+            <div class="mark-stage"><div class="mark-ground"><img src="owl-196440-branch-horizontal.svg" width="18" height="18" alt=""></div><span>18 px</span></div>
+            <div class="mark-stage"><div class="mark-ground"><img src="owl-196440-branch-horizontal.svg" width="24" height="24" alt=""></div><span>24 px</span></div>
+            <div class="mark-stage"><div class="mark-ground"><img src="owl-196440-branch-horizontal.svg" width="32" height="32" alt=""></div><span>32 px</span></div>
+          </div>
+        </div>
+        <div class="mark-option">
+          <h3>Branch tucked · original sideways leaf</h3>
+          <div class="mark-stages editor-stages">
+            <div class="mark-stage"><div class="mark-ground"><img src="owl-196440-branch-tucked-sideways.svg" width="16" height="16" alt=""></div><span>16 px</span></div>
+            <div class="mark-stage"><div class="mark-ground"><img src="owl-196440-branch-tucked-sideways.svg" width="18" height="18" alt=""></div><span>18 px</span></div>
+            <div class="mark-stage"><div class="mark-ground"><img src="owl-196440-branch-tucked-sideways.svg" width="24" height="24" alt=""></div><span>24 px</span></div>
+            <div class="mark-stage"><div class="mark-ground"><img src="owl-196440-branch-tucked-sideways.svg" width="32" height="32" alt=""></div><span>32 px</span></div>
+          </div>
+        </div>
+      </div>
+      <div class="mark-comparison">
+        <div class="mark-option">
+          <h3>Winged owl · workbench blue</h3>
+          <p>Cool blue, pale face, and navy outline.</p>
+          <div class="mark-stages editor-stages">
+            <div class="mark-stage"><div class="mark-ground"><img src="owl-196440-blue.svg" width="16" height="16" alt=""></div><span>16 px</span></div>
+            <div class="mark-stage"><div class="mark-ground"><img src="owl-196440-blue.svg" width="24" height="24" alt=""></div><span>24 px</span></div>
+            <div class="mark-stage"><div class="mark-ground"><img src="owl-196440-blue.svg" width="32" height="32" alt=""></div><span>32 px</span></div>
+            <div class="mark-stage"><div class="mark-ground"><img src="owl-196440-blue.svg" width="64" height="64" alt=""></div><span>64 px</span></div>
+          </div>
+          <p class="mark-observation"><strong>Earlier candidate:</strong> This leaf-free version was considered for a favicon; the selected direction keeps the leaf.</p>
+        </div>
+        <div class="mark-option">
+          <h3>Winged owl · soft slate</h3>
+          <p>A quieter blue-gray treatment.</p>
+          <div class="mark-stages editor-stages">
+            <div class="mark-stage"><div class="mark-ground"><img src="owl-196440-slate.svg" width="16" height="16" alt=""></div><span>16 px</span></div>
+            <div class="mark-stage"><div class="mark-ground"><img src="owl-196440-slate.svg" width="24" height="24" alt=""></div><span>24 px</span></div>
+            <div class="mark-stage"><div class="mark-ground"><img src="owl-196440-slate.svg" width="32" height="32" alt=""></div><span>32 px</span></div>
+            <div class="mark-stage"><div class="mark-ground"><img src="owl-196440-slate.svg" width="64" height="64" alt=""></div><span>64 px</span></div>
+          </div>
+        </div>
+        <div class="mark-option">
+          <h3>Winged owl · clear blue</h3>
+          <p>Action blue with a brighter face.</p>
+          <div class="mark-stages editor-stages">
+            <div class="mark-stage"><div class="mark-ground"><img src="owl-196440-bright.svg" width="16" height="16" alt=""></div><span>16 px</span></div>
+            <div class="mark-stage"><div class="mark-ground"><img src="owl-196440-bright.svg" width="24" height="24" alt=""></div><span>24 px</span></div>
+            <div class="mark-stage"><div class="mark-ground"><img src="owl-196440-bright.svg" width="32" height="32" alt=""></div><span>32 px</span></div>
+            <div class="mark-stage"><div class="mark-ground"><img src="owl-196440-bright.svg" width="64" height="64" alt=""></div><span>64 px</span></div>
+          </div>
+        </div>
+        <div class="mark-option">
+          <h3>Winged owl · workbench blue with sideways leaf</h3>
+          <p>Workbench-blue owl and a custom leaf; the 16 px example uses the leaf-free mark.</p>
+          <div class="mark-stages editor-stages">
+            <div class="mark-stage"><div class="mark-ground"><img src="owl-196440-blue.svg" width="16" height="16" alt=""></div><span>16 px · no leaf</span></div>
+            <div class="mark-stage"><div class="mark-ground"><img src="owl-196440-branch-horizontal.svg" width="24" height="24" alt=""></div><span>24 px</span></div>
+            <div class="mark-stage"><div class="mark-ground"><img src="owl-196440-branch-horizontal.svg" width="32" height="32" alt=""></div><span>32 px</span></div>
+            <div class="mark-stage"><div class="mark-ground"><img src="owl-196440-branch-horizontal.svg" width="64" height="64" alt=""></div><span>64 px</span></div>
+          </div>
+          <p class="mark-observation"><strong>Earlier candidate:</strong> The eyes and wing remain recognizable at small sizes, and the blue fits the proposed palette. The final selection uses the later compact yellow-surround eyes and retains the leaf at every size.</p>
+        </div>
+        <div class="mark-option">
+          <h3>Winged owl · tucked branch and mirrored leaf</h3>
+          <p>Same workbench-blue owl, with the branch tucked behind it and the leaf flipped vertically.</p>
+          <div class="mark-stages editor-stages">
+            <div class="mark-stage"><div class="mark-ground"><img src="owl-196440-blue.svg" width="16" height="16" alt=""></div><span>16 px · no leaf</span></div>
+            <div class="mark-stage"><div class="mark-ground"><img src="owl-196440-branch-simple.svg" width="24" height="24" alt=""></div><span>24 px</span></div>
+            <div class="mark-stage"><div class="mark-ground"><img src="owl-196440-branch-simple.svg" width="32" height="32" alt=""></div><span>32 px</span></div>
+            <div class="mark-stage"><div class="mark-ground"><img src="owl-196440-branch-simple.svg" width="64" height="64" alt=""></div><span>64 px</span></div>
+          </div>
+          <p class="mark-observation"><strong>Compare:</strong> A more integrated perch; check whether the mirrored leaf is still recognizable on both themes and at 24 px.</p>
+        </div>
+        <div class="mark-option">
+          <h3>Winged owl · tucked branch and sideways leaf</h3>
+          <p>Same raised branch, with the original sideways leaf instead of the mirrored leaf.</p>
+          <div class="mark-stages editor-stages">
+            <div class="mark-stage"><div class="mark-ground"><img src="owl-196440-blue.svg" width="16" height="16" alt=""></div><span>16 px · no leaf</span></div>
+            <div class="mark-stage"><div class="mark-ground"><img src="owl-196440-branch-tucked-sideways.svg" width="24" height="24" alt=""></div><span>24 px</span></div>
+            <div class="mark-stage"><div class="mark-ground"><img src="owl-196440-branch-tucked-sideways.svg" width="32" height="32" alt=""></div><span>32 px</span></div>
+            <div class="mark-stage"><div class="mark-ground"><img src="owl-196440-branch-tucked-sideways.svg" width="64" height="64" alt=""></div><span>64 px</span></div>
+          </div>
+          <p class="mark-observation"><strong>Compare:</strong> The original leaf orientation with a more integrated branch.</p>
+        </div>
+        <div class="mark-option">
+          <h3>Perched owl · without moon</h3>
+          <p>Blue recolor of #299047, with the moon removed and the remaining artwork centered.</p>
+          <div class="mark-stages editor-stages">
+            <div class="mark-stage"><div class="mark-ground"><img src="owl-299047-no-moon.svg" width="16" height="16" alt=""></div><span>16 px</span></div>
+            <div class="mark-stage"><div class="mark-ground"><img src="owl-299047-no-moon.svg" width="24" height="24" alt=""></div><span>24 px</span></div>
+            <div class="mark-stage"><div class="mark-ground"><img src="owl-299047-no-moon.svg" width="32" height="32" alt=""></div><span>32 px</span></div>
+            <div class="mark-stage"><div class="mark-ground"><img src="owl-299047-no-moon.svg" width="64" height="64" alt=""></div><span>64 px</span></div>
+          </div>
+          <p class="mark-observation"><strong>Observation:</strong> Fine facial and branch details become hard to distinguish at 16 px, and the black outline blends into dark surfaces.</p>
+        </div>
+        <div class="mark-option">
+          <h3>Branch owl · two leaves</h3>
+          <p>Blue recolor of #289213; two rotations of the custom leaf replace the right end of its branch.</p>
+          <div class="mark-stages editor-stages">
+            <div class="mark-stage"><div class="mark-ground"><img src="owl-289213-leaf.svg" width="16" height="16" alt=""></div><span>16 px</span></div>
+            <div class="mark-stage"><div class="mark-ground"><img src="owl-289213-leaf.svg" width="24" height="24" alt=""></div><span>24 px</span></div>
+            <div class="mark-stage"><div class="mark-ground"><img src="owl-289213-leaf.svg" width="32" height="32" alt=""></div><span>32 px</span></div>
+            <div class="mark-stage"><div class="mark-ground"><img src="owl-289213-leaf.svg" width="64" height="64" alt=""></div><span>64 px</span></div>
+          </div>
+          <p class="mark-observation"><strong>Observation:</strong> The leaf pairing is clearest at 32–64 px; its shape and the owl’s facial details are much less distinct at 16 px.</p>
+        </div>
+      </div>
+      <p class="note">Sources: <a href="https://www.svgrepo.com/svg/196440/owl">#196440</a>, <a href="https://www.svgrepo.com/svg/299047/owl">#299047</a>, and <a href="https://www.svgrepo.com/svg/289213/owl">#289213</a>, each under the <a href="https://www.svgrepo.com/page/licensing/#SVG%20Repo">SVG Repo License</a>. Colors, composition and branches were adapted; historical reference leaves have been replaced with OWL's custom leaf. These are review concepts, not production assets. Switch the guide theme to compare backgrounds.</p>
+      <div class="proposal-heading">
+        <h3>Remaining SVG Repo references · color and scale</h3>
+        <p>Each of the other seven references has treatments at 16, 24, 32, and 64 px. The horned owl now has white eyes and beak; the round and block owls include new filled or simplified comparisons.</p>
+      </div>
+      <div class="mark-comparison" id="remaining-owl-variants"></div>
+      <p class="note">Color choices were made with the SVG Repo editor when it exposed a palette. For #22625 and #8848, the editor exposed no palette, so the inherited single-color fill was changed afterward; white and colored fills were also added for these comparisons. The dark blue linework fades on dark backgrounds, while the light-blue linework can fade on light backgrounds; neither is a theme-ready choice yet. <a href="https://www.svgrepo.com/svg/452918/owl">#452918</a> is “Owl” by <a href="https://vectordoodle.gumroad.com/l/FOCLd">vectordoodle</a>, <a href="https://www.svgrepo.com/page/licensing/#CC%20Attribution">CC Attribution</a>; its colors were changed. The other six use the <a href="https://www.svgrepo.com/page/licensing/#SVG%20Repo">SVG Repo License</a>.</p>
+      <div class="proposal-heading">
+        <h3>Original SVG Repo references</h3>
+        <p>The original artwork you selected, shown unchanged at 32 and 64 px on white. Click an image for its source and license. Images load directly from SVG Repo; they are not stored in OWL.</p>
+      </div>
+      <div class="source-grid">
+        <a class="source-reference" href="https://www.svgrepo.com/svg/196440/owl"><span class="source-stage"><img src="https://www.svgrepo.com/show/196440/owl.svg" width="32" height="32" alt="" loading="lazy" referrerpolicy="no-referrer"><img src="https://www.svgrepo.com/show/196440/owl.svg" width="64" height="64" alt="" loading="lazy" referrerpolicy="no-referrer"></span><strong>Winged owl · #196440</strong><small>SVG Repo License</small></a>
+        <a class="source-reference" href="https://www.svgrepo.com/svg/299047/owl"><span class="source-stage"><img src="https://www.svgrepo.com/show/299047/owl.svg" width="32" height="32" alt="" loading="lazy" referrerpolicy="no-referrer"><img src="https://www.svgrepo.com/show/299047/owl.svg" width="64" height="64" alt="" loading="lazy" referrerpolicy="no-referrer"></span><strong>Owl with moon · #299047</strong><small>SVG Repo License</small></a>
+        <a class="source-reference" href="https://www.svgrepo.com/svg/289213/owl?edit=true"><span class="source-stage"><img src="https://www.svgrepo.com/show/289213/owl.svg" width="32" height="32" alt="" loading="lazy" referrerpolicy="no-referrer"><img src="https://www.svgrepo.com/show/289213/owl.svg" width="64" height="64" alt="" loading="lazy" referrerpolicy="no-referrer"></span><strong>Owl · #289213</strong><small>SVG Repo License</small></a>
+        <a class="source-reference" href="https://www.svgrepo.com/svg/191105/owl"><span class="source-stage"><img src="https://www.svgrepo.com/show/191105/owl.svg" width="32" height="32" alt="" loading="lazy" referrerpolicy="no-referrer"><img src="https://www.svgrepo.com/show/191105/owl.svg" width="64" height="64" alt="" loading="lazy" referrerpolicy="no-referrer"></span><strong>Owl · #191105</strong><small>SVG Repo License</small></a>
+        <a class="source-reference" href="https://www.svgrepo.com/svg/289063/owl"><span class="source-stage"><img src="https://www.svgrepo.com/show/289063/owl.svg" width="32" height="32" alt="" loading="lazy" referrerpolicy="no-referrer"><img src="https://www.svgrepo.com/show/289063/owl.svg" width="64" height="64" alt="" loading="lazy" referrerpolicy="no-referrer"></span><strong>Owl · #289063</strong><small>SVG Repo License</small></a>
+        <a class="source-reference" href="https://www.svgrepo.com/svg/452918/owl"><span class="source-stage"><img src="https://www.svgrepo.com/show/452918/owl.svg" width="32" height="32" alt="" loading="lazy" referrerpolicy="no-referrer"><img src="https://www.svgrepo.com/show/452918/owl.svg" width="64" height="64" alt="" loading="lazy" referrerpolicy="no-referrer"></span><strong>Owl · #452918</strong><small>CC Attribution · vectordoodle</small></a>
+        <a class="source-reference" href="https://www.svgrepo.com/svg/125789/owl"><span class="source-stage"><img src="https://www.svgrepo.com/show/125789/owl.svg" width="32" height="32" alt="" loading="lazy" referrerpolicy="no-referrer"><img src="https://www.svgrepo.com/show/125789/owl.svg" width="64" height="64" alt="" loading="lazy" referrerpolicy="no-referrer"></span><strong>Owl · #125789</strong><small>SVG Repo License</small></a>
+        <a class="source-reference" href="https://www.svgrepo.com/svg/40347/owl?edit=true"><span class="source-stage"><img src="https://www.svgrepo.com/show/40347/owl.svg" width="32" height="32" alt="" loading="lazy" referrerpolicy="no-referrer"><img src="https://www.svgrepo.com/show/40347/owl.svg" width="64" height="64" alt="" loading="lazy" referrerpolicy="no-referrer"></span><strong>Owl · #40347</strong><small>SVG Repo License</small></a>
+        <a class="source-reference" href="https://www.svgrepo.com/svg/22625/owl"><span class="source-stage"><img src="https://www.svgrepo.com/show/22625/owl.svg" width="32" height="32" alt="" loading="lazy" referrerpolicy="no-referrer"><img src="https://www.svgrepo.com/show/22625/owl.svg" width="64" height="64" alt="" loading="lazy" referrerpolicy="no-referrer"></span><strong>Owl · #22625</strong><small>SVG Repo License</small></a>
+        <a class="source-reference" href="https://www.svgrepo.com/svg/8848/owl"><span class="source-stage"><img src="https://www.svgrepo.com/show/8848/owl.svg" width="32" height="32" alt="" loading="lazy" referrerpolicy="no-referrer"><img src="https://www.svgrepo.com/show/8848/owl.svg" width="64" height="64" alt="" loading="lazy" referrerpolicy="no-referrer"></span><strong>Owl · #8848</strong><small>SVG Repo License</small></a>
+      </div>
+    </section>
+
+    <section class="section" id="color" aria-labelledby="color-title">
+      <div class="section-heading">
+        <div><h2 id="color-title">Color with a job</h2><p>The actual colors currently defined in <code>theme.css</code>, shown together so differences are easy to inspect.</p></div>
+        <span class="status">Current tokens</span>
+      </div>
+      <div class="palette">
+        <div class="palette-panel light">
+          <h3>Light theme</h3>
+          <div class="swatch-list">
+            <div class="swatch"><i class="chip-color" style="--swatch:#f5f6fa"></i><div class="swatch-label"><strong>Canvas</strong><span>#f5f6fa</span></div></div>
+            <div class="swatch"><i class="chip-color" style="--swatch:#ffffff"></i><div class="swatch-label"><strong>Surface</strong><span>#ffffff</span></div></div>
+            <div class="swatch"><i class="chip-color" style="--swatch:#1a1d2e"></i><div class="swatch-label"><strong>Text</strong><span>#1a1d2e</span></div></div>
+            <div class="swatch"><i class="chip-color" style="--swatch:#6b7280"></i><div class="swatch-label"><strong>Muted text</strong><span>#6b7280</span></div></div>
+            <div class="swatch"><i class="chip-color" style="--swatch:#3498db"></i><div class="swatch-label"><strong>Action</strong><span>#3498db</span></div></div>
+            <div class="swatch"><i class="chip-color" style="--swatch:#2ecc71"></i><div class="swatch-label"><strong>Success</strong><span>#2ecc71</span></div></div>
+            <div class="swatch"><i class="chip-color" style="--swatch:#f39c12"></i><div class="swatch-label"><strong>Warning</strong><span>#f39c12</span></div></div>
+            <div class="swatch"><i class="chip-color" style="--swatch:#e74c3c"></i><div class="swatch-label"><strong>Danger</strong><span>#e74c3c</span></div></div>
+          </div>
+        </div>
+        <div class="palette-panel dark">
+          <h3>Dark theme</h3>
+          <div class="swatch-list">
+            <div class="swatch"><i class="chip-color" style="--swatch:#0f1117"></i><div class="swatch-label"><strong>Canvas</strong><span>#0f1117</span></div></div>
+            <div class="swatch"><i class="chip-color" style="--swatch:#1a1d27"></i><div class="swatch-label"><strong>Surface</strong><span>#1a1d27</span></div></div>
+            <div class="swatch"><i class="chip-color" style="--swatch:#e4e7ef"></i><div class="swatch-label"><strong>Text</strong><span>#e4e7ef</span></div></div>
+            <div class="swatch"><i class="chip-color" style="--swatch:#8b92a8"></i><div class="swatch-label"><strong>Muted text</strong><span>#8b92a8</span></div></div>
+            <div class="swatch"><i class="chip-color" style="--swatch:#4f8ff7"></i><div class="swatch-label"><strong>Action</strong><span>#4f8ff7</span></div></div>
+            <div class="swatch"><i class="chip-color" style="--swatch:#3dd68c"></i><div class="swatch-label"><strong>Success</strong><span>#3dd68c</span></div></div>
+            <div class="swatch"><i class="chip-color" style="--swatch:#f5a623"></i><div class="swatch-label"><strong>Warning</strong><span>#f5a623</span></div></div>
+            <div class="swatch"><i class="chip-color" style="--swatch:#ef5350"></i><div class="swatch-label"><strong>Danger</strong><span>#ef5350</span></div></div>
+          </div>
+        </div>
+      </div>
+      <p class="note warning-note"><strong>Known contrast gap:</strong> white text on the current light action, success, and danger fills is approximately 3.15:1, 2.10:1, and 3.82:1. These swatches are an inventory, not approved button combinations. Accessible role pairs must be established and tested before rollout.</p>
+      <div class="proposal-heading">
+        <h3>A navy-led direction to review</h3>
+        <p>Use a navy-tinted dark workspace, keep a light reading-friendly theme, and use the preferred deeper blues for solid actions. Explore orange warning text without a badge or icon. These are candidates, not implemented tokens.</p>
+      </div>
+      <div class="palette">
+        <div class="palette-panel navy-light">
+          <h3>Proposed light</h3>
+          <div class="preview-surface">
+            <strong>Document evidence</strong><p>Review the source before deciding.</p><span class="sample-action">Review document</span>
+            <div class="warning-sample"><span class="warning-sample-label">Current warning CSS · contrast fails</span><span class="sample-warning">Warning: review required</span></div>
+            <div class="warning-sample"><span class="warning-sample-label">Selected amber-orange · shown large</span><span class="large-warning">Warning: review required</span></div>
+            <div class="warning-sample"><span class="warning-sample-label">Danger text · comparison</span><span class="sample-warning danger-reference">Danger: source unavailable</span></div>
+          </div>
+          <div class="palette-marks"><span class="palette-mark"><svg width="32" height="32" aria-hidden="true"><use href="#owl-outlined"/></svg>Outlined OWL</span><span class="palette-mark"><svg width="32" height="32" aria-hidden="true"><use href="#mc-owl-blue"/></svg>Unboxed blue</span></div>
+          <div class="swatch-list">
+            <div class="swatch"><i class="chip-color" style="--swatch:#f3f5f9"></i><div class="swatch-label"><strong>Canvas</strong><span>#f3f5f9</span></div></div>
+            <div class="swatch"><i class="chip-color" style="--swatch:#ffffff"></i><div class="swatch-label"><strong>Surface</strong><span>#ffffff</span></div></div>
+            <div class="swatch"><i class="chip-color" style="--swatch:#18263c"></i><div class="swatch-label"><strong>Text</strong><span>#18263c</span></div></div>
+            <div class="swatch"><i class="chip-color" style="--swatch:#526179"></i><div class="swatch-label"><strong>Muted text</strong><span>#526179</span></div></div>
+            <div class="swatch"><i class="chip-color" style="--swatch:#1f5fa9"></i><div class="swatch-label"><strong>Action fill</strong><span>#1f5fa9</span></div></div>
+            <div class="swatch"><i class="chip-color" style="--swatch:#14804d"></i><div class="swatch-label"><strong>Success text</strong><span>#14804d</span></div></div>
+            <div class="swatch"><i class="chip-color" style="--swatch:#d67600"></i><div class="swatch-label"><strong>Warning text</strong><span>#d67600</span></div></div>
+            <div class="swatch"><i class="chip-color" style="--swatch:#cb3b37"></i><div class="swatch-label"><strong>Danger text</strong><span>#cb3b37</span></div></div>
+          </div>
+        </div>
+        <div class="palette-panel navy-dark">
+          <h3>Proposed navy dark</h3>
+          <div class="preview-surface"><strong>Document evidence</strong><p>Review the source before deciding.</p><span class="sample-action">Review document</span><br><span class="sample-warning">Warning: review required</span><div class="sample-statuses"><span class="sample-success">Reviewed</span><span class="sample-danger">Source unavailable</span></div></div>
+          <div class="palette-marks"><span class="palette-mark"><svg width="32" height="32" aria-hidden="true"><use href="#owl-outlined"/></svg>Outlined OWL</span><span class="palette-mark"><svg width="32" height="32" aria-hidden="true"><use href="#mc-owl-blue"/></svg>Unboxed blue</span></div>
+          <div class="swatch-list">
+            <div class="swatch"><i class="chip-color" style="--swatch:#111827"></i><div class="swatch-label"><strong>Canvas</strong><span>#111827</span></div></div>
+            <div class="swatch"><i class="chip-color" style="--swatch:#1c2738"></i><div class="swatch-label"><strong>Surface</strong><span>#1c2738</span></div></div>
+            <div class="swatch"><i class="chip-color" style="--swatch:#eef3fb"></i><div class="swatch-label"><strong>Text</strong><span>#eef3fb</span></div></div>
+            <div class="swatch"><i class="chip-color" style="--swatch:#b2c0d3"></i><div class="swatch-label"><strong>Muted text</strong><span>#b2c0d3</span></div></div>
+            <div class="swatch"><i class="chip-color" style="--swatch:#2866a8"></i><div class="swatch-label"><strong>Action fill</strong><span>#2866a8</span></div></div>
+            <div class="swatch"><i class="chip-color" style="--swatch:#3dd68c"></i><div class="swatch-label"><strong>Success text</strong><span>#3dd68c · current</span></div></div>
+            <div class="swatch"><i class="chip-color" style="--swatch:#f5a623"></i><div class="swatch-label"><strong>Warning text</strong><span>#f5a623</span></div></div>
+            <div class="swatch"><i class="chip-color" style="--swatch:#f67471"></i><div class="swatch-label"><strong>Danger text</strong><span>#f67471</span></div></div>
+          </div>
+        </div>
+      </div>
+      <div class="light-status-comparison">
+        <h3>Light status text: compare on white</h3>
+        <p>Previous proposals on the left; alternatives on the right. Warnings are shown at 19px and 14px bold; success and danger are 14px bold. The current CSS amber is shown above for reference.</p>
+        <div class="status-variants">
+          <div class="status-variant"><small>Previous success · #17613c · 7.47:1</small><strong style="color:#17613c">Success: reviewed</strong></div>
+          <div class="status-variant"><small>Lighter success · #14804d · 4.97:1</small><strong style="color:#14804d">Success: reviewed</strong></div>
+          <div class="status-variant"><small>Previous warning · #d67600 · 3.26:1</small><strong class="large-status" style="color:#d67600">Warning: review required</strong><small class="small-warning-label">14px reference · contrast fails</small><strong style="color:#d67600">Warning: review required</strong></div>
+          <div class="status-variant"><small>More golden amber · #c77b00 · 3.35:1</small><strong class="large-status" style="color:#c77b00">Warning: review required</strong><small class="small-warning-label">14px reference · contrast fails</small><strong style="color:#c77b00">Warning: review required</strong></div>
+          <div class="status-variant"><small>Previous danger · #a52e28 · 6.95:1</small><strong style="color:#a52e28">Danger: source unavailable</strong></div>
+          <div class="status-variant"><small>Lighter danger · #cb3b37 · 4.98:1</small><strong style="color:#cb3b37">Danger: source unavailable</strong></div>
+        </div>
+        <p class="note">The selected direction is the left amber and the lighter green and red on the right. Both warning candidates meet the 3:1 large-text threshold on white, but their smaller examples fail the 4.5:1 threshold. The selected compact amber is shown despite this known contrast failure. The green and red candidates meet 4.5:1 on white; tinted surfaces need separate checks.</p>
+      </div>
+      <p class="note">No badge or icon is required: the words identify the warning without relying on color alone. Current light amber <code>#f39c12</code> is shown for comparison; at 2.19:1 on white it does not meet text contrast requirements. The selected <code>#d67600</code> reaches 3.26:1 on white: it meets the large-text threshold but fails the 4.5:1 compact-text threshold. The selected compact treatment is shown below as a known accessibility nonconformance. Dark warning text keeps the current <code>#f5a623</code> on navy (7.42:1). White-on-action pairs measure 6.43:1 and 5.91:1 respectively. Other surfaces and states still need validation.</p>
+      <p class="note">For dark mode, the success text uses current green <code>#3dd68c</code> (8.02:1 on the shown navy surface). Current red <code>#ef5350</code> reaches only 4.31:1 on that surface and 3.70:1 on the example danger badge; the brighter candidate <code>#f67471</code> reaches 5.48:1 and 4.70:1 respectively. These are sample pairs, not approved tokens.</p>
+    </section>
+
+    <section class="section" id="type" aria-labelledby="type-title">
+      <div class="section-heading">
+        <div><h2 id="type-title">Quiet hierarchy, useful density</h2><p>System typography supports quick scanning; spacing separates decisions without turning each one into a dashboard card.</p></div>
+        <span class="status">Current + direction</span>
+      </div>
+      <div class="type-layout">
+        <div>
+          <h3 class="spec-title">Type in use</h3>
+          <div class="type-line"><span class="type-heading">Document evidence</span><small>Heading example</small></div>
+          <div class="type-line"><span class="type-body">Review the source before deciding.</span><small>14 px body</small></div>
+          <div class="type-line"><span class="type-label">Open document</span><small>12.5 px button</small></div>
+          <p class="note">The body and button values are current; the heading demonstrates hierarchy rather than an approved global token.</p>
+        </div>
+        <div>
+          <h3 class="spec-title">A proposed spacing rhythm</h3>
+          <p class="note">A 4px-based scale makes groupings more predictable. These are intended roles, not a claim that the scale is already implemented.</p>
+          <div class="rhythm" aria-label="Suggested spacing examples: 8, 12, 16, 20 and 24 pixels">
+            <span><i style="--size:8px"></i>8</span><span><i style="--size:12px"></i>12</span><span><i style="--size:16px"></i>16</span><span><i style="--size:20px"></i>20</span><span><i style="--size:24px"></i>24</span>
+          </div>
+          <p class="note">Keep queues compact; give source documents and evidence room to breathe.</p>
+        </div>
+      </div>
+      <div class="proposal-heading">
+        <h3>Compare typefaces</h3>
+        <p>OWL currently uses a system font stack, not a single bundled typeface: on Windows this usually resolves to Segoe UI. My recommendation is to retain that familiar default unless a real reading and density test makes a different face clearly better.</p>
+      </div>
+      <div class="font-comparison">
+        <div class="font-option font-system">
+          <h3>System stack · current</h3>
+          <p class="font-detail">Segoe UI on Windows, with platform-native fallbacks elsewhere.</p>
+          <p class="sample-heading">Document evidence</p>
+          <p class="sample-copy">Review the source before deciding. Three documents need attention.</p>
+          <p class="sample-meta">Review required &nbsp; · &nbsp; $1,248.50</p>
+        </div>
+        <div class="font-option font-roboto">
+          <h3>Roboto · alternative</h3>
+          <p class="font-detail">A compact sans already present in the current fallback stack.</p>
+          <p class="sample-heading">Document evidence</p>
+          <p class="sample-copy">Review the source before deciding. Three documents need attention.</p>
+          <p class="sample-meta">Review required &nbsp; · &nbsp; $1,248.50</p>
+        </div>
+        <div class="font-option font-verdana">
+          <h3>Verdana · alternative</h3>
+          <p class="font-detail">A wider screen-oriented sans; compare readability against density.</p>
+          <p class="sample-heading">Document evidence</p>
+          <p class="sample-copy">Review the source before deciding. Three documents need attention.</p>
+          <p class="sample-meta">Review required &nbsp; · &nbsp; $1,248.50</p>
+        </div>
+      </div>
+      <p class="note">These samples use locally installed fonts; if a face is unavailable, the browser falls back, so appearances may differ across devices. No font files are loaded or added. All content is illustrative.</p>
+    </section>
+
+    <section class="section" id="components" aria-labelledby="component-title">
+      <div class="section-heading">
+        <div><h2 id="component-title">Controls that explain themselves</h2><p>Illustrative target states: try keyboard focus, the review filter, and the theme switch. This sample does not save or change data.</p></div>
+        <span class="status">Proposed examples</span>
+      </div>
+      <div class="showcase">
+        <div class="example">
+          <h3>Actions and form fields</h3>
+          <p>One clear primary action, quieter alternatives, and a visible label.</p>
+          <div class="controls">
+            <button type="button" class="control primary" id="example-action">Review example</button>
+            <button type="button" class="control" id="example-filter" aria-pressed="false">Needs review</button>
+            <button type="button" class="control" disabled>Unavailable</button>
+          </div>
+          <p class="note" id="example-feedback" role="status">The filter is off. Examples are illustrative only.</p>
+          <label class="example-label" for="example-title">Document title</label>
+          <input class="example-input" id="example-title" value="Monthly statement">
+          <div class="badges" aria-label="Example status labels">
+            <span class="badge success">Reviewed</span><span class="badge warning">Warning: review required</span><span class="badge danger">Source unavailable</span><span class="badge neutral">Processing</span>
+          </div>
+        </div>
+        <div class="example">
+          <h3>Evidence stays close</h3>
+          <p>Keep source, freshness, and uncertainty visible at the point of decision.</p>
+          <div class="evidence">
+            <div class="evidence-top"><strong>Possible related document</strong><span class="badge warning">Warning: needs review</span></div>
+            <p>Suggested relationship · Source: document metadata</p>
+            <p>Compare the source before accepting. A suggestion is not a confirmed fact.</p>
+            <a href="#review">See the review plan</a>
+          </div>
+        </div>
+      </div>
+      <p class="note">These examples use the proposed light and dark palette, including the selected compact amber. That amber on white is 3.26:1 and fails normal-text contrast; this is a known accessibility nonconformance. Other states and surfaces need validation before implementation.</p>
+    </section>
+
+    <section class="section" id="review" aria-labelledby="review-title">
+      <div class="section-heading">
+        <div><h2 id="review-title">From review to consistent implementation</h2><p>Agree on the system, prove it against real journeys, then migrate incrementally.</p></div>
+        <span class="status">Proposed rollout</span>
+      </div>
+      <div class="workflow">
+        <div><h3>Set the foundations</h3><p>Choose the shared owl mark. Audit actual light and dark color pairs and establish accessible shared tokens.</p></div>
+        <div><h3>Prove the patterns</h3><p>Validate the shared controls in Inbox, Action Review, and evidence-heavy review using realistic states.</p></div>
+        <div><h3>Adopt by journey</h3><p>Migrate deliberately, record exceptions, and keep navigation decisions aligned with the pending architecture work.</p></div>
+      </div>
+    </section>
+
+    <footer><span>OWL visual review · illustrative examples, no live document data</span><span><a href="../../DESIGN.md">Design contract</a> · <a href="../../docs/design/active/ui-design-system-implementation-plan.md">Implementation plan</a> · <a href="../index.html">All mockups</a></span></footer>
+  </main>
+  <script>
+    const themeButtons = document.querySelectorAll('[data-theme-choice]');
+    themeButtons.forEach((button) => {
+      button.addEventListener('click', () => {
+        const theme = button.dataset.themeChoice;
+        document.documentElement.dataset.theme = theme;
+        themeButtons.forEach((choice) => choice.setAttribute('aria-pressed', String(choice === button)));
+      });
+    });
+
+    const artworkButtons = document.querySelectorAll('[data-context-artwork]');
+    artworkButtons.forEach((button) => {
+      button.addEventListener('click', () => {
+        const owlOnly = button.dataset.contextArtwork === 'owl';
+        document.querySelectorAll('.context-comparison img[data-full-src], .context-mc-comparison img[data-full-src]').forEach((image) => {
+          image.src = owlOnly ? image.dataset.owlSrc : image.dataset.fullSrc;
+        });
+        artworkButtons.forEach((choice) => choice.setAttribute('aria-pressed', String(choice.dataset.contextArtwork === button.dataset.contextArtwork)));
+        document.querySelectorAll('.context-status').forEach((status) => {
+          status.textContent = owlOnly ? 'Both candidates show owl-only artwork.' : 'Both candidates show the full mark.';
+        });
+      });
+    });
+
+    const remainingOwls = [
+      ['191105', 'Round face', 'Eyes remain prominent at 16 px; the pale brows have less separation on light surfaces.'],
+      ['289063', 'Perched outline', 'Fine details and the black outline are less clear at small sizes and on dark surfaces.'],
+      ['452918', 'Hand-drawn owl', 'The thin, intricate strokes lose detail at 16 px; better suited to larger illustrations.'],
+      ['125789', 'Geometric owl', 'Strong eyes at larger sizes, but the small geometric details crowd together at 16 px.'],
+      ['40347', 'Block owl', 'The single-color head and eyes simplify the mark. Compare whether the reduced depth makes the face clearer at 16 px.'],
+      ['22625', 'Round outline', 'The filled version gives the eyes a stable white background; compare it with the original outlines.'],
+      ['8848', 'Horned silhouette', 'The eyes and beak are white on both themes; the surrounding silhouette still needs enough contrast with its surface.']
+    ];
+    const variantsContainer = document.querySelector('#remaining-owl-variants');
+    remainingOwls.forEach(([id, name, observation]) => {
+      const option = document.createElement('div');
+      option.className = 'mark-option';
+      const heading = document.createElement('div');
+      heading.className = 'variant-heading';
+      const title = document.createElement('h3');
+      title.textContent = `${name} · #${id}`;
+      const source = document.createElement('a');
+      source.href = `https://www.svgrepo.com/svg/${id}/owl`;
+      source.textContent = 'Source';
+      heading.append(title, source);
+      option.append(heading);
+      const palettes = [['blue', 'Workbench blue'], ['slate', 'Soft slate / light blue']];
+      if (id === '22625') palettes.push(['filled', 'Filled face · white eyes']);
+      if (id === '40347') palettes.push(['flat', 'Single-color head and eyes']);
+      palettes.forEach(([palette, label]) => {
+        const row = document.createElement('div');
+        row.className = 'variant-palette';
+        const paletteName = document.createElement('strong');
+        paletteName.textContent = label;
+        const stages = document.createElement('div');
+        stages.className = 'mark-stages editor-stages';
+        [16, 24, 32, 64].forEach((size) => {
+          const stage = document.createElement('div');
+          stage.className = 'mark-stage';
+          const ground = document.createElement('div');
+          ground.className = 'mark-ground';
+          const image = document.createElement('img');
+          image.src = `owl-${id}-${palette}.svg`;
+          image.width = size;
+          image.height = size;
+          image.alt = '';
+          const caption = document.createElement('span');
+          caption.textContent = `${size} px`;
+          ground.append(image);
+          stage.append(ground, caption);
+          stages.append(stage);
+        });
+        row.append(paletteName, stages);
+        option.append(row);
+      });
+      const note = document.createElement('p');
+      note.className = 'mark-observation';
+      const noteLabel = document.createElement('strong');
+      noteLabel.textContent = 'Observation: ';
+      note.append(noteLabel, document.createTextNode(observation));
+      option.append(note);
+      variantsContainer.append(option);
+    });
+
+    const filter = document.querySelector('#example-filter');
+    const feedback = document.querySelector('#example-feedback');
+    filter.addEventListener('click', () => {
+      const selected = filter.getAttribute('aria-pressed') !== 'true';
+      filter.setAttribute('aria-pressed', String(selected));
+      feedback.textContent = `The filter is ${selected ? 'on' : 'off'}. Examples are illustrative only.`;
+    });
+    document.querySelector('#example-action').addEventListener('click', () => {
+      feedback.textContent = 'This is a visual example. No document was changed.';
+    });
+  </script>
+</body>
+</html>

@@ -263,3 +263,21 @@ class TestDocumentEndpoints:
         resp = client.get("/api/statements/documents/1/preview")
         assert resp.status_code == 200
         assert resp.headers["content-type"] == "application/pdf"
+
+
+def test_retired_expectation_routes_are_absent(client):
+    assert client.get("/api/statements/correspondent-profiles/41/expectations").status_code == 404
+    assert (
+        client.post("/api/statements/correspondent-profiles/41/expectations", json={}).status_code
+        == 404
+    )
+    assert (
+        client.patch("/api/statements/document-expectations/legacy-id", json={}).status_code == 404
+    )
+    assert (
+        client.post("/api/statements/document-expectations/legacy-id/policy-preview").status_code
+        == 404
+    )
+    assert (
+        client.post("/api/statements/policy-corrections/event-id/undo", json={}).status_code == 404
+    )

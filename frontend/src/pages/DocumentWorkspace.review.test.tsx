@@ -177,8 +177,8 @@ describe('Needs Review actions', () => {
     allAssignmentsMock.mockResolvedValue([{ series_id: 's1', assignments: [] }, { series_id: 's2', assignments: [] }]);
     expectationsMock.mockResolvedValue([{ id: 'p1', source_correspondent_id: 8, series_id: 's1', name: 'Statement schedule', status: 'confirmed' }]);
     coverageMock.mockResolvedValue([
-      { id: 'o1', source_correspondent_id: 8, source_name: 'Example Bank', series_id: 's1', schedule_name: 'Statement schedule', period_key: '2026-03', state: 'missing' },
-      { id: 'o2', source_correspondent_id: 8, source_name: 'Example Bank', series_id: 's1', schedule_name: 'Statement schedule', period_key: '2026-04', state: 'fulfilled' },
+      { id: 'o1', source_correspondent_id: 8, source_name: 'Example Bank', series_id: 's1', series_name: 'Statement schedule', period_key: '2026-03', state: 'missing' },
+      { id: 'o2', source_correspondent_id: 8, source_name: 'Example Bank', series_id: 's1', series_name: 'Statement schedule', period_key: '2026-04', state: 'fulfilled' },
     ]);
     render(<MemoryRouter><DocumentWorkspace mode="review" /></MemoryRouter>);
 
@@ -253,7 +253,7 @@ describe('Needs Review actions', () => {
     sourcesMock.mockResolvedValue([{ correspondent_id: 8, current_name: 'Example Bank', review_state: 'resolved', reopen_reasons: [] }]);
     seriesMock.mockResolvedValue([{ id: 's1', source_correspondent_id: 8, name: 'Monthly statement', document_ids: [1, 2, 3, 5], schedule: { status: 'confirmed' } }]);
     expectationsMock.mockResolvedValue([{ id: 'p1', source_correspondent_id: 8, series_id: 's1', name: 'Statement schedule', status: 'confirmed' }]);
-    coverageMock.mockResolvedValue([{ id: 'o1', source_correspondent_id: 8, source_name: 'Example Bank', series_id: 's1', schedule_name: 'Statement schedule', period_key: '2026-03', state: 'unverified', pending_document_id: 3 }]);
+    coverageMock.mockResolvedValue([{ id: 'o1', source_correspondent_id: 8, source_name: 'Example Bank', series_id: 's1', series_name: 'Statement schedule', period_key: '2026-03', state: 'unverified', pending_document_id: 3 }]);
     allAssignmentsMock.mockResolvedValue([{ series_id: 's1', assignments: [
       { document_id: 1, is_member: true, legacy_period: null, confirmed: [{ occurrence_id: null, period_key: '2019-01', review_required: false }], candidates: [], pending: [] },
       { document_id: 2, is_member: true, legacy_period: null, confirmed: [], candidates: [], pending: [] },
@@ -305,7 +305,7 @@ describe('Needs Review actions', () => {
     sourcesMock.mockResolvedValue([{ correspondent_id: 8, current_name: 'Example Bank', review_state: 'resolved', reopen_reasons: [] }]);
     seriesMock.mockResolvedValue([{ id: 's1', source_correspondent_id: 8, name: 'Monthly statement', document_ids: [], schedule: { status: 'confirmed' }, migration_review_required: true }]);
     allAssignmentsMock.mockResolvedValue([{ series_id: 's1', assignments: [] }]);
-    coverageMock.mockResolvedValue([{ id: 'o1', source_correspondent_id: 8, source_name: 'Example Bank', series_id: 's1', schedule_name: 'Statement schedule', period_key: '2026-03', state: 'missing' }]);
+    coverageMock.mockResolvedValue([{ id: 'o1', source_correspondent_id: 8, source_name: 'Example Bank', series_id: 's1', series_name: 'Statement schedule', period_key: '2026-03', state: 'missing' }]);
     render(<MemoryRouter><DocumentWorkspace mode="review" /></MemoryRouter>);
     expect(await screen.findByText('2 pending · 2 shown')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: /Series migration needs review/ })).toBeInTheDocument();

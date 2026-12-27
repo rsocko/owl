@@ -2,7 +2,7 @@ import { fireEvent, render, screen, waitFor, within } from '@testing-library/rea
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { endpoints } from '../lib/api';
-import type { DocumentExpectation, DocumentSeries } from '../lib/documentSources';
+import type { DocumentSeries, SeriesSchedule } from '../lib/documentSources';
 import SeriesSettings from './SeriesSettings';
 
 vi.mock('../lib/api', () => ({
@@ -13,16 +13,15 @@ const series: DocumentSeries = {
   id: 'series-1', source_correspondent_id: 41, name: 'Checking', kind: 'statement',
   document_ids: [1, 2], membership_revision: 3, created_at: '', updated_at: '',
 };
-const first: DocumentExpectation = {
-  id: 'first', source_correspondent_id: 41, series_id: 'series-1', name: 'Monthly statement',
-  kind: 'statement', expectation_mode: 'recurring', status: 'confirmed',
+const first: SeriesSchedule = {
+  expectation_mode: 'recurring', status: 'confirmed',
   cadence: { frequency: 'monthly', expected_day: 15, availability_delay_days: 4, grace_period_days: 9 },
   importance: 'important', monitoring_mode: 'presence', grace_period_days: 7,
   fulfillment_rule: { match_series: true, match_kind: true, match_calendar_period: true, required_tag_ids: [42], required_document_type_id: 12 },
   acquisition_source_id: 'portal', acquisition_notes: 'Download securely',
   evidence: { source: 'user', reason_codes: ['reviewed'], sample_size: 2 },
 };
-const second: DocumentExpectation = { ...first, id: 'second', name: 'Annual statement', cadence: { ...first.cadence!, frequency: 'annual' }, schedule_review_required: true };
+const second: SeriesSchedule = { ...first, cadence: { ...first.cadence!, frequency: 'annual' } };
 
 function renderPage() {
   return render(<MemoryRouter initialEntries={['/settings/series-1']}><Routes>
@@ -100,7 +99,7 @@ describe('Series settings', () => {
     expect(screen.getByRole('heading', { name: 'Credit card' })).toBeInTheDocument();
     expect(endpoints.documentSources.updateSeries).toHaveBeenLastCalledWith('series-1', { name: 'Credit card' });
     expect(endpoints.documentSources.updateSeriesSchedule).not.toHaveBeenCalled();
-    expect(screen.getByRole('heading', { name: 'Monthly statement' })).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: 'Schedule settings' })).toBeInTheDocument();
   });
 
   it('jumps to sections in the selected schedule without discarding edits', async () => {
@@ -146,7 +145,7 @@ describe('Series settings', () => {
       ...series, schedule: { ...first, covered_period_convention: 'end_date' },
     });
     renderPage();
-    const form = (await screen.findByRole('heading', { name: 'Monthly statement' })).closest('form')!;
+    const form = (await screen.findByRole('heading', { name: 'Schedule settings' })).closest('form')!;
     expect(within(form).getByLabelText('How should a covered date range be labeled?')).toHaveValue('');
     fireEvent.change(within(form).getByLabelText('How should a covered date range be labeled?'), { target: { value: 'end_date' } });
     fireEvent.click(within(form).getByRole('button', { name: 'Save this schedule' }));
@@ -217,7 +216,7 @@ describe('Series settings', () => {
       fulfillment_rule: { ...second.fulfillment_rule!, match_kind: false } }, schedule_review_required: true,
     });
     renderPage();
-    const annual = (await screen.findByRole('heading', { name: 'Annual statement' })).closest('form')!;
+    const annual = (await screen.findByRole('heading', { name: 'Schedule settings' })).closest('form')!;
     expect(within(annual).getByText(/Needs schedule review/)).toBeInTheDocument();
     expect(within(annual).getByLabelText('First due month')).toHaveValue('');
     fireEvent.change(within(annual).getByLabelText('Expected near day'), { target: { value: '20' } });
@@ -312,7 +311,7 @@ describe('Series settings', () => {
     await waitFor(() => expect(endpoints.documentSources.createSeriesSchedule).toHaveBeenCalledWith('series-1', expect.objectContaining({
       expectation_mode: 'recurring', monitoring_mode: 'none',
     })));
-    expect(await screen.findByRole('heading', { name: 'Monthly statement' })).toBeInTheDocument();
+    expect(await screen.findByRole('heading', { name: 'Schedule settings' })).toBeInTheDocument();
   });
 
   it('creates a one-time schedule with an explicit due window', async () => {
@@ -373,7 +372,7 @@ describe('Series settings', () => {
 
   it('edits only the title template and explains both grace values', async () => {
     const titled = {
-      ...first, id: 'first/with?special',
+      ...first,
       title_convention: { template: '{correspondent} - {period}', date_basis: 'document_date', example: 'Original example', extra: 'preserve me' },
     };
     vi.mocked(endpoints.documentSources.series).mockResolvedValue([{ ...series, schedule: titled }]);
@@ -381,9 +380,8 @@ describe('Series settings', () => {
       ...series, schedule: { ...titled, title_convention: { ...titled.title_convention, template: '{kind} - {period}' } },
     });
     renderPage();
-    const form = (await screen.findByRole('heading', { name: 'Monthly statement' })).closest('form')!;
+    const form = (await screen.findByRole('heading', { name: 'Schedule settings' })).closest('form')!;
     expect(within(form).getByText(/stored cadence grace is 9 days; the schedule grace is 7 days/i)).toHaveTextContent(/adds cadence grace.*then adds schedule grace/i);
-    expect(within(form).getByRole('link', { name: 'Open guided policy setup' })).toHaveAttribute('href', '/correspondents-home/41/schedule-policy?series=series-1');
     fireEvent.change(within(form).getByLabelText('Paperless title convention'), { target: { value: '{kind} - {period}' } });
     fireEvent.click(within(form).getByRole('button', { name: 'Save this schedule' }));
     await waitFor(() => expect(endpoints.documentSources.updateSeriesSchedule).toHaveBeenCalledWith('series-1', {
@@ -403,14 +401,12 @@ describe('Series settings', () => {
     }));
   });
 
-  it('does not leave unsaved schedule edits without confirmation', async () => {
-    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false);
+  it('uses the series name and has no separate schedule name field', async () => {
     renderPage();
-    fireEvent.change(await screen.findByLabelText('Schedule name'), { target: { value: 'Unsaved name' } });
-    fireEvent.click(screen.getByRole('link', { name: 'Open guided policy setup' }));
-    expect(confirm).toHaveBeenCalledOnce();
-    expect(screen.getByLabelText('Schedule name')).toHaveValue('Unsaved name');
-    confirm.mockRestore();
+    expect(await screen.findByRole('heading', { name: 'Checking' })).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: 'Schedule settings' })).toBeInTheDocument();
+    expect(screen.queryByLabelText('Schedule name')).not.toBeInTheDocument();
+    expect(screen.queryByText('Monthly statement')).not.toBeInTheDocument();
   });
 
   it('retries failed loading and retains failed edits for retry', async () => {
@@ -419,7 +415,7 @@ describe('Series settings', () => {
     renderPage();
     expect(await screen.findByRole('alert')).toHaveTextContent('Offline');
     fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
-    const form = (await screen.findByRole('heading', { name: 'Monthly statement' })).closest('form')!;
+    const form = (await screen.findByRole('heading', { name: 'Schedule settings' })).closest('form')!;
     fireEvent.change(within(form).getByLabelText('Retrieval guidance'), { target: { value: 'New guidance' } });
     fireEvent.click(within(form).getByRole('button', { name: 'Save this schedule' }));
     expect(await within(form).findByRole('alert')).toHaveTextContent('Save failed');

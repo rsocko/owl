@@ -45,6 +45,7 @@ export default function SeriesPeriodReview({ documentId, documentDate, seriesId,
   const [reviewError, setReviewError] = useState('');
   const [reviewRevision, setReviewRevision] = useState(0);
   const [overrides, setOverrides] = useState<Record<number, boolean>>({});
+  const [confirmed, setConfirmed] = useState<Record<number, boolean>>({});
   const [error, setError] = useState('');
   const [message, setMessage] = useState('');
   const mounted = useRef(true);
@@ -104,6 +105,7 @@ export default function SeriesPeriodReview({ documentId, documentDate, seriesId,
     setReviews(null);
     setReviewedSelection('');
     setOverrides({});
+    setConfirmed({});
     setReviewError('');
     if (loading || !selectedId || primaryId === null) {
       setReviewLoading(false);
@@ -128,7 +130,8 @@ export default function SeriesPeriodReview({ documentId, documentDate, seriesId,
 
   const confirm = async () => {
     if (!selected || loading || primaryId === null || !currentReviews || reviewIds.some((id) =>
-      !currentReviews[id] || (currentReviews[id].conflicts.length > 0 && !overrides[id])
+      !currentReviews[id] || !confirmed[id]
+      || (currentReviews[id].conflicts.length > 0 && !overrides[id])
     )) return;
     setSaving(true);
     setError('');
@@ -171,7 +174,7 @@ export default function SeriesPeriodReview({ documentId, documentDate, seriesId,
           : suggestedPeriod ? <p><strong>May match {suggestedPeriod.period_key}</strong> based on the document date.
             Verify the covered dates and schedule; this is not an assignment.</p> : null}
       <fieldset className="intake-period-timeline" disabled={saving || loading}>
-        <legend>Series coverage periods · {periods[0].schedule_name}</legend>
+        <legend>Series coverage periods · {periods[0].series_name}</legend>
         <p>{isMember ? 'Choose the period represented by this document; selection does not confirm it.' : 'Review these periods; membership and period confirmation are separate decisions.'}</p>
         <p className="intake-period-scroll-hint">Scroll horizontally to see more periods.</p>
         <div className="intake-period-list" role="region" aria-label="Period choices, scroll horizontally to see more" tabIndex={0}>
@@ -197,7 +200,7 @@ export default function SeriesPeriodReview({ documentId, documentDate, seriesId,
           <Button size="sm" disabled={(page + 1) * 6 >= timeline.length || saving} onClick={() => setPage((value) => value + 1)}>Later periods</Button>
         </div> : null}
       </fieldset>
-      {selected ? <p>Selected period: {selected.period_key} · {selected.schedule_name}</p> : null}
+      {selected ? <p>Selected period: {selected.period_key} · {selected.series_name}</p> : null}
       {otherDocuments.length > 0 && selected ? <fieldset disabled={saving}>
         <legend>Choose the primary document for this period</legend>
         <p>Both this document and the existing documents will stay assigned. Choose which is primary; this does not decide whether they are duplicates.</p>
@@ -211,7 +214,7 @@ export default function SeriesPeriodReview({ documentId, documentDate, seriesId,
       {selected && reviewLoading ? <p role="status">Loading period evidence…</p> : null}
       {selected && reviewError ? <p role="alert">Could not load period evidence: {reviewError} <Button size="sm" onClick={() => setReviewRevision((value) => value + 1)}>Retry evidence</Button></p> : null}
       {selected && currentReviews ? <section aria-label="Review period evidence">
-        <p>Check the evidence for {selected.schedule_name}, {selected.period_key}. Confirming assigns the document and accepts any unverified checks.</p>
+        <p>Review and confirm each document for {selected.series_name}, {selected.period_key}.</p>
         {reviewIds.map((id) => {
           const item = currentReviews[id];
           const covered = item.evidence?.covered_dates;
@@ -227,9 +230,10 @@ export default function SeriesPeriodReview({ documentId, documentDate, seriesId,
               <p>Conflicts: {item.conflicts.map((conflict) => `${humanize(conflict.code)} (required ${JSON.stringify(conflict.expected)}, found ${JSON.stringify(conflict.actual)})`).join('; ')}.</p>
               <label className="intake-primary-choice"><input type="checkbox" checked={Boolean(overrides[id])} onChange={(event) => setOverrides((current) => ({ ...current, [id]: event.target.checked }))} /> Override these conflicts for document #{id}</label>
             </> : null}
+            <label className="intake-primary-choice"><input type="checkbox" checked={Boolean(confirmed[id])} onChange={(event) => setConfirmed((current) => ({ ...current, [id]: event.target.checked }))} /> I confirm document #{id} for this series and period</label>
           </div>;
         })}
-        <Button size="sm" disabled={saving || loading || reviewIds.some((id) => currentReviews[id].conflicts.length > 0 && !overrides[id])} onClick={() => void confirm()}>
+        <Button size="sm" disabled={saving || loading || reviewIds.some((id) => !confirmed[id] || (currentReviews[id].conflicts.length > 0 && !overrides[id]))} onClick={() => void confirm()}>
           {saving ? 'Confirming…' : 'Confirm period match'}
         </Button>
       </section> : null}

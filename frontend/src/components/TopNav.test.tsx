@@ -11,6 +11,21 @@ describe('TopNav', () => {
     vi.spyOn(endpoints.documentViews, 'browseCatalog').mockResolvedValue({ views: [] });
   });
 
+  it('identifies the application as OWL', () => {
+    render(
+      <MemoryRouter>
+        <TopNav />
+      </MemoryRouter>,
+    );
+
+    expect(screen.getByText('OWL')).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'OWL home' })).toHaveAttribute('href', '/');
+    expect(screen.queryByText(/DI Hub/)).not.toBeInTheDocument();
+    expect(screen.getByText('OWL').querySelector('img')).toHaveAttribute('alt', '');
+    expect(screen.getByText('OWL').querySelector('img')).toHaveAttribute('width', '24');
+    expect(screen.getByText('OWL').querySelector('img')).toHaveAttribute('height', '24');
+  });
+
   it('uses the user-facing Needs Review label and route', () => {
     render(
       <MemoryRouter initialEntries={['/needs-review']}>

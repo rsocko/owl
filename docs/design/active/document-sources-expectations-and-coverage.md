@@ -41,29 +41,28 @@ A series can start empty, and a one-time expected document uses the same
 setup. Membership and matching a document to a period remain separate
 decisions. Users do not create or edit a separate expectation.
 
-The source implementation stores a schedule as internal policy data owned by
-one series. A series may have no schedule, but cannot have multiple schedules.
-The older decision and technical model below describe the earlier separate
-expectation model and must not be read as the current user-facing design.
+The source implementation stores optional schedule policy inline on the series
+record. There is no separate schedule/expectation record or independent schedule
+name; the series name is canonical. A series may have no schedule, but cannot
+have multiple schedules. The older decision and technical model below describe
+the earlier separate expectation model and must not be read as the current
+user-facing design.
 
-**Breaking migration:** Existing standalone schedules become empty series needing
-review. If an existing series has multiple schedules, each becomes a separate
-empty series needing review; the original series and its members remain. OWL
-does not guess which documents belong in the new series. Existing schedule
-history is retained, but monitoring is paused until review is completed.
-Historical matches or proposals referring to nonmembers must be resolved before
-review can be completed. Alternatively, the settings page can delete an empty
-migrated series and its schedule history and links after explicit confirmation;
-Paperless documents are not deleted. Back up the SQLite database consistently before
-upgrading. Existing source expectation API workflows need updating;
-the separate legacy statement-tracking subsystem is not migrated by this change.
-Existing signal-to-schedule links migrate to links to the corresponding series.
+**Breaking migration:** Existing statement expectations migrate into series-owned
+schedule policy. The migration reuses a matching canonical series when it has no
+schedule; otherwise it creates a series that preserves the legacy policy and
+document membership. Legacy identifiers are retained only where required to
+migrate existing relationships; they do not resolve through public routes and
+are not persisted schedule records. Back up the SQLite database consistently
+before upgrading. Existing signal-to-schedule links migrate to links to the
+corresponding series.
 
-The source-series `/api/expectations` and standalone attachment routes are
-removed. Create or update schedules with `POST` or `PATCH
+Standalone statement expectation endpoints and legacy schedule/series URLs are
+removed; they are not redirected or served as compatibility endpoints. Create
+or update a series schedule with `POST` or `PATCH
 /api/series/{series_id}/schedule`; eligibility and policy preview/apply are
-under the same schedule path. Coverage responses identify `series_id` and
-`schedule_name`, not expectation IDs. Occurrence details return `series`, whose
+under the same series-scoped path. Coverage responses identify the owning
+`series_id` and series name. Occurrence details return `series`, whose optional
 `schedule` contains the policy. Correspondent decision preconditions use
 `schedules: [{series_id, updated_at}]`, with the revision from
 `series.schedule_updated_at`.
@@ -204,10 +203,11 @@ provides a source workspace with series, individually reviewable schedules,
 actual evaluated coverage periods, document previews and source evidence dates.
 
 The live directory groups each correspondent's linked series into distinct subrows.
-Series settings have one navigation link per series; multiple schedule names and
-statuses remain visible, and standalone schedules or unavailable linked series
-are separate. Search, category, grouping, current/older selection, status filters,
-sync and navigation retain their existing scope. **Latest evidence recorded**
+Series settings have one navigation link and one canonical name per series;
+optional schedule status appears within that series. There are no separate
+schedule names or records. Unavailable linked series are shown separately.
+Search, category, grouping, current/older selection, status filters, sync and
+navigation retain their existing scope. **Latest evidence recorded**
 sorts by `last_evidence_at`; **Evidence recorded on or after** filters that same
 correspondent-wide review/evidence timestamp inclusively. Neither describes the
 latest document, payment event or activity within an individual series.
@@ -761,12 +761,12 @@ and its expectation policy in place.
 | Document Sources | `/sources`, with optional source deep link | Current `/correspondents` workspace |
 | Expectation Setup | Source or series scoped flow under `/sources` | Expectation controls scattered across correspondent and statement pages |
 | Document Coverage | `/coverage`, with statement and other kind filters | Current `/statements` overview |
-| Series Detail | Series-scoped detail under `/coverage` or `/sources` | Current `/statements/:seriesId`, retaining membership correction |
+| Series Detail | Series-scoped detail under `/coverage` or `/sources` | Retired `/statements/:seriesId`, retaining membership correction |
 
-Legacy `/correspondents` and `/statements` URLs may redirect to canonical
-destinations during rollout, but old components, CSS, data contracts, and
-duplicate navigation entries must be removed once the replacement is active.
-Compatibility redirects must not keep an obsolete implementation alive.
+Legacy schedule and series-detail URLs are removed rather than redirected.
+The `/statements` overview remains a route to the canonical Coverage workspace.
+Old components, CSS, data contracts, and duplicate navigation entries must be
+removed once the replacement is active.
 
 ## Replacement and migration guidance
 

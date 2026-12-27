@@ -233,14 +233,19 @@ describe('Tyrion relationships', () => {
 });
 
 describe('Document Sources', () => {
-  it('keeps schedules on separate series independently reviewable', async () => {
+  it('shows each series with its own schedule status', async () => {
     mockLoadedData({
       sourceSeries: [...series, { ...series[0], id: 'series-2', name: 'Savings' }],
       expectations: [expectation, { ...expectation, id: 'expectation-2', series_id: 'series-2', name: 'Annual statement', status: 'suggested' }],
     });
     renderPage('/sources/41');
-    expect(await screen.findByRole('button', { name: /Review Checking statement \(Confirmed\)/ })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: /Review Annual statement \(Suggested\)/ })).toBeInTheDocument();
+    const settingsLinks = await screen.findAllByRole('link', { name: 'Series settings' });
+    expect(settingsLinks.map((link) => link.getAttribute('href'))).toEqual([
+      '/coverage/series/series-1/settings',
+      '/coverage/series/series-2/settings',
+    ]);
+    expect(screen.getByText('Confirmed schedule')).toBeInTheDocument();
+    expect(screen.getByText('Suggested schedule')).toBeInTheDocument();
   });
 
   it('keeps the queue visible while source data loads and shows useful evidence afterward', async () => {
@@ -255,7 +260,7 @@ describe('Document Sources', () => {
 
     resolveSources([sourceOne, sourceTwo]);
     expect(await screen.findByRole('heading', { name: 'Harbor Bank' })).toBeInTheDocument();
-    expect(screen.getByText('Series revisions do not rewrite expectation policy.')).toBeInTheDocument();
+    expect(screen.getByText('Documents and schedule settings belong to this series.')).toBeInTheDocument();
     expect(await screen.findAllByRole('button', { name: /view document: .* checking statement/i })).toHaveLength(3);
   });
 
@@ -266,7 +271,7 @@ describe('Document Sources', () => {
 
     fireEvent.click(screen.getByRole('button', { name: /Tyrion/ }));
     expect(await screen.findByRole('heading', { name: 'Harbor Bank checking •••• 4821' })).toBeInTheDocument();
-    expect(screen.getByText(/does not create or change a series, expectation, or monitoring policy/i)).toBeInTheDocument();
+    expect(screen.getByText(/does not create or change a series schedule or monitoring policy/i)).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole('button', { name: /all correspondents/i }));
     fireEvent.click(screen.getByRole('button', { name: /pine mutual/i }));
@@ -309,7 +314,7 @@ describe('Document Sources', () => {
     }));
   });
 
-  it('analyzes source history, confirms a reviewed series, and exposes expectation creation', async () => {
+  it('analyzes source history, confirms a reviewed series, and exposes series setup', async () => {
     mockLoadedData({ sourceSeries: [], expectations: [] });
     vi.mocked(endpoints.documentSources.analyzeSeries).mockResolvedValue({
       correspondent_id: 41,
@@ -337,7 +342,7 @@ describe('Document Sources', () => {
     renderPage();
     await screen.findByRole('heading', { name: 'Harbor Bank' });
 
-    expect(screen.getByRole('button', { name: /create expectation/i })).toBeEnabled();
+    expect(screen.getByRole('button', { name: /create series/i })).toBeEnabled();
     fireEvent.click(screen.getByRole('button', { name: /analyze history/i }));
     expect(await screen.findByText(/1 candidate series found/i)).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: /inspect documents/i }));
@@ -354,7 +359,7 @@ describe('Document Sources', () => {
       discriminator: 'checking_4821',
       document_ids: [102, 103],
     }));
-    expect(screen.getByRole('button', { name: /create expectation/i })).toBeEnabled();
+    expect(screen.getByRole('button', { name: /create series/i })).toBeEnabled();
   });
 
   it('restores persisted analysis when the source workspace is revisited', async () => {
@@ -452,7 +457,7 @@ describe('Document Sources', () => {
       expect(await screen.findByText('0 candidate series found')).toBeInTheDocument();
     });
 
-  it('offers expectation setup and targeted history analysis for each linked Tyrion account', async () => {
+  it('offers series setup and targeted history analysis for each linked Tyrion account', async () => {
     mockLoadedData({
       sourceSeries: [],
       expectations: [],
@@ -483,7 +488,7 @@ describe('Document Sources', () => {
     renderPage('/sources/41');
     await screen.findByRole('heading', { name: 'Harbor Bank' });
 
-    expect(screen.getByRole('button', { name: /set up expectation/i })).toBeEnabled();
+    expect(screen.getByRole('button', { name: /set up series/i })).toBeEnabled();
     fireEvent.click(screen.getByRole('button', { name: /find historical docs/i }));
 
     await waitFor(() => expect(endpoints.documentSources.analyzeSeries).toHaveBeenCalledWith(41, signal.id));
@@ -582,7 +587,7 @@ describe('Document Sources', () => {
     expect(screen.getByText(/ending 4821 · evidence only/i)).toBeInTheDocument();
     fireEvent.focus(sourceInput);
     fireEvent.click(screen.getByRole('option', { name: /Harbor Bank/ }));
-    expect(screen.getByText(/does not create or change a series, expectation, or monitoring policy/i)).toBeInTheDocument();
+    expect(screen.getByText(/does not create or change a series schedule or monitoring policy/i)).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: /save relationship review/i }));
 
     await waitFor(() => expect(endpoints.documentSources.setExternalSignalRelationship).toHaveBeenCalledWith('signal-1', {
@@ -630,6 +635,7 @@ describe('Document Sources', () => {
 
     const secondSeriesCheckbox = screen.getByRole('checkbox', { name: /Savings statements/ });
     fireEvent.click(secondSeriesCheckbox);
+    expect(secondSeriesCheckbox).toBeChecked();
     fireEvent.click(screen.getByRole('button', { name: /save relationship review/i }));
     await waitFor(() => expect(endpoints.documentSources.setExternalSignalRelationship).toHaveBeenCalledWith(signal.id, {
       source_correspondent_id: 41,
@@ -638,7 +644,7 @@ describe('Document Sources', () => {
       safe_label: signal.display_hint,
       revisit_date: null,
     }));
-    expect(await screen.findByText('Relationship review saved. No series or expectation policy was created or enabled.')).toBeInTheDocument();
+    expect(await screen.findByText('Relationship review saved. No series or schedule was created or enabled.')).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole('button', { name: /no document relationship/i }));
     expect(screen.getByText(/Remove series link: Checking ending 4821/)).toBeInTheDocument();

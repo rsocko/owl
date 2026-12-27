@@ -17,14 +17,14 @@ vi.mock('../components/document-workspace/DocumentPreviewPane', () => ({
 }));
 const source = { correspondent_id: 1, current_name: 'Harbor Bank', review_state: 'needs_review', disposition: null, lifecycle: 'active', aliases: [], reopen_reasons: ['new_document'], last_evidence_at: '2026-10-10', updated_at: '2026-10-10T00:00:00Z' };
 const policies = [
-  { name: 'Monthly statement', status: 'confirmed', cadence: { frequency: 'monthly' }, monitoring_mode: 'presence', expectation_mode: 'recurring', updated_at: '2026-10-10T00:00:00Z' },
-  { name: 'Annual statement', status: 'suggested', cadence: { frequency: 'annual' }, monitoring_mode: 'none', expectation_mode: 'recurring', updated_at: '2026-10-10T00:00:00Z' },
-  { name: 'One-time notice', status: 'confirmed', expectation_mode: 'one_off', monitoring_mode: 'deadline', updated_at: '2026-10-10T00:00:00Z' },
+  { status: 'confirmed', cadence: { frequency: 'monthly' }, monitoring_mode: 'presence', expectation_mode: 'recurring', updated_at: '2026-10-10T00:00:00Z' },
+  { status: 'suggested', cadence: { frequency: 'annual' }, monitoring_mode: 'none', expectation_mode: 'recurring', updated_at: '2026-10-10T00:00:00Z' },
+  { status: 'confirmed', expectation_mode: 'one_off', monitoring_mode: 'deadline', updated_at: '2026-10-10T00:00:00Z' },
 ];
 const series = { id: 's1', source_correspondent_id: 1, name: 'Checking', kind: 'statement', discriminator: '4821', document_ids: [101], schedule: policies[0], schedule_updated_at: policies[0].updated_at };
 const occurrences = [
-  { id: 'o1', series_id: 's1', source_correspondent_id: 1, source_name: 'Harbor Bank', schedule_name: 'Monthly statement', state: 'missing', kind: 'statement', importance: 'routine', period_key: '2026-10', due_start: '2026-10-01', due_end: '2026-10-31' },
-  { id: 'o2', series_id: 's1', source_correspondent_id: 1, source_name: 'Harbor Bank', schedule_name: 'Monthly statement', state: 'fulfilled', kind: 'statement', importance: 'routine', period_key: '2026-09', due_start: '2026-09-01', due_end: '2026-09-30' },
+  { id: 'o1', series_id: 's1', source_correspondent_id: 1, source_name: 'Harbor Bank', series_name: 'Monthly statement', state: 'missing', kind: 'statement', importance: 'routine', period_key: '2026-10', due_start: '2026-10-01', due_end: '2026-10-31' },
+  { id: 'o2', series_id: 's1', source_correspondent_id: 1, source_name: 'Harbor Bank', series_name: 'Monthly statement', state: 'fulfilled', kind: 'statement', importance: 'routine', period_key: '2026-09', due_start: '2026-09-01', due_end: '2026-09-30' },
 ];
 function renderWorkspace(path = '/correspondents-home/1') {
   return render(<MemoryRouter initialEntries={[path]}><Routes>
@@ -68,6 +68,16 @@ beforeEach(() => {
 });
 
 describe('Correspondent workspace', () => {
+  it('returns to correspondents with its directory filters intact', async () => {
+    renderWorkspace('/correspondents-home/1?q=Harbor&sort=name&group=category&category=category%3AFinancial&show=review&activityDate=2026-10-01&section=decision');
+
+    expect(await screen.findByRole('heading', { name: 'Harbor Bank' })).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Back to correspondents' })).toHaveAttribute(
+      'href',
+      '/correspondents-home?q=Harbor&sort=name&group=category&category=category%3AFinancial&show=review&activityDate=2026-10-01',
+    );
+  });
+
   it('distinguishes delayed KPI results, including a real zero, from loading and errors', async () => {
     let finishDocuments!: (value: unknown[]) => void;
     let finishSignals!: (value: unknown[]) => void;
@@ -159,7 +169,8 @@ describe('Correspondent workspace', () => {
     fireEvent.click(within(lifecycle).getByRole('button', { name: 'Preview impact' }));
     const preview = await within(lifecycle).findByLabelText('Decision impact preview');
     expect(within(preview).getByText(/2 currently eligible schedules will stop monitoring/)).toBeInTheDocument();
-    expect(within(preview).getByText(/One-time notice/).closest('li')).toHaveTextContent('One Off');
+    const oneOff = within(preview).getAllByRole('listitem').find((item) => item.textContent?.includes('One Off'));
+    expect(oneOff).toHaveTextContent('Checking');
     expect(mocks.setDisposition).not.toHaveBeenCalled();
     fireEvent.click(within(preview).getByRole('button', { name: 'Confirm decision' }));
     await waitFor(() => expect(mocks.setDisposition).toHaveBeenCalledWith(1, {
@@ -292,9 +303,9 @@ describe('Correspondent workspace', () => {
     expect(await screen.findByRole('button', { name: 'View Unassigned notice' })).toBeInTheDocument();
   });
 
-  it('shows matching series and schedule names once in each attention row', async () => {
+  it('shows the canonical series name once in each attention row', async () => {
     mocks.series.mockResolvedValue([{ ...series, schedule: { ...policies[0], name: 'Checking' }, schedule_review_required: true }]);
-    mocks.coverage.mockResolvedValue([{ ...occurrences[0], schedule_name: 'Checking' }]);
+    mocks.coverage.mockResolvedValue([{ ...occurrences[0], series_name: 'Checking' }]);
     renderWorkspace();
     const attention = await screen.findByRole('region', { name: 'Items needing attention' });
     const coverage = within(attention).getByRole('link', { name: 'Inspect coverage: Checking · 2026-10' });

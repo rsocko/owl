@@ -7,6 +7,7 @@ from threading import Barrier
 
 import pytest
 
+from doc_intelligence_hub.modules.document_sources.database import SourceDatabase
 from doc_intelligence_hub.modules.statements.correspondent_models import (
     Cadence,
     CalendarRule,
@@ -153,12 +154,18 @@ def test_correspondent_schema_migration_preserves_series_history(tmp_path) -> No
         }
         assert {
             "correspondent_profiles",
-            "document_expectations",
             "external_signal_sources",
             "external_signal_generations",
             "external_document_candidates",
             "external_candidate_expectations",
         } <= tables
+        assert "document_expectations" not in tables
+        assert (
+            conn.execute(
+                "SELECT type FROM sqlite_master WHERE name = 'document_expectations'"
+            ).fetchone()["type"]
+            == "view"
+        )
     finally:
         migrated.close()
 
@@ -203,18 +210,30 @@ def test_schema_v12_migrates_alerting_contract_without_inventing_calendar(tmp_pa
     conn.close()
 
     migrated = Database(path)
+    source_database = SourceDatabase(path, DEPLOYMENT_ID)
     try:
+        migrated.connect()
+        aliases = {
+            legacy_id: source_database.resolve_series_id(legacy_id)
+            for legacy_id in ("confirmed-recurring", "dismissed-recurring")
+        }
         expectations = {
             expectation.id: expectation
             for expectation in migrated.list_document_expectations(DEPLOYMENT_ID)
         }
 
-        assert expectations["confirmed-recurring"].importance == "routine"
-        assert expectations["confirmed-recurring"].monitoring_mode == "presence"
-        assert expectations["confirmed-recurring"].calendar_rule is None
-        assert expectations["dismissed-recurring"].monitoring_mode == "none"
-        assert migrated.connect().execute("SELECT version FROM schema_version").fetchone()[0] == 12
+        assert aliases["confirmed-recurring"] in expectations
+        assert aliases["dismissed-recurring"] in expectations
+        assert expectations[aliases["confirmed-recurring"]].importance == "routine"
+        assert expectations[aliases["confirmed-recurring"]].monitoring_mode == "presence"
+        assert expectations[aliases["confirmed-recurring"]].calendar_rule is None
+        assert expectations[aliases["dismissed-recurring"]].monitoring_mode == "none"
+        assert (
+            migrated.connect().execute("SELECT version FROM schema_version").fetchone()[0]
+            == SCHEMA_VERSION
+        )
     finally:
+        source_database.close()
         migrated.close()
 
 
@@ -949,7 +968,7 @@ def test_second_legacy_key_for_one_expectation_requires_review(tmp_path) -> None
         db.close()
 
 
-def test_series_merge_rebinds_expectation_and_preserves_override_history(tmp_path) -> None:
+def test_statement_series_removal_does_not_delete_series_owned_schedule(tmp_path) -> None:
     db = Database(str(tmp_path / "statements.db"))
     try:
         db.reconcile_correspondents(DEPLOYMENT_ID, [{"id": 42, "name": "Example Bank"}])
@@ -960,35 +979,14 @@ def test_series_merge_rebinds_expectation_and_preserves_override_history(tmp_pat
             DEPLOYMENT_ID, 42, _confirmed_statement("source")
         )
 
-        db.validate_expectations_for_series_merge(DEPLOYMENT_ID, "source", "target")
-        db.reconcile_expectations_for_series_merge(DEPLOYMENT_ID, "source", "target")
         db.delete_series("source")
 
-        assert (
-            db.get_document_expectation(DEPLOYMENT_ID, expectation.id).statement_series_id
-            == "target"
-        )
+        policy = db.get_document_expectation(DEPLOYMENT_ID, expectation.id)
+        assert policy is not None
+        assert policy.id == "source"
+        assert policy.statement_series_id == "source"
+        assert policy.status == "confirmed"
         assert db.get_series_overrides("source")[0]["id"] == "source-event"
-    finally:
-        db.close()
-
-
-def test_series_merge_policy_rejects_cross_correspondent_target(tmp_path) -> None:
-    db = Database(str(tmp_path / "statements.db"))
-    try:
-        db.reconcile_correspondents(
-            DEPLOYMENT_ID,
-            [
-                {"id": 42, "name": "Example Bank"},
-                {"id": 84, "name": "Other Bank"},
-            ],
-        )
-        db.create_series("source", "Checking", "Example Bank", correspondent_id=42)
-        db.create_series("target", "Savings", "Other Bank", correspondent_id=84)
-        db.create_document_expectation(DEPLOYMENT_ID, 42, _confirmed_statement("source"))
-
-        with pytest.raises(ValueError, match="another correspondent"):
-            db.validate_expectations_for_series_merge(DEPLOYMENT_ID, "source", "target")
     finally:
         db.close()
 

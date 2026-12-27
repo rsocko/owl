@@ -153,6 +153,9 @@ export default function CorrespondentWorkspace() {
     window.requestAnimationFrame(() => scrollToSection(id, 'smooth'));
   };
   const section = params.get('section');
+  const directoryParams = new URLSearchParams(params);
+  directoryParams.delete('section');
+  const directoryQuery = directoryParams.toString();
   useEffect(() => {
     if (loading || error || !loadedSourceId) return;
     if (section === 'decision') {
@@ -278,8 +281,8 @@ export default function CorrespondentWorkspace() {
   const renderOccurrence = (item: CoverageOccurrence) => {
     const linked = series.find((candidate) => candidate.id === item.series_id);
     const proposedDocument = currentDocuments.find((document) => document.id === item.pending_document_id);
-    const title = linked?.name ?? item.schedule_name;
-    const context = [linked && linked.name !== item.schedule_name ? item.schedule_name : null, item.period_key, item.pending_document_id != null ? `Pending proposal: Paperless #${item.pending_document_id}` : null].filter(Boolean).join(' · ');
+    const title = linked?.name ?? item.series_name;
+    const context = [linked && linked.name !== item.series_name ? item.series_name : null, item.period_key, item.pending_document_id != null ? `Pending proposal: Paperless #${item.pending_document_id}` : null].filter(Boolean).join(' · ');
     return <div key={item.id}><div className="correspondent-attention-line correspondent-attention-compact">
       <div className="correspondent-attention-copy"><strong>{title}</strong><small>{context}</small></div>
       <div className="correspondent-attention-end"><span className={`correspondents-status ${item.state}`}>{humanize(item.state)}</span><Link to={occurrenceLink(item)} aria-label={`Inspect coverage: ${title} · ${context}`}>Inspect coverage</Link></div>
@@ -348,7 +351,7 @@ export default function CorrespondentWorkspace() {
   ];
 
   return <div className="correspondents-page correspondent-detail">
-    <Link to="/correspondents-home">Back to correspondents</Link>
+    <Link to={`/correspondents-home${directoryQuery ? `?${directoryQuery}` : ''}`}>Back to correspondents</Link>
     <Status data={data} loading={loading} error={error} coverageError={coverageError} retry={retry} />
     {!loading && !error && data && !source ? <p role="alert" className="correspondents-notice">This correspondent was not found. Return to the directory to sync Paperless.</p> : null}
     {!loading && !error && source ? <>

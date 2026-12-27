@@ -20,8 +20,8 @@ const expectations = [
 ];
 const series = [{ id: 's1', source_correspondent_id: 1, name: 'Checking', discriminator: '4821', kind: 'statement', schedule: expectations[0] }];
 const occurrences = [
-  { id: 'o1', series_id: 's1', source_correspondent_id: 1, source_name: 'Harbor Bank', schedule_name: 'Monthly statement', state: 'missing', kind: 'statement', importance: 'routine', period_key: '2026-10', due_start: '2026-10-01', due_end: '2026-10-31' },
-  { id: 'o2', series_id: 's1', source_correspondent_id: 1, source_name: 'Harbor Bank', schedule_name: 'Monthly statement', state: 'fulfilled', kind: 'statement', importance: 'routine', period_key: '2026-09', due_start: '2026-09-01', due_end: '2026-09-30' },
+  { id: 'o1', series_id: 's1', source_correspondent_id: 1, source_name: 'Harbor Bank', series_name: 'Monthly statement', state: 'missing', kind: 'statement', importance: 'routine', period_key: '2026-10', due_start: '2026-10-01', due_end: '2026-10-31' },
+  { id: 'o2', series_id: 's1', source_correspondent_id: 1, source_name: 'Harbor Bank', series_name: 'Monthly statement', state: 'fulfilled', kind: 'statement', importance: 'routine', period_key: '2026-09', due_start: '2026-09-01', due_end: '2026-09-30' },
 ];
 beforeEach(() => {
   mocks.list.mockReset().mockResolvedValue(sources);
@@ -80,6 +80,19 @@ describe('Correspondents', () => {
     fireEvent.change(screen.getByLabelText('Category'), { target: { value: 'category:Financial' } });
     expect(screen.getByText('Harbor Bank')).toBeInTheDocument();
     expect(screen.queryByText('Water Works')).not.toBeInTheDocument();
+  });
+
+  it('keeps directory filters in the URL and carries them into the correspondent workspace', async () => {
+    render(<MemoryRouter initialEntries={['/correspondents-home?q=Harbor&sort=name&group=category&category=category%3AFinancial&show=review&activityDate=2026-10-01']}><Correspondents /></MemoryRouter>);
+
+    const correspondent = await screen.findByRole('link', { name: 'Harbor Bank' });
+    expect(screen.getByLabelText('Search correspondents or series')).toHaveValue('Harbor');
+    expect(screen.getByLabelText('Sort by')).toHaveValue('name');
+    expect(screen.getByLabelText('Group by')).toHaveValue('category');
+    expect(screen.getByLabelText('Category')).toHaveValue('category:Financial');
+    expect(screen.getByLabelText('Show correspondents')).toHaveValue('review');
+    expect(screen.getByLabelText('Evidence recorded on or after')).toHaveValue('2026-10-01');
+    expect(correspondent).toHaveAttribute('href', '/correspondents-home/1?q=Harbor&sort=name&group=category&category=category%3AFinancial&show=review&activityDate=2026-10-01');
   });
 
   it('keeps series settings reviewable and hides no-series-expected sources by default', async () => {
@@ -311,7 +324,8 @@ describe('Correspondents', () => {
     render(<MemoryRouter><Correspondents /></MemoryRouter>);
     expect(await screen.findByRole('link', { name: 'Checking' })).toHaveAttribute('href', '/coverage/series/checking%2Fa');
     expect(screen.getByRole('link', { name: 'Review series settings for Checking' })).toHaveAttribute('href', '/coverage/series/checking%2Fa/settings');
-    expect(screen.getByText(/Monthly statement ·/)).toHaveTextContent('Confirmed');
+    expect(screen.getByText('Checking')).toBeInTheDocument();
+    expect(screen.queryByText('Monthly statement')).not.toBeInTheDocument();
     expect(screen.queryByText('Standalone schedules / unavailable series')).not.toBeInTheDocument();
   });
 });

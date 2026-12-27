@@ -4,7 +4,6 @@ import {
   ArrowUp,
   Check,
   ChevronDown,
-  ChevronRight,
   FileText,
   Filter,
   FolderSearch,
@@ -26,9 +25,7 @@ import { accountSuffix, relationshipLabel } from '../lib/tyrionRelationships';
 import {
   formatDate,
   humanize,
-  seriesScheduleViews,
   sourceDocumentCount,
-  type DocumentExpectation,
   type DocumentSeries,
   type DocumentSource,
   type ExternalSignal,
@@ -56,8 +53,8 @@ const EMPTY_FILTERS: FilterState = {
 const DISPOSITIONS: Array<{ value: SourceDisposition; label: string; description: string }> = [
   {
     value: 'expectations_configured',
-    label: 'Expectations configured',
-    description: 'One or more confirmed document expectations intentionally exist.',
+    label: 'Series schedules configured',
+    description: 'One or more series have a confirmed schedule.',
   },
   {
     value: 'no_series_expected',
@@ -657,7 +654,7 @@ function AnalysisCandidate({
         {!target ? <label>Series name<input value={name} maxLength={200} disabled={busy}
           onChange={(event) => setName(event.target.value)} /></label> : (
           <div>
-            <p>Append to <strong>{target.name}</strong>; existing members and expectation policy stay unchanged.</p>
+            <p>Append to <strong>{target.name}</strong>; existing members and schedule settings stay unchanged.</p>
             {targetDocuments.length ? <SourceDocumentList documents={targetDocuments} onPreview={onPreview} /> : null}
           </div>
         )}
@@ -684,9 +681,8 @@ function AnalysisCandidate({
 function SourceEvidence({
   source,
   series,
-  expectations,
   signals,
-  onConfigure,
+  onStartSeriesSetup,
   onAnalyze,
   onCreateSeries,
   onDismissSeries,
@@ -699,9 +695,8 @@ function SourceEvidence({
 }: {
   source: DocumentSource;
   series: DocumentSeries[];
-  expectations: DocumentExpectation[];
   signals: ExternalSignal[];
-  onConfigure: (seriesId?: string, expectationId?: string, signalId?: string) => void;
+  onStartSeriesSetup: (signalId?: string) => void;
   onAnalyze: (signalId?: string) => void;
   onCreateSeries: (suggestion: SeriesAnalysisSuggestion, targetId?: string) => void;
   onDismissSeries: (suggestion: SeriesAnalysisSuggestion) => void;
@@ -724,8 +719,6 @@ function SourceEvidence({
     ...reviewedDocuments, ...(analysis?.documents ?? []),
   ].map((document) => [document.id, document])).values());
   const reviewAnalysis = analysis ? { ...analysis, documents: evidenceDocuments } : null;
-  const sourceExpectations = expectations.filter((item) => item.source_correspondent_id === source.correspondent_id);
-  const sourceLevelExpectations = sourceExpectations.filter((item) => !item.series_id);
   const linkedSignals = signals.filter((item) => item.relationship?.source_correspondent_id === source.correspondent_id);
   const documentCount = sourceDocumentCount(source.correspondent_id, series);
   const reviewedIds = new Set(sourceSeries.flatMap((item) => item.document_ids));
@@ -795,7 +788,7 @@ function SourceEvidence({
           <header>
             <div>
               <h3>Linked accounts and obligations</h3>
-              <p>Tyrion provides context only. A source link never creates or selects an expectation.</p>
+              <p>Tyrion provides context only. A source link never creates or selects a series.</p>
             </div>
           </header>
           {linkedSignals.length > 0 ? (
@@ -811,8 +804,8 @@ function SourceEvidence({
                     <Button onClick={() => onAnalyze(signal.id)}>
                       <FolderSearch /> Find historical docs
                     </Button>
-                    <Button variant="primary" onClick={() => onConfigure(undefined, undefined, signal.id)}>
-                      <Plus /> Set up expectation
+                    <Button variant="primary" onClick={() => onStartSeriesSetup(signal.id)}>
+                      <Plus /> Set up series
                     </Button>
                   </div>
                 </article>
@@ -832,31 +825,12 @@ function SourceEvidence({
               </Button>
               <Button
                 variant="primary"
-                onClick={() => onConfigure()}
+                onClick={() => onStartSeriesSetup()}
               >
-                <Plus /> Create expectation
+                <Plus /> Create series
               </Button>
             </div>
           </header>
-          {sourceLevelExpectations.length > 0 ? (
-            <div className="source-level-expectations">
-              <strong>Expectations without a reviewed series</strong>
-              {sourceLevelExpectations.map((expectation) => (
-                <article key={expectation.id}>
-                  <div>
-                    <span>{humanize(expectation.kind)} · {humanize(expectation.expectation_mode)}</span>
-                    <h4>{expectation.name}</h4>
-                    <p>{expectation.status === 'confirmed'
-                      ? 'Active source-defined policy. Attach a reviewed series when matching documents are identified.'
-                      : 'Draft policy. Confirm it when the schedule and recognition rules are ready.'}</p>
-                  </div>
-                  <Button variant={expectation.status === 'confirmed' ? 'default' : 'primary'} onClick={() => onConfigure(undefined, expectation.id)}>
-                    {expectation.status === 'confirmed' ? 'Review expectation' : 'Continue setup'} <ChevronRight />
-                  </Button>
-                </article>
-              ))}
-            </div>
-          ) : null}
           {analysis && reviewAnalysis ? (
             <div className="source-analysis-results" role="status">
               <div className="source-analysis-summary">
@@ -865,7 +839,7 @@ function SourceEvidence({
                   <strong>{candidateSuggestions.length} candidate series found</strong>
                   <small>
                     Analyzed {analysis.observed_summary.document_count} Paperless {analysis.observed_summary.document_count === 1 ? 'document' : 'documents'}
-                    {analysis.signal_label ? ` for ${analysis.signal_label}` : ''}. Confirming creates membership only, never an expectation.
+                    {analysis.signal_label ? ` for ${analysis.signal_label}` : ''}. Confirming creates membership only, never a schedule.
                   </small>
                 </span>
               </div>
@@ -918,7 +892,6 @@ function SourceEvidence({
               {evidenceLoading ? <p role="status">Loading reviewed document evidence…</p> : null}
               {evidenceError ? <p role="alert">{evidenceError}</p> : null}
               {sourceSeries.map((item) => {
-                const policies = sourceExpectations.filter((candidate) => candidate.series_id === item.id);
                 const samples = item.document_ids.slice(0, 4).flatMap((id) => {
                   const document = evidenceDocuments.find((document) => document.id === id);
                   return document ? [document] : [];
@@ -931,8 +904,8 @@ function SourceEvidence({
                         <h4>{item.name}</h4>
                         <p>{item.document_ids.length} reviewed {item.document_ids.length === 1 ? 'document' : 'documents'}{item.discriminator ? ` · ${item.discriminator}` : ''}</p>
                       </div>
-                      <span className={`source-series-status ${policies.some((policy) => policy.status === 'confirmed') ? 'confirmed' : ''}`}>
-                        {policies.length ? `${policies.length} ${policies.length === 1 ? 'schedule' : 'schedules'}` : 'Needs policy'}
+                      <span className={`source-series-status ${item.schedule?.status === 'confirmed' ? 'confirmed' : ''}`}>
+                        {item.schedule ? `${humanize(item.schedule.status)} schedule` : 'No schedule'}
                       </span>
                     </div>
                     <div className="source-document-strip" aria-label={`Representative Paperless evidence for ${item.name}`}>
@@ -941,16 +914,12 @@ function SourceEvidence({
                         ? <p role="alert">Some reviewed documents are unavailable in this source. Check membership or Paperless.</p> : null}
                     </div>
                     <footer>
-                      <span>Series revisions do not rewrite expectation policy.</span>
+                      <span>Documents and schedule settings belong to this series.</span>
                       <div className="source-series-footer-actions">
                         <Link to={`/coverage/series/${item.id}`}>Edit membership</Link>
-                        {policies.length ? policies.map((policy) => (
-                          <Button key={policy.id} onClick={() => onConfigure(item.id, policy.id)}>
-                            Review {policy.name} ({humanize(policy.status)}) <ChevronRight />
-                          </Button>
-                        )) : <Button variant="primary" onClick={() => onConfigure(item.id)}>
-                          Configure expectation <ChevronRight />
-                        </Button>}
+                        <Link to={`/coverage/series/${item.id}/settings`}>
+                          {item.schedule ? 'Series settings' : 'Configure schedule'}
+                        </Link>
                       </div>
                     </footer>
                   </article>
@@ -984,12 +953,12 @@ function SourceEvidence({
 
 function DispositionPanel({
   source,
-  expectationCount,
+  scheduleCount,
   onSave,
   saving,
 }: {
   source: DocumentSource;
-  expectationCount: number;
+  scheduleCount: number;
   onSave: (disposition: SourceDisposition, revisitDate: string, notes: string) => Promise<void>;
   saving: boolean;
 }) {
@@ -997,7 +966,7 @@ function DispositionPanel({
   const [revisitDate, setRevisitDate] = useState(source.waiting_revisit_date ?? '');
   const [notes, setNotes] = useState(source.notes ?? '');
 
-  const configuredInvalid = disposition === 'expectations_configured' && expectationCount === 0;
+  const configuredInvalid = disposition === 'expectations_configured' && scheduleCount === 0;
   const waitingInvalid = disposition === 'waiting_for_history' && !revisitDate;
 
   return (
@@ -1036,7 +1005,7 @@ function DispositionPanel({
         Review note
         <textarea rows={4} value={notes} onChange={(event) => setNotes(event.target.value)} placeholder="Record the evidence behind this durable decision." />
       </label>
-      {configuredInvalid ? <p className="source-form-error" role="alert">Confirm at least one expectation before marking this source configured.</p> : null}
+      {configuredInvalid ? <p className="source-form-error" role="alert">Confirm a schedule on at least one series before marking this source configured.</p> : null}
       {waitingInvalid ? <p className="source-form-error" role="alert">Choose a revisit date before waiting for more history.</p> : null}
       <Button
         variant="primary"
@@ -1148,7 +1117,7 @@ export function SignalWorkspace({
           <h3>Relationship invariant</h3>
           <div className="source-invariant">
             <Link2 />
-            <p><strong>Accounts are not payees.</strong> A financial account can be linked to a Paperless correspondent only after review. A correspondent link does not create or change a series, expectation, or monitoring policy.</p>
+            <p><strong>Accounts are not payees.</strong> A financial account can be linked to a Paperless correspondent only after review. A correspondent link does not create or change a series schedule or monitoring policy.</p>
           </div>
           <p className="signal-activity-note">Payment and completed-action activity is not included in this Tyrion signal feed.</p>
         </section>
@@ -1160,7 +1129,7 @@ export function SignalWorkspace({
             <Link2 /><span><strong>Link document relationship</strong><small>{scopedSourceId ? 'Optionally link existing series for this correspondent.' : 'Choose a correspondent and optionally one or more existing series.'}</small></span>
           </button>
           <button type="button" aria-pressed={resolution === 'not_expected'} className={resolution === 'not_expected' ? 'active' : ''} onClick={() => setResolution('not_expected')}>
-            <Unlink /><span><strong>No document relationship</strong><small>{scopedSourceId ? 'Save a decision for this signal only, not the whole correspondent.' : 'Resolve this signal without creating an expectation.'}</small></span>
+            <Unlink /><span><strong>No document relationship</strong><small>{scopedSourceId ? 'Save a decision for this signal only, not the whole correspondent.' : 'Resolve this signal without creating a series.'}</small></span>
           </button>
           <button type="button" aria-pressed={resolution === 'deferred'} className={resolution === 'deferred' ? 'active' : ''} onClick={() => setResolution('deferred')}>
             <LoaderCircle /><span><strong>Defer</strong><small>Keep the evidence unresolved until a chosen date.</small></span>
@@ -1186,7 +1155,7 @@ export function SignalWorkspace({
             </fieldset>
             <div className="source-invariant compact">
               <Check />
-              <p>This saves only the selected relationship links. Existing series and expectation policies are not edited, created, or enabled.</p>
+              <p>This saves only the selected relationship links. Existing series and schedules are not edited, created, or enabled.</p>
             </div>
           </>
         ) : null}
@@ -1225,7 +1194,6 @@ export default function DocumentSources({ initialMode = 'review' }: { initialMod
   const [signalFilter, setSignalFilter] = useState('open');
   const [sources, setSources] = useState<DocumentSource[]>([]);
   const [series, setSeries] = useState<DocumentSeries[]>([]);
-  const [expectations, setExpectations] = useState<DocumentExpectation[]>([]);
   const [signals, setSignals] = useState<ExternalSignal[]>([]);
   const [selectedSourceId, setSelectedSourceId] = useState<number | null>(routeSourceId);
   const [selectedSignalId, setSelectedSignalId] = useState<string | null>(null);
@@ -1256,7 +1224,6 @@ export default function DocumentSources({ initialMode = 'review' }: { initialMod
       ]);
       setSources(sourceData);
       setSeries(seriesData);
-      setExpectations(seriesScheduleViews(seriesData));
       setSignals(signalData);
       const requested = routeSourceId && sourceData.some((source) => source.correspondent_id === routeSourceId) ? routeSourceId : null;
       const fallback = sourceData.find((source) => source.review_state === 'needs_review')?.correspondent_id ?? sourceData[0]?.correspondent_id ?? null;
@@ -1277,8 +1244,8 @@ export default function DocumentSources({ initialMode = 'review' }: { initialMod
 
   const selectedSource = sources.find((source) => source.correspondent_id === selectedSourceId) ?? null;
   const selectedSignal = signals.find((signal) => signal.id === selectedSignalId) ?? null;
-  const confirmedExpectationCount = expectations.filter(
-    (item) => item.source_correspondent_id === selectedSourceId && item.status === 'confirmed',
+  const confirmedScheduleCount = series.filter(
+    (item) => item.source_correspondent_id === selectedSourceId && item.schedule?.status === 'confirmed',
   ).length;
 
   useEffect(() => {
@@ -1346,8 +1313,8 @@ export default function DocumentSources({ initialMode = 'review' }: { initialMod
         })).filter((item) => item.document_ids.length > 0),
       } : current);
       setTitleHandoff(targetId ? { sourceId: selectedSource.correspondent_id, seriesId: created.id, message: created.title_addition?.message ?? 'Titles were not changed.' } : null);
-      setToast(targetId ? `Documents added to ${created.name}. Existing membership and expectation policy were preserved.`
-        : `${created.name} confirmed as a reviewed series. You can now create its expectation.`);
+      setToast(targetId ? `Documents added to ${created.name}. Existing membership and schedule settings were preserved.`
+        : `${created.name} confirmed as a reviewed series. Configure its optional schedule in Series settings.`);
     } catch (createError) {
       setToast(errorMessage(createError), 'error');
     } finally {
@@ -1444,7 +1411,7 @@ export default function DocumentSources({ initialMode = 'review' }: { initialMod
     try {
       const relationship = await endpoints.documentSources.setExternalSignalRelationship(selectedSignal.id, body);
       setSignals((current) => current.map((signal) => signal.id === selectedSignal.id ? { ...signal, relationship } : signal));
-      setToast('Relationship review saved. No series or expectation policy was created or enabled.');
+      setToast('Relationship review saved. No series or schedule was created or enabled.');
       const next = signals.find((signal) => signal.active && signal.id !== selectedSignal.id && ['unresolved', 'deferred'].includes(signal.relationship?.resolution ?? 'unresolved'));
       if (next) setSelectedSignalId(next.id);
     } catch (saveError) {
@@ -1493,14 +1460,11 @@ export default function DocumentSources({ initialMode = 'review' }: { initialMod
             <SourceEvidence
               source={selectedSource}
               series={series}
-              expectations={expectations}
               signals={signals}
-              onConfigure={(seriesId, expectationId, signalId) => {
+              onStartSeriesSetup={(signalId) => {
                 const query = new URLSearchParams();
-                if (seriesId) query.set('series', seriesId);
-                if (expectationId) query.set('expectation', expectationId);
                 if (signalId) query.set('signal', signalId);
-                navigate(`/sources/${selectedSource.correspondent_id}/expectations/new${query.size ? `?${query}` : ''}`);
+                navigate(`/sources/${selectedSource.correspondent_id}/series/new${query.size ? `?${query}` : ''}`);
               }}
               onAnalyze={(signalId) => void analyzeSelectedSource(signalId)}
               onCreateSeries={(suggestion, targetId) => void createSeriesFromSuggestion(suggestion, targetId)}
@@ -1518,7 +1482,7 @@ export default function DocumentSources({ initialMode = 'review' }: { initialMod
             <DispositionPanel
               key={selectedSource.correspondent_id}
               source={selectedSource}
-              expectationCount={confirmedExpectationCount}
+              scheduleCount={confirmedScheduleCount}
               onSave={saveDisposition}
               saving={saving}
             />

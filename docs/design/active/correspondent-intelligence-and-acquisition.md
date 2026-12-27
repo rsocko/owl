@@ -15,9 +15,10 @@ sidebar_position: 6
 > is authoritative for workspace structure, source dispositions, route intent,
 > external-signal presentation, and replacement of the prior Correspondent
 > Review and statement-only monitoring surfaces. This document remains
-> authoritative for detailed expectation, policy-preview, acquisition, and
-> Tyrion projection contracts unless the newer design explicitly supersedes a
-> point.
+> reference for acquisition strategy and Tyrion projections only where they do
+> not conflict with series-owned schedule policy. Its separate Document
+> Expectations model and related persistence, route, and identity contracts are
+> superseded by the newer design.
 
 ## Decision
 
@@ -25,10 +26,10 @@ OWL will add an advisory correspondent-review layer around Paperless:
 
 1. an OWL-local **Document Source profile**, anchored to a Paperless
    correspondent, records reviewed policy and observations;
-2. each profile can own multiple **Document Expectations** for distinct accounts,
-   document kinds, or series;
+2. each reviewed document series can own one optional schedule policy; the
+   series name is canonical;
 3. Paperless history and optional Tyrion signals produce suggestions, not policy;
-4. users explicitly confirm expectations and apply proposed Paperless metadata changes;
+4. users explicitly confirm series policy and apply proposed Paperless metadata changes;
 5. Paperless remains the document archive and normal metadata editor;
 6. Tyrion/Monarch remains authoritative for financial accounts and recurring obligations;
 7. acquisition uses Paperless mail ingestion and direct email/API connectors first; and
@@ -519,9 +520,9 @@ the workflow depends on cross-document and cross-system evidence.
 
 ### Policy preview contract
 
-`POST /api/statements/document-expectations/{expectation_id}/policy-preview` evaluates only a
-confirmed expectation. It reads current Paperless metadata and returns deterministic findings;
-it does not update Paperless or persist evaluation state.
+`POST /api/series/{series_id}/schedule/policy-preview` evaluates the confirmed schedule
+policy owned by that series. It reads current Paperless metadata and returns deterministic
+findings; it does not update Paperless or persist evaluation state.
 
 Each finding contains a stable `preview_id` and an apply-ready `operation`:
 
@@ -542,29 +543,27 @@ longer matches `expected`.
 
 ### Policy apply and undo contract
 
-`POST /api/statements/document-expectations/{expectation_id}/policy-apply` accepts a reason and
-one or more user-selected `{preview_id, operation}` pairs from the preview response. OWL verifies
-the deployment-authenticated stable operation identifier, expectation, and complete current Paperless metadata before
+`POST /api/series/{series_id}/schedule/policy-apply` accepts a reason and one or more
+user-selected `{preview_id, operation}` pairs from the preview response. OWL verifies the
+deployment-authenticated stable operation identifier, series policy, and complete current Paperless metadata before
 passing the sparse patch unchanged to the shared Paperless client. Results are returned per
 document, so one stale, invalid, or failed operation does not hide sibling outcomes.
 
 Each successful patch creates a bounded `paperless_policy_correction` event with actor,
-expectation, reason, Paperless document ID, redacted old/new display values, integrity digests,
+series policy, reason, Paperless document ID, redacted old/new display values, integrity digests,
 and only the tag/type identifiers required for conflict-aware undo. Exact title values are not
-persisted in the audit record. `POST /api/statements/policy-corrections/{event_id}/undo` therefore
-requires the original preview operation, verifies it against the audit digests, and restores only
-the fields and tag deltas changed by that operation. It rejects later edits to policy-managed
-values while preserving unrelated tags added after apply. Neither endpoint schedules or silently
-enforces future corrections.
+persisted in the audit record. `POST
+/api/series/{series_id}/schedule/policy-corrections/{event_id}/undo` therefore requires the
+original preview operation, verifies it against the audit digests, and restores only the fields
+and tag deltas changed by that operation. It rejects later edits to policy-managed values while
+preserving unrelated tags added after apply. Neither endpoint schedules or silently enforces
+future corrections.
 
-Confirmed non-statement expectations persist the exact Paperless document IDs from the reviewed
-analysis group. Preview evaluation uses that durable membership rather than reclassifying by
-current title or document type, so one expectation cannot propose patches for a sibling group.
-Statement expectations continue to use `StatementSeries` membership as their authoritative
-scope. Confirming any other applicable expectation requires non-empty durable membership.
-During schema migration, legacy confirmed non-statement expectations without that membership
-return to `suggested` for explicit re-analysis and review rather than remaining falsely
-confirmed but unevaluable.
+Schedule policy is stored on its owning document series. Policy previews use that series'
+reviewed membership rather than reclassifying documents by their current title or document type,
+so a policy cannot propose changes for a sibling series. Legacy expectation records migrate
+their policy and document membership into series-owned schedules; there is no independent
+expectation record.
 
 ## Acquisition strategy
 

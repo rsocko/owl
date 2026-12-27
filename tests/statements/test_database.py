@@ -104,6 +104,13 @@ def test_database_creates_schema(tmp_path) -> None:
         assert "recommendation_runs" in table_names
         assert "recommendations" in table_names
         assert "schema_version" in table_names
+        assert "document_expectations" not in table_names
+        assert (
+            conn.execute(
+                "SELECT type FROM sqlite_master WHERE name = 'document_expectations'"
+            ).fetchone()["type"]
+            == "view"
+        )
     finally:
         db.close()
 

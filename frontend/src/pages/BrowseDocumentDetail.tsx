@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useContext, useEffect, useRef, useState } from 'react';
 import { ChevronLeft, ChevronRight, TriangleAlert } from 'lucide-react';
 import { Link, useLocation, useNavigate, useParams } from 'react-router-dom';
 import DocumentWorkspaceDocumentView from '../components/document-workspace/DocumentWorkspaceDocumentView';
@@ -10,6 +10,7 @@ import DocumentActionsTab from '../components/document-workspace/tabs/DocumentAc
 import DocumentOcrTab from '../components/document-workspace/tabs/DocumentOcrTab';
 import DocumentRelatedTab from '../components/document-workspace/tabs/DocumentRelatedTab';
 import DocumentRelationshipsPanel from '../components/DocumentRelationshipsPanel';
+import { WorkspaceNavigationContext } from '../components/document-workspace/WorkspaceNavigationGuard';
 import DocumentNotesHistory from '../components/DocumentNotesHistory';
 import { ErrorState, SkeletonLoader } from '../components/ui';
 import { useOcrSummary } from '../hooks/useOcrSummary';
@@ -40,6 +41,7 @@ export function BrowseDocument({ documentId, embedded = false, onDirtyChange, na
 }) {
   const location = useLocation();
   const navigate = useNavigate();
+  const workspaceNavigation = useContext(WorkspaceNavigationContext);
   const [core, setCore] = useState<IntakeCore | null>(null);
   const [actions, setActions] = useState<DocumentAction[]>([]);
   const [selectedAction, setSelectedAction] = useState<number | null>(null);
@@ -153,7 +155,9 @@ export function BrowseDocument({ documentId, embedded = false, onDirtyChange, na
     if (dirtyRef.current || navigationBusy || !browsePage || index < 0) return;
     const adjacent = browsePage.results[index + direction];
     if (adjacent) {
-      void navigate(`/document-views/${adjacent.id}${search}`);
+      const destination = `/document-views/${adjacent.id}${search}`;
+      workspaceNavigation?.approveNavigation(destination);
+      void navigate(destination);
       return;
     }
     const targetPage = direction === -1 ? pageNumber - 1 : browsePage.next_page;
@@ -169,7 +173,11 @@ export function BrowseDocument({ documentId, embedded = false, onDirtyChange, na
         if (active.current) setNavigationError({ kind: 'empty-page' });
         return;
       }
-      if (active.current && !dirtyRef.current) void navigate(`/document-views/${target.id}?${params.toString()}`);
+      if (active.current && !dirtyRef.current) {
+        const destination = `/document-views/${target.id}?${params.toString()}`;
+        workspaceNavigation?.approveNavigation(destination);
+        void navigate(destination);
+      }
     } catch (reason) {
       if (active.current) setNavigationError({ kind: 'failed', message: errorMessage(reason), direction });
     } finally {

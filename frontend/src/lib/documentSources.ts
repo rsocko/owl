@@ -280,7 +280,7 @@ export interface DocumentExpectation {
 }
 
 export type SeriesSchedule = Omit<DocumentExpectation,
-  'id' | 'series_id' | 'source_correspondent_id' | 'kind' | 'updated_at' | 'schedule_review_required'>;
+  'id' | 'series_id' | 'source_correspondent_id' | 'name' | 'kind' | 'updated_at' | 'schedule_review_required'>;
 
 export function seriesScheduleViews(series: DocumentSeries[]): DocumentExpectation[] {
   return series.flatMap((item) => item.schedule ? [{
@@ -288,6 +288,7 @@ export function seriesScheduleViews(series: DocumentSeries[]): DocumentExpectati
     id: item.id,
     series_id: item.id,
     source_correspondent_id: item.source_correspondent_id,
+    name: item.name,
     kind: item.kind,
     updated_at: item.schedule_updated_at ?? undefined,
     schedule_review_required: item.schedule_review_required,
@@ -332,7 +333,7 @@ export interface CoverageOccurrence {
   series_id: string;
   source_correspondent_id: number;
   source_name: string;
-  schedule_name: string;
+  series_name: string;
   kind: DocumentKind;
   period_key: string;
   due_start: string;
