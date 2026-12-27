@@ -53,6 +53,33 @@ it('keeps the suggestion visible when dismissal fails', async () => {
   expect(screen.getByRole('button', { name: 'Dismiss October 2026 suggestion' })).toBeEnabled();
 });
 
+it('suggests and dismisses the calendar quarter containing the document date without confirming it', async () => {
+  periods.mockResolvedValue([
+    { id: 'q1', period_key: '2026-Q1', series_name: 'Quarterly', due_end: '2026-02-15', state: 'missing', period_document_ids: [] },
+    { id: 'q2', period_key: '2026-Q2', series_name: 'Quarterly', due_end: '2026-05-15', state: 'missing', period_document_ids: [] },
+  ]);
+  const { unmount } = render(<SeriesPeriodReview documentId={1} documentDate="2026-03-31" seriesId="s1" quarterlyDateSuggestion preselectSuggestion onCompare={() => {}} />);
+  expect(await screen.findByRole('radio', { name: /2026-Q1/ })).toBeChecked();
+  expect(screen.getByRole('radio', { name: /2026-Q2/ })).not.toBeChecked();
+  expect(confirm).not.toHaveBeenCalled();
+  fireEvent.click(await screen.findByRole('button', { name: 'Dismiss 2026-Q1 suggestion' }));
+  expect(dismiss).toHaveBeenCalledWith('s1', 1, '2026-Q1');
+  unmount();
+  assignments.mockResolvedValue([{ document_id: 1, is_member: true, legacy_period: null, confirmed: [], candidates: [], pending: [], dismissed_period_suggestions: ['2026-Q1'] }]);
+  render(<SeriesPeriodReview documentId={1} documentDate="2026-03-31" seriesId="s1" quarterlyDateSuggestion preselectSuggestion onCompare={() => {}} />);
+  const choice = await screen.findByRole('radio', { name: /2026-Q1/ });
+  await waitFor(() => expect(assignments).toHaveBeenCalledTimes(2));
+  expect(choice).not.toBeChecked();
+  expect(screen.queryByRole('button', { name: 'Dismiss 2026-Q1 suggestion' })).not.toBeInTheDocument();
+});
+
+it('does not suggest an unavailable or review-required quarter', async () => {
+  periods.mockResolvedValue([{ id: 'q1', period_key: '2026-Q1', series_name: 'Quarterly', due_end: '2026-02-15', state: 'missing', period_document_ids: [], schedule_review_required: true }]);
+  render(<SeriesPeriodReview documentId={1} documentDate="2026-03-31" seriesId="s1" quarterlyDateSuggestion onCompare={() => {}} />);
+  await screen.findByRole('radio', { name: /2026-Q1/ });
+  expect(screen.queryByText('Date suggestion')).not.toBeInTheDocument();
+});
+
 async function confirmDocuments(..._ids: number[]) {
   await screen.findByRole('button', { name: 'Confirm period match' });
 }

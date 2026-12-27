@@ -631,6 +631,25 @@ describe('DocumentSeriesDetail', () => {
     expect(mocks.seriesAssignments).toHaveBeenCalledTimes(2);
   });
 
+  it('suggests the calendar quarter containing a member date', async () => {
+    const original = await mocks.series();
+    mocks.series.mockResolvedValue([{ ...original[0], schedule: { status: 'confirmed', monitoring_mode: 'presence', cadence: { frequency: 'quarterly', anchor: { version: 1, month: 2 } } } }, original[1]]);
+    mocks.seriesAssignments.mockResolvedValue([
+      { document_id: 1, is_member: true, legacy_period: null, confirmed: [], candidates: [], pending: [] },
+    ]);
+    mocks.periods.mockResolvedValue([
+      { id: 'period-q1', period_key: '2026-Q1', series_name: 'Quarterly', due_start: '2026-02-01', due_end: '2026-02-15', state: 'missing', fulfilled_document_id: null, period_document_ids: [] },
+    ]);
+    render(<MemoryRouter initialEntries={['/coverage/series/series-a']}><Routes>
+      <Route path="/coverage/series/:seriesId" element={<DocumentSeriesDetail />} />
+    </Routes></MemoryRouter>);
+    const rows = await screen.findByRole('list', { name: 'Period details' });
+    fireEvent.click(await within(rows).findByRole('button', { name: 'Review suggestion for January checking statement, document 1' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Match document to period' });
+    expect(await within(dialog).findByRole('radio', { name: /2026-Q1/ })).toBeChecked();
+    expect(mocks.confirmPeriod).not.toHaveBeenCalled();
+  });
+
   it('dismisses one date suggestion without hiding another or assigning either document', async () => {
     const original = await mocks.series();
     mocks.series.mockResolvedValue([{ ...original[0], schedule: { status: 'confirmed', cadence: { frequency: 'monthly' } } }, original[1]]);

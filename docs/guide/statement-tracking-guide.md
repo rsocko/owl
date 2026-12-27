@@ -116,9 +116,11 @@ curl -X PUT http://service-005.example.invalid/api/statements/providers/chase-vi
 
 Adding a document to a series does not assign it to a period. On the Series
 page, use **Review unassigned members**, or inspect a period and choose a
-series member. For monthly schedules, OWL also shows a possible period based
-on the document date; this is only a hint, not proof of the covered dates or
-an assignment. No background scan is required to show these hints.
+series member. For monthly and anchored quarterly schedules, OWL also suggests
+the month or calendar quarter containing the document date. Quarterly labels
+use calendar quarters (Q1 is January–March), independently of the due month.
+This is only a hint, not proof of the covered dates or an assignment. No
+background scan is required to show these hints.
 
 The timeline compares the document date with the expected arrival window; this
 does not establish which dates the document covers. It also shows the stored

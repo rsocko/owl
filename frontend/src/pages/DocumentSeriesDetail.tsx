@@ -9,6 +9,7 @@ import DocumentComparisonDialog from '../components/document-workspace/DocumentC
 import SeriesPeriodReview from '../components/document-workspace/SeriesPeriodReview';
 import SeriesTitlePreview from '../components/SeriesTitlePreview';
 import { endpoints } from '../lib/api';
+import { documentDatePeriod } from '../lib/documentDatePeriod';
 import { useOcrIndicators } from '../hooks/useOcrIndicators';
 import { formatDate, humanize, seriesScheduleViews, type AcquisitionSource, type CoveragePeriodReview, type DocumentSeries, type SeriesDocumentAssignment, type SourceDocument } from '../lib/documentSources';
 import '../styles/document-coverage.css';
@@ -71,13 +72,12 @@ function periodMonth(periodKey: string) {
 }
 
 function possibleDocumentMonth(document: SourceDocument, assignment: SeriesDocumentAssignment, series: DocumentSeries): string | null {
-  if (series.migration_review_required || series.schedule?.status !== 'confirmed' || series.schedule.monitoring_mode === 'none' || series.schedule.cadence?.frequency !== 'monthly'
+  const cadence = series.schedule?.cadence;
+  if (series.migration_review_required || series.schedule_review_required || series.schedule?.status !== 'confirmed' || series.schedule.monitoring_mode === 'none'
+      || (cadence?.frequency !== 'monthly' && (cadence?.frequency !== 'quarterly' || !cadence.anchor || series.schedule.calendar_rule))
       || assignment.legacy_period || assignment.confirmed.length || assignment.candidates.length || assignment.pending.length) return null;
-  const date = document.created?.slice(0, 10);
-  if (!date || !/^\d{4}-\d{2}-\d{2}$/.test(date)) return null;
-  const parsed = new Date(`${date}T00:00:00Z`);
-  return !Number.isNaN(parsed.valueOf()) && parsed.toISOString().slice(0, 10) === date
-    && !assignment.dismissed_period_suggestions?.includes(date.slice(0, 7)) ? date.slice(0, 7) : null;
+  const period = documentDatePeriod(document.created, cadence.frequency);
+  return period && !assignment.dismissed_period_suggestions?.includes(period) ? period : null;
 }
 
 function DocumentDateEvidence({ document, period }: { document: SourceDocument; period: CoveragePeriodReview }) {
@@ -315,12 +315,13 @@ function PeriodDetailsDialog({
   );
 }
 
-function MemberPeriodDialog({ document: sourceDocument, documents, seriesId, period, showDateSuggestion, dismissedPeriods, onClose, onConfirmed, onDismissed, onCompare }: {
+function MemberPeriodDialog({ document: sourceDocument, documents, seriesId, period, showDateSuggestion, quarterlyDateSuggestion, dismissedPeriods, onClose, onConfirmed, onDismissed, onCompare }: {
   document: SourceDocument;
   documents: SourceDocument[];
   seriesId: string;
   period?: { id: string; key: string };
   showDateSuggestion: boolean;
+  quarterlyDateSuggestion: boolean;
   dismissedPeriods: string[];
   onClose: () => void;
   onConfirmed: () => void;
@@ -347,7 +348,7 @@ function MemberPeriodDialog({ document: sourceDocument, documents, seriesId, per
     <div className="series-period-dialog-content">
       <SeriesPeriodReview documentId={sourceDocument.id} documentDate={sourceDocument.created} sourceDocument={sourceDocument} relatedDocuments={documents}
         onPreview={() => setPreviewOpen(true)} seriesId={seriesId} initialPeriodId={period?.id} initialPeriodKey={period?.key}
-        showDateSuggestion={allowDateSuggestion} preselectSuggestion={allowDateSuggestion} dismissedPeriods={dismissedPeriods} onConfirmed={onConfirmed} onDismissed={onDismissed} onCompare={onCompare} />
+        showDateSuggestion={allowDateSuggestion} quarterlyDateSuggestion={quarterlyDateSuggestion} preselectSuggestion={allowDateSuggestion} dismissedPeriods={dismissedPeriods} onConfirmed={onConfirmed} onDismissed={onDismissed} onCompare={onCompare} />
     </div>
     {previewOpen ? <DocumentViewerModal documentId={sourceDocument.id} title={sourceDocument.title}
       showMonarchDelivery={false} preserveContext onClose={() => setPreviewOpen(false)} /> : null}
@@ -1155,6 +1156,7 @@ export default function DocumentSeriesDetail() {
         onAssign={(document, period) => { setDetailPeriod(null); setReviewDocument({ document, period: { id: period.id, key: period.period_key } }); }}
         onChanged={(notice) => { setDetailPeriod(null); setToast(notice); setPeriodRevision((value) => value + 1); }} /> : null}
       {reviewDocument ? <MemberPeriodDialog key={`${reviewDocument.document.id}:${reviewDocument.period?.id ?? ''}`} document={reviewDocument.document} documents={documents} seriesId={seriesId} period={reviewDocument.period}
+        quarterlyDateSuggestion={series.schedule?.cadence?.frequency === 'quarterly' && !!series.schedule.cadence.anchor && !series.schedule.calendar_rule && !series.schedule_review_required}
         showDateSuggestion={Boolean(series && assignments?.some((assignment) => assignment.document_id === reviewDocument.document.id
           && possibleDocumentMonth(reviewDocument.document, assignment, series)))}
         dismissedPeriods={assignments?.find((assignment) => assignment.document_id === reviewDocument.document.id)?.dismissed_period_suggestions ?? []}
