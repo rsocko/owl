@@ -25,10 +25,10 @@ function BrandIcon({ url, color }: { url: string; color?: string }) {
   </span>;
 }
 
-export function CorrespondentIcon({ value, correspondentId, revision }: { value?: string | null; correspondentId?: number; revision?: string }) {
-  if (value === 'upload' && correspondentId) return <span className="correspondent-icon" aria-hidden="true">
+export function CorrespondentIcon({ value, correspondentId, revision, imageUrl }: { value?: string | null; correspondentId?: number; revision?: string; imageUrl?: string }) {
+  if (value === 'upload' && (correspondentId || imageUrl)) return <span className="correspondent-icon" aria-hidden="true">
     <img className="correspondent-uploaded-icon"
-      src={`/api/sources/${correspondentId}/custom-icon?revision=${encodeURIComponent(revision ?? '')}`} alt="" />
+      src={`${imageUrl ?? `/api/sources/${correspondentId}/custom-icon`}?revision=${encodeURIComponent(revision ?? '')}`} alt="" />
   </span>;
   const { icon, color } = splitIcon(value);
   const parsed = parseIconValue(icon);
