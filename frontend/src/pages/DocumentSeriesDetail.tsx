@@ -127,6 +127,19 @@ function DocumentTags({ document, tags }: { document: SourceDocument; tags: Cata
   })}</div>;
 }
 
+function DocumentTitle({ document, id, loading, failed }: {
+  document: SourceDocument | undefined;
+  id: number;
+  loading: boolean;
+  failed: boolean;
+}) {
+  if (document) return <strong>{document.title}</strong>;
+  if (loading) return <span className="series-document-title-loading" role="status" aria-label={`Loading document #${id}`}>
+    <span className="skeleton-line" aria-hidden="true" />
+  </span>;
+  return <strong>Document #{id} {failed ? 'unavailable' : 'not found in this source'}</strong>;
+}
+
 function TitleReviewDialog({ schedules, seriesName, documents, memberCount, onPreview, onApplied, onClose }: {
   schedules: ReturnType<typeof seriesScheduleViews>;
   seriesName: string;
@@ -176,13 +189,15 @@ function groupPeriods(periods: CoveragePeriodReview[], matches: (period: Coverag
 }
 
 function PeriodDetailsDialog({
-  period, seriesName, migrationReviewRequired, acquisitionSource, documents, members, suggestions, onClose, onPreview, onCompare, onAssign, onChanged,
+  period, seriesName, migrationReviewRequired, acquisitionSource, documents, documentsLoading, documentsFailed, members, suggestions, onClose, onPreview, onCompare, onAssign, onChanged,
 }: {
   period: CoveragePeriodReview;
   seriesName: string;
   migrationReviewRequired: boolean;
   acquisitionSource: AcquisitionSource | null;
   documents: SourceDocument[];
+  documentsLoading: boolean;
+  documentsFailed: boolean;
   members: SourceDocument[];
   suggestions: SourceDocument[];
   onClose: () => void;
@@ -212,14 +227,14 @@ function PeriodDetailsDialog({
 
   const renderDocument = (id: number, role: string) => {
     const sourceDocument = documents.find((item) => item.id === id);
-    const title = sourceDocument?.title ?? `Document #${id} unavailable`;
+    const title = sourceDocument?.title ?? `document ${id}`;
     return (
       <article className="series-period-evidence" key={`${role}:${id}`}>
         {sourceDocument ? <button type="button" className="series-period-thumb" aria-label={`Preview ${title}`}
           onClick={() => onPreview(sourceDocument)}>
           <img src={endpoints.statements.documentThumb(String(id))} alt="" loading="lazy" />
         </button> : null}
-        <div><strong>{title}</strong><small>{role} · #{id}</small>
+        <div><DocumentTitle document={sourceDocument} id={id} loading={documentsLoading} failed={documentsFailed} /><small>{role} · #{id}</small>
           {sourceDocument ? <><DocumentDateEvidence document={sourceDocument} period={period} />
             {sourceDocument.document_amount != null ? <small><SourceDocumentAmount document={sourceDocument} /></small> : null}</> : null}</div>
         {sourceDocument ? <Button size="sm" onClick={() => onPreview(sourceDocument)}>Preview</Button> : null}
@@ -390,7 +405,8 @@ export default function DocumentSeriesDetail() {
   const [titleFindings, setTitleFindings] = useState<Set<number>>(new Set());
   const [titleIndicatorError, setTitleIndicatorError] = useState<string | null>(null);
   const [resolutions, setResolutions] = useState<Record<string, 'unmatch' | 'move'>>({});
-  const [documentsLoading, setDocumentsLoading] = useState(false);
+  const [documentsLoading, setDocumentsLoading] = useState(true);
+  const [documentsError, setDocumentsError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [toast, setToast] = useState<string | null>(null);
@@ -413,6 +429,9 @@ export default function DocumentSeriesDetail() {
   const load = useCallback(async () => {
     const revision = ++loadRevision.current;
     setError(null);
+    setDocumentsError(null);
+    setDocumentsLoading(true);
+    let loadingDocuments = false;
     try {
       const seriesResponse = await endpoints.documentSources.series() as DocumentSeries[];
       if (revision !== loadRevision.current) return;
@@ -420,7 +439,7 @@ export default function DocumentSeriesDetail() {
       const current = seriesResponse.find((item) => item.id === seriesId) ?? null;
       setSeries(current);
       if (current) {
-        setDocumentsLoading(true);
+        loadingDocuments = true;
         const evidence = await endpoints.documentSources.documents(current.source_correspondent_id) as SourceDocument[];
         if (revision !== loadRevision.current) return;
         setDocuments(evidence);
@@ -428,7 +447,10 @@ export default function DocumentSeriesDetail() {
         setError('This reviewed series no longer exists. Return to Document Sources and refresh.');
       }
     } catch (requestError) {
-      if (revision === loadRevision.current) setError(message(requestError));
+      if (revision === loadRevision.current) {
+        if (loadingDocuments) setDocumentsError(message(requestError));
+        else setError(message(requestError));
+      }
     } finally {
       if (revision === loadRevision.current) setDocumentsLoading(false);
     }
@@ -816,6 +838,7 @@ export default function DocumentSeriesDetail() {
             </div>
           </header>
           {periodError || !periods?.length ? selectionControls : null}
+          {documentsError ? <p role="alert">Document details could not be loaded: {documentsError} <Button size="sm" onClick={() => void load()}>Retry document details</Button></p> : null}
           {catalogError ? <p role="alert">Tag colors unavailable: {catalogError} <Button size="sm" onClick={() => setCatalogRevision((value) => value + 1)}>Retry tag colors</Button></p> : null}
           {indicatorError ? <p role="alert">Action indicators unavailable: {indicatorError} <Button size="sm" onClick={() => setIndicatorRevision((value) => value + 1)}>Retry</Button></p> : null}
           {titleIndicatorError ? <p role="alert">Title indicators unavailable: {titleIndicatorError} <Button size="sm" onClick={() => setIndicatorRevision((value) => value + 1)}>Retry</Button></p> : null}
@@ -889,7 +912,7 @@ export default function DocumentSeriesDetail() {
                       <div className="series-period-evidence-list">
                         {ids.map((id, index) => {
                           const sourceDocument = linked[index];
-                          const title = sourceDocument?.title ?? `Document #${id} unavailable`;
+                          const title = sourceDocument?.title ?? `document ${id}`;
                           const role = id === period.fulfilled_document_id ? (ids.length > 1 || potentialId != null ? 'Current · primary' : '')
                             : period.fulfilled_document_id != null ? 'Also assigned · not primary' : 'Associated · not confirmed as coverage';
                           return <article className="series-period-evidence" key={id}>
@@ -899,7 +922,7 @@ export default function DocumentSeriesDetail() {
                               onClick={() => setPreview(sourceDocument)}>
                               <img src={endpoints.statements.documentThumb(String(id))} alt="" loading="lazy" />
                             </button> : null}
-                            <div><strong>{title}</strong><small>{role ? `${role} · ` : ''}#{id}</small>
+                            <div><DocumentTitle document={sourceDocument} id={id} loading={documentsLoading} failed={documentsError !== null} /><small>{role ? `${role} · ` : ''}#{id}</small>
                               {sourceDocument ? <><DocumentDateEvidence document={sourceDocument} period={period} />
                                 {sourceDocument.document_amount != null ? <small><SourceDocumentAmount document={sourceDocument} /></small> : null}
                                 <DocumentTags document={sourceDocument} tags={catalogTags} /></> : null}</div>
@@ -913,7 +936,7 @@ export default function DocumentSeriesDetail() {
                           </button> : null}
                           {potentialId != null && series.document_ids.includes(potentialId) ? <input type="checkbox" aria-label={`Select ${potentialDocument?.title ?? `document ${potentialId}`}, document ${potentialId}`}
                             checked={selected.includes(potentialId)} onChange={() => toggleSelected(potentialId)} /> : null}
-                          <div><strong>{potentialDocument?.title ?? `Document #${potentialId} unavailable`}</strong>
+                          <div>{potentialId != null ? <DocumentTitle document={potentialDocument ?? undefined} id={potentialId} loading={documentsLoading} failed={documentsError !== null} /> : null}
                             <small>Potential match · not confirmed · #{potentialId}</small>
                             {potentialDocument ? <><DocumentDateEvidence document={potentialDocument} period={period} />
                               {potentialDocument.document_amount != null ? <small><SourceDocumentAmount document={potentialDocument} /></small> : null}
@@ -1087,7 +1110,7 @@ export default function DocumentSeriesDetail() {
           onToggle={(id) => setAdding((current) => current.includes(id) ? current.filter((item) => item !== id) : [...current, id])}
           onPreview={setPreview} renderTags={(item) => <DocumentTags document={item} tags={catalogTags} />} />
         {visibleDocuments.length < matches.length ? <Button onClick={() => setVisibleLimit((current) => current + 20)}>Show more documents</Button> : null}
-        {!documentsLoading && !matches.length ? <p>No unassigned documents match. Change the search or review another series to move its members.</p> : null}
+        {!documentsLoading && !documentsError && !matches.length ? <p>No unassigned documents match. Change the search or review another series to move its members.</p> : null}
         <Button variant="primary" disabled={busy || documentsLoading || !adding.length}
           onClick={() => void addDocuments()}>Add {adding.length || ''} selected documents</Button>
         {offerTitleReview && titleSchedules.length ? <p role="status">
@@ -1100,7 +1123,8 @@ export default function DocumentSeriesDetail() {
         onApplied={() => { void load(); setIndicatorRevision((value) => value + 1); }}
         onClose={() => { setTitleDialogOpen(false); setIndicatorRevision((value) => value + 1); }} /> : null}
       {detailPeriod ? <PeriodDetailsDialog period={detailPeriod} seriesName={series.name}
-        migrationReviewRequired={series.migration_review_required === true} acquisitionSource={acquisitionSource} documents={documents} members={memberDocuments}
+        migrationReviewRequired={series.migration_review_required === true} acquisitionSource={acquisitionSource} documents={documents}
+        documentsLoading={documentsLoading} documentsFailed={documentsError !== null} members={memberDocuments}
         suggestions={dateSuggestions.filter((item) => item.month === detailPeriod.period_key).map((item) => item.document)}
         onClose={() => setDetailPeriod(null)} onPreview={(sourceDocument) => { setDetailPeriod(null); setPreview(sourceDocument); }}
         onCompare={(current, other) => { setDetailPeriod(null); setComparison({ current, other }); }}
