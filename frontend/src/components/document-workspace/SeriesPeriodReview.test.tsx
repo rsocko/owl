@@ -3,7 +3,7 @@ import { beforeEach, expect, it, vi } from 'vitest';
 import SeriesPeriodReview from './SeriesPeriodReview';
 
 const { periods, confirm, recognition, core, save } = vi.hoisted(() => ({ periods: vi.fn(), confirm: vi.fn(), recognition: vi.fn(), core: vi.fn(), save: vi.fn() }));
-vi.mock('../../lib/api', () => ({ endpoints: { coverage: { seriesPeriods: periods, confirmPeriod: confirm, recognitionWithDocumentDate: recognition }, intake: { documentCore: core, saveDocument: save } } }));
+vi.mock('../../lib/api', () => ({ endpoints: { coverage: { seriesPeriods: periods, confirmPeriod: confirm, recognitionWithDocumentDate: recognition }, intake: { documentCore: core, saveDocument: save }, statements: { documentThumb: (id: string) => `/thumb/${id}` } } }));
 
 beforeEach(() => {
   periods.mockReset().mockResolvedValue([{
@@ -26,6 +26,21 @@ beforeEach(() => {
 async function confirmDocuments(..._ids: number[]) {
   await screen.findByRole('button', { name: 'Confirm period match' });
 }
+
+it('opens the document from its thumbnail and keeps the action available if the thumbnail fails', async () => {
+  const preview = vi.fn();
+  render(<SeriesPeriodReview documentId={1} seriesId="s1" onPreview={preview} onCompare={() => {}} />);
+  const thumbnail = screen.getByRole('button', { name: 'Preview document #1' });
+  const image = thumbnail.querySelector('img')!;
+  expect(image).toHaveAttribute('src', '/thumb/1');
+  fireEvent.click(thumbnail);
+  expect(preview).toHaveBeenCalledTimes(1);
+  fireEvent.error(image);
+  expect(thumbnail).toHaveTextContent('No preview');
+  fireEvent.click(thumbnail);
+  expect(preview).toHaveBeenCalledTimes(2);
+  await screen.findByText('Statement 1');
+});
 
 it('requires an explicit primary for an occupied period and keeps both documents', async () => {
   const compare = vi.fn();

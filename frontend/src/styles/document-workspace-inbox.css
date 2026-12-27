@@ -642,9 +642,13 @@
 }
 
 .period-source { min-width: 0; display: grid; gap: .6rem; }
-.period-source-heading { display: flex; justify-content: space-between; align-items: start; gap: .75rem; }
-.period-source-heading > div { min-width: 0; overflow-wrap: anywhere; }
+.period-source-heading { display: flex; align-items: start; gap: .75rem; }
+.period-source-heading > div { min-width: 0; flex: 1; overflow-wrap: anywhere; }
 .period-source-heading p { color: var(--text-muted); }
+.period-source-thumbnail { width: 4rem; height: 5rem; flex: 0 0 4rem; padding: 0; overflow: hidden; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--surface-hover); color: var(--text-muted); cursor: pointer; }
+.period-source-thumbnail img { width: 100%; height: 100%; object-fit: contain; }
+.period-source-thumbnail span { font-size: 14px; }
+.period-source-thumbnail:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .period-source-tags { display: flex; flex-wrap: wrap; gap: .35rem; }
 .period-source-tag, .period-source-account { padding: .2rem .5rem; border-radius: 999px; background: var(--surface-hover); font-size: .75rem; font-weight: 650; }
 .period-source-account.unresolved { background: var(--danger-bg); color: color-mix(in srgb, var(--danger) 60%, var(--text)); }
