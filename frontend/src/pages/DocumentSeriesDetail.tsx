@@ -9,7 +9,7 @@ import DocumentComparisonDialog from '../components/document-workspace/DocumentC
 import SeriesPeriodReview from '../components/document-workspace/SeriesPeriodReview';
 import SeriesTitlePreview from '../components/SeriesTitlePreview';
 import { endpoints } from '../lib/api';
-import { formatDate, humanize, seriesScheduleViews, type CoveragePeriodReview, type DocumentSeries, type SeriesDocumentAssignment, type SourceDocument } from '../lib/documentSources';
+import { formatDate, humanize, seriesScheduleViews, type AcquisitionSource, type CoveragePeriodReview, type DocumentSeries, type SeriesDocumentAssignment, type SourceDocument } from '../lib/documentSources';
 import '../styles/document-coverage.css';
 import '../styles/document-workspace-inbox.css';
 
@@ -34,10 +34,16 @@ function periodNeedsReview(period: CoveragePeriodReview) {
     || period.confirmation_review_required === true || periodDocumentIds(period).length > 1;
 }
 
-function periodStatusLabel(period: CoveragePeriodReview, migrationReviewRequired: boolean) {
+function periodStatusLabel(period: CoveragePeriodReview, migrationReviewRequired: boolean, acquisitionSource: AcquisitionSource | null) {
   if (migrationReviewRequired) return 'Unmonitored';
   if (period.state === 'fulfilled') return 'Received';
   if (period.state === 'fulfilled_late') return 'Received late';
+  if (period.state === 'due_soon') {
+    if (acquisitionSource?.channel === 'portal_manual' && acquisitionSource.delivery_mode === 'pull') return 'Ready to download';
+    if (acquisitionSource?.channel === 'email_manual' && acquisitionSource.delivery_mode === 'pull') return 'Check email';
+    if (acquisitionSource?.channel === 'snail_mail' && acquisitionSource.delivery_mode === 'physical') return 'Waiting for mail';
+    return 'In receipt window';
+  }
   return humanize(period.state);
 }
 
@@ -102,11 +108,12 @@ function groupPeriods(periods: CoveragePeriodReview[], matches: (period: Coverag
 }
 
 function PeriodDetailsDialog({
-  period, seriesName, migrationReviewRequired, documents, members, suggestions, onClose, onPreview, onCompare, onAssign, onChanged,
+  period, seriesName, migrationReviewRequired, acquisitionSource, documents, members, suggestions, onClose, onPreview, onCompare, onAssign, onChanged,
 }: {
   period: CoveragePeriodReview;
   seriesName: string;
   migrationReviewRequired: boolean;
+  acquisitionSource: AcquisitionSource | null;
   documents: SourceDocument[];
   members: SourceDocument[];
   suggestions: SourceDocument[];
@@ -160,7 +167,7 @@ function PeriodDetailsDialog({
         <Button onClick={onClose}>Close</Button>
       </header>
       <div className="series-period-dialog-content">
-        <span className={`coverage-status ${period.state}`}>{periodStatusLabel(period, migrationReviewRequired)}</span>
+        <span className={`coverage-status ${period.state}`}>{periodStatusLabel(period, migrationReviewRequired, acquisitionSource)}</span>
         {periodNeedsReview(period) ? <span className="coverage-status due_soon">Needs review</span> : null}
         <p><strong>Expected window:</strong> {formatDate(period.due_start)} – {formatDate(period.due_end)}</p>
         <h3>Document evidence</h3>
@@ -310,6 +317,9 @@ export default function DocumentSeriesDetail() {
   const [periods, setPeriods] = useState<CoveragePeriodReview[] | null>(null);
   const [periodError, setPeriodError] = useState<string | null>(null);
   const [periodRevision, setPeriodRevision] = useState(0);
+  const [acquisitionSource, setAcquisitionSource] = useState<AcquisitionSource | null>(null);
+  const [acquisitionSourceError, setAcquisitionSourceError] = useState<string | null>(null);
+  const [acquisitionSourceRevision, setAcquisitionSourceRevision] = useState(0);
   const [assignments, setAssignments] = useState<SeriesDocumentAssignment[] | null>(null);
   const [assignmentError, setAssignmentError] = useState<string | null>(null);
   const [periodFilter, setPeriodFilter] = useState('all');
@@ -393,6 +403,24 @@ export default function DocumentSeriesDetail() {
     });
     return () => { active = false; };
   }, [seriesId, periodRevision]);
+  useEffect(() => {
+    let active = true;
+    const sourceId = series?.schedule?.acquisition_source_id;
+    setAcquisitionSource(null);
+    setAcquisitionSourceError(null);
+    if (!sourceId) return () => { active = false; };
+    void endpoints.documentSources.acquisitionSources().then((sources) => {
+      if (!active) return;
+      const source = (sources as AcquisitionSource[]).find((item) => item.id === sourceId) ?? null;
+      setAcquisitionSource(source);
+      if (!source) setAcquisitionSourceError('The configured acquisition method is unavailable; showing the general receipt-window status.');
+    }).catch((reason: unknown) => {
+      if (active) setAcquisitionSourceError(reason instanceof Error
+        ? `The acquisition method could not be loaded: ${reason.message}. Showing the general receipt-window status.`
+        : 'The acquisition method could not be loaded. Showing the general receipt-window status.');
+    });
+    return () => { active = false; };
+  }, [series?.schedule?.acquisition_source_id, acquisitionSourceRevision]);
 
   const otherSeries = useMemo(() => allSeries.filter((item) => item.id !== seriesId && item.source_correspondent_id === series?.source_correspondent_id), [allSeries, series, seriesId]);
   const memberDocuments = documents.filter((document) => series?.document_ids.includes(document.id));
@@ -575,6 +603,7 @@ export default function DocumentSeriesDetail() {
               <Button disabled={windowOffset === 0} onClick={() => setWindowOffset((value) => value + 1)}>Later periods</Button>
             </div>
           </header>
+          {acquisitionSourceError ? <p role="alert">{acquisitionSourceError} <Button onClick={() => setAcquisitionSourceRevision((value) => value + 1)}>Retry acquisition method</Button></p> : null}
           {periodError ? <p role="alert">Coverage unavailable: {periodError} <Button onClick={() => setPeriodRevision((value) => value + 1)}>Retry coverage</Button></p>
             : periods === null ? <p role="status">Loading coverage periods…</p>
               : periods.length === 0 ? <p>No evaluated periods in this window. A series without a schedule is valid.</p> : <>
@@ -599,7 +628,7 @@ export default function DocumentSeriesDetail() {
                     const month = periodMonth(period.period_key);
                     return <li key={period.id}>
                       <button type="button" className={`series-timeline-marker ${period.state}`}
-                        aria-label={`${period.period_key}, ${periodStatusLabel(period, series.migration_review_required === true)}${reviewSummary ? `, ${reviewSummary}` : ''}`}
+                        aria-label={`${period.period_key}, ${periodStatusLabel(period, series.migration_review_required === true, acquisitionSource)}${reviewSummary ? `, ${reviewSummary}` : ''}`}
                         aria-pressed={selectedPeriodId === period.id}
                         onClick={() => {
                           setSelectedPeriodId(period.id);
@@ -607,7 +636,7 @@ export default function DocumentSeriesDetail() {
                           row?.focus();
                           row?.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
                         }}>
-                        <strong>{month}</strong><span>{periodStatusLabel(period, series.migration_review_required === true)}</span>
+                        <strong>{month}</strong><span>{periodStatusLabel(period, series.migration_review_required === true, acquisitionSource)}</span>
                         {reviewSummary ? <span className="series-timeline-marker-review">{reviewSummary}</span> : null}
                       </button>
                     </li>;
@@ -635,7 +664,7 @@ export default function DocumentSeriesDetail() {
                     return <li id={`series-period-${encodeURIComponent(period.id)}`} tabIndex={-1} key={period.id}>
                       <div className="series-period-title">
                         <strong>{period.period_key}</strong>
-                        <span className={`coverage-status ${period.state}`}>{periodStatusLabel(period, series.migration_review_required === true)}</span>
+                        <span className={`coverage-status ${period.state}`}>{periodStatusLabel(period, series.migration_review_required === true, acquisitionSource)}</span>
                         {review ? <span className="coverage-status due_soon">Needs review</span> : null}
                         <small>Expected {formatDate(period.due_start)} – {formatDate(period.due_end)}</small>
                       </div>
@@ -871,7 +900,7 @@ export default function DocumentSeriesDetail() {
       </div>
       {toast ? <Toast message={toast} tone="success" onDismiss={() => setToast(null)} /> : null}
       {detailPeriod ? <PeriodDetailsDialog period={detailPeriod} seriesName={series.name}
-        migrationReviewRequired={series.migration_review_required === true} documents={documents} members={memberDocuments}
+        migrationReviewRequired={series.migration_review_required === true} acquisitionSource={acquisitionSource} documents={documents} members={memberDocuments}
         suggestions={dateSuggestions.filter((item) => item.month === detailPeriod.period_key).map((item) => item.document)}
         onClose={() => setDetailPeriod(null)} onPreview={(sourceDocument) => { setDetailPeriod(null); setPreview(sourceDocument); }}
         onCompare={(current, other) => { setDetailPeriod(null); setComparison({ current, other }); }}
