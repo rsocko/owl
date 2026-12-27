@@ -404,6 +404,7 @@ export default function DocumentSeriesDetail() {
   const [indicatorRevision, setIndicatorRevision] = useState(0);
   const [titleFindings, setTitleFindings] = useState<Set<number>>(new Set());
   const [titleIndicatorError, setTitleIndicatorError] = useState<string | null>(null);
+  const [titleIndicatorsLoaded, setTitleIndicatorsLoaded] = useState(false);
   const [resolutions, setResolutions] = useState<Record<string, 'unmatch' | 'move'>>({});
   const [documentsLoading, setDocumentsLoading] = useState(true);
   const [documentsError, setDocumentsError] = useState<string | null>(null);
@@ -606,6 +607,12 @@ export default function DocumentSeriesDetail() {
   const hasActiveSchedule = series?.schedule?.status === 'confirmed'
     && series?.schedule?.expectation_mode !== 'not_expected'
     && series?.schedule?.monitoring_mode !== 'none';
+  const missingPromptHealth = series?.migration_review_required || !hasActiveSchedule ? 'neutral'
+    : missingSummaryError ? 'warning'
+      : missingSummaryPeriods === null ? 'neutral'
+        : missingSummary.length ? 'danger' : 'success';
+  const memberPromptHealth = assignmentError || assignments === null || unknownAssignmentIds.length
+    ? 'warning' : membersNeedingPeriodReview.length ? 'warning' : canReviewPeriod ? 'success' : 'neutral';
   const sortedPeriods = (periods ?? []).map((period) => series?.migration_review_required ? { ...period, state: 'unmonitored' as const } : period)
     .sort((a, b) => a.due_start.localeCompare(b.due_start) || a.series_name.localeCompare(b.series_name));
   const matchesPeriodFilter = (period: CoveragePeriodReview) => {
@@ -621,6 +628,9 @@ export default function DocumentSeriesDetail() {
   const titleSchedules = seriesScheduleViews([series].filter((item): item is DocumentSeries => item !== null))
     .filter((schedule) => schedule.status === 'confirmed' && schedule.expectation_mode !== 'not_expected' && schedule.title_convention);
   const titleScheduleId = titleSchedules[0]?.id;
+  const titlePromptHealth = titleIndicatorError ? 'warning'
+    : !titleScheduleId || series?.migration_review_required || !titleIndicatorsLoaded ? 'neutral'
+      : titleFindings.size ? 'warning' : 'success';
   const visibleDocumentIds = Array.from(new Set(sortedPeriods.flatMap((period) =>
     [...periodDocumentIds(period), ...(period.pending_document_id == null ? [] : [period.pending_document_id]),
       ...dateSuggestions.filter((item) => item.month === period.period_key).map((item) => item.document.id)])));
@@ -653,12 +663,23 @@ export default function DocumentSeriesDetail() {
     let active = true;
     setTitleFindings(new Set());
     setTitleIndicatorError(null);
+    setTitleIndicatorsLoaded(false);
     if (titleScheduleId && !series?.migration_review_required) {
       void endpoints.documentSources.previewTitleReview(titleScheduleId)
         .then((result) => {
-          if (active) setTitleFindings(new Set((result as { findings: { operation: { document_id: number } }[] }).findings.map((item) => item.operation.document_id)));
+          if (active) {
+            setTitleFindings(new Set((result as { findings: { operation: { document_id: number } }[] }).findings.map((item) => item.operation.document_id)));
+            setTitleIndicatorsLoaded(true);
+          }
         })
-        .catch((reason: unknown) => { if (active) setTitleIndicatorError(reason instanceof Error ? reason.message : 'Title indicators could not be loaded.'); });
+        .catch((reason: unknown) => {
+          if (active) {
+            setTitleIndicatorError(reason instanceof Error ? reason.message : 'Title indicators could not be loaded.');
+            setTitleIndicatorsLoaded(true);
+          }
+        });
+    } else {
+      setTitleIndicatorsLoaded(true);
     }
     return () => { active = false; };
   }, [titleScheduleId, series?.migration_review_required, series?.membership_revision, indicatorRevision]);
@@ -774,9 +795,22 @@ export default function DocumentSeriesDetail() {
         <div><h1>{series.name}</h1><p>{humanize(series.kind)} series · membership revision {series.membership_revision}</p></div>
         <Link className="coverage-primary-link" to={`/coverage/series/${series.id}/settings`}>Series settings</Link>
       </header>
-      <section className="series-missing-summary" aria-label="Missing periods">
-        <strong>Missing periods</strong>
-        <div aria-live="polite">
+      <section className="series-review-prompts" aria-label="Series review actions">
+        <div role="group" aria-label="Members needing period review" className={`series-review-prompt--${memberPromptHealth}`}>
+          <strong>Members needing period review</strong>
+          <a href="#members-period-review" onClick={(event) => {
+            event.preventDefault();
+            const target = document.getElementById('members-period-review');
+            target?.focus({ preventScroll: true });
+            target?.scrollIntoView?.();
+          }}>{assignmentError || assignments === null ? 'Review members' : `Review ${membersNeedingPeriodReview.length} member${membersNeedingPeriodReview.length === 1 ? '' : 's'}${unknownAssignmentIds.length ? ` · ${unknownAssignmentIds.length} assignment${unknownAssignmentIds.length === 1 ? '' : 's'} unknown` : ''}`}</a>
+        </div>
+        <div role="group" aria-label="Document titles" className={`series-review-prompt--${titlePromptHealth}`}>
+          <strong>Document titles</strong>
+          <Button disabled={!titleSchedules.length || series.migration_review_required} onClick={() => setTitleDialogOpen(true)}>Review titles</Button>
+        </div>
+        <div role="group" aria-label="Missing periods" aria-live="polite" className={`series-review-prompt--${missingPromptHealth}`}>
+          <strong>Missing periods</strong>
           {series.migration_review_required ? <span>Monitoring is paused until the series migration review is complete.</span>
             : !hasActiveSchedule ? <span>Confirm an active schedule to track missing periods.</span>
               : missingSummaryError ? <><span role="alert">Count unavailable: {missingSummaryError}</span>
@@ -791,19 +825,6 @@ export default function DocumentSeriesDetail() {
                       setWindowOffset(targetOffset);
                     }}>Jump to oldest missing · {firstMissingPeriod.period_key}</Button> : null}
                   </> : <span>No missing periods in the last three years.</span>}
-        </div>
-      </section>
-      <section className="series-review-prompts" aria-label="Series review actions">
-        <div><strong>Members needing period review</strong>
-          <a href="#members-period-review" onClick={(event) => {
-            event.preventDefault();
-            const target = document.getElementById('members-period-review');
-            target?.focus({ preventScroll: true });
-            target?.scrollIntoView?.();
-          }}>{assignmentError || assignments === null ? 'Review members' : `Review ${membersNeedingPeriodReview.length} member${membersNeedingPeriodReview.length === 1 ? '' : 's'}${unknownAssignmentIds.length ? ` · ${unknownAssignmentIds.length} assignment${unknownAssignmentIds.length === 1 ? '' : 's'} unknown` : ''}`}</a>
-        </div>
-        <div><strong>Document titles</strong>
-          <Button disabled={!titleSchedules.length || series.migration_review_required} onClick={() => setTitleDialogOpen(true)}>Review titles</Button>
         </div>
         {titleReview && (!series.schedule || series.schedule.status !== 'confirmed' || series.schedule.expectation_mode === 'not_expected' || !series.schedule.title_convention) &&
           <p role="alert">This title convention is no longer available. Refresh Needs Review.</p>}
