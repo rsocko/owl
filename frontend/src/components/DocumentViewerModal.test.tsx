@@ -3,15 +3,19 @@ import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import DocumentViewerModal from './DocumentViewerModal';
 
-const metadata = vi.hoisted(() => vi.fn());
+const { metadata, documentCore, documentActions, documentRelationships, documentOcr, get } = vi.hoisted(() => ({
+  metadata: vi.fn(), documentCore: vi.fn(), documentActions: vi.fn(), documentRelationships: vi.fn(), documentOcr: vi.fn(), get: vi.fn(),
+}));
 
 vi.mock('../lib/api', () => ({
+  api: { get },
   endpoints: {
     documents: {
       metadata,
       previewUrl: (id: number) => `/preview/${id}`,
       downloadUrl: (id: number) => `/download/${id}`,
     },
+    intake: { documentCore, documentActions, documentRelationships, documentOcr },
   },
 }));
 vi.mock('./MonarchDeliveryAction', () => ({ default: () => null }));
@@ -29,7 +33,14 @@ function renderViewer(paperlessUrl?: string) {
 }
 
 describe('DocumentViewerModal navigation', () => {
-  beforeEach(() => { metadata.mockReset(); });
+  beforeEach(() => {
+    metadata.mockReset();
+    documentCore.mockReset();
+    documentActions.mockReset();
+    documentRelationships.mockReset();
+    documentOcr.mockReset();
+    get.mockReset();
+  });
 
   it('opens the document in OWL or in a new tab, separately from the PDF and Paperless', async () => {
     metadata.mockResolvedValue({ paperless_url: 'https://paperless.test/documents/42/details' });
@@ -79,5 +90,111 @@ describe('DocumentViewerModal navigation', () => {
     unmount();
     expect(trigger).toHaveFocus();
     trigger.remove();
+  });
+
+  it('starts with just the PDF and preserves the selected tab when details are collapsed', async () => {
+    documentCore.mockResolvedValue({
+      document: { id: 42, title: 'Bill' },
+      taxonomies: { correspondents: [], document_types: [] },
+    });
+    documentActions.mockResolvedValue({ actions: [{ id: 1, title: 'Pay bill', status: 'pending', action_type: 'PAY', amount: 84.12 }] });
+    renderViewer('https://paperless.test/documents/42/details');
+    expect(screen.getByRole('button', { name: 'Show details' })).toHaveAttribute('aria-expanded', 'false');
+    expect(documentCore).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: 'Show details' }));
+    expect(await screen.findByText('Bill')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('tab', { name: 'Actions' }));
+    expect(await screen.findByText('Pay bill')).toBeInTheDocument();
+    expect(screen.getByText(/\$84\.12/)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Hide details' }));
+    expect(screen.queryByRole('tab', { name: 'Actions' })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Show details' }));
+    expect(screen.getByRole('tab', { name: 'Actions' })).toHaveAttribute('aria-selected', 'true');
+    expect(screen.getByText('Pay bill')).toBeInTheDocument();
+  });
+
+  it('navigates related previews within one dialog and returns to the previous document', async () => {
+    metadata.mockImplementation((id: number) => Promise.resolve({ paperless_url: `https://paperless.test/${id}` }));
+    documentCore.mockImplementation((id: number) => Promise.resolve({
+      document: { id, title: `Title ${id}` },
+      taxonomies: { correspondents: [], document_types: [] },
+    }));
+    documentRelationships.mockImplementation((id: number) => Promise.resolve({
+      relationships: id === 42 ? [{
+        id: 'r1', source_document_id: 42, target_document_id: 43,
+        relationship_type: 'supports', provenance: 'user', related_document: { id: 43, title: 'Receipt' },
+      }] : [{
+        id: 'r2', source_document_id: 43, target_document_id: 44,
+        relationship_type: 'related', provenance: 'user', related_document: { id: 44, title: 'Statement' },
+      }],
+    }));
+    renderViewer();
+    fireEvent.click(screen.getByRole('button', { name: 'Show details' }));
+    await screen.findByText('Title 42');
+    fireEvent.click(screen.getByRole('tab', { name: 'Related' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Receipt' }));
+    expect(screen.getAllByRole('dialog')).toHaveLength(1);
+    expect(screen.getByRole('button', { name: 'Back to previous document' })).toHaveFocus();
+    expect(screen.getByRole('link', { name: 'Open in OWL' })).toHaveAttribute('href', '/document-views/43');
+    expect(screen.getByRole('link', { name: 'Download' })).toHaveAttribute('href', '/download/43');
+    expect(await screen.findByRole('link', { name: 'Open in Paperless' })).toHaveAttribute('href', 'https://paperless.test/43');
+    await screen.findByText('Title 43');
+    fireEvent.click(screen.getByRole('tab', { name: 'Related' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Statement' }));
+    expect(screen.getByRole('link', { name: 'Open in OWL' })).toHaveAttribute('href', '/document-views/44');
+    fireEvent.click(screen.getByRole('button', { name: 'Back to previous document' }));
+    expect(screen.getByRole('link', { name: 'Open in OWL' })).toHaveAttribute('href', '/document-views/43');
+    expect(await screen.findByRole('button', { name: 'Statement' })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Back to previous document' }));
+    expect(screen.getByRole('link', { name: 'Open in OWL' })).toHaveAttribute('href', '/document-views/42');
+    expect(await screen.findByRole('button', { name: 'Receipt' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Hide details' })).toHaveFocus();
+  });
+
+  it('reports and retries a failed details request', async () => {
+    documentCore.mockRejectedValueOnce(new Error('Offline')).mockResolvedValueOnce({
+      document: { id: 42, title: 'Bill' }, taxonomies: { correspondents: [], document_types: [] },
+    });
+    renderViewer('https://paperless.test/documents/42/details');
+    fireEvent.click(screen.getByRole('button', { name: 'Show details' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('Offline');
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
+    expect(await screen.findByText('Bill')).toBeInTheDocument();
+  });
+
+  it('displays searchable OCR without triggering an assessment', async () => {
+    documentCore.mockResolvedValue({
+      document: { id: 42, title: 'Bill' }, taxonomies: { correspondents: [], document_types: [] },
+    });
+    documentOcr.mockResolvedValue({ text: 'Searchable source text' });
+    renderViewer('https://paperless.test/documents/42/details');
+    fireEvent.click(screen.getByRole('button', { name: 'Show details' }));
+    await screen.findByText('Bill');
+    fireEvent.click(screen.getByRole('tab', { name: 'OCR' }));
+    expect(await screen.findByText('Searchable source text')).toBeInTheDocument();
+    expect(documentOcr).toHaveBeenCalledWith(42);
+  });
+
+  it('clears related-document history when the host changes the root document', async () => {
+    metadata.mockResolvedValue({ paperless_url: null });
+    documentCore.mockImplementation((id: number) => Promise.resolve({
+      document: { id, title: `Title ${id}` }, taxonomies: { correspondents: [], document_types: [] },
+    }));
+    documentRelationships.mockResolvedValue({ relationships: [{
+      id: 'r1', source_document_id: 42, target_document_id: 43,
+      relationship_type: 'supports', provenance: 'user', related_document: { id: 43, title: 'Receipt' },
+    }] });
+    const viewer = (id: number) => <MemoryRouter><DocumentViewerModal documentId={id} onClose={() => {}} /></MemoryRouter>;
+    const { rerender } = render(viewer(42));
+    fireEvent.click(screen.getByRole('button', { name: 'Show details' }));
+    await screen.findByText('Title 42');
+    fireEvent.click(screen.getByRole('tab', { name: 'Related' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Receipt' }));
+    expect(screen.getByRole('link', { name: 'Open in OWL' })).toHaveAttribute('href', '/document-views/43');
+    rerender(viewer(45));
+    expect(screen.getByRole('link', { name: 'Open in OWL' })).toHaveAttribute('href', '/document-views/45');
+    rerender(viewer(42));
+    expect(screen.getByRole('link', { name: 'Open in OWL' })).toHaveAttribute('href', '/document-views/42');
+    expect(screen.queryByRole('button', { name: 'Back to previous document' })).not.toBeInTheDocument();
   });
 });

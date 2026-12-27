@@ -23,11 +23,12 @@ type Projection = { id: string; action_title: string; state: string; last_error:
 type History = { events: HistoryEvent[]; completion_notes: Projection[] };
 
 /** Shared document notes and recorded history, independent of any selected action. */
-export default function DocumentNotesHistory({ documentId, onDirtyChange, mode = 'combined', onOpenNotes }: {
+export default function DocumentNotesHistory({ documentId, onDirtyChange, mode = 'combined', onOpenNotes, readOnly = false }: {
   documentId: number;
   onDirtyChange?: (dirty: boolean) => void;
   mode?: 'combined' | 'entry' | 'notes' | 'history';
   onOpenNotes?: () => void;
+  readOnly?: boolean;
 }) {
   const [open, setOpen] = useState(false);
   const [history, setHistory] = useState<History | null>(null);
@@ -93,7 +94,7 @@ export default function DocumentNotesHistory({ documentId, onDirtyChange, mode =
       <p key={item.id}>
         Paperless completion note for “{item.action_title}”: {item.state}.
         {item.state === 'uncertain' ? ' Check Paperless before retrying; the earlier write may have succeeded.' : ''}
-        {item.state === 'uncertain' ? (
+        {item.state === 'uncertain' && !readOnly ? (
           <Button size="sm" onClick={() => {
             if (!window.confirm('Have you checked Paperless and confirmed this completion note is missing?')) return;
             void api.post(`/api/queue/completion-notes/${item.id}/retry`, { confirmed_missing: true })
@@ -121,7 +122,7 @@ export default function DocumentNotesHistory({ documentId, onDirtyChange, mode =
 
   return (
     <section className="document-notes-history" aria-label="Document notes and history">
-      {mode !== 'history' ? <>
+      {mode !== 'history' && !readOnly ? <>
       <label htmlFor={`document-note-${documentId}`}>Add a shared document note</label>
       <p>Shared across actions and visible in Paperless.</p>
       <textarea id={`document-note-${documentId}`} rows={2} value={note}
