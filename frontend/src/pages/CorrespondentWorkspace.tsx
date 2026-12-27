@@ -3,7 +3,6 @@ import { useEffect, useMemo, useRef, useState, type MouseEvent } from 'react';
 import { Link, useParams, useSearchParams } from 'react-router-dom';
 import { SourceDocumentInspector, SourceDocumentList } from '../components/SourceDocumentEvidence';
 import CorrespondentAnalysis from '../components/CorrespondentAnalysis';
-import CorrespondentLifecycle from '../components/CorrespondentLifecycle';
 import CorrespondentActivity from '../components/CorrespondentActivity';
 import UnassignedDocuments from '../components/UnassignedDocuments';
 import CorrespondentSettings, { CorrespondentIcon } from '../components/CorrespondentSettings';
@@ -114,8 +113,7 @@ function SettingsDialog({ source, onSaved, onReload, onClose, onDecisionChanged,
       <Button ref={closeButton} disabled={busy} onClick={onClose}>Close</Button>
     </header>
     <p className="correspondent-settings-dialog-hint">Closing discards unsaved changes. Uploaded icons and website lookup changes are saved immediately.</p>
-    <CorrespondentSettings source={source} onSaved={onSaved} onReload={onReload} onBusyChange={setBusy} initialEditing />
-    <CorrespondentLifecycle source={source} onChanged={onDecisionChanged} />
+    <CorrespondentSettings source={source} onSaved={onSaved} onReload={onReload} onBusyChange={setBusy} onDecisionChanged={onDecisionChanged} initialEditing />
     {lifecycleMessage ? <p role="status" className="correspondents-notice">{lifecycleMessage}</p> : null}
   </dialog>;
 }
@@ -142,6 +140,7 @@ export default function CorrespondentWorkspace() {
   const [analysisState, setAnalysisState] = useState<{ sourceId: number; result: SeriesAnalysisResult | null; error: string | null } | null>(null);
   const [analysisRevision, setAnalysisRevision] = useState(0);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const decisionChanged = useRef(false);
   const [matchingRevision, setMatchingRevision] = useState(0);
   const [matchingState, setMatchingState] = useState<{ sourceId: number; settings: PaperlessCorrespondentSettings | null; error: boolean } | null>(null);
   const analysisRef = useRef<HTMLDetailsElement>(null);
@@ -455,9 +454,9 @@ export default function CorrespondentWorkspace() {
         </aside>
       </div>
       {settingsOpen ? <SettingsDialog key={sourceId} source={source} onSaved={replaceSource} onReload={retry}
-        onDecisionChanged={(updated, message) => { replaceSource(updated); setLifecycleMessage(message); retry(); }}
+        onDecisionChanged={(updated, message) => { replaceSource(updated); setLifecycleMessage(message); decisionChanged.current = true; }}
         lifecycleMessage={lifecycleMessage}
-        onClose={() => { setSettingsOpen(false); setLifecycleMessage(null); setMatchingRevision((value) => value + 1); }} /> : null}
+        onClose={() => { setSettingsOpen(false); setLifecycleMessage(null); setMatchingRevision((value) => value + 1); if (decisionChanged.current) { decisionChanged.current = false; retry(); } }} /> : null}
       {preview ? <SourceDocumentInspector document={preview} documents={orderedDocuments.some((document) => document.id === preview.id) ? orderedDocuments : [...orderedDocuments, preview]} onChange={setPreview} onClose={() => setPreview(null)} /> : null}
     </> : null}
   </div>;
