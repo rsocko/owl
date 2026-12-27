@@ -154,6 +154,8 @@ export const endpoints = {
     browseDocuments: (query: string) => api.get(`/api/document-views/browse/documents?${query}`),
     browseIndicators: (documentIds: number[]) =>
       api.post<{ needs_attention: number[] }>('/api/document-views/browse/indicators', { document_ids: documentIds }),
+    browseObligations: (documentIds: number[]) =>
+      api.post<{ obligations: Record<string, Record<string, string>> }>('/api/document-views/browse/obligations', { document_ids: documentIds }),
     browseGroupingValues: (documentIds: number[], groupBy: 'obligation' | 'review_state') =>
       api.post<{ values: Record<string, { key: string; label: string }> }>('/api/document-views/browse/grouping-values', {
         document_ids: documentIds,

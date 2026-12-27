@@ -397,6 +397,73 @@ def test_browse_grouping_values_use_obligations_and_review_state(client):
     }
 
 
+def test_browse_obligations_returns_distinct_linked_and_direct_statuses(client):
+    from doc_intelligence_hub.modules.action_queue.database import (
+        Action,
+        Obligation,
+        ObligationDocument,
+        get_session,
+    )
+
+    db = get_session()
+    try:
+        db.add_all(
+            [
+                Obligation(id="settled", status="settled"),
+                Obligation(id="detected", status="payment_detected"),
+                Obligation(id="excluded", status="open"),
+                Obligation(id="superseded", status="open"),
+                ObligationDocument(obligation_id="settled", document_id=301),
+                ObligationDocument(obligation_id="settled", document_id=302),
+                ObligationDocument(obligation_id="excluded", document_id=301, excluded=True),
+                Action(
+                    document_id=301,
+                    document_title="Bill",
+                    action_type="PAY",
+                    title="Pay",
+                    obligation_id="settled",
+                ),
+                Action(
+                    document_id=301,
+                    document_title="Bill",
+                    action_type="PAY",
+                    title="Pay another",
+                    obligation_id="detected",
+                ),
+                Action(
+                    document_id=301,
+                    document_title="Bill",
+                    action_type="PAY",
+                    title="Old",
+                    obligation_id="superseded",
+                    superseded_by_action_id=1,
+                ),
+            ]
+        )
+        db.commit()
+    finally:
+        db.close()
+    response = client.post(
+        "/api/document-views/browse/obligations", json={"document_ids": [301, 302, 303]}
+    )
+    assert response.status_code == 200
+    assert response.json() == {
+        "obligations": {
+            "301": {"settled": "settled", "detected": "payment_detected"},
+            "302": {"settled": "settled"},
+        }
+    }
+    assert client.post(
+        "/api/document-views/browse/obligations", json={"document_ids": []}
+    ).json() == {"obligations": {}}
+    assert (
+        client.post(
+            "/api/document-views/browse/obligations", json={"document_ids": list(range(1, 102))}
+        ).status_code
+        == 422
+    )
+
+
 def test_browse_displays_only_supported_custom_fields(client, paperless_transport):
     responses, _ = paperless_transport
     responses["/api/documents/", 1] = (
