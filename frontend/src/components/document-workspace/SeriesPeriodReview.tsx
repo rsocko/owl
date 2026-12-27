@@ -105,6 +105,7 @@ export default function SeriesPeriodReview({ documentId, documentDate, sourceDoc
   const [metadataBusy, setMetadataBusy] = useState(false);
   const [error, setError] = useState('');
   const [message, setMessage] = useState('');
+  const [unavailableThumbnail, setUnavailableThumbnail] = useState<number | null>(null);
   const mounted = useRef(true);
   const requestId = useRef(0);
   const recoveredSelection = useRef<{ periodKey: string; primaryId: number } | null>(null);
@@ -405,7 +406,13 @@ export default function SeriesPeriodReview({ documentId, documentDate, sourceDoc
 
   return <div ref={containerRef} className="intake-series-period">
     {isMember ? <div className="period-source">
-      <div className="period-source-heading"><div><strong>{sourceCore?.document.title ?? sourceDocument?.title ?? `Document #${documentId}`}</strong>
+      <div className="period-source-heading">
+        {onPreview ? <button type="button" className="period-source-thumbnail"
+          aria-label={`Preview ${sourceDocument?.title ?? `document #${documentId}`}`} onClick={onPreview}>
+          {unavailableThumbnail === documentId ? <span>No preview</span>
+            : <img src={endpoints.statements.documentThumb(String(documentId))} alt="" onError={() => setUnavailableThumbnail(documentId)} />}
+        </button> : null}
+        <div><strong>{sourceCore?.document.title ?? sourceDocument?.title ?? `Document #${documentId}`}</strong>
         <p>{sourceCore ? sourceCore.taxonomies.document_types.find((item) => item.id === sourceCore.document.document_type)?.name ?? (sourceCore.document.document_type ? `Type #${sourceCore.document.document_type}` : 'Document type unavailable') : sourceDocument?.document_type ?? 'Document type unavailable'} · Paperless #{documentId}</p>
         {sourceDocument?.document_amount != null ? <p><SourceDocumentAmount document={sourceDocument} /></p> : null}</div>
         {onPreview ? <Button size="sm" aria-label={`View ${sourceDocument?.title ?? `document #${documentId}`}`} onClick={onPreview}>View document</Button> : null}
