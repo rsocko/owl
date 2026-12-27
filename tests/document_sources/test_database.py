@@ -6,6 +6,7 @@ from threading import Barrier
 
 import pytest
 
+from doc_intelligence_hub.modules.document_sources import database as source_database_module
 from doc_intelligence_hub.modules.document_sources.database import SourceDatabase
 from doc_intelligence_hub.modules.document_sources.models import (
     DocumentExpectationCreate,
@@ -294,6 +295,153 @@ def test_series_schedule_migration_rolls_back_on_failure(tmp_path, monkeypatch):
         assert conn.execute("SELECT name FROM document_series_v2").fetchone()[0] == "Checking 1234"
     finally:
         conn.close()
+        database.close()
+
+
+@pytest.mark.parametrize("legacy_table", ["source_expectations", "document_expectations"])
+@pytest.mark.parametrize("with_history", [True, False])
+@pytest.mark.parametrize("interrupt", [True, False])
+def test_schedule_migration_rebuilds_coverage_tables_with_match_triggers(
+    tmp_path, legacy_table, with_history, interrupt, monkeypatch
+):
+    database = _database(tmp_path)
+    _sync_bank(database)
+    series = _series(database)
+    _expectation(database, series.id)
+    conn = database.connect()
+    with conn:
+        conn.execute(
+            """INSERT INTO coverage_schedule_matches
+               (expectation_id, period_key, document_id, document_date, provenance, updated_at)
+               VALUES (?, '2026-01', 101, '2026-01-05', 'confirmed', 'now')""",
+            (series.id,),
+        )
+    database.close()
+
+    with sqlite3.connect(database.path) as conn:
+        conn.execute("PRAGMA foreign_keys = OFF")
+        trigger_sql = [
+            row[0]
+            for row in conn.execute(
+                """SELECT sql FROM sqlite_master WHERE type = 'trigger'
+                   AND name IN ('coverage_schedule_match_document_insert',
+                                'coverage_schedule_match_document_update')"""
+            )
+        ]
+        assert len(trigger_sql) == 2
+        conn.execute("DROP TRIGGER coverage_schedule_match_document_insert")
+        conn.execute("DROP TRIGGER coverage_schedule_match_document_update")
+        conn.execute(f"CREATE TABLE legacy_expectations AS SELECT * FROM {legacy_table}")
+        if with_history:
+            conn.execute("UPDATE legacy_expectations SET id = 'legacy-schedule'")
+        else:
+            conn.execute("DELETE FROM legacy_expectations")
+        conn.execute(f"DROP VIEW {legacy_table}")
+        conn.execute(f"ALTER TABLE legacy_expectations RENAME TO {legacy_table}")
+        for table in ("coverage_schedule_matches", "coverage_schedule_documents"):
+            sql = conn.execute(
+                "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = ?", (table,)
+            ).fetchone()[0]
+            rows = conn.execute(f"SELECT * FROM {table}").fetchall() if with_history else []
+            rows = [("legacy-schedule", *row[1:]) for row in rows]
+            legacy_sql = sql.replace(
+                "REFERENCES document_series_v2(id)", f"REFERENCES {legacy_table}(id)"
+            )
+            conn.execute(f"DROP TABLE {table}")
+            conn.execute(legacy_sql)
+            if rows:
+                placeholders = ", ".join("?" for _ in rows[0])
+                conn.executemany(f"INSERT INTO {table} VALUES ({placeholders})", rows)
+        for sql in trigger_sql:
+            conn.execute(sql)
+        if legacy_table == "source_expectations":
+            conn.execute("UPDATE document_source_schema_version SET version = 8")
+        else:
+            conn.execute(
+                "CREATE TABLE correspondent_profiles "
+                "(deployment_id TEXT, correspondent_id INTEGER, current_name TEXT)"
+            )
+            if with_history:
+                conn.execute(
+                    "UPDATE document_series_v2 SET schedule_json = NULL WHERE id = ?",
+                    (series.id,),
+                )
+
+    database = _database(tmp_path)
+    try:
+        if interrupt:
+            original = source_database_module._drop_match_document_triggers
+
+            def fail_after_dropping_triggers(conn):
+                original(conn)
+                raise RuntimeError("migration interrupted")
+
+            with monkeypatch.context() as patch:
+                patch.setattr(
+                    source_database_module,
+                    "_drop_match_document_triggers",
+                    fail_after_dropping_triggers,
+                )
+                with pytest.raises(RuntimeError, match="migration interrupted"):
+                    database.connect()
+            database.close()
+            with sqlite3.connect(database.path) as conn:
+                assert (
+                    conn.execute(
+                        "SELECT count(*) FROM sqlite_master WHERE type = 'trigger' "
+                        "AND name IN ('coverage_schedule_match_document_insert', "
+                        "'coverage_schedule_match_document_update')"
+                    ).fetchone()[0]
+                    == 2
+                )
+                assert conn.execute(f"SELECT count(*) FROM {legacy_table}").fetchone()[0] == int(
+                    with_history
+                )
+                assert conn.execute("SELECT count(*) FROM coverage_schedule_documents").fetchone()[
+                    0
+                ] == int(with_history)
+            database = _database(tmp_path)
+        conn = database.connect()
+        assert database.list_sources()[0].correspondent_id == 42
+        assert conn.execute("PRAGMA foreign_key_check").fetchall() == []
+        if with_history:
+            assert (
+                conn.execute(
+                    "SELECT document_id FROM coverage_schedule_documents WHERE expectation_id = ?",
+                    (series.id,),
+                ).fetchone()[0]
+                == 101
+            )
+        with conn:
+            conn.execute(
+                """INSERT INTO coverage_schedule_matches
+                   (expectation_id, period_key, document_id, provenance, updated_at)
+                   VALUES (?, '2026-02', 102, 'confirmed', 'now')""",
+                (series.id,),
+            )
+        assert (
+            conn.execute(
+                """SELECT document_id FROM coverage_schedule_documents
+               WHERE expectation_id = ? AND period_key = '2026-02'""",
+                (series.id,),
+            ).fetchone()[0]
+            == 102
+        )
+        with conn:
+            conn.execute(
+                """UPDATE coverage_schedule_matches SET document_id = 103
+                   WHERE expectation_id = ? AND period_key = '2026-02'""",
+                (series.id,),
+            )
+        assert (
+            conn.execute(
+                """SELECT document_id FROM coverage_schedule_documents
+               WHERE expectation_id = ? AND document_id = 103""",
+                (series.id,),
+            ).fetchone()[0]
+            == 103
+        )
+    finally:
         database.close()
 
 
