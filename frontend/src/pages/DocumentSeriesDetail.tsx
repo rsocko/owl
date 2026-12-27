@@ -2,8 +2,11 @@ import { ArrowLeft, Merge, Scissors, Trash2 } from 'lucide-react';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { Button, Toast } from '../components/ui';
+import { OccurrenceDrawer } from '../components/CoverageOccurrenceReview';
+import DocumentViewerModal from '../components/DocumentViewerModal';
 import { SourceDocumentInspector, SourceDocumentList } from '../components/SourceDocumentEvidence';
 import DocumentComparisonDialog from '../components/document-workspace/DocumentComparisonDialog';
+import SeriesPeriodReview from '../components/document-workspace/SeriesPeriodReview';
 import SeriesTitlePreview from '../components/SeriesTitlePreview';
 import { endpoints } from '../lib/api';
 import { formatDate, humanize, seriesScheduleViews, type CoveragePeriodReview, type DocumentSeries, type SeriesDocumentAssignment, type SourceDocument } from '../lib/documentSources';
@@ -45,6 +48,15 @@ function periodMonth(periodKey: string) {
     : periodKey;
 }
 
+function possibleDocumentMonth(document: SourceDocument, assignment: SeriesDocumentAssignment, series: DocumentSeries): string | null {
+  if (series.migration_review_required || series.schedule?.status !== 'confirmed' || series.schedule.monitoring_mode === 'none' || series.schedule.cadence?.frequency !== 'monthly'
+      || assignment.legacy_period || assignment.confirmed.length || assignment.candidates.length || assignment.pending.length) return null;
+  const date = document.created?.slice(0, 10);
+  if (!date || !/^\d{4}-\d{2}-\d{2}$/.test(date)) return null;
+  const parsed = new Date(`${date}T00:00:00Z`);
+  return !Number.isNaN(parsed.valueOf()) && parsed.toISOString().slice(0, 10) === date ? date.slice(0, 7) : null;
+}
+
 function formatPeriodWindow(start: string, end: string) {
   const startDate = new Date(`${start}T12:00:00`);
   const endDate = new Date(`${end}T12:00:00`);
@@ -75,21 +87,27 @@ function groupPeriods(periods: CoveragePeriodReview[], matches: (period: Coverag
 }
 
 function PeriodDetailsDialog({
-  period, seriesName, migrationReviewRequired, documents, onClose, onPreview, onCompare,
+  period, seriesName, migrationReviewRequired, documents, members, suggestions, onClose, onPreview, onCompare, onAssign, onChanged,
 }: {
   period: CoveragePeriodReview;
   seriesName: string;
   migrationReviewRequired: boolean;
   documents: SourceDocument[];
+  members: SourceDocument[];
+  suggestions: SourceDocument[];
   onClose: () => void;
   onPreview: (document: SourceDocument) => void;
   onCompare: (current: number, other: number) => void;
+  onAssign: (document: SourceDocument, period: CoveragePeriodReview) => void;
+  onChanged: (message: string) => void;
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
   const ids = periodDocumentIds(period);
   const comparisonBase = period.fulfilled_document_id ?? ids[0];
   const comparisonOther = ids.find((id) => id !== comparisonBase);
   const potentialId = period.pending_document_id;
+  const [memberId, setMemberId] = useState('');
+  const [otherActionsOpen, setOtherActionsOpen] = useState(false);
 
   useEffect(() => {
     const element = dialog.current;
@@ -138,20 +156,88 @@ function PeriodDetailsDialog({
           </div>
         ) : <p>No confirmed document currently covers this period.</p>}
         {ids.length > 1 ? <p>Multiple documents are assigned. Compare them before deciding whether they overlap; this is not a duplicate finding.</p> : null}
-        {potentialId != null ? <p>The current match remains in place while this potential match is reviewed.</p> : null}
+        {potentialId != null ? <p>{period.fulfilled_document_id != null
+          ? 'The current match remains in place while this potential match is reviewed.'
+          : 'This potential match has not been confirmed.'}</p> : null}
+        {potentialId != null && !migrationReviewRequired && members.some((member) => member.id === potentialId) ? <Button size="sm" onClick={() => {
+          const member = members.find((item) => item.id === potentialId);
+          if (member) onAssign(member, period);
+        }}>Review proposal</Button> : null}
         {period.confirmed_by_user ? <p>Receipt confirmed by you.</p> : null}
         {period.confirmation_review_required ? <p>Confirmation evidence needs review.</p> : null}
+        {suggestions.length ? <section aria-label="Possible series members for this period">
+          <h3>Possible members for this period</h3>
+          <p>Based on the document date only. Verify the covered dates before confirming.</p>
+          {suggestions.map((document) => <article className="series-period-evidence" key={document.id}>
+            <button type="button" className="series-period-thumb" aria-label={`Preview ${document.title}`} onClick={() => onPreview(document)}>
+              <img src={endpoints.statements.documentThumb(String(document.id))} alt="" loading="lazy" />
+            </button>
+            <div><strong>{document.title}</strong><small>{formatDate(document.created)} · Paperless #{document.id}</small></div>
+            <Button size="sm" aria-label={`Review suggestion for ${document.title}, document ${document.id}`} onClick={() => onAssign(document, period)}>Review suggestion</Button>
+          </article>)}
+        </section> : null}
+        {members.length && !migrationReviewRequired ? <section className="series-period-assign">
+          <h3>Assign a series member</h3>
+          <label>Document
+            <select value={memberId} onChange={(event) => setMemberId(event.target.value)}>
+              <option value="">Choose a document</option>
+              {members.map((document) => <option value={document.id} key={document.id}>{document.title} · {formatDate(document.created)} · #{document.id}</option>)}
+            </select>
+          </label>
+          <Button size="sm" disabled={!memberId} onClick={() => {
+            const member = members.find((document) => document.id === Number(memberId));
+            if (member) onAssign(member, period);
+          }}>Review assignment</Button>
+        </section> : null}
+        <details onToggle={(event) => setOtherActionsOpen(event.currentTarget.open)}>
+          <summary>Other period actions and evidence</summary>
+          {otherActionsOpen ? <OccurrenceDrawer occurrence={period} embedded onClose={onClose} onChanged={onChanged} /> : null}
+        </details>
       </div>
-      <footer>
+      {comparisonBase != null && (comparisonOther != null || (potentialId != null && potentialId !== comparisonBase)) ? <footer>
         {comparisonBase != null && comparisonOther != null ? <Button onClick={() => onCompare(comparisonBase, comparisonOther)}>
           Compare documents
         </Button> : null}
         {comparisonBase != null && potentialId != null && potentialId !== comparisonBase
           ? <Button onClick={() => onCompare(comparisonBase, potentialId)}>Compare current with potential</Button> : null}
-        <Link to={`/coverage?occurrence=${encodeURIComponent(period.id)}`} onClick={onClose}>Open full period review in Coverage</Link>
-      </footer>
+      </footer> : null}
     </dialog>
   );
+}
+
+function MemberPeriodDialog({ document: sourceDocument, seriesId, period, onClose, onConfirmed, onCompare }: {
+  document: SourceDocument;
+  seriesId: string;
+  period?: { id: string; key: string };
+  onClose: () => void;
+  onConfirmed: () => void;
+  onCompare: (otherId: number, periodKey: string) => void;
+}) {
+  const dialog = useRef<HTMLDialogElement>(null);
+  const [previewOpen, setPreviewOpen] = useState(false);
+  useEffect(() => {
+    const element = dialog.current;
+    const previous = document.activeElement;
+    if (element && typeof element.showModal === 'function') element.showModal();
+    else if (element) element.open = true;
+    return () => {
+      if (element?.open && typeof element.close === 'function') element.close();
+      if (previous instanceof HTMLElement && previous.isConnected) previous.focus();
+    };
+  }, []);
+  return <dialog ref={dialog} className="series-period-dialog" aria-labelledby="member-period-dialog-title"
+    onCancel={(event) => { event.preventDefault(); onClose(); }}>
+    <header><div><h2 id="member-period-dialog-title">Review period assignment</h2>
+      <p>{sourceDocument.title} · {formatDate(sourceDocument.created)} · Paperless #{sourceDocument.id}</p></div>
+      <Button onClick={onClose}>Close</Button></header>
+    <div className="series-period-dialog-content">
+      <SourceDocumentList documents={[sourceDocument]} onPreview={() => setPreviewOpen(true)} />
+      <SeriesPeriodReview documentId={sourceDocument.id} documentDate={sourceDocument.created} seriesId={seriesId}
+        initialPeriodId={period?.id} initialPeriodKey={period?.key} showDateSuggestion={false} onConfirmed={onConfirmed} onCompare={onCompare} />
+    </div>
+    {previewOpen ? <DocumentViewerModal documentId={sourceDocument.id} title={sourceDocument.title}
+      showMonarchDelivery={false} preserveContext onClose={() => setPreviewOpen(false)} /> : null}
+  </dialog>;
 }
 
 type Correction = {
@@ -186,8 +272,11 @@ export default function DocumentSeriesDetail() {
   const [adding, setAdding] = useState<number[]>([]);
   const [search, setSearch] = useState('');
   const [visibleLimit, setVisibleLimit] = useState(20);
+  const [reviewSearch, setReviewSearch] = useState('');
+  const [reviewLimit, setReviewLimit] = useState(20);
   const [preview, setPreview] = useState<SourceDocument | null>(null);
   const [detailPeriod, setDetailPeriod] = useState<CoveragePeriodReview | null>(null);
+  const [reviewDocument, setReviewDocument] = useState<{ document: SourceDocument; period?: { id: string; key: string } } | null>(null);
   const [selectedPeriodId, setSelectedPeriodId] = useState<string | null>(null);
   const [comparison, setComparison] = useState<{ current: number; other: number; currentLabel?: string } | null>(null);
   const [correctionPreview, setCorrectionPreview] = useState<CorrectionPreview | null>(null);
@@ -245,6 +334,9 @@ export default function DocumentSeriesDetail() {
     setAdding([]);
     setPreview(null);
     setDetailPeriod(null);
+    setReviewDocument(null);
+    setReviewSearch('');
+    setReviewLimit(20);
     setSelectedPeriodId(null);
     setComparison(null);
     setWindowOffset(0);
@@ -294,6 +386,7 @@ export default function DocumentSeriesDetail() {
   ].filter(Boolean).join(' ').toLowerCase().includes(search.trim().toLowerCase()));
   const visibleDocuments = matches.slice(0, visibleLimit);
   const hasActivePolicy = series?.schedule?.status === 'confirmed';
+  const canReviewPeriod = hasActivePolicy && series?.schedule?.monitoring_mode !== 'none' && !series?.migration_review_required;
   const assignmentByDocument = new Map((assignments ?? []).filter((item) => item.is_member).map((item) => [item.document_id, item]));
   const unknownAssignmentIds = assignments && series ? series.document_ids.filter((id) => !assignmentByDocument.has(id)) : [];
   const membersNeedingPeriodReview = (series?.document_ids ?? []).flatMap((id) => {
@@ -304,14 +397,27 @@ export default function DocumentSeriesDetail() {
       || (assignment.confirmed.length === 0 && (hasActivePolicy || assignment.legacy_period !== null));
     return needsReview ? [assignment] : [];
   });
+  const dateSuggestions = series ? membersNeedingPeriodReview.flatMap((assignment) => {
+    const sourceDocument = documents.find((item) => item.id === assignment.document_id);
+    const month = sourceDocument ? possibleDocumentMonth(sourceDocument, assignment, series) : null;
+    return sourceDocument && month ? [{ document: sourceDocument, month }] : [];
+  }) : [];
+  const reviewMatches = membersNeedingPeriodReview.filter((assignment) => {
+    const sourceDocument = documents.find((item) => item.id === assignment.document_id);
+    return [sourceDocument?.title, sourceDocument?.created, sourceDocument?.document_type,
+      sourceDocument?.account_identifier_display, ...(sourceDocument?.tags ?? []), String(assignment.document_id),
+      assignment.legacy_period?.period_key, ...assignment.pending.map((item) => item.period_key),
+      ...assignment.candidates.map((item) => item.period_key), ...assignment.confirmed.map((item) => item.period_key)]
+      .filter(Boolean).join(' ').toLowerCase().includes(reviewSearch.trim().toLowerCase());
+  });
   const { today: evaluationDate, start: windowStart, end: windowEnd } = coverageWindow(windowOffset);
   const sortedPeriods = (periods ?? []).map((period) => series?.migration_review_required ? { ...period, state: 'unmonitored' as const } : period)
     .sort((a, b) => a.due_start.localeCompare(b.due_start) || a.schedule_name.localeCompare(b.schedule_name));
   const matchesPeriodFilter = (period: CoveragePeriodReview) => {
-    const needsReview = periodNeedsReview(period);
+    const needsReview = periodNeedsReview(period) || dateSuggestions.some((item) => item.month === period.period_key);
     return periodFilter === 'all'
     || (periodFilter === 'received' && (period.state === 'fulfilled' || period.state === 'fulfilled_late'))
-    || (periodFilter === 'attention' && (period.state === 'missing' || period.state === 'due_soon' || period.state === 'unverified' || period.pending_document_id != null || period.confirmation_review_required))
+    || (periodFilter === 'attention' && (period.state === 'missing' || period.state === 'due_soon' || needsReview))
     || (periodFilter === 'review' && needsReview)
     || (periodFilter === 'review_or_missing' && (period.state === 'missing' || needsReview))
     || period.state === periodFilter;
@@ -427,6 +533,12 @@ export default function DocumentSeriesDetail() {
         <h2>Coverage timeline</h2>
         <p>Open a period to review evidence and decisions; series membership does not confirm coverage.</p>
         <Link to={`/document-views?correspondent=${series.source_correspondent_id}&series=${encodeURIComponent(series.id)}`}>View all documents in this series</Link>
+        {' · '}<a href="#members-period-review" onClick={(event) => {
+          event.preventDefault();
+          const target = document.getElementById('members-period-review');
+          target?.focus({ preventScroll: true });
+          target?.scrollIntoView();
+        }}>Review unassigned members</a>
         <div className="series-timeline-toolbar">
           <label className="series-timeline-filter">Show periods
             <select value={periodFilter} onChange={(event) => setPeriodFilter(event.target.value)}>
@@ -463,7 +575,8 @@ export default function DocumentSeriesDetail() {
                     const ids = periodDocumentIds(period);
                     const reviewSummary = period.pending_document_id != null
                       ? `${period.fulfilled_document_id != null ? '1 current · ' : ''}1 potential`
-                      : ids.length > 1 ? `${ids.length} assigned · review` : periodNeedsReview(period) ? 'Needs review' : null;
+                      : ids.length > 1 ? `${ids.length} assigned · review` : periodNeedsReview(period) ? 'Needs review'
+                        : dateSuggestions.some((item) => item.month === period.period_key) ? 'Possible match · review' : null;
                     const month = periodMonth(period.period_key);
                     return <li key={period.id}>
                       <button type="button" className={`series-timeline-marker ${period.state}`}
@@ -499,6 +612,7 @@ export default function DocumentSeriesDetail() {
                     const review = periodNeedsReview(period);
                     const linked = ids.map((id) => documents.find((item) => item.id === id));
                     const potentialDocument = potentialId == null ? null : documents.find((item) => item.id === potentialId);
+                    const suggestedMembers = dateSuggestions.filter((item) => item.month === period.period_key);
                     return <li id={`series-period-${encodeURIComponent(period.id)}`} tabIndex={-1} key={period.id}>
                       <div className="series-period-title">
                         <strong>{period.period_key}</strong>
@@ -528,12 +642,22 @@ export default function DocumentSeriesDetail() {
                           <div><strong>{potentialDocument?.title ?? `Document #${potentialId} unavailable`}</strong>
                             <small>Potential match · not confirmed · Paperless #{potentialId}</small></div>
                         </article> : null}
+                        {suggestedMembers.map(({ document }) => <article className="series-period-evidence" key={`suggested:${document.id}`}>
+                          <button type="button" className="series-period-thumb" aria-label={`Preview ${document.title}`} onClick={() => setPreview(document)}>
+                            <img src={endpoints.statements.documentThumb(String(document.id))} alt="" loading="lazy" />
+                          </button>
+                          <div><strong>{document.title}</strong><small>Possible match based on document date · not assigned · Paperless #{document.id}</small></div>
+                          <Button size="sm" aria-label={`Review suggestion for ${document.title}, document ${document.id}`}
+                            onClick={() => setReviewDocument({ document, period: { id: period.id, key: period.period_key } })}>Review suggestion</Button>
+                        </article>)}
                         {!ids.length && period.pending_document_id == null ? <div className="series-period-empty">
                           <strong>{period.state === 'upcoming' ? 'No document expected yet' : 'No confirmed document'}</strong>
                           <small>Expected {formatDate(period.due_start)} – {formatDate(period.due_end)}</small>
                         </div> : null}
                         {ids.length > 1 ? <p className="series-period-evidence-note">Multiple documents are assigned; compare them before deciding whether they overlap. This is not a duplicate finding.</p> : null}
-                        {period.pending_document_id != null ? <p className="series-period-evidence-note">The current match remains in place while the potential match is reviewed.</p> : null}
+                        {period.pending_document_id != null ? <p className="series-period-evidence-note">
+                          {period.fulfilled_document_id != null ? 'The current match remains in place while the potential match is reviewed.' : 'The potential match has not been confirmed.'}
+                        </p> : null}
                       </div>
                       <div className="series-period-actions">
                         {comparisonBase != null && comparisonOther != null ? <Button size="sm" onClick={() => setComparison({
@@ -552,36 +676,56 @@ export default function DocumentSeriesDetail() {
       </section>
       <section id="members-period-review" tabIndex={-1} className="series-member-review" aria-labelledby="members-period-review-heading">
         <h2 id="members-period-review-heading">Members needing period review</h2>
-        <p>Only confirmed members of this series are listed. Hints and proposed matches do not confirm a period.</p>
+        <p>Only confirmed members of this series are listed. Suggestions based on document dates are not assignments; check the covered dates before confirming.</p>
+        {series.schedule?.monitoring_mode === 'none' ? <p>Period monitoring is off. Review series settings before assigning a monitored period.</p> : null}
+        {series.migration_review_required ? <p>Review the series migration before confirming period matches.</p> : null}
+        {membersNeedingPeriodReview.length ? <label className="series-review-search">Find a member needing review
+          <input type="search" value={reviewSearch} onChange={(event) => { setReviewSearch(event.target.value); setReviewLimit(20); }}
+            placeholder="Search title, date, period, type, tag, or document ID" />
+        </label> : null}
         {assignmentError ? <p role="alert">Assignment history is unavailable: {assignmentError} <Button onClick={() => setPeriodRevision((value) => value + 1)}>Retry assignment history</Button></p>
           : assignments === null ? <p role="status">Loading complete assignment history…</p>
             : <>
               {unknownAssignmentIds.length ? <p role="alert">Assignment status is unknown for {unknownAssignmentIds.length} member{unknownAssignmentIds.length === 1 ? '' : 's'}. Refresh the series before relying on this list.</p> : null}
               {!membersNeedingPeriodReview.length && !unknownAssignmentIds.length ? <p>No members currently need period review.</p> : null}
-              {membersNeedingPeriodReview.map((assignment) => {
+              {membersNeedingPeriodReview.length && !reviewMatches.length ? <p>No members match this search.</p> : null}
+              {reviewMatches.slice(0, reviewLimit).map((assignment) => {
                 const document = documents.find((item) => item.id === assignment.document_id);
+                const suggestion = dateSuggestions.find((item) => item.document.id === assignment.document_id);
+                const proposed = assignment.pending.find((item) => item.schedule_status === 'confirmed')
+                  ?? assignment.candidates.find((item) => item.occurrence_id && item.schedule_status === 'confirmed')
+                  ?? assignment.confirmed.find((item) => item.review_required && item.occurrence_id && item.schedule_status === 'confirmed');
                 return <article className="series-review-member" key={assignment.document_id}>
-                  <div><strong>{document?.title ?? `Document #${assignment.document_id}`}</strong>
+                  <div>
+                    {document ? <SourceDocumentList documents={[document]} onPreview={setPreview} />
+                      : <strong>Document #{assignment.document_id}</strong>}
                     {!document && !documentsLoading ? <p>Document details are unavailable in this source.</p> : null}
                     {!assignment.confirmed.length ? <p>No confirmed period assignment{hasActivePolicy ? '.' : ' (a schedule is optional).'}</p> : null}
                     {assignment.legacy_period ? <p>Legacy period hint: {assignment.legacy_period.period_key}; not confirmation.</p> : null}
+                    {suggestion ? <p>Possible {suggestion.month} period based on the document date; not assigned.</p> : null}
                     {assignment.candidates.map((item, index) => <p key={`candidate:${item.period_key}:${index}`}>
                       Unconfirmed association: {item.period_key} (schedule: {humanize(item.schedule_status)}).
-                      {item.occurrence_id ? <> <Link to={`/coverage?occurrence=${encodeURIComponent(item.occurrence_id)}`}>Review period {item.period_key}</Link></> : null}
                     </p>)}
                     {assignment.pending.map((item, index) => <p key={`pending:${item.period_key}:${index}`}>
                       Potential match: {item.period_key} (schedule: {humanize(item.schedule_status)}); not confirmed.
-                      {' '}<Link to={`/coverage?occurrence=${encodeURIComponent(item.occurrence_id)}`}>Review period {item.period_key}</Link>
                     </p>)}
                     {assignment.confirmed.filter((item) => item.review_required).map((item, index) => <p key={`confirmed:${item.period_key}:${index}`}>
                       Confirmation for {item.period_key} needs evidence review (schedule: {humanize(item.schedule_status)}).
-                      {item.occurrence_id ? <> <Link to={`/coverage?occurrence=${encodeURIComponent(item.occurrence_id)}`}>Review period {item.period_key}</Link></> : null}
+                      {item.schedule_status !== 'confirmed' ? ' This schedule is not active; review its settings before making a change.' : null}
+                      {item.schedule_status !== 'confirmed' && item.occurrence_id
+                        ? <> <Link to={`/coverage?occurrence=${encodeURIComponent(item.occurrence_id)}`}>Open historical Coverage record</Link></> : null}
                     </p>)}
                   </div>
-                  {document ? <Button size="sm" onClick={() => setPreview(document)}>Preview document</Button> : null}
+                  {document && canReviewPeriod && (proposed || !assignment.confirmed.length) ? <Button size="sm"
+                    aria-label={`${proposed ? 'Review proposal' : 'Assign period'} for ${document.title}, document ${document.id}`} onClick={() => setReviewDocument({
+                    document, period: proposed?.occurrence_id ? { id: proposed.occurrence_id, key: proposed.period_key } : undefined,
+                  })}>{proposed ? 'Review proposal' : 'Assign period'}</Button> : null}
                 </article>;
               })}
-              {membersNeedingPeriodReview.length ? <p>Use the timeline or Document Coverage to inspect the relevant period before making a decision.</p> : null}
+              {reviewMatches.length > reviewLimit ? <Button onClick={() => setReviewLimit((value) => value + 20)}>
+                Show more members ({Math.min(reviewLimit, reviewMatches.length)} of {reviewMatches.length} shown)
+              </Button> : null}
+              {membersNeedingPeriodReview.length ? <p>Review the document and its covered dates before confirming a period.</p> : null}
             </>}
         <a href="#series-members" onClick={(event) => {
           event.preventDefault();
@@ -702,9 +846,16 @@ export default function DocumentSeriesDetail() {
       </div>
       {toast ? <Toast message={toast} tone="success" onDismiss={() => setToast(null)} /> : null}
       {detailPeriod ? <PeriodDetailsDialog period={detailPeriod} seriesName={series.name}
-        migrationReviewRequired={series.migration_review_required === true} documents={documents}
+        migrationReviewRequired={series.migration_review_required === true} documents={documents} members={memberDocuments}
+        suggestions={dateSuggestions.filter((item) => item.month === detailPeriod.period_key).map((item) => item.document)}
         onClose={() => setDetailPeriod(null)} onPreview={(sourceDocument) => { setDetailPeriod(null); setPreview(sourceDocument); }}
-        onCompare={(current, other) => { setDetailPeriod(null); setComparison({ current, other }); }} /> : null}
+        onCompare={(current, other) => { setDetailPeriod(null); setComparison({ current, other }); }}
+        onAssign={(document, period) => { setDetailPeriod(null); setReviewDocument({ document, period: { id: period.id, key: period.period_key } }); }}
+        onChanged={(notice) => { setDetailPeriod(null); setToast(notice); setPeriodRevision((value) => value + 1); }} /> : null}
+      {reviewDocument ? <MemberPeriodDialog document={reviewDocument.document} seriesId={seriesId} period={reviewDocument.period}
+        onClose={() => setReviewDocument(null)}
+        onConfirmed={() => { setReviewDocument(null); setToast('Period match confirmed.'); setPeriodRevision((value) => value + 1); }}
+        onCompare={(otherId, periodKey) => setComparison({ current: reviewDocument.document.id, other: otherId, currentLabel: `Reviewing ${periodKey}` })} /> : null}
       {preview ? <SourceDocumentInspector document={preview} documents={documents}
         onChange={setPreview} onClose={() => setPreview(null)} /> : null}
       {comparison ? <DocumentComparisonDialog documentId={comparison.current} otherId={comparison.other} currentLabel={comparison.currentLabel} onClose={() => setComparison(null)} /> : null}

@@ -20,6 +20,10 @@ const mocks = vi.hoisted(() => ({
   reopenTitleException: vi.fn(),
   periods: vi.fn(),
   seriesAssignments: vi.fn(),
+  detail: vi.fn(),
+  recognition: vi.fn(),
+  confirmPeriod: vi.fn(),
+  skip: vi.fn(),
 }));
 
 vi.mock('../lib/api', () => ({
@@ -30,7 +34,7 @@ vi.mock('../lib/api', () => ({
       metadata: () => Promise.resolve({ paperless_url: null }),
     },
     documentSources: mocks,
-    coverage: { seriesPeriods: mocks.periods },
+    coverage: { seriesPeriods: mocks.periods, detail: mocks.detail, recognitionWithDocumentDate: mocks.recognition, confirmPeriod: mocks.confirmPeriod, skip: mocks.skip },
     statements: {
       documentPreview: (id: string) => `/preview/${id}`,
       documentThumb: (id: string) => `/thumb/${id}`,
@@ -89,6 +93,16 @@ describe('DocumentSeriesDetail', () => {
     mocks.applyTitleReview.mockReset();
     mocks.reopenTitleException.mockReset();
     mocks.periods.mockReset().mockResolvedValue([]);
+    mocks.detail.mockReset().mockImplementation(async (id: string) => ({
+      occurrence: { id, state: 'missing' },
+      series: { id: 'series-a', name: 'Checking', schedule: { importance: 'routine', monitoring_mode: 'presence' } },
+      recent_document_ids: [],
+    }));
+    mocks.recognition.mockReset().mockResolvedValue({ conflicts: [], unverified: ['covered_period'] });
+    mocks.skip.mockReset().mockResolvedValue({});
+    mocks.confirmPeriod.mockReset().mockResolvedValue({
+      id: 'period-1', period_key: '2026-01', schedule_name: 'Monthly', state: 'fulfilled', fulfilled_document_id: 1,
+    });
     mocks.seriesAssignments.mockReset().mockResolvedValue([
       { document_id: 1, is_member: true, legacy_period: null, confirmed: [{ period_key: '2025-01', document_date: null, schedule_status: 'retired', is_primary: true, provenance: null, review_required: false }], candidates: [], pending: [] },
       { document_id: 2, is_member: true, legacy_period: null, confirmed: [{ period_key: '2025-02', document_date: null, schedule_status: 'confirmed', is_primary: true, provenance: null, review_required: false }], candidates: [], pending: [] },
@@ -337,7 +351,7 @@ describe('DocumentSeriesDetail', () => {
     expect(mocks.updateExpectation).not.toHaveBeenCalled();
   });
 
-  it('shows chronological period details and keeps the full Coverage review available', async () => {
+  it('shows chronological period details and review actions without leaving the series', async () => {
     mocks.periods.mockResolvedValue([
       { id: 'period-1', period_key: '2026-01', schedule_name: 'Monthly checking', due_start: '2026-01-01', due_end: '2026-01-31', state: 'missing', period_document_ids: [] },
       { id: 'period-2', period_key: '2026-02', schedule_name: 'Monthly checking', due_start: '2026-02-01', due_end: '2026-02-28', state: 'fulfilled', fulfilled_document_id: 1, period_document_ids: [1, 2] },
@@ -349,7 +363,9 @@ describe('DocumentSeriesDetail', () => {
     expect(within(markers).getAllByRole('button').map((button) => button.querySelector('strong')?.textContent)).toEqual(['Jan', 'Feb']);
     fireEvent.click(screen.getByRole('button', { name: 'Inspect period 2026-02' }));
     expect(await screen.findByRole('dialog')).toHaveTextContent('Period 2026-02');
-    expect(screen.getByRole('link', { name: 'Open full period review in Coverage' })).toHaveAttribute('href', '/coverage?occurrence=period-2');
+    fireEvent.click(screen.getByText('Other period actions and evidence'));
+    expect(await screen.findByRole('button', { name: /Inspect near matches/ })).toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: 'Open full period review in Coverage' })).not.toBeInTheDocument();
     expect(screen.getByRole('link', { name: 'View all documents in this series' })).toHaveAttribute('href', '/document-views?correspondent=42&series=series-a');
   });
 
@@ -419,6 +435,78 @@ describe('DocumentSeriesDetail', () => {
     expect(screen.queryByText('Current · February checking statement · Paperless #2')).not.toBeInTheDocument();
   });
 
+  it('suggests a monthly period from an unassigned member date without confirming it, then reviews and confirms in place', async () => {
+    const original = await mocks.series();
+    mocks.series.mockResolvedValue([{ ...original[0], schedule: { status: 'confirmed', cadence: { frequency: 'monthly' } } }, original[1]]);
+    mocks.seriesAssignments.mockResolvedValue([
+      { document_id: 1, is_member: true, legacy_period: null, confirmed: [], candidates: [], pending: [] },
+      { document_id: 2, is_member: true, legacy_period: null, confirmed: [{ period_key: '2026-02', document_date: null, schedule_status: 'confirmed', is_primary: true, provenance: null, review_required: false }], candidates: [], pending: [] },
+    ]);
+    mocks.periods.mockResolvedValue([
+      { id: 'period-1', period_key: '2026-01', schedule_name: 'Monthly', due_start: '2026-01-01', due_end: '2026-01-31', state: 'missing', fulfilled_document_id: null, period_document_ids: [] },
+    ]);
+    render(<MemoryRouter initialEntries={['/coverage/series/series-a']}><Routes>
+      <Route path="/coverage/series/:seriesId" element={<DocumentSeriesDetail />} />
+    </Routes></MemoryRouter>);
+    const rows = await screen.findByRole('list', { name: 'Period details' });
+    expect(await within(rows).findByText('Possible match based on document date · not assigned · Paperless #1')).toBeInTheDocument();
+    expect(mocks.confirmPeriod).not.toHaveBeenCalled();
+    const members = screen.getByRole('region', { name: 'Members needing period review' });
+    expect(members).toHaveTextContent('Possible 2026-01 period based on the document date; not assigned.');
+    expect(within(members).getByRole('button', { name: 'View January checking statement' }).querySelector('img')).toHaveAttribute('src', '/thumb/1');
+    fireEvent.change(screen.getByLabelText('Show periods'), { target: { value: 'review' } });
+    expect(within(rows).getByText('Possible match based on document date · not assigned · Paperless #1')).toBeInTheDocument();
+    fireEvent.click(within(rows).getByRole('button', { name: 'Review suggestion for January checking statement, document 1' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Review period assignment' });
+    expect(await within(dialog).findByRole('radio', { name: /2026-01/ })).toBeChecked();
+    expect(mocks.confirmPeriod).not.toHaveBeenCalled();
+    fireEvent.click(within(dialog).getByRole('button', { name: 'View January checking statement' }));
+    expect(await screen.findByTitle('Preview of January checking statement')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Close document preview' }));
+    expect(within(dialog).getByRole('radio', { name: /2026-01/ })).toBeChecked();
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Review period match' }));
+    fireEvent.click(await within(dialog).findByLabelText('I confirm document #1 for this schedule and period'));
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Confirm period match' }));
+    await waitFor(() => expect(mocks.confirmPeriod).toHaveBeenCalledWith(
+      'period-1', 1, 1, null, [], expect.any(Object), expect.any(Object),
+    ));
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Review period assignment' })).not.toBeInTheDocument());
+    expect(mocks.seriesAssignments).toHaveBeenCalledTimes(2);
+  });
+
+  it('lets an operator skip a missing period without leaving the series', async () => {
+    mocks.periods.mockResolvedValue([
+      { id: 'period-1', period_key: '2026-01', schedule_name: 'Monthly', due_start: '2026-01-01', due_end: '2026-01-31', state: 'missing', period_document_ids: [] },
+    ]);
+    render(<MemoryRouter initialEntries={['/coverage/series/series-a']}><Routes>
+      <Route path="/coverage/series/:seriesId" element={<DocumentSeriesDetail />} />
+    </Routes></MemoryRouter>);
+    fireEvent.click(await screen.findByRole('button', { name: 'Inspect period 2026-01' }));
+    fireEvent.click(screen.getByText('Other period actions and evidence'));
+    fireEvent.click(await screen.findByRole('button', { name: 'Skip this period' }));
+    await waitFor(() => expect(mocks.skip).toHaveBeenCalledWith('period-1'));
+    expect(await screen.findByText('This period was skipped. It is not counted as a received document.')).toBeInTheDocument();
+    expect(screen.queryByRole('dialog', { name: /Period 2026-01/ })).not.toBeInTheDocument();
+  });
+
+  it('does not invent date-based monthly suggestions for another cadence or unknown assignment history', async () => {
+    const original = await mocks.series();
+    mocks.series.mockResolvedValue([{ ...original[0], schedule: { status: 'confirmed', cadence: { frequency: 'annual' } } }, original[1]]);
+    mocks.seriesAssignments.mockResolvedValue([
+      { document_id: 1, is_member: true, legacy_period: null, confirmed: [], candidates: [], pending: [] },
+    ]);
+    mocks.periods.mockResolvedValue([
+      { id: 'period-1', period_key: '2026-01', schedule_name: 'Annual', due_start: '2026-01-01', due_end: '2026-01-31', state: 'missing', period_document_ids: [] },
+    ]);
+    render(<MemoryRouter initialEntries={['/coverage/series/series-a']}><Routes>
+      <Route path="/coverage/series/:seriesId" element={<DocumentSeriesDetail />} />
+    </Routes></MemoryRouter>);
+    const members = await screen.findByRole('region', { name: 'Members needing period review' });
+    await waitFor(() => expect(members).toHaveTextContent('Assignment status is unknown for 1 member'));
+    expect(members).not.toHaveTextContent('Possible 2026-01 period');
+    expect(screen.queryByText(/Possible match based on document date/)).not.toBeInTheDocument();
+  });
+
   it('loads earlier periods without leaving a gap between windows', async () => {
     render(<MemoryRouter initialEntries={['/coverage/series/series-a']}><Routes>
       <Route path="/coverage/series/:seriesId" element={<DocumentSeriesDetail />} />
@@ -455,7 +543,9 @@ describe('DocumentSeriesDetail', () => {
     expect(review).toHaveTextContent('February checking statement');
     expect(review).toHaveTextContent('Legacy period hint: 2026-01; not confirmation.');
     expect(review).toHaveTextContent('Potential match: 2026-02 (schedule: Confirmed); not confirmed.');
-    expect(within(review).getByRole('link', { name: 'Review period 2026-02' })).toHaveAttribute('href', '/coverage?occurrence=period-2026-02');
+    expect(within(review).getByRole('button', { name: 'Review proposal for February checking statement, document 2' })).toBeInTheDocument();
+    expect(within(review).getByRole('button', { name: 'View February checking statement' }).querySelector('img')).toHaveAttribute('src', '/thumb/2');
+    expect(review).toHaveTextContent('Feb 28, 2026');
     expect(review).toHaveTextContent('Assignment status is unknown for 1 member');
     expect(review).not.toHaveTextContent('January checking statement');
     expect(review).not.toHaveTextContent('March checking statement');
@@ -481,7 +571,7 @@ describe('DocumentSeriesDetail', () => {
     </Routes></MemoryRouter>);
     const review = await screen.findByRole('region', { name: 'Members needing period review' });
     await waitFor(() => expect(review).toHaveTextContent('Confirmation for 2024-01 needs evidence review (schedule: Retired).'));
-    expect(within(review).getByRole('link', { name: 'Review period 2024-01' })).toHaveAttribute('href', '/coverage?occurrence=historical');
+    expect(review).toHaveTextContent('This schedule is not active');
     expect(review).toHaveTextContent('January checking statement');
     expect(review).not.toHaveTextContent('February checking statement');
   });
