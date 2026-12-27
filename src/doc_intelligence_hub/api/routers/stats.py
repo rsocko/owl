@@ -10,6 +10,7 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from fastapi import APIRouter, Query, Request
+from sqlalchemy import func
 
 from doc_intelligence_hub.api.routers import get_loaded_statement_config
 from doc_intelligence_hub.modules.action_queue.database import (
@@ -23,6 +24,7 @@ from doc_intelligence_hub.modules.action_queue.database import (
     init_db as aq_init_db,
 )
 from doc_intelligence_hub.modules.eob_matching.database import (
+    EOBRecord,
     MatchingRun,
     MatchRecord,
 )
@@ -133,26 +135,18 @@ def _eob_stats() -> dict[str, Any]:
             matched = db.query(MatchRecord).filter_by(status="confirmed").count()
             unmatched = db.query(MatchRecord).filter_by(status="candidate").count()
 
-            # Calculate unresolved patient responsibility from unmatched EOBs
-            from doc_intelligence_hub.modules.eob_matching.database import EOBRecord
-
-            # Get EOB document IDs that have confirmed matches
-            matched_eob_ids = [
-                r.eob_document_id
-                for r in db.query(MatchRecord.eob_document_id).filter_by(status="confirmed").all()
-            ]
-
-            # Sum patient responsibility for unmatched EOBs
-            unresolved_query = db.query(EOBRecord).filter(
-                EOBRecord.total_patient_responsibility.isnot(None)
-            )
-            if matched_eob_ids:
-                unresolved_query = unresolved_query.filter(
-                    EOBRecord.document_id.notin_(matched_eob_ids)
+            matched_eob = (
+                db.query(MatchRecord.id)
+                .filter(
+                    MatchRecord.status == "confirmed",
+                    MatchRecord.eob_document_id == EOBRecord.document_id,
                 )
-
-            unresolved_amount = sum(
-                eob.total_patient_responsibility or 0.0 for eob in unresolved_query.all()
+                .exists()
+            )
+            unresolved_amount = (
+                db.query(func.coalesce(func.sum(EOBRecord.total_patient_responsibility), 0.0))
+                .filter(~matched_eob)
+                .scalar()
             )
 
             return {
