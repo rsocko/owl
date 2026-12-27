@@ -50,6 +50,7 @@ export default function SeriesPeriodReview({ documentId, documentDate, seriesId,
   const [message, setMessage] = useState('');
   const mounted = useRef(true);
   const requestId = useRef(0);
+  const recoveredPeriodKey = useRef<string | null>(null);
   useEffect(() => {
     mounted.current = true;
     return () => { mounted.current = false; };
@@ -71,9 +72,15 @@ export default function SeriesPeriodReview({ documentId, documentDate, seriesId,
         setPeriods(result);
         const requestedIndex = initialPeriodId ? result.findIndex((period) => period.id === initialPeriodId) : -1;
         const requested = requestedIndex >= 0 ? result[requestedIndex] : null;
-        setSelectedId(isMember && requested ? requested.id : '');
-        setPrimaryId(isMember && requested && !requested.period_document_ids.some((id) => id !== documentId) ? documentId : null);
-        setPage(requestedIndex >= 0 ? Math.floor(requestedIndex / 6) : pageNearDocument(result, reference));
+        const recovered = recoveredPeriodKey.current
+          ? result.find((period) => period.period_key === recoveredPeriodKey.current)
+          : null;
+        const resolved = requested ?? recovered;
+        if (recoveredPeriodKey.current) recoveredPeriodKey.current = null;
+        setSelectedId(isMember && resolved ? resolved.id : '');
+        setPrimaryId(isMember && resolved && !resolved.period_document_ids.some((id) => id !== documentId) ? documentId : null);
+        const resolvedIndex = resolved ? result.findIndex((period) => period.id === resolved.id) : -1;
+        setPage(resolvedIndex >= 0 ? Math.floor(resolvedIndex / 6) : pageNearDocument(result, reference));
       }
     } catch (reason) {
       if (mounted.current && request === requestId.current) setError(reason instanceof Error ? reason.message : 'Coverage periods could not be loaded.');
@@ -111,6 +118,7 @@ export default function SeriesPeriodReview({ documentId, documentDate, seriesId,
       setReviewLoading(false);
       return () => { active = false; };
     }
+    const selectedPeriodKey = selected?.period_key;
     setReviewLoading(true);
     const ids = [...new Set([documentId, primaryId])];
     void Promise.all(ids.map(async (id) => [
@@ -119,14 +127,23 @@ export default function SeriesPeriodReview({ documentId, documentDate, seriesId,
       if (active) {
         setReviews(Object.fromEntries(entries));
         setReviewedSelection(`${selectedId}:${primaryId}`);
+        setReviewError('');
       }
     }).catch((reason: unknown) => {
-      if (active) setReviewError(reason instanceof Error ? reason.message : 'Evidence could not be reviewed.');
+      if (active) {
+        const message = reason instanceof Error ? reason.message : 'Evidence could not be reviewed.';
+        setReviewError(message);
+        if (message.includes('coverage occurrence not found') && selectedPeriodKey) {
+          recoveredPeriodKey.current = selectedPeriodKey;
+          void loadPeriods();
+          setReviewRevision((value) => value + 1);
+        }
+      }
     }).finally(() => {
       if (active) setReviewLoading(false);
     });
     return () => { active = false; };
-  }, [selectedId, primaryId, documentId, reviewRevision, loading]);
+  }, [selectedId, selected?.period_key, primaryId, documentId, reviewRevision, loading, loadPeriods]);
 
   const confirm = async () => {
     if (!selected || loading || primaryId === null || !currentReviews || reviewIds.some((id) =>
