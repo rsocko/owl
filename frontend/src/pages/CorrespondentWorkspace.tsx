@@ -149,6 +149,9 @@ export default function CorrespondentWorkspace() {
     window.requestAnimationFrame(() => scrollToSection(id, 'smooth'));
   };
   const section = params.get('section');
+  const directoryParams = new URLSearchParams(params);
+  directoryParams.delete('section');
+  const directoryQuery = directoryParams.toString();
   useEffect(() => {
     if (loading || error || !loadedSourceId || (section !== 'decision' && section !== 'relationships')) return;
     const frame = window.requestAnimationFrame(() => scrollToSection(`correspondent-${section}`, 'auto'));
@@ -339,7 +342,7 @@ export default function CorrespondentWorkspace() {
   ];
 
   return <div className="correspondents-page correspondent-detail">
-    <Link to="/correspondents-home">Back to correspondents</Link>
+    <Link to={`/correspondents-home${directoryQuery ? `?${directoryQuery}` : ''}`}>Back to correspondents</Link>
     <Status data={data} loading={loading} error={error} coverageError={coverageError} retry={retry} />
     {!loading && !error && data && !source ? <p role="alert" className="correspondents-notice">This correspondent was not found. Return to the directory to sync Paperless.</p> : null}
     {!loading && !error && source ? <>

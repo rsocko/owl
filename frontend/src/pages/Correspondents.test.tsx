@@ -82,6 +82,19 @@ describe('Correspondents', () => {
     expect(screen.queryByText('Water Works')).not.toBeInTheDocument();
   });
 
+  it('keeps directory filters in the URL and carries them into the correspondent workspace', async () => {
+    render(<MemoryRouter initialEntries={['/correspondents-home?q=Harbor&sort=name&group=category&category=category%3AFinancial&show=review&activityDate=2026-10-01']}><Correspondents /></MemoryRouter>);
+
+    const correspondent = await screen.findByRole('link', { name: 'Harbor Bank' });
+    expect(screen.getByLabelText('Search correspondents or series')).toHaveValue('Harbor');
+    expect(screen.getByLabelText('Sort by')).toHaveValue('name');
+    expect(screen.getByLabelText('Group by')).toHaveValue('category');
+    expect(screen.getByLabelText('Category')).toHaveValue('category:Financial');
+    expect(screen.getByLabelText('Show correspondents')).toHaveValue('review');
+    expect(screen.getByLabelText('Evidence recorded on or after')).toHaveValue('2026-10-01');
+    expect(correspondent).toHaveAttribute('href', '/correspondents-home/1?q=Harbor&sort=name&group=category&category=category%3AFinancial&show=review&activityDate=2026-10-01');
+  });
+
   it('keeps series settings reviewable and hides no-series-expected sources by default', async () => {
     render(<MemoryRouter><Correspondents /></MemoryRouter>);
     expect(await screen.findByText('Checking')).toBeInTheDocument();
