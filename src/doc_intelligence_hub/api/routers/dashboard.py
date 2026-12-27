@@ -12,7 +12,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from fastapi import APIRouter, HTTPException, Query
+from fastapi import APIRouter, HTTPException, Query, Request
 from pydantic import BaseModel, Field
 
 from doc_intelligence_hub.modules.triage.database import (
@@ -50,10 +50,13 @@ class NotificationConfigUpdate(BaseModel):
 
 
 @router.get("/dashboard")
-async def dashboard() -> dict[str, Any]:
+async def dashboard(request: Request) -> dict[str, Any]:
     """Dashboard stats: key metrics, queue breakdown, match rate trend, and activity feed."""
-    stats = get_dashboard_stats()
-    queue_stats = get_queue_stats()
+    from doc_intelligence_hub.api.routers.triage import _naming_deployment
+
+    deployment = _naming_deployment(request)
+    stats = get_dashboard_stats(naming_deployment=deployment)
+    queue_stats = get_queue_stats(naming_deployment=deployment)
     trend = get_match_rate_trend(months=6)
     activity = get_activity_feed(limit=15)
 

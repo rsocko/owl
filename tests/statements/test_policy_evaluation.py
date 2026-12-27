@@ -10,7 +10,10 @@ from doc_intelligence_hub.modules.statements.correspondent_models import (
     TitleConvention,
 )
 from doc_intelligence_hub.modules.statements.models import DocumentRecord
-from doc_intelligence_hub.modules.statements.policy_evaluation import evaluate_expectation_policy
+from doc_intelligence_hub.modules.statements.policy_evaluation import (
+    evaluate_expectation_policy,
+    evaluate_expectation_titles,
+)
 
 
 def _expectation(**overrides) -> DocumentExpectation:
@@ -54,6 +57,114 @@ def _document(**overrides) -> DocumentRecord:
     }
     values.update(overrides)
     return DocumentRecord(**values)
+
+
+def test_title_only_preview_never_assumes_other_policy_repairs() -> None:
+    preview = evaluate_expectation_titles(
+        _expectation(),
+        "Example Bank",
+        [_document()],
+        tag_names={7: "Finance", 10: "DOG", 99: "Old"},
+        document_type_names={3: "Statement", 4: "Invoice"},
+        confirmed_periods={101: "2026-07"},
+    )
+    finding = preview.findings[0]
+    assert finding.violations == ["title_mismatch"]
+    assert finding.operation.patch.model_dump() == {"title": "Checking - Statement - 2026-07"}
+    assert finding.proposed.tag_ids == [10, 99]
+    assert finding.proposed.document_type_id == 4
+
+
+def test_title_only_uses_the_current_paperless_document_type() -> None:
+    expectation = _expectation(
+        title_convention=TitleConvention(
+            template="{document_type} - {series}",
+            date_basis="document_date",
+            example="Invoice - Checking",
+        ),
+    )
+    preview = evaluate_expectation_titles(
+        expectation,
+        "Example Bank",
+        [_document()],
+        tag_names={},
+        document_type_names={3: "Statement", 4: "Invoice"},
+        confirmed_periods={},
+    )
+    assert preview.findings[0].operation.patch.model_dump() == {"title": "Invoice - Checking"}
+
+
+def test_title_only_preview_requires_confirmed_period_and_current_subject() -> None:
+    expectation = _expectation(
+        title_convention=TitleConvention(
+            template="{period} - {subject}", date_basis="period", example="2026-07 - Quinn"
+        ),
+        metadata_policy=MetadataPolicy(any_of=[11]),
+    )
+    preview = evaluate_expectation_titles(
+        expectation,
+        "Example Bank",
+        [_document(tag_ids=[10])],
+        tag_names={10: "DOG", 11: "DOG:Quinn"},
+        document_type_names={4: "Invoice"},
+        confirmed_periods={},
+    )
+    finding = preview.findings[0]
+    assert finding.missing_title_fields == ["period", "subject"]
+    assert finding.operation.patch.model_dump() == {}
+
+
+@pytest.mark.parametrize(
+    ("tags", "expected", "missing"),
+    [
+        ([11, 12], "2026 - W-2 for Avery", []),
+        ([11, 12, 13], None, ["tag_form"]),
+        ([12], None, ["tag_form"]),
+    ],
+)
+def test_title_tag_bindings_require_one_assigned_descendant(tags, expected, missing) -> None:
+    expectation = _expectation(
+        title_convention=TitleConvention(
+            template="2026 - {tag_form} for {tag_person}",
+            date_basis="document_date",
+            example="2026 - W-2 for Avery",
+            tag_bindings=[
+                {"name": "form", "parent": "Tax Form", "mode": "leaf"},
+                {"name": "person", "parent": "Family", "mode": "leaf"},
+            ],
+        ),
+    )
+    preview = evaluate_expectation_titles(
+        expectation,
+        "Example Bank",
+        [_document(tag_ids=tags)],
+        tag_names={11: "Tax Form: W-2", 12: "Family/Avery", 13: "Tax Form: 1099"},
+        document_type_names={4: "Invoice"},
+        confirmed_periods={},
+    )
+    finding = preview.findings[0]
+    assert finding.missing_title_fields == missing
+    assert finding.operation.patch.model_dump().get("title") == expected
+
+
+def test_title_tag_binding_can_preserve_the_full_path() -> None:
+    expectation = _expectation(
+        title_convention=TitleConvention(
+            template="{tag_form}",
+            date_basis="document_date",
+            example="Tax Form: W-2",
+            tag_bindings=[{"name": "form", "parent": "Tax Form", "mode": "full_path"}],
+        ),
+    )
+    preview = evaluate_expectation_titles(
+        expectation,
+        "Example Bank",
+        [_document(tag_ids=[11])],
+        tag_names={11: "Tax Form: W-2"},
+        document_type_names={4: "Invoice"},
+        confirmed_periods={},
+    )
+    assert preview.findings[0].operation.patch.model_dump() == {"title": "Tax Form: W-2"}
 
 
 def test_preview_is_exact_stable_and_does_not_treat_parent_as_any_of_child() -> None:

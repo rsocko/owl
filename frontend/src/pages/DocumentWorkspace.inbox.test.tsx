@@ -5,6 +5,9 @@ import DocumentWorkspace from './DocumentWorkspace';
 import DocumentDetailsEditor from '../components/document-workspace/DocumentDetailsEditor';
 import { endpoints } from '../lib/api';
 
+const namingPreviewMock = vi.hoisted(() => vi.fn());
+vi.mock('../lib/namingRules', () => ({ namingRules: { preview: namingPreviewMock } }));
+
 vi.mock('../lib/relationshipOperations', () => {
   const empty: unknown[] = [];
   return {
@@ -198,6 +201,7 @@ function renderPage(entry = '/inbox') {
 describe('DocumentWorkspace inbox mode', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    namingPreviewMock.mockResolvedValue({ status: 'none' });
     vi.mocked(endpoints.ocrQuality.indicators).mockResolvedValue({ assessments: [] });
     paymentReviewSummaryMock.mockResolvedValue({ document: { state: 'unchecked', needs_review: false }, actions: [] });
     paymentCheckMock.mockResolvedValue({ payment_check: { state: 'unchecked', candidates: [], revision: 'v1' } });
@@ -285,6 +289,23 @@ describe('DocumentWorkspace inbox mode', () => {
     const item = await screen.findByRole('button', { name: /Document 2/ });
     expect(await within(item).findByText('OCR needs review')).toBeInTheDocument();
     expect(within(item).getByText('Action needed · 1')).toBeInTheDocument();
+  });
+
+  it('stages an explicitly chosen naming suggestion and saves it through Inbox', async () => {
+    namingPreviewMock.mockResolvedValue({ status: 'suggestion', rule_id: 'r', rule_name: 'Bills', title: '2026-10 - Bill' });
+    renderPage();
+    const title = await screen.findByLabelText('Title');
+    fireEvent.change(title, { target: { value: 'My draft title' } });
+    const useSuggestion = await screen.findByRole('button', { name: 'Use suggested title' });
+    expect(title).toHaveValue('My draft title');
+    expect(saveDocumentMock).not.toHaveBeenCalled();
+    fireEvent.click(useSuggestion);
+    expect(title).toHaveValue('2026-10 - Bill');
+    expect(saveDocumentMock).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
+    await waitFor(() => expect(saveDocumentMock).toHaveBeenCalledWith(
+      1, expect.objectContaining({ metadata: expect.objectContaining({ title: '2026-10 - Bill' }) }),
+    ));
   });
 
   it('keeps unsaved notes when switching tabs in Inbox', async () => {

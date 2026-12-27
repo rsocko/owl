@@ -53,6 +53,7 @@ _VALID_ITEM_TYPES = {
     "duplicate_document",
     "eob_match_review",
     "grouping_anomaly",
+    "naming_review",
     "ocr_quality_review",
     "orphan_document",
 }
@@ -103,8 +104,30 @@ class BulkConfirmThresholdRequest(BaseModel):
 # ------------------------------------------------------------------
 
 
+def _naming_deployment(request: Request) -> str | None:
+    from doc_intelligence_hub.api.routers.document_sources import (
+        load_statement_config_from_request,
+        paperless_deployment_identity,
+    )
+
+    try:
+        config = load_statement_config_from_request(request)
+    except HTTPException:
+        return None
+    url = request.app.state.hub_settings.paperless_url or config.source.paperless_url
+    return paperless_deployment_identity(url) if url else None
+
+
+def _check_naming_visibility(item: dict[str, Any] | None, request: Request) -> None:
+    if item and item["item_type"] == "naming_review":
+        deployment = _naming_deployment(request)
+        if not deployment or (item.get("metadata") or {}).get("deployment_id") != deployment:
+            raise HTTPException(status_code=404, detail="Triage item not found")
+
+
 @router.get("/queue")
 async def list_queue(
+    request: Request,
     type: str | None = Query(default=None, description="Filter by item type"),
     status: str | None = Query(default=None, description="Filter by status"),
     search: str | None = Query(
@@ -142,6 +165,7 @@ async def list_queue(
             ),
         )
 
+    deployment = _naming_deployment(request)
     items = list_queue_items(
         item_type=type,
         status=status,
@@ -150,6 +174,7 @@ async def list_queue(
         sort=sort,
         limit=limit,
         offset=offset,
+        naming_deployment=deployment,
     )
     effective_status = status or "pending"
     total = count_queue_items(
@@ -157,6 +182,7 @@ async def list_queue(
         status=effective_status,
         search=search,
         ocr_review_status=ocr_review_status,
+        naming_deployment=deployment,
     )
     return {
         "items": items,
@@ -178,6 +204,13 @@ async def populate() -> dict[str, Any]:
     return result
 
 
+@router.post("/queue/naming-scan")
+async def scan_title_findings(request: Request) -> dict[str, Any]:
+    from doc_intelligence_hub.api.routers.naming_queue import scan_naming_queue
+
+    return await scan_naming_queue(request)
+
+
 # NOTE: /queue/bulk* MUST be registered BEFORE /queue/{item_id} to avoid
 # FastAPI matching "bulk" as an item_id path parameter.
 @router.post("/queue/bulk")
@@ -188,10 +221,12 @@ async def bulk_action(body: BulkActionRequest) -> dict[str, Any]:
     item_types = {
         item_id: (get_queue_item(item_id) or {}).get("item_type") for item_id in body.item_ids
     }
-    if any(item_type == "ocr_quality_review" for item_type in item_types.values()):
+    if any(
+        item_type in {"ocr_quality_review", "naming_review"} for item_type in item_types.values()
+    ):
         raise HTTPException(
             status_code=422,
-            detail="OCR quality reviews are excluded from generic bulk actions",
+            detail="OCR and naming reviews are excluded from generic bulk actions",
         )
     if body.action in {"confirm", "reject", "dismiss"}:
         protected_ids = [
@@ -231,9 +266,10 @@ async def bulk_confirm_threshold(body: BulkConfirmThresholdRequest) -> dict[str,
 
 
 @router.get("/queue/{item_id}")
-async def get_item(item_id: str) -> dict[str, Any]:
+async def get_item(item_id: str, request: Request) -> dict[str, Any]:
     """Get a single triage queue item by ID."""
     item = get_queue_item(item_id)
+    _check_naming_visibility(item, request)
     if not item:
         raise HTTPException(status_code=404, detail=f"Triage item {item_id} not found")
     return item
@@ -245,6 +281,8 @@ async def resolve_item(item_id: str, body: ResolveRequest, request: Request) -> 
     current = get_queue_item(item_id)
     if not current:
         raise HTTPException(status_code=404, detail=f"Triage item {item_id} not found")
+    if current["item_type"] == "naming_review":
+        raise HTTPException(status_code=422, detail="Review naming findings in their source.")
     if current["item_type"] == "action_classification":
         if current["status"] not in {"pending", "deferred"}:
             raise HTTPException(
@@ -552,8 +590,11 @@ async def _resolve_action_classification(
 
 
 @router.post("/queue/{item_id}/defer")
-async def defer_item(item_id: str, body: DeferRequest | None = None) -> dict[str, Any]:
+async def defer_item(
+    item_id: str, request: Request, body: DeferRequest | None = None
+) -> dict[str, Any]:
     """Defer a triage queue item."""
+    _check_naming_visibility(get_queue_item(item_id), request)
     until = body.until if body else None
     item = defer_queue_item(item_id, until)
     if not item:
@@ -565,6 +606,8 @@ async def defer_item(item_id: str, body: DeferRequest | None = None) -> dict[str
 async def dismiss_item(item_id: str) -> dict[str, Any]:
     """Dismiss a triage queue item."""
     current = get_queue_item(item_id)
+    if current and current["item_type"] == "naming_review":
+        raise HTTPException(status_code=422, detail="Review naming findings in their source.")
     if current and current["item_type"] == "action_classification":
         raise HTTPException(
             status_code=422,
@@ -577,9 +620,10 @@ async def dismiss_item(item_id: str) -> dict[str, Any]:
 
 
 @router.post("/queue/{item_id}/undo")
-async def undo_item(item_id: str) -> dict[str, Any]:
+async def undo_item(item_id: str, request: Request) -> dict[str, Any]:
     """Undo a resolution — reset item back to pending."""
     current = get_queue_item(item_id)
+    _check_naming_visibility(current, request)
     if current and current["item_type"] == "action_classification":
         from doc_intelligence_hub.modules.action_queue.database import Action
         from doc_intelligence_hub.modules.action_queue.database import (
@@ -623,9 +667,9 @@ async def undo_item(item_id: str) -> dict[str, Any]:
 
 
 @router.get("/stats")
-async def stats() -> dict[str, Any]:
+async def stats(request: Request) -> dict[str, Any]:
     """Get queue statistics — counts by type and status."""
-    return get_queue_stats()
+    return get_queue_stats(naming_deployment=_naming_deployment(request))
 
 
 # ------------------------------------------------------------------

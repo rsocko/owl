@@ -1240,6 +1240,7 @@ export default function DocumentSources({ initialMode = 'review' }: { initialMod
   const [reopening, setReopening] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [toast, setNotification] = useState<{ message: string; tone: 'success' | 'error' } | null>(null);
+  const [titleHandoff, setTitleHandoff] = useState<{ sourceId: number; seriesId: string; message: string } | null>(null);
   const setToast = useCallback((message: string | null, tone: 'success' | 'error' = 'success') => {
     setNotification(message ? { message, tone } : null);
   }, []);
@@ -1344,6 +1345,7 @@ export default function DocumentSources({ initialMode = 'review' }: { initialMod
           ...item, document_ids: item.document_ids.filter((id) => !suggestion.document_ids.includes(id)),
         })).filter((item) => item.document_ids.length > 0),
       } : current);
+      setTitleHandoff(targetId ? { sourceId: selectedSource.correspondent_id, seriesId: created.id, message: created.title_addition?.message ?? 'Titles were not changed.' } : null);
       setToast(targetId ? `Documents added to ${created.name}. Existing membership and expectation policy were preserved.`
         : `${created.name} confirmed as a reviewed series. You can now create its expectation.`);
     } catch (createError) {
@@ -1510,6 +1512,9 @@ export default function DocumentSources({ initialMode = 'review' }: { initialMod
               dismissingSeriesKey={dismissingSeriesKey}
               reopening={reopening}
             />
+            {titleHandoff?.sourceId === selectedSource.correspondent_id ? <p role="status">
+              {titleHandoff.message} <Link to={`/coverage/series/${encodeURIComponent(titleHandoff.seriesId)}`}>Review titles in this series</Link>
+            </p> : null}
             <DispositionPanel
               key={selectedSource.correspondent_id}
               source={selectedSource}

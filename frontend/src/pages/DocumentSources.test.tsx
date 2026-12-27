@@ -446,6 +446,8 @@ describe('Document Sources', () => {
       expect(screen.getByText(/25% cadence confidence/)).toBeInTheDocument();
       fireEvent.click(screen.getByRole('button', { name: 'Add 2 selected' }));
       await waitFor(() => expect(endpoints.documentSources.addSeriesMembers).toHaveBeenCalledWith('series-1', [201, 202]));
+      expect(await screen.findByRole('link', { name: 'Review titles in this series' }))
+        .toHaveAttribute('href', '/coverage/series/series-1');
       expect(endpoints.documentSources.createSeries).not.toHaveBeenCalled();
       expect(await screen.findByText('0 candidate series found')).toBeInTheDocument();
     });

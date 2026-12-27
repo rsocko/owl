@@ -237,3 +237,20 @@ dialog.series-period-dialog[open] { width: min(94vw, 44rem); max-width: none; ma
   .series-period-actions { justify-content: flex-start; }
   .series-review-member { flex-direction: column; }
 }
+.series-title-schedule{margin-top:1rem}
+.series-title-schedule h3,.series-title-schedule p{margin-bottom:.5rem}
+.series-title-table-scroll{overflow-x:auto;margin-top:.75rem}
+.series-title-table{border-collapse:collapse;width:100%;min-width:32rem;text-align:left}
+.series-title-table th,.series-title-table td{border-bottom:1px solid var(--border-color, #d8e0e9);padding:.6rem;vertical-align:top;overflow-wrap:anywhere}
+.series-title-table th{width:50%}
+.series-title-table small{display:block}
+.series-title-table button.coverage-text-link{padding:0;border:0;background:transparent;text-align:left;text-decoration:underline;cursor:pointer}
+.series-title-table th:first-child{width:4rem}
+.series-title-table th:nth-child(2),.series-title-table th:nth-child(3){width:auto}
+.series-title-table th:last-child{width:9rem}
+.series-title-edit{display:flex;align-items:flex-start;gap:.25rem}
+.series-title-edit input{width:100%;min-width:0}
+.series-title-label{padding:0;border:0;background:transparent;text-align:left;overflow-wrap:anywhere;cursor:pointer}
+.series-title-label:disabled{color:var(--text-muted);cursor:default}
+.series-title-undo{padding:.2rem;border:0;background:transparent;color:var(--accent);cursor:pointer}
+.series-title-unselected{color:var(--text-muted)}

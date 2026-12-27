@@ -39,6 +39,52 @@ beforeEach(() => {
 });
 
 describe('Series settings', () => {
+  it('creates a title convention for one schedule without rewriting documents', async () => {
+    const convention = { template: '{period} - {series}', date_basis: 'period', example: '2026-01 - Checking' };
+    vi.mocked(endpoints.documentSources.updateSeriesSchedule).mockResolvedValue({ ...series, schedule: { ...first, title_convention: convention } });
+    renderPage();
+    fireEvent.click(await screen.findByRole('button', { name: 'Add title convention' }));
+    expect(screen.getByRole('button', { name: 'Save this schedule' })).toBeDisabled();
+    fireEvent.change(screen.getByLabelText('Example title'), { target: { value: convention.example } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save this schedule' }));
+    await waitFor(() => expect(endpoints.documentSources.updateSeriesSchedule).toHaveBeenCalledWith('series-1', { title_convention: convention }));
+    expect(await screen.findByText('Schedule saved.')).toBeInTheDocument();
+  });
+
+  it('removes a title convention only when the schedule is saved', async () => {
+    vi.mocked(endpoints.documentSources.series).mockResolvedValue([{ ...series, schedule: {
+      ...first, title_convention: { template: '{period}', date_basis: 'period', example: '2026-01' },
+    } }]);
+    vi.mocked(endpoints.documentSources.updateSeriesSchedule).mockResolvedValue({ ...series, schedule: { ...first, title_convention: null } });
+    renderPage();
+    fireEvent.click(await screen.findByRole('button', { name: 'Remove title convention' }));
+    expect(endpoints.documentSources.updateSeriesSchedule).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: 'Save this schedule' }));
+    await waitFor(() => expect(endpoints.documentSources.updateSeriesSchedule).toHaveBeenCalledWith('series-1', { title_convention: null }));
+  });
+
+  it('configures a tag placeholder and prevents saving an incomplete binding', async () => {
+    vi.mocked(endpoints.documentSources.series).mockResolvedValue([{ ...series, schedule: { ...first,
+      title_convention: { template: '{period}', date_basis: 'period', example: '2026-01' },
+    } }]);
+    vi.mocked(endpoints.documentSources.updateSeriesSchedule).mockResolvedValue({ ...series, schedule: first });
+    renderPage();
+    fireEvent.change(await screen.findByLabelText('Paperless title convention'), { target: { value: '{period} - {tag_form}' } });
+    expect(screen.getByRole('button', { name: 'Save this schedule' })).toBeDisabled();
+    fireEvent.click(screen.getByText('Tag-derived placeholders'));
+    fireEvent.click(screen.getByRole('button', { name: 'Add tag placeholder' }));
+    fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'form' } });
+    fireEvent.change(screen.getByLabelText('Parent tag path'), { target: { value: 'Tax Form' } });
+    fireEvent.change(screen.getByLabelText('Insert'), { target: { value: 'full_path' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save this schedule' }));
+    await waitFor(() => expect(endpoints.documentSources.updateSeriesSchedule).toHaveBeenCalledWith('series-1', {
+      title_convention: {
+        template: '{period} - {tag_form}', date_basis: 'period', example: '2026-01',
+        tag_bindings: [{ name: 'form', parent: 'Tax Form', mode: 'full_path' }],
+      },
+    }));
+  });
+
   it('renames only the series and retains the edit if saving fails', async () => {
     vi.mocked(endpoints.documentSources.updateSeries)
       .mockRejectedValueOnce(new Error('Offline'))
@@ -353,7 +399,7 @@ describe('Series settings', () => {
     fireEvent.change(screen.getByLabelText('Example title'), { target: { value: 'Statement - 2026-01' } });
     fireEvent.click(screen.getByRole('button', { name: 'Save this schedule' }));
     await waitFor(() => expect(endpoints.documentSources.updateSeriesSchedule).toHaveBeenCalledWith('series-1', {
-      title_convention: { template: '{kind} - {period}', date_basis: 'document_date', example: 'Statement - 2026-01' },
+      title_convention: { template: '{kind} - {period}', date_basis: 'period', example: 'Statement - 2026-01' },
     }));
   });
 

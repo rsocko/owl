@@ -13,6 +13,11 @@ const mocks = vi.hoisted(() => ({
   addSeriesMembers: vi.fn(),
   previewSeriesCorrection: vi.fn(),
   applySeriesCorrection: vi.fn(),
+  previewPolicy: vi.fn(),
+  applyPolicy: vi.fn(),
+  previewTitleReview: vi.fn(),
+  applyTitleReview: vi.fn(),
+  reopenTitleException: vi.fn(),
   periods: vi.fn(),
   seriesAssignments: vi.fn(),
   detail: vi.fn(),
@@ -43,6 +48,13 @@ vi.mock('../components/document-workspace/DocumentComparisonDialog', () => ({
   default: ({ documentId, otherId, onClose }: { documentId: number; otherId: number; onClose: () => void }) =>
     <div role="dialog">Comparing {documentId} with {otherId}<button onClick={onClose}>Close comparison</button></div>,
 }));
+
+function setNamingSchedule(schedule: object, migrationReviewRequired = false) {
+  mocks.series.mockResolvedValue([
+    { id: 'series-a', source_correspondent_id: 42, name: 'Checking', kind: 'statement', document_ids: [1, 2], schedule, migration_review_required: migrationReviewRequired, membership_revision: 3, created_at: '2026-01-01', updated_at: '2026-01-01' },
+    { id: 'series-b', source_correspondent_id: 42, name: 'Savings', kind: 'statement', document_ids: [3], schedule: null, membership_revision: 1, created_at: '2026-01-01', updated_at: '2026-01-01' },
+  ]);
+}
 
 describe('DocumentSeriesDetail', () => {
   beforeEach(() => {
@@ -75,6 +87,11 @@ describe('DocumentSeriesDetail', () => {
       can_apply: true,
     }));
     mocks.applySeriesCorrection.mockReset().mockResolvedValue({});
+    mocks.previewPolicy.mockReset();
+    mocks.applyPolicy.mockReset();
+    mocks.previewTitleReview.mockReset();
+    mocks.applyTitleReview.mockReset();
+    mocks.reopenTitleException.mockReset();
     mocks.periods.mockReset().mockResolvedValue([]);
     mocks.detail.mockReset().mockImplementation(async (id: string) => ({
       occurrence: { id, state: 'missing' },
@@ -90,6 +107,174 @@ describe('DocumentSeriesDetail', () => {
       { document_id: 1, is_member: true, legacy_period: null, confirmed: [{ period_key: '2025-01', document_date: null, schedule_status: 'retired', is_primary: true, provenance: null, review_required: false }], candidates: [], pending: [] },
       { document_id: 2, is_member: true, legacy_period: null, confirmed: [{ period_key: '2025-02', document_date: null, schedule_status: 'confirmed', is_primary: true, provenance: null, review_required: false }], candidates: [], pending: [] },
     ]);
+  });
+
+  it.each([false, true])('handles a title review deep link with migration review %s', async (migrationRequired) => {
+    setNamingSchedule({
+      name: 'Monthly checking', expectation_mode: 'recurring', status: 'confirmed',
+      title_convention: { template: '{period}', example: '2026-01', date_basis: 'period' },
+    }, migrationRequired);
+    mocks.previewTitleReview.mockResolvedValue({ matched_document_count: 2, findings: [], accepted_exceptions: [] });
+    render(<MemoryRouter initialEntries={['/coverage/series/series-a?titleReview=1']}><Routes>
+      <Route path="/coverage/series/:seriesId" element={<DocumentSeriesDetail />} />
+    </Routes></MemoryRouter>);
+    if (migrationRequired) {
+      expect(await screen.findByText('Complete the series migration review before reviewing titles.')).toBeInTheDocument();
+      expect(mocks.previewTitleReview).not.toHaveBeenCalled();
+    } else {
+      await waitFor(() => expect(mocks.previewTitleReview).toHaveBeenCalledWith('series-a'));
+      expect(await screen.findByText('No title changes require review in the available documents.')).toBeInTheDocument();
+    }
+  });
+
+  it('shows a schedule convention and previews title differences without writing', async () => {
+    setNamingSchedule({
+      id: 'policy', series_id: 'series-a', source_correspondent_id: 42, name: 'Monthly checking',
+      kind: 'statement', expectation_mode: 'recurring', status: 'confirmed',
+      title_convention: { template: '{period} - {series}', example: '2026-01 - Checking', date_basis: 'period' },
+    });
+    mocks.previewTitleReview.mockResolvedValue({
+      matched_document_count: 2,
+      expectation_updated_at: '2026-01-01T00:00:00Z', membership_revision: 3, writes_enabled: true, accepted_exceptions: [],
+      findings: [
+        { preview_id: 'a', operation: { document_id: 1, expected: { title: 'January checking statement' } }, proposed: { title: '2026-01 - Checking' }, violations: ['title_mismatch'], unresolved_violations: [], missing_title_fields: [] },
+        { preview_id: 'b', operation: { document_id: 2, expected: { title: 'February checking statement' } }, proposed: { title: 'February checking statement' }, violations: ['title_missing_fields'], unresolved_violations: ['title_missing_fields'], missing_title_fields: ['period'] },
+      ],
+    });
+    render(<MemoryRouter initialEntries={['/coverage/series/series-a']}><Routes>
+      <Route path="/coverage/series/:seriesId" element={<DocumentSeriesDetail />} />
+    </Routes></MemoryRouter>);
+    expect(await screen.findByText('{period} - {series}')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Review title differences' }));
+    expect(await screen.findByRole('button', { name: /Edit proposed title for document 1/ })).toHaveTextContent('2026-01 - Checking');
+    expect(screen.getByText('Missing: period')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Preview January checking statement' }));
+    expect(screen.getByTitle('Preview of January checking statement')).toBeInTheDocument();
+    expect(mocks.applyPolicy).not.toHaveBeenCalled();
+  });
+
+  it('reports a title preview failure and allows retry', async () => {
+    setNamingSchedule({
+      id: 'policy', series_id: 'series-a', source_correspondent_id: 42, name: 'Monthly checking',
+      kind: 'statement', expectation_mode: 'recurring', status: 'confirmed',
+      title_convention: { template: '{period}', date_basis: 'period' },
+    });
+    mocks.previewTitleReview.mockRejectedValueOnce(new Error('Paperless unavailable'))
+      .mockResolvedValueOnce({ matched_document_count: 2, findings: [], accepted_exceptions: [] });
+    render(<MemoryRouter initialEntries={['/coverage/series/series-a']}><Routes>
+      <Route path="/coverage/series/:seriesId" element={<DocumentSeriesDetail />} />
+    </Routes></MemoryRouter>);
+    fireEvent.click(await screen.findByRole('button', { name: 'Review title differences' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('Paperless unavailable');
+    fireEvent.click(screen.getByRole('button', { name: 'Review title differences' }));
+    expect(await screen.findByText('No title changes require review in the available documents.')).toBeInTheDocument();
+  });
+
+  it('does not imply unavailable members were checked', async () => {
+    setNamingSchedule({
+      id: 'policy', series_id: 'series-a', source_correspondent_id: 42, name: 'Monthly checking',
+      kind: 'statement', expectation_mode: 'recurring', status: 'confirmed',
+      title_convention: { template: '{period}', date_basis: 'period' },
+    });
+    mocks.previewTitleReview.mockResolvedValue({ matched_document_count: 0, findings: [], accepted_exceptions: [] });
+    render(<MemoryRouter initialEntries={['/coverage/series/series-a']}><Routes>
+      <Route path="/coverage/series/:seriesId" element={<DocumentSeriesDetail />} />
+    </Routes></MemoryRouter>);
+    fireEvent.click(await screen.findByRole('button', { name: 'Review title differences' }));
+    expect(await screen.findByText(/Only 0 of 2 series documents were available/)).toBeInTheDocument();
+    expect(screen.getByText('No series documents were available to evaluate.')).toBeInTheDocument();
+    expect(screen.queryByText('No title changes require review in the available documents.')).not.toBeInTheDocument();
+  });
+
+  it('preserves unchecked drafts and applies only selected titles', async () => {
+    setNamingSchedule({
+      id: 'policy', series_id: 'series-a', source_correspondent_id: 42, name: 'Monthly checking',
+      kind: 'statement', expectation_mode: 'recurring', status: 'confirmed',
+      title_convention: { template: '{period}', date_basis: 'period', example: '2026-01' },
+    });
+    const item = { preview_id: 'token', operation: { document_id: 1, expected: { title: 'January checking statement' } }, proposed: { title: '2026-01' }, violations: ['title_mismatch'], unresolved_violations: [], missing_title_fields: [] };
+    mocks.previewTitleReview.mockResolvedValueOnce({
+      matched_document_count: 2, findings: [item], accepted_exceptions: [],
+      expectation_updated_at: '2026-01-01T00:00:00Z', membership_revision: 3, writes_enabled: true,
+    }).mockResolvedValueOnce({
+      matched_document_count: 2, findings: [], accepted_exceptions: [item],
+      expectation_updated_at: '2026-01-01T00:00:00Z', membership_revision: 3, writes_enabled: true,
+    });
+    mocks.applyTitleReview.mockResolvedValue({ results: [{ document_id: 1, status: 'succeeded', message: 'Applied' }] });
+    render(<MemoryRouter initialEntries={['/coverage/series/series-a']}><Routes>
+      <Route path="/coverage/series/:seriesId" element={<DocumentSeriesDetail />} />
+    </Routes></MemoryRouter>);
+    fireEvent.click(await screen.findByRole('button', { name: 'Review title differences' }));
+    fireEvent.click(await screen.findByRole('button', { name: /Edit proposed title for document 1/ }));
+    fireEvent.change(screen.getByLabelText('Proposed title for document 1'), { target: { value: '2026-01 for Avery' } });
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Select document 1' }));
+    expect(screen.getByRole('button', { name: /Edit proposed title for document 1/ })).toBeDisabled();
+    expect(screen.getByText('Not selected — no change')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Select document 1' }));
+    expect(screen.getByRole('button', { name: /Edit proposed title for document 1/ })).toHaveTextContent('2026-01 for Avery');
+    fireEvent.click(screen.getByRole('button', { name: 'Apply 1 selected' }));
+    await waitFor(() => expect(mocks.applyTitleReview).toHaveBeenCalledWith('series-a', {
+      expectation_updated_at: '2026-01-01T00:00:00Z', membership_revision: 3,
+      selections: [{ document_id: 1, preview_id: 'token', title: '2026-01 for Avery' }],
+    }));
+    expect(await screen.findByText('Accepted variations')).toBeInTheDocument();
+  });
+
+  it('limits each bulk review to 100 selections', async () => {
+    setNamingSchedule({
+      id: 'policy', series_id: 'series-a', name: 'Monthly checking',
+      expectation_mode: 'recurring', status: 'confirmed', title_convention: { template: '{series}' },
+    });
+    mocks.previewTitleReview.mockResolvedValue({
+      matched_document_count: 101, expectation_updated_at: '2026-01-01T00:00:00Z',
+      membership_revision: 3, writes_enabled: true, accepted_exceptions: [],
+      findings: Array.from({ length: 101 }, (_, index) => ({
+        preview_id: `token-${index + 1}`,
+        operation: { document_id: index + 1, expected: { title: `Old ${index + 1}` } },
+        proposed: { title: 'Checking' }, violations: ['title_mismatch'],
+        unresolved_violations: [], missing_title_fields: [],
+      })),
+    });
+    render(<MemoryRouter initialEntries={['/coverage/series/series-a']}><Routes>
+      <Route path="/coverage/series/:seriesId" element={<DocumentSeriesDetail />} />
+    </Routes></MemoryRouter>);
+    fireEvent.click(await screen.findByRole('button', { name: 'Review title differences' }));
+    expect(await screen.findByRole('button', { name: 'Apply 100 selected' })).toBeEnabled();
+    expect(screen.getByRole('checkbox', { name: 'Select document 101' })).not.toBeChecked();
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Select document 101' }));
+    expect(screen.getByRole('button', { name: 'Apply 101 selected' })).toBeDisabled();
+    expect(screen.getByText(/Select at most 100 documents/)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Select first 100 available changes' }));
+    expect(screen.getByRole('button', { name: 'Apply 0 selected' })).toBeDisabled();
+    expect(mocks.applyTitleReview).not.toHaveBeenCalled();
+  });
+
+  it('allows accepting the current title when Paperless writes are disabled', async () => {
+    setNamingSchedule({
+      id: 'policy', series_id: 'series-a', name: 'Monthly checking',
+      expectation_mode: 'recurring', status: 'confirmed', title_convention: { template: '{series}' },
+    });
+    mocks.previewTitleReview.mockResolvedValue({
+      matched_document_count: 1, expectation_updated_at: '2026-01-01T00:00:00Z',
+      membership_revision: 3, writes_enabled: false, accepted_exceptions: [],
+      findings: [{
+        preview_id: 'token', operation: { document_id: 1, expected: { title: 'January checking statement' } },
+        proposed: { title: 'Checking' }, violations: ['title_mismatch'],
+        unresolved_violations: [], missing_title_fields: [],
+      }],
+    });
+    mocks.applyTitleReview.mockResolvedValue({ results: [{ document_id: 1, status: 'succeeded', message: 'Accepted' }] });
+    render(<MemoryRouter initialEntries={['/coverage/series/series-a']}><Routes>
+      <Route path="/coverage/series/:seriesId" element={<DocumentSeriesDetail />} />
+    </Routes></MemoryRouter>);
+    fireEvent.click(await screen.findByRole('button', { name: 'Review title differences' }));
+    expect(await screen.findByRole('button', { name: 'Apply 1 selected' })).toBeDisabled();
+    fireEvent.click(screen.getByRole('button', { name: /Edit proposed title for document 1/ }));
+    fireEvent.change(screen.getByLabelText('Proposed title for document 1'), { target: { value: 'January checking statement' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Apply 1 selected' }));
+    await waitFor(() => expect(mocks.applyTitleReview).toHaveBeenCalledWith('series-a', expect.objectContaining({
+      selections: [{ document_id: 1, preview_id: 'token', title: 'January checking statement' }],
+    })));
   });
 
   it('previews removal before applying it without rewriting expectation policy', async () => {
@@ -160,6 +345,9 @@ describe('DocumentSeriesDetail', () => {
     fireEvent.click(screen.getByRole('checkbox', { name: 'Select March checking statement' }));
     fireEvent.click(screen.getByRole('button', { name: 'Add 1 selected documents' }));
     await waitFor(() => expect(mocks.addSeriesMembers).toHaveBeenCalledWith('series-a', [4]));
+    const reviewTitles = await screen.findByRole('button', { name: 'Review titles in this series' });
+    fireEvent.click(reviewTitles);
+    expect(screen.getByRole('region', { name: 'Document title conventions' })).toHaveFocus();
     expect(mocks.updateExpectation).not.toHaveBeenCalled();
   });
 
