@@ -162,6 +162,24 @@ it('allows retrying failed evidence before confirming', async () => {
   expect(confirm).not.toHaveBeenCalled();
 });
 
+it('refreshes periods and retries when a selected occurrence is stale', async () => {
+  recognition.mockRejectedValueOnce(new Error('coverage occurrence not found'))
+    .mockResolvedValue({ conflicts: [], unverified: ['covered_period'] });
+  periods.mockResolvedValue([{
+    id: 'period-1', period_key: '2026-10', series_id: 's1', series_name: 'Monthly bill',
+    due_end: '2026-10-31', state: 'missing', fulfilled_document_id: null, period_document_ids: [],
+  }]);
+  render(<SeriesPeriodReview documentId={1} documentDate="2026-10-14" seriesId="s1"
+    onCompare={() => {}} />);
+  fireEvent.click(await screen.findByRole('radio', { name: /2026-10/ }));
+  await waitFor(() => expect(periods).toHaveBeenCalledTimes(2));
+  await waitFor(() => expect(recognition).toHaveBeenCalledTimes(2));
+  await screen.findByLabelText('I confirm document #1 for this series and period');
+  expect(periods).toHaveBeenCalledTimes(2);
+  expect(recognition).toHaveBeenCalledTimes(2);
+  expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+});
+
 it('shows date-based suggestions and period states without assigning a period', async () => {
   periods.mockResolvedValue([
     { id: 'oct', period_key: '2026-10', series_id: 'e1', series_name: 'Monthly bill',
