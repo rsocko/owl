@@ -25,6 +25,7 @@ const mocks = vi.hoisted(() => ({
   recognition: vi.fn(),
   confirmPeriod: vi.fn(),
   skip: vi.fn(),
+  core: vi.fn(),
 }));
 
 vi.mock('../lib/api', () => ({
@@ -36,6 +37,7 @@ vi.mock('../lib/api', () => ({
     },
     documentSources: mocks,
     coverage: { seriesPeriods: mocks.periods, detail: mocks.detail, recognitionWithDocumentDate: mocks.recognition, confirmPeriod: mocks.confirmPeriod, skip: mocks.skip },
+    intake: { documentCore: mocks.core },
     statements: {
       documentPreview: (id: string) => `/preview/${id}`,
       documentThumb: (id: string) => `/thumb/${id}`,
@@ -101,6 +103,10 @@ describe('DocumentSeriesDetail', () => {
       recent_document_ids: [],
     }));
     mocks.recognition.mockReset().mockResolvedValue({ conflicts: [], unverified: ['covered_period'] });
+    mocks.core.mockReset().mockImplementation(async (id: number) => ({
+      document: { id, title: id === 1 ? 'January checking statement' : `Statement ${id}`, created: '2026-01-31', modified: 'rev1', tags: [] },
+      taxonomies: { tags: [], document_types: [] }, write_enabled: true,
+    }));
     mocks.skip.mockReset().mockResolvedValue({});
     mocks.confirmPeriod.mockReset().mockResolvedValue({
       id: 'period-1', period_key: '2026-01', series_name: 'Monthly', state: 'fulfilled', fulfilled_document_id: 1,
@@ -504,19 +510,18 @@ describe('DocumentSeriesDetail', () => {
     fireEvent.change(screen.getByLabelText('Show periods'), { target: { value: 'review' } });
     expect(within(rows).getByText('Possible match · not assigned · Paperless #1')).toBeInTheDocument();
     fireEvent.click(within(rows).getByRole('button', { name: 'Review suggestion for January checking statement, document 1' }));
-    const dialog = await screen.findByRole('dialog', { name: 'Review period assignment' });
+    const dialog = await screen.findByRole('dialog', { name: 'Match document to period' });
     expect(await within(dialog).findByRole('radio', { name: /2026-01/ })).toBeChecked();
     expect(mocks.confirmPeriod).not.toHaveBeenCalled();
     fireEvent.click(within(dialog).getByRole('button', { name: 'View January checking statement' }));
     expect(await screen.findByTitle('Preview of January checking statement')).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Close document preview' }));
     expect(within(dialog).getByRole('radio', { name: /2026-01/ })).toBeChecked();
-    fireEvent.click(await within(dialog).findByLabelText('I confirm document #1 for this series and period'));
     fireEvent.click(await within(dialog).findByRole('button', { name: 'Confirm period match' }));
     await waitFor(() => expect(mocks.confirmPeriod).toHaveBeenCalledWith(
       'period-1', 1, 1, null, [], expect.any(Object), expect.any(Object),
     ));
-    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Review period assignment' })).not.toBeInTheDocument());
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Match document to period' })).not.toBeInTheDocument());
     expect(mocks.seriesAssignments).toHaveBeenCalledTimes(2);
   });
 

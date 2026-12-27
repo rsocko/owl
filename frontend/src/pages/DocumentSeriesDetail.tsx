@@ -231,16 +231,19 @@ function PeriodDetailsDialog({
   );
 }
 
-function MemberPeriodDialog({ document: sourceDocument, seriesId, period, onClose, onConfirmed, onCompare }: {
+function MemberPeriodDialog({ document: sourceDocument, documents, seriesId, period, showDateSuggestion, onClose, onConfirmed, onCompare }: {
   document: SourceDocument;
+  documents: SourceDocument[];
   seriesId: string;
   period?: { id: string; key: string };
+  showDateSuggestion: boolean;
   onClose: () => void;
   onConfirmed: () => void;
   onCompare: (otherId: number, periodKey: string) => void;
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
   const [previewOpen, setPreviewOpen] = useState(false);
+  const [allowDateSuggestion] = useState(showDateSuggestion);
   useEffect(() => {
     const element = dialog.current;
     const previous = document.activeElement;
@@ -253,13 +256,12 @@ function MemberPeriodDialog({ document: sourceDocument, seriesId, period, onClos
   }, []);
   return <dialog ref={dialog} className="series-period-dialog series-assignment-dialog" aria-labelledby="member-period-dialog-title"
     onCancel={(event) => { event.preventDefault(); onClose(); }}>
-    <header><div><h2 id="member-period-dialog-title">Review period assignment</h2>
-      <p>{sourceDocument.title} · {formatDate(sourceDocument.created)} · Paperless #{sourceDocument.id}</p></div>
+    <header><div><h2 id="member-period-dialog-title">Match document to period</h2></div>
       <Button onClick={onClose}>Close</Button></header>
     <div className="series-period-dialog-content">
-      <SourceDocumentList documents={[sourceDocument]} onPreview={() => setPreviewOpen(true)} />
-      <SeriesPeriodReview documentId={sourceDocument.id} documentDate={sourceDocument.created} seriesId={seriesId}
-        initialPeriodId={period?.id} initialPeriodKey={period?.key} showDateSuggestion={false} onConfirmed={onConfirmed} onCompare={onCompare} />
+      <SeriesPeriodReview documentId={sourceDocument.id} documentDate={sourceDocument.created} sourceDocument={sourceDocument} relatedDocuments={documents}
+        onPreview={() => setPreviewOpen(true)} seriesId={seriesId} initialPeriodId={period?.id} initialPeriodKey={period?.key}
+        showDateSuggestion={allowDateSuggestion} preselectSuggestion={allowDateSuggestion} onConfirmed={onConfirmed} onCompare={onCompare} />
     </div>
     {previewOpen ? <DocumentViewerModal documentId={sourceDocument.id} title={sourceDocument.title}
       showMonarchDelivery={false} preserveContext onClose={() => setPreviewOpen(false)} /> : null}
@@ -906,7 +908,9 @@ export default function DocumentSeriesDetail() {
         onCompare={(current, other) => { setDetailPeriod(null); setComparison({ current, other }); }}
         onAssign={(document, period) => { setDetailPeriod(null); setReviewDocument({ document, period: { id: period.id, key: period.period_key } }); }}
         onChanged={(notice) => { setDetailPeriod(null); setToast(notice); setPeriodRevision((value) => value + 1); }} /> : null}
-      {reviewDocument ? <MemberPeriodDialog document={reviewDocument.document} seriesId={seriesId} period={reviewDocument.period}
+      {reviewDocument ? <MemberPeriodDialog key={`${reviewDocument.document.id}:${reviewDocument.period?.id ?? ''}`} document={reviewDocument.document} documents={documents} seriesId={seriesId} period={reviewDocument.period}
+        showDateSuggestion={Boolean(series && assignments?.some((assignment) => assignment.document_id === reviewDocument.document.id
+          && possibleDocumentMonth(reviewDocument.document, assignment, series)))}
         onClose={() => setReviewDocument(null)}
         onConfirmed={() => { setReviewDocument(null); setToast('Period match confirmed.'); setPeriodRevision((value) => value + 1); }}
         onCompare={(otherId, periodKey) => setComparison({ current: reviewDocument.document.id, other: otherId, currentLabel: `Reviewing ${periodKey}` })} /> : null}
