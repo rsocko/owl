@@ -4,6 +4,7 @@ from datetime import UTC, datetime, timedelta
 
 import pytest
 from fastapi.testclient import TestClient
+from sqlalchemy import event
 
 from doc_intelligence_hub.api.app import HubSettings, create_app
 from doc_intelligence_hub.modules.action_queue.config import settings as aq_settings
@@ -295,3 +296,56 @@ class TestStatsEndpoint:
         assert eob_module["status"] == "healthy"
         assert eob_module["item_count"] == 1  # 1 candidate match
         assert eob_module["last_sync"] is not None
+
+
+def test_eob_stats_aggregate_large_dataset(client):
+    from doc_intelligence_hub.api.routers.stats import _eob_stats
+
+    db = get_eob_session()
+    db.bulk_insert_mappings(
+        EOBRecord,
+        [
+            {
+                "document_id": i,
+                "total_patient_responsibility": None if i % 7 == 0 else float(i % 13),
+            }
+            for i in range(2500)
+        ],
+    )
+    db.bulk_insert_mappings(
+        MatchRecord,
+        [
+            {
+                "eob_document_id": i,
+                "bill_document_id": i,
+                "score": 1.0,
+                "confidence": "HIGH",
+                "status": "confirmed" if i % 2 == 0 else "candidate",
+            }
+            for i in range(1800)
+        ],
+    )
+    db.commit()
+    engine = db.get_bind()
+    statements = []
+
+    def capture(conn, cursor, statement, parameters, context, executemany):
+        if statement.lstrip().upper().startswith("SELECT"):
+            statements.append(statement)
+
+    event.listen(engine, "before_cursor_execute", capture)
+    try:
+        result = _eob_stats()
+    finally:
+        event.remove(engine, "before_cursor_execute", capture)
+        db.close()
+    assert result == {
+        "matched": 900,
+        "unmatched": 900,
+        "unresolved_amount": sum(
+            float(i % 13) for i in range(2500) if i % 7 != 0 and not (i < 1800 and i % 2 == 0)
+        ),
+    }
+    assert len(statements) == 3
+    assert all("count(" in sql.lower() or "sum(" in sql.lower() for sql in statements)
+    assert "exists" in statements[-1].lower()
