@@ -22,7 +22,13 @@ import '../styles/document-workspace-inbox.css';
 
 type Tab = 'details' | 'actions' | 'related' | 'notes' | 'history' | 'ocr';
 type Navigation = { previous: boolean; next: boolean; onPrevious: () => void; onNext: () => void };
-type BrowsePage = { results: Array<{ id: number }>; next_page: number | null };
+type BrowsePage = {
+  results: Array<{
+    id: number;
+    display_fields?: Array<{ label: string; value: string | number | boolean }>;
+  }>;
+  next_page: number | null;
+};
 type NavigationError = { kind: 'missing' | 'empty-page' } | { kind: 'failed'; message: string; direction?: -1 | 1 };
 const errorMessage = (error: unknown) => error instanceof Error ? error.message : 'The request failed.';
 
@@ -205,6 +211,7 @@ export function BrowseDocument({ documentId, embedded = false, onDirtyChange, na
   if (!core || error) return <ErrorState message={`Document unavailable: ${error}`} onRetry={() => void loadCore()} />;
   const correspondent = core.taxonomies.correspondents.find((item) => item.id === core.document.correspondent);
   const documentType = core.taxonomies.document_types.find((item) => item.id === core.document.document_type);
+  const displayFields = browsePage?.results.find((item) => item.id === documentId)?.display_fields ?? [];
   return <div className={`browse-document-detail${embedded ? ' browse-document-detail--embedded' : ''}`}>
     {dirty && controls ? <p role="status">Save or discard your changes before moving to another document.</p> : null}
     {message ? <p role="status">{message}</p> : null}
@@ -267,9 +274,17 @@ export function BrowseDocument({ documentId, embedded = false, onDirtyChange, na
       </> : undefined}
       tabs={[{ key: 'details', label: 'Details' }, { key: 'actions', label: 'Actions' }, { key: 'related', label: 'Related' }, { key: 'notes', label: 'Notes' }, { key: 'history', label: 'History' }, ocrTab(ocr.assessment)]}
     >
-      {tab === 'details' ? <DocumentDetailsEditor documentId={documentId} onDirtyChange={setDetailsDirty}
-        onSaved={() => void loadCore()} onSaveAndNext={controls ? () => setAdvanceAfterSave(true) : undefined}
-        canSaveAndNext={Boolean(controls?.next) && !navigationBusy} /> : null}
+      {tab === 'details' ? <>
+        {displayFields.length ? <section aria-label="Configured Paperless fields" className="browse-configured-fields">
+          <h2>Configured Paperless fields</h2>
+          <dl>{displayFields.map((field) => <div key={`${field.label}-${String(field.value)}`}>
+            <dt>{field.label}</dt><dd>{String(field.value)}</dd>
+          </div>)}</dl>
+        </section> : null}
+        <DocumentDetailsEditor documentId={documentId} onDirtyChange={setDetailsDirty}
+          onSaved={() => void loadCore()} onSaveAndNext={controls ? () => setAdvanceAfterSave(true) : undefined}
+          canSaveAndNext={Boolean(controls?.next) && !navigationBusy} />
+      </> : null}
       {tab === 'actions' ? <DocumentActionsTab
         documentId={documentId} actions={actions} selectedActionId={selectedAction}
         onSelectAction={(id) => { setPaymentFocus(null); setSelectedAction(id); }} paymentFocus={paymentFocus}

@@ -668,6 +668,73 @@ def test_groups_persist_and_validate(client):
     assert client.put(path, json={"groups": []}).json() == {"groups": []}
 
 
+def test_display_field_settings_persist_and_validate(client):
+    path = "/api/document-views/browse/field-settings"
+    body = {
+        "document_types": [{"subject_id": 11, "field_ids": [3, 4]}],
+        "saved_views": [{"subject_id": 7, "field_ids": [4]}],
+    }
+    assert client.get(path).json() == {"document_types": [], "saved_views": []}
+    assert client.put(path, json=body).json() == body
+    assert client.get(path).json() == body
+    duplicate = {**body, "saved_views": [body["saved_views"][0], body["saved_views"][0]]}
+    assert client.put(path, json=duplicate).status_code == 422
+    assert client.get(path).json() == body
+
+
+def test_saved_view_display_fields_override_document_type_defaults(client, paperless_transport):
+    responses, _ = paperless_transport
+    responses["/api/saved_views/7/", 1] = (
+        200,
+        {"id": 7, "filter_rules": [], "sort_field": "title", "sort_reverse": False},
+    )
+    responses["/api/documents/", 1] = (
+        200,
+        _page(
+            [
+                {
+                    "id": 8,
+                    "title": "Invoice",
+                    "document_type": 11,
+                    "custom_fields": [
+                        {"field": 3, "value": "type default"},
+                        {"field": 4, "value": "second type default"},
+                        {"field": 5, "value": "saved view"},
+                    ],
+                }
+            ]
+        ),
+    )
+    responses["/api/custom_fields/", 1] = (
+        200,
+        _page(
+            [
+                {"id": 3, "name": "Type default"},
+                {"id": 4, "name": "Second type default"},
+                {"id": 5, "name": "Saved-view field"},
+            ]
+        ),
+    )
+    settings = {
+        "document_types": [{"subject_id": 11, "field_ids": [3, 4]}],
+        "saved_views": [{"subject_id": 7, "field_ids": [5]}],
+    }
+    assert client.put("/api/document-views/browse/field-settings", json=settings).status_code == 200
+
+    viewed = client.get("/api/document-views/browse/documents?saved_view=7")
+    assert viewed.status_code == 200
+    assert viewed.json()["results"][0]["display_fields"] == [
+        {"label": "Saved-view field", "value": "saved view"}
+    ]
+
+    typed = client.get("/api/document-views/browse/documents")
+    assert typed.status_code == 200
+    assert typed.json()["results"][0]["display_fields"] == [
+        {"label": "Type default", "value": "type default"},
+        {"label": "Second type default", "value": "second type default"},
+    ]
+
+
 def test_paperless_failure_and_malformed_response_are_not_empty_success(
     client, paperless_transport
 ):

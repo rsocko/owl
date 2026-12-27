@@ -6,6 +6,7 @@ import { Badge, Button, Card, ErrorState, PageHeader, SkeletonLoader, StatCard, 
 import { getToastDuration } from '../lib/toast';
 import { CronScheduleEditor } from '../components/CronScheduleEditor';
 import ViewGroupSettings from '../components/ViewGroupSettings';
+import DocumentFieldSettings from '../components/DocumentFieldSettings';
 import { useCurrencySettings } from '../components/CurrencySettings';
 import SeriesTagProjection from '../components/SeriesTagProjection';
 import NamingRulesSettings from '../components/NamingRulesSettings';
@@ -18,6 +19,7 @@ const SETTINGS_GROUPS = [
     label: 'General',
     items: [
       { id: 'view-groups', label: 'View groups', terms: 'manage document browser views navigation' },
+      { id: 'document-fields', label: 'Document display fields', terms: 'custom fields document types saved view cards queue details' },
       { id: 'currency', label: 'Currency', terms: 'default currency code money' },
     ],
   },
@@ -782,6 +784,7 @@ export default function Settings() {
         <div className="settings-content">
       <h2 className="settings-group-heading">General</h2>
       <div className="section" id="view-groups"><Card title="Manage view groups"><ViewGroupSettings /></Card></div>
+      <div className="section" id="document-fields"><Card title="Document display fields"><DocumentFieldSettings /></Card></div>
 
       {loading ? (
         <><SkeletonLoader variant="stat-grid" /><div className="section"><SkeletonLoader variant="cards" /></div></>

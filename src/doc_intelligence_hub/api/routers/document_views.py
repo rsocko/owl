@@ -58,6 +58,7 @@ from doc_intelligence_hub.modules.triage.database import (
 router = APIRouter(prefix="/api/document-views", tags=["document-views"])
 _MAX_CONCURRENT_PAPERLESS_COUNTS = 5
 _BROWSE_GROUPS_KEY = "document_views.browse_groups"
+_BROWSE_FIELD_SETTINGS_KEY = "document_views.display_fields"
 
 
 class BrowseGroup(BaseModel):
@@ -83,6 +84,35 @@ class BrowseGroups(BaseModel):
     def unique_groups(self) -> BrowseGroups:
         if len({group.id for group in self.groups}) != len(self.groups):
             raise ValueError("Duplicate group ID")
+        return self
+
+
+class BrowseFieldRule(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    subject_id: Annotated[StrictInt, Field(gt=0)]
+    field_ids: list[Annotated[StrictInt, Field(gt=0)]] = Field(max_length=500)
+
+    @model_validator(mode="after")
+    def unique_fields(self) -> BrowseFieldRule:
+        if len(set(self.field_ids)) != len(self.field_ids):
+            raise ValueError("Duplicate custom field ID")
+        return self
+
+
+class BrowseFieldSettings(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    document_types: list[BrowseFieldRule] = Field(max_length=1000)
+    saved_views: list[BrowseFieldRule] = Field(max_length=1000)
+
+    @model_validator(mode="after")
+    def unique_subjects(self) -> BrowseFieldSettings:
+        if any(
+            len({rule.subject_id for rule in rules}) != len(rules)
+            for rules in (self.document_types, self.saved_views)
+        ):
+            raise ValueError("Duplicate display-field rule")
         return self
 
 
@@ -345,6 +375,33 @@ async def browse_catalog(request: Request) -> BrowseCatalog:
         await paperless.aclose()
 
 
+@router.get("/browse/custom-fields")
+async def browse_custom_fields(request: Request) -> dict[str, list[dict[str, Any]]]:
+    paperless = make_paperless_client(request, timeout=15.0)
+    try:
+        definitions = await paperless.list_custom_fields()
+        return {
+            "custom_fields": [
+                {
+                    "id": item["id"],
+                    "name": item["name"],
+                    "data_type": item.get("data_type"),
+                }
+                for item in definitions
+                if isinstance(item, dict)
+                and isinstance(item.get("id"), int)
+                and not isinstance(item.get("id"), bool)
+                and item["id"] > 0
+                and isinstance(item.get("name"), str)
+                and item["name"].strip()
+            ]
+        }
+    except (PaperlessError, CircuitOpenError, httpx.HTTPError, RuntimeError, ValidationError) as exc:
+        raise _browse_error(exc) from exc
+    finally:
+        await paperless.aclose()
+
+
 @router.get("/browse/documents", response_model=BrowseDocuments)
 async def browse_documents(
     request: Request,
@@ -416,6 +473,21 @@ async def browse_documents(
             database.close()
     paperless = make_paperless_client(request, timeout=15.0)
     try:
+        try:
+            stored_fields = get_triage_setting(_BROWSE_FIELD_SETTINGS_KEY)
+            field_settings = (
+                BrowseFieldSettings.model_validate_json(stored_fields)
+                if stored_fields is not None
+                else BrowseFieldSettings(document_types=[], saved_views=[])
+            )
+        except (SQLAlchemyError, ValidationError) as exc:
+            raise HTTPException(
+                503,
+                detail={
+                    "code": "display_fields_unavailable",
+                    "message": "Stored display-field settings are unavailable or invalid.",
+                },
+            ) from exc
         result = BrowseDocuments.model_validate(
             await paperless.browse_documents(
                 saved_view=saved_view,
@@ -428,6 +500,12 @@ async def browse_documents(
                 page_size=page_size,
                 include_custom_fields=include_custom_fields,
                 document_ids=membership,
+                display_fields_by_type={
+                    rule.subject_id: rule.field_ids for rule in field_settings.document_types
+                },
+                display_fields_by_view={
+                    rule.subject_id: rule.field_ids for rule in field_settings.saved_views
+                },
             )
         )
         if series is not None:
@@ -605,6 +683,40 @@ def put_browse_groups(body: BrowseGroups) -> BrowseGroups:
     except SQLAlchemyError as exc:
         raise HTTPException(
             503, detail={"code": "groups_unavailable", "message": "Could not save groups."}
+        ) from exc
+    return body
+
+
+@router.get("/browse/field-settings", response_model=BrowseFieldSettings)
+def get_browse_field_settings() -> BrowseFieldSettings:
+    try:
+        stored = get_triage_setting(_BROWSE_FIELD_SETTINGS_KEY)
+        return (
+            BrowseFieldSettings.model_validate_json(stored)
+            if stored is not None
+            else BrowseFieldSettings(document_types=[], saved_views=[])
+        )
+    except (SQLAlchemyError, ValidationError) as exc:
+        raise HTTPException(
+            503,
+            detail={
+                "code": "display_fields_unavailable",
+                "message": "Stored display-field settings are unavailable or invalid.",
+            },
+        ) from exc
+
+
+@router.put("/browse/field-settings", response_model=BrowseFieldSettings)
+def put_browse_field_settings(body: BrowseFieldSettings) -> BrowseFieldSettings:
+    try:
+        set_triage_setting(_BROWSE_FIELD_SETTINGS_KEY, json.dumps(body.model_dump()))
+    except SQLAlchemyError as exc:
+        raise HTTPException(
+            503,
+            detail={
+                "code": "display_fields_unavailable",
+                "message": "Could not save display-field settings.",
+            },
         ) from exc
     return body
 
