@@ -178,6 +178,19 @@ export const endpoints = {
       '/api/currency-settings', { default_currency: defaultCurrency },
     ),
   },
+  sourceCategoryTags: {
+    get: () => api.get<{
+      tag_ids: number[];
+      tags: Array<{ id: number; name: string }>;
+      available: boolean;
+      error?: string;
+    }>('/api/correspondent-category-tags'),
+    update: (tagIds: number[]) => api.put<{
+      tag_ids: number[];
+      tags: Array<{ id: number; name: string }>;
+      available: boolean;
+    }>('/api/correspondent-category-tags', { tag_ids: tagIds }),
+  },
   llm: {
     test: (body: unknown) => api.post('/api/llm/test', body),
     models: () => api.get('/api/llm/models'),
@@ -236,7 +249,7 @@ export const endpoints = {
     get: (correspondentId: number) => api.get(`/api/sources/${correspondentId}`),
     setCategory: (correspondentId: number, category: string | null) =>
       api.put<import('./documentSources').DocumentSource>(`/api/sources/${correspondentId}/category`, { category }),
-    setMetadata: (correspondentId: number, body: { category: string | null; website_url: string | null; icon: string | null; expected_updated_at: string }) =>
+    setMetadata: (correspondentId: number, body: { category: string | null; category_tag_id?: number | null; website_url: string | null; icon: string | null; expected_updated_at: string }) =>
       api.put<import('./documentSources').DocumentSource>(`/api/sources/${correspondentId}/metadata`, body),
     uploadCustomIcon: (correspondentId: number, expectedUpdatedAt: string, file: File) =>
       request<import('./documentSources').DocumentSource>(`/api/sources/${correspondentId}/custom-icon?expected_updated_at=${encodeURIComponent(expectedUpdatedAt)}`, {
