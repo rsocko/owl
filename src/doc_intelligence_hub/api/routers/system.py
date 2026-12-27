@@ -4,7 +4,7 @@ from typing import Any
 
 from fastapi import APIRouter, Request
 from fastapi.responses import Response
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
 from doc_intelligence_hub.api.document_access import (
     DOCUMENT_ACCESS_ERRORS,
@@ -36,6 +36,76 @@ class LLMTestRequest(BaseModel):
 
 class CurrencySettingsUpdate(BaseModel):
     default_currency: str = Field(pattern=r"^[A-Z]{3}$")
+
+
+class CorrespondentCategoryTagsUpdate(BaseModel):
+    tag_ids: list[int] = Field(max_length=500)
+
+    @field_validator("tag_ids")
+    @classmethod
+    def validate_tag_ids(cls, value: list[int]) -> list[int]:
+        if any(tag_id <= 0 for tag_id in value) or len(value) != len(set(value)):
+            raise ValueError("Tag IDs must be unique positive integers.")
+        return value
+
+
+def _correspondent_category_tag_ids() -> list[int]:
+    import json
+
+    from doc_intelligence_hub.modules.triage.database import get_triage_setting
+
+    try:
+        value = json.loads(get_triage_setting("correspondent_category_tag_ids", "[]") or "[]")
+    except (TypeError, ValueError):
+        return []
+    return value if isinstance(value, list) and all(type(item) is int and item > 0 for item in value) else []
+
+
+@router.get("/correspondent-category-tags")
+async def get_correspondent_category_tags(request: Request) -> dict[str, Any]:
+    client = make_paperless_client(request, timeout=20.0)
+    tag_ids = _correspondent_category_tag_ids()
+    try:
+        try:
+            tags = await client.list_tags()
+            return {"tag_ids": tag_ids, "tags": tags, "available": True}
+        except Exception:
+            return {
+                "tag_ids": tag_ids,
+                "tags": [],
+                "available": False,
+                "error": "Paperless tags are unavailable. Existing category links are unchanged.",
+            }
+    finally:
+        await client.aclose()
+
+
+@router.put("/correspondent-category-tags")
+async def update_correspondent_category_tags(
+    request: Request, body: CorrespondentCategoryTagsUpdate
+) -> dict[str, Any]:
+    import json
+
+    from fastapi import HTTPException
+
+    from doc_intelligence_hub.modules.triage.database import set_triage_setting
+
+    client = make_paperless_client(request, timeout=20.0)
+    try:
+        try:
+            tags = await client.list_tags()
+        except Exception as exc:
+            raise HTTPException(
+                status_code=503,
+                detail="Paperless tags are unavailable; curated choices were not changed.",
+            ) from exc
+        available_ids = {int(tag["id"]) for tag in tags}
+        if not set(body.tag_ids).issubset(available_ids | set(_correspondent_category_tag_ids())):
+            raise HTTPException(status_code=422, detail="Choose existing Paperless tags.")
+        set_triage_setting("correspondent_category_tag_ids", json.dumps(body.tag_ids))
+        return {"tag_ids": body.tag_ids, "tags": tags, "available": True}
+    finally:
+        await client.aclose()
 
 
 @router.get("/currency-settings")

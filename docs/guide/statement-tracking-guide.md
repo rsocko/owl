@@ -343,6 +343,15 @@ support tinting. Emoji and Dashboard Icons retain their original colors.
 Selected icons and colors are applied when you save settings. PNG, JPEG, or
 WebP images up to 1 MB can also be uploaded. Uploading an icon saves it
 immediately; other settings remain drafts until saved.
+Correspondent categories remain OWL-owned text, with an optional link to a
+Paperless tag. Configure the available tag choices under **Settings →
+Documents & automation → Correspondent categories**; an empty curated list
+offers all Paperless tags. In correspondent settings, choose a tag explicitly
+or use **Create and link tag** to create one in Paperless. OWL never creates a
+tag silently. During document review, a linked tag is a suggestion only; apply
+it explicitly to add it alongside existing tags. OWL does not automatically
+tag documents, remove tags, or backfill existing documents. Renaming or
+deleting a linked Paperless tag does not erase the OWL category text.
 Website metadata lookup is off by default and can
 be enabled in correspondent settings. When enabled, saving or changing a website
 may start a lookup; you can also run one manually. Lookup contacts the public

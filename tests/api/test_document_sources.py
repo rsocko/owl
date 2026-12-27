@@ -4985,11 +4985,13 @@ def test_category_migrates_existing_source_without_losing_review_data(tmp_path) 
     db.close()
     with sqlite3.connect(path) as connection:
         connection.execute("ALTER TABLE document_sources DROP COLUMN category")
+        connection.execute("ALTER TABLE document_sources DROP COLUMN category_tag_id")
     db = SourceDatabase(path, "deployment-a")
     try:
         source = db.get_source(42)
         assert source is not None
         assert source.category is None
+        assert source.category_tag_id is None
         assert source.current_name == "Existing"
         assert source.reopen_reasons == ["new_source"]
         db.update_source_category(42, SourceCategoryUpdate(category="Utilities"))
@@ -5015,6 +5017,7 @@ def test_correspondent_metadata_is_local_validated_and_rejects_stale_updates(
     mock_paperless.reset_mock()
     payload = {
         "category": "Financial",
+        "category_tag_id": 2,
         "website_url": "https://example.test/",
         "icon": "lucide:landmark",
         "expected_updated_at": before["updated_at"],
@@ -5024,6 +5027,13 @@ def test_correspondent_metadata_is_local_validated_and_rejects_stale_updates(
     assert saved.json()["website_url"] == "https://example.test/"
     assert saved.json()["icon"] == "lucide:landmark"
     assert saved.json()["category"] == "Financial"
+    assert saved.json()["category_tag_id"] == 2
+    legacy_payload = {key: value for key, value in payload.items() if key != "category_tag_id"}
+    legacy_payload["expected_updated_at"] = saved.json()["updated_at"]
+    legacy_saved = client.put("/api/sources/42/metadata", json=legacy_payload)
+    assert legacy_saved.status_code == 200
+    assert legacy_saved.json()["category_tag_id"] == 2
+    saved = legacy_saved
     stale = client.put("/api/sources/42/metadata", json={**payload, "category": "Other"})
     assert stale.status_code == 409
     assert client.get("/api/sources/42").json()["category"] == "Financial"

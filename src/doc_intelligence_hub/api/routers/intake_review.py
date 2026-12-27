@@ -1135,11 +1135,42 @@ def _sanitize_tag_suggestions(
     return sanitized
 
 
+def _add_correspondent_category_tag(
+    suggestions: list[dict[str, Any]],
+    document: dict[str, Any],
+    taxonomies: dict[str, list[dict[str, Any]]],
+    category_tag_id: int | None,
+) -> list[dict[str, Any]]:
+    if category_tag_id is None or category_tag_id in (document.get("tags") or []):
+        return suggestions
+    tag = next(
+        (item for item in taxonomies["tags"] if item.get("id") == category_tag_id),
+        None,
+    )
+    if tag is None or any(
+        suggestion.get("field") == "tags" and suggestion.get("id") == category_tag_id
+        for suggestion in suggestions
+    ):
+        return suggestions
+    return [
+        *suggestions,
+        {
+            "field": "tags",
+            "source": "correspondent_category",
+            "id": category_tag_id,
+            "name": str(tag["name"]),
+            "color": tag.get("color"),
+            "colour": tag.get("colour") or tag.get("color"),
+        },
+    ]
+
+
 async def _suggestions_for_document(
     client: Any,
     document: dict[str, Any],
     taxonomies: dict[str, list[dict[str, Any]]],
     *,
+    category_tag_id: int | None = None,
     force: bool = False,
 ) -> tuple[list[dict[str, Any]], dict[str, dict[str, Any]], bool, bool]:
     init_db()
@@ -1149,6 +1180,11 @@ async def _suggestions_for_document(
         snapshot = db.get(IntakeSuggestionSnapshot, int(document["id"]))
         if not force and snapshot:
             suggestions = _sanitize_tag_suggestions(list(snapshot.suggestions or []), taxonomies)
+            suggestions = [
+                suggestion
+                for suggestion in suggestions
+                if suggestion.get("source") != "correspondent_category"
+            ]
             suggestions = [
                 suggestion
                 for suggestion in suggestions
@@ -1162,6 +1198,9 @@ async def _suggestions_for_document(
                     and suggestion.get("value") == document.get(suggestion["field"])
                 )
             ]
+            suggestions = _add_correspondent_category_tag(
+                suggestions, document, taxonomies, category_tag_id
+            )
             return (
                 suggestions,
                 dict(snapshot.source_states or {}),
@@ -1170,7 +1209,15 @@ async def _suggestions_for_document(
                 or _utcnow_naive() - snapshot.fetched_at >= _SUGGESTION_CACHE_TTL,
             )
         if not force:
-            return [], {}, False, False
+            suggestions = _add_correspondent_category_tag(
+                [], document, taxonomies, category_tag_id
+            )
+            source_states = (
+                {"correspondent_category": {"available": True, "error": None}}
+                if suggestions
+                else {}
+            )
+            return suggestions, source_states, False, False
 
         catalogs = {
             key: _catalog_map(taxonomies[key])
@@ -1209,6 +1256,9 @@ async def _suggestions_for_document(
             source_states[source] = {"available": True, "status": 200, "error": None}
             suggestions.extend(_normalize_suggestions(result, source, catalogs, current))
         suggestions = _sanitize_tag_suggestions(suggestions, taxonomies)
+        suggestions = _add_correspondent_category_tag(
+            suggestions, document, taxonomies, category_tag_id
+        )
 
         if snapshot is None:
             snapshot = IntakeSuggestionSnapshot(document_id=int(document["id"]))
@@ -1281,12 +1331,15 @@ async def _document_detail(request: Request, document_id: int) -> dict[str, Any]
             )
         except Exception as exc:
             _raise_paperless_error(exc, "loading the intake document")
+        category_tag_id = _linked_category_tag_id(request, document.get("correspondent"))
         (
             suggestions,
             suggestion_sources,
             suggestion_cached,
             suggestion_stale,
-        ) = await _suggestions_for_document(client, document, taxonomies)
+        ) = await _suggestions_for_document(
+            client, document, taxonomies, category_tag_id=category_tag_id
+        )
         action_payload = _action_and_quality_payload(document_id)
         return {
             "document": _native_document_payload(document, taxonomies, content=content),
@@ -1312,6 +1365,24 @@ async def _document_detail(request: Request, document_id: int) -> dict[str, Any]
         }
     finally:
         await client.aclose()
+
+
+def _linked_category_tag_id(request: Request, correspondent_id: Any) -> int | None:
+    if type(correspondent_id) is not int or correspondent_id <= 0:
+        return None
+    from doc_intelligence_hub.api.routers.document_sources import _database as source_database
+
+    database = None
+    try:
+        database = source_database(request)
+        source = database.get_source(correspondent_id)
+        return source.category_tag_id if source else None
+    except Exception as exc:
+        logger.debug("Could not load category tag for correspondent %s: %s", correspondent_id, exc)
+        return None
+    finally:
+        if database is not None:
+            database.close()
 
 
 @router.get("/documents")
@@ -2808,7 +2879,11 @@ async def get_intake_document_suggestions(
                 _load_taxonomies(client),
             )
             suggestions, sources, cached, stale = await _suggestions_for_document(
-                client, document, taxonomies, force=refresh
+                client,
+                document,
+                taxonomies,
+                category_tag_id=_linked_category_tag_id(request, document.get("correspondent")),
+                force=refresh,
             )
         except HTTPException:
             raise
