@@ -122,6 +122,10 @@ describe('Guided series setup', () => {
         cadence: expect.objectContaining({ grace_period_days: 0 }),
         grace_period_days: 7,
         covered_period_convention: 'start_date',
+        title_convention: expect.objectContaining({
+          template: '{correspondent} - {period}',
+          example: 'Harbor Bank - 2026-01',
+        }),
       }),
     })));
     expect(mocks.setupSeries.mock.calls[0][0].schedule.cadence).not.toHaveProperty('anchor');
