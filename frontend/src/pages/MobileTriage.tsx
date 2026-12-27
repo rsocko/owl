@@ -206,7 +206,7 @@ export default function MobileTriage() {
           <button type="button" disabled={locked || dirty} aria-pressed={scope === 'ready'} onClick={() => { setScope('ready'); if (filter === 'inbox' || filter === 'action' || filter === 'review') setFilter('all'); }}>Ready to review</button>
           <button type="button" disabled={locked || dirty} aria-pressed={scope === 'all'} onClick={() => setScope('all')}>View all items</button>
         </div>
-        <p className="mobile-triage-hint">{scope === 'ready' ? 'Suggestions and payment indicators already found by OWL. Opening this queue does not run checks.' : 'Review your Inbox and actions, or manually check for evidence.'}</p>
+        <p className="mobile-triage-hint">{scope === 'ready' ? 'Suggestions and payment indicators already found by OWL. Opening this queue does not run checks.' : 'Review Needs Review items, Inbox documents, or actions.'}</p>
         <div className="mobile-triage-filters" role="group" aria-label="Review type">
           {(['all', 'related', 'payment', ...(scope === 'all' ? ['inbox', 'action', 'review'] as const : [])] as Filter[]).map((value) => (
             <button type="button" disabled={locked || dirty} key={value} aria-pressed={filter === value} onClick={() => setFilter(value)}>

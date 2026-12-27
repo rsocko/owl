@@ -285,14 +285,27 @@ describe('mobile triage', () => {
         title_convention: { template: '{name} {date}' },
       },
     }]);
-    mocks.previewTitleReview.mockResolvedValue({
+    mocks.previewTitleReview.mockResolvedValueOnce({
+      matched_document_count: 1, findings: [{
+        preview_id: 'p1', operation: { document_id: 1, expected: { title: 'Bill 2026-01' } },
+        proposed: { title: 'Bill January 2026' }, violations: [], unresolved_violations: [], missing_title_fields: [],
+      }], accepted_exceptions: [],
+      expectation_updated_at: 'now', membership_revision: 1, writes_enabled: true,
+    }).mockResolvedValue({
       matched_document_count: 1, findings: [], accepted_exceptions: [],
       expectation_updated_at: 'now', membership_revision: 1, writes_enabled: true,
     });
+    mocks.applyTitleReview.mockResolvedValue({ results: [{ document_id: 1, status: 'succeeded', message: 'Renamed.' }] });
     render(<MemoryRouter><MobileTriage /></MemoryRouter>);
     fireEvent.click(await screen.findByRole('button', { name: 'View all items' }));
-    expect(await screen.findByText('Pattern:')).toBeInTheDocument();
+    expect(await screen.findByRole('button', { name: 'Apply 1 selected' })).toBeInTheDocument();
     expect(mocks.previewTitleReview).toHaveBeenCalledWith('s1');
+    fireEvent.click(screen.getByRole('button', { name: 'Apply 1 selected' }));
+    await waitFor(() => expect(mocks.applyTitleReview).toHaveBeenCalledWith('s1', {
+      expectation_updated_at: 'now', membership_revision: 1,
+      selections: [{ document_id: 1, preview_id: 'p1', title: 'Bill January 2026' }],
+    }));
+    expect(await screen.findByText('Document titles reviewed.')).toBeInTheDocument();
   });
 
   it('orders dated cards first and prioritizes evidence on ties', () => {
