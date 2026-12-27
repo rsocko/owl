@@ -3,6 +3,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { Button } from '../components/ui';
 import CoveredPeriodConventionSelect from '../components/CoveredPeriodConventionSelect';
+import SeriesIconSettings from '../components/SeriesIconSettings';
 import SeriesTimingSuggestion from '../components/SeriesTimingSuggestion';
 import { endpoints } from '../lib/api';
 import { CALENDAR_MONTHS, humanize, type AcquisitionSource, type DocumentExpectation, type DocumentSeries, type ExternalSignal, type SeriesSchedule, type SourceDocument } from '../lib/documentSources';
@@ -98,6 +99,7 @@ export default function SeriesSettings() {
             </nav>
             <div className="series-settings-content">
               <GeneralSettings series={data.series} saving={seriesSaving} setSaving={setSeriesSaving} onSaved={(series) => setData((current) => current && { ...current, series })} />
+              <SeriesIconSettings series={data.series} saving={seriesSaving} setSaving={setSeriesSaving} onSaved={updateSaved} onReload={() => setAttempt((value) => value + 1)} />
               <PaymentSettings series={data.series} saving={seriesSaving} setSaving={setSeriesSaving} onSaved={(series) => setData((current) => current && { ...current, series })} />
               <div className="series-settings-intro" id="series-schedules">
                 <h2>Monitoring and recognition</h2>
@@ -529,7 +531,7 @@ function ScheduleEditor({ series, schedule, acquisitionSources, documents, onSav
           <div className="series-settings-fields">
             <CoveredPeriodConventionSelect value={draft.covered_period_convention ?? ''} onChange={(value) => update({ covered_period_convention: value })} />
           </div>
-          <p>For a monthly schedule, January 12–February 11 can be labeled January by its start or February by its end. Without a recorded convention, choose a period for each document. Suggestions never confirm a match.</p>
+          <p>This optional choice applies only to a separately entered covered date range, not the document date. For a monthly schedule, January 12–February 11 can be labeled January by its start or February by its end. Suggestions never confirm a match.</p>
           <p>Period confirmation checks this schedule’s recognition requirements. Known tag or document-type conflicts need an explicit override. A document must already belong to this series before its period can be confirmed, regardless of the series matching setting.</p>
           {rule ? <div className="series-settings-checks">
             <label><input type="checkbox" checked={rule.match_series} onChange={(event) => update({ fulfillment_rule: { ...rule, match_series: event.target.checked } })} /> Record series recognition requirement</label>

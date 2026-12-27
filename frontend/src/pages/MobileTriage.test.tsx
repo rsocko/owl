@@ -19,13 +19,24 @@ const mocks = vi.hoisted(() => ({
   reviewPayment: vi.fn(),
   seriesContext: vi.fn(),
   addSeriesMembers: vi.fn(),
+  reviewQueue: vi.fn(),
+  series: vi.fn(),
+  previewTitleReview: vi.fn(),
+  applyTitleReview: vi.fn(),
 }));
 
 vi.mock('../lib/api', () => ({
   endpoints: {
     intake: { mobileTriage: mocks.queue, documents: mocks.inbox, dismissRelationship: mocks.dismiss, restoreRelationship: mocks.restore },
+    triage: { queue: mocks.reviewQueue },
     relationships: { create: mocks.link, createPaymentEvidence: mocks.paymentLink },
-    documentSources: { seriesContext: mocks.seriesContext, addSeriesMembers: mocks.addSeriesMembers },
+    documentSources: {
+      seriesContext: mocks.seriesContext,
+      addSeriesMembers: mocks.addSeriesMembers,
+      series: mocks.series,
+      previewTitleReview: mocks.previewTitleReview,
+      applyTitleReview: mocks.applyTitleReview,
+    },
     actionQueue: {
       updateAction: mocks.update,
       paymentCheck: mocks.payment,
@@ -74,6 +85,9 @@ describe('mobile triage', () => {
     mocks.payment.mockResolvedValue({ payment_check: { state: 'posted_match', revision: 'r1', candidates: [] } });
     mocks.update.mockResolvedValue({});
     mocks.seriesContext.mockResolvedValue({ correspondent_id: 1, series: [] });
+    mocks.reviewQueue.mockResolvedValue({ items: [] });
+    mocks.series.mockResolvedValue([]);
+    mocks.previewTitleReview.mockResolvedValue({ findings: [], matched_document_count: 0, writes_enabled: true });
   });
 
   it('uses stored suggestions, opens both documents, and requires an unknown relationship type', async () => {
@@ -244,6 +258,56 @@ describe('mobile triage', () => {
     expect(screen.getByRole('link', { name: 'Review and file' })).toHaveAttribute('href', '/inbox?document=9');
   });
 
+  it('loads pending Needs Review candidates only in View all items', async () => {
+    mocks.reviewQueue.mockResolvedValue({ items: [{
+      id: 'review-1', item_type: 'duplicate_document', priority: 50, status: 'pending',
+      target_type: 'document', target_id: '9', reason: 'Possible duplicate', metadata: null, created_at: null,
+    }] });
+    render(<MemoryRouter><MobileTriage /></MemoryRouter>);
+    await screen.findByText('Nothing ready');
+    expect(mocks.reviewQueue).not.toHaveBeenCalled();
+    fireEvent.click(screen.getAllByRole('button', { name: 'View all items' })[0]);
+    expect(await screen.findByRole('heading', { name: 'Possible duplicate' })).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Open review' })).toHaveAttribute(
+      'href', '/needs-review?type=duplicate_document&item=review-1',
+    );
+    expect(mocks.reviewQueue).toHaveBeenCalledWith('status=pending&limit=200');
+  });
+
+  it('opens a series title review inline from a Needs Review candidate', async () => {
+    mocks.reviewQueue.mockResolvedValue({ items: [{
+      id: 'title-1', item_type: 'naming_review', priority: 50, status: 'pending',
+      target_type: 'series', target_id: 's1', reason: 'Title convention mismatch',
+      metadata: { name: 'Monthly bills' }, created_at: null,
+    }] });
+    mocks.series.mockResolvedValue([{
+      id: 's1', name: 'Monthly bills', document_ids: [1], schedule: {
+        title_convention: { template: '{name} {date}' },
+      },
+    }]);
+    mocks.previewTitleReview.mockResolvedValueOnce({
+      matched_document_count: 1, findings: [{
+        preview_id: 'p1', operation: { document_id: 1, expected: { title: 'Bill 2026-01' } },
+        proposed: { title: 'Bill January 2026' }, violations: [], unresolved_violations: [], missing_title_fields: [],
+      }], accepted_exceptions: [],
+      expectation_updated_at: 'now', membership_revision: 1, writes_enabled: true,
+    }).mockResolvedValue({
+      matched_document_count: 1, findings: [], accepted_exceptions: [],
+      expectation_updated_at: 'now', membership_revision: 1, writes_enabled: true,
+    });
+    mocks.applyTitleReview.mockResolvedValue({ results: [{ document_id: 1, status: 'succeeded', message: 'Renamed.' }] });
+    render(<MemoryRouter><MobileTriage /></MemoryRouter>);
+    fireEvent.click(await screen.findByRole('button', { name: 'View all items' }));
+    expect(await screen.findByRole('button', { name: 'Apply 1 selected' })).toBeInTheDocument();
+    expect(mocks.previewTitleReview).toHaveBeenCalledWith('s1');
+    fireEvent.click(screen.getByRole('button', { name: 'Apply 1 selected' }));
+    await waitFor(() => expect(mocks.applyTitleReview).toHaveBeenCalledWith('s1', {
+      expectation_updated_at: 'now', membership_revision: 1,
+      selections: [{ document_id: 1, preview_id: 'p1', title: 'Bill January 2026' }],
+    }));
+    expect(await screen.findByText('Document titles reviewed.')).toBeInTheDocument();
+  });
+
   it('orders dated cards first and prioritizes evidence on ties', () => {
     const data: MobileTriageResponse = {
       related: [{ ...related, due_date: '2026-01-02' }],
@@ -254,5 +318,6 @@ describe('mobile triage', () => {
     expect(triageItems(data, [], true).map((item) => item.key)).toEqual([
       'action:11', 'payment:10', 'related:1:2',
     ]);
+    expect(triageItems(data, [], false).some((item) => item.kind === 'review')).toBe(false);
   });
 });

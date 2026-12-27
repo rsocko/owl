@@ -154,6 +154,8 @@ export const endpoints = {
     browseDocuments: (query: string) => api.get(`/api/document-views/browse/documents?${query}`),
     browseIndicators: (documentIds: number[]) =>
       api.post<{ needs_attention: number[] }>('/api/document-views/browse/indicators', { document_ids: documentIds }),
+    browseObligations: (documentIds: number[]) =>
+      api.post<{ obligations: Record<string, Record<string, string>> }>('/api/document-views/browse/obligations', { document_ids: documentIds }),
     browseGroupingValues: (documentIds: number[], groupBy: 'obligation' | 'review_state') =>
       api.post<{ values: Record<string, { key: string; label: string }> }>('/api/document-views/browse/grouping-values', {
         document_ids: documentIds,
@@ -178,6 +180,19 @@ export const endpoints = {
     update: (defaultCurrency: string) => api.put<{ default_currency: string }>(
       '/api/currency-settings', { default_currency: defaultCurrency },
     ),
+  },
+  sourceCategoryTags: {
+    get: () => api.get<{
+      tag_ids: number[];
+      tags: Array<{ id: number; name: string }>;
+      available: boolean;
+      error?: string;
+    }>('/api/correspondent-category-tags'),
+    update: (tagIds: number[]) => api.put<{
+      tag_ids: number[];
+      tags: Array<{ id: number; name: string }>;
+      available: boolean;
+    }>('/api/correspondent-category-tags', { tag_ids: tagIds }),
   },
   llm: {
     test: (body: unknown) => api.post('/api/llm/test', body),
@@ -237,7 +252,7 @@ export const endpoints = {
     get: (correspondentId: number) => api.get(`/api/sources/${correspondentId}`),
     setCategory: (correspondentId: number, category: string | null) =>
       api.put<import('./documentSources').DocumentSource>(`/api/sources/${correspondentId}/category`, { category }),
-    setMetadata: (correspondentId: number, body: { category: string | null; website_url: string | null; icon: string | null; expected_updated_at: string }) =>
+    setMetadata: (correspondentId: number, body: { category: string | null; category_tag_id?: number | null; website_url: string | null; icon: string | null; expected_updated_at: string }) =>
       api.put<import('./documentSources').DocumentSource>(`/api/sources/${correspondentId}/metadata`, body),
     uploadCustomIcon: (correspondentId: number, expectedUpdatedAt: string, file: File) =>
       request<import('./documentSources').DocumentSource>(`/api/sources/${correspondentId}/custom-icon?expected_updated_at=${encodeURIComponent(expectedUpdatedAt)}`, {
@@ -293,6 +308,10 @@ export const endpoints = {
     getSeriesSetup: (requestId: string) => api.get(`/api/series/setup-requests/${encodeURIComponent(requestId)}`),
     createSeries: (body: unknown) => api.post('/api/series', body),
     updateSeries: (seriesId: string, body: unknown) => api.patch(`/api/series/${seriesId}`, body),
+    uploadSeriesIcon: (seriesId: string, expectedUpdatedAt: string, file: File) =>
+      request<import('./documentSources').DocumentSeries>(`/api/series/${encodeURIComponent(seriesId)}/custom-icon?expected_updated_at=${encodeURIComponent(expectedUpdatedAt)}`, {
+        method: 'PUT', body: file, headers: { 'Content-Type': file.type || 'application/octet-stream' },
+      }),
     createSeriesSchedule: (seriesId: string, body: unknown) =>
       api.post<import('./documentSources').DocumentSeries>(`/api/series/${encodeURIComponent(seriesId)}/schedule`, body),
     updateSeriesSchedule: (seriesId: string, body: unknown) =>
