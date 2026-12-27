@@ -256,15 +256,53 @@ const actions = [
   },
 ];
 
-function renderWorkspace() {
+function renderWorkspace(path = '/actions') {
   return render(
-    <MemoryRouter initialEntries={['/actions']}>
+    <MemoryRouter initialEntries={[path]}>
       <DocumentWorkspace mode="actions" />
     </MemoryRouter>,
   );
 }
 
 describe('DocumentWorkspace actions mode', () => {
+  it.each([
+    ['completed', 'Resolved'],
+    ['dismissed', 'Resolved'],
+    ['not_an_action', 'Resolved'],
+    ['snoozed', 'Remind later'],
+  ])('opens a linked %s action in its lifecycle view', async (status, label) => {
+    actionsMock.mockResolvedValue({
+      actions: [actions[0], { ...actions[2], status }],
+      total: 2,
+    });
+    renderWorkspace(`/actions?action=3&status=${status}`);
+    expect(await screen.findByRole('button', { name: /Insurance renewal/ })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Edit Title' })).toHaveTextContent('Review renewal options');
+    expect(screen.getByRole('button', { name: 'Action status' })).toHaveTextContent(label);
+  });
+
+  it('selects the requested sibling action instead of the primary action', async () => {
+    renderWorkspace('/actions?action=2&status=pending');
+    expect(await screen.findByRole('button', { name: 'Edit Title' })).toHaveTextContent('Sign autopay authorization');
+  });
+
+  it('uses the action’s current status if the linked status is stale', async () => {
+    actionsMock.mockResolvedValue({
+      actions: [actions[0], { ...actions[2], status: 'completed' }],
+      total: 2,
+    });
+    renderWorkspace('/actions?action=3&status=pending');
+    expect(await screen.findByRole('button', { name: 'Edit Title' })).toHaveTextContent('Review renewal options');
+    expect(screen.getByRole('button', { name: 'Action status' })).toHaveTextContent('Resolved');
+  });
+
+  it('explains when a linked action is unavailable rather than opening another action', async () => {
+    renderWorkspace('/actions?action=999&status=pending');
+    expect(await screen.findByRole('alert')).toHaveTextContent('Action #999 is unavailable');
+    expect(screen.getByRole('link', { name: 'Open Action Queue' })).toBeInTheDocument();
+    expect(screen.queryByText('Pay electric bill')).not.toBeInTheDocument();
+  });
+
   it('shows a shared document amount once for sibling actions', async () => {
     actionsMock.mockResolvedValue({
       actions: actions.slice(0, 2).map((action) => ({
