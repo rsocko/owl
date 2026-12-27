@@ -2558,6 +2558,45 @@ async def update_document_series(
         database.close()
 
 
+@router.put("/series/{series_id}/custom-icon", response_model=DocumentSeries)
+async def upload_series_icon(
+    request: Request, series_id: str, expected_updated_at: datetime
+) -> DocumentSeries:
+    data = bytearray()
+    async for chunk in request.stream():
+        if len(data) + len(chunk) > 1024 * 1024:
+            raise_api_error(413, "icon_too_large", "Choose an image no larger than 1 MB.")
+        data.extend(chunk)
+    try:
+        image = normalize_uploaded_icon(bytes(data))
+    except ValueError as exc:
+        raise_api_error(422, "invalid_icon", str(exc))
+    database = _database(request)
+    try:
+        try:
+            return database.save_series_icon(series_id, expected_updated_at, image)
+        except (KeyError, ValueError) as exc:
+            _domain_error(exc)
+    finally:
+        database.close()
+
+
+@router.get("/series/{series_id}/custom-icon")
+async def get_series_icon(request: Request, series_id: str) -> Response:
+    database = _database(request)
+    try:
+        image = database.get_series_icon(series_id)
+        if image is None:
+            raise_api_error(404, "custom_icon_not_found", "No uploaded icon is available.")
+        return Response(
+            image,
+            media_type="image/png",
+            headers={"Cache-Control": "no-store", "X-Content-Type-Options": "nosniff"},
+        )
+    finally:
+        database.close()
+
+
 def _public_series_correction_preview(preview: dict) -> dict:
     schedules = preview["expectations"]
     schedule_series = {item["id"]: item["series_id"] for item in schedules}

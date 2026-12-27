@@ -1,16 +1,18 @@
-import { fireEvent, render, screen } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import SeriesList from './SeriesList';
 
-const mocks = vi.hoisted(() => ({ list: vi.fn(), series: vi.fn(), assignments: vi.fn(), expectations: vi.fn(), coverage: vi.fn() }));
+const mocks = vi.hoisted(() => ({ list: vi.fn(), series: vi.fn(), assignments: vi.fn(), expectations: vi.fn(), coverage: vi.fn(), obligations: vi.fn() }));
 vi.mock('../lib/api', () => ({ endpoints: {
   documentSources: { list: mocks.list, series: mocks.series, allSeriesAssignments: mocks.assignments, expectations: mocks.expectations },
+  documentViews: { browseObligations: mocks.obligations },
   coverage: { list: mocks.coverage },
 } }));
 
 describe('SeriesList', () => {
   beforeEach(() => {
+    mocks.obligations.mockReset().mockResolvedValue({ obligations: {} });
     mocks.assignments.mockReset().mockResolvedValue([
       { series_id: 's1', assignments: [{ document_id: 1, is_member: true, legacy_period: null, confirmed: [{ occurrence_id: null, review_required: false }], candidates: [], pending: [] }] },
       { series_id: 's2', assignments: [] },
@@ -55,5 +57,40 @@ describe('SeriesList', () => {
     render(<MemoryRouter><SeriesList /></MemoryRouter>);
     expect(await screen.findByRole('alert')).toHaveTextContent('History offline');
     expect(await screen.findByRole('link', { name: 'Checking' })).toBeInTheDocument();
+  });
+
+  it('summarizes distinct linked obligations and keeps payment detected separate from settled', async () => {
+    mocks.series.mockResolvedValue([
+      { id: 's1', source_correspondent_id: 1, name: 'Checking', kind: 'statement', document_ids: [1, 2], schedule: null },
+      { id: 's2', source_correspondent_id: 1, name: 'Irregular records', kind: 'record', document_ids: [], schedule: null },
+    ]);
+    mocks.obligations.mockResolvedValue({ obligations: {
+      1: { a: 'settled', b: 'payment_detected' },
+      2: { a: 'settled', c: 'open', d: 'unknown' },
+    } });
+    render(<MemoryRouter><SeriesList /></MemoryRouter>);
+    const summary = await screen.findByText('Linked obligations: 1 settled · 1 payment detected · 1 open · 1 other status');
+    expect(within(summary.closest('article')!).getByRole('link', { name: 'Checking' })).toBeInTheDocument();
+    expect(mocks.obligations).toHaveBeenCalledWith([1, 2]);
+    expect(within(screen.getByRole('link', { name: 'Irregular records' }).closest('article')!).queryByText(/Linked obligations/)).not.toBeInTheDocument();
+  });
+
+  it('reports and retries unavailable obligation statuses', async () => {
+    mocks.obligations.mockRejectedValueOnce(new Error('offline')).mockResolvedValueOnce({ obligations: { 1: { a: 'settled' } } });
+    render(<MemoryRouter><SeriesList /></MemoryRouter>);
+    expect(await screen.findByRole('alert')).toHaveTextContent('Obligation statuses are unavailable');
+    fireEvent.click(screen.getByRole('button', { name: 'Retry obligation statuses' }));
+    expect(await screen.findByText('Linked obligations: 1 settled')).toBeInTheDocument();
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+  });
+
+  it('loads large series in bounded batches', async () => {
+    mocks.series.mockResolvedValue([
+      { id: 's1', source_correspondent_id: 1, name: 'Checking', kind: 'statement', document_ids: Array.from({ length: 101 }, (_, index) => index + 1), schedule: null },
+    ]);
+    render(<MemoryRouter><SeriesList /></MemoryRouter>);
+    await waitFor(() => expect(mocks.obligations).toHaveBeenCalledTimes(2));
+    expect(mocks.obligations.mock.calls[0][0]).toHaveLength(100);
+    expect(mocks.obligations.mock.calls[1][0]).toEqual([101]);
   });
 });

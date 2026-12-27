@@ -397,6 +397,73 @@ def test_browse_grouping_values_use_obligations_and_review_state(client):
     }
 
 
+def test_browse_obligations_returns_distinct_linked_and_direct_statuses(client):
+    from doc_intelligence_hub.modules.action_queue.database import (
+        Action,
+        Obligation,
+        ObligationDocument,
+        get_session,
+    )
+
+    db = get_session()
+    try:
+        db.add_all(
+            [
+                Obligation(id="settled", status="settled"),
+                Obligation(id="detected", status="payment_detected"),
+                Obligation(id="excluded", status="open"),
+                Obligation(id="superseded", status="open"),
+                ObligationDocument(obligation_id="settled", document_id=301),
+                ObligationDocument(obligation_id="settled", document_id=302),
+                ObligationDocument(obligation_id="excluded", document_id=301, excluded=True),
+                Action(
+                    document_id=301,
+                    document_title="Bill",
+                    action_type="PAY",
+                    title="Pay",
+                    obligation_id="settled",
+                ),
+                Action(
+                    document_id=301,
+                    document_title="Bill",
+                    action_type="PAY",
+                    title="Pay another",
+                    obligation_id="detected",
+                ),
+                Action(
+                    document_id=301,
+                    document_title="Bill",
+                    action_type="PAY",
+                    title="Old",
+                    obligation_id="superseded",
+                    superseded_by_action_id=1,
+                ),
+            ]
+        )
+        db.commit()
+    finally:
+        db.close()
+    response = client.post(
+        "/api/document-views/browse/obligations", json={"document_ids": [301, 302, 303]}
+    )
+    assert response.status_code == 200
+    assert response.json() == {
+        "obligations": {
+            "301": {"settled": "settled", "detected": "payment_detected"},
+            "302": {"settled": "settled"},
+        }
+    }
+    assert client.post(
+        "/api/document-views/browse/obligations", json={"document_ids": []}
+    ).json() == {"obligations": {}}
+    assert (
+        client.post(
+            "/api/document-views/browse/obligations", json={"document_ids": list(range(1, 102))}
+        ).status_code
+        == 422
+    )
+
+
 def test_browse_displays_only_supported_custom_fields(client, paperless_transport):
     responses, _ = paperless_transport
     responses["/api/documents/", 1] = (
@@ -666,6 +733,105 @@ def test_groups_persist_and_validate(client):
     )
     assert client.get(path).json() == body
     assert client.put(path, json={"groups": []}).json() == {"groups": []}
+
+
+def test_display_field_settings_persist_and_validate(client):
+    path = "/api/document-views/browse/field-settings"
+    body = {
+        "document_types": [{"subject_id": 11, "field_ids": [3, 4]}],
+        "saved_views": [{"subject_id": 7, "field_ids": [4]}],
+    }
+    assert client.get(path).json() == {"document_types": [], "saved_views": []}
+    assert client.put(path, json=body).json() == body
+    assert client.get(path).json() == body
+    duplicate = {**body, "saved_views": [body["saved_views"][0], body["saved_views"][0]]}
+    assert client.put(path, json=duplicate).status_code == 422
+    assert client.get(path).json() == body
+
+
+def test_custom_field_catalog_exposes_existing_field_definitions_read_only(
+    client, paperless_transport
+):
+    responses, _ = paperless_transport
+    responses["/api/custom_fields/", 1] = (
+        200,
+        _page(
+            [
+                {"id": 3, "name": "Account number", "data_type": "string"},
+                {"id": 4, "name": "   ", "data_type": "string"},
+                {"id": 5, "name": "Ignored", "data_type": "string"},
+            ]
+        ),
+    )
+    result = client.get("/api/document-views/browse/custom-fields")
+    assert result.status_code == 200
+    assert result.json() == {
+        "custom_fields": [
+            {"id": 3, "name": "Account number", "data_type": "string"},
+            {"id": 5, "name": "Ignored", "data_type": "string"},
+        ]
+    }
+
+
+def test_saved_view_display_fields_override_document_type_defaults(client, paperless_transport):
+    responses, _ = paperless_transport
+    responses["/api/saved_views/7/", 1] = (
+        200,
+        {"id": 7, "filter_rules": [], "sort_field": "title", "sort_reverse": False},
+    )
+    responses["/api/documents/", 1] = (
+        200,
+        _page(
+            [
+                {
+                    "id": 8,
+                    "title": "Invoice",
+                    "document_type": 11,
+                    "custom_fields": [
+                        {"field": 3, "value": "type default"},
+                        {"field": 4, "value": "second type default"},
+                        {"field": 5, "value": "saved view"},
+                        {"field": 6, "value": "2026-03-01"},
+                        {"field": 7, "value": True},
+                    ],
+                }
+            ]
+        ),
+    )
+    responses["/api/custom_fields/", 1] = (
+        200,
+        _page(
+            [
+                {"id": 3, "name": "Type default"},
+                {"id": 4, "name": "Second type default"},
+                {"id": 5, "name": "Saved-view field"},
+                {"id": 6, "name": "Document Due Date"},
+                {"id": 7, "name": "Paid", "data_type": "boolean"},
+            ]
+        ),
+    )
+    settings = {
+        "document_types": [{"subject_id": 11, "field_ids": [3, 4, 6]}],
+        "saved_views": [{"subject_id": 7, "field_ids": [5, 6]}],
+    }
+    assert client.put("/api/document-views/browse/field-settings", json=settings).status_code == 200
+
+    viewed = client.get("/api/document-views/browse/documents?saved_view=7")
+    assert viewed.status_code == 200
+    assert viewed.json()["results"][0]["display_fields"] == [
+        {"label": "Saved-view field", "value": "saved view"},
+        {"label": "Due date", "value": "2026-03-01"},
+        {"label": "Paid", "value": True},
+    ]
+
+    typed = client.get("/api/document-views/browse/documents")
+    assert typed.status_code == 200
+    assert typed.json()["results"][0]["display_fields"] == [
+        {"label": "Type default", "value": "type default"},
+        {"label": "Second type default", "value": "second type default"},
+        {"label": "Due date", "value": "2026-03-01"},
+        {"label": "Paid", "value": True},
+    ]
 
 
 def test_paperless_failure_and_malformed_response_are_not_empty_success(

@@ -7,6 +7,7 @@ import CorrespondentActivity from '../components/CorrespondentActivity';
 import UnassignedDocuments from '../components/UnassignedDocuments';
 import CorrespondentSettings from '../components/CorrespondentSettings';
 import { CorrespondentIcon } from '../components/CorrespondentIcon';
+import { SeriesIcon } from '../components/SeriesIcon';
 import CorrespondentPayeeSuggestions from '../components/CorrespondentPayeeSuggestions';
 import CorrespondentAttentionList, { type AttentionItem } from '../components/CorrespondentAttentionList';
 import AsyncKpiValue from '../components/AsyncKpiValue';
@@ -33,7 +34,7 @@ function SeriesBlock({ source, series, occurrences, coverageError, documents, on
   const latest = documents.find((document) => series.document_ids.includes(document.id));
   return <article className="correspondent-series-block">
     <div className="correspondent-series-heading">
-      <div><h3><Link to={`/coverage/series/${encodeURIComponent(series.id)}`}>{series.name}</Link></h3><p>{humanize(series.kind)} · {series.document_ids.length} reviewed members{series.discriminator ? ` · ${series.discriminator}` : ''}</p></div>
+      <div><h3><SeriesIcon series={series} />{' '}<Link to={`/coverage/series/${encodeURIComponent(series.id)}`}>{series.name}</Link></h3><p>{humanize(series.kind)} · {series.document_ids.length} reviewed members{series.discriminator ? ` · ${series.discriminator}` : ''}</p></div>
     </div>
     <div className="correspondents-series-health">{seriesHealth(source, series, occurrences, coverageError).map((label) => <span key={label.text} className={`correspondents-status ${label.tone}`}>{label.text}</span>)}</div>
     {latest ? <p>Latest: <button type="button" className="activity-document-link" aria-label={`Preview ${latest.title}, ${formatDate(latest.created)}`} onClick={() => onPreview(latest)}>{formatDate(latest.created)}</button></p> : null}
