@@ -440,11 +440,15 @@ class Cadence(PolicyModel):
     availability_delay_days: int = Field(default=0, ge=0, le=365)
     grace_period_days: int = Field(default=5, ge=0, le=90)
     anchor: CadenceAnchor | None = None
+    start_date: date | None = None
+    end_date: date | None = None
 
     @model_validator(mode="after")
-    def validate_anchor(self) -> Cadence:
+    def validate_cadence(self) -> Cadence:
         if self.frequency == "monthly" and self.anchor is not None:
             raise ValueError("monthly cadence does not use a schedule anchor")
+        if self.start_date and self.end_date and self.start_date > self.end_date:
+            raise ValueError("cadence start date must be on or before its end date")
         return self
 
 

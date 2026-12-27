@@ -4607,6 +4607,62 @@ def test_occurrence_recovery_is_scoped_idempotent_and_preserves_policy(
     assert detail["occurrence"]["series_name"] == series["name"]
 
 
+def test_coverage_respects_recurring_series_date_bounds(client, app, mock_paperless, tmp_path):
+    _configure_database(app, tmp_path)
+    mock_paperless.list_correspondents.return_value = [{"id": 42, "name": "Example Bank"}]
+    client.post("/api/sources/sync")
+    series = client.post(
+        "/api/series",
+        json={
+            "source_correspondent_id": 42,
+            "name": "Monthly checking",
+            "kind": "statement",
+            "document_ids": [1],
+        },
+    ).json()
+    schedule = _post_series_schedule(
+        client,
+        json={
+            "source_correspondent_id": 42,
+            "series_id": series["id"],
+            "name": "Monthly checking",
+            "kind": "statement",
+            "expectation_mode": "recurring",
+            "status": "confirmed",
+            "cadence": {
+                "frequency": "monthly",
+                "expected_day": 5,
+                "start_date": "2026-03-10",
+                "end_date": "2026-04-05",
+            },
+            "monitoring_mode": "presence",
+            "evidence": {"source": "user", "reason_codes": ["user_confirmed"]},
+        },
+    )
+    assert schedule.status_code == 201, schedule.text
+    client.put("/api/sources/42/disposition", json={"disposition": "expectations_configured"})
+
+    coverage = client.post(
+        "/api/coverage/evaluate",
+        json={"as_of": "2026-06-30", "horizon_start": "2026-01-01"},
+    )
+    assert coverage.status_code == 200, coverage.text
+    assert [item["period_key"] for item in coverage.json()] == ["2026-04"]
+
+    invalid_bounds = client.patch(
+        f"/api/series/{series['id']}/schedule",
+        json={
+            "cadence": {
+                "frequency": "monthly",
+                "expected_day": 5,
+                "start_date": "2026-04-06",
+                "end_date": "2026-04-05",
+            }
+        },
+    )
+    assert invalid_bounds.status_code == 422
+
+
 def test_coverage_skip_api_is_reversible_and_rejects_nonmissing_occurrences(
     client, app, mock_paperless, tmp_path
 ) -> None:

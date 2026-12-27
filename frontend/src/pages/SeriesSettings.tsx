@@ -428,6 +428,8 @@ function ScheduleEditor({ series, schedule, acquisitionSources, onSaved }: {
                 <option value="monthly">Monthly</option><option value="quarterly" disabled={specialCalendar && schedule.cadence?.frequency !== 'quarterly'}>Quarterly</option><option value="annual" disabled={specialCalendar && schedule.cadence?.frequency !== 'annual'}>Annual</option>
               </select></label>
               <label>Expected near day<input type="number" min="1" max="31" value={cadence.expected_day ?? ''} onChange={(event) => update({ cadence: { ...cadence, expected_day: event.target.value === '' ? null : event.target.valueAsNumber } })} /></label>
+              <label>Series start date<input type="date" max={cadence.end_date ?? undefined} value={cadence.start_date ?? ''} onChange={(event) => update({ cadence: { ...cadence, start_date: event.target.value || null } })} /></label>
+              <label>Series end date<input type="date" min={cadence.start_date ?? undefined} value={cadence.end_date ?? ''} onChange={(event) => update({ cadence: { ...cadence, end_date: event.target.value || null } })} /></label>
               {showAnchor ? <label>First due month<select value={cadence.anchor?.month ?? ''} onChange={(event) => update({
                 cadence: { ...cadence, anchor: event.target.value ? { version: 1, month: Number(event.target.value) } : null },
               })}>
@@ -435,6 +437,7 @@ function ScheduleEditor({ series, schedule, acquisitionSources, onSaved }: {
                 {CALENDAR_MONTHS.map((month, index) => <option key={month} value={index + 1}>{month}</option>)}
               </select></label> : null}
             </> : null}
+            {cadence ? <p>Only recurring occurrences with due dates on or after the start date and on or before the end date are evaluated.</p> : null}
             {calendar?.rule_type === 'one_off' ? <>
               <label>Due window starts<input type="date" required max={calendar.due_end ?? undefined} value={calendar.due_start ?? ''} onChange={(event) => update({ calendar_rule: { ...calendar, due_start: event.target.value || null } })} /></label>
               <label>Due window ends<input type="date" required min={calendar.due_start ?? undefined} value={calendar.due_end ?? ''} onChange={(event) => update({ calendar_rule: { ...calendar, due_end: event.target.value || null } })} /></label>
