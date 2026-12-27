@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { createHashRouter, Navigate, Route, RouterProvider, Routes, useLocation, useParams } from 'react-router-dom';
+import { createHashRouter, Link, Navigate, Route, RouterProvider, Routes, useLocation, useParams } from 'react-router-dom';
 import { TopNav } from './components/TopNav';
 import RelationshipOperationNotices from './components/RelationshipOperationNotices';
 import { TooltipProvider } from './components/ui';
@@ -75,26 +75,30 @@ function LegacyOcrQueueRedirect() {
   return <Navigate to={legacyOcrQueueTarget(search)} replace />;
 }
 
-function CanonicalActionRedirect() {
+export function CanonicalActionRedirect() {
   const { actionId } = useParams();
   const [target, setTarget] = useState<string | null>(null);
   const [failed, setFailed] = useState(false);
 
   useEffect(() => {
-    if (!actionId) {
+    let active = true;
+    setTarget(null);
+    setFailed(false);
+    if (!actionId || !/^[1-9]\d*$/.test(actionId)) {
       setFailed(true);
-      return;
+      return () => { active = false; };
     }
     void endpoints.actionQueue.action(actionId)
       .then((response) => {
         const action = response as CanonicalActionLocation;
-        setTarget(canonicalActionTarget(action));
+        if (active) setTarget(canonicalActionTarget(action));
       })
-      .catch(() => setFailed(true));
+      .catch(() => { if (active) setFailed(true); });
+    return () => { active = false; };
   }, [actionId]);
 
   if (target) return <Navigate to={target} replace />;
-  if (failed) return <Navigate to="/actions" replace />;
+  if (failed) return <div role="alert">This action could not be found or is unavailable. <Link to="/actions">Open Action Queue</Link></div>;
   return <div role="status">Opening action…</div>;
 }
 
