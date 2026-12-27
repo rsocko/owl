@@ -74,3 +74,17 @@ it('keeps the compact note entry free of old notes', async () => {
   fireEvent.click(screen.getByRole('button', { name: 'View notes' }));
   expect(onOpenNotes).toHaveBeenCalledOnce();
 });
+
+it('shows notes and history without write controls in read-only mode', async () => {
+  get.mockResolvedValue({
+    events: [{ id: 'n1', source: 'paperless', kind: 'note', text: 'Called today' }],
+    completion_notes: [{ id: 'p1', action_title: 'Pay', state: 'uncertain', last_error: null }],
+  });
+  const { rerender } = render(<DocumentNotesHistory documentId={42} mode="notes" readOnly />);
+  expect(await screen.findByText('Called today')).toBeInTheDocument();
+  expect(screen.queryByLabelText('Add a shared document note')).not.toBeInTheDocument();
+  rerender(<DocumentNotesHistory documentId={42} mode="history" readOnly />);
+  expect(await screen.findByText(/Check Paperless before retrying/)).toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: 'Retry missing note' })).not.toBeInTheDocument();
+  expect(post).not.toHaveBeenCalled();
+});
