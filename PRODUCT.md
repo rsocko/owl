@@ -282,7 +282,9 @@ Usability and semantic clarity take priority over decorative branding,
 especially in dense review workflows and status communication.
 
 Detailed identity rationale and current visual constraints remain in
-[OWL Branding Rationale](docs/design/active/branding-rationale.md).
+[OWL Branding Rationale](docs/design/active/branding-rationale.md). The
+[OWL Design System](DESIGN.md) defines the visual and interaction contract and
+links to the staged implementation plan.
 
 ## Evidence on Hand
 

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { NavLink, useLocation } from 'react-router-dom';
 import { useTheme } from '../hooks/useTheme';
+import owlMark from '../assets/owl-mark.svg';
 import GlobalDocumentSearch from './GlobalDocumentSearch';
 
 interface NavGroup {
@@ -129,7 +130,7 @@ export function TopNav() {
 
   return (
     <nav className="topnav" ref={navRef}>
-      <span className="topnav-brand">📄 DI Hub</span>
+      <span className="topnav-brand"><img src={owlMark} alt="" width="24" height="24" />OWL</span>
       <div className="topnav-links">
         {NAV_ENTRIES.map((entry) => {
           if (!isNavGroup(entry)) {
