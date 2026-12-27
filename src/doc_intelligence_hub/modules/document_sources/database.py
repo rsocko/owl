@@ -4776,11 +4776,15 @@ class SourceDatabase:
         return date.fromisoformat(row["grace_extended_until"]) if row else None
 
     def _occurrence_id(self, expectation_id: str, period_key: str) -> str:
-        existing = self.connect().execute(
-            """SELECT id FROM coverage_occurrences
+        existing = (
+            self.connect()
+            .execute(
+                """SELECT id FROM coverage_occurrences
                WHERE deployment_id = ? AND expectation_id = ? AND period_key = ?""",
-            (self.deployment_id, expectation_id, period_key),
-        ).fetchone()
+                (self.deployment_id, expectation_id, period_key),
+            )
+            .fetchone()
+        )
         if existing is not None:
             return existing["id"]
         return uuid.uuid5(
