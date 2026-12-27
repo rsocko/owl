@@ -5,6 +5,7 @@ import DocumentSeriesDetail from './DocumentSeriesDetail';
 
 const mocks = vi.hoisted(() => ({
   series: vi.fn(),
+  acquisitionSources: vi.fn(),
   expectations: vi.fn(),
   updateSeries: vi.fn(),
   createSeries: vi.fn(),
@@ -62,6 +63,7 @@ describe('DocumentSeriesDetail', () => {
       { id: 'series-a', source_correspondent_id: 42, name: 'Checking', kind: 'statement', document_ids: [1, 2], schedule: { status: 'confirmed' }, membership_revision: 3, created_at: '2026-01-01', updated_at: '2026-01-01' },
       { id: 'series-b', source_correspondent_id: 42, name: 'Savings', kind: 'statement', document_ids: [3], schedule: null, membership_revision: 1, created_at: '2026-01-01', updated_at: '2026-01-01' },
     ]);
+    mocks.acquisitionSources.mockReset().mockResolvedValue([]);
     mocks.expectations.mockReset().mockResolvedValue([
       { id: 'policy', series_id: 'series-a', source_correspondent_id: 42, name: 'Monthly checking', kind: 'statement', expectation_mode: 'recurring', status: 'confirmed', importance: 'important', monitoring_mode: 'presence', grace_period_days: 3, evidence: { source: 'user', reason_codes: [], sample_size: 1 } },
     ]);
@@ -367,6 +369,45 @@ describe('DocumentSeriesDetail', () => {
     expect(await screen.findByRole('button', { name: /Inspect near matches/ })).toBeInTheDocument();
     expect(screen.queryByRole('link', { name: 'Open full period review in Coverage' })).not.toBeInTheDocument();
     expect(screen.getByRole('link', { name: 'View all documents in this series' })).toHaveAttribute('href', '/document-views?correspondent=42&series=series-a');
+  });
+
+  it.each([
+    [null, 'In receipt window'],
+    [{ id: 'portal', channel: 'portal_manual', delivery_mode: 'pull' }, 'Ready to download'],
+    [{ id: 'email', channel: 'email_manual', delivery_mode: 'pull' }, 'Check email'],
+    [{ id: 'mail', channel: 'snail_mail', delivery_mode: 'physical' }, 'Waiting for mail'],
+  ])('uses an actionable receipt-window label for acquisition source %s', async (source, expectedLabel) => {
+    const original = await mocks.series();
+    const acquisitionSource = source as { id: string; channel: string; delivery_mode: string } | null;
+    mocks.series.mockResolvedValue([{
+      ...original[0],
+      schedule: { status: 'confirmed', acquisition_source_id: acquisitionSource?.id },
+    }, original[1]]);
+    if (acquisitionSource) mocks.acquisitionSources.mockResolvedValue([acquisitionSource]);
+    mocks.periods.mockResolvedValue([
+      { id: 'period-1', period_key: '2026-01', series_name: 'Monthly checking', due_start: '2026-01-01', due_end: '2026-01-31', state: 'due_soon', period_document_ids: [] },
+    ]);
+    render(<MemoryRouter initialEntries={['/coverage/series/series-a']}><Routes>
+      <Route path="/coverage/series/:seriesId" element={<DocumentSeriesDetail />} />
+    </Routes></MemoryRouter>);
+    expect(await screen.findAllByText(expectedLabel)).not.toHaveLength(0);
+    expect(screen.queryByText('Due Soon')).not.toBeInTheDocument();
+  });
+
+  it('explains when a configured acquisition method cannot be resolved', async () => {
+    const original = await mocks.series();
+    mocks.series.mockResolvedValue([{
+      ...original[0],
+      schedule: { status: 'confirmed', acquisition_source_id: 'missing' },
+    }, original[1]]);
+    mocks.periods.mockResolvedValue([
+      { id: 'period-1', period_key: '2026-01', series_name: 'Monthly checking', due_start: '2026-01-01', due_end: '2026-01-31', state: 'due_soon', period_document_ids: [] },
+    ]);
+    render(<MemoryRouter initialEntries={['/coverage/series/series-a']}><Routes>
+      <Route path="/coverage/series/:seriesId" element={<DocumentSeriesDetail />} />
+    </Routes></MemoryRouter>);
+    expect(await screen.findByRole('alert')).toHaveTextContent('The configured acquisition method is unavailable');
+    expect(screen.getAllByText('In receipt window')).not.toHaveLength(0);
   });
 
   it('keeps migrated unmonitored status consistent in period details', async () => {
