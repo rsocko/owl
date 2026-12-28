@@ -47,8 +47,7 @@ export default function Series() {
           <h2>Reviewed series ({entries.length})</h2>
           {entries.map(({ series, source }) => <article className="correspondents-row" key={series.id}>
             <div>
-              <SeriesIcon series={series} />{' '}
-              <Link className="correspondents-name" to={`/coverage/series/${encodeURIComponent(series.id)}`}>{series.name}</Link>
+              <div className="correspondents-icon-line"><SeriesIcon series={series} /><Link className="correspondents-name" to={`/coverage/series/${encodeURIComponent(series.id)}`}>{series.name}</Link></div>
               <p>{source ?? `Correspondent ${series.source_correspondent_id}`} · {humanize(series.kind)}{series.discriminator ? ` · ${series.discriminator}` : ''}</p>
             </div>
           </article>)}

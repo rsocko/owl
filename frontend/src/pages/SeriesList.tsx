@@ -88,7 +88,7 @@ export default function SeriesList() {
           const otherCount = statuses.filter((value) => !['settled', 'payment_detected', 'open'].includes(value)).length;
           if (otherCount) obligationLabels.push(`${otherCount} other status`);
           return <article className="correspondents-row" key={series.id}>
-          <div><SeriesIcon series={series} />{' '}<Link className="correspondents-name" to={`/coverage/series/${encodeURIComponent(series.id)}`}>{series.name}</Link>
+          <div><div className="correspondents-icon-line"><SeriesIcon series={series} /><Link className="correspondents-name" to={`/coverage/series/${encodeURIComponent(series.id)}`}>{series.name}</Link></div>
             <p><Link to={`/correspondents-home/${series.source_correspondent_id}`}>{sourceName}</Link> · {humanize(series.kind)} · {series.document_ids.length} member{series.document_ids.length === 1 ? '' : 's'}</p>
             <div className="correspondents-series-health">{source ? seriesHealth(source, series, periods, coverageError).map((label) => <span className={`correspondents-status ${label.tone}`} key={label.text}>{label.text}</span>) : <span>Correspondent unavailable</span>}</div>
             {obligations && statuses.length ? <p>Linked obligations: {obligationLabels.join(' · ')}</p> : null}
