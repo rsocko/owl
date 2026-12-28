@@ -5,7 +5,7 @@ import { ApiError } from '../lib/api';
 import GuidedSeriesSetup from './GuidedSeriesSetup';
 
 const mocks = vi.hoisted(() => ({
-  get: vi.fn(), series: vi.fn(), documents: vi.fn(), acquisitionSources: vi.fn(), setupSeries: vi.fn(), getSeriesSetup: vi.fn(),
+  get: vi.fn(), series: vi.fn(), documents: vi.fn(), acquisitionSources: vi.fn(), createAcquisitionSource: vi.fn(), setupSeries: vi.fn(), getSeriesSetup: vi.fn(),
   externalSignals: vi.fn(), expectations: vi.fn(),
 }));
 vi.mock('../lib/api', () => ({
@@ -73,6 +73,31 @@ describe('Guided series setup', () => {
     expect(screen.getByLabelText('Extra days before alert')).toHaveValue(1);
     expect(mocks.setupSeries).not.toHaveBeenCalled();
     expect(screen.getByText(/may not be when it was available or received/i)).toBeInTheDocument();
+  });
+
+  it('explains an empty acquisition-source list and lets the user create and select a shared source', async () => {
+    mocks.createAcquisitionSource.mockResolvedValue({
+      id: 'portal-source', channel: 'portal_manual', delivery_mode: 'pull',
+    });
+    renderSetup();
+    fireEvent.change(await screen.findByLabelText('What document do you expect?'), { target: { value: 'Checking statements' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Continue without history' }));
+    fireEvent.click(screen.getByText('More options: filing and retrieval'));
+
+    expect(screen.getByText(/No acquisition sources are configured for this OWL deployment/)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Add acquisition source' }));
+    fireEvent.change(screen.getByLabelText('Portal URL (optional)'), { target: { value: 'https://bank.example' } });
+    fireEvent.change(screen.getByLabelText('Source instructions (optional)'), { target: { value: 'Download the monthly statement' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save acquisition source' }));
+
+    await waitFor(() => expect(mocks.createAcquisitionSource).toHaveBeenCalledWith({
+      channel: 'portal_manual',
+      delivery_mode: 'pull',
+      instructions: 'Download the monthly statement',
+      portal_url: 'https://bank.example',
+    }));
+    expect(await screen.findByLabelText('Acquisition source')).toHaveValue('portal-source');
+    expect(screen.getByText(/shared across series in this OWL deployment/)).toBeInTheDocument();
   });
 
   it('uses the scoped account to prioritize real document evidence without selecting or activating anything', async () => {
