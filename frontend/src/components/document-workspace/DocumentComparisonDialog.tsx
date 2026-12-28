@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import type { OcrAssessment } from '../../hooks/useOcrSummary';
 import { endpoints } from '../../lib/api';
 import { Button } from '../ui';
@@ -161,13 +162,15 @@ export default function DocumentComparisonDialog({ documentId, otherId, otherPer
   };
   const retry = () => setRevision((value) => value + 1);
 
-  return <dialog ref={dialog} className="document-comparison-dialog" aria-labelledby="document-comparison-title"
+  // Portaled so the opening page's label, input and heading styles cannot reach the dialog.
+  return createPortal(<dialog ref={dialog} className="document-comparison-dialog" aria-labelledby="document-comparison-title"
     onCancel={(event) => { event.preventDefault(); onClose(); }}>
     <header className="document-comparison-header">
       <h2 id="document-comparison-title">Compare documents</h2>
       {contextLabel ? <span className="text-muted">{contextLabel}</span> : null}
-      <Button onClick={onClose}>Close comparison</Button>
+      <Button size="sm" aria-label="Close comparison" onClick={onClose}>Close</Button>
     </header>
+    <div className="document-comparison-body">
     {actionMessage ? <p role="status">{actionMessage}</p> : null}
     {actionError ? <p role="alert">{actionError}</p> : null}
     {pair.filter((id) => missing.includes(id) && !keptMissing.includes(id) && !dismissed.includes(id)).map((id) =>
@@ -232,6 +235,7 @@ export default function DocumentComparisonDialog({ documentId, otherId, otherPer
         </section>;
       })}
     </div>
+    </div>
     {period ? <PrimaryChoice period={period} candidates={allIds} currentId={documentId} onSaved={onPrimarySaved} /> : null}
-  </dialog>;
+  </dialog>, document.body);
 }
