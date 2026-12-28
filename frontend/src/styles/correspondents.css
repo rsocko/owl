@@ -34,6 +34,14 @@
 }
 .correspondents-page :focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
 .correspondents-hint { margin: .75rem 0 1.25rem; font-size: .82rem; }
+.correspondents-bulk { display: grid; gap: .75rem; margin: 1rem 0; padding: .85rem 1rem; border: 1px solid var(--border); border-radius: .45rem; background: var(--surface-hover); }
+.correspondents-bulk-selection { display: flex; align-items: center; justify-content: space-between; gap: 1rem; font-size: .82rem; }
+.correspondents-bulk-selection label { display: flex; align-items: center; gap: .45rem; font-weight: 700; }
+.correspondents-bulk-fields { display: flex; align-items: end; gap: .75rem; flex-wrap: wrap; }
+.correspondents-bulk-fields label { display: grid; gap: .35rem; min-width: 12rem; font-size: .8rem; font-weight: 700; }
+.correspondents-bulk-fields input, .correspondents-bulk-fields select { min-height: 2.5rem; padding: .45rem .65rem; border: 1px solid var(--border); border-radius: .4rem; color: var(--text); background: var(--card); font: inherit; }
+.correspondents-bulk-status { margin: 0; font-size: .82rem; }
+.correspondents-directory-heading input, .correspondents-identity input[type="checkbox"] { width: 1rem; height: 1rem; margin: 0 .15rem 0 0; accent-color: var(--accent); }
 .correspondents-group { margin-top: 1.5rem; }
 .correspondents-group h2 { margin: 0; padding: .7rem 1rem; background: var(--surface-hover); border: 1px solid var(--border); font-size: .9rem; overflow-wrap: anywhere; }
 .correspondents-attention-heading, .correspondents-icon-line { display: flex; align-items: center; gap: .55rem; }

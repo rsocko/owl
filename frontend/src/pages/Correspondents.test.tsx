@@ -3,9 +3,9 @@ import { MemoryRouter } from 'react-router-dom';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import Correspondents from './Correspondents';
 
-const mocks = vi.hoisted(() => ({ list: vi.fn(), series: vi.fn(), expectations: vi.fn(), coverage: vi.fn(), sync: vi.fn() }));
+const mocks = vi.hoisted(() => ({ list: vi.fn(), series: vi.fn(), expectations: vi.fn(), coverage: vi.fn(), sync: vi.fn(), setCategory: vi.fn(), setDisposition: vi.fn() }));
 vi.mock('../lib/api', () => ({ endpoints: {
-  documentSources: { list: mocks.list, series: mocks.series, expectations: mocks.expectations, sync: mocks.sync },
+  documentSources: { list: mocks.list, series: mocks.series, expectations: mocks.expectations, sync: mocks.sync, setCategory: mocks.setCategory, setDisposition: mocks.setDisposition },
   coverage: { list: mocks.coverage },
 } }));
 
@@ -29,6 +29,8 @@ beforeEach(() => {
   mocks.expectations.mockReset().mockResolvedValue(expectations);
   mocks.coverage.mockReset().mockResolvedValue(occurrences);
   mocks.sync.mockReset().mockResolvedValue({});
+  mocks.setCategory.mockReset().mockResolvedValue(sources[0]);
+  mocks.setDisposition.mockReset().mockResolvedValue(sources[0]);
 });
 
 describe('Correspondents', () => {
@@ -89,6 +91,25 @@ describe('Correspondents', () => {
     fireEvent.change(screen.getByLabelText('Category'), { target: { value: 'category:Financial' } });
     expect(screen.getByText('Harbor Bank')).toBeInTheDocument();
     expect(screen.queryByText('Water Works')).not.toBeInTheDocument();
+  });
+
+  it('bulk edits correspondent categories and expectation decisions', async () => {
+    mocks.list.mockResolvedValue([...sources]);
+    render(<MemoryRouter><Correspondents /></MemoryRouter>);
+    await screen.findByRole('link', { name: 'Harbor Bank' });
+
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Select Harbor Bank' }));
+    fireEvent.change(screen.getByLabelText('Assign category'), { target: { value: 'Utilities' } });
+    fireEvent.change(screen.getByLabelText('Change expectations'), { target: { value: 'no_series_expected' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Apply bulk edit' }));
+
+    expect(await screen.findByRole('status')).toHaveTextContent('Bulk edit applied');
+    expect(mocks.setCategory).toHaveBeenCalledWith(1, 'Utilities');
+    expect(mocks.setDisposition).toHaveBeenCalledWith(1, {
+      disposition: 'no_series_expected',
+      waiting_revisit_date: null,
+      notes: null,
+    });
   });
 
   it('keeps directory filters in the URL and carries them into the correspondent workspace', async () => {
