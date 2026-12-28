@@ -11,6 +11,7 @@ import { useCurrencySettings } from '../components/CurrencySettings';
 import SeriesTagProjection from '../components/SeriesTagProjection';
 import NamingRulesSettings from '../components/NamingRulesSettings';
 import CorrespondentCategoryTagSettings from '../components/CorrespondentCategoryTagSettings';
+import DocumentComparisonSettings from '../components/DocumentComparisonSettings';
 import { Search } from 'lucide-react';
 import { Link, useLocation } from 'react-router-dom';
 import './Settings.css';
@@ -37,6 +38,7 @@ const SETTINGS_GROUPS = [
     items: [
       { id: 'naming-rules', label: 'Document naming rules', terms: 'title correspondent document type tag placeholders' },
       { id: 'series-tags', label: 'Series tag projection', terms: 'paperless tags backfill documents' },
+      { id: 'document-comparison', label: 'Document comparison', terms: 'auto analyze ai duplicate compare' },
       { id: 'correspondent-categories', label: 'Correspondent categories', terms: 'paperless tags categories curated correspondent choices' },
       { id: 'schedules', label: 'Schedules', terms: 'cron scheduler statement discovery gap eob matching action queue related document suggestions payment evidence background checks per run limit enable' },
       { id: 'action-source', label: 'Action Queue source', terms: 'document source scan mode monitor tags saved view action payment lookback days advanced confidence threshold document limit rate delay remove intake tags resolved' },
@@ -1109,6 +1111,7 @@ export default function Settings() {
           <div className="section" id="correspondent-categories"><CorrespondentCategoryTagSettings /></div>
           <div className="section" id="naming-rules"><NamingRulesSettings reviewRuleId={new URLSearchParams(search).get('titleRule')} /></div>
           <div className="section" id="series-tags"><SeriesTagProjection /></div>
+          <div className="section" id="document-comparison"><DocumentComparisonSettings /></div>
           <div className="section" id="schedules">
             <Card title="Schedules" actions={<Badge tone="info">{`${enabledSchedules} of 6 enabled`}</Badge>}>
               <div className="text-muted" style={{ fontSize: '0.82rem', marginBottom: 16 }}>
