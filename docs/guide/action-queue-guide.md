@@ -201,8 +201,10 @@ or changes expectation policy.
 
 **Compare documents** opens both PDF previews below a field-by-field table. Matching and
 differing values are labeled, unavailable or uncomparable values are never counted, and
-**Differences only** says so when there are none. A **Text quality** row shows which copy
-has the better machine-readable text when both have been checked. Matching values do not
+**Differences only** says so when there are none. A **Text quality** row scores each
+document's machine-readable text from 0 to 100 (higher is better) and names the better
+copy. OWL scores a document on demand from its existing OCR text, without AI calls or
+changes to Paperless. The score describes the text, not how sharp the scan looks. Matching values do not
 establish that documents are duplicates, and a checksum difference does not rule out a
 different scan of the same document.
 

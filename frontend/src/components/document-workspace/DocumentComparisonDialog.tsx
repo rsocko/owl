@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import type { OcrAssessment } from '../../hooks/useOcrSummary';
 import { endpoints } from '../../lib/api';
 import { Button } from '../ui';
 import ComparisonReview from './ComparisonReview';
@@ -31,6 +32,7 @@ export default function DocumentComparisonDialog({ documentId, otherId, otherPer
   const [pageCounts, setPageCounts] = useState<Record<number, PageCountState>>({});
   const [scores, setScores] = useState<Record<number, number | null | undefined>>({});
   const [revision, setRevision] = useState(0);
+  const assessing = useRef(new Map<number, Promise<unknown>>());
   const [missing, setMissing] = useState<number[]>([]);
   const [keptMissing, setKeptMissing] = useState<number[]>([]);
   const [busyId, setBusyId] = useState<number | null>(null);
@@ -103,11 +105,20 @@ export default function DocumentComparisonDialog({ documentId, otherId, otherPer
           loadPageCount(id);
         });
     }
-    void endpoints.ocrQuality.indicators([leftId, rightId]).then(({ assessments }) => {
-      if (active) setScores((current) => ({ ...current, ...Object.fromEntries(assessments.map((item) => [item.document_id, item.machine_score])) }));
-    }).catch(() => {
-      // Text quality is supplementary; the row reads "Not checked" without it.
-    });
+    // Scores any unscored or changed document from its existing OCR text; Paperless is not modified.
+    for (const id of [leftId, rightId]) {
+      let request = assessing.current.get(id);
+      if (!request) {
+        request = endpoints.ocrQuality.assessDocument(id).finally(() => assessing.current.delete(id));
+        assessing.current.set(id, request);
+      }
+      void request.then((result) => {
+        setScores((current) => ({ ...current, [id]: (result as OcrAssessment).machine_score ?? null }));
+      }).catch(() => {
+        // Text quality is supplementary, so a failure keeps any earlier score.
+        setScores((current) => current[id] === undefined ? { ...current, [id]: null } : current);
+      });
+    }
     return () => { active = false; };
   }, [leftId, rightId, revision]);
 

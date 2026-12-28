@@ -137,7 +137,8 @@ function qualityBand(score: number) {
 export function textQualityRow(ids: [number, number], scores: Record<number, number | null | undefined>): ComparisonRow {
   const cells = ids.map((id): ComparisonCell => {
     const score = scores[id];
-    const text = score == null ? 'Not checked' : `${Math.round(score)} · ${qualityBand(score)}`;
+    const text = score === undefined ? 'Checking…'
+      : score === null ? 'Not checked' : `${Math.round(score)} · ${qualityBand(score)}`;
     return { saved: null, page: null, text, comparable: null, conflict: false };
   }) as [ComparisonCell, ComparisonCell];
   const first = scores[ids[0]];

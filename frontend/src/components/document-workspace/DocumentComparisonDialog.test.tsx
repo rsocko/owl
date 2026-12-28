@@ -3,9 +3,9 @@ import { StrictMode } from 'react';
 import { beforeEach, expect, it, vi } from 'vitest';
 import DocumentComparisonDialog from './DocumentComparisonDialog';
 
-const { core, settings, saveSettings, checksums, analyze, pageCount, saved, saveValues, indicators, confirm, recognition } = vi.hoisted(() => ({
+const { core, settings, saveSettings, checksums, analyze, pageCount, saved, saveValues, assess, confirm, recognition } = vi.hoisted(() => ({
   core: vi.fn(), settings: vi.fn(), saveSettings: vi.fn(), checksums: vi.fn(), analyze: vi.fn(), pageCount: vi.fn(),
-  saved: vi.fn(), saveValues: vi.fn(), indicators: vi.fn(), confirm: vi.fn(), recognition: vi.fn(),
+  saved: vi.fn(), saveValues: vi.fn(), assess: vi.fn(), confirm: vi.fn(), recognition: vi.fn(),
 }));
 vi.mock('../../lib/api', () => ({
   endpoints: {
@@ -15,7 +15,7 @@ vi.mock('../../lib/api', () => ({
       comparisonSettings: settings, saveComparisonSettings: saveSettings, compareChecksums: checksums, analyzeComparison: analyze,
       comparisonPageCount: pageCount, savedComparison: saved, saveComparisonValues: saveValues,
     },
-    ocrQuality: { indicators },
+    ocrQuality: { assessDocument: assess },
     coverage: { recognitionWithDocumentDate: recognition, confirmPeriod: confirm },
   },
 }));
@@ -39,7 +39,7 @@ beforeEach(() => {
   analyze.mockReset().mockResolvedValue(analysis);
   saved.mockReset().mockResolvedValue({ analysis: null });
   saveValues.mockReset().mockResolvedValue({ results: [{ document_id: 1, field_name: 'document_amount', status: 'saved' }] });
-  indicators.mockReset().mockResolvedValue({ assessments: [] });
+  assess.mockReset().mockResolvedValue({ machine_score: null });
   recognition.mockReset().mockResolvedValue({ conflicts: [] });
   confirm.mockReset().mockResolvedValue({ fulfilled_document_id: 2 });
   vi.stubGlobal('fetch', vi.fn().mockImplementation(() => Promise.resolve(
@@ -203,6 +203,15 @@ it('offers to save page values that are missing and keeps conflicting saved valu
     expected_modified: { 1: 'm1' },
   }));
   expect(await screen.findByText(/Saved 1 value to Paperless/)).toBeInTheDocument();
+});
+
+it('scores both documents for text quality and names the better copy', async () => {
+  assess.mockImplementation((id: number) => Promise.resolve({ machine_score: id === 1 ? 92 : 61 }));
+  render(<StrictMode><DocumentComparisonDialog documentId={1} otherId={2} onClose={() => {}} /></StrictMode>);
+  expect(await screen.findByText('92 · Good')).toBeInTheDocument();
+  expect(screen.getByText('61 · Uncertain')).toBeInTheDocument();
+  expect(screen.getByText('#1 better')).toBeInTheDocument();
+  expect(assess).toHaveBeenCalledTimes(2);
 });
 
 it('says when the differences-only view has nothing to show', async () => {
