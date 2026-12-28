@@ -446,9 +446,6 @@ export default function SeriesPeriodReview({ documentId, documentDate, sourceDoc
         <strong>{!comparison ? 'Expected window unavailable' : comparison.state === 'within' ? 'Within expected window' : comparison.state === 'far' ? 'Far outside expected window' : 'Outside expected window'}</strong>
         {comparison ? <> · {formatDate(comparison.start)} – {formatDate(comparison.end)}</> : null}
       </p> : null}
-      {isMember && suggestedPeriod ? <Button size="sm" disabled={saving || loading || metadataBusy} onClick={() => void dismissSuggestion()}>
-        {saving ? 'Saving…' : `Dismiss ${periodName(suggestedPeriod.period_key)} suggestion`}
-      </Button> : null}
       <fieldset className="intake-period-timeline" disabled={saving || loading || metadataBusy}>
         <legend>Choose a coverage period · {periods[0].series_name}</legend>
         <div className={`intake-period-list columns-${windowSize}`}>
@@ -549,10 +546,15 @@ export default function SeriesPeriodReview({ documentId, documentDate, sourceDoc
             </div> : null}
           </div>;
         })}
-        <Button variant="primary" disabled={saving || loading || metadataBusy || reviewIds.some((id) => currentReviews[id].conflicts.length > 0 && !overrides[id])} onClick={() => void confirm()}>
-          {saving ? 'Confirming…' : 'Confirm period match'}
-        </Button>
       </section> : null}
+      {(selected && currentReviews) || (isMember && suggestedPeriod) ? <div className="period-review-actions">
+        {selected && currentReviews ? <Button variant="primary" disabled={saving || loading || metadataBusy || reviewIds.some((id) => currentReviews[id].conflicts.length > 0 && !overrides[id])} onClick={() => void confirm()}>
+          {saving ? 'Confirming…' : 'Confirm period match'}
+        </Button> : null}
+        {isMember && suggestedPeriod ? <Button disabled={saving || loading || metadataBusy} onClick={() => void dismissSuggestion()}>
+          {saving ? 'Saving…' : `Dismiss ${periodName(suggestedPeriod.period_key)} suggestion`}
+        </Button> : null}
+      </div> : null}
     </> : null}
     <Button size="sm" disabled={loading || saving || metadataBusy} onClick={() => {
       attemptedRecovery.current = false;
