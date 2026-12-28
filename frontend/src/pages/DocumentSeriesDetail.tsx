@@ -136,8 +136,13 @@ function DocumentTitle({ document, id, loading, failed }: {
   if (document) return <strong>{document.title}</strong>;
   if (loading) return <span className="series-document-title-loading" role="status" aria-label={`Loading document #${id}`}>
     <span className="skeleton-line" aria-hidden="true" />
+    <span className="skeleton-line" aria-hidden="true" />
   </span>;
   return <strong>Document #{id} {failed ? 'unavailable' : 'not found in this source'}</strong>;
+}
+
+function DocumentThumbnailPlaceholder() {
+  return <span className="series-period-thumb-placeholder" aria-hidden="true"><span className="skeleton-line" /></span>;
 }
 
 function TitleReviewDialog({ schedules, seriesName, documents, memberCount, onPreview, onApplied, onClose }: {
@@ -233,7 +238,7 @@ function PeriodDetailsDialog({
         {sourceDocument ? <button type="button" className="series-period-thumb" aria-label={`Preview ${title}`}
           onClick={() => onPreview(sourceDocument)}>
           <img src={endpoints.statements.documentThumb(String(id))} alt="" loading="lazy" />
-        </button> : null}
+        </button> : documentsLoading ? <DocumentThumbnailPlaceholder /> : null}
         <div><DocumentTitle document={sourceDocument} id={id} loading={documentsLoading} failed={documentsFailed} /><small>{role} · #{id}</small>
           {sourceDocument ? <><DocumentDateEvidence document={sourceDocument} period={period} />
             {sourceDocument.document_amount != null ? <small><SourceDocumentAmount document={sourceDocument} /></small> : null}</> : null}</div>
@@ -921,7 +926,7 @@ export default function DocumentSeriesDetail() {
                             {sourceDocument ? <button type="button" className="series-period-thumb" aria-label={`Preview ${title}`}
                               onClick={() => setPreview(sourceDocument)}>
                               <img src={endpoints.statements.documentThumb(String(id))} alt="" loading="lazy" />
-                            </button> : null}
+                            </button> : documentsLoading ? <DocumentThumbnailPlaceholder /> : null}
                             <div><DocumentTitle document={sourceDocument} id={id} loading={documentsLoading} failed={documentsError !== null} /><small>{role ? `${role} · ` : ''}#{id}</small>
                               {sourceDocument ? <><DocumentDateEvidence document={sourceDocument} period={period} />
                                 {sourceDocument.document_amount != null ? <small><SourceDocumentAmount document={sourceDocument} /></small> : null}
@@ -933,7 +938,7 @@ export default function DocumentSeriesDetail() {
                           {potentialDocument ? <button type="button" className="series-period-thumb" aria-label={`Preview ${potentialDocument.title}`}
                             onClick={() => setPreview(potentialDocument)}>
                             <img src={endpoints.statements.documentThumb(String(potentialId))} alt="" loading="lazy" />
-                          </button> : null}
+                          </button> : documentsLoading ? <DocumentThumbnailPlaceholder /> : null}
                           {potentialId != null && series.document_ids.includes(potentialId) ? <input type="checkbox" aria-label={`Select ${potentialDocument?.title ?? `document ${potentialId}`}, document ${potentialId}`}
                             checked={selected.includes(potentialId)} onChange={() => toggleSelected(potentialId)} /> : null}
                           <div>{potentialId != null ? <DocumentTitle document={potentialDocument ?? undefined} id={potentialId} loading={documentsLoading} failed={documentsError !== null} /> : null}

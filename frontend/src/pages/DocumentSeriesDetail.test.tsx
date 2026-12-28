@@ -493,11 +493,14 @@ describe('DocumentSeriesDetail', () => {
     const periodRows = await screen.findByRole('list', { name: 'Period details' });
     expect(within(periodRows).getByRole('status', { name: 'Loading document #1' })).toBeInTheDocument();
     expect(within(periodRows).getByRole('status', { name: 'Loading document #4' })).toBeInTheDocument();
+    expect(periodRows.querySelectorAll('.series-period-thumb-placeholder .skeleton-line')).toHaveLength(2);
+    expect(within(periodRows).getByRole('status', { name: 'Loading document #1' }).querySelectorAll('.skeleton-line')).toHaveLength(2);
     expect(within(periodRows).queryByText(/unavailable|not found/)).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Inspect period 2026-01' }));
     const dialog = screen.getByRole('dialog', { name: /Period 2026-01/ });
     expect(within(dialog).getByRole('status', { name: 'Loading document #1' })).toBeInTheDocument();
     expect(within(dialog).getByRole('status', { name: 'Loading document #4' })).toBeInTheDocument();
+    expect(dialog.querySelectorAll('.series-period-thumb-placeholder .skeleton-line')).toHaveLength(2);
     expect(mocks.documents).toHaveBeenCalledTimes(1);
     expect(mocks.documents).toHaveBeenCalledWith(42);
     await act(async () => resolveDocuments([
@@ -506,6 +509,8 @@ describe('DocumentSeriesDetail', () => {
     expect(within(periodRows).getByText('January checking statement')).toBeInTheDocument();
     expect(within(periodRows).getByText('Document #4 not found in this source')).toBeInTheDocument();
     expect(within(dialog).getByText('Document #4 not found in this source')).toBeInTheDocument();
+    expect(periodRows.querySelector('.series-period-thumb-placeholder')).not.toBeInTheDocument();
+    expect(dialog.querySelector('.series-period-thumb-placeholder')).not.toBeInTheDocument();
   });
 
   it('reports a document lookup failure and allows retry', async () => {
