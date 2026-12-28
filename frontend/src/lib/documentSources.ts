@@ -76,7 +76,7 @@ export interface DocumentSeries {
   discriminator?: string | null;
   icon?: string | null;
   paid_from_account_id?: string | null;
-  expected_payment_mode?: 'autopay' | 'manual' | null;
+  expected_payment_mode?: 'autopay' | 'manual' | 'not_applicable' | null;
   schedule?: SeriesSchedule | null;
   schedule_updated_at?: string | null;
   schedule_review_required?: boolean;

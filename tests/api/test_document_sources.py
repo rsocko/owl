@@ -351,12 +351,15 @@ def test_series_payment_settings_validate_discovered_accounts(
     for invalid in ("missing", "inactive", "obligation"):
         assert client.patch(url, json={"paid_from_account_id": invalid}).status_code == 409
     assert client.patch(url, json={"expected_payment_mode": "paid"}).status_code == 422
+    manual = client.patch(url, json={"expected_payment_mode": "manual"})
+    assert manual.status_code == 200, manual.text
+    assert client.get("/api/series").json()[0]["expected_payment_mode"] == "manual"
     response = client.patch(
-        url, json={"paid_from_account_id": "active", "expected_payment_mode": "manual"}
+        url, json={"paid_from_account_id": "active", "expected_payment_mode": "not_applicable"}
     )
     assert response.status_code == 200, response.text
     assert response.json()["paid_from_account_id"] == "active"
-    assert client.get("/api/series").json()[0]["expected_payment_mode"] == "manual"
+    assert client.get("/api/series").json()[0]["expected_payment_mode"] == "not_applicable"
     assert (
         client.patch(url, json={"paid_from_account_id": None}).json()["paid_from_account_id"]
         is None

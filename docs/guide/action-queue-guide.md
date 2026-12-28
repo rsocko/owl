@@ -597,7 +597,9 @@ reason when the transaction payee matches the mapped payee. Account-scoped mappi
 also require the transaction account to match. This corroboration does not change
 Tyrion's numeric score or confirm the candidate.
 Series settings can record an optional **Paid From** Tyrion account and expected
-payment mode (Autopay or Manual). The mode records intent, not payment evidence.
+payment mode (Autopay, Manual, or Not applicable). Not set means the mode is
+unknown or unrecorded; Not applicable means the series does not require payment.
+The mode records intent, not payment evidence.
 When a document belongs to exactly one series and account name and masked suffix
 uniquely match available Tyrion account details, OWL displays transactions with
 matching details first. This is only a hint: account identity is not verified,
