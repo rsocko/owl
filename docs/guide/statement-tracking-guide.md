@@ -114,6 +114,13 @@ curl -X PUT http://service-005.example.invalid/api/statements/providers/chase-vi
 
 ### Confirming a series period
 
+The Series list shows each correspondent alongside the series name, with the
+configured cadence and acquisition source, member count, and the date range of
+available member documents. Document dates are not confirmed covered periods,
+and the range does not imply continuous coverage. An incomplete range means
+some members or their dates were unavailable. Coverage indicators reflect the
+past 12 months; schedule start and end dates are not the stored date range.
+
 The Series list summarizes distinct obligations linked to its member documents.
 Settled, payment detected, and open are separate statuses; detected payment does
 not automatically complete the PAY action. A missing summary does not establish
