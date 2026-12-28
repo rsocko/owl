@@ -5,6 +5,7 @@ import { Button } from '../components/ui';
 import CoveredPeriodConventionSelect from '../components/CoveredPeriodConventionSelect';
 import SeriesIconSettings from '../components/SeriesIconSettings';
 import SeriesTimingSuggestion from '../components/SeriesTimingSuggestion';
+import LoadingSkeleton from '../components/LoadingSkeleton';
 import { endpoints } from '../lib/api';
 import { CALENDAR_MONTHS, humanize, type AcquisitionSource, type DocumentExpectation, type DocumentSeries, type ExternalSignal, type SeriesSchedule, type SourceDocument } from '../lib/documentSources';
 import { quarterlyTimingExample, suggestSeriesTiming } from '../lib/seriesTiming';
@@ -77,7 +78,7 @@ export default function SeriesSettings() {
   return (
     <main className="series-settings">
       <Link className="series-settings-back" to={back}><ArrowLeft aria-hidden="true" /> Back to series</Link>
-      {loading ? <p role="status">Loading series settings…</p> : error ? (
+      {loading ? <LoadingSkeleton label="Loading series settings…" variant="form" rows={3} /> : error ? (
         <section className="series-settings-state" role="alert">
           <h1>Could not load series settings</h1><p>{error}</p>
           <Button onClick={() => setAttempt((value) => value + 1)}>Retry</Button>

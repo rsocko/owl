@@ -440,6 +440,13 @@ export default function SeriesPeriodReview({ documentId, documentDate, sourceDoc
     {!date ? <p>No valid document date is available; showing periods near today without a date-based suggestion.</p> : null}
     {periods?.length === 0 ? <p>No monitored periods are available in this date range.</p> : null}
     {periods?.length ? <>
+      {isMember ? <p className="period-next-step" aria-live="polite"><strong>Next:</strong>{' '}
+        {!selected ? 'Choose a period below.'
+          : otherDocuments.length > 0 && primaryId === null ? 'Choose the primary document below.'
+            : reviewLoading ? 'Loading checks before confirmation.'
+              : currentReviews ? 'Review any conflicts, then confirm the period match below.'
+                : 'Review the period evidence below.'}
+      </p> : null}
       {assignedPeriod ? <p>This document is assigned to {assignedPeriod.period_key} for this schedule.</p>
         : pendingPeriod ? <p>This document has an unverified proposal for {pendingPeriod.period_key}.</p>
           : null}
@@ -454,9 +461,6 @@ export default function SeriesPeriodReview({ documentId, documentDate, sourceDoc
         <strong>{!comparison ? 'Expected window unavailable' : comparison.state === 'within' ? 'Within expected window' : comparison.state === 'far' ? 'Far outside expected window' : 'Outside expected window'}</strong>
         {comparison ? <> · {formatDate(comparison.start)} – {formatDate(comparison.end)}</> : null}
       </p> : null}
-      {isMember && suggestedPeriod ? <Button size="sm" disabled={saving || loading || metadataBusy} onClick={() => void dismissSuggestion()}>
-        {saving ? 'Saving…' : `Dismiss ${periodName(suggestedPeriod.period_key)} suggestion`}
-      </Button> : null}
       <fieldset className="intake-period-timeline" disabled={saving || loading || metadataBusy}>
         <legend>Choose a coverage period · {periods[0].series_name}</legend>
         <div className={`intake-period-list columns-${windowSize}`}>
@@ -491,7 +495,7 @@ export default function SeriesPeriodReview({ documentId, documentDate, sourceDoc
       </fieldset>
       {otherDocuments.length > 0 && selected ? <fieldset disabled={saving || metadataBusy}>
         <legend>Choose the primary document for this period</legend>
-        <p>Both this document and the existing documents will stay assigned. Choose which is primary; this does not decide whether they are duplicates.</p>
+        <p>Both this document and the existing documents will stay assigned. Choose which is primary; this does not decide whether they are duplicates. For an updated invoice, select the newer document only if it should be the main evidence for this period.</p>
         {otherDocuments.map((id) => <div key={id}>
           <label className="intake-primary-choice"><input type="radio" name={`primary-${selectedId}`} checked={primaryId === id}
             aria-label={`${id === existingPrimary ? 'Keep' : 'Make'} document #${id} ${id === existingPrimary ? 'as primary' : 'primary'}`}
@@ -557,10 +561,15 @@ export default function SeriesPeriodReview({ documentId, documentDate, sourceDoc
             </div> : null}
           </div>;
         })}
-        <Button variant="primary" disabled={saving || loading || metadataBusy || reviewIds.some((id) => currentReviews[id].conflicts.length > 0 && !overrides[id])} onClick={() => void confirm()}>
-          {saving ? 'Confirming…' : 'Confirm period match'}
-        </Button>
       </section> : null}
+      {(selected && currentReviews) || (isMember && suggestedPeriod) ? <div className="period-review-actions">
+        {selected && currentReviews ? <Button variant="primary" disabled={saving || loading || metadataBusy || reviewIds.some((id) => currentReviews[id].conflicts.length > 0 && !overrides[id])} onClick={() => void confirm()}>
+          {saving ? 'Confirming…' : 'Confirm period match'}
+        </Button> : null}
+        {isMember && suggestedPeriod ? <Button disabled={saving || loading || metadataBusy} onClick={() => void dismissSuggestion()}>
+          {saving ? 'Saving…' : `Dismiss ${periodName(suggestedPeriod.period_key)} suggestion`}
+        </Button> : null}
+      </div> : null}
     </> : null}
     <Button size="sm" disabled={loading || saving || metadataBusy} onClick={() => {
       attemptedRecovery.current = false;

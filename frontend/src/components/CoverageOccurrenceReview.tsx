@@ -3,6 +3,7 @@ import { useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { Link } from 'react-router-dom';
 import DocumentViewerModal from './DocumentViewerModal';
+import LoadingSkeleton from './LoadingSkeleton';
 import { Button } from './ui';
 import { endpoints } from '../lib/api';
 import { scheduleLink } from '../lib/correspondentWorkspace';
@@ -224,7 +225,7 @@ export function OccurrenceDrawer({
         <button type="button" onClick={onClose} aria-label="Close coverage detail"><X /></button>
       </header> : null}
       {error ? <div className="coverage-inline-error" role="alert">{error}</div> : null}
-      {!detail && !error ? <div className="coverage-drawer-loading" role="status">Loading occurrence evidence…</div> : null}
+      {!detail && !error ? <div className="coverage-drawer-loading"><LoadingSkeleton label="Loading occurrence evidence…" variant="detail" rows={3} /></div> : null}
       {detail ? (
         <div className="coverage-drawer-scroll">
           <section className="coverage-finding">
