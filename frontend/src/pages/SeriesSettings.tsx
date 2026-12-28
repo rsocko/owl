@@ -290,7 +290,7 @@ function PaymentSettings({ series, saving, setSaving, onSaved }: SeriesFormProps
   const [accountError, setAccountError] = useState('');
   const [attempt, setAttempt] = useState(0);
   const [paidFrom, setPaidFrom] = useState(series.paid_from_account_id ?? '');
-  const [mode, setMode] = useState<'autopay' | 'manual' | ''>(series.expected_payment_mode ?? '');
+  const [mode, setMode] = useState<'autopay' | 'manual' | 'not_applicable' | ''>(series.expected_payment_mode ?? '');
   const [error, setError] = useState('');
   const [saved, setSaved] = useState(false);
 
@@ -310,7 +310,7 @@ function PaymentSettings({ series, saving, setSaving, onSaved }: SeriesFormProps
   const save = async (event: React.FormEvent) => {
     event.preventDefault();
     if (!dirty || saving) return;
-    const patch: { paid_from_account_id?: string | null; expected_payment_mode?: 'autopay' | 'manual' | null } = {};
+    const patch: { paid_from_account_id?: string | null; expected_payment_mode?: 'autopay' | 'manual' | 'not_applicable' | null } = {};
     if (paidFrom !== (series.paid_from_account_id ?? '')) patch.paid_from_account_id = paidFrom || null;
     if (mode !== (series.expected_payment_mode ?? '')) patch.expected_payment_mode = mode || null;
     setSaving(true);
@@ -340,10 +340,14 @@ function PaymentSettings({ series, saving, setSaving, onSaved }: SeriesFormProps
           </label>
           <label>Expected payment mode
             <select value={mode} onChange={(event) => { setMode(event.target.value as typeof mode); setSaved(false); }}>
-              <option value="">Not set</option><option value="autopay">Autopay</option><option value="manual">Manual</option>
+              <option value="">Not set</option>
+              <option value="autopay">Autopay</option>
+              <option value="manual">Manual</option>
+              <option value="not_applicable">Not applicable</option>
             </select>
           </label>
         </div>
+        <p>Not set means the payment mode is unknown or unrecorded; Not applicable means this series does not require payment.</p>
         <p>Paid From prioritizes matching transactions when account details can be compared; it does not exclude other accounts or confirm a payment.</p>
         {accountError ? <p role="alert">Tyrion accounts could not be loaded: {accountError} <Button type="button" onClick={() => setAttempt((value) => value + 1)}>Retry accounts</Button></p> : accounts && !accounts.length ? <p>No active Tyrion account signals are available.</p> : null}
         {error ? <p className="series-settings-error" role="alert">Could not save payment settings: {error} Your edits are still here.</p> : null}
