@@ -7,6 +7,7 @@
 
 import type { RecognitionConflict, RecognitionReview } from './documentSources';
 import { streamCheckExtraction, type CheckExtractionProgress } from './checkExtraction';
+import type { CheckExtractionResult } from '../components/document-workspace/documentDetailsModel';
 
 export interface DuplicateMatch {
   document_id: number;
@@ -678,13 +679,16 @@ export const endpoints = {
     },
     documentSuggestions: (id: string | number, refresh = false) =>
       api.get(`/api/intake/documents/${id}/suggestions${refresh ? '?refresh=true' : ''}`),
+    savedCheckExtraction: (id: string | number) =>
+      api.get<{ result: CheckExtractionResult | null; stale: boolean }>(`/api/intake/documents/${id}/check-extraction`),
     extractCheck: (
       id: string | number, expectedModified: string,
       onProgress?: (progress: CheckExtractionProgress) => void, signal?: AbortSignal,
+      persistResult = false,
     ) =>
       streamCheckExtraction(
         `/api/intake/documents/${id}/extract-check/stream`,
-        { expected_modified: expectedModified, send_to_ai: true },
+        { expected_modified: expectedModified, send_to_ai: true, persist_result: persistResult },
         onProgress, signal,
       ),
     documentActions: (id: string | number) => api.get(`/api/intake/documents/${id}/actions`),

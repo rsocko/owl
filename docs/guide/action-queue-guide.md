@@ -361,6 +361,21 @@ A written check copy is evidence of issuance, not proof that the payment cleared
 After saving, use the existing payment-evidence workflow to review transaction
 matches.
 
+To analyze several documents, select them on the current Documents grid or list
+page and choose **Check image analysis**. Confirm sending each saved first page
+to the configured AI route. OWL warns about documents not classified as
+Check-Paid, but allows them because checks may be misclassified. At most two
+documents are analyzed at once; progress and errors are shown per document.
+Leaving the page cancels unfinished work.
+
+Completed batch suggestions are stored by OWL for later review in each
+document's Details tab. They are not applied automatically. If the source
+document changes, OWL marks the saved result stale and does not offer its
+suggestions; run extraction again to review the current revision. A later batch
+or a single-document extraction where a batch result exists replaces the saved
+result for that document. Saved results remain in OWL's Action Queue database
+until replaced or that database is removed; protect its backups accordingly.
+
 ##### Layout hints and OCR zones
 
 The vision prompt includes approximate label/layout hints for the date, number,

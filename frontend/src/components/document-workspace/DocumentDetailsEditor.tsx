@@ -50,6 +50,10 @@ export default function DocumentDetailsEditor({
   const [checkError, setCheckError] = useState('');
   const [checkDiagnostics, setCheckDiagnostics] = useState<CheckExtractionDiagnostics | null>(null);
   const [checkProgress, setCheckProgress] = useState<CheckExtractionProgress | null>(null);
+  const [savedCheckNotice, setSavedCheckNotice] = useState('');
+  const [loadingSavedCheck, setLoadingSavedCheck] = useState(true);
+  const [savedCheckLoadFailed, setSavedCheckLoadFailed] = useState(false);
+  const [savedCheckRetry, setSavedCheckRetry] = useState(0);
   const [elapsedSeconds, setElapsedSeconds] = useState(0);
   const [trustedCheckExtractionRoute, setTrustedCheckExtractionRoute] = useState(
     () => window.localStorage.getItem(CHECK_EXTRACTION_TRUST_STORAGE_KEY) === 'true',
@@ -57,6 +61,7 @@ export default function DocumentDetailsEditor({
   const [trustCheckExtractionRouteOnConfirm, setTrustCheckExtractionRouteOnConfirm] = useState(false);
   const extractionController = useRef<AbortController | null>(null);
   const extractionGeneration = useRef(0);
+  const hasSavedCheck = useRef(false);
   const saveAndNext = useRef(false);
 
   const load = useCallback(async () => {
@@ -113,6 +118,9 @@ export default function DocumentDetailsEditor({
     setBusy('');
     setCheckDiagnostics(null);
     setCheckProgress(null);
+    setSavedCheckNotice('');
+    setLoadingSavedCheck(true);
+    hasSavedCheck.current = false;
     setMetadataCheckFeedback(null);
     void load();
     void loadSuggestions();
@@ -121,6 +129,36 @@ export default function DocumentDetailsEditor({
       extractionController.current?.abort();
     };
   }, [load, loadSuggestions]);
+
+  const coreDocumentId = core?.document.id;
+  const coreModified = core?.document.modified;
+  useEffect(() => {
+    if (coreDocumentId !== documentId || !coreModified) return undefined;
+    let active = true;
+    const generation = extractionGeneration.current;
+    setLoadingSavedCheck(true);
+    setSavedCheckLoadFailed(false);
+    setSavedCheckNotice('');
+    setCheckExtraction(null);
+    void endpoints.intake.savedCheckExtraction(documentId).then(({ result, stale }) => {
+      if (!active || generation !== extractionGeneration.current) return;
+      hasSavedCheck.current = Boolean(result || stale);
+      if (stale || (result && result.source_modified !== coreModified)) {
+        setSavedCheckNotice('Saved batch check suggestions are stale because the document changed. Run extraction again to review current suggestions.');
+      } else if (result && result.document_id === documentId) {
+        setCheckExtraction(result);
+        setSavedCheckNotice('Showing saved batch check suggestions.');
+      }
+    }).catch((loadError: unknown) => {
+      if (active && generation === extractionGeneration.current) {
+        setSavedCheckLoadFailed(true);
+        setSavedCheckNotice(`Could not load saved batch check suggestions: ${errorMessage(loadError)}`);
+      }
+    }).finally(() => {
+      if (active) setLoadingSavedCheck(false);
+    });
+    return () => { active = false; };
+  }, [coreDocumentId, coreModified, documentId, savedCheckRetry]);
 
   const dirty = Boolean(metadata && baseline && JSON.stringify(metadata) !== JSON.stringify(baseline));
   useEffect(() => {
@@ -144,12 +182,16 @@ export default function DocumentDetailsEditor({
     setCheckDiagnostics(null);
     setCheckProgress({ stage: 'connecting', message: 'Connecting to OWL to start check extraction.' });
     setCheckExtraction(null);
+    setSavedCheckNotice('');
     const controller = new AbortController();
     extractionController.current = controller;
     try {
-      const result = await endpoints.intake.extractCheck(documentId, core.document.modified, (progress) => {
+      const progress = (progress: CheckExtractionProgress) => {
         if (generation === extractionGeneration.current) setCheckProgress(progress);
-      }, controller.signal);
+      };
+      const result = hasSavedCheck.current
+        ? await endpoints.intake.extractCheck(documentId, core.document.modified, progress, controller.signal, true)
+        : await endpoints.intake.extractCheck(documentId, core.document.modified, progress, controller.signal);
       if (generation !== extractionGeneration.current) return;
       if (result.document_id !== documentId || result.source_modified !== core.document.modified) {
         throw new Error('The check extraction does not match this document. Reload and try again.');
@@ -363,7 +405,7 @@ export default function DocumentDetailsEditor({
           <h3>Check details</h3>
           <p>Read handwriting from the first page and review suggestions before saving.</p>
         </div>
-        <Button disabled={Boolean(busy)} onClick={requestCheckExtraction}>
+        <Button disabled={Boolean(busy) || loadingSavedCheck || savedCheckLoadFailed} onClick={requestCheckExtraction}>
           <ScanLine size={16} aria-hidden="true" className={busy === 'check-extraction' ? 'intake-spin' : undefined} />
           {busy === 'check-extraction' ? 'Extracting check details…' : 'Extract check details'}
         </Button>
@@ -388,9 +430,12 @@ export default function DocumentDetailsEditor({
               {checkDiagnostics.upstream_request_id ? <div><dt>Gateway request ID</dt><dd>{checkDiagnostics.upstream_request_id}</dd></div> : null}
             </dl>
           </details> : null}
-          <Button disabled={Boolean(busy)} onClick={requestCheckExtraction}>Try extraction again</Button>
+          <Button disabled={Boolean(busy) || loadingSavedCheck || savedCheckLoadFailed} onClick={requestCheckExtraction}>Try extraction again</Button>
         </div>
       ) : null}
+      {savedCheckNotice ? <p role={savedCheckLoadFailed ? 'alert' : 'status'}>{savedCheckNotice}{' '}
+        {savedCheckLoadFailed ? <Button onClick={() => setSavedCheckRetry((value) => value + 1)}>Retry saved suggestions</Button> : null}
+      </p> : null}
       {checkExtraction ? (
         <div role="status">
           <p>{checkExtraction.suggestions.length
@@ -448,6 +493,7 @@ export default function DocumentDetailsEditor({
         )}>
           <p>This sends the saved document&apos;s first-page image, including any sensitive information visible on it,
             to OWL&apos;s configured AI gateway and its model provider. Only use a route you trust.</p>
+          {hasSavedCheck.current ? <p>This replaces the saved batch suggestions for this document.</p> : null}
           <p>Use a page containing one check. Results are suggestions only: nothing is saved to Paperless,
             no payment is confirmed, and no action is completed.</p>
           <p>Suggested title format: Payee - Check #1234.</p>
