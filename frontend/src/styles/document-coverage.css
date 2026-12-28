@@ -26,6 +26,10 @@
 .coverage-review-panel li { min-height: 3rem; display: flex; align-items: center; justify-content: space-between; gap: .8rem; border-top: 1px solid var(--border); }
 .coverage-review-panel li > div { min-width: 0; display: grid; gap: .15rem; }
 .coverage-review-panel li strong { overflow: hidden; font-size: .72rem; text-overflow: ellipsis; white-space: nowrap; }
+.coverage-review-panel li .coverage-review-series { display: flex; align-items: center; gap: .35rem; }
+.coverage-review-panel .coverage-review-series .correspondent-icon { width: 18px; height: 18px; flex-basis: 18px; }
+.coverage-review-panel .coverage-review-series .correspondent-icon svg,
+.coverage-review-panel .coverage-review-series .correspondent-uploaded-icon { width: 18px; height: 18px; }
 .coverage-review-panel li span { color: var(--text-muted); font-size: .62rem; }
 .coverage-toolbar { margin-top: 1rem; display: grid; grid-template-columns: minmax(15rem, 1fr) repeat(4, minmax(9rem, auto)); gap: .55rem; }
 .coverage-toolbar select, .coverage-search { height: 2.6rem; border: 1px solid var(--border); border-radius: .55rem; background: var(--card); color: var(--text); }
@@ -40,6 +44,13 @@
 .coverage-row > span { min-width: 0; display: grid; gap: .22rem; }
 .coverage-row strong { overflow: hidden; font-size: .76rem; text-overflow: ellipsis; white-space: nowrap; }
 .coverage-row span span, .coverage-row small { color: var(--text-muted); font-size: .64rem; }
+.coverage-row-title .coverage-row-correspondent,
+.coverage-row-title .coverage-row-series { display: flex; min-width: 0; align-items: center; gap: .4rem; }
+.coverage-row-title .coverage-row-series { gap: .35rem; }
+.coverage-row-title .coverage-row-series > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.coverage-row-title .correspondent-icon { width: 18px; height: 18px; flex-basis: 18px; }
+.coverage-row-title .correspondent-icon svg,
+.coverage-row-title .correspondent-uploaded-icon { width: 18px; height: 18px; }
 .coverage-status { width: fit-content; padding: .34rem .55rem; display: inline-flex !important; grid-auto-flow: column; align-items: center; gap: .35rem !important; border-radius: 999px; background: var(--accent-bg); color: var(--accent); font-size: .62rem; font-weight: 850; }
 .coverage-status.missing { background: var(--danger-bg); color: var(--danger); }
 .coverage-status.due_soon, .coverage-status.fulfilled_late { background: var(--warning-bg); color: var(--warning); }
@@ -49,6 +60,7 @@
 .coverage-state-panel { min-height: 14rem; padding: 2rem; display: grid; place-items: center; align-content: center; gap: .4rem; color: var(--text-muted); text-align: center; }
 .coverage-state-panel strong { color: var(--text); }
 .coverage-state-panel.error { color: var(--danger); }
+.coverage-source-metadata-error { min-height: 0; margin-top: .6rem; padding: .5rem; font-size: .7rem; }
 .coverage-drawer { position: fixed; z-index: 90; top: var(--topnav-height); right: 0; bottom: 0; width: min(35rem, 92vw); display: flex; flex-direction: column; border-left: 1px solid var(--border); background: var(--card); box-shadow: -18px 0 48px rgb(20 35 58 / 24%); }
 .coverage-drawer-embedded { position: static; width: auto; display: block; border: 0; box-shadow: none; }
 .coverage-drawer-embedded .coverage-drawer-scroll { overflow: visible; }

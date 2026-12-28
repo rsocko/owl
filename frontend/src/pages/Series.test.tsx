@@ -9,13 +9,17 @@ vi.mock('../lib/api', () => ({ endpoints: { documentSources: mocks } }));
 describe('Series', () => {
   beforeEach(() => {
     mocks.series.mockReset().mockResolvedValue([{ id: 'a/b', name: 'Checking', source_correspondent_id: 1, kind: 'statement', discriminator: '123' }]);
-    mocks.list.mockReset().mockResolvedValue([{ correspondent_id: 1, current_name: 'Harbor Bank' }]);
+    mocks.list.mockReset().mockResolvedValue([{ correspondent_id: 1, current_name: 'Harbor Bank', icon: 'upload', updated_at: 'source-rev' }]);
   });
 
   it('lists series with working detail links and filters by correspondent', async () => {
     const { container } = render(<MemoryRouter><Series /></MemoryRouter>);
-    expect(await screen.findByRole('link', { name: 'Checking' })).toHaveAttribute('href', '/coverage/series/a%2Fb');
+    const seriesLink = await screen.findByRole('link', { name: 'Checking' });
+    expect(seriesLink).toHaveAttribute('href', '/coverage/series/a%2Fb');
     expect(container.querySelector('.correspondents-icon-line')).toBeInTheDocument();
+    expect(seriesLink.closest('article')?.querySelector('.correspondents-source-line .correspondent-icon img')).toHaveAttribute(
+      'src', '/api/sources/1/custom-icon?revision=source-rev',
+    );
     fireEvent.change(screen.getByRole('searchbox', { name: 'Find a series' }), { target: { value: 'Harbor' } });
     expect(screen.getByRole('link', { name: 'Checking' })).toBeInTheDocument();
     fireEvent.change(screen.getByRole('searchbox', { name: 'Find a series' }), { target: { value: 'Other' } });

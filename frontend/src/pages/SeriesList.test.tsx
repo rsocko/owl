@@ -17,7 +17,7 @@ describe('SeriesList', () => {
       { series_id: 's1', assignments: [{ document_id: 1, is_member: true, legacy_period: null, confirmed: [{ occurrence_id: null, review_required: false }], candidates: [], pending: [] }] },
       { series_id: 's2', assignments: [] },
     ]);
-    mocks.list.mockResolvedValue([{ correspondent_id: 1, current_name: 'Harbor Bank', lifecycle: 'active', disposition: 'expectations_configured', aliases: [] }]);
+    mocks.list.mockResolvedValue([{ correspondent_id: 1, current_name: 'Harbor Bank', lifecycle: 'active', disposition: 'expectations_configured', aliases: [], icon: 'upload', updated_at: 'rev/1' }]);
     mocks.series.mockResolvedValue([
       { id: 's1', source_correspondent_id: 1, name: 'Checking', kind: 'statement', document_ids: [1], schedule: { status: 'confirmed', expectation_mode: 'recurring', monitoring_mode: 'presence', cadence: { frequency: 'monthly' } } },
       { id: 's2', source_correspondent_id: 1, name: 'Irregular records', kind: 'record', document_ids: [], schedule: null },
@@ -32,7 +32,11 @@ describe('SeriesList', () => {
   it('includes unscheduled series without treating them as attention', async () => {
     render(<MemoryRouter><SeriesList /></MemoryRouter>);
     expect(await screen.findByRole('link', { name: 'Checking' })).toHaveAttribute('href', '/coverage/series/s1');
-    expect(screen.getByRole('link', { name: 'Checking' }).closest('article')?.querySelector('.correspondents-icon-line')).toBeInTheDocument();
+    const checkingArticle = screen.getByRole('link', { name: 'Checking' }).closest('article');
+    expect(checkingArticle?.querySelector('.correspondents-icon-line')).toBeInTheDocument();
+    expect(checkingArticle?.querySelector('.correspondents-source-line .correspondent-icon img')).toHaveAttribute(
+      'src', '/api/sources/1/custom-icon?revision=rev%2F1',
+    );
     expect(screen.getByRole('link', { name: 'Irregular records' })).toBeInTheDocument();
     fireEvent.change(screen.getByLabelText('Show'), { target: { value: 'attention' } });
     expect(screen.getByRole('link', { name: 'Checking' })).toBeInTheDocument();

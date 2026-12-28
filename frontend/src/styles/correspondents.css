@@ -20,6 +20,9 @@
 .correspondents-page > .correspondents-row { border-top: 1px solid var(--border); margin-top: .5rem; }
 .correspondents-row > div { min-width: 0; }
 .correspondents-row p { margin: .3rem 0; color: var(--text-muted); font-size: .82rem; line-height: 1.5; }
+.correspondents-source-line { display: flex; align-items: center; gap: .35rem; }
+.correspondents-source-line .correspondent-icon { flex-basis: 18px; width: 18px; height: 18px; }
+.correspondents-source-line .correspondent-icon svg { width: 18px; height: 18px; }
 .correspondents-name { font-weight: 750; }
 .correspondents-series { display: flex; align-items: baseline; gap: .6rem 1rem; flex-wrap: wrap; margin-top: .7rem; font-size: .82rem; }
 .correspondents-series > span { color: var(--text-muted); }

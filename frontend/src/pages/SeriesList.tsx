@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { Button } from '../components/ui';
+import { CorrespondentIcon } from '../components/CorrespondentIcon';
 import { SeriesIcon } from '../components/SeriesIcon';
 import { Status } from './Correspondents';
 import { humanize } from '../lib/documentSources';
@@ -89,7 +90,11 @@ export default function SeriesList() {
           if (otherCount) obligationLabels.push(`${otherCount} other status`);
           return <article className="correspondents-row" key={series.id}>
           <div><div className="correspondents-icon-line"><SeriesIcon series={series} /><Link className="correspondents-name" to={`/coverage/series/${encodeURIComponent(series.id)}`}>{series.name}</Link></div>
-            <p><Link to={`/correspondents-home/${series.source_correspondent_id}`}>{sourceName}</Link> · {humanize(series.kind)} · {series.document_ids.length} member{series.document_ids.length === 1 ? '' : 's'}</p>
+            <p className="correspondents-source-line">
+              {source ? <CorrespondentIcon value={source.icon} correspondentId={source.correspondent_id} revision={source.updated_at} /> : null}
+              <Link to={`/correspondents-home/${series.source_correspondent_id}`}>{sourceName}</Link>
+              <span> · {humanize(series.kind)} · {series.document_ids.length} member{series.document_ids.length === 1 ? '' : 's'}</span>
+            </p>
             <div className="correspondents-series-health">{source ? seriesHealth(source, series, periods, coverageError).map((label) => <span className={`correspondents-status ${label.tone}`} key={label.text}>{label.text}</span>) : <span>Correspondent unavailable</span>}</div>
             {obligations && statuses.length ? <p>Linked obligations: {obligationLabels.join(' · ')}</p> : null}
             {series.migration_review_required ? <p>Series migration needs review before coverage monitoring can resume.</p> : null}
