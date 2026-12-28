@@ -118,6 +118,7 @@ describe('Guided series setup', () => {
     mocks.createAcquisitionSource.mockResolvedValue({
       id: 'portal-source', channel: 'portal_manual', delivery_mode: 'pull',
     });
+
     renderSetup();
     fireEvent.change(await screen.findByLabelText('What document do you expect?'), { target: { value: 'Checking statements' } });
     fireEvent.click(screen.getByRole('button', { name: 'Continue without history' }));
@@ -137,6 +138,26 @@ describe('Guided series setup', () => {
     }));
     expect(await screen.findByLabelText('Acquisition source')).toHaveValue('portal-source');
     expect(screen.getByText(/shared across series in this OWL deployment/)).toBeInTheDocument();
+  });
+
+  it('shows and saves a live example for the selected title convention', async () => {
+    renderSetup();
+    fireEvent.change(await screen.findByLabelText('What document do you expect?'), { target: { value: 'Checking' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Continue without history' }));
+    fireEvent.click(screen.getByText('More options: filing and retrieval'));
+    const template = screen.getByLabelText('Paperless title convention');
+    expect(template).toHaveValue('{period} - {series}');
+    expect(screen.getByText('Example title: 2026-01 - Checking')).toBeInTheDocument();
+    fireEvent.change(template, { target: { value: '{correspondent}: {series} ({document_date})' } });
+    expect(screen.getByText('Example title: Harbor Bank: Checking (2026-01-31)')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Create series' }));
+    await waitFor(() => expect(mocks.setupSeries).toHaveBeenCalledWith(expect.objectContaining({
+      schedule: expect.objectContaining({ title_convention: {
+        template: '{correspondent}: {series} ({document_date})',
+        date_basis: 'period',
+        example: 'Harbor Bank: Checking (2026-01-31)',
+      } }),
+    })));
   });
 
   it('uses the scoped account to prioritize real document evidence without selecting or activating anything', async () => {
@@ -241,8 +262,8 @@ describe('Guided series setup', () => {
         grace_period_days: 7,
         covered_period_convention: null,
         title_convention: expect.objectContaining({
-          template: '{correspondent} - {period}',
-          example: 'Harbor Bank - 2026-01',
+          template: '{period} - {series}',
+          example: '2026-01 - Checking statements',
         }),
       }),
     })));

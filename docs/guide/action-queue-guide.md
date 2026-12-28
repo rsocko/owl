@@ -199,21 +199,33 @@ series and coverage counts the period once. A changed primary or set of assigned
 documents requires refreshing and reviewing again. Neither choice deletes a document
 or changes expectation policy.
 
-**Compare documents** opens both PDF previews with available metadata and a Paperless
-checksum check. A checksum difference does not rule out a different scan of the same
-document. Open a document in Paperless to manage or delete it there. For series-period
-comparisons, review a member's period match or dismiss an unassigned period suggestion;
-dismissing a suggestion keeps the document in the series.
-Page counts and available metadata appear without AI. Different comparable values are
-highlighted and labeled; unavailable values are not compared. Matching values do not
-establish that documents are duplicates.
+**Compare documents** opens both PDF previews below a field-by-field table. Matching and
+differing values are labeled, unavailable or uncomparable values are never counted, and
+**Differences only** says so when there are none. A **Text quality** row scores each
+document's machine-readable text from 0 to 100 (higher is better) and names the better
+copy. OWL scores a document on demand from its existing OCR text, without AI calls or
+changes to Paperless. The score describes the text, not how sharp the scan looks. Matching values do not
+establish that documents are duplicates, and a checksum difference does not rule out a
+different scan of the same document.
+
+- With three or more documents in a period, choose either side from a list. The document
+  shown on one side cannot be picked on the other.
+- From a series period, the footer sets the primary document and keeps both (or all) of
+  them assigned to the period. It does not decide whether they are duplicates.
+- Open a document in Paperless to manage or delete it. When you return, OWL rechecks
+  both. If one is gone (for example, moved to the Paperless trash), OWL offers to remove
+  it from the period and series. Nothing is removed until you choose to.
+- Dismissing a period suggestion keeps the document in the series.
 
 **Analyze with AI** sends images of up to the first three pages of each document to the
-configured AI model provider for advisory comparison and visible amount and date
-extraction. The result identifies how many pages each document has and does not prove a
-duplicate or modify metadata, documents, or period matches. Automatic analysis can be
-enabled in the comparison view and is off by default. **Stop waiting** cancels the OWL
-request, but the gateway or provider may continue processing it.
+configured AI model provider. The result is advisory, is saved, and is shown again
+without re-running until either file changes; **Re-run** forces a new analysis. Values
+found on the page that are missing from a document are marked **Not saved** and can be
+saved to Paperless. A saved value that differs from the page is kept unless you choose
+**Use page value**, and values a person cleared are not refilled unless you select them.
+**Auto-analyze** is off by default and can be changed in the comparison view or under
+**Settings → Documents & automation → Document comparison**. **Stop waiting** cancels the
+OWL request, but the gateway or provider may continue processing it.
 
 Select **Payment receipt / evidence** to link each receipt to the invoice. OWL
 stores the relationship and attempts to project it to Paperless. Linking evidence

@@ -9,6 +9,7 @@ import LoadingSkeleton from '../components/LoadingSkeleton';
 import { endpoints } from '../lib/api';
 import { CALENDAR_MONTHS, humanize, type AcquisitionSource, type DocumentExpectation, type DocumentSeries, type ExternalSignal, type SeriesSchedule, type SourceDocument } from '../lib/documentSources';
 import { quarterlyTimingExample, recurringExpectedMonths, suggestSeriesTiming } from '../lib/seriesTiming';
+import { DEFAULT_SERIES_TITLE_TEMPLATE, seriesTitleExample } from '../lib/seriesTitleExample';
 import './SeriesSettings.css';
 
 type SettingsData = {
@@ -431,7 +432,8 @@ function ScheduleEditor({ series, schedule, acquisitionSources, documents, onSav
     || !binding.parent.split(/::|:|\/|>|›/).some((part) => part.trim()))
     || new Set(tagNames).size !== tagNames.length
     || referencedTags.some((name) => !tagNames.includes(name));
-  const invalidTitleConvention = Boolean(draft.title_convention && (!draft.title_convention.template.trim() || !draft.title_convention.example?.trim() || invalidTagBindings));
+  const exampleTooLong = (draft.title_convention?.example?.length ?? 0) > 128;
+  const invalidTitleConvention = Boolean(draft.title_convention && (!draft.title_convention.template.trim() || !draft.title_convention.example?.trim() || exampleTooLong || invalidTagBindings));
   const updateCalendar = (patch: Partial<CalendarRule>) => {
     if (calendar) update({ calendar_rule: { ...calendar, ...patch } });
   };
@@ -564,12 +566,13 @@ function ScheduleEditor({ series, schedule, acquisitionSources, documents, onSav
           <h3>Filing</h3>
           {draft.title_convention ? <>
             <div className="series-settings-fields">
-              <label>Paperless title convention<input required maxLength={256} value={draft.title_convention.template} onChange={(event) => update({ title_convention: { ...draft.title_convention!, template: event.target.value } })} /></label>
+              <label>Paperless title convention<input required maxLength={256} value={draft.title_convention.template} onChange={(event) => update({ title_convention: { ...draft.title_convention!, template: event.target.value, example: seriesTitleExample(event.target.value, series.name, series.kind) } })} /></label>
               <label>Example title<input required maxLength={128} value={draft.title_convention.example ?? ''} onChange={(event) => update({ title_convention: { ...draft.title_convention!, example: event.target.value } })} /></label>
               <label>Date basis<select value={draft.title_convention.date_basis} onChange={(event) => update({ title_convention: { ...draft.title_convention!, date_basis: event.target.value } })}>
                 <option value="period">Covered period</option><option value="document_date">Document date</option>
               </select></label>
             </div>
+            {exampleTooLong ? <p role="alert">The example title exceeds 128 characters. Shorten the convention or edit the example.</p> : null}
             <details className="series-settings-title-fields">
               <summary>Available placeholders</summary>
               <dl>
@@ -608,7 +611,7 @@ function ScheduleEditor({ series, schedule, acquisitionSources, documents, onSav
               <Button type="button" disabled={tagBindings.length >= 4} onClick={() => update({ title_convention: { ...draft.title_convention!, tag_bindings: [...tagBindings, { name: '', parent: '', mode: 'leaf' }] } })}>Add tag placeholder</Button>
               {invalidTagBindings ? <p role="alert">Use unique lowercase names starting with a letter, choose a parent for each, and configure every tag placeholder used in the title.</p> : null}
             </details>
-            <p>The example is descriptive; the template determines the proposed title. Saving does not rewrite Paperless documents.</p>
+            <p>The example updates when the template changes and can be edited. It is descriptive; the template determines the proposed title. Saving does not rewrite Paperless documents.</p>
             <label>When a document joins this series
               <select value={draft.title_convention.on_add ?? 'review'} onChange={(event) => {
                 const value = event.target.value;
@@ -624,7 +627,7 @@ function ScheduleEditor({ series, schedule, acquisitionSources, documents, onSav
             <label><input type="checkbox" checked={draft.title_convention.queue_enabled ?? true} onChange={(event) => update({ title_convention: { ...draft.title_convention!, queue_enabled: event.target.checked } })} /> Show title findings in Needs Review</label>
             <Button type="button" onClick={() => update({ title_convention: null })}>Remove title convention</Button>
           </> : <><p>No title convention is recorded.</p>
-            <Button type="button" onClick={() => update({ title_convention: { template: '{period} - {series}', date_basis: 'period', example: '' } })}>Add title convention</Button></>}
+            <Button type="button" onClick={() => update({ title_convention: { template: DEFAULT_SERIES_TITLE_TEMPLATE, date_basis: 'period', example: seriesTitleExample(DEFAULT_SERIES_TITLE_TEMPLATE, series.name, series.kind) } })}>Add title convention</Button></>}
         </section>
         <details className="series-settings-record">
           <summary>Review complete saved schedule policy</summary>
