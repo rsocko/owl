@@ -7,7 +7,7 @@ import SeriesIconSettings from '../components/SeriesIconSettings';
 import SeriesTimingSuggestion from '../components/SeriesTimingSuggestion';
 import { endpoints } from '../lib/api';
 import { CALENDAR_MONTHS, humanize, type AcquisitionSource, type DocumentExpectation, type DocumentSeries, type ExternalSignal, type SeriesSchedule, type SourceDocument } from '../lib/documentSources';
-import { suggestSeriesTiming } from '../lib/seriesTiming';
+import { quarterlyTimingExample, suggestSeriesTiming } from '../lib/seriesTiming';
 import './SeriesSettings.css';
 
 type SettingsData = {
@@ -210,7 +210,7 @@ function CreateSchedule({ series, documents, onSaved }: { series: DocumentSeries
         <option value="recurring">Recurring</option><option value="one_off">One-time</option><option value="irregular">Irregular</option>
       </select></label>
       {mode === 'recurring' ? <>
-        <label>Frequency<select value={frequency} onChange={(event) => setFrequency(event.target.value as typeof frequency)}>
+        <label>Frequency<select value={frequency} onChange={(event) => { const next = event.target.value as typeof frequency; setFrequency(next); setAnchor(next === 'quarterly' ? '3' : ''); }}>
           <option value="monthly">Monthly</option><option value="quarterly">Quarterly</option><option value="semi_annual">Every 6 months</option><option value="annual">Annual</option>
         </select></label>
         <label>Expected near day<input type="number" min="1" max="31" required value={day} onChange={(event) => setDay(event.target.value)} /></label>
@@ -223,6 +223,7 @@ function CreateSchedule({ series, documents, onSaved }: { series: DocumentSeries
         <label>Due window ends<input type="date" required value={dueEnd} min={dueStart || undefined} onChange={(event) => setDueEnd(event.target.value)} /></label>
       </> : null}
     </div>
+    {mode === 'recurring' && frequency === 'quarterly' ? <p>Choose an expected month, not the first month of the covered period. {quarterlyTimingExample(Number(anchor), Number(day))} Schedule grace delays the alert; it does not extend the expected window.</p> : null}
     {mode === 'recurring' && timingSuggestion ? <SeriesTimingSuggestion
       key={`${frequency}-${timingSuggestion.expectedDay}-${timingSuggestion.graceDays}-${timingSuggestion.periodCount}-${timingSuggestion.observedTo}`}
       suggestion={timingSuggestion}
@@ -516,6 +517,7 @@ function ScheduleEditor({ series, schedule, acquisitionSources, documents, onSav
           </p> : null}
           {needsAnchor && removedQuarterRule ? <p>Choose the first due month before saving.</p> : null}
           {showAnchor ? <p>Due dates repeat every {cadence?.frequency === 'quarterly' ? 'three months' : cadence?.frequency === 'semi_annual' ? 'six months' : 'year'} from the first due month. Unconfirmed legacy schedules retain their existing timing until you choose and save a month.</p> : null}
+          {showAnchor && cadence?.frequency === 'quarterly' ? <p>Choose an expected month, not the first month of the covered period. {quarterlyTimingExample(cadence.anchor?.month ?? 0, cadence.expected_day, cadence.availability_delay_days)} Schedule grace delays the alert; it does not extend the expected window.</p> : null}
           {cadence && cadence.grace_period_days > 0 ? (
             <p>
               The stored cadence grace is {cadence.grace_period_days} days; the schedule grace is {draft.grace_period_days} days.

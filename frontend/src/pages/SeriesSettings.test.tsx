@@ -286,6 +286,16 @@ describe('Series settings', () => {
     expect(await screen.findByText('Schedule saved.')).toBeInTheDocument();
   });
 
+  it('explains and previews quarterly timing when correcting a saved schedule', async () => {
+    vi.mocked(endpoints.documentSources.series).mockResolvedValue([{
+      ...series, schedule: { ...first, cadence: { ...first.cadence!, frequency: 'quarterly', expected_day: 31, availability_delay_days: 0, anchor: { version: 1, month: 1 } } },
+    }]);
+    renderPage();
+    expect(await screen.findByText(/expected window starts July 31, 2026/)).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText('First due month'), { target: { value: '3' } });
+    expect(screen.getByText(/expected window starts September 30, 2026/)).toBeInTheDocument();
+  });
+
   it('saves a six-month schedule with a confirmed first due month', async () => {
     vi.mocked(endpoints.documentSources.updateSeriesSchedule).mockResolvedValue({
       ...series, schedule: { ...first, cadence: { ...first.cadence!, frequency: 'semi_annual', anchor: { version: 1, month: 11 } } },
