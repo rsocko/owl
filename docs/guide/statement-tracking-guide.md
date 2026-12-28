@@ -121,13 +121,14 @@ that a document has no payment due.
 
 Adding a document to a series does not assign it to a period. On the Series
 page, use **Review unassigned members**, or inspect a period and choose a
-series member. For a schedule every six months, select **Every 6 months** and
-choose the first due month; the schedule repeats six months later. Select each
-covered period manually for these schedules.
-Quarterly setup defaults to the last month of each calendar quarter. The expected
-month is when the document is due, not when the covered period starts: with day
-31, Q3's expected window starts September 30. You can change the expected month
-in setup or schedule settings. Extra days before an alert do not extend that window.
+series member. Quarterly setup defaults to March, June, September and December;
+six-month setup defaults to June and December. Choose a different expected month
+if the document dates follow another cycle. These months set the expected window
+used for monitoring and document-date comparisons, not a payment due date or a
+covered-period assignment. With day 31, Q3's expected window starts September 30.
+You can change the expected month in setup or schedule settings. Extra days before
+an alert do not extend that window. Select each covered period manually for
+six-month schedules.
 For monthly statement schedules, OWL suggests the previous month
 when the document date is on the first; otherwise it suggests the calendar
 month. Other monthly series use the document's calendar month. For anchored

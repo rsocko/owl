@@ -1,3 +1,5 @@
+import { CALENDAR_MONTHS } from './documentSources';
+
 export type TimingFrequency = 'monthly' | 'quarterly' | 'semi_annual' | 'annual';
 
 export type TimingEvidence = {
@@ -11,6 +13,12 @@ export type TimingSuggestion = {
   observedFrom: string;
   observedTo: string;
 };
+
+export function recurringExpectedMonths(frequency: TimingFrequency, anchorMonth: number) {
+  if (!Number.isInteger(anchorMonth) || anchorMonth < 1 || anchorMonth > 12) return null;
+  const step = frequency === 'quarterly' ? 3 : frequency === 'semi_annual' ? 6 : frequency === 'annual' ? 12 : 1;
+  return CALENDAR_MONTHS.filter((_, index) => (index + 1 - anchorMonth) % step === 0).join(', ');
+}
 
 export function quarterlyTimingExample(anchorMonth: number, expectedDay: number | null | undefined, delayDays = 0) {
   if (!Number.isInteger(anchorMonth) || anchorMonth < 1 || anchorMonth > 12) return null;
