@@ -3,15 +3,17 @@ import { MemoryRouter } from 'react-router-dom';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import SeriesList from './SeriesList';
 
-const mocks = vi.hoisted(() => ({ list: vi.fn(), series: vi.fn(), assignments: vi.fn(), expectations: vi.fn(), coverage: vi.fn(), obligations: vi.fn() }));
+const mocks = vi.hoisted(() => ({ list: vi.fn(), series: vi.fn(), assignments: vi.fn(), expectations: vi.fn(), coverage: vi.fn(), obligations: vi.fn(), documents: vi.fn(), acquisition: vi.fn() }));
 vi.mock('../lib/api', () => ({ endpoints: {
-  documentSources: { list: mocks.list, series: mocks.series, allSeriesAssignments: mocks.assignments, expectations: mocks.expectations },
+  documentSources: { list: mocks.list, series: mocks.series, allSeriesAssignments: mocks.assignments, expectations: mocks.expectations, documentDates: mocks.documents, acquisitionSources: mocks.acquisition },
   documentViews: { browseObligations: mocks.obligations },
   coverage: { list: mocks.coverage },
 } }));
 
 describe('SeriesList', () => {
   beforeEach(() => {
+    mocks.documents.mockReset().mockResolvedValue([{ id: 1, created: '2021-05-01', title: 'Statement', tags: [] }]);
+    mocks.acquisition.mockReset().mockResolvedValue([{ id: 'portal', channel: 'portal_manual', delivery_mode: 'pull' }]);
     mocks.obligations.mockReset().mockResolvedValue({ obligations: {} });
     mocks.assignments.mockReset().mockResolvedValue([
       { series_id: 's1', assignments: [{ document_id: 1, is_member: true, legacy_period: null, confirmed: [{ occurrence_id: null, review_required: false }], candidates: [], pending: [] }] },
@@ -43,7 +45,7 @@ describe('SeriesList', () => {
     expect(await screen.findByRole('link', { name: 'Checking' })).toHaveAttribute('href', '/coverage/series/s1');
     const checkingArticle = screen.getByRole('link', { name: 'Checking' }).closest('article');
     expect(checkingArticle?.querySelector('.correspondents-icon-line')).toBeInTheDocument();
-    expect(checkingArticle?.querySelector('.correspondents-source-line .correspondent-icon img')).toHaveAttribute(
+    expect(checkingArticle?.querySelector('.series-list-heading .correspondent-icon img')).toHaveAttribute(
       'src', '/api/sources/1/custom-icon?revision=rev%2F1',
     );
     expect(screen.getByRole('link', { name: 'Irregular records' })).toBeInTheDocument();
@@ -51,6 +53,32 @@ describe('SeriesList', () => {
     expect(screen.getByRole('link', { name: 'Checking' })).toBeInTheDocument();
     expect(screen.queryByRole('link', { name: 'Irregular records' })).not.toBeInTheDocument();
     expect(mocks.expectations).not.toHaveBeenCalled();
+  });
+
+  it('shows member document dates and configured inventory details without suggesting continuous coverage', async () => {
+    mocks.series.mockResolvedValue([
+      { id: 's1', source_correspondent_id: 1, name: 'Checking', kind: 'statement', document_ids: [1, 2], schedule: { status: 'confirmed', cadence: { frequency: 'monthly', start_date: '2000-01-01' }, acquisition_source_id: 'portal' } },
+      { id: 's2', source_correspondent_id: 1, name: 'Irregular records', kind: 'record', document_ids: [], schedule: null },
+    ]);
+    mocks.documents.mockResolvedValue([
+      { id: 1, created: '2021-05-01' }, { id: 2, created: '2026-10-31' }, { id: 3, created: '1999-01-01' },
+    ]);
+    render(<MemoryRouter><SeriesList /></MemoryRouter>);
+    const article = (await screen.findByRole('link', { name: 'Checking' })).closest('article')!;
+    await waitFor(() => expect(article).toHaveTextContent('Document dates: May 2021 – Oct 2026'));
+    expect(article).toHaveTextContent('Monthly · Portal Manual · Pull');
+    expect(article.querySelector('.series-list-heading')).toContainElement(within(article).getByRole('link', { name: 'Harbor Bank' }));
+    expect(screen.getByText(/not continuous coverage/)).toBeInTheDocument();
+    expect(within(screen.getByRole('link', { name: 'Irregular records' }).closest('article')!).getByText(/No cadence.*No documents/)).toBeInTheDocument();
+  });
+
+  it('marks incomplete ranges and supports retrying failed inventory lookups', async () => {
+    mocks.series.mockResolvedValue([{ id: 's1', source_correspondent_id: 1, name: 'Checking', kind: 'statement', document_ids: [1, 2], schedule: null }]);
+    mocks.documents.mockRejectedValueOnce(new Error('offline')).mockResolvedValueOnce([{ id: 1, created: '2021-05-01' }, { id: 2, created: 'invalid' }]);
+    render(<MemoryRouter><SeriesList /></MemoryRouter>);
+    expect(await screen.findByText(/Document dates unavailable/)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Retry inventory details' }));
+    expect(await screen.findByText(/Document dates: May 2021 \(incomplete\)/)).toBeInTheDocument();
   });
 
   it('includes series with members needing period review in attention', async () => {

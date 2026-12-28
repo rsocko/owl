@@ -388,6 +388,24 @@ async def list_source_documents(
         await client.aclose()
 
 
+@router.get("/sources/{correspondent_id}/document-dates")
+async def list_source_document_dates(request: Request, correspondent_id: int) -> list[dict]:
+    database = _database(request)
+    client = make_paperless_client(request, timeout=60.0)
+    try:
+        if database.get_source(correspondent_id) is None:
+            raise_api_error(404, "document_source_not_found", "Document source not found.")
+        documents = await client.list_documents(correspondent_id=correspondent_id)
+        return [
+            {"id": item["id"], "created": item.get("created")}
+            for item in documents
+            if item.get("correspondent") == correspondent_id
+        ]
+    finally:
+        database.close()
+        await client.aclose()
+
+
 @router.get("/sources/{correspondent_id}/activity")
 async def get_source_activity(request: Request, correspondent_id: int) -> dict:
     from doc_intelligence_hub.modules.action_queue.database import get_session

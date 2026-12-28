@@ -2365,6 +2365,28 @@ def test_source_discovery_uses_stored_accounts_and_existing_ocr_without_writebac
     assert client.get("/api/sources/42/documents").json() == documents
 
 
+def test_source_document_dates_are_lightweight_and_scoped(
+    client, app, mock_paperless, tmp_path
+) -> None:
+    _configure_database(app, tmp_path)
+    mock_paperless.list_correspondents.return_value = [{"id": 42, "name": "Example Bank"}]
+    client.post("/api/sources/sync")
+    mock_paperless.list_documents.return_value = [
+        {"id": 1, "correspondent": 42, "created": "2021-05-01", "content": "private"},
+        {"id": 2, "correspondent": 42},
+        {"id": 3, "correspondent": 99, "created": "2026-01-01"},
+    ]
+    response = client.get("/api/sources/42/document-dates")
+    assert response.status_code == 200
+    assert response.json() == [
+        {"id": 1, "created": "2021-05-01"},
+        {"id": 2, "created": None},
+    ]
+    mock_paperless.list_documents.assert_awaited_once_with(correspondent_id=42)
+    mock_paperless.get_document_content.assert_not_awaited()
+    assert client.get("/api/sources/99/document-dates").status_code == 404
+
+
 def test_document_series_suggestions_are_reviewable_and_candidate_dismissal_is_scoped(
     client, app, mock_paperless, tmp_path
 ) -> None:
