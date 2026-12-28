@@ -124,6 +124,10 @@ page, use **Review unassigned members**, or inspect a period and choose a
 series member. For a schedule every six months, select **Every 6 months** and
 choose the first due month; the schedule repeats six months later. Select each
 covered period manually for these schedules.
+Quarterly setup defaults to the last month of each calendar quarter. The expected
+month is when the document is due, not when the covered period starts: with day
+31, Q3's expected window starts September 30. You can change the expected month
+in setup or schedule settings. Extra days before an alert do not extend that window.
 For monthly statement schedules, OWL suggests the previous month
 when the document date is on the first; otherwise it suggests the calendar
 month. Other monthly series use the document's calendar month. For anchored
@@ -140,15 +144,22 @@ shows possible overlaps and gaps among loaded, conclusive ranges and warns when
 other members suggest or already cover the same month. Other documents may fill
 an apparent gap, and an overlap does not establish a duplicate.
 
-The timeline compares the document date with the expected arrival window; this
-does not establish which dates the document covers. It also shows the stored
-document amount when available. Choose a period, select a primary if it already
+The timeline counts documents assigned or suggested for a period. Review each
+suggestion and compare its date, amount and type with another document when
+available; matching details do not establish a duplicate. The document date is
+also compared with the expected arrival window, which does not establish which
+dates the document covers. Choose a period, select a primary if it already
 has other documents, and review the automatically loaded evidence before
 confirming the match. Acknowledge any conflicts for each document separately.
 All documents remain attached; choosing a primary does not resolve duplicates,
 and the period counts only once. The same review is available in the document
 workspace. A series has at most one schedule, and membership alone never confirms
 a period.
+
+For a later invoice that belongs to the same quarterly or six-month period,
+choose that original period manually. Keep both documents and choose the newer
+one as primary only if it should be the main evidence for that period; otherwise
+keep the existing primary. A later date alone does not establish either choice.
 
 If older records contain several documents without a recorded primary, choose
 one after review. Removing a primary match does not automatically promote
@@ -343,9 +354,9 @@ reviewed account without a linked series or applicable no-document decision can
 offer **Start series**. The wizard shows the selected account and can prioritize
 documents with the same masked ending; that ending does not identify an account.
 Document selection and monitoring require separate confirmation. Series setup
-does not link the relationship: return to its review and select the saved series
-to link it explicitly. This account describes the documents and is separate from
-the **Paid From** funding account in series settings.
+links each created series to the selected account. This account describes the
+documents and is separate from the **Paid From** funding account in series
+settings.
 
 Timing suggestions are advisory and are applied only when you choose **Use timing
 suggestion**. Suggested extra days include a seven-day minimum buffer, which you

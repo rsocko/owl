@@ -2373,6 +2373,7 @@ async def setup_document_series(request: Request, body: SeriesSetupRequest) -> S
         series=body.series,
         expectation=body.schedule,
         disposition=body.disposition,
+        signal_id=body.signal_id,
     )
     database = _database(request)
     try:
@@ -2380,6 +2381,12 @@ async def setup_document_series(request: Request, body: SeriesSetupRequest) -> S
             existing = database.find_guided_setup(setup)
             if existing is not None:
                 return SeriesSetupResult(series=existing.series)
+            if body.signal_id is not None:
+                legacy_database, _ = _legacy_database(request)
+                try:
+                    legacy_database.connect()
+                finally:
+                    legacy_database.close()
             if body.series.document_ids:
                 client = make_paperless_client(request, timeout=60.0)
                 try:

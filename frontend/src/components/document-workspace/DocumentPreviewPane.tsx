@@ -1,5 +1,6 @@
 import { AlertTriangle, ExternalLink, Maximize2 } from 'lucide-react';
 import { useEffect, useState, type ReactNode } from 'react';
+import LoadingSkeleton from '../LoadingSkeleton';
 
 export type PreviewAvailability = 'loading' | 'available' | 'source_unavailable' | 'preview_unavailable';
 
@@ -82,7 +83,7 @@ export default function DocumentPreviewPane({
   }, [current.availability, onAvailabilityChange]);
 
   if (current.availability === 'loading') {
-    return <div className="document-preview-recovery" aria-busy="true">Loading document preview...</div>;
+    return <div className="document-preview-recovery" aria-busy="true"><LoadingSkeleton label="Loading document preview..." variant="preview" /></div>;
   }
   if (current.availability !== 'available') {
     return (

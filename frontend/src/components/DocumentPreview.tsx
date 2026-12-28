@@ -3,6 +3,7 @@ import { useEffect, useState } from 'react';
 import { endpoints, type DocumentSummaryModel } from '../lib/api';
 import DocumentViewerModal from './DocumentViewerModal';
 import DocumentSummary from './DocumentSummary';
+import LoadingSkeleton from './LoadingSkeleton';
 import '../styles/document-preview.css';
 
 interface DocumentMetadata {
@@ -152,10 +153,7 @@ export default function DocumentPreview({
   // ── Full card variant ──
   if (loading) {
     return (
-      <div className="doc-preview-loading">
-        <div className="doc-preview-thumb-loading" />
-        Loading document metadata…
-      </div>
+      <LoadingSkeleton label="Loading document metadata…" variant="documents" rows={1} />
     );
   }
 

@@ -77,4 +77,12 @@ describe('DocumentPreviewPane', () => {
     expect(screen.queryByTitle('Preview of Old')).not.toBeInTheDocument();
     expect(fetchMock.mock.calls[0][1].signal.aborted).toBe(true);
   });
+
+  it('shows a preview skeleton while the PDF is loading', () => {
+    fetchMock.mockImplementation(() => new Promise(() => {}));
+    render(<DocumentPreviewPane title="Bill" previewUrl="/preview/1" />);
+    const loading = screen.getByRole('status', { name: 'Loading document preview...' });
+    expect(loading.querySelector('.loading-skeleton-paper')).toBeInTheDocument();
+    expect(screen.queryByTitle('Preview of Bill')).not.toBeInTheDocument();
+  });
 });

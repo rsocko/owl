@@ -12,6 +12,19 @@ export type TimingSuggestion = {
   observedTo: string;
 };
 
+export function quarterlyTimingExample(anchorMonth: number, expectedDay: number | null | undefined, delayDays = 0) {
+  if (!Number.isInteger(anchorMonth) || anchorMonth < 1 || anchorMonth > 12) return null;
+  const month = 7 + (anchorMonth - 1) % 3;
+  const monthName = ['July', 'August', 'September'][month - 7];
+  if (expectedDay != null && (!Number.isInteger(expectedDay) || expectedDay < 1 || expectedDay > 31)) {
+    return `For Q3 (July–September), the expected month is ${monthName}.`;
+  }
+  const lastDay = new Date(Date.UTC(2026, month, 0)).getUTCDate();
+  const date = new Date(Date.UTC(2026, month - 1, Math.min(expectedDay ?? lastDay, lastDay) + delayDays));
+  const formatted = new Intl.DateTimeFormat('en-US', { month: 'long', day: 'numeric', year: 'numeric', timeZone: 'UTC' }).format(date);
+  return `For Q3 2026 (July–September), the expected window starts ${formatted}.`;
+}
+
 function median(values: number[]) {
   const ordered = [...values].sort((left, right) => left - right);
   const middle = Math.floor(ordered.length / 2);

@@ -1,5 +1,16 @@
 import { describe, expect, it } from 'vitest';
-import { suggestSeriesTiming } from './seriesTiming';
+import { quarterlyTimingExample, suggestSeriesTiming } from './seriesTiming';
+
+describe('quarterlyTimingExample', () => {
+  it('shows the Q3 window start for each quarterly cycle and accounts for delays', () => {
+    expect(quarterlyTimingExample(1, 31)).toContain('July 31, 2026');
+    expect(quarterlyTimingExample(2, 31)).toContain('August 31, 2026');
+    expect(quarterlyTimingExample(3, 31)).toContain('September 30, 2026');
+    expect(quarterlyTimingExample(12, 31, 4)).toContain('October 4, 2026');
+    expect(quarterlyTimingExample(3, null)).toContain('September 30, 2026');
+    expect(quarterlyTimingExample(0, 31)).toBeNull();
+  });
+});
 
 describe('suggestSeriesTiming', () => {
   it('requires three distinct periods and derives one median date per period', () => {

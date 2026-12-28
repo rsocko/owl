@@ -29,6 +29,15 @@ describe('SeriesList', () => {
     mocks.coverage.mockResolvedValue([{ id: 'o1', series_id: 's1', state: 'missing' }]);
   });
 
+  it('shows an accessible skeleton until the series are ready', async () => {
+    render(<MemoryRouter><SeriesList /></MemoryRouter>);
+    const loading = screen.getByRole('status', { name: 'Loading series and coverage…' });
+    expect(loading.querySelectorAll('.skeleton-line').length).toBeGreaterThan(0);
+    expect(screen.queryByText('Loading member assignment history…')).not.toBeInTheDocument();
+    expect(await screen.findByRole('link', { name: 'Checking' })).toBeInTheDocument();
+    expect(screen.queryByRole('status', { name: 'Loading series and coverage…' })).not.toBeInTheDocument();
+  });
+
   it('includes unscheduled series without treating them as attention', async () => {
     render(<MemoryRouter><SeriesList /></MemoryRouter>);
     expect(await screen.findByRole('link', { name: 'Checking' })).toHaveAttribute('href', '/coverage/series/s1');

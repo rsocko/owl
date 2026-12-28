@@ -39,6 +39,14 @@ beforeEach(() => {
 });
 
 describe('Series settings', () => {
+  it('shows a form skeleton while settings load', async () => {
+    renderPage();
+    const loading = screen.getByRole('status', { name: 'Loading series settings…' });
+    expect(loading.querySelector('.loading-skeleton-input')).toBeInTheDocument();
+    expect(await screen.findByRole('heading', { name: 'Checking' })).toBeInTheDocument();
+    expect(screen.queryByRole('status', { name: 'Loading series settings…' })).not.toBeInTheDocument();
+  });
+
   it('keeps schedule settings available when document history cannot be loaded', async () => {
     vi.mocked(endpoints.documentSources.documents).mockRejectedValue(new Error('Offline'));
     renderPage();
@@ -284,6 +292,16 @@ describe('Series settings', () => {
       cadence: { ...first.cadence, frequency: 'quarterly', anchor: { version: 1, month: 5 } },
     }));
     expect(await screen.findByText('Schedule saved.')).toBeInTheDocument();
+  });
+
+  it('explains and previews quarterly timing when correcting a saved schedule', async () => {
+    vi.mocked(endpoints.documentSources.series).mockResolvedValue([{
+      ...series, schedule: { ...first, cadence: { ...first.cadence!, frequency: 'quarterly', expected_day: 31, availability_delay_days: 0, anchor: { version: 1, month: 1 } } },
+    }]);
+    renderPage();
+    expect(await screen.findByText(/expected window starts July 31, 2026/)).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText('First due month'), { target: { value: '3' } });
+    expect(screen.getByText(/expected window starts September 30, 2026/)).toBeInTheDocument();
   });
 
   it('saves a six-month schedule with a confirmed first due month', async () => {

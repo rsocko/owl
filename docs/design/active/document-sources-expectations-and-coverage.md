@@ -456,8 +456,10 @@ or returns 404 if no submission committed. IDs are scoped to a Paperless
 deployment. Selected documents must still belong to the source and cannot
 already belong to another reviewed series.
 
-Guided setup requires an explicitly selected first due month for new quarterly,
-six-month, and annual cadence policies (`cadence.anchor = {version: 1, month: 1..12}`),
+Guided setup defaults quarterly schedules to the last month of each calendar quarter
+and lets the operator change the expected month. Six-month and annual schedules
+require an explicitly selected first due month. The setup API requires an anchor
+for all three (`cadence.anchor = {version: 1, month: 1..12}`),
 and rejects monitored cadence policies with both cadence and expectation grace
 set (422). Unanchored
 legacy schedules retain their timing and show that schedule review is needed;

@@ -11,6 +11,7 @@ import SeriesTitlePreview from '../components/SeriesTitlePreview';
 import SeriesCoveredDateAnalysis from '../components/SeriesCoveredDateAnalysis';
 import type { PeriodEvidence } from '../components/PeriodEvidenceDetails';
 import { SeriesIcon } from '../components/SeriesIcon';
+import LoadingSkeleton from '../components/LoadingSkeleton';
 import { endpoints } from '../lib/api';
 import { documentDatePeriod } from '../lib/documentDatePeriod';
 import { suggestCoveredPeriod } from '../lib/coveredPeriod';
@@ -103,6 +104,31 @@ function DocumentDateEvidence({ document, period }: { document: SourceDocument; 
   </small>;
 }
 
+function DocumentComparisonSignals({ document, baseline }: { document: SourceDocument; baseline?: SourceDocument }) {
+  if (!baseline || baseline.id === document.id) return null;
+  const signals: string[] = [];
+  const date = document.created?.slice(0, 10);
+  const baselineDate = baseline.created?.slice(0, 10);
+  if (/^\d{4}-\d{2}-\d{2}$/.test(date) && /^\d{4}-\d{2}-\d{2}$/.test(baselineDate)) {
+    signals.push(date === baselineDate ? 'Same document date' : 'Different document dates');
+  }
+  const amount = document.document_amount?.trim();
+  const baselineAmount = baseline.document_amount?.trim();
+  const currency = document.document_currency?.trim().toUpperCase();
+  if (amount && baselineAmount && currency && currency === baseline.document_currency?.trim().toUpperCase()
+      && /^-?\d+(?:\.\d+)?$/.test(amount) && /^-?\d+(?:\.\d+)?$/.test(baselineAmount)) {
+    const normalize = (value: string) => {
+      const [whole, fraction = ''] = value.split('.');
+      return `${whole.replace(/^(-?)0+(?=\d)/, '$1')}.${fraction.replace(/0+$/, '')}`;
+    };
+    signals.push(normalize(amount) === normalize(baselineAmount) ? 'Same amount' : 'Different amounts');
+  }
+  if (document.document_type && baseline.document_type) {
+    signals.push(document.document_type.trim().toLowerCase() === baseline.document_type.trim().toLowerCase() ? 'Same type' : 'Different types');
+  }
+  return signals.length ? <small className="series-comparison-signals">Compared with #{baseline.id}: {signals.join(' · ')}</small> : null;
+}
+
 function formatPeriodWindow(start: string, end: string) {
   const startDate = new Date(`${start}T12:00:00`);
   const endDate = new Date(`${end}T12:00:00`);
@@ -145,8 +171,13 @@ function DocumentTitle({ document, id, loading, failed }: {
   if (document) return <strong>{document.title}</strong>;
   if (loading) return <span className="series-document-title-loading" role="status" aria-label={`Loading document #${id}`}>
     <span className="skeleton-line" aria-hidden="true" />
+    <span className="skeleton-line" aria-hidden="true" />
   </span>;
   return <strong>Document #{id} {failed ? 'unavailable' : 'not found in this source'}</strong>;
+}
+
+function DocumentThumbnailPlaceholder() {
+  return <span className="series-period-thumb-placeholder" aria-hidden="true"><span className="skeleton-line" /></span>;
 }
 
 function TitleReviewDialog({ schedules, seriesName, documents, memberCount, onPreview, onApplied, onClose }: {
@@ -220,6 +251,8 @@ function PeriodDetailsDialog({
   const comparisonBase = period.fulfilled_document_id ?? ids[0];
   const comparisonOther = ids.find((id) => id !== comparisonBase);
   const potentialId = period.pending_document_id;
+  const baselineId = comparisonBase ?? potentialId ?? suggestions[0]?.id;
+  const baseline = documents.find((item) => item.id === baselineId);
   const [memberId, setMemberId] = useState('');
   const [otherActionsOpen, setOtherActionsOpen] = useState(false);
 
@@ -242,10 +275,11 @@ function PeriodDetailsDialog({
         {sourceDocument ? <button type="button" className="series-period-thumb" aria-label={`Preview ${title}`}
           onClick={() => onPreview(sourceDocument)}>
           <img src={endpoints.statements.documentThumb(String(id))} alt="" loading="lazy" />
-        </button> : null}
+        </button> : documentsLoading ? <DocumentThumbnailPlaceholder /> : null}
         <div><DocumentTitle document={sourceDocument} id={id} loading={documentsLoading} failed={documentsFailed} /><small>{role} · #{id}</small>
           {sourceDocument ? <><DocumentDateEvidence document={sourceDocument} period={period} />
-            {sourceDocument.document_amount != null ? <small><SourceDocumentAmount document={sourceDocument} /></small> : null}</> : null}</div>
+            {sourceDocument.document_amount != null ? <small><SourceDocumentAmount document={sourceDocument} /></small> : null}
+            <DocumentComparisonSignals document={sourceDocument} baseline={baseline} /></> : null}</div>
         {sourceDocument ? <Button size="sm" onClick={() => onPreview(sourceDocument)}>Preview</Button> : null}
       </article>
     );
@@ -283,15 +317,19 @@ function PeriodDetailsDialog({
         {period.confirmation_review_required ? <p>Confirmation evidence needs review.</p> : null}
         {suggestions.length ? <section aria-label="Possible series members for this period">
           <h3>Possible members for this period</h3>
-          <p>Suggestions are not assignments. Verify the covered dates before confirming.</p>
+          <p>Not assigned. Compare details and verify covered dates before matching; similarities do not establish duplicates.</p>
           {suggestions.map((document) => <article className="series-period-evidence" key={document.id}>
             <button type="button" className="series-period-thumb" aria-label={`Preview ${document.title}`} onClick={() => onPreview(document)}>
               <img src={endpoints.statements.documentThumb(String(document.id))} alt="" loading="lazy" />
             </button>
             <div><strong>{document.title}</strong><small>Possible match · not assigned · #{document.id}</small>
               <DocumentDateEvidence document={document} period={period} />
-              {document.document_amount != null ? <small><SourceDocumentAmount document={document} /></small> : null}</div>
-            <Button size="sm" aria-label={`Review suggestion for ${document.title}, document ${document.id}`} onClick={() => onAssign(document, period)}>Review suggestion</Button>
+              {document.document_amount != null ? <small><SourceDocumentAmount document={document} /></small> : null}
+              <DocumentComparisonSignals document={document} baseline={baseline} /></div>
+            <div className="series-document-actions">
+              {baselineId != null && baselineId !== document.id ? <Button size="sm" onClick={() => onCompare(baselineId, document.id)}>Compare with #{baselineId}</Button> : null}
+              <Button variant="primary" size="sm" aria-label={`Review suggestion for ${document.title}, document ${document.id}`} onClick={() => onAssign(document, period)}>Review match</Button>
+            </div>
           </article>)}
         </section> : null}
         {members.length && !migrationReviewRequired ? <section className="series-period-assign">
@@ -772,7 +810,7 @@ export default function DocumentSeriesDetail() {
   };
 
   if (error && !series) return <div className="coverage-state-panel error" role="alert">{error}</div>;
-  if (!series) return <div className="coverage-state-panel" role="status">Loading reviewed series…</div>;
+  if (!series) return <LoadingSkeleton label="Loading reviewed series…" variant="detail" />;
 
   const selectionControls = <>
     <div className="series-selection-toolbar">
@@ -885,7 +923,7 @@ export default function DocumentSeriesDetail() {
           {ocrIndicators.error ? <p role="alert">OCR indicators unavailable. <Button size="sm" onClick={ocrIndicators.retry}>Retry</Button></p> : null}
           {acquisitionSourceError ? <p role="alert">{acquisitionSourceError} <Button onClick={() => setAcquisitionSourceRevision((value) => value + 1)}>Retry acquisition method</Button></p> : null}
           {periodError ? <p role="alert">Coverage unavailable: {periodError} <Button onClick={() => setPeriodRevision((value) => value + 1)}>Retry coverage</Button></p>
-            : periods === null ? <p role="status">Loading coverage periods…</p>
+            : periods === null ? <LoadingSkeleton label="Loading coverage periods…" rows={3} />
               : periods.length === 0 ? <p>No evaluated periods in this window. A series without a schedule is valid.</p> : <>
                 <ol className="series-timeline-track" aria-label="Coverage periods">
                   {timelineGroups.map((group) => {
@@ -901,10 +939,11 @@ export default function DocumentSeriesDetail() {
                     }
                     const { period } = group;
                     const ids = periodDocumentIds(period);
-                    const reviewSummary = period.pending_document_id != null
-                      ? `${period.fulfilled_document_id != null ? '1 current · ' : ''}1 potential`
-                      : ids.length > 1 ? `${ids.length} assigned · review` : periodNeedsReview(period) ? 'Needs review'
-                        : dateSuggestions.some((item) => item.month === period.period_key) ? 'Possible match · review' : null;
+                    const suggestedIds = dateSuggestions.filter((item) => item.month === period.period_key).map((item) => item.document.id);
+                    const candidateCount = new Set([...ids, ...(period.pending_document_id == null ? [] : [period.pending_document_id]), ...suggestedIds]).size;
+                    const reviewSummary = candidateCount > 1 ? `${candidateCount} documents · review`
+                      : period.pending_document_id != null ? `${period.fulfilled_document_id != null ? '1 current · ' : ''}1 potential`
+                        : periodNeedsReview(period) ? 'Needs review' : suggestedIds.length ? 'Possible match · review' : null;
                     const month = periodMonth(period.period_key);
                     return <li key={period.id}>
                       <button type="button" className={`series-timeline-marker ${period.state}`}
@@ -942,6 +981,8 @@ export default function DocumentSeriesDetail() {
                     const linked = ids.map((id) => documents.find((item) => item.id === id));
                     const potentialDocument = potentialId == null ? null : documents.find((item) => item.id === potentialId);
                     const suggestedMembers = dateSuggestions.filter((item) => item.month === period.period_key);
+                    const baselineId = comparisonBase ?? potentialId ?? suggestedMembers[0]?.document.id;
+                    const baseline = documents.find((item) => item.id === baselineId);
                     return <li id={`series-period-${encodeURIComponent(period.id)}`} tabIndex={-1} key={period.id}>
                       <div className="series-period-title">
                         <strong>{period.period_key}</strong>
@@ -961,10 +1002,11 @@ export default function DocumentSeriesDetail() {
                             {sourceDocument ? <button type="button" className="series-period-thumb" aria-label={`Preview ${title}`}
                               onClick={() => setPreview(sourceDocument)}>
                               <img src={endpoints.statements.documentThumb(String(id))} alt="" loading="lazy" />
-                            </button> : null}
+                            </button> : documentsLoading ? <DocumentThumbnailPlaceholder /> : null}
                             <div><DocumentTitle document={sourceDocument} id={id} loading={documentsLoading} failed={documentsError !== null} /><small>{role ? `${role} · ` : ''}#{id}</small>
                               {sourceDocument ? <><DocumentDateEvidence document={sourceDocument} period={period} />
                                 {sourceDocument.document_amount != null ? <small><SourceDocumentAmount document={sourceDocument} /></small> : null}
+                                <DocumentComparisonSignals document={sourceDocument} baseline={baseline} />
                                 <DocumentTags document={sourceDocument} tags={catalogTags} /></> : null}</div>
                             <div className="series-document-actions">{documentActions(id, title)}</div>
                           </article>;
@@ -973,13 +1015,14 @@ export default function DocumentSeriesDetail() {
                           {potentialDocument ? <button type="button" className="series-period-thumb" aria-label={`Preview ${potentialDocument.title}`}
                             onClick={() => setPreview(potentialDocument)}>
                             <img src={endpoints.statements.documentThumb(String(potentialId))} alt="" loading="lazy" />
-                          </button> : null}
+                          </button> : documentsLoading ? <DocumentThumbnailPlaceholder /> : null}
                           {potentialId != null && series.document_ids.includes(potentialId) ? <input type="checkbox" aria-label={`Select ${potentialDocument?.title ?? `document ${potentialId}`}, document ${potentialId}`}
                             checked={selected.includes(potentialId)} onChange={() => toggleSelected(potentialId)} /> : null}
                           <div>{potentialId != null ? <DocumentTitle document={potentialDocument ?? undefined} id={potentialId} loading={documentsLoading} failed={documentsError !== null} /> : null}
                             <small>Potential match · not confirmed · #{potentialId}</small>
                             {potentialDocument ? <><DocumentDateEvidence document={potentialDocument} period={period} />
                               {potentialDocument.document_amount != null ? <small><SourceDocumentAmount document={potentialDocument} /></small> : null}
+                              <DocumentComparisonSignals document={potentialDocument} baseline={baseline} />
                               <DocumentTags document={potentialDocument} tags={catalogTags} /></> : null}</div>
                           {potentialId != null ? <div className="series-document-actions">{documentActions(potentialId, potentialDocument?.title ?? `document ${potentialId}`)}</div> : null}
                         </article> : null}
@@ -992,11 +1035,16 @@ export default function DocumentSeriesDetail() {
                           <div><strong>{document.title}</strong><small>Possible match · not assigned · #{document.id}</small>
                             <DocumentDateEvidence document={document} period={period} />
                             {document.document_amount != null ? <small><SourceDocumentAmount document={document} /></small> : null}
+                            <DocumentComparisonSignals document={document} baseline={baseline} />
                             <DocumentTags document={document} tags={catalogTags} />
                           </div>
-                          <div className="series-document-actions">{documentActions(document.id, document.title)}<Button size="sm" aria-label={`Review suggestion for ${document.title}, document ${document.id}`}
-                            onClick={() => setReviewDocument({ document, period: { id: period.id, key: period.period_key } })}>Review suggestion</Button></div>
+                          <div className="series-document-actions">{documentActions(document.id, document.title)}
+                            {baselineId != null && baselineId !== document.id ? <Button size="sm" onClick={() => setComparison({ current: baselineId, other: document.id, currentLabel: 'Period document' })}>Compare with #{baselineId}</Button> : null}
+                            <Button variant="primary" size="sm" aria-label={`Review suggestion for ${document.title}, document ${document.id}`}
+                            onClick={() => setReviewDocument({ document, period: { id: period.id, key: period.period_key } })}>Review match</Button></div>
                         </article>)}
+                        {suggestedMembers.length && baselineId != null && (ids.length + suggestedMembers.length + (potentialId == null ? 0 : 1)) > 1
+                          ? <p className="series-period-evidence-note">Compare details and covered dates; similarities do not establish duplicates.</p> : null}
                         {!ids.length && period.pending_document_id == null && !suggestedMembers.length ? <div className="series-period-empty">
                           <strong>{period.state === 'upcoming' ? 'No document expected yet' : 'No confirmed document'}</strong>
                         </div> : null}
@@ -1032,7 +1080,7 @@ export default function DocumentSeriesDetail() {
             placeholder="Search title, date, period, type, tag, or document ID" />
         </label> : null}
         {assignmentError ? <p role="alert">Assignment history is unavailable: {assignmentError} <Button onClick={() => setPeriodRevision((value) => value + 1)}>Retry assignment history</Button></p>
-          : assignments === null ? <p role="status">Loading complete assignment history…</p>
+          : assignments === null ? <LoadingSkeleton label="Loading complete assignment history…" rows={3} />
             : <>
               {unknownAssignmentIds.length ? <p role="alert">Assignment status is unknown for {unknownAssignmentIds.length} member{unknownAssignmentIds.length === 1 ? '' : 's'}. Refresh the series before relying on this list.</p> : null}
               {!membersNeedingPeriodReview.length && !unknownAssignmentIds.length ? <p>No members currently need period review.</p> : null}

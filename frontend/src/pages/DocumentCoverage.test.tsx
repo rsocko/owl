@@ -162,6 +162,22 @@ describe('DocumentCoverage', () => {
     mocks.discardRecognition.mockReset().mockResolvedValue({});
   });
 
+  it('shows a coverage skeleton until the ledger loads', async () => {
+    render(<MemoryRouter><DocumentCoverage /></MemoryRouter>);
+    const loading = screen.getByRole('status', { name: 'Evaluating confirmed schedules…' });
+    expect(loading.querySelector('.skeleton-line')).toBeInTheDocument();
+    expect((await screen.findAllByText('County Tax Office')).length).toBeGreaterThan(0);
+    expect(screen.queryByRole('status', { name: 'Evaluating confirmed schedules…' })).not.toBeInTheDocument();
+  });
+
+  it('shows a skeleton while occurrence evidence loads', async () => {
+    mocks.detail.mockImplementation(() => new Promise(() => {}));
+    render(<MemoryRouter><DocumentCoverage /></MemoryRouter>);
+    fireEvent.click((await screen.findAllByText('County Tax Office')).find((element) => element.tagName === 'STRONG')!);
+    const loading = screen.getByRole('status', { name: 'Loading occurrence evidence…' });
+    expect(loading.querySelector('.skeleton-line')).toBeInTheDocument();
+  });
+
   it('opens a linked occurrence outside the current ledger window', async () => {
     const detail = await mocks.detail();
     const future = { ...rows[0], id: 'future', state: 'upcoming', period_key: '2027', due_start: '2027-01-01', due_end: '2027-01-15' };
