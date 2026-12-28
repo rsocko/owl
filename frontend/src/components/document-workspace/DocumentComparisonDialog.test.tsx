@@ -49,6 +49,12 @@ beforeEach(() => {
   Object.defineProperty(URL, 'revokeObjectURL', { configurable: true, value: vi.fn() });
 });
 
+it('renders outside the opening page so its form styles cannot reach the controls', () => {
+  const { container } = render(<main className="series-editor"><DocumentComparisonDialog documentId={1} otherId={2} onClose={() => {}} /></main>);
+  expect(container.querySelector('dialog')).toBeNull();
+  expect(document.body.querySelector(':scope > dialog')).not.toBeNull();
+});
+
 it('highlights different page counts and known metadata without AI', async () => {
   render(<DocumentComparisonDialog documentId={1} otherId={2} onClose={() => {}} />);
   const pages = await screen.findByRole('row', { name: /Pages/ });
@@ -111,7 +117,7 @@ it('provides document actions and dismisses only a period suggestion', async () 
 
 it('runs manual AI comparison and describes bounded results', async () => {
   render(<DocumentComparisonDialog documentId={1} otherId={2} onClose={() => {}} />);
-  expect(await screen.findByText(/checksums differ/)).toBeInTheDocument();
+  expect(await screen.findByText(/checksums differ/i)).toBeInTheDocument();
   expect(analyze).not.toHaveBeenCalled();
   fireEvent.click(screen.getByRole('button', { name: 'Analyze with AI' }));
   expect(await screen.findByText('Likely duplicate')).toBeInTheDocument();

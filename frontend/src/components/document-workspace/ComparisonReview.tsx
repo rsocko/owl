@@ -52,10 +52,9 @@ export default function ComparisonReview({ ids, headings, metadata, pageCounts, 
   useEffect(() => {
     let active = true;
     void endpoints.duplicates.compareChecksums(firstId, secondId).then(({ status }) => {
-      if (active) setChecksum({ same: status === 'same', message: status === 'same' ? 'Paperless checksums match.' : status === 'different'
-        ? 'Paperless checksums differ; different files can still contain the same document.'
-        : 'Paperless checksums are unavailable.' });
-    }).catch(() => { if (active) setChecksum({ same: false, message: 'Paperless checksum check failed.' }); });
+      if (active) setChecksum({ same: status === 'same', message: status === 'same' ? 'Checksums match' : status === 'different'
+        ? 'Checksums differ' : 'Checksums unavailable' });
+    }).catch(() => { if (active) setChecksum({ same: false, message: 'Checksum check failed' }); });
     void endpoints.duplicates.savedComparison(firstId, secondId).then((result) => {
       if (active && result.analysis && !controllerRef.current) setAnalysis((current) => current ?? result.analysis);
     }).catch(() => {
@@ -192,7 +191,7 @@ export default function ComparisonReview({ ids, headings, metadata, pageCounts, 
       <strong className={`document-comparison-pill ${assessment ?? 'none'}`}>{assessment ? VERDICTS[assessment] : 'Not analyzed'}</strong>
       <span>{compared.length - differing.length} match · {differing.length} differ</span>
       {analysis ? <button type="button" className="intake-series-link" aria-expanded={showWhy} onClick={() => setShowWhy((value) => !value)}>Why?</button> : null}
-      <span className="text-muted">
+      <span className="text-muted" title="Paperless file checksums. Different files can still contain the same document.">
         {analysis ? `Saved analysis · ${new Date(analysis.analyzed_at).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })} · first ${analysis.page_limit} pages` : checksum.message}
         {analysis && checksum.same ? ` · ${checksum.message}` : ''}
       </span>
@@ -237,8 +236,12 @@ export default function ComparisonReview({ ids, headings, metadata, pageCounts, 
             <th scope="row">{row.label}</th>
             <td>{renderCell(row, row.cells[0], 0)}</td>
             <td>{renderCell(row, row.cells[1], 1)}</td>
-            <td>{row.note ?? (row.key === 'quality' ? '' : row.result === 'match' ? '✓ Match' : row.result === 'differs' ? '≠ Differs'
-              : row.key === 'period' || row.cells.some((cell) => cell.state) ? '' : 'Not found')}</td>
+            <td>{row.note ? <span className="document-comparison-status match">{row.note}</span>
+              : row.key === 'quality' ? null
+              : row.result === 'match' ? <span className="document-comparison-status match">✓ Match</span>
+              : row.result === 'differs' ? <span className="document-comparison-status differs">≠ Differs</span>
+              : row.key === 'period' || row.cells.some((cell) => cell.state) ? null
+              : <span className="text-muted">{row.field && !analysis ? 'Not analyzed' : 'Not found'}</span>}</td>
           </tr>)}
           {differencesOnly && !differing.length ? <tr><td colSpan={4}>
             <strong>No differences</strong> in {compared.length} compared {compared.length === 1 ? 'field' : 'fields'}.
