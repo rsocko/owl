@@ -121,11 +121,21 @@ that a document has no payment due.
 
 Adding a document to a series does not assign it to a period. On the Series
 page, use **Review unassigned members**, or inspect a period and choose a
-series member. For monthly and anchored quarterly schedules, OWL also suggests
-the month or calendar quarter containing the document date. Quarterly labels
+series member. For monthly statement schedules, OWL suggests the previous month
+when the document date is on the first; otherwise it suggests the calendar
+month. Other monthly series use the document's calendar month. For anchored
+quarterly schedules it suggests the calendar quarter containing the date. Quarterly labels
 use calendar quarters (Q1 is January–March), independently of the due month.
 This is only a hint, not proof of the covered dates or an assignment. No
 background scan is required to show these hints.
+
+Select series documents in the period review to load their saved covered-date
+evidence or preview and analyze up to 50 selected documents. Fresh, conclusive
+covered dates can suggest a month when the monthly schedule has a supported
+covered-period convention; otherwise the date hint remains advisory. The review
+shows possible overlaps and gaps among loaded, conclusive ranges and warns when
+other members suggest or already cover the same month. Other documents may fill
+an apparent gap, and an overlap does not establish a duplicate.
 
 The timeline compares the document date with the expected arrival window; this
 does not establish which dates the document covers. It also shows the stored
