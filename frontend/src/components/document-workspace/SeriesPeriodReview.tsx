@@ -33,6 +33,25 @@ function periodName(key: string): string {
     .toLocaleDateString(undefined, { month: 'long', year: 'numeric', timeZone: 'UTC' });
 }
 
+function periodDateRange(key: string): string | null {
+  const quarter = /^(\d{4})-Q([1-4])$/.exec(key);
+  const halfYear = /^(\d{4})-S(0[1-9]|1[0-2])$/.exec(key);
+  const match = quarter ?? halfYear;
+  if (!match) return null;
+
+  const year = Number(match[1]);
+  const startMonth = quarter ? (Number(quarter[2]) - 1) * 3 + 1 : Number(match[2]);
+  const monthCount = quarter ? 3 : 6;
+  const start = new Date(0);
+  start.setUTCHours(0, 0, 0, 0);
+  start.setUTCFullYear(year, startMonth - 1, 1);
+  const end = new Date(0);
+  end.setUTCHours(0, 0, 0, 0);
+  end.setUTCFullYear(year, startMonth - 1 + monthCount, 0);
+  const format = (date: Date) => date.toLocaleDateString(undefined, { month: 'short', day: 'numeric', timeZone: 'UTC' });
+  return `${format(start)} – ${format(end)}`;
+}
+
 function expectedWindow(documentDate: string | null, period: CoveragePeriodReview) {
   const start = validDocumentDate(period.due_start);
   const end = validDocumentDate(period.due_end);
@@ -399,6 +418,7 @@ export default function SeriesPeriodReview({ documentId, documentDate, sourceDoc
   const comparedPeriod = selected ?? suggestedPeriod;
   const date = validDocumentDate(documentDate);
   const comparison = comparedPeriod ? expectedWindow(date, comparedPeriod) : null;
+  const comparedPeriodDateRange = comparedPeriod ? periodDateRange(comparedPeriod.period_key) : null;
   const details = (id: number) => {
     const core = cores[id];
     const source = id === documentId ? sourceDocument : relatedDocuments?.find((item) => item.id === id);
@@ -454,7 +474,8 @@ export default function SeriesPeriodReview({ documentId, documentDate, sourceDoc
         <div><span>Document date</span><strong>{date ? formatDate(date) : 'Unavailable'}</strong></div>
         <div><span>{comparedPeriod && comparedPeriod.id === suggestedPeriod?.id ? 'Suggested period' : 'Selected period'}</span>
           <strong>{comparedPeriod ? periodName(comparedPeriod.period_key) : 'Choose a period'}</strong>
-          {comparedPeriod && periodName(comparedPeriod.period_key) !== comparedPeriod.period_key ? <small>{comparedPeriod.period_key}</small> : null}
+          {comparedPeriodDateRange ? <small>{comparedPeriodDateRange}</small>
+            : comparedPeriod && periodName(comparedPeriod.period_key) !== comparedPeriod.period_key ? <small>{comparedPeriod.period_key}</small> : null}
         </div>
       </div>
       {comparedPeriod ? <p className={`period-window ${comparison?.state ?? 'unknown'}`}>
