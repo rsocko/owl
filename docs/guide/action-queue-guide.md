@@ -995,8 +995,10 @@ Set `WRITE_TO_PAPERLESS=true` to allow OWL to enrich documents with custom field
 
 Use **Action Queue Operations → Paperless metadata schema** to validate and provision the
 complete active OWL metadata registry. The check covers durable document fields, action
-status, generic relationships, and obligation projections; setup is offered only when the
-missing fields or select options can be added safely.
+status, and generic relationships, including **Date of Service End**. Expand **Review field
+status** to see missing or incompatible fields. With Paperless writeback enabled, choose
+**Set up complete metadata schema** to create missing fields or add required select options.
+Resolve duplicate or incompatible fields in Paperless before setup.
 
 The default document source, lookback, and resolution behavior are durable
 settings under **Settings → Action Queue — Document Source**. Tag mode remains
