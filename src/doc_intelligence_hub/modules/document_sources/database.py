@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import re
 import sqlite3
 import uuid
 from calendar import monthrange
@@ -67,6 +68,7 @@ CREATE TABLE IF NOT EXISTS document_sources (
     waiting_revisit_date TEXT,
     aliases_json TEXT NOT NULL DEFAULT '[]',
     category TEXT,
+    category_tag_id INTEGER CHECK (category_tag_id IS NULL OR category_tag_id > 0),
     website_url TEXT,
     icon TEXT,
     waiting_monitoring_enabled INTEGER NOT NULL DEFAULT 0,
@@ -99,6 +101,8 @@ CREATE TABLE IF NOT EXISTS document_series_v2 (
     name TEXT NOT NULL,
     kind TEXT NOT NULL,
     discriminator TEXT,
+    icon TEXT,
+    icon_image BLOB,
     paid_from_account_id TEXT,
     expected_payment_mode TEXT,
     schedule_json TEXT,
@@ -563,9 +567,13 @@ class SourceDatabase:
                     "PRAGMA table_info(document_sources)"
                 ).fetchall()
             }
-            if not {"category", "waiting_monitoring_enabled", "website_url", "icon"}.issubset(
-                source_columns
-            ):
+            if not {
+                "category",
+                "category_tag_id",
+                "waiting_monitoring_enabled",
+                "website_url",
+                "icon",
+            }.issubset(source_columns):
                 self._connection.execute("BEGIN IMMEDIATE")
                 source_columns = {
                     row["name"]
@@ -576,6 +584,11 @@ class SourceDatabase:
                 if "category" not in source_columns:
                     self._connection.execute(
                         "ALTER TABLE document_sources ADD COLUMN category TEXT"
+                    )
+                if "category_tag_id" not in source_columns:
+                    self._connection.execute(
+                        "ALTER TABLE document_sources ADD COLUMN "
+                        "category_tag_id INTEGER CHECK (category_tag_id IS NULL OR category_tag_id > 0)"
                     )
                 if "waiting_monitoring_enabled" not in source_columns:
                     self._connection.execute(
@@ -624,6 +637,8 @@ class SourceDatabase:
                 "paid_from_account_id",
                 "expected_payment_mode",
                 "schedule_json",
+                "icon",
+                "icon_image",
             }.issubset(series_columns):
                 if not self._connection.in_transaction:
                     self._connection.execute("BEGIN IMMEDIATE")
@@ -633,10 +648,16 @@ class SourceDatabase:
                         "PRAGMA table_info(document_series_v2)"
                     ).fetchall()
                 }
-                for column in ("paid_from_account_id", "expected_payment_mode", "schedule_json"):
+                for column in (
+                    "paid_from_account_id",
+                    "expected_payment_mode",
+                    "schedule_json",
+                    "icon",
+                    "icon_image",
+                ):
                     if column not in series_columns:
                         self._connection.execute(
-                            f"ALTER TABLE document_series_v2 ADD COLUMN {column} TEXT"
+                            f"ALTER TABLE document_series_v2 ADD COLUMN {column} {'BLOB' if column == 'icon_image' else 'TEXT'}"
                         )
             self._connection.commit()
             try:
@@ -2021,6 +2042,7 @@ class SourceDatabase:
             waiting_revisit_date=row["waiting_revisit_date"],
             aliases=json.loads(row["aliases_json"]),
             category=row["category"],
+            category_tag_id=row["category_tag_id"],
             website_url=row["website_url"],
             icon=row["icon"],
             waiting_monitoring_enabled=bool(row["waiting_monitoring_enabled"]),
@@ -2287,10 +2309,16 @@ class SourceDatabase:
             ):
                 raise ValueError("The uploaded icon is unavailable; reload the correspondent.")
             conn.execute(
-                """UPDATE document_sources SET category = ?, website_url = ?, icon = ?, updated_at = ?
+                """UPDATE document_sources SET category = ?, category_tag_id = ?,
+                   website_url = ?, icon = ?, updated_at = ?
                    WHERE deployment_id = ? AND correspondent_id = ?""",
                 (
                     update.category,
+                    (
+                        update.category_tag_id
+                        if "category_tag_id" in update.model_fields_set
+                        else source.category_tag_id
+                    ),
                     update.website_url,
                     update.icon,
                     _now(),
@@ -2621,6 +2649,7 @@ class SourceDatabase:
             name=row["name"],
             kind=row["kind"],
             discriminator=row["discriminator"],
+            icon=row["icon"],
             paid_from_account_id=row["paid_from_account_id"],
             expected_payment_mode=row["expected_payment_mode"],
             schedule=schedule,
@@ -2710,14 +2739,25 @@ class SourceDatabase:
             if "expected_payment_mode" in update.model_fields_set
             else current.expected_payment_mode
         )
+        icon_changed = "icon" in update.model_fields_set
         membership_changed = (
             update.document_ids is not None and update.document_ids != current.document_ids
         )
         with self.connect() as conn:
+            if (
+                icon_changed
+                and update.icon == "upload"
+                and not conn.execute(
+                    "SELECT 1 FROM document_series_v2 WHERE deployment_id = ? AND id = ? AND icon_image IS NOT NULL",
+                    (self.deployment_id, series_id),
+                ).fetchone()
+            ):
+                raise ValueError("The uploaded icon is unavailable; reload the series.")
             conn.execute(
                 """UPDATE document_series_v2
                    SET name = ?, discriminator = ?, paid_from_account_id = ?,
-                       expected_payment_mode = ?,
+                       expected_payment_mode = ?, icon = CASE WHEN ? THEN ? ELSE icon END,
+                       icon_image = CASE WHEN ? AND (? IS NULL OR ? != 'upload') THEN NULL ELSE icon_image END,
                        membership_revision = membership_revision + ?,
                        updated_at = ?
                    WHERE deployment_id = ? AND id = ?""",
@@ -2726,6 +2766,11 @@ class SourceDatabase:
                     discriminator,
                     paid_from_account_id,
                     expected_payment_mode,
+                    icon_changed,
+                    update.icon,
+                    icon_changed,
+                    update.icon,
+                    update.icon,
                     int(membership_changed),
                     _now(),
                     self.deployment_id,
@@ -2758,6 +2803,36 @@ class SourceDatabase:
         result = self.get_series(series_id)
         assert result is not None
         return result
+
+    def save_series_icon(
+        self, series_id: str, expected_updated_at: datetime, image: bytes
+    ) -> DocumentSeries:
+        conn = self.connect()
+        with conn:
+            conn.execute("BEGIN IMMEDIATE")
+            current = self.get_series(series_id)
+            if current is None:
+                raise KeyError("document_series_not_found")
+            if current.updated_at != expected_updated_at:
+                raise ValueError("Series settings changed; reload them before uploading.")
+            conn.execute(
+                "UPDATE document_series_v2 SET icon = 'upload', icon_image = ?, updated_at = ? WHERE deployment_id = ? AND id = ?",
+                (image, _now(), self.deployment_id, series_id),
+            )
+        result = self.get_series(series_id)
+        assert result is not None
+        return result
+
+    def get_series_icon(self, series_id: str) -> bytes | None:
+        row = (
+            self.connect()
+            .execute(
+                "SELECT icon_image FROM document_series_v2 WHERE deployment_id = ? AND id = ? AND icon = 'upload'",
+                (self.deployment_id, series_id),
+            )
+            .fetchone()
+        )
+        return bytes(row["icon_image"]) if row and row["icon_image"] else None
 
     def add_series_members(self, series_id: str, document_ids: list[int]) -> DocumentSeries:
         result, _ = self.add_series_members_with_added(series_id, document_ids)
@@ -3286,12 +3361,11 @@ class SourceDatabase:
         return self._series_assignment_groups(None)
 
     def dismiss_period_suggestion(self, series_id: str, document_id: int, period_key: str) -> None:
-        try:
-            parsed = datetime.strptime(period_key, "%Y-%m")
-        except ValueError as exc:
-            raise ValueError("Invalid monthly period.") from exc
-        if parsed.strftime("%Y-%m") != period_key:
-            raise ValueError("Invalid monthly period.")
+        if not (
+            re.fullmatch(r"[0-9]{4}-(?:0[1-9]|1[0-2]|Q[1-4])", period_key)
+            and period_key[:4] != "0000"
+        ):
+            raise ValueError("Invalid monthly or quarterly period.")
         conn = self.connect()
         with _attachment_transaction(conn):
             assignments = self.series_assignments(series_id)
@@ -3553,11 +3627,11 @@ class SourceDatabase:
             if (
                 policy
                 and policy.cadence
-                and policy.cadence.frequency in {"quarterly", "annual"}
+                and policy.cadence.frequency in {"quarterly", "semi_annual", "annual"}
                 and not getattr(policy.cadence, "anchor", None)
             ):
                 raise ValueError(
-                    "guided quarterly and annual schedules require a confirmed first due month"
+                    "guided quarterly, semi-annual, and annual schedules require a confirmed first due month"
                 )
             selected = set(setup.series.document_ids)
             for other in self.list_series(setup.series.source_correspondent_id):
@@ -4079,7 +4153,7 @@ class SourceDatabase:
         if cadence is None:
             return []
         periods = []
-        step = {"monthly": 1, "quarterly": 3, "annual": 12}[cadence.frequency]
+        step = {"monthly": 1, "quarterly": 3, "semi_annual": 6, "annual": 12}[cadence.frequency]
         if cadence.anchor and not (rule and rule.rule_type == "quarter"):
             start_month_index = start.year * 12 + start.month - 1
             anchor_month_index = cadence.anchor.month - 1
@@ -4106,15 +4180,14 @@ class SourceDatabase:
                 continue
             if cadence.end_date and due_start > cadence.end_date:
                 break
-            period_key = (
-                f"{cursor.year:04d}-{cursor.month:02d}"
-                if cadence.frequency == "monthly"
-                else (
-                    f"{cursor.year:04d}-Q{((cursor.month - 1) // 3) + 1}"
-                    if cadence.frequency == "quarterly"
-                    else f"{cursor.year:04d}"
-                )
-            )
+            if cadence.frequency == "monthly":
+                period_key = f"{cursor.year:04d}-{cursor.month:02d}"
+            elif cadence.frequency == "quarterly":
+                period_key = f"{cursor.year:04d}-Q{((cursor.month - 1) // 3) + 1}"
+            elif cadence.frequency == "semi_annual":
+                period_key = f"{cursor.year:04d}-S{cursor.month:02d}"
+            else:
+                period_key = f"{cursor.year:04d}"
             periods.append((period_key, due_start, due_end))
             month_index = cursor.year * 12 + cursor.month - 1 + step
             cursor = date(month_index // 12, month_index % 12 + 1, 1)

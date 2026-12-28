@@ -456,8 +456,8 @@ or returns 404 if no submission committed. IDs are scoped to a Paperless
 deployment. Selected documents must still belong to the source and cannot
 already belong to another reviewed series.
 
-Guided setup requires an explicitly selected first due month for new quarterly
-and annual cadence policies (`cadence.anchor = {version: 1, month: 1..12}`),
+Guided setup requires an explicitly selected first due month for new quarterly,
+six-month, and annual cadence policies (`cadence.anchor = {version: 1, month: 1..12}`),
 and rejects monitored cadence policies with both cadence and expectation grace
 set (422). Unanchored
 legacy schedules retain their timing and show that schedule review is needed;
@@ -466,16 +466,24 @@ require separate policy review. Previously completed setup requests remain
 retryable and recoverable. The evaluator currently applies both grace fields.
 
 Each schedule can record `covered_period_convention` as `start_date`,
-`end_date`, or `ask_me`. Guided setup requires an explicit choice; existing
-schedules retain a null convention until reviewed. The convention only suggests
+`end_date`, or `ask_me`. This choice is optional in guided setup; existing
+schedules retain their convention. The convention only suggests
 a period from a manually entered complete covered-date range, never from the
 Paperless document date, and never confirms a match. Suggestions are currently
 limited to monthly cadences without a separate calendar rule, and ranges
-shorter than one cadence cycle. Quarterly and annual occurrence keys identify
-the anchored due cycle, but the schedule does not specify how that cycle maps
-to covered dates; an operator must select the period manually. The entered
-dates are not yet saved; covered-date extraction and durable confirmation are
-separate integrations.
+shorter than one cadence cycle. Quarterly, six-month, and annual occurrence keys
+identify the anchored due cycle, but the schedule does not specify how that cycle
+maps to covered dates; an operator must select the period manually. Separately,
+a document date can suggest its calendar month, or the prior month for monthly
+statement series when the date is on the first, or its calendar quarter for an
+anchored quarterly schedule. This is advisory and does not confirm coverage;
+six-month and annual schedules and calendar rules do not get quarterly date
+suggestions. In series review, selecting members loads their saved covered-date evidence;
+users can preview and analyze selected members. Fresh conclusive covered-date
+evidence takes precedence over the date hint when the existing monthly
+covered-period convention supports a suggestion. The review flags potential
+overlaps and gaps among loaded evidence without confirming coverage or declaring
+duplicates.
 
 The guided UI is available at `/sources/:correspondentId/series/new`, and
 individual series settings at `/coverage/series/:seriesId/settings`. The submitted request
@@ -568,12 +576,15 @@ only one field (for example, `cadence.grace_period_days = 0` and the chosen
 value in `grace_period_days`). Distinct windows remain additive, and no stored
 policy values or history are rewritten.
 
-Quarterly and annual cadence anchors use the versioned
+Quarterly, six-month, and annual cadence anchors use the versioned
 `cadence.anchor = { "version": 1, "month": 1..12 }` contract. The month is the
-first due month; the cadence repeats every three or twelve months, respectively,
+first due month; the cadence repeats every three, six, or twelve months, respectively,
 using `expected_day` in each period. Monthly cadences do not take an anchor.
 New anchored schedules retain the same period dates when the evaluation
 horizon changes.
+Six-month occurrence keys use the due month (`YYYY-SMM`, such as `2026-S05`),
+so both occurrences in a year remain distinct from each other and from monthly
+matches.
 
 Legacy quarterly and annual cadences without an anchor retain their existing
 horizon-relative evaluation and expose `schedule_review_required: true` on the

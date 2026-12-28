@@ -5,7 +5,7 @@ import { ApiError } from '../lib/api';
 import GuidedSeriesSetup from './GuidedSeriesSetup';
 
 const mocks = vi.hoisted(() => ({
-  get: vi.fn(), series: vi.fn(), documents: vi.fn(), acquisitionSources: vi.fn(), setupSeries: vi.fn(), getSeriesSetup: vi.fn(),
+  get: vi.fn(), series: vi.fn(), documents: vi.fn(), acquisitionSources: vi.fn(), createAcquisitionSource: vi.fn(), setupSeries: vi.fn(), getSeriesSetup: vi.fn(),
   externalSignals: vi.fn(), expectations: vi.fn(),
 }));
 vi.mock('../lib/api', () => ({
@@ -51,6 +51,55 @@ const reviewedAccount = {
 };
 
 describe('Guided series setup', () => {
+  it('offers a reviewed-date timing suggestion without changing settings until applied', async () => {
+    mocks.series.mockResolvedValue([]);
+    mocks.documents.mockResolvedValue([
+      { id: 1, title: 'January statement', created: '2026-01-30', document_type: 'Statement', tags: [] },
+      { id: 2, title: 'February statement', created: '2026-02-28', document_type: 'Statement', tags: [] },
+      { id: 3, title: 'March statement', created: '2026-03-31', document_type: 'Statement', tags: [] },
+    ]);
+    renderSetup();
+    fireEvent.change(await screen.findByLabelText('What document do you expect?'), { target: { value: 'Statements' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Find possible matches' }));
+    screen.getAllByRole('checkbox', { name: /^Select / }).forEach((checkbox) => fireEvent.click(checkbox));
+    fireEvent.click(screen.getByRole('checkbox', { name: /I reviewed the selected documents/ }));
+    fireEvent.click(screen.getByRole('button', { name: 'Continue to settings' }));
+
+    expect(await screen.findByRole('region', { name: 'Advisory timing suggestion' }))
+      .toHaveTextContent('day 30 with 1 extra days');
+    expect(screen.getByLabelText('Expected near day of the month')).toHaveValue(28);
+    fireEvent.click(screen.getByRole('button', { name: 'Use timing suggestion' }));
+    expect(screen.getByLabelText('Expected near day of the month')).toHaveValue(30);
+    expect(screen.getByLabelText('Extra days before alert')).toHaveValue(1);
+    expect(mocks.setupSeries).not.toHaveBeenCalled();
+    expect(screen.getByText(/may not be when it was available or received/i)).toBeInTheDocument();
+  });
+
+  it('explains an empty acquisition-source list and lets the user create and select a shared source', async () => {
+    mocks.createAcquisitionSource.mockResolvedValue({
+      id: 'portal-source', channel: 'portal_manual', delivery_mode: 'pull',
+    });
+    renderSetup();
+    fireEvent.change(await screen.findByLabelText('What document do you expect?'), { target: { value: 'Checking statements' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Continue without history' }));
+    fireEvent.click(screen.getByText('More options: filing and retrieval'));
+
+    expect(screen.getByText(/No acquisition sources are configured for this OWL deployment/)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Add acquisition source' }));
+    fireEvent.change(screen.getByLabelText('Portal URL (optional)'), { target: { value: 'https://bank.example' } });
+    fireEvent.change(screen.getByLabelText('Source instructions (optional)'), { target: { value: 'Download the monthly statement' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save acquisition source' }));
+
+    await waitFor(() => expect(mocks.createAcquisitionSource).toHaveBeenCalledWith({
+      channel: 'portal_manual',
+      delivery_mode: 'pull',
+      instructions: 'Download the monthly statement',
+      portal_url: 'https://bank.example',
+    }));
+    expect(await screen.findByLabelText('Acquisition source')).toHaveValue('portal-source');
+    expect(screen.getByText(/shared across series in this OWL deployment/)).toBeInTheDocument();
+  });
+
   it('uses the scoped account to prioritize real document evidence without selecting or activating anything', async () => {
     mocks.externalSignals.mockResolvedValue([reviewedAccount]);
     mocks.documents.mockResolvedValue([
@@ -113,15 +162,14 @@ describe('Guided series setup', () => {
     fireEvent.click(screen.getByRole('checkbox', { name: /I reviewed the selected documents/i }));
     fireEvent.click(screen.getByRole('button', { name: 'Continue to settings' }));
     expect(screen.getByText(/cannot currently verify either requirement/i)).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Create series' })).toBeDisabled();
-    fireEvent.change(screen.getByLabelText('How should a covered date range be labeled?'), { target: { value: 'start_date' } });
+    expect(screen.getByRole('button', { name: 'Create series' })).toBeEnabled();
     fireEvent.click(screen.getByRole('button', { name: 'Create series' }));
     await waitFor(() => expect(mocks.setupSeries).toHaveBeenCalledWith(expect.objectContaining({
       series: expect.objectContaining({ source_correspondent_id: 41, document_ids: [1] }),
       schedule: expect.objectContaining({
         cadence: expect.objectContaining({ grace_period_days: 0 }),
         grace_period_days: 7,
-        covered_period_convention: 'start_date',
+        covered_period_convention: null,
         title_convention: expect.objectContaining({
           template: '{correspondent} - {period}',
           example: 'Harbor Bank - 2026-01',
@@ -255,6 +303,21 @@ describe('Guided series setup', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Retry the same request' }));
     await screen.findByText('Series saved');
     expect(mocks.setupSeries.mock.calls[1][0]).toEqual(mocks.setupSeries.mock.calls[0][0]);
+  });
+
+  it('creates a six-month schedule with an explicit due month', async () => {
+    renderSetup();
+    fireEvent.change(await screen.findByLabelText('What document do you expect?'), { target: { value: 'Statements' } });
+    fireEvent.change(screen.getByLabelText('How often?'), { target: { value: 'semi_annual' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Continue without history' }));
+    expect(screen.getByText(/repeats every six months/i)).toBeInTheDocument();
+    expect(screen.queryByText(/OWL can suggest the calendar quarter/i)).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Create series' })).toBeDisabled();
+    fireEvent.change(screen.getByLabelText('First due month'), { target: { value: '1' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Create series' }));
+    await waitFor(() => expect(mocks.setupSeries).toHaveBeenCalledWith(expect.objectContaining({
+      schedule: expect.objectContaining({ cadence: expect.objectContaining({ frequency: 'semi_annual', anchor: { version: 1, month: 1 } }) }),
+    })));
   });
 
   it('recovers a previous uncertain save after reload without creating a duplicate', async () => {

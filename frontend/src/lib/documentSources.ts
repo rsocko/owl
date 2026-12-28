@@ -46,6 +46,7 @@ export interface DocumentSource {
   waiting_revisit_date?: string | null;
   aliases: string[];
   category?: string | null;
+  category_tag_id?: number | null;
   website_url?: string | null;
   icon?: string | null;
   waiting_monitoring_enabled?: boolean;
@@ -73,6 +74,7 @@ export interface DocumentSeries {
   name: string;
   kind: DocumentKind;
   discriminator?: string | null;
+  icon?: string | null;
   paid_from_account_id?: string | null;
   expected_payment_mode?: 'autopay' | 'manual' | null;
   schedule?: SeriesSchedule | null;
@@ -234,7 +236,7 @@ export interface DocumentExpectation {
   covered_period_convention?: 'start_date' | 'end_date' | 'ask_me' | null;
   updated_at?: string;
   cadence?: {
-    frequency: 'monthly' | 'quarterly' | 'annual';
+    frequency: 'monthly' | 'quarterly' | 'semi_annual' | 'annual';
     expected_day?: number | null;
     availability_delay_days: number;
     grace_period_days: number;

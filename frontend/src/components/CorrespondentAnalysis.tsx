@@ -4,6 +4,7 @@ import { api, endpoints } from '../lib/api';
 import { humanize, type DocumentSeries, type SeriesAnalysisResult, type SourceDocument } from '../lib/documentSources';
 import { SourceDocumentList } from './SourceDocumentEvidence';
 import HistoricalPeriodAnalysis from './HistoricalPeriodAnalysis';
+import MetadataOnlyBatchExtraction from './MetadataOnlyBatchExtraction';
 import { SourceSeriesAIAnalysis, type SourceSeriesAIProposal } from './SourceSeriesAIAnalysis';
 import { Button } from './ui';
 
@@ -318,6 +319,7 @@ export default function CorrespondentAnalysis({ correspondentId, documents, seri
     <HistoricalPeriodAnalysis correspondentId={correspondentId} documents={documents} onPreview={onPreview}
       seriesReviewDisabled={decisionDisabled || proposal !== null}
       onReviewSeries={(ids) => { setScope('selected'); setSelected(ids); setResult(null); setResultScope(null); setError(null); seriesAnalysisRef.current?.focus(); }} />
+    <MetadataOnlyBatchExtraction correspondentId={correspondentId} documents={documents} />
     <section aria-label="Evidence-based analysis" ref={seriesAnalysisRef} tabIndex={-1}>
       <h3>Evidence-based analysis</h3>
       <p>Choose the documents to examine. Suggestions do not change series membership or coverage.</p>

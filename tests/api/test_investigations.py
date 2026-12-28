@@ -1,0 +1,338 @@
+from __future__ import annotations
+
+import asyncio
+import json
+import sqlite3
+import time
+from types import SimpleNamespace
+from unittest.mock import AsyncMock
+
+import httpx
+import pytest
+from fastapi import FastAPI
+
+from doc_intelligence_hub.api.app import HubSettings, create_app
+from doc_intelligence_hub.api.routers import investigations
+
+
+@pytest.fixture
+def setup_investigations(tmp_path, monkeypatch):
+    database = tmp_path / "investigations.db"
+    monkeypatch.setenv("OWL_INVESTIGATIONS_DB_PATH", str(database))
+    monkeypatch.setenv("OWL_INVESTIGATIONS_ENABLED", "true")
+    paperless = AsyncMock()
+    documents = {
+        1: {"id": 1, "title": "Primary"},
+        2: {"id": 2, "title": "Related"},
+        3: {"id": 3, "title": "Unlinked"},
+    }
+    paperless.get_document.side_effect = lambda document_id: documents[document_id]
+    paperless.get_document_content.side_effect = lambda document_id: {
+        1: "A" * (investigations.OCR_LIMIT + 1),
+        2: "",
+        3: "unlinked",
+    }[document_id]
+    monkeypatch.setattr(investigations, "make_paperless_client", lambda *a, **kw: paperless)
+    monkeypatch.setattr(
+        investigations,
+        "list_document_relationships",
+        lambda _: [{"source_document_id": 1, "target_document_id": 2}],
+    )
+    completion = AsyncMock(
+        return_value=SimpleNamespace(
+            choices=[
+                SimpleNamespace(
+                    message=SimpleNamespace(
+                        content=json.dumps(
+                            {
+                                "segments": [
+                                    {"text": "The evidence is incomplete.", "source_ids": [1, 2]}
+                                ]
+                            }
+                        ),
+                        tool_calls=None,
+                    )
+                )
+            ]
+        )
+    )
+    monkeypatch.setattr(
+        investigations,
+        "get_llm_client",
+        lambda: SimpleNamespace(
+            chat=SimpleNamespace(completions=SimpleNamespace(create=completion))
+        ),
+    )
+    monkeypatch.setattr(investigations, "get_llm_settings", lambda: SimpleNamespace(model="test"))
+    app = FastAPI()
+    app.include_router(investigations.router)
+    return app, paperless, completion, database
+
+
+async def finish(app):
+    await asyncio.gather(*list(app.state.investigation_tasks))
+
+
+@pytest.mark.asyncio
+async def test_job_persists_bounded_sources_and_discloses_ocr(setup_investigations):
+    app, paperless, completion, database = setup_investigations
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app), base_url="http://test"
+    ) as client:
+        response = await client.post(
+            "/api/investigations",
+            json={
+                "document_id": 1,
+                "question": "What happened?",
+                "related_document_ids": [2],
+                "provider_consent": True,
+            },
+        )
+        assert response.status_code == 202
+        assert response.headers["cache-control"] == "no-store"
+        assert response.json()["status"] == "queued"
+        job_id = response.json()["id"]
+        await finish(app)
+        result = await client.get(f"/api/investigations/{job_id}")
+        assert result.headers["cache-control"] == "no-store"
+        payload = result.json()
+        assert payload["status"] == "completed"
+        assert payload["sources"] == [{"id": 1, "title": "Primary"}, {"id": 2, "title": "Related"}]
+        assert "[source:1] [source:2]" in payload["answer"]
+        assert "Document #1: OCR truncated" in payload["answer"]
+        assert "Document #2: no OCR text available" in payload["answer"]
+        kwargs = completion.await_args.kwargs
+        assert kwargs["extra_headers"] == {
+            "x-bf-mcp-include-clients": "",
+            "x-bf-mcp-include-tools": "",
+        }
+        data = json.loads(kwargs["messages"][1]["content"])
+        assert len(data["documents"][0]["ocr"]) == investigations.OCR_LIMIT
+        assert paperless.get_document_content.await_count == 2
+        with sqlite3.connect(database) as conn:
+            row = conn.execute("SELECT answer, document_ids FROM investigations").fetchone()
+        assert "AAAAAA" not in row[0] and json.loads(row[1]) == [1, 2]
+
+
+@pytest.mark.asyncio
+async def test_unlinked_and_unavailable_fail_closed(setup_investigations):
+    app, paperless, completion, _ = setup_investigations
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app), base_url="http://test"
+    ) as client:
+        response = await client.post(
+            "/api/investigations",
+            json={
+                "document_id": 1,
+                "question": "Explain",
+                "related_document_ids": [3],
+                "provider_consent": True,
+            },
+        )
+        await finish(app)
+        assert (await client.get("/api/investigations/" + response.json()["id"])).json()[
+            "status"
+        ] == "failed"
+        paperless.get_document_content.assert_not_awaited()
+        completion.assert_not_awaited()
+        paperless.get_document.side_effect = [{"id": 1}, RuntimeError("sensitive upstream detail")]
+        response = await client.post(
+            "/api/investigations",
+            json={
+                "document_id": 1,
+                "question": "Explain",
+                "related_document_ids": [2],
+                "provider_consent": True,
+            },
+        )
+        await finish(app)
+        paperless.get_document.side_effect = lambda document_id: {"id": document_id}
+        job = (await client.get("/api/investigations/" + response.json()["id"])).json()
+        assert job["status"] == "failed"
+        assert "sensitive" not in job["error"]
+        completion.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_revoked_access_and_invalid_citations(setup_investigations):
+    app, paperless, completion, _ = setup_investigations
+    completion.return_value.choices[0].message.content = json.dumps(
+        {"segments": [{"text": "Claim.", "source_ids": [999]}]}
+    )
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app), base_url="http://test"
+    ) as client:
+        response = await client.post(
+            "/api/investigations",
+            json={
+                "document_id": 1,
+                "question": "Explain",
+                "related_document_ids": [2],
+                "provider_consent": True,
+            },
+        )
+        job_id = response.json()["id"]
+        await finish(app)
+        assert (await client.get(f"/api/investigations/{job_id}")).json()["status"] == "failed"
+        paperless.get_document.side_effect = httpx.ConnectError("private upstream error")
+        denied = await client.get(f"/api/investigations/{job_id}")
+        assert denied.status_code == 503
+        assert denied.headers["cache-control"] == "no-store"
+        assert "private" not in denied.text and "sources" not in denied.text
+
+
+@pytest.mark.asyncio
+async def test_access_rechecked_before_and_after_completion(setup_investigations):
+    app, paperless, _, _ = setup_investigations
+    gate = asyncio.Event()
+
+    async def content(document_id):
+        await gate.wait()
+        return "OCR"
+
+    paperless.get_document_content.side_effect = content
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app), base_url="http://test"
+    ) as client:
+        response = await client.post(
+            "/api/investigations",
+            json={
+                "document_id": 1,
+                "question": "Explain",
+                "related_document_ids": [2],
+                "provider_consent": True,
+            },
+        )
+        job_id = response.json()["id"]
+        await asyncio.sleep(0)
+        paperless.get_document.side_effect = httpx.HTTPStatusError(
+            "access revoked",
+            request=httpx.Request("GET", "http://paperless"),
+            response=httpx.Response(403),
+        )
+        denied = await client.get(f"/api/investigations/{job_id}")
+        assert denied.status_code == 404 and "Primary" not in denied.text
+        paperless.get_document.side_effect = lambda document_id: {
+            "id": document_id,
+            "title": f"Document {document_id}",
+        }
+        gate.set()
+        await finish(app)
+        assert (await client.get(f"/api/investigations/{job_id}")).json()["status"] == "completed"
+        paperless.get_document.side_effect = httpx.HTTPStatusError(
+            "access revoked",
+            request=httpx.Request("GET", "http://paperless"),
+            response=httpx.Response(404),
+        )
+        denied = await client.get(f"/api/investigations/{job_id}")
+        assert denied.status_code == 404
+        assert "evidence" not in denied.text and "Document 1" not in denied.text
+
+
+@pytest.mark.parametrize(
+    "content",
+    [
+        '{"segments":[{"text":"See [source:999]","source_ids":[1]}]}',
+        '{"segments":[{"text":"See [ SOURCE :999]","source_ids":[1]}]}',
+        '{"segments":[{"text":"Claim","source_ids":[]}]}',
+        '{"segments":[{"text":"Claim","source_ids":[true]}]}',
+    ],
+)
+def test_rejects_untrusted_citations(content):
+    with pytest.raises(ValueError):
+        investigations._render_answer(content, {1, 2})
+
+
+def test_normal_numbers_are_not_mistaken_for_citations():
+    text = "Paid 2 bills; valid 30 days; account #123."
+    payload = json.dumps({"segments": [{"text": text, "source_ids": [1]}]})
+    assert investigations._render_answer(payload, {1}) == f"{text} [source:1]"
+
+
+@pytest.mark.asyncio
+async def test_opt_in_and_explicit_provider_consent(setup_investigations, monkeypatch):
+    app, paperless, completion, _ = setup_investigations
+    body = {"document_id": 1, "question": "private", "related_document_ids": []}
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app), base_url="http://test"
+    ) as client:
+        assert (await client.post("/api/investigations", json=body)).status_code == 422
+        assert (
+            await client.post("/api/investigations", json={**body, "provider_consent": False})
+        ).status_code == 422
+        assert (
+            await client.post("/api/investigations", json={**body, "provider_consent": 1})
+        ).status_code == 422
+        monkeypatch.delenv("OWL_INVESTIGATIONS_ENABLED")
+        disabled = await client.post("/api/investigations", json={**body, "provider_consent": True})
+        assert disabled.status_code == 503
+        assert disabled.headers["cache-control"] == "no-store"
+        assert (await client.get("/api/investigations/any")).status_code == 503
+        paperless.get_document.assert_not_awaited()
+        completion.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_audit_logs_only_safe_metadata(setup_investigations, caplog):
+    import logging
+
+    app, _, _, _ = setup_investigations
+    caplog.set_level(logging.INFO, logger=investigations.__name__)
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app), base_url="http://test"
+    ) as client:
+        response = await client.post(
+            "/api/investigations",
+            json={
+                "document_id": 1,
+                "question": "sensitive question",
+                "related_document_ids": [2],
+                "provider_consent": True,
+            },
+        )
+        await finish(app)
+    assert response.json()["id"] in caplog.text
+    assert "documents=[1, 2]" in caplog.text and "status=completed" in caplog.text
+    assert "sensitive question" not in caplog.text
+    assert "AAAAAA" not in caplog.text and "evidence is incomplete" not in caplog.text
+
+
+@pytest.mark.asyncio
+async def test_stale_job_expiry_retention_and_input_bounds(setup_investigations):
+    app, _, _, database = setup_investigations
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app), base_url="http://test"
+    ) as client:
+        for body in [
+            {"document_id": 1, "question": " ", "related_document_ids": []},
+            {"document_id": 1, "question": "x" * 2001, "related_document_ids": []},
+            {"document_id": 1, "question": "x", "related_document_ids": [2, 3, 4, 5, 6]},
+            {"document_id": 1, "question": "x", "related_document_ids": [1]},
+            {"document_id": True, "question": "x", "related_document_ids": []},
+        ]:
+            assert (
+                await client.post("/api/investigations", json={**body, "provider_consent": True})
+            ).status_code == 422
+        investigations._save(investigations.Investigation(id="stale", status="running"), [1])
+        investigations._save(investigations.Investigation(id="old", status="completed"), [1])
+        with sqlite3.connect(database) as conn:
+            conn.execute(
+                "UPDATE investigations SET updated=? WHERE id='stale'", (time.time() - 301,)
+            )
+            conn.execute(
+                "UPDATE investigations SET updated=? WHERE id='old'",
+                (time.time() - investigations.RETENTION_SECONDS - 1,),
+            )
+        assert (await client.get("/api/investigations/stale")).json()["status"] == "failed"
+        assert (await client.get("/api/investigations/old")).status_code == 404
+
+
+@pytest.mark.asyncio
+async def test_registered_app_preserves_no_store_on_errors(setup_investigations):
+    app = create_app(HubSettings())
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app), base_url="http://test"
+    ) as client:
+        response = await client.get("/api/investigations/missing")
+    assert response.status_code == 404
+    assert response.headers["cache-control"] == "no-store"

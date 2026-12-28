@@ -9,6 +9,7 @@ from typing import Any
 
 from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel, Field
+from sqlalchemy import case, func
 
 from doc_intelligence_hub.api.document_summary import (
     DocumentSummaryContext,
@@ -51,6 +52,7 @@ from doc_intelligence_hub.modules.eob_matching.models import DocumentType, Payme
 
 router = APIRouter(prefix="/api/eob", tags=["eob-matching"])
 logger = logging.getLogger(__name__)
+_COVERAGE_BREAKDOWN_LIMIT = 100
 
 
 # ------------------------------------------------------------------
@@ -2009,26 +2011,25 @@ async def get_coverage_analysis(
     optional breakdowns grouped by ``insurance_company``, ``provider``, or
     ``month``.  Pass ``group_by`` as a comma-separated string to request
     multiple groupings (e.g. ``?group_by=insurance_company,provider``).
+    Each breakdown contains at most 100 groups, ordered by billed amount.
     Valid values: ``insurance_company``, ``provider``, ``month``.
     """
 
     init_db()
     db = get_db_session()
     try:
-        eobs = db.query(EOBRecord).filter(EOBRecord.total_billed.isnot(None)).all()
-
-        # --- Overall totals ---
-        total_billed = 0.0
-        total_allowed = 0.0
-        total_plan_pays = 0.0
-        total_patient_responsibility = 0.0
-        record_count = len(eobs)
-
-        for eob in eobs:
-            total_billed += eob.total_billed or 0.0
-            total_allowed += eob.total_allowed or 0.0
-            total_plan_pays += eob.total_plan_pays or 0.0
-            total_patient_responsibility += eob.total_patient_responsibility or 0.0
+        eligible = EOBRecord.total_billed.isnot(None)
+        record_count, total_billed, total_allowed, total_plan_pays, total_patient_responsibility = (
+            db.query(
+                func.count(EOBRecord.id),
+                func.coalesce(func.sum(EOBRecord.total_billed), 0.0),
+                func.coalesce(func.sum(EOBRecord.total_allowed), 0.0),
+                func.coalesce(func.sum(EOBRecord.total_plan_pays), 0.0),
+                func.coalesce(func.sum(EOBRecord.total_patient_responsibility), 0.0),
+            )
+            .filter(eligible)
+            .one()
+        )
 
         coverage_pct = round(total_plan_pays / total_billed * 100, 1) if total_billed else 0.0
 
@@ -2046,47 +2047,48 @@ async def get_coverage_analysis(
         valid_groups = {"insurance_company", "provider", "month"}
         requested = requested & valid_groups if requested else valid_groups
 
-        def _bucket_key(eob: EOBRecord, kind: str) -> str:
-            if kind == "insurance_company":
-                return eob.insurance_company or "Unknown"
-            if kind == "provider":
-                return eob.provider_name or "Unknown"
-            # month — derive from date_of_service (stored as string YYYY-MM-DD)
-            dos = eob.date_of_service or ""
-            return dos[:7] if len(dos) >= 7 else "Unknown"
-
+        group_keys = {
+            "insurance_company": func.coalesce(
+                func.nullif(EOBRecord.insurance_company, ""), "Unknown"
+            ),
+            "provider": func.coalesce(func.nullif(EOBRecord.provider_name, ""), "Unknown"),
+            "month": case(
+                (
+                    func.length(EOBRecord.date_of_service) >= 7,
+                    func.substr(EOBRecord.date_of_service, 1, 7),
+                ),
+                else_="Unknown",
+            ),
+        }
         breakdowns: dict[str, list[dict[str, Any]]] = {}
 
         for kind in sorted(requested):
-            buckets: dict[str, dict[str, float]] = {}
-            for eob in eobs:
-                key = _bucket_key(eob, kind)
-                if key not in buckets:
-                    buckets[key] = {
-                        "total_billed": 0.0,
-                        "total_plan_pays": 0.0,
-                        "total_patient_responsibility": 0.0,
-                        "count": 0,
-                    }
-                b = buckets[key]
-                b["total_billed"] += eob.total_billed or 0.0
-                b["total_plan_pays"] += eob.total_plan_pays or 0.0
-                b["total_patient_responsibility"] += eob.total_patient_responsibility or 0.0
-                b["count"] += 1
-
+            key = group_keys[kind]
+            billed_sum = func.sum(EOBRecord.total_billed)
+            groups = (
+                db.query(
+                    key,
+                    func.count(EOBRecord.id),
+                    billed_sum,
+                    func.coalesce(func.sum(EOBRecord.total_plan_pays), 0.0),
+                    func.coalesce(func.sum(EOBRecord.total_patient_responsibility), 0.0),
+                )
+                .filter(eligible)
+                .group_by(key)
+                .order_by(billed_sum.desc(), func.min(EOBRecord.id))
+                .limit(_COVERAGE_BREAKDOWN_LIMIT)
+                .all()
+            )
             rows = []
-            for name, vals in sorted(buckets.items(), key=lambda x: -x[1]["total_billed"]):
-                billed = vals["total_billed"]
-                pct = round(vals["total_plan_pays"] / billed * 100, 1) if billed else 0.0
+            for name, count, billed, plan_pays, patient_responsibility in groups:
+                pct = round(plan_pays / billed * 100, 1) if billed else 0.0
                 rows.append(
                     {
                         "name": name,
-                        "count": int(vals["count"]),
+                        "count": count,
                         "total_billed": round(billed, 2),
-                        "total_plan_pays": round(vals["total_plan_pays"], 2),
-                        "total_patient_responsibility": round(
-                            vals["total_patient_responsibility"], 2
-                        ),
+                        "total_plan_pays": round(plan_pays, 2),
+                        "total_patient_responsibility": round(patient_responsibility, 2),
                         "coverage_pct": pct,
                     }
                 )

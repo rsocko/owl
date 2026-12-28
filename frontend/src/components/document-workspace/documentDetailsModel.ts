@@ -27,7 +27,7 @@ export function contrastText(colour: string | null): string {
 
 export interface Suggestion {
   field: 'title' | 'created' | 'correspondent' | 'document_type' | 'storage_path' | 'tags' | 'custom_fields';
-  source: 'paperless_ml' | 'paperless_ai' | 'check_extraction';
+  source: 'paperless_ml' | 'paperless_ai' | 'check_extraction' | 'correspondent_category';
   id?: number | null;
   name: string;
   value?: string;

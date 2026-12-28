@@ -6,9 +6,11 @@ import { Badge, Button, Card, ErrorState, PageHeader, SkeletonLoader, StatCard, 
 import { getToastDuration } from '../lib/toast';
 import { CronScheduleEditor } from '../components/CronScheduleEditor';
 import ViewGroupSettings from '../components/ViewGroupSettings';
+import DocumentFieldSettings from '../components/DocumentFieldSettings';
 import { useCurrencySettings } from '../components/CurrencySettings';
 import SeriesTagProjection from '../components/SeriesTagProjection';
 import NamingRulesSettings from '../components/NamingRulesSettings';
+import CorrespondentCategoryTagSettings from '../components/CorrespondentCategoryTagSettings';
 import { Search } from 'lucide-react';
 import { Link, useLocation } from 'react-router-dom';
 import './Settings.css';
@@ -18,6 +20,7 @@ const SETTINGS_GROUPS = [
     label: 'General',
     items: [
       { id: 'view-groups', label: 'View groups', terms: 'manage document browser views navigation' },
+      { id: 'document-fields', label: 'Document display fields', terms: 'custom fields document types saved view cards queue details' },
       { id: 'currency', label: 'Currency', terms: 'default currency code money' },
     ],
   },
@@ -34,6 +37,7 @@ const SETTINGS_GROUPS = [
     items: [
       { id: 'naming-rules', label: 'Document naming rules', terms: 'title correspondent document type tag placeholders' },
       { id: 'series-tags', label: 'Series tag projection', terms: 'paperless tags backfill documents' },
+      { id: 'correspondent-categories', label: 'Correspondent categories', terms: 'paperless tags categories curated correspondent choices' },
       { id: 'schedules', label: 'Schedules', terms: 'cron scheduler statement discovery gap eob matching action queue related document suggestions payment evidence background checks per run limit enable' },
       { id: 'action-source', label: 'Action Queue source', terms: 'document source scan mode monitor tags saved view action payment lookback days advanced confidence threshold document limit rate delay remove intake tags resolved' },
       { id: 'document-types', label: 'Document type mapping', terms: 'paperless statement discovery types' },
@@ -782,6 +786,7 @@ export default function Settings() {
         <div className="settings-content">
       <h2 className="settings-group-heading">General</h2>
       <div className="section" id="view-groups"><Card title="Manage view groups"><ViewGroupSettings /></Card></div>
+      <div className="section" id="document-fields"><Card title="Document display fields"><DocumentFieldSettings /></Card></div>
 
       {loading ? (
         <><SkeletonLoader variant="stat-grid" /><div className="section"><SkeletonLoader variant="cards" /></div></>
@@ -1101,6 +1106,7 @@ export default function Settings() {
           </div>
 
           <h2 className="settings-group-heading">Documents &amp; automation</h2>
+          <div className="section" id="correspondent-categories"><CorrespondentCategoryTagSettings /></div>
           <div className="section" id="naming-rules"><NamingRulesSettings reviewRuleId={new URLSearchParams(search).get('titleRule')} /></div>
           <div className="section" id="series-tags"><SeriesTagProjection /></div>
           <div className="section" id="schedules">

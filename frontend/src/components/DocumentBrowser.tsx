@@ -23,7 +23,7 @@ export type SavedViewNavigationMetadata = {
   checked_at: string;
 };
 type SavedViewNavigationMetadataMap = Record<number, SavedViewNavigationMetadata>;
-type Document = { id: number; title: string; created?: string; correspondent?: number | null; document_type?: number | null; tags?: number[]; currency?: string | null; display_fields?: Array<{ label: string; value: string | number | boolean }> };
+type Document = { id: number; title: string; created?: string; correspondent?: number | null; document_type?: number | null; tags?: number[]; currency?: string | null; display_fields_configured?: boolean; display_fields?: Array<{ label: string; value: string | number | boolean }> };
 type Page = { results: Document[]; count: number; next_page: number | null; custom_fields_available?: boolean };
 type SplitPage = Page & { pageNumber: number };
 type ViewRefinements = { saved_view?: number; search?: string; correspondent?: number; document_type?: number; tag?: number; ordering?: string };
@@ -111,7 +111,8 @@ function documentEvidence(document: Document, tagNames: Map<number, string>, doc
   const paidField = document.display_fields?.some((field) => field.label === 'Paid' && field.value === true);
   const fields = document.display_fields?.filter((field) => field.label !== 'Paid'
     && (!(paidTag || paidField) || field.label !== 'Due date')
-    && (field.label !== 'Check number' || /\b(?:check|cheque)\b/i.test(documentType))) ?? [];
+    && (document.display_fields_configured || field.label !== 'Check number'
+      || /\b(?:check|cheque)\b/i.test(documentType))) ?? [];
   return { paidTag, paidField, fields };
 }
 
@@ -165,6 +166,14 @@ export default function DocumentBrowser({ viewMetadata = {} }: { viewMetadata?: 
   const [catalog, setCatalog] = useState<Catalog | null>(null);
   const [groups, setGroups] = useState<Group[]>([]);
   const [page, setPage] = useState<Page | null>(null);
+  const [selectedDocumentIds, setSelectedDocumentIds] = useState<Set<number>>(() => new Set());
+  const [bulkSeries, setBulkSeries] = useState<DocumentSeries[] | null>(null);
+  const [bulkSeriesLoading, setBulkSeriesLoading] = useState(false);
+  const [bulkSeriesRevision, setBulkSeriesRevision] = useState(0);
+  const [bulkSeriesError, setBulkSeriesError] = useState('');
+  const [bulkSeriesId, setBulkSeriesId] = useState('');
+  const [bulkBusy, setBulkBusy] = useState<'series' | 'metadata' | 'actions' | null>(null);
+  const [bulkMessage, setBulkMessage] = useState('');
   const [splitPages, setSplitPages] = useState<SplitPage[]>([]);
   const [splitLoadingMore, setSplitLoadingMore] = useState(false);
   const [splitLoadMoreError, setSplitLoadMoreError] = useState('');
@@ -271,6 +280,12 @@ export default function DocumentBrowser({ viewMetadata = {} }: { viewMetadata?: 
       .finally(() => { if (active) setLoading(false); });
     return () => { active = false; };
   }, [requestQuery, pageRevision]);
+
+  useEffect(() => {
+    setSelectedDocumentIds(new Set());
+    setBulkSeriesId('');
+    setBulkMessage('');
+  }, [requestQuery]);
 
   useEffect(() => {
     if (layout !== 'split') {
@@ -455,6 +470,10 @@ export default function DocumentBrowser({ viewMetadata = {} }: { viewMetadata?: 
   const changeLayout = (next: 'grid' | 'list' | 'split') => {
     if (next !== layout && !canLeaveDetail()) return;
     if (next === 'split' && layout !== 'split') setViewsCollapsed(true);
+    if (next !== 'list') {
+      setSelectedDocumentIds(new Set());
+      setBulkMessage('');
+    }
     setLayout(next);
   };
   const names = useMemo(() => ({
@@ -475,6 +494,73 @@ export default function DocumentBrowser({ viewMetadata = {} }: { viewMetadata?: 
     () => groupedDocuments.flatMap((group) => group.documents),
     [groupedDocuments],
   );
+  const selectedDocuments = (page?.results ?? []).filter((item) => selectedDocumentIds.has(item.id));
+  const selectedCorrespondents = new Set(selectedDocuments.map((item) => item.correspondent).filter((id): id is number => id != null));
+  const bulkSeriesCorrespondent = selectedDocuments.length === selectedDocumentIds.size
+    && selectedDocuments.length > 0
+    && selectedDocuments.every((item) => item.correspondent != null)
+    && selectedCorrespondents.size === 1
+    ? selectedDocuments[0].correspondent ?? null
+    : null;
+  const eligibleBulkSeries = (bulkSeries ?? []).filter((item) => item.source_correspondent_id === bulkSeriesCorrespondent);
+  const allPageSelected = Boolean(page?.results.length && page.results.every((item) => selectedDocumentIds.has(item.id)));
+
+  useEffect(() => {
+    if (layout !== 'list' || bulkSeriesCorrespondent === null || bulkSeries !== null) return undefined;
+    let active = true;
+    setBulkSeriesLoading(true);
+    setBulkSeriesError('');
+    void endpoints.documentSources.series()
+      .then((response) => { if (active) setBulkSeries(response as DocumentSeries[]); })
+      .catch((error: unknown) => { if (active) setBulkSeriesError(message(error)); })
+      .finally(() => { if (active) setBulkSeriesLoading(false); });
+    return () => { active = false; };
+  }, [layout, bulkSeriesCorrespondent, bulkSeries, bulkSeriesRevision]);
+
+  const runBulkAnalysis = async (kind: 'metadata' | 'actions') => {
+    const documents = selectedDocuments;
+    if (!documents.length || bulkBusy) return;
+    setBulkBusy(kind);
+    setBulkMessage('');
+    let completed = 0;
+    const failures: string[] = [];
+    for (const document of documents) {
+      try {
+        if (kind === 'metadata') {
+          await endpoints.intake.documentSuggestions(document.id, true);
+        } else {
+          const core = await endpoints.intake.documentCore(document.id) as { document: { modified: string } };
+          await endpoints.intake.refresh(document.id, core.document.modified, false);
+        }
+        completed += 1;
+      } catch {
+        failures.push(document.title);
+      }
+    }
+    setBulkMessage(failures.length
+      ? `${kind === 'metadata' ? 'Metadata' : 'Action'} analysis completed for ${completed} of ${documents.length} documents. Could not analyze: ${failures.join(', ')}.${kind === 'metadata' ? ' Review suggestions to apply; no metadata was changed.' : ''}`
+      : `${kind === 'metadata' ? 'Metadata' : 'Action'} analysis completed for ${completed} ${completed === 1 ? 'document' : 'documents'}.${kind === 'metadata' ? ' Review suggestions in each document; no metadata was changed.' : ''}`);
+    if (kind === 'actions') setIndicatorRevision((current) => current + 1);
+    setBulkBusy(null);
+  };
+
+  const assignBulkSeries = async () => {
+    if (!bulkSeriesId || !selectedDocuments.length || bulkBusy) return;
+    const documents = selectedDocuments;
+    setBulkBusy('series');
+    setBulkMessage('');
+    try {
+      await endpoints.documentSources.addSeriesMembers(bulkSeriesId, documents.map((item) => item.id));
+      setBulkMessage(`Added ${documents.length} ${documents.length === 1 ? 'document' : 'documents'} to ${eligibleBulkSeries.find((item) => item.id === bulkSeriesId)?.name ?? 'the series'}.`);
+      setSelectedDocumentIds(new Set());
+      setBulkSeriesId('');
+      setPageRevision((current) => current + 1);
+    } catch (error) {
+      setBulkMessage(`Could not assign documents to the series: ${message(error)}`);
+    } finally {
+      setBulkBusy(null);
+    }
+  };
   const splitFirstPage = splitPages[0]?.pageNumber ?? selectedPage;
   const splitNextPage = splitPages.at(-1)?.next_page ?? null;
   const loadSplitPage = useCallback(async (direction: 'next' | 'previous') => {
@@ -796,6 +882,48 @@ export default function DocumentBrowser({ viewMetadata = {} }: { viewMetadata?: 
               </div>
             </div>
           </div>
+          {layout === 'list' && page?.results.length ? (
+            <div className="browser-bulk-actions">
+              <div className="browser-bulk-selection">
+                <button type="button" className="btn" disabled={bulkBusy !== null}
+                  onClick={() => setSelectedDocumentIds(allPageSelected
+                    ? new Set()
+                    : new Set(page.results.map((item) => item.id)))}>{allPageSelected ? 'Clear page selection' : 'Select page'}</button>
+                <span>{selectedDocumentIds.size} selected on this page</span>
+              </div>
+              {selectedDocumentIds.size ? (
+                <div className="browser-bulk-controls">
+                  {bulkSeriesCorrespondent !== null ? (
+                    <>
+                      <label>
+                        Assign to series
+                        <select aria-label="Assign selected documents to series" value={bulkSeriesId}
+                          disabled={bulkBusy !== null || bulkSeriesLoading || eligibleBulkSeries.length === 0}
+                          onChange={(event) => setBulkSeriesId(event.target.value)}>
+                          <option value="">{bulkSeriesLoading ? 'Loading series…' : 'Choose a series'}</option>
+                          {eligibleBulkSeries.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
+                        </select>
+                      </label>
+                      <button type="button" className="btn" disabled={!bulkSeriesId || bulkBusy !== null}
+                        onClick={() => void assignBulkSeries()}>{bulkBusy === 'series' ? 'Assigning…' : 'Assign series'}</button>
+                      {bulkSeriesError ? <span role="alert">Could not load series: {bulkSeriesError}
+                        <button type="button" className="btn" disabled={bulkBusy !== null}
+                          onClick={() => setBulkSeriesRevision((current) => current + 1)}>Retry</button>
+                      </span> : null}
+                      {!bulkSeriesLoading && !bulkSeriesError && bulkSeries !== null && !eligibleBulkSeries.length
+                        ? <span>No series are available for this correspondent.</span> : null}
+                    </>
+                  ) : <span>Assigning a series requires selected documents from the same correspondent.</span>}
+                  <button type="button" className="btn" disabled={bulkBusy !== null}
+                    onClick={() => void runBulkAnalysis('metadata')}>{bulkBusy === 'metadata' ? 'Analyzing metadata…' : 'Analyze metadata'}</button>
+                  <button type="button" className="btn" disabled={bulkBusy !== null}
+                    onClick={() => void runBulkAnalysis('actions')}>{bulkBusy === 'actions' ? 'Analyzing actions…' : 'Analyze actions'}</button>
+                  <span className="browser-bulk-paperless-note">Bulk deletion remains in Paperless.</span>
+                </div>
+              ) : null}
+              {bulkMessage ? <p role="status" aria-live="polite">{bulkMessage}</p> : null}
+            </div>
+          ) : null}
           {layout !== 'split' && pageError ? <div role="alert"><p>{pageError}</p><button className="btn" onClick={() => setPageRevision((current) => current + 1)}>Retry documents</button></div> : null}
           {indicatorError ? <p role="status">{indicatorError} <button type="button" className="btn" onClick={() => setIndicatorRevision((current) => current + 1)}>Retry</button></p> : null}
           {ocrIndicators.error ? <p role="status">OCR indicators are unavailable. <button type="button" className="btn" onClick={ocrIndicators.retry}>Retry OCR indicators</button></p> : null}
@@ -824,6 +952,17 @@ export default function DocumentBrowser({ viewMetadata = {} }: { viewMetadata?: 
               return <article className="browser-document" key={document.id}>
               <DocumentThumbnail document={document} target={`/document-views/${document.id}${requestQuery ? `?${requestQuery}` : ''}`} />
               <div className="browser-document-body">
+                {layout === 'list' ? <label className="browser-document-select">
+                  <input type="checkbox" aria-label={`Select ${document.title}`} checked={selectedDocumentIds.has(document.id)}
+                    disabled={bulkBusy !== null}
+                    onChange={(event) => setSelectedDocumentIds((current) => {
+                      const next = new Set(current);
+                      if (event.target.checked) next.add(document.id);
+                      else next.delete(document.id);
+                      return next;
+                    })} />
+                  Select
+                </label> : null}
                 <Link className="browser-document-title" to={`/document-views/${document.id}${requestQuery ? `?${requestQuery}` : ''}`}>{document.title}</Link>
                 {attention.includes(document.id) ? <p className="browser-attention">Needs attention · Open OWL action</p> : null}
                 {ocrIndicators.attention.has(document.id) ? <p className="browser-attention">OCR needs review</p> : null}

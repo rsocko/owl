@@ -216,6 +216,7 @@ class SourceCategoryUpdate(ContractModel):
 
 class SourceMetadataUpdate(ContractModel):
     category: str | None = Field(max_length=80, min_length=1)
+    category_tag_id: int | None = Field(default=None, gt=0)
     website_url: str | None = Field(max_length=2048, min_length=1)
     icon: str | None = Field(max_length=120, min_length=1)
     expected_updated_at: datetime
@@ -319,6 +320,7 @@ class DocumentSource(ContractModel):
     waiting_revisit_date: date | None = None
     aliases: list[str] = Field(default_factory=list)
     category: str | None = None
+    category_tag_id: int | None = None
     website_url: str | None = None
     icon: str | None = None
     waiting_monitoring_enabled: bool = False
@@ -361,9 +363,12 @@ class DocumentSeriesCreate(ContractModel):
 class DocumentSeriesUpdate(ContractModel):
     name: str | None = Field(default=None, min_length=1, max_length=200)
     discriminator: str | None = Field(default=None, max_length=200)
+    icon: str | None = Field(default=None, min_length=1, max_length=120)
     document_ids: list[int] | None = Field(default=None, max_length=5000)
     paid_from_account_id: str | None = Field(default=None, min_length=1, max_length=200)
     expected_payment_mode: Literal["autopay", "manual"] | None = None
+
+    _validate_icon = field_validator("icon")(SourceMetadataUpdate.validate_icon.__func__)
 
     @field_validator("document_ids")
     @classmethod
@@ -383,6 +388,7 @@ class DocumentSeries(ContractModel):
     name: str
     kind: DocumentKind
     discriminator: str | None = None
+    icon: str | None = None
     paid_from_account_id: str | None = None
     expected_payment_mode: Literal["autopay", "manual"] | None = None
     schedule: DocumentExpectationPolicy | None = None
@@ -775,7 +781,11 @@ def requires_schedule_review(
             return False
         if calendar_rule.rule_type in {"one_off", "quarter"}:
             return calendar_rule.rule_type == "quarter"
-    return bool(cadence and cadence.frequency in {"quarterly", "annual"} and cadence.anchor is None)
+    return bool(
+        cadence
+        and cadence.frequency in {"quarterly", "semi_annual", "annual"}
+        and cadence.anchor is None
+    )
 
 
 class GuidedSeriesSetup(ContractModel):

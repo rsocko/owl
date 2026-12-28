@@ -6,6 +6,7 @@ import DocumentCoverage from './DocumentCoverage';
 const mocks = vi.hoisted(() => ({
   list: vi.fn(),
   series: vi.fn(),
+  sources: vi.fn(),
   updateSeriesSchedule: vi.fn(),
   detail: vi.fn(),
   nearMatches: vi.fn(),
@@ -22,6 +23,7 @@ vi.mock('../lib/api', () => ({
     coverage: mocks,
     documentSources: {
       series: mocks.series,
+      list: mocks.sources,
       updateSeriesSchedule: mocks.updateSeriesSchedule,
     },
   },
@@ -115,6 +117,12 @@ describe('DocumentCoverage', () => {
   beforeEach(() => {
     mocks.list.mockReset().mockResolvedValue(rows);
     mocks.series.mockReset().mockResolvedValue([]);
+    mocks.sources.mockReset().mockResolvedValue([
+      { correspondent_id: 1, current_name: 'County Tax Office', icon: 'upload', updated_at: 'source-rev' },
+      { correspondent_id: 2, current_name: 'Harbor Bank' },
+      { correspondent_id: 3, current_name: 'Pine Mutual' },
+      { correspondent_id: 4, current_name: 'Cedar Dental' },
+    ]);
     mocks.updateSeriesSchedule.mockReset().mockResolvedValue({});
     mocks.detail.mockReset().mockResolvedValue({
       occurrence: rows[0],
@@ -203,6 +211,26 @@ describe('DocumentCoverage', () => {
     expect(screen.getByText('No occurrences match these filters')).toBeInTheDocument();
   });
 
+  it('shows correspondent and series icons in coverage rows', async () => {
+    mocks.series.mockResolvedValue([{
+      id: 'tax-series',
+      source_correspondent_id: 1,
+      name: 'Annual assessment',
+      kind: 'tax_document',
+      icon: 'upload',
+      updated_at: 'series-rev',
+    }]);
+    render(<MemoryRouter><DocumentCoverage /></MemoryRouter>);
+    await waitFor(() => expect(document.querySelector('.coverage-row')).toBeInTheDocument());
+    const row = document.querySelector('.coverage-row')!;
+    expect(row.querySelector('.coverage-row-correspondent .correspondent-icon img')).toHaveAttribute(
+      'src', '/api/sources/1/custom-icon?revision=source-rev',
+    );
+    expect(row.querySelector('.coverage-row-series .correspondent-icon img')).toHaveAttribute(
+      'src', '/api/series/tax-series/custom-icon?revision=series-rev',
+    );
+  });
+
   it('supports occurrence recovery without claiming connector fulfillment', async () => {
     render(<MemoryRouter><DocumentCoverage /></MemoryRouter>);
     fireEvent.click((await screen.findAllByText('County Tax Office')).find((element) => element.tagName === 'STRONG')!);
@@ -263,7 +291,7 @@ describe('DocumentCoverage', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'Review document' }));
     fireEvent.change(await screen.findByLabelText('Covered period starts'), { target: { value: '2025-01-01' } });
     fireEvent.change(screen.getByLabelText('Covered period ends'), { target: { value: '2025-12-31' } });
-    expect(screen.getByText(/Choose the period manually for quarterly or annual schedules/i)).toBeInTheDocument();
+    expect(screen.getByText(/Choose the period manually for quarterly, six-month, or annual schedules/i)).toBeInTheDocument();
     expect(screen.queryByText(/Suggested period:/i)).not.toBeInTheDocument();
     expect(mocks.reassign).not.toHaveBeenCalled();
   });
@@ -456,6 +484,8 @@ describe('DocumentCoverage', () => {
         source_correspondent_id: 12,
         name: 'Quarterly employer statement',
         kind: 'statement',
+        icon: 'upload',
+        updated_at: 'quarterly-rev',
         status: 'confirmed',
         schedule_review_required: true,
       },
@@ -473,6 +503,10 @@ describe('DocumentCoverage', () => {
     expect(await screen.findByText('Schedules needing review')).toBeInTheDocument();
     expect(screen.getByText('Quarterly employer statement')).toBeInTheDocument();
     expect(screen.getByText('Annual county assessment')).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Review schedule for Quarterly employer statement' })
+      .closest('li')?.querySelector('.coverage-review-series .correspondent-icon img')).toHaveAttribute(
+        'src', '/api/series/quarterly-series/custom-icon?revision=quarterly-rev',
+      );
     expect(screen.getByRole('link', { name: 'Review schedule for Quarterly employer statement' })).toHaveAttribute(
       'href',
       '/coverage/series/quarterly-series/settings',
