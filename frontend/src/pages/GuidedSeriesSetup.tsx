@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useState, type FormEvent } from 'react';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import GuidedSeriesAccountMatches from '../components/GuidedSeriesAccountMatches';
 import CoveredPeriodConventionSelect from '../components/CoveredPeriodConventionSelect';
@@ -85,6 +85,13 @@ function SeriesSetup({ sourceId, signalId }: { sourceId: number; signalId: strin
   const [titleTemplate, setTitleTemplate] = useState('{correspondent} - {period}');
   const [acquisitionId, setAcquisitionId] = useState('');
   const [acquisitionNotes, setAcquisitionNotes] = useState('');
+  const [showAcquisitionCreator, setShowAcquisitionCreator] = useState(false);
+  const [acquisitionChannel, setAcquisitionChannel] = useState('portal_manual');
+  const [acquisitionDeliveryMode, setAcquisitionDeliveryMode] = useState('pull');
+  const [acquisitionInstructions, setAcquisitionInstructions] = useState('');
+  const [acquisitionPortalUrl, setAcquisitionPortalUrl] = useState('');
+  const [creatingAcquisitionSource, setCreatingAcquisitionSource] = useState(false);
+  const [acquisitionSourceError, setAcquisitionSourceError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [enableSource, setEnableSource] = useState(false);
   const [pending, setPending] = useState<PendingRequest | null>(null);
@@ -277,6 +284,27 @@ function SeriesSetup({ sourceId, signalId }: { sourceId: number; signalId: strin
     await submit(requestId, body, currentProposal && proposals ? { groups: proposals, groupId: currentProposal.id, selected, sourceActivated: Boolean(needsSourceConfirmation && enableSource) } : undefined);
   };
 
+  const createAcquisitionSource = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    setCreatingAcquisitionSource(true);
+    setAcquisitionSourceError(null);
+    try {
+      const created = await endpoints.documentSources.createAcquisitionSource({
+        channel: acquisitionChannel,
+        delivery_mode: acquisitionDeliveryMode,
+        instructions: acquisitionInstructions.trim() || null,
+        portal_url: acquisitionPortalUrl.trim() || null,
+      }) as AcquisitionSource;
+      setAcquisitionSources((current) => [...current, created]);
+      setAcquisitionId(created.id);
+      setShowAcquisitionCreator(false);
+    } catch (createError) {
+      setAcquisitionSourceError(errorMessage(createError));
+    } finally {
+      setCreatingAcquisitionSource(false);
+    }
+  };
+
   if (loading) return <div className="guided-series-state" role="status">Loading source and documents…</div>;
   if (!source) return <div className="guided-series-state" role="alert"><p>{error}</p><Button onClick={() => setLoadVersion((value) => value + 1)}>Retry</Button>{signalId && Number.isSafeInteger(sourceId) && sourceId > 0
     ? <> <Link to={relationshipTarget(sourceId, signalId)}>Review relationship</Link></>
@@ -363,6 +391,28 @@ function SeriesSetup({ sourceId, signalId }: { sourceId: number; signalId: strin
               <label>Paperless title convention<input value={titleTemplate} onChange={(event) => setTitleTemplate(event.target.value)} /></label>
               <p className="guided-series-hint">Saving settings does not change Paperless documents.</p>
               <label>Acquisition source<select value={acquisitionId} onChange={(event) => setAcquisitionId(event.target.value)}><option value="">Not configured</option>{acquisitionSources.map((item) => <option key={item.id} value={item.id}>{humanize(item.channel)} · {humanize(item.delivery_mode)}</option>)}</select></label>
+              {acquisitionSources.length === 0
+                ? <p className="guided-series-hint">No acquisition sources are configured for this OWL deployment. Add one here, or leave this as Not configured.</p>
+                : <p className="guided-series-hint">These acquisition sources are shared across series in this OWL deployment.</p>}
+              <Button onClick={() => { setShowAcquisitionCreator((current) => !current); setAcquisitionSourceError(null); }}>
+                {showAcquisitionCreator ? 'Cancel adding source' : 'Add acquisition source'}
+              </Button>
+              {showAcquisitionCreator ? <form className="guided-series-acquisition-form" onSubmit={(event) => void createAcquisitionSource(event)}>
+                <div className="guided-series-fields">
+                  <label>Channel<select value={acquisitionChannel} onChange={(event) => setAcquisitionChannel(event.target.value)}>
+                    {['paperless_mail', 'email_manual', 'direct_api', 'portal_manual', 'snail_mail', 'linked_storage', 'unknown'].map((value) => <option key={value} value={value}>{humanize(value)}</option>)}
+                  </select></label>
+                  <label>Delivery mode<select value={acquisitionDeliveryMode} onChange={(event) => setAcquisitionDeliveryMode(event.target.value)}>
+                    {['push', 'pull', 'physical'].map((value) => <option key={value} value={value}>{humanize(value)}</option>)}
+                  </select></label>
+                </div>
+                <label>Portal URL (optional)<input type="url" value={acquisitionPortalUrl} onChange={(event) => setAcquisitionPortalUrl(event.target.value)} /></label>
+                <label>Source instructions (optional)<textarea rows={2} maxLength={2000} value={acquisitionInstructions} onChange={(event) => setAcquisitionInstructions(event.target.value)} /></label>
+                {acquisitionSourceError ? <p className="guided-series-error" role="alert">{acquisitionSourceError}</p> : null}
+                <div className="guided-series-actions">
+                  <Button type="submit" variant="primary" disabled={creatingAcquisitionSource}>{creatingAcquisitionSource ? 'Adding…' : 'Save acquisition source'}</Button>
+                </div>
+              </form> : null}
               <label>Retrieval guidance<textarea rows={3} value={acquisitionNotes} onChange={(event) => setAcquisitionNotes(event.target.value)} /></label>
             </details> : null}
             {!validTiming ? <p className="guided-series-warning">Enter a valid due window or a day from 1 to 31 and grace period from 0 to 90 days.</p> : null}
