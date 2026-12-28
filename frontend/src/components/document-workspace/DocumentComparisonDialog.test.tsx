@@ -64,6 +64,7 @@ it('highlights different page counts and known metadata without AI', async () =>
   expect(screen.getByText('4 pages')).toBeInTheDocument();
   const amount = screen.getByRole('row', { name: /Amount/ });
   expect(within(amount).getByText('≠ Differs')).toBeInTheDocument();
+  expect(within(amount).getByText('$96.42')).toBeInTheDocument();
   const date = screen.getByRole('row', { name: /Document date/ });
   expect(within(date).queryByText('≠ Differs')).not.toBeInTheDocument();
   const period = screen.getByRole('row', { name: /Coverage period/ });
@@ -166,8 +167,8 @@ it('loads both real document previews and their key metadata independently', asy
   expect(await screen.findByTitle('Preview of document #2')).toBeInTheDocument();
   expect(fetch).toHaveBeenCalledWith('/preview/1', expect.objectContaining({ signal: expect.any(AbortSignal) }));
   expect(fetch).toHaveBeenCalledWith('/preview/2', expect.objectContaining({ signal: expect.any(AbortSignal) }));
-  expect(await screen.findByText('96.42')).toBeInTheDocument();
-  expect(screen.getByText('84.20')).toBeInTheDocument();
+  expect(await screen.findByText('$96.42')).toBeInTheDocument();
+  expect(screen.getByText('$84.20')).toBeInTheDocument();
   fireEvent.click(screen.getByRole('button', { name: 'Close comparison' }));
   expect(close).toHaveBeenCalledOnce();
 });

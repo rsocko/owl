@@ -50,6 +50,13 @@ function reviewValue(core: IntakeCore, key: string): string | null {
   return String(value).trim() || null;
 }
 
+export function documentCurrency(core: IntakeCore): string | null {
+  const field = core.document.review_fields?.find((item) => ['currency', 'currency code'].includes(item.name?.trim().toLowerCase()));
+  const value = typeof field?.value === 'string' || typeof field?.value === 'number' ? String(field.value) : '';
+  if (field?.data_type === 'select') return field.options?.find((option) => String(option.id) === value)?.label ?? null;
+  return value || null;
+}
+
 function accountEnding(text: string): string | null {
   const ending = text.match(/(?:ending\s+|[*•xX]{2,})([a-zA-Z0-9]{2,8})$/i);
   return ending ? `Ending ${ending[1]}` : null;

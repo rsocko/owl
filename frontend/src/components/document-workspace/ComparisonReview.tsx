@@ -1,8 +1,10 @@
 import { useEffect, useRef, useState } from 'react';
 import { endpoints, type ComparisonAnalysis, type ComparisonSaveField } from '../../lib/api';
+import { formatDocumentCurrency } from '../../lib/currency';
+import { useCurrencySettings } from '../CurrencySettings';
 import { Button } from '../ui';
 import AutoAnalyzeToggle from './AutoAnalyzeToggle';
-import { buildRows, textQualityRow, type ComparisonCell, type ComparisonRow, type MetadataState, type PageCountState } from './comparisonRows';
+import { buildRows, documentCurrency, textQualityRow, type ComparisonCell, type ComparisonRow, type MetadataState, type PageCountState } from './comparisonRows';
 
 const VERDICTS = {
   possibly_same: 'Likely duplicate',
@@ -34,6 +36,7 @@ export default function ComparisonReview({ ids, headings, metadata, pageCounts, 
   onReload: () => void;
 }) {
   const [firstId, secondId] = ids;
+  const { defaultCurrency } = useCurrencySettings();
   const [checksum, setChecksum] = useState<{ same: boolean; message: string }>({ same: false, message: 'Checking Paperless checksums…' });
   const [analysis, setAnalysis] = useState<ComparisonAnalysis | null>(null);
   const [lookupDone, setLookupDone] = useState(false);
@@ -159,22 +162,32 @@ export default function ComparisonReview({ ids, headings, metadata, pageCounts, 
     }
   };
 
+  const display = (row: ComparisonRow, value: string | null, index: number) => {
+    if (row.key !== 'amount' || !value) return value;
+    const state = metadata[ids[index]];
+    // Stored monetary values may carry their own currency, such as "EUR12.50".
+    const [, prefix, amount] = value.match(/^([A-Z]{3})\s*(.+)$/) ?? [null, null, value];
+    const currency = prefix ?? (state?.status === 'ready' ? documentCurrency(state.core) : null);
+    return formatDocumentCurrency(amount, currency, defaultCurrency) ?? value;
+  };
+
   const renderCell = (row: ComparisonRow, cell: ComparisonCell, index: number) => {
     if (cell.state) return <span className="text-muted">{cell.state === 'loading' ? 'Loading…' : 'Unavailable'}</span>;
     if (!cell.text) return <span className="text-muted">—</span>;
+    if (row.key === 'title') return <>{cell.text}<span className="document-comparison-tag">Saved</span></>;
     if (!row.field) return cell.text;
     const key = `${ids[index]}:${row.field}`;
     if (!cell.saved) {
       const wasCorrected = corrected(index, row.field);
-      return <>{cell.text}<span className="document-comparison-tag unsaved">Not saved</span>
+      return <>{display(row, cell.text, index)}<span className="document-comparison-tag unsaved">Not saved</span>
         <label className="document-comparison-choice">
           <input type="checkbox" checked={picks[key] ?? !wasCorrected} aria-label={`Save ${row.label} to document ${ids[index]}`}
             onChange={(event) => setPicks((current) => ({ ...current, [key]: event.target.checked }))} />
           {wasCorrected ? 'save (a person cleared this)' : 'save'}
         </label></>;
     }
-    return <>{cell.saved}<span className="document-comparison-tag">Saved</span>
-      {cell.conflict ? <span className="document-comparison-conflict">Page reads {cell.page}
+    return <>{display(row, cell.saved, index)}<span className="document-comparison-tag">Saved</span>
+      {cell.conflict ? <span className="document-comparison-conflict">Page reads {display(row, cell.page, index)}
         {corrected(index, row.field) ? ' · the saved value was set by a person' : ''}
         {([false, true] as const).map((replace) => <label key={String(replace)} className="document-comparison-choice">
           <input type="radio" name={`conflict-${key}`} checked={Boolean(replacements[key]) === replace}
