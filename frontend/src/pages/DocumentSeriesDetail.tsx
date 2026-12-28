@@ -956,7 +956,7 @@ export default function DocumentSeriesDetail() {
                           row?.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
                         }}>
                         <strong>{month}</strong><span>{periodStatusLabel(period, series.migration_review_required === true, acquisitionSource)}</span>
-                        {reviewSummary ? <span className="series-timeline-marker-review">{reviewSummary}</span> : null}
+                        {reviewSummary ? <span className={`series-timeline-marker-review${candidateCount > 1 ? ' series-timeline-marker-review--multiple' : ''}`}>{reviewSummary}</span> : null}
                       </button>
                     </li>;
                   })}
