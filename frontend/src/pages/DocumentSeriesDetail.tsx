@@ -441,7 +441,7 @@ export default function DocumentSeriesDetail() {
   const [detailPeriod, setDetailPeriod] = useState<CoveragePeriodReview | null>(null);
   const [reviewDocument, setReviewDocument] = useState<{ document: SourceDocument; period?: { id: string; key: string } } | null>(null);
   const [selectedPeriodId, setSelectedPeriodId] = useState<string | null>(null);
-  const [comparison, setComparison] = useState<{ current: number; other: number; currentLabel?: string } | null>(null);
+  const [comparison, setComparison] = useState<{ current: number; other: number; currentLabel?: string; periodId?: string; periodKey?: string; suggestionIds?: number[] } | null>(null);
   const [correctionPreview, setCorrectionPreview] = useState<CorrectionPreview | null>(null);
   const correctionPreviewRef = useRef<HTMLElement>(null);
   const [offerTitleReview, setOfferTitleReview] = useState(false);
@@ -1039,7 +1039,7 @@ export default function DocumentSeriesDetail() {
                             <DocumentTags document={document} tags={catalogTags} />
                           </div>
                           <div className="series-document-actions">{documentActions(document.id, document.title)}
-                            {baselineId != null && baselineId !== document.id ? <Button size="sm" onClick={() => setComparison({ current: baselineId, other: document.id, currentLabel: 'Period document' })}>Compare with #{baselineId}</Button> : null}
+                            {baselineId != null && baselineId !== document.id ? <Button size="sm" onClick={() => setComparison({ current: baselineId, other: document.id, currentLabel: 'Period document', periodId: period.id, periodKey: period.period_key, suggestionIds: suggestedMembers.map((item) => item.document.id) })}>Compare with #{baselineId}</Button> : null}
                             <Button variant="primary" size="sm" aria-label={`Review suggestion for ${document.title}, document ${document.id}`}
                             onClick={() => setReviewDocument({ document, period: { id: period.id, key: period.period_key } })}>Review match</Button></div>
                         </article>)}
@@ -1055,10 +1055,10 @@ export default function DocumentSeriesDetail() {
                       </div>
                       <div className="series-period-actions">
                         {comparisonBase != null && comparisonOther != null ? <Button size="sm" onClick={() => setComparison({
-                          current: comparisonBase, other: comparisonOther, currentLabel: period.fulfilled_document_id == null ? 'Associated' : undefined,
+                          current: comparisonBase, other: comparisonOther, currentLabel: period.fulfilled_document_id == null ? 'Associated' : undefined, periodId: period.id, periodKey: period.period_key,
                         })}>Compare documents</Button> : null}
                         {comparisonBase != null && potentialId != null && potentialId !== comparisonBase
-                          ? <Button size="sm" aria-label="Compare potential with current" onClick={() => setComparison({ current: comparisonBase, other: potentialId })}>Compare with potential</Button> : null}
+                          ? <Button size="sm" aria-label="Compare potential with current" onClick={() => setComparison({ current: comparisonBase, other: potentialId, periodId: period.id, periodKey: period.period_key })}>Compare with potential</Button> : null}
                         <Button size="sm" aria-label={`Inspect period ${period.period_key}`} onClick={() => setDetailPeriod(period)}>Inspect period</Button>
                       </div>
                     </li>;
@@ -1228,7 +1228,7 @@ export default function DocumentSeriesDetail() {
         documentsLoading={documentsLoading} documentsFailed={documentsError !== null} members={memberDocuments}
         suggestions={dateSuggestions.filter((item) => item.month === detailPeriod.period_key).map((item) => item.document)}
         onClose={() => setDetailPeriod(null)} onPreview={(sourceDocument) => { setDetailPeriod(null); setPreview(sourceDocument); }}
-        onCompare={(current, other) => { setDetailPeriod(null); setComparison({ current, other }); }}
+        onCompare={(current, other) => { setDetailPeriod(null); setComparison({ current, other, periodId: detailPeriod.id, periodKey: detailPeriod.period_key, suggestionIds: dateSuggestions.filter((item) => item.month === detailPeriod.period_key).map((item) => item.document.id) }); }}
         onAssign={(document, period) => { setDetailPeriod(null); setReviewDocument({ document, period: { id: period.id, key: period.period_key } }); }}
         onChanged={(notice) => { setDetailPeriod(null); setToast(notice); setPeriodRevision((value) => value + 1); }} /> : null}
       {reviewDocument ? <MemberPeriodDialog key={`${reviewDocument.document.id}:${reviewDocument.period?.id ?? ''}`} document={reviewDocument.document} documents={documents} seriesId={seriesId} period={reviewDocument.period}
@@ -1239,10 +1239,25 @@ export default function DocumentSeriesDetail() {
         onClose={() => setReviewDocument(null)}
         onConfirmed={() => { setReviewDocument(null); setToast('Period match confirmed.'); setPeriodRevision((value) => value + 1); }}
         onDismissed={() => { setReviewDocument(null); setToast('Period suggestion dismissed. The document remains in the series.'); setPeriodRevision((value) => value + 1); }}
-        onCompare={(otherId, periodKey) => setComparison({ current: reviewDocument.document.id, other: otherId, currentLabel: `Reviewing ${periodKey}` })} /> : null}
+        onCompare={(otherId, periodKey) => {
+          setComparison({ current: reviewDocument.document.id, other: otherId, currentLabel: `Reviewing ${periodKey}`, periodId: periods?.find((period) => period.period_key === periodKey)?.id, periodKey, suggestionIds: dateSuggestions.filter((item) => item.month === periodKey).map((item) => item.document.id) });
+          setReviewDocument(null);
+        }} /> : null}
       {preview ? <SourceDocumentInspector document={preview} documents={documents}
         onChange={setPreview} onClose={() => setPreview(null)} /> : null}
-      {comparison ? <DocumentComparisonDialog documentId={comparison.current} otherId={comparison.other} currentLabel={comparison.currentLabel} onClose={() => setComparison(null)} /> : null}
+      {comparison ? <DocumentComparisonDialog documentId={comparison.current} otherId={comparison.other} currentLabel={comparison.currentLabel}
+        periodKey={comparison.periodKey} suggestionIds={comparison.suggestionIds} reviewableIds={series.document_ids}
+        onDismissSuggestion={comparison.periodKey ? async (id) => {
+          await endpoints.documentSources.dismissPeriodSuggestion(seriesId, id, comparison.periodKey!);
+          setPeriodRevision((value) => value + 1);
+        } : undefined}
+        onReviewPeriod={comparison.periodId && comparison.periodKey ? (id) => {
+          const document = documents.find((item) => item.id === id);
+          if (!document || !series.document_ids.includes(id)) return;
+          setComparison(null);
+          setReviewDocument({ document, period: { id: comparison.periodId!, key: comparison.periodKey! } });
+        } : undefined}
+        onClose={() => setComparison(null)} /> : null}
     </main>
   );
 }

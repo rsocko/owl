@@ -759,6 +759,26 @@
   gap: 1rem;
 }
 
+.document-comparison-page-count {
+  display: inline-block;
+  margin-left: .5rem;
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.document-comparison-page-count.different {
+  padding: .1rem .35rem;
+  border-radius: var(--radius-sm);
+  background: var(--accent-bg);
+}
+
+.document-comparison-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: .5rem;
+  margin-bottom: .5rem;
+}
+
 .document-comparison-preview {
   min-width: 0;
   height: 55vh;
@@ -786,6 +806,16 @@
   border-bottom: 1px solid var(--border);
   text-align: left;
   overflow-wrap: anywhere;
+}
+
+.document-comparison-metadata td.document-comparison-different {
+  background: var(--accent-bg);
+}
+
+.document-comparison-difference-label {
+  display: block;
+  font-size: 14px;
+  font-weight: 600;
 }
 
 @media (max-width: 640px) {

@@ -12,6 +12,7 @@ Endpoints:
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import json
 import logging
@@ -111,6 +112,21 @@ class CheckSingleRequest(BaseModel):
         gt=0,
         description="ID of the document to check for duplicates",
     )
+
+
+class ComparisonSettingsRequest(BaseModel):
+    auto_analyze: bool
+
+
+class CompareDocumentsRequest(BaseModel):
+    first_id: int = Field(gt=0)
+    second_id: int = Field(gt=0)
+
+    @model_validator(mode="after")
+    def distinct_documents(self) -> CompareDocumentsRequest:
+        if self.first_id == self.second_id:
+            raise ValueError("Choose two different documents.")
+        return self
 
 
 class RelationshipScanScope(BaseModel):
@@ -246,6 +262,71 @@ async def update_duplicate_settings(body: DuplicateSettingsRequest) -> dict[str,
     """Update duplicate detection settings."""
     set_triage_setting("duplicate_auto_detect", "true" if body.auto_detect_enabled else "false")
     return {"auto_detect_enabled": body.auto_detect_enabled}
+
+
+@router.get("/comparison/settings")
+async def get_comparison_settings() -> dict[str, bool]:
+    return {"auto_analyze": get_triage_setting("comparison_auto_analyze", "false") == "true"}
+
+
+@router.put("/comparison/settings")
+async def update_comparison_settings(body: ComparisonSettingsRequest) -> dict[str, bool]:
+    set_triage_setting("comparison_auto_analyze", "true" if body.auto_analyze else "false")
+    return {"auto_analyze": body.auto_analyze}
+
+
+@router.get("/comparison/checksum")
+async def compare_checksums(request: Request, first_id: int, second_id: int) -> dict[str, str]:
+    if first_id <= 0 or second_id <= 0 or first_id == second_id:
+        raise HTTPException(status_code=422, detail={"message": "Choose two different documents."})
+    client = make_paperless_client(request, timeout=60.0)
+    try:
+        first = await client.get_document(first_id)
+        second = await client.get_document(second_id)
+        first_checksum, second_checksum = first.get("checksum"), second.get("checksum")
+        status = "unavailable"
+        if isinstance(first_checksum, str) and first_checksum.strip() and isinstance(second_checksum, str) and second_checksum.strip():
+            status = "same" if first_checksum == second_checksum else "different"
+        return {"status": status}
+    finally:
+        await client.aclose()
+
+
+@router.get("/comparison/documents/{document_id}/page-count")
+async def comparison_page_count(request: Request, document_id: int) -> dict[str, int]:
+    from doc_intelligence_hub.modules.triage.document_comparison import preview_page_count
+
+    if document_id <= 0:
+        raise HTTPException(status_code=422, detail={"message": "Invalid document ID."})
+    client = make_paperless_client(request, timeout=60.0)
+    try:
+        preview, _ = await client.get_document_preview(document_id)
+        try:
+            count = await asyncio.to_thread(preview_page_count, preview)
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail={"message": str(exc)}) from exc
+        return {"page_count": count}
+    finally:
+        await client.aclose()
+
+
+@router.post("/comparison/analyze")
+async def analyze_comparison(request: Request, body: CompareDocumentsRequest) -> dict[str, Any]:
+    from doc_intelligence_hub.modules.triage.document_comparison import MAX_PAGES, compare_previews
+
+    client = make_paperless_client(request, timeout=60.0)
+    try:
+        first, _ = await client.get_document_preview(body.first_id)
+        second, _ = await client.get_document_preview(body.second_id)
+        try:
+            result, page_counts = await compare_previews(first, second)
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail={"message": str(exc)}) from exc
+        except RuntimeError as exc:
+            raise HTTPException(status_code=502, detail={"message": str(exc)}) from exc
+        return {"result": result.model_dump(), "page_counts": page_counts, "page_limit": MAX_PAGES}
+    finally:
+        await client.aclose()
 
 
 @router.post("/scan")

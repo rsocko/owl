@@ -57,8 +57,12 @@ vi.mock('../components/document-workspace/DocumentPreviewPane', () => ({
   default: ({ title, previewUrl }: { title: string; previewUrl: string }) => <iframe title={`Preview of ${title}`} src={previewUrl.split('#')[0]} />,
 }));
 vi.mock('../components/document-workspace/DocumentComparisonDialog', () => ({
-  default: ({ documentId, otherId, onClose }: { documentId: number; otherId: number; onClose: () => void }) =>
-    <div role="dialog">Comparing {documentId} with {otherId}<button onClick={onClose}>Close comparison</button></div>,
+  default: ({ documentId, otherId, onClose, suggestionIds, onDismissSuggestion }: {
+    documentId: number; otherId: number; onClose: () => void;
+    suggestionIds?: number[]; onDismissSuggestion?: (id: number) => Promise<void>;
+  }) => <div role="dialog">Comparing {documentId} with {otherId}<button onClick={onClose}>Close comparison</button>
+    {suggestionIds?.includes(otherId) && onDismissSuggestion ? <button onClick={() => void onDismissSuggestion(otherId)}>Not in this period</button> : null}
+  </div>,
 }));
 
 function setNamingSchedule(schedule: object, migrationReviewRequired = false) {
@@ -712,8 +716,10 @@ describe('DocumentSeriesDetail', () => {
     expect(within(rows).getByText('Compared with #1: Different document dates · Same amount · Same type')).toBeInTheDocument();
     fireEvent.click(within(rows).getByRole('button', { name: 'Compare with #1' }));
     expect(screen.getByRole('dialog')).toHaveTextContent('Comparing 1 with 2');
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Not in this period' })); });
+    await waitFor(() => expect(mocks.dismissPeriodSuggestion).toHaveBeenCalledWith('series-a', 2, '2026-01'));
     fireEvent.click(screen.getByRole('button', { name: 'Close comparison' }));
-    fireEvent.click(within(rows).getByRole('button', { name: 'Inspect period 2026-01' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Inspect period 2026-01' }));
     const dialog = screen.getByRole('dialog', { name: 'Period 2026-01' });
     expect(within(dialog).getByText(/similarities do not establish duplicates/)).toBeInTheDocument();
     expect(within(dialog).getByRole('button', { name: 'Review suggestion for Second invoice, document 2' })).toHaveTextContent('Review match');
