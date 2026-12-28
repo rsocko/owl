@@ -4,6 +4,7 @@ import { CheckCircle2, FileText } from 'lucide-react';
 import DocumentActionsPanel, { type PaymentDismissalUndo } from '../components/DocumentActionsPanel';
 import DocumentViewerModal from '../components/DocumentViewerModal';
 import SeriesTitlePreview from '../components/SeriesTitlePreview';
+import LoadingSkeleton from '../components/LoadingSkeleton';
 import { endpoints } from '../lib/api';
 import { documentActionMutation, type DocumentAction, type DocumentActionDraft, type DocumentActionStatus } from '../lib/documentActions';
 import { seriesScheduleViews, type DocumentSeries } from '../lib/documentSources';
@@ -243,7 +244,7 @@ export default function MobileTriage() {
           </section>
         ) : item?.kind === 'review' ? (
           <ReviewCard item={item.review} onPreview={setPreview} onHandled={(text) => handled(item.key, text)} />
-        ) : scope === 'all' && (inboxLoading || reviewsLoading) ? <p role="status">Loading review items…</p> : !loading && data ? (
+        ) : loading || (scope === 'all' && (inboxLoading || reviewsLoading)) ? <LoadingSkeleton label={loading ? 'Loading review queue…' : 'Loading review items…'} variant="detail" rows={2} /> : data ? (
           <section className="mobile-triage-empty"><CheckCircle2 size={28} /><h2>Nothing ready</h2><p>{skipped.size ? 'Skipped cards are set aside for this session.' : scope === 'ready' ? 'No stored evidence is available for review right now.' : 'No cards are available in this view.'}</p>{scope === 'ready' ? <button type="button" onClick={() => setScope('all')}>View all items</button> : null}</section>
         ) : null}
         {item ? <button className="mobile-triage-skip" type="button" disabled={locked || dirty} onClick={() => { setSkipped((current) => new Set(current).add(item.key)); setTitleReviewSeriesId(null); setNotice('Skipped for this session.'); }}>Skip for now</button> : null}

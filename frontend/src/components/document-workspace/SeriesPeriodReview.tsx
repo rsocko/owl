@@ -440,6 +440,13 @@ export default function SeriesPeriodReview({ documentId, documentDate, sourceDoc
     {!date ? <p>No valid document date is available; showing periods near today without a date-based suggestion.</p> : null}
     {periods?.length === 0 ? <p>No monitored periods are available in this date range.</p> : null}
     {periods?.length ? <>
+      {isMember ? <p className="period-next-step" aria-live="polite"><strong>Next:</strong>{' '}
+        {!selected ? 'Choose a period below.'
+          : otherDocuments.length > 0 && primaryId === null ? 'Choose the primary document below.'
+            : reviewLoading ? 'Loading checks before confirmation.'
+              : currentReviews ? 'Review any conflicts, then confirm the period match below.'
+                : 'Review the period evidence below.'}
+      </p> : null}
       {assignedPeriod ? <p>This document is assigned to {assignedPeriod.period_key} for this schedule.</p>
         : pendingPeriod ? <p>This document has an unverified proposal for {pendingPeriod.period_key}.</p>
           : null}
@@ -488,7 +495,7 @@ export default function SeriesPeriodReview({ documentId, documentDate, sourceDoc
       </fieldset>
       {otherDocuments.length > 0 && selected ? <fieldset disabled={saving || metadataBusy}>
         <legend>Choose the primary document for this period</legend>
-        <p>Both this document and the existing documents will stay assigned. Choose which is primary; this does not decide whether they are duplicates.</p>
+        <p>Both this document and the existing documents will stay assigned. Choose which is primary; this does not decide whether they are duplicates. For an updated invoice, select the newer document only if it should be the main evidence for this period.</p>
         {otherDocuments.map((id) => <div key={id}>
           <label className="intake-primary-choice"><input type="radio" name={`primary-${selectedId}`} checked={primaryId === id}
             aria-label={`${id === existingPrimary ? 'Keep' : 'Make'} document #${id} ${id === existingPrimary ? 'as primary' : 'primary'}`}

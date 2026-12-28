@@ -59,8 +59,8 @@ export default function SeriesList() {
       <div><h1>Series</h1><p>Browse series and their coverage. A series may have no schedule.</p></div>
       <div className="correspondents-links"><Link to="/needs-review">Needs Review</Link><Link to="/correspondents-home">Correspondents</Link><Link to="/coverage">Document Coverage</Link></div>
     </header>
-    <Status data={data} loading={loading} error={error} coverageError={coverageError} retry={retry} />
-    {assignments.loading ? <p role="status">Loading member assignment history…</p> : null}
+    <Status data={data} loading={loading} error={error} coverageError={coverageError} retry={retry} loadingLabel="Loading series and coverage…" />
+    {!loading && assignments.loading ? <p role="status">Loading member assignment history…</p> : null}
     {assignments.error || incompleteAssignments ? <div className="correspondents-notice" role="alert">
       Member period reviews are incomplete: {assignments.error ?? 'Some series or members were missing from assignment history.'}
       {' '}<Button size="sm" onClick={assignments.retry}>Retry assignment history</Button>

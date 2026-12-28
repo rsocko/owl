@@ -715,6 +715,8 @@ describe('Correspondent workspace', () => {
     const activity = screen.getByRole('region', { name: 'Latest activity' });
     expect(within(screen.getByRole('region', { name: 'Recent documents' })).getByText('Loading recent documents…')).toBeInTheDocument();
     expect(within(activity).getByText('Loading action and payment evidence…')).toBeInTheDocument();
+    expect(within(screen.getByRole('region', { name: 'Recent documents' })).getByRole('status', { name: 'Loading recent documents…' }).querySelector('.skeleton-line')).toBeInTheDocument();
+    expect(within(activity).getByRole('status', { name: 'Loading action and payment evidence…' }).querySelector('.skeleton-line')).toBeInTheDocument();
     expect(within(activity).queryByText('First source action')).not.toBeInTheDocument();
     expect(within(activity).queryByText('View First source document')).not.toBeInTheDocument();
   });

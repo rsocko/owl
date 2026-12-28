@@ -39,6 +39,14 @@ beforeEach(() => {
 });
 
 describe('Series settings', () => {
+  it('shows a form skeleton while settings load', async () => {
+    renderPage();
+    const loading = screen.getByRole('status', { name: 'Loading series settings…' });
+    expect(loading.querySelector('.loading-skeleton-input')).toBeInTheDocument();
+    expect(await screen.findByRole('heading', { name: 'Checking' })).toBeInTheDocument();
+    expect(screen.queryByRole('status', { name: 'Loading series settings…' })).not.toBeInTheDocument();
+  });
+
   it('keeps schedule settings available when document history cannot be loaded', async () => {
     vi.mocked(endpoints.documentSources.documents).mockRejectedValue(new Error('Offline'));
     renderPage();
