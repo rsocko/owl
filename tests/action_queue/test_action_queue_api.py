@@ -161,9 +161,12 @@ class TestListActions:
             setup = client.post("/api/queue/metadata/schema/setup")
             assert setup.status_code == 200
             assert setup.json()["status"] == "ready"
-            assert next(
-                field for field in setup.json()["fields"] if field["key"] == end_key.value
-            )["status"] == "ready"
+            assert (
+                next(field for field in setup.json()["fields"] if field["key"] == end_key.value)[
+                    "status"
+                ]
+                == "ready"
+            )
             paperless.create_custom_field.assert_awaited_once_with(
                 {"name": "Date of Service End", "data_type": "date"}
             )
