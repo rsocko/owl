@@ -1619,6 +1619,7 @@ export default function DocumentRelationshipsPanel({
                 </div> : null}
                 {currentSeries ? <SeriesPeriodReview key={`${currentSeries.id}-${document.id}`} documentId={document.id}
                   documentDate={document.document_date || document.created} seriesId={currentSeries.id}
+                  priorMonthOnFirst={currentSeries.kind === 'statement' && currentSeries.schedule?.cadence?.frequency === 'monthly'}
                   quarterlyDateSuggestion={currentSeries.schedule?.cadence?.frequency === 'quarterly' && !!currentSeries.schedule.cadence.anchor && !currentSeries.schedule.calendar_rule && !currentSeries.schedule_review_required}
                   onCheckDuplicates={() => void checkDuplicates()} onCompare={(id, period) => setComparisonDocument({ id, period })} /> : null}
                 {recentSeriesLoading ? <p className="intake-series-note" role="status">Loading recent series documents…</p> : recentSeriesError ? (
@@ -1668,6 +1669,7 @@ export default function DocumentRelationshipsPanel({
                 </div>
                 <SeriesPeriodReview key={`${series.id}-${document.id}`} documentId={document.id}
                   documentDate={document.document_date || document.created} seriesId={series.id} isMember={false}
+                  priorMonthOnFirst={series.kind === 'statement' && series.schedule?.cadence?.frequency === 'monthly'}
                   quarterlyDateSuggestion={series.schedule?.cadence?.frequency === 'quarterly' && !!series.schedule.cadence.anchor && !series.schedule.calendar_rule && !series.schedule_review_required}
                   onCheckDuplicates={() => void checkDuplicates()} onCompare={(id, period) => setComparisonDocument({ id, period })} />
               </div>;
