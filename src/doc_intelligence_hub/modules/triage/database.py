@@ -375,6 +375,7 @@ def _naming_deployment_filter(deployment: str | None):
 def list_queue_items(
     *,
     item_type: str | None = None,
+    action_type: str | None = None,
     status: str | None = None,
     search: str | None = None,
     ocr_review_status: str | None = None,
@@ -392,6 +393,11 @@ def list_queue_items(
 
         if item_type:
             query = query.filter(TriageQueueItem.item_type == item_type)
+        if action_type:
+            query = query.filter(
+                TriageQueueItem.item_type == "action_classification",
+                TriageQueueItem.metadata_json.like(f'%"action_type": "{action_type}"%'),
+            )
         if status:
             query = query.filter(TriageQueueItem.status == status)
         else:
@@ -601,6 +607,7 @@ def get_queue_stats(*, naming_deployment: Any = _ALL_NAMING_DEPLOYMENTS) -> dict
 def count_queue_items(
     *,
     item_type: str | None = None,
+    action_type: str | None = None,
     status: str = "pending",
     search: str | None = None,
     ocr_review_status: str | None = None,
@@ -616,6 +623,11 @@ def count_queue_items(
             query = query.filter(_naming_deployment_filter(naming_deployment))
         if item_type is not None:
             query = query.filter(TriageQueueItem.item_type == item_type)
+        if action_type:
+            query = query.filter(
+                TriageQueueItem.item_type == "action_classification",
+                TriageQueueItem.metadata_json.like(f'%"action_type": "{action_type}"%'),
+            )
         if search:
             needle = f"%{search.strip()}%"
             query = query.filter(

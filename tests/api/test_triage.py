@@ -127,6 +127,15 @@ class TestTriageQueueList:
         assert resp.status_code == 200
         assert resp.json()["count"] == 0
 
+    def test_filter_action_classification_by_action_subtype(self, client, action_review):
+        resp = client.get(
+            "/api/triage/queue?type=action_classification&action_type=RESPOND"
+        )
+        assert resp.status_code == 200
+        assert resp.json()["count"] == 1
+        assert resp.json()["items"][0]["item_type"] == "action_classification"
+        assert resp.json()["items"][0]["metadata"]["action_type"] == "RESPOND"
+
     def test_invalid_type_returns_400(self, client):
         resp = client.get("/api/triage/queue?type=invalid_type")
         assert resp.status_code == 400

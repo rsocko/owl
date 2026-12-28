@@ -60,6 +60,7 @@ _VALID_ITEM_TYPES = {
 _VALID_STATUSES = {"pending", "deferred", "resolved", "dismissed"}
 _VALID_SORTS = {"priority", "created_at", "type"}
 _VALID_OCR_REVIEW_STATUSES = {"UNCERTAIN", "REVIEW_RECOMMENDED", "FAILED"}
+_VALID_ACTION_TYPES = {"PAY", "RESPOND", "SIGN", "SCHEDULE", "TASK", "REVIEW", "SHARE", "CANCEL", "RENEW", "DISPUTE"}
 
 # Orphan deferral period (days)
 _ORPHAN_DEFER_DAYS = 30
@@ -129,6 +130,8 @@ def _check_naming_visibility(item: dict[str, Any] | None, request: Request) -> N
 async def list_queue(
     request: Request,
     type: str | None = Query(default=None, description="Filter by item type"),
+    subtype: str | None = Query(default=None, description="Filter by item subtype"),
+    action_type: str | None = Query(default=None, description="Filter action classifications by action type"),
     status: str | None = Query(default=None, description="Filter by status"),
     search: str | None = Query(
         default=None, max_length=200, description="Search safe summary fields"
@@ -145,6 +148,28 @@ async def list_queue(
         raise HTTPException(
             status_code=400,
             detail=f"Invalid type '{type}'. Must be one of: {', '.join(sorted(_VALID_ITEM_TYPES))}",
+        )
+    effective_action_type = action_type or (
+        subtype
+        if subtype in _VALID_ACTION_TYPES
+        else None
+    )
+    effective_ocr_review_status = ocr_review_status or (
+        subtype
+        if type == "ocr_quality_review" and subtype in _VALID_OCR_REVIEW_STATUSES
+        else None
+    )
+    if subtype and effective_action_type is None and effective_ocr_review_status is None:
+        raise HTTPException(status_code=400, detail=f"Invalid subtype '{subtype}'.")
+    if effective_ocr_review_status and effective_ocr_review_status not in _VALID_OCR_REVIEW_STATUSES:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Invalid OCR review status '{effective_ocr_review_status}'.",
+        )
+    if effective_action_type and effective_action_type not in _VALID_ACTION_TYPES:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Invalid action type '{effective_action_type}'.",
         )
     if status and status not in _VALID_STATUSES:
         raise HTTPException(
@@ -168,9 +193,10 @@ async def list_queue(
     deployment = _naming_deployment(request)
     items = list_queue_items(
         item_type=type,
+        action_type=effective_action_type,
         status=status,
         search=search,
-        ocr_review_status=ocr_review_status,
+        ocr_review_status=effective_ocr_review_status,
         sort=sort,
         limit=limit,
         offset=offset,
@@ -179,9 +205,10 @@ async def list_queue(
     effective_status = status or "pending"
     total = count_queue_items(
         item_type=type,
+        action_type=effective_action_type,
         status=effective_status,
         search=search,
-        ocr_review_status=ocr_review_status,
+        ocr_review_status=effective_ocr_review_status,
         naming_deployment=deployment,
     )
     return {
