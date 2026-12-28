@@ -72,13 +72,14 @@
 .correspondents-directory .correspondents-status { color: color-mix(in srgb, var(--accent) 65%, var(--text)); }
 .correspondents-directory .correspondents-status.missing { color: color-mix(in srgb, var(--danger) 65%, var(--text)); }
 .correspondents-directory .correspondents-status:is(.review, .unverified, .due_soon) { background: var(--warning-bg); color: color-mix(in srgb, var(--warning) 45%, var(--text)); }
-.correspondents-directory-series .correspondents-series { display: grid; gap: .35rem; margin: 0; padding: .8rem 0; border-top: 1px solid var(--border); }
+.correspondents-directory-series .correspondents-series { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; column-gap: .75rem; row-gap: .15rem; margin: 0; padding: .45rem 0; border-top: 1px solid var(--border); }
 .correspondents-directory-series .correspondents-series:first-child { padding-top: 0; border-top: 0; }
 .correspondents-directory-series .correspondents-series:last-child { padding-bottom: 0; }
 .correspondents-series-name { font-weight: 700; font-size: .9rem; }
-.correspondents-directory-series .correspondents-series-health { margin: 0; }
-.correspondents-schedule-summary { list-style: none; padding: 0; margin: .15rem 0; color: var(--text-muted); line-height: 1.5; }
-.correspondents-schedule-link { justify-self: start; padding: .3rem 0; }
+.correspondents-directory-series .correspondents-series-health { grid-column: 2; grid-row: 1; justify-content: flex-end; margin: 0; }
+.correspondents-directory-series .correspondents-status { padding: .2rem .5rem; }
+.correspondents-schedule-summary { grid-column: 1; grid-row: 2; list-style: none; padding: 0; margin: 0; color: var(--text-muted); line-height: 1.35; }
+.correspondents-schedule-link { grid-column: 2; grid-row: 2; justify-self: end; padding: .1rem 0; white-space: nowrap; }
 .correspondents-directory-series .correspondents-standalone-label { margin: .8rem 0 .35rem; font-weight: 700; }
 .correspondents-evidence { font-size: .82rem; }
 .correspondents-evidence > span { display: none; font-weight: 700; }
@@ -88,6 +89,9 @@
   .correspondents-directory-heading { display: none; }
   .correspondents-directory-row { grid-template-columns: minmax(0, 1fr); gap: .9rem; border-top: 1px solid var(--border); }
   .correspondents-directory-row + .correspondents-directory-row { border-top: 0; }
+  .correspondents-directory-series .correspondents-series { grid-template-columns: minmax(0, 1fr); row-gap: .2rem; }
+  .correspondents-directory-series .correspondents-series-health { grid-column: 1; grid-row: auto; justify-content: flex-start; }
+  .correspondents-schedule-summary, .correspondents-schedule-link { grid-column: 1; grid-row: auto; justify-self: start; }
   .correspondents-evidence { padding-top: .75rem; border-top: 1px solid var(--border); }
   .correspondents-evidence > span { display: block; }
   .correspondents-toolbar label { min-width: min(12rem, 100%); max-width: 100%; }

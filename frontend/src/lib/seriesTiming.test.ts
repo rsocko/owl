@@ -1,5 +1,15 @@
 import { describe, expect, it } from 'vitest';
-import { quarterlyTimingExample, suggestSeriesTiming } from './seriesTiming';
+import { quarterlyTimingExample, recurringExpectedMonths, suggestSeriesTiming } from './seriesTiming';
+
+describe('recurringExpectedMonths', () => {
+  it('shows all months in the selected cycle regardless of the chosen anchor', () => {
+    expect(recurringExpectedMonths('quarterly', 12)).toBe('March, June, September, December');
+    expect(recurringExpectedMonths('semi_annual', 12)).toBe('June, December');
+    expect(recurringExpectedMonths('semi_annual', 1)).toBe('January, July');
+    expect(recurringExpectedMonths('annual', 11)).toBe('November');
+    expect(recurringExpectedMonths('quarterly', 0)).toBeNull();
+  });
+});
 
 describe('quarterlyTimingExample', () => {
   it('shows the Q3 window start for each quarterly cycle and accounts for delays', () => {

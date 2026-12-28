@@ -457,8 +457,10 @@ deployment. Selected documents must still belong to the source and cannot
 already belong to another reviewed series.
 
 Guided setup defaults quarterly schedules to the last month of each calendar quarter
-and lets the operator change the expected month. Six-month and annual schedules
-require an explicitly selected first due month. The setup API requires an anchor
+and six-month schedules to June and December. The operator can change these expected
+months; annual schedules require an explicit choice. These months set the expected
+window used in monitoring and document-date comparisons, not a payment due date
+or a covered-period mapping. The setup API requires an anchor
 for all three (`cadence.anchor = {version: 1, month: 1..12}`),
 and rejects monitored cadence policies with both cadence and expectation grace
 set (422). Unanchored
@@ -580,7 +582,7 @@ policy values or history are rewritten.
 
 Quarterly, six-month, and annual cadence anchors use the versioned
 `cadence.anchor = { "version": 1, "month": 1..12 }` contract. The month is the
-first due month; the cadence repeats every three, six, or twelve months, respectively,
+selected expected month; the cadence repeats every three, six, or twelve months, respectively,
 using `expected_day` in each period. Monthly cadences do not take an anchor.
 New anchored schedules retain the same period dates when the evaluation
 horizon changes.

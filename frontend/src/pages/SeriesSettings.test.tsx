@@ -264,7 +264,7 @@ describe('Series settings', () => {
     renderPage();
     const annual = (await screen.findByRole('heading', { name: 'Schedule settings' })).closest('form')!;
     expect(within(annual).getByText(/Needs schedule review/)).toBeInTheDocument();
-    expect(within(annual).getByLabelText('First due month')).toHaveValue('');
+    expect(within(annual).getByLabelText('One expected month')).toHaveValue('');
     fireEvent.change(within(annual).getByLabelText('Expected near day'), { target: { value: '20' } });
     expect(within(annual).getByText(/cannot currently verify document kind or covered period/i)).toBeInTheDocument();
     fireEvent.click(within(annual).getByLabelText('Require matching document kind'));
@@ -286,7 +286,7 @@ describe('Series settings', () => {
     renderPage();
     fireEvent.change(await screen.findByLabelText('Frequency'), { target: { value: 'quarterly' } });
     expect(screen.getByRole('button', { name: 'Save this schedule' })).toBeDisabled();
-    fireEvent.change(screen.getByLabelText('First due month'), { target: { value: '5' } });
+    fireEvent.change(screen.getByLabelText('One expected month'), { target: { value: '5' } });
     fireEvent.click(screen.getByRole('button', { name: 'Save this schedule' }));
     await waitFor(() => expect(endpoints.documentSources.updateSeriesSchedule).toHaveBeenCalledWith('series-1', {
       cadence: { ...first.cadence, frequency: 'quarterly', anchor: { version: 1, month: 5 } },
@@ -300,20 +300,20 @@ describe('Series settings', () => {
     }]);
     renderPage();
     expect(await screen.findByText(/expected window starts July 31, 2026/)).toBeInTheDocument();
-    fireEvent.change(screen.getByLabelText('First due month'), { target: { value: '3' } });
+    fireEvent.change(screen.getByLabelText('One expected month'), { target: { value: '3' } });
     expect(screen.getByText(/expected window starts September 30, 2026/)).toBeInTheDocument();
   });
 
-  it('saves a six-month schedule with a confirmed first due month', async () => {
+  it('saves a six-month schedule with a confirmed expected month', async () => {
     vi.mocked(endpoints.documentSources.updateSeriesSchedule).mockResolvedValue({
       ...series, schedule: { ...first, cadence: { ...first.cadence!, frequency: 'semi_annual', anchor: { version: 1, month: 11 } } },
       schedule_review_required: false,
     });
     renderPage();
     fireEvent.change(await screen.findByLabelText('Frequency'), { target: { value: 'semi_annual' } });
-    expect(screen.getByText(/repeat every six months/i)).toBeInTheDocument();
+    expect(screen.getByText(/Calendar half-years end in June and December/i)).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Save this schedule' })).toBeDisabled();
-    fireEvent.change(screen.getByLabelText('First due month'), { target: { value: '11' } });
+    fireEvent.change(screen.getByLabelText('One expected month'), { target: { value: '11' } });
     fireEvent.click(screen.getByRole('button', { name: 'Save this schedule' }));
     await waitFor(() => expect(endpoints.documentSources.updateSeriesSchedule).toHaveBeenCalledWith('series-1', {
       cadence: { ...first.cadence, frequency: 'semi_annual', anchor: { version: 1, month: 11 } },
@@ -327,7 +327,7 @@ describe('Series settings', () => {
     });
     renderPage();
     expect(await screen.findByText(/Needs schedule review/)).toBeInTheDocument();
-    fireEvent.change(screen.getByLabelText('First due month'), { target: { value: '11' } });
+    fireEvent.change(screen.getByLabelText('One expected month'), { target: { value: '11' } });
     fireEvent.click(screen.getByRole('button', { name: 'Save this schedule' }));
     await waitFor(() => expect(endpoints.documentSources.updateSeriesSchedule).toHaveBeenCalledWith('series-1', {
       cadence: { ...second.cadence, anchor: { version: 1, month: 11 } },
@@ -343,9 +343,9 @@ describe('Series settings', () => {
     renderPage();
     const frequency = await screen.findByLabelText('Frequency');
     fireEvent.change(frequency, { target: { value: 'quarterly' } });
-    expect(screen.getByLabelText('First due month')).toHaveValue('');
+    expect(screen.getByLabelText('One expected month')).toHaveValue('');
     fireEvent.change(frequency, { target: { value: 'annual' } });
-    expect(screen.getByLabelText('First due month')).toHaveValue('8');
+    expect(screen.getByLabelText('One expected month')).toHaveValue('8');
     expect(screen.getByRole('button', { name: 'Save this schedule' })).toBeDisabled();
   });
 
@@ -355,7 +355,7 @@ describe('Series settings', () => {
     ]);
     renderPage();
     expect(await screen.findByText(/legacy quarter rule is not used/i)).toBeInTheDocument();
-    expect(screen.queryByLabelText('First due month')).not.toBeInTheDocument();
+    expect(screen.queryByLabelText('One expected month')).not.toBeInTheDocument();
   });
 
   it('removes a legacy quarter rule only after selecting an explicit anchor', async () => {
@@ -367,7 +367,7 @@ describe('Series settings', () => {
     renderPage();
     fireEvent.click(await screen.findByRole('button', { name: 'Remove legacy quarter rule' }));
     expect(screen.getByRole('button', { name: 'Save this schedule' })).toBeDisabled();
-    fireEvent.change(screen.getByLabelText('First due month'), { target: { value: '4' } });
+    fireEvent.change(screen.getByLabelText('One expected month'), { target: { value: '4' } });
     fireEvent.click(screen.getByRole('button', { name: 'Save this schedule' }));
     await waitFor(() => expect(endpoints.documentSources.updateSeriesSchedule).toHaveBeenCalledWith('series-1', {
       calendar_rule: null, cadence: { ...second.cadence, anchor: { version: 1, month: 4 } },
@@ -384,6 +384,22 @@ describe('Series settings', () => {
       expectation_mode: 'recurring', monitoring_mode: 'none',
     })));
     expect(await screen.findByRole('heading', { name: 'Schedule settings' })).toBeInTheDocument();
+  });
+
+  it.each([
+    ['quarterly', '3', 'March, June, September, December'],
+    ['semi_annual', '6', 'June, December'],
+  ])('defaults new %s schedules to calendar period ends', async (frequency, anchor, months) => {
+    vi.mocked(endpoints.documentSources.series).mockResolvedValue([series]);
+    vi.mocked(endpoints.documentSources.createSeriesSchedule).mockResolvedValue({ ...series, schedule: first });
+    renderPage();
+    fireEvent.change(await screen.findByLabelText('Frequency'), { target: { value: frequency } });
+    expect(screen.getByLabelText('One expected month')).toHaveValue(anchor);
+    expect(screen.getByText(`Expected months: ${months}.`, { exact: false })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Create schedule' }));
+    await waitFor(() => expect(endpoints.documentSources.createSeriesSchedule).toHaveBeenCalledWith('series-1', expect.objectContaining({
+      cadence: expect.objectContaining({ frequency, anchor: { version: 1, month: Number(anchor) } }),
+    })));
   });
 
   it('creates a one-time schedule with an explicit due window', async () => {
