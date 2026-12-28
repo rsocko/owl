@@ -147,8 +147,8 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
 
 export const api = {
   get: <T,>(path: string, signal?: AbortSignal) => request<T>(path, { signal }),
-  post: <T,>(path: string, body?: unknown) =>
-    request<T>(path, { method: 'POST', body: body !== undefined ? JSON.stringify(body) : undefined }),
+  post: <T,>(path: string, body?: unknown, signal?: AbortSignal) =>
+    request<T>(path, { method: 'POST', body: body !== undefined ? JSON.stringify(body) : undefined, signal }),
   patch: <T,>(path: string, body?: unknown) =>
     request<T>(path, { method: 'PATCH', body: body !== undefined ? JSON.stringify(body) : undefined }),
   put: <T,>(path: string, body?: unknown) =>
@@ -778,6 +778,16 @@ export const endpoints = {
     paperlessSync: () => api.post('/api/triage/paperless-sync'),
   },
   duplicates: {
+    comparisonSettings: () => api.get<{ auto_analyze: boolean }>('/api/duplicates/comparison/settings'),
+    saveComparisonSettings: (auto_analyze: boolean) => api.put<{ auto_analyze: boolean }>('/api/duplicates/comparison/settings', { auto_analyze }),
+    compareChecksums: (first: number, second: number) => api.get<{ status: 'same' | 'different' | 'unavailable' }>(`/api/duplicates/comparison/checksum?first_id=${first}&second_id=${second}`),
+    comparisonPageCount: (id: number) => api.get<{ page_count: number }>(`/api/duplicates/comparison/documents/${id}/page-count`),
+    analyzeComparison: (first_id: number, second_id: number, signal: AbortSignal) =>
+      api.post<{
+        result: { assessment: 'possibly_same' | 'different' | 'uncertain'; explanation: string; first: { amount: string | null; date: string | null; description: string }; second: { amount: string | null; date: string | null; description: string } };
+        page_counts: number[];
+        page_limit: number;
+      }>('/api/duplicates/comparison/analyze', { first_id, second_id }, signal),
     list: (params?: string) => api.get(`/api/duplicates${params ? `?${params}` : ''}`),
     get: (id: string) => api.get(`/api/duplicates/${id}`),
     resolve: (id: string, body: { resolution: string; primary_doc_id?: number; relationship_type?: string }) =>

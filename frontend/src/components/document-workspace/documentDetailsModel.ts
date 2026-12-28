@@ -65,6 +65,7 @@ export interface IntakeCore {
     id: number;
     title: string;
     created?: string | null;
+    page_count?: number | null;
     modified: string;
     correspondent?: number | null;
     document_type?: number | null;
