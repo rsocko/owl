@@ -83,6 +83,28 @@ describe('BrowseDocumentDetail', () => {
     expect(screen.getByText('Edit action')).toBeInTheDocument();
   });
 
+  it('renders configured detail fields in groups', async () => {
+    vi.mocked(endpoints.documentViews.browseDocuments).mockResolvedValue({
+      results: [{
+        id: 42,
+        detail_fields_configured: true,
+        detail_fields: [
+          { label: 'Account number', value: '4821', group_id: 'account', group_name: 'Account' },
+          { label: 'New field', value: 'Value', group_id: 'other', group_name: 'Other fields' },
+        ],
+      }],
+      count: 1,
+      next_page: null,
+    });
+
+    openDocument();
+
+    expect(await screen.findByRole('heading', { name: 'Account' })).toBeInTheDocument();
+    expect(screen.getByText('Account number')).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: 'Other fields' })).toBeInTheDocument();
+    expect(screen.getByText('New field')).toBeInTheDocument();
+  });
+
   it('opens the related tab when following a period-review link', async () => {
     const router = createMemoryRouter([{
       path: '/document-views/:documentId', element: <WorkspaceNavigationProvider><BrowseDocumentDetail /></WorkspaceNavigationProvider>,

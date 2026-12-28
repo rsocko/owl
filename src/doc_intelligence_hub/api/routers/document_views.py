@@ -115,11 +115,47 @@ class BrowseFieldRule(BaseModel):
         return self
 
 
+class BrowseDetailFieldGroup(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    id: str = Field(min_length=1, max_length=80)
+    name: str = Field(min_length=1, max_length=120, pattern=r".*\S.*")
+    field_ids: list[Annotated[StrictInt, Field(gt=0)]] = Field(max_length=500)
+    visible: StrictBool = True
+
+    @model_validator(mode="after")
+    def unique_fields(self) -> BrowseDetailFieldGroup:
+        if len(set(self.field_ids)) != len(self.field_ids):
+            raise ValueError("Duplicate custom field ID in detail group")
+        return self
+
+
+class BrowseDetailFieldRule(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    subject_id: Annotated[StrictInt, Field(gt=0)]
+    groups: list[BrowseDetailFieldGroup] = Field(max_length=100)
+
+    @model_validator(mode="after")
+    def unique_groups_and_fields(self) -> BrowseDetailFieldRule:
+        if len({group.id for group in self.groups}) != len(self.groups):
+            raise ValueError("Duplicate detail group ID")
+        field_ids = [field_id for group in self.groups for field_id in group.field_ids]
+        if len(set(field_ids)) != len(field_ids):
+            raise ValueError("A custom field can belong to only one detail group")
+        return self
+
+
 class BrowseFieldSettings(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    document_types: list[BrowseFieldRule] = Field(max_length=1000)
-    saved_views: list[BrowseFieldRule] = Field(max_length=1000)
+    document_types: list[BrowseFieldRule] = Field(default_factory=list, max_length=1000)
+    saved_views: list[BrowseFieldRule] = Field(default_factory=list, max_length=1000)
+    detail_default: list[BrowseDetailFieldGroup] = Field(default_factory=list, max_length=100)
+    detail_default_configured: StrictBool = False
+    detail_document_types: list[BrowseDetailFieldRule] = Field(
+        default_factory=list, max_length=1000
+    )
 
     @model_validator(mode="after")
     def unique_subjects(self) -> BrowseFieldSettings:
@@ -128,6 +164,17 @@ class BrowseFieldSettings(BaseModel):
             for rules in (self.document_types, self.saved_views)
         ):
             raise ValueError("Duplicate display-field rule")
+        if len({group.id for group in self.detail_default}) != len(self.detail_default):
+            raise ValueError("Duplicate default detail group ID")
+        default_field_ids = [
+            field_id for group in self.detail_default for field_id in group.field_ids
+        ]
+        if len(set(default_field_ids)) != len(default_field_ids):
+            raise ValueError("A custom field can belong to only one default detail group")
+        if len({rule.subject_id for rule in self.detail_document_types}) != len(
+            self.detail_document_types
+        ):
+            raise ValueError("Duplicate detail-field rule")
         return self
 
 
@@ -800,6 +847,14 @@ async def browse_documents(
                 display_fields_by_view={
                     rule.subject_id: rule.field_ids for rule in field_settings.saved_views
                 },
+                detail_groups_by_type={
+                    rule.subject_id: [group.model_dump() for group in rule.groups]
+                    for rule in field_settings.detail_document_types
+                },
+                detail_default_groups=[
+                    group.model_dump() for group in field_settings.detail_default
+                ],
+                detail_default_configured=field_settings.detail_default_configured,
             )
         )
         if series is not None:

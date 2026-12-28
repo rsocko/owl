@@ -23,12 +23,21 @@ import '../styles/document-workspace-inbox.css';
 
 type Tab = 'details' | 'actions' | 'related' | 'investigation' | 'notes' | 'history' | 'ocr';
 type Navigation = { previous: boolean; next: boolean; onPrevious: () => void; onNext: () => void };
+type DetailField = { field_id?: number; label: string; value: string | number | boolean; group_id: string; group_name: string };
 type BrowsePage = {
   results: Array<{
     id: number;
     tags?: number[];
     display_fields_configured?: boolean;
     display_fields?: Array<{ label: string; value: string | number | boolean }>;
+    detail_fields_configured?: boolean;
+    detail_fields?: Array<{
+      field_id?: number;
+      label: string;
+      value: string | number | boolean;
+      group_id: string;
+      group_name: string;
+    }>;
   }>;
   next_page: number | null;
 };
@@ -235,6 +244,21 @@ export function BrowseDocument({ documentId, embedded = false, onDirtyChange, na
     && (!(paidTag || paidField) || field.label !== 'Due date')
     && (browseDocument?.display_fields_configured || field.label !== 'Check number'
       || /\b(?:check|cheque)\b/i.test(documentType?.name || '')));
+  const detailFields: DetailField[] = browseDocument?.detail_fields_configured
+    ? (browseDocument.detail_fields ?? []).filter((field) => !(paidTag && field.label === 'Paid')
+      && (!(paidTag || paidField) || field.label !== 'Due date'))
+    : visibleDisplayFields.map((field) => ({
+      ...field,
+      group_id: 'other',
+      group_name: 'Other fields',
+    }));
+  const detailGroups = [...new Map(detailFields.map((field) => [
+    field.group_id,
+    { id: field.group_id, name: field.group_name },
+  ])).values()].map((group) => ({
+    ...group,
+    fields: detailFields.filter((field) => field.group_id === group.id),
+  }));
   return <div className={`browse-document-detail${embedded ? ' browse-document-detail--embedded' : ''}`}>
     {dirty && controls ? <p role="status">Save or discard your changes before moving to another document.</p> : null}
     {message ? <p role="status">{message}</p> : null}
@@ -291,12 +315,15 @@ export function BrowseDocument({ documentId, embedded = false, onDirtyChange, na
       tabs={[{ key: 'details', label: 'Details' }, { key: 'actions', label: 'Actions' }, { key: 'related', label: 'Related' }, { key: 'investigation', label: 'Investigate' }, { key: 'notes', label: 'Notes' }, { key: 'history', label: 'History' }, ocrTab(ocr.assessment)]}
     >
       {tab === 'details' ? <>
-        {visibleDisplayFields.length || paidTag || paidField ? <section aria-label="Configured Paperless fields" className="browse-configured-fields">
+        {detailFields.length || paidTag || paidField ? <section aria-label="Configured Paperless fields" className="browse-configured-fields">
           <h2>Configured Paperless fields</h2>
-          {paidTag ? <p>PAID tag in Paperless</p> : paidField ? <p>Paid · Paperless field</p> : null}
-          <dl>{visibleDisplayFields.map((field) => <div key={`${field.label}-${String(field.value)}`}>
-            <dt>{field.label}</dt><dd>{String(field.value)}</dd>
-          </div>)}</dl>
+          {paidTag ? <p>PAID tag in Paperless</p> : !browseDocument?.detail_fields_configured && paidField ? <p>Paid · Paperless field</p> : null}
+          {detailGroups.map((group) => <section className="browse-configured-fields-group" key={group.id}>
+            <h3>{group.name}</h3>
+            <dl>{group.fields.map((field) => <div key={('field_id' in field ? field.field_id : undefined) ?? `${field.label}-${String(field.value)}`}>
+              <dt>{field.label}</dt><dd>{String(field.value)}</dd>
+            </div>)}</dl>
+          </section>)}
         </section> : null}
         <DocumentDetailsEditor documentId={documentId} onDirtyChange={setDetailsDirty}
           onSaved={() => void loadCore()} onSaveAndNext={controls ? () => setAdvanceAfterSave(true) : undefined}

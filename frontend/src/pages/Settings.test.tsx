@@ -142,13 +142,40 @@ describe('Action Queue settings', () => {
     fireEvent.change(await screen.findByLabelText('Configure'), { target: { value: 'saved_views' } });
     fireEvent.change(screen.getByRole('combobox', { name: 'Saved view' }), { target: { value: '7' } });
     fireEvent.click(screen.getByLabelText('Invoice number · string'));
-    fireEvent.click(screen.getByRole('button', { name: 'Save fields' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Save browse fields' }));
 
-    expect(await screen.findByText('Display fields saved.')).toBeInTheDocument();
+    expect(await screen.findByText('Browse fields saved.')).toBeInTheDocument();
     expect(endpoints.documentViews.saveFieldSettings).toHaveBeenCalledWith({
       document_types: [],
       saved_views: [{ subject_id: 7, field_ids: [3] }],
+      detail_default: [],
+      detail_default_configured: false,
+      detail_document_types: [],
     });
+  });
+
+  it('saves an ordered, type-specific detail group', async () => {
+    render(<Settings />);
+    fireEvent.click(await screen.findByRole('tab', { name: 'Detail layout' }));
+    fireEvent.change(screen.getByLabelText('Detail document type'), { target: { value: '11' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Add detail group' }));
+    fireEvent.change(screen.getByLabelText('Group name for New group'), { target: { value: 'Account' } });
+    fireEvent.change(screen.getByLabelText('Add field to Account'), { target: { value: '3' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save detail layout' }));
+
+    expect(await screen.findByText('Document-type detail layout saved.')).toBeInTheDocument();
+    expect(endpoints.documentViews.saveFieldSettings).toHaveBeenCalledWith(expect.objectContaining({
+      detail_default: [],
+      detail_default_configured: false,
+      detail_document_types: [{
+        subject_id: 11,
+        groups: [expect.objectContaining({
+          name: 'Account',
+          field_ids: [3],
+          visible: true,
+        })],
+      }],
+    }));
   });
 
   it('finds settings by their controls and links to the matching section', async () => {
