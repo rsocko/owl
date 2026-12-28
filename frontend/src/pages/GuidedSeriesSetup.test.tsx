@@ -127,6 +127,37 @@ describe('Guided series setup', () => {
     expect(mocks.setupSeries).not.toHaveBeenCalled();
   });
 
+  it('saves an account-scoped series with the selected relationship', async () => {
+    mocks.externalSignals.mockResolvedValue([reviewedAccount]);
+    renderSetup('?signal=account%2F1');
+    fireEvent.change(await screen.findByLabelText('What document do you expect?'), { target: { value: 'Checking' } });
+    expect(screen.getByText(/Each series created here will be linked to this account/)).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText('What should happen?'), { target: { value: 'none' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Continue without history' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Create series' }));
+    await waitFor(() => expect(mocks.setupSeries).toHaveBeenCalledWith(expect.objectContaining({
+      signal_id: 'account/1',
+      series: expect.objectContaining({ source_correspondent_id: 41 }),
+    })));
+    expect(await screen.findByText('Series saved')).toBeInTheDocument();
+  });
+
+  it('recovers an account setup after the saved series makes the account ineligible for a new setup', async () => {
+    sessionStorage.setItem('guided-series-request:41', JSON.stringify({
+      requestId: 'account-request',
+      body: { request_id: 'account-request', signal_id: 'account/1' },
+    }));
+    mocks.externalSignals.mockResolvedValue([{
+      ...reviewedAccount, relationship: { ...reviewedAccount.relationship, series_ids: ['new-series'] },
+    }]);
+    mocks.series.mockResolvedValue([{ id: 'new-series', source_correspondent_id: 41, name: 'Checking', document_ids: [] }]);
+    mocks.getSeriesSetup.mockResolvedValue({ series: { id: 'new-series' } });
+    renderSetup('?signal=account%2F1');
+    fireEvent.click(await screen.findByRole('button', { name: 'Check saved result' }));
+    expect(await screen.findByText('Series saved')).toBeInTheDocument();
+    expect(mocks.getSeriesSetup).toHaveBeenCalledWith('account-request');
+  });
+
   it.each([
     { active: false },
     { relationship: { ...reviewedAccount.relationship, source_correspondent_id: 42 } },
@@ -177,6 +208,7 @@ describe('Guided series setup', () => {
       }),
     })));
     expect(mocks.setupSeries.mock.calls[0][0].schedule.cadence).not.toHaveProperty('anchor');
+    expect(mocks.setupSeries.mock.calls[0][0]).not.toHaveProperty('signal_id');
     expect(await screen.findByText('Series saved')).toBeInTheDocument();
   });
 

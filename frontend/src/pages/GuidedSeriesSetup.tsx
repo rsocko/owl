@@ -132,11 +132,19 @@ function SeriesSetup({ sourceId, signalId }: { sourceId: number; signalId: strin
       if (!active) return;
       if (evidence) {
         const signal = evidence.find((item) => item.id === signalId);
-        if (!signal || nextSource.correspondent_id !== sourceId || !relationshipContext(signal, nextSource, nextSeries).canStart) {
+        let recoveringAccount = false;
+        try {
+          const stored = JSON.parse(sessionStorage.getItem(recoveryKey) ?? 'null') as { body?: { signal_id?: string } } | null;
+          recoveringAccount = stored?.body?.signal_id === signalId;
+        } catch {
+          // Older recovery records may contain only a request ID.
+        }
+        if ((!signal || nextSource.correspondent_id !== sourceId || !relationshipContext(signal, nextSource, nextSeries).canStart)
+          && !recoveringAccount) {
           setError('This Tyrion account is not available for series setup. Review the current relationship before continuing.');
           return;
         }
-        setAccount(signal);
+        setAccount(signal ?? null);
       }
       setSource(nextSource);
       setSeries(nextSeries);
@@ -281,6 +289,7 @@ function SeriesSetup({ sourceId, signalId }: { sourceId: number; signalId: strin
       series: { source_correspondent_id: sourceId, name: targetName, kind: targetKind, document_ids: targetDocuments },
       schedule: mode === 'none' ? null : policy,
       disposition: needsSourceConfirmation && enableSource ? 'expectations_configured' : null,
+      ...(signalId !== null ? { signal_id: signalId } : {}),
     };
     await submit(requestId, body, currentProposal && proposals ? { groups: proposals, groupId: currentProposal.id, selected, sourceActivated: Boolean(needsSourceConfirmation && enableSource) } : undefined);
   };
@@ -316,7 +325,7 @@ function SeriesSetup({ sourceId, signalId }: { sourceId: number; signalId: strin
       <Link to={correspondentTarget(sourceId)} className="guided-series-back">← Back to {source.current_name}</Link>
       <h1>Set up a series</h1>
       <p>Tell OWL what you expect, then review the documents that may belong together.</p>
-      {account ? <p className="guided-series-context">Tyrion account: <Link to={relationshipTarget(sourceId, account.id)}>{relationshipLabel(account)}</Link>. This is the account the documents describe, not the account used to pay.</p> : null}
+      {account ? <p className="guided-series-context">Tyrion account: <Link to={relationshipTarget(sourceId, account.id)}>{relationshipLabel(account)}</Link>. Each series created here will be linked to this account. This is the account the documents describe, not the account used to pay.</p> : null}
       <div className="guided-series-layout">
         <nav aria-label="Setup progress"><ol>{['Describe', 'Review matches', 'Confirm'].map((label, index) => (
           <li key={label} aria-current={(step === 3 ? 1 : step) === index ? 'step' : undefined}><span>{index + 1}</span> {label}</li>
