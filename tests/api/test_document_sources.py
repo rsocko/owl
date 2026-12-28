@@ -736,6 +736,8 @@ def test_guided_setup_rejects_unreliable_cadence(client, app, mock_paperless, tm
     assert client.post("/api/series/setup", json=body).status_code == 409
     body["schedule"]["cadence"] = {"frequency": "annual"}
     assert client.post("/api/series/setup", json=body).status_code == 409
+    body["schedule"]["cadence"] = {"frequency": "semi_annual"}
+    assert client.post("/api/series/setup", json=body).status_code == 409
     body["schedule"]["monitoring_mode"] = "none"
     assert client.post("/api/series/setup", json=body).status_code == 409
     body["schedule"]["cadence"] = {"frequency": "quarterly"}
@@ -753,7 +755,7 @@ def test_guided_setup_persists_explicit_quarterly_and_annual_anchors(
     _configure_database(app, tmp_path)
     mock_paperless.list_correspondents.return_value = [{"id": 42, "name": "Bank"}]
     client.post("/api/sources/sync")
-    for frequency, month in (("quarterly", 2), ("annual", 11)):
+    for frequency, month in (("quarterly", 2), ("semi_annual", 5), ("annual", 11)):
         body = {
             "request_id": f"anchor-{frequency}",
             "series": {"source_correspondent_id": 42, "name": frequency, "kind": "record"},

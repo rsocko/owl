@@ -121,7 +121,10 @@ that a document has no payment due.
 
 Adding a document to a series does not assign it to a period. On the Series
 page, use **Review unassigned members**, or inspect a period and choose a
-series member. For monthly statement schedules, OWL suggests the previous month
+series member. For a schedule every six months, select **Every 6 months** and
+choose the first due month; the schedule repeats six months later. Select each
+covered period manually for these schedules.
+For monthly statement schedules, OWL suggests the previous month
 when the document date is on the first; otherwise it suggests the calendar
 month. Other monthly series use the document's calendar month. For anchored
 quarterly schedules it suggests the calendar quarter containing the date. Quarterly labels

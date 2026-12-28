@@ -280,6 +280,21 @@ describe('Guided series setup', () => {
     expect(mocks.setupSeries.mock.calls[1][0]).toEqual(mocks.setupSeries.mock.calls[0][0]);
   });
 
+  it('creates a six-month schedule with an explicit due month', async () => {
+    renderSetup();
+    fireEvent.change(await screen.findByLabelText('What document do you expect?'), { target: { value: 'Statements' } });
+    fireEvent.change(screen.getByLabelText('How often?'), { target: { value: 'semi_annual' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Continue without history' }));
+    expect(screen.getByText(/repeats every six months/i)).toBeInTheDocument();
+    expect(screen.queryByText(/OWL can suggest the calendar quarter/i)).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Create series' })).toBeDisabled();
+    fireEvent.change(screen.getByLabelText('First due month'), { target: { value: '1' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Create series' }));
+    await waitFor(() => expect(mocks.setupSeries).toHaveBeenCalledWith(expect.objectContaining({
+      schedule: expect.objectContaining({ cadence: expect.objectContaining({ frequency: 'semi_annual', anchor: { version: 1, month: 1 } }) }),
+    })));
+  });
+
   it('recovers a previous uncertain save after reload without creating a duplicate', async () => {
     sessionStorage.setItem('guided-series-request:41', 'request-1');
     mocks.getSeriesSetup.mockResolvedValue({ series: { id: 'existing-result' } });

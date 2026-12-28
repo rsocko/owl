@@ -291,7 +291,7 @@ describe('DocumentCoverage', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'Review document' }));
     fireEvent.change(await screen.findByLabelText('Covered period starts'), { target: { value: '2025-01-01' } });
     fireEvent.change(screen.getByLabelText('Covered period ends'), { target: { value: '2025-12-31' } });
-    expect(screen.getByText(/Choose the period manually for quarterly or annual schedules/i)).toBeInTheDocument();
+    expect(screen.getByText(/Choose the period manually for quarterly, six-month, or annual schedules/i)).toBeInTheDocument();
     expect(screen.queryByText(/Suggested period:/i)).not.toBeInTheDocument();
     expect(mocks.reassign).not.toHaveBeenCalled();
   });

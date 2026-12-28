@@ -1,4 +1,4 @@
-export type TimingFrequency = 'monthly' | 'quarterly' | 'annual';
+export type TimingFrequency = 'monthly' | 'quarterly' | 'semi_annual' | 'annual';
 
 export type TimingEvidence = {
   created: string;
@@ -47,7 +47,9 @@ export function suggestSeriesTiming(
       ? `${date.year}-${date.month}`
       : frequency === 'quarterly'
         ? `${date.year}-${Math.floor((date.month - 1) / 3)}`
-        : `${date.year}`;
+        : frequency === 'semi_annual'
+          ? `${date.year}-${Math.floor((date.month - 1) / 6)}`
+          : `${date.year}`;
     const days = periods.get(period) ?? [];
     days.push(date.day);
     periods.set(period, days);

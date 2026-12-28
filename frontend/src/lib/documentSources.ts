@@ -236,7 +236,7 @@ export interface DocumentExpectation {
   covered_period_convention?: 'start_date' | 'end_date' | 'ask_me' | null;
   updated_at?: string;
   cadence?: {
-    frequency: 'monthly' | 'quarterly' | 'annual';
+    frequency: 'monthly' | 'quarterly' | 'semi_annual' | 'annual';
     expected_day?: number | null;
     availability_delay_days: number;
     grace_period_days: number;

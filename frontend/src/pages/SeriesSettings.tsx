@@ -165,7 +165,7 @@ function MigrationReview({ series, onSaved }: { series: DocumentSeries; onSaved:
 
 function CreateSchedule({ series, documents, onSaved }: { series: DocumentSeries; documents: SourceDocument[]; onSaved: (series: DocumentSeries) => void }) {
   const [mode, setMode] = useState<'recurring' | 'one_off' | 'irregular'>('recurring');
-  const [frequency, setFrequency] = useState<'monthly' | 'quarterly' | 'annual'>('monthly');
+  const [frequency, setFrequency] = useState<'monthly' | 'quarterly' | 'semi_annual' | 'annual'>('monthly');
   const [day, setDay] = useState('1');
   const [grace, setGrace] = useState('0');
   const [anchor, setAnchor] = useState('');
@@ -211,7 +211,7 @@ function CreateSchedule({ series, documents, onSaved }: { series: DocumentSeries
       </select></label>
       {mode === 'recurring' ? <>
         <label>Frequency<select value={frequency} onChange={(event) => setFrequency(event.target.value as typeof frequency)}>
-          <option value="monthly">Monthly</option><option value="quarterly">Quarterly</option><option value="annual">Annual</option>
+          <option value="monthly">Monthly</option><option value="quarterly">Quarterly</option><option value="semi_annual">Every 6 months</option><option value="annual">Annual</option>
         </select></label>
         <label>Expected near day<input type="number" min="1" max="31" required value={day} onChange={(event) => setDay(event.target.value)} /></label>
         <label>Schedule grace period (days)<input type="number" min="0" max="365" required value={grace} onChange={(event) => setGrace(event.target.value)} /></label>
@@ -463,7 +463,7 @@ function ScheduleEditor({ series, schedule, acquisitionSources, documents, onSav
                 }
                 update({ cadence: next });
               }}>
-                <option value="monthly">Monthly</option><option value="quarterly" disabled={specialCalendar && schedule.cadence?.frequency !== 'quarterly'}>Quarterly</option><option value="annual" disabled={specialCalendar && schedule.cadence?.frequency !== 'annual'}>Annual</option>
+                <option value="monthly">Monthly</option><option value="quarterly" disabled={specialCalendar && schedule.cadence?.frequency !== 'quarterly'}>Quarterly</option><option value="semi_annual" disabled={specialCalendar && schedule.cadence?.frequency !== 'semi_annual'}>Every 6 months</option><option value="annual" disabled={specialCalendar && schedule.cadence?.frequency !== 'annual'}>Annual</option>
               </select></label>
               <label>Expected near day<input type="number" min="1" max="31" value={cadence.expected_day ?? ''} onChange={(event) => update({ cadence: { ...cadence, expected_day: event.target.value === '' ? null : event.target.valueAsNumber } })} /></label>
               <label>Series start date<input type="date" max={cadence.end_date ?? undefined} value={cadence.start_date ?? ''} onChange={(event) => update({ cadence: { ...cadence, start_date: event.target.value || null } })} /></label>
@@ -515,7 +515,7 @@ function ScheduleEditor({ series, schedule, acquisitionSources, documents, onSav
             <Button type="button" onClick={() => update({ calendar_rule: null })}>Remove legacy quarter rule</Button>
           </p> : null}
           {needsAnchor && removedQuarterRule ? <p>Choose the first due month before saving.</p> : null}
-          {showAnchor ? <p>Due dates repeat every {cadence?.frequency === 'quarterly' ? 'three months' : 'year'} from the first due month. Unconfirmed legacy schedules retain their existing timing until you choose and save a month.</p> : null}
+          {showAnchor ? <p>Due dates repeat every {cadence?.frequency === 'quarterly' ? 'three months' : cadence?.frequency === 'semi_annual' ? 'six months' : 'year'} from the first due month. Unconfirmed legacy schedules retain their existing timing until you choose and save a month.</p> : null}
           {cadence && cadence.grace_period_days > 0 ? (
             <p>
               The stored cadence grace is {cadence.grace_period_days} days; the schedule grace is {draft.grace_period_days} days.

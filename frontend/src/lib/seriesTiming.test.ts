@@ -31,6 +31,14 @@ describe('suggestSeriesTiming', () => {
     ], 'annual')).toMatchObject({ expectedDay: 29, graceDays: 2, periodCount: 3 });
   });
 
+  it('counts six-month periods separately', () => {
+    expect(suggestSeriesTiming([
+      { created: '2025-02-15' },
+      { created: '2025-08-16' },
+      { created: '2026-02-15' },
+    ], 'semi_annual')).toMatchObject({ expectedDay: 15, graceDays: 1, periodCount: 3 });
+  });
+
   it('handles month-end and leap-day evidence without constructing invalid dates', () => {
     expect(suggestSeriesTiming([
       { created: '2024-02-29' },
