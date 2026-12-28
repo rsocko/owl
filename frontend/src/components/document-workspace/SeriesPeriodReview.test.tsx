@@ -98,6 +98,20 @@ it('suggests and dismisses the calendar quarter containing the document date wit
   expect(screen.queryByRole('button', { name: 'Dismiss 2026-Q1 suggestion' })).not.toBeInTheDocument();
 });
 
+it.each([
+  ['2026-Q1', 'Jan 1 – Mar 31'],
+  ['2026-S10', 'Oct 1 – Mar 31'],
+])('shows the covered date range beneath the selected period %s', async (periodKey, dateRange) => {
+  const period = {
+    id: 'selected', period_key: periodKey, series_name: 'Periodic statement',
+    due_start: '2026-02-01', due_end: '2026-02-15', state: 'missing', period_document_ids: [],
+  };
+  periods.mockResolvedValue([period]);
+  render(<SeriesPeriodReview documentId={1} documentDate="2026-02-10" seriesId="s1"
+    initialPeriodId="selected" initialPeriodKey={periodKey} onCompare={() => {}} />);
+  expect(await screen.findByText(dateRange)).toBeInTheDocument();
+});
+
 it('does not suggest an unavailable or review-required quarter', async () => {
   periods.mockResolvedValue([{ id: 'q1', period_key: '2026-Q1', series_name: 'Quarterly', due_end: '2026-02-15', state: 'missing', period_document_ids: [], schedule_review_required: true }]);
   render(<SeriesPeriodReview documentId={1} documentDate="2026-03-31" seriesId="s1" quarterlyDateSuggestion onCompare={() => {}} />);
