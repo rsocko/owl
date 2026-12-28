@@ -33,13 +33,13 @@ describe('suggestSeriesTiming', () => {
       { created: '2024-01-31' },
       { created: '2024-04-30' },
       { created: '2024-07-31' },
-    ], 'quarterly')).toMatchObject({ expectedDay: 31, graceDays: 0, periodCount: 3 });
+    ], 'quarterly')).toMatchObject({ expectedDay: 31, graceDays: 7, periodCount: 3 });
 
     expect(suggestSeriesTiming([
       { created: '2022-02-28' },
       { created: '2023-03-31' },
       { created: '2024-02-29' },
-    ], 'annual')).toMatchObject({ expectedDay: 29, graceDays: 2, periodCount: 3 });
+    ], 'annual')).toMatchObject({ expectedDay: 29, graceDays: 7, periodCount: 3 });
   });
 
   it('counts six-month periods separately', () => {
@@ -47,7 +47,7 @@ describe('suggestSeriesTiming', () => {
       { created: '2025-02-15' },
       { created: '2025-08-16' },
       { created: '2026-02-15' },
-    ], 'semi_annual')).toMatchObject({ expectedDay: 15, graceDays: 1, periodCount: 3 });
+    ], 'semi_annual')).toMatchObject({ expectedDay: 15, graceDays: 7, periodCount: 3 });
   });
 
   it('handles month-end and leap-day evidence without constructing invalid dates', () => {
@@ -55,7 +55,7 @@ describe('suggestSeriesTiming', () => {
       { created: '2024-02-29' },
       { created: '2024-03-31' },
       { created: '2024-04-30' },
-    ], 'monthly')).toMatchObject({ expectedDay: 30, graceDays: 1 });
+    ], 'monthly')).toMatchObject({ expectedDay: 30, graceDays: 7 });
 
     expect(suggestSeriesTiming([
       { created: '2024-02-30' },
@@ -63,6 +63,14 @@ describe('suggestSeriesTiming', () => {
       { created: '2024-03-30' },
       { created: '2024-04-30' },
       { created: '2024-05-30' },
-    ], 'monthly')).toMatchObject({ expectedDay: 30, graceDays: 0, periodCount: 3 });
+    ], 'monthly')).toMatchObject({ expectedDay: 30, graceDays: 7, periodCount: 3 });
+  });
+
+  it('retains observed late variation larger than the minimum buffer', () => {
+    expect(suggestSeriesTiming([
+      { created: '2026-01-10' },
+      { created: '2026-02-10' },
+      { created: '2026-03-22' },
+    ], 'monthly')).toMatchObject({ expectedDay: 10, graceDays: 12 });
   });
 });

@@ -235,6 +235,7 @@ export function OccurrenceDrawer({
               {migrationPaused && occurrence.state !== 'unmonitored' ? <p>Last recorded state: {stateLabel(occurrence.state)}. It may predate the pause.</p> : null}
               {migrationPaused && detail.series ? <p><Link to={`/coverage/series/${encodeURIComponent(detail.series.id)}/settings`}>Review series settings</Link></p> : null}
               <p>Expected {formatDate(occurrence.due_start)} through {formatDate(occurrence.due_end)}. {detail.occurrence.confirmed_by_user ? 'You confirmed receipt for this period; this is not automatic verification.' : 'Period confirmation is separate from document membership.'}</p>
+              <p>Schedule grace: {detail.occurrence.grace_period_days} days after the expected window before a missing-document alert.</p>
             </div>
           </section>
           {!migrationPaused && (occurrence.state === 'missing' || occurrence.state === 'skipped') ? (

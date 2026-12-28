@@ -184,6 +184,8 @@ describe('DocumentCoverage', () => {
     mocks.detail.mockResolvedValue({ ...detail, occurrence: future });
     render(<MemoryRouter initialEntries={['/coverage?occurrence=future']}><DocumentCoverage /></MemoryRouter>);
     expect(await screen.findByRole('complementary', { name: 'Coverage detail for Annual assessment' })).toBeInTheDocument();
+    expect(await screen.findByText('Schedule grace: 3 days after the expected window before a missing-document alert.')).toBeInTheDocument();
+    expect(screen.getByText(/Expected windows exclude schedule grace days/)).toBeInTheDocument();
     expect(screen.queryByText(/could not be loaded/)).not.toBeInTheDocument();
     expect(mocks.detail).toHaveBeenCalledWith('future');
   });

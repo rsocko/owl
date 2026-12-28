@@ -480,7 +480,7 @@ function ScheduleEditor({ series, schedule, acquisitionSources, documents, onSav
             {timingMateriallyChanged && timingSuggestion && cadence ? <SeriesTimingSuggestion
               key={`${cadence.frequency}-${timingSuggestion.expectedDay}-${timingSuggestion.graceDays}-${timingSuggestion.periodCount}-${timingSuggestion.observedTo}`}
               suggestion={timingSuggestion}
-              applyNote="Applying sets cadence grace to 0 and copies the observed variation into schedule grace."
+              applyNote="Applying sets cadence grace to 0 and copies the suggested extra days into schedule grace."
               onApply={() => update({
                 cadence: { ...cadence, expected_day: timingSuggestion.expectedDay, grace_period_days: 0 },
                 grace_period_days: timingSuggestion.graceDays,

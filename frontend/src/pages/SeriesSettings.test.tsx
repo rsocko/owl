@@ -56,7 +56,7 @@ describe('Series settings', () => {
 
   it('shows a material timing change and requires applying and saving it explicitly', async () => {
     vi.mocked(endpoints.documentSources.series).mockResolvedValue([{
-      ...series, schedule: first, document_ids: [1, 2, 3],
+      ...series, schedule: { ...first, grace_period_days: 2 }, document_ids: [1, 2, 3],
     }]);
     vi.mocked(endpoints.documentSources.documents).mockResolvedValue([
       { id: 1, title: 'January', created: '2026-01-28', document_type: 'Statement', tags: [] },
@@ -65,22 +65,22 @@ describe('Series settings', () => {
     ]);
     vi.mocked(endpoints.documentSources.updateSeriesSchedule).mockResolvedValue({
       ...series,
-      schedule: { ...first, cadence: { ...first.cadence!, expected_day: 30 }, grace_period_days: 1 },
+      schedule: { ...first, cadence: { ...first.cadence!, expected_day: 28, grace_period_days: 0 }, grace_period_days: 7 },
     });
     renderPage();
 
     const suggestion = await screen.findByRole('region', { name: 'Advisory timing suggestion' });
-    expect(suggestion).toHaveTextContent('day 28 with 3 extra days');
+    expect(suggestion).toHaveTextContent('day 28 with 7 extra days');
     expect(screen.getByLabelText('Expected near day')).toHaveValue(15);
     fireEvent.click(screen.getByRole('button', { name: 'Use timing suggestion' }));
     expect(screen.getByLabelText('Expected near day')).toHaveValue(28);
-    expect(screen.getByLabelText('Schedule grace period (days)')).toHaveValue(3);
+    expect(screen.getByLabelText('Schedule grace period (days)')).toHaveValue(7);
     expect(endpoints.documentSources.updateSeriesSchedule).not.toHaveBeenCalled();
 
     fireEvent.click(screen.getByRole('button', { name: 'Save this schedule' }));
     await waitFor(() => expect(endpoints.documentSources.updateSeriesSchedule).toHaveBeenCalledWith('series-1', {
       cadence: { ...first.cadence, expected_day: 28, grace_period_days: 0 },
-      grace_period_days: 3,
+      grace_period_days: 7,
     }));
   });
 
