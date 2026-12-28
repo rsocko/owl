@@ -8,9 +8,12 @@ import { SourceDocumentAmount, SourceDocumentInspector, SourceDocumentList } fro
 import DocumentComparisonDialog from '../components/document-workspace/DocumentComparisonDialog';
 import SeriesPeriodReview from '../components/document-workspace/SeriesPeriodReview';
 import SeriesTitlePreview from '../components/SeriesTitlePreview';
+import SeriesCoveredDateAnalysis from '../components/SeriesCoveredDateAnalysis';
+import type { PeriodEvidence } from '../components/PeriodEvidenceDetails';
 import { SeriesIcon } from '../components/SeriesIcon';
 import { endpoints } from '../lib/api';
 import { documentDatePeriod } from '../lib/documentDatePeriod';
+import { suggestCoveredPeriod } from '../lib/coveredPeriod';
 import { useOcrIndicators } from '../hooks/useOcrIndicators';
 import { formatDate, humanize, seriesScheduleViews, type AcquisitionSource, type CoveragePeriodReview, type DocumentSeries, type SeriesDocumentAssignment, type SourceDocument } from '../lib/documentSources';
 import '../styles/document-coverage.css';
@@ -72,13 +75,17 @@ function periodMonth(periodKey: string) {
     : periodKey;
 }
 
-function possibleDocumentMonth(document: SourceDocument, assignment: SeriesDocumentAssignment, series: DocumentSeries): string | null {
+function possibleDocumentMonth(document: SourceDocument, assignment: SeriesDocumentAssignment, series: DocumentSeries, evidence?: PeriodEvidence | null): { month: string; source: 'covered dates' | 'document date' } | null {
   const cadence = series.schedule?.cadence;
   if (series.migration_review_required || series.schedule_review_required || series.schedule?.status !== 'confirmed' || series.schedule.monitoring_mode === 'none'
       || (cadence?.frequency !== 'monthly' && (cadence?.frequency !== 'quarterly' || !cadence.anchor || series.schedule.calendar_rule))
       || assignment.legacy_period || assignment.confirmed.length || assignment.candidates.length || assignment.pending.length) return null;
-  const period = documentDatePeriod(document.created, cadence.frequency);
-  return period && !assignment.dismissed_period_suggestions?.includes(period) ? period : null;
+  const candidate = evidence && evidence.stale === false && evidence.status === 'conclusive' ? evidence.candidates[0] : null;
+  const covered = candidate?.start_date && candidate.end_date
+    ? suggestCoveredPeriod(series.schedule, candidate.start_date, candidate.end_date) : null;
+  const period = covered ?? documentDatePeriod(document.created, cadence.frequency, series.kind === 'statement');
+  return period && !assignment.dismissed_period_suggestions?.includes(period)
+    ? { month: period, source: covered ? 'covered dates' : 'document date' } : null;
 }
 
 function DocumentDateEvidence({ document, period }: { document: SourceDocument; period: CoveragePeriodReview }) {
@@ -276,7 +283,7 @@ function PeriodDetailsDialog({
         {period.confirmation_review_required ? <p>Confirmation evidence needs review.</p> : null}
         {suggestions.length ? <section aria-label="Possible series members for this period">
           <h3>Possible members for this period</h3>
-          <p>Based on the document date only. Verify the covered dates before confirming.</p>
+          <p>Suggestions are not assignments. Verify the covered dates before confirming.</p>
           {suggestions.map((document) => <article className="series-period-evidence" key={document.id}>
             <button type="button" className="series-period-thumb" aria-label={`Preview ${document.title}`} onClick={() => onPreview(document)}>
               <img src={endpoints.statements.documentThumb(String(document.id))} alt="" loading="lazy" />
@@ -316,13 +323,14 @@ function PeriodDetailsDialog({
   );
 }
 
-function MemberPeriodDialog({ document: sourceDocument, documents, seriesId, period, showDateSuggestion, quarterlyDateSuggestion, dismissedPeriods, onClose, onConfirmed, onDismissed, onCompare }: {
+function MemberPeriodDialog({ document: sourceDocument, documents, seriesId, period, suggestion, quarterlyDateSuggestion, priorMonthOnFirst, dismissedPeriods, onClose, onConfirmed, onDismissed, onCompare }: {
   document: SourceDocument;
   documents: SourceDocument[];
   seriesId: string;
   period?: { id: string; key: string };
-  showDateSuggestion: boolean;
+  suggestion: { month: string; source: 'covered dates' | 'document date' } | null;
   quarterlyDateSuggestion: boolean;
+  priorMonthOnFirst: boolean;
   dismissedPeriods: string[];
   onClose: () => void;
   onConfirmed: () => void;
@@ -331,7 +339,7 @@ function MemberPeriodDialog({ document: sourceDocument, documents, seriesId, per
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
   const [previewOpen, setPreviewOpen] = useState(false);
-  const [allowDateSuggestion] = useState(showDateSuggestion);
+  const [initialSuggestion] = useState(suggestion);
   useEffect(() => {
     const element = dialog.current;
     const previous = document.activeElement;
@@ -349,7 +357,8 @@ function MemberPeriodDialog({ document: sourceDocument, documents, seriesId, per
     <div className="series-period-dialog-content">
       <SeriesPeriodReview documentId={sourceDocument.id} documentDate={sourceDocument.created} sourceDocument={sourceDocument} relatedDocuments={documents}
         onPreview={() => setPreviewOpen(true)} seriesId={seriesId} initialPeriodId={period?.id} initialPeriodKey={period?.key}
-        showDateSuggestion={allowDateSuggestion} quarterlyDateSuggestion={quarterlyDateSuggestion} preselectSuggestion={allowDateSuggestion} dismissedPeriods={dismissedPeriods} onConfirmed={onConfirmed} onDismissed={onDismissed} onCompare={onCompare} />
+        showDateSuggestion={Boolean(initialSuggestion)} suggestedPeriodKey={initialSuggestion?.month ?? null} suggestionSource={initialSuggestion?.source}
+        quarterlyDateSuggestion={quarterlyDateSuggestion} priorMonthOnFirst={priorMonthOnFirst} preselectSuggestion={Boolean(initialSuggestion)} dismissedPeriods={dismissedPeriods} onConfirmed={onConfirmed} onDismissed={onDismissed} onCompare={onCompare} />
     </div>
     {previewOpen ? <DocumentViewerModal documentId={sourceDocument.id} title={sourceDocument.title}
       showMonarchDelivery={false} preserveContext onClose={() => setPreviewOpen(false)} /> : null}
@@ -427,6 +436,10 @@ export default function DocumentSeriesDetail() {
   const [acquisitionSourceError, setAcquisitionSourceError] = useState<string | null>(null);
   const [acquisitionSourceRevision, setAcquisitionSourceRevision] = useState(0);
   const [assignments, setAssignments] = useState<SeriesDocumentAssignment[] | null>(null);
+  const [coveredEvidence, setCoveredEvidence] = useState<Record<number, PeriodEvidence | null>>({});
+  const updateCoveredEvidence = useCallback((results: Record<number, PeriodEvidence | null>) => {
+    setCoveredEvidence((current) => ({ ...current, ...results }));
+  }, []);
   const [assignmentError, setAssignmentError] = useState<string | null>(null);
   const [periodFilter, setPeriodFilter] = useState('all');
   const [windowOffset, setWindowOffset] = useState(0);
@@ -478,6 +491,7 @@ export default function DocumentSeriesDetail() {
     setSeries(null);
     setDocuments([]);
     setSelected([]);
+    setCoveredEvidence({});
     setAdding([]);
     setPreview(null);
     setDetailPeriod(null);
@@ -593,8 +607,8 @@ export default function DocumentSeriesDetail() {
       && !assignment.pending.length && !assignment.candidates.length && !assignment.legacy_period);
   const dateSuggestions = series ? membersNeedingPeriodReview.flatMap((assignment) => {
     const sourceDocument = documents.find((item) => item.id === assignment.document_id);
-    const month = sourceDocument ? possibleDocumentMonth(sourceDocument, assignment, series) : null;
-    return sourceDocument && month ? [{ document: sourceDocument, month }] : [];
+    const suggestion = sourceDocument ? possibleDocumentMonth(sourceDocument, assignment, series, coveredEvidence[assignment.document_id]) : null;
+    return sourceDocument && suggestion ? [{ document: sourceDocument, ...suggestion }] : [];
   }) : [];
   const reviewMatches = membersNeedingPeriodReview.filter((assignment) => {
     const sourceDocument = documents.find((item) => item.id === assignment.document_id);
@@ -1008,7 +1022,9 @@ export default function DocumentSeriesDetail() {
       </section>
       <section id="members-period-review" tabIndex={-1} className="series-member-review" aria-labelledby="members-period-review-heading">
         <h2 id="members-period-review-heading">Members needing period review</h2>
-        <p>Only confirmed members of this series are listed. Suggestions based on document dates are not assignments; check the covered dates before confirming.</p>
+        <p>Only confirmed members of this series are listed. Suggestions are not assignments; check the covered dates before confirming.</p>
+        {series.kind === 'statement' ? <SeriesCoveredDateAnalysis key={seriesId} correspondentId={series.source_correspondent_id}
+          selected={selected.filter((id) => series.document_ids.includes(id))} documents={memberDocuments} onEvidence={updateCoveredEvidence} /> : null}
         {series.schedule?.monitoring_mode === 'none' ? <p>Period monitoring is off. Review series settings before assigning a monitored period.</p> : null}
         {series.migration_review_required ? <p>Review the series migration before confirming period matches.</p> : null}
         {membersNeedingPeriodReview.length ? <label className="series-review-search">Find a member needing review
@@ -1024,6 +1040,11 @@ export default function DocumentSeriesDetail() {
               {reviewMatches.slice(0, reviewLimit).map((assignment) => {
                 const document = documents.find((item) => item.id === assignment.document_id);
                 const suggestion = dateSuggestions.find((item) => item.document.id === assignment.document_id);
+                const possibleOverlapIds = suggestion && series.kind === 'statement' && series.schedule?.cadence?.frequency === 'monthly' ? Array.from(new Set([
+                  ...dateSuggestions.filter((item) => item.document.id !== assignment.document_id && item.month === suggestion.month).map((item) => item.document.id),
+                  ...(assignments ?? []).filter((item) => item.document_id !== assignment.document_id
+                    && item.confirmed.some((match) => match.schedule_status === 'confirmed' && match.period_key === suggestion.month)).map((item) => item.document_id),
+                ])) : [];
                 const proposed = assignment.pending.find((item) => item.schedule_status === 'confirmed')
                   ?? assignment.candidates.find((item) => item.occurrence_id && item.schedule_status === 'confirmed')
                   ?? assignment.confirmed.find((item) => item.review_required && item.occurrence_id && item.schedule_status === 'confirmed');
@@ -1036,7 +1057,13 @@ export default function DocumentSeriesDetail() {
                     {!document && !documentsLoading ? <p>Document details are unavailable in this source.</p> : null}
                     {!assignment.confirmed.length ? <p>No confirmed period assignment{hasActivePolicy ? '.' : ' (a schedule is optional).'}</p> : null}
                     {assignment.legacy_period ? <p>Legacy period hint: {assignment.legacy_period.period_key}; not confirmation.</p> : null}
-                    {suggestion ? <p>Possible {suggestion.month} period based on the document date; not assigned.</p> : null}
+                    {suggestion ? <p>Possible {suggestion.month} period based on {suggestion.source === 'covered dates' ? 'covered dates' : 'the document date'}; not assigned.
+                      {suggestion.source === 'document date' && series.kind === 'statement' && document?.created?.slice(8, 10) === '01'
+                        && series.schedule?.cadence?.frequency === 'monthly' ? ' A statement dated on the 1st may cover the prior month.' : null}</p> : null}
+                    {suggestion?.source === 'document date' && coveredEvidence[assignment.document_id]?.stale === false
+                      && coveredEvidence[assignment.document_id]?.status === 'conclusive'
+                      ? <p>Covered dates are available, but the series settings do not determine a period from them. Review the evidence.</p> : null}
+                    {possibleOverlapIds.length ? <p>Other documents may match this period: {possibleOverlapIds.map((id) => `#${id}`).join(', ')}. Review for possible overlap; this is not a duplicate finding.</p> : null}
                     {assignment.candidates.map((item, index) => <p key={`candidate:${item.period_key}:${index}`}>
                       Unconfirmed association: {item.period_key} (schedule: {humanize(item.schedule_status)}).
                     </p>)}
@@ -1158,8 +1185,8 @@ export default function DocumentSeriesDetail() {
         onChanged={(notice) => { setDetailPeriod(null); setToast(notice); setPeriodRevision((value) => value + 1); }} /> : null}
       {reviewDocument ? <MemberPeriodDialog key={`${reviewDocument.document.id}:${reviewDocument.period?.id ?? ''}`} document={reviewDocument.document} documents={documents} seriesId={seriesId} period={reviewDocument.period}
         quarterlyDateSuggestion={series.schedule?.cadence?.frequency === 'quarterly' && !!series.schedule.cadence.anchor && !series.schedule.calendar_rule && !series.schedule_review_required}
-        showDateSuggestion={Boolean(series && assignments?.some((assignment) => assignment.document_id === reviewDocument.document.id
-          && possibleDocumentMonth(reviewDocument.document, assignment, series)))}
+        priorMonthOnFirst={series.kind === 'statement' && series.schedule?.cadence?.frequency === 'monthly'}
+        suggestion={dateSuggestions.find((item) => item.document.id === reviewDocument.document.id) ?? null}
         dismissedPeriods={assignments?.find((assignment) => assignment.document_id === reviewDocument.document.id)?.dismissed_period_suggestions ?? []}
         onClose={() => setReviewDocument(null)}
         onConfirmed={() => { setReviewDocument(null); setToast('Period match confirmed.'); setPeriodRevision((value) => value + 1); }}

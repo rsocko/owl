@@ -474,11 +474,15 @@ limited to monthly cadences without a separate calendar rule, and ranges
 shorter than one cadence cycle. Quarterly and annual occurrence keys identify
 the anchored due cycle, but the schedule does not specify how that cycle maps
 to covered dates; an operator must select the period manually. Separately, a
-document date can suggest its calendar month or calendar quarter for an
+document date can suggest its calendar month, or the prior month for monthly
+statement series when the date is on the first, or its calendar quarter for an
 anchored quarterly schedule. This is advisory and does not confirm coverage;
-annual schedules and calendar rules do not get quarterly date suggestions. The entered
-dates are not yet saved; covered-date extraction and durable confirmation are
-separate integrations.
+annual schedules and calendar rules do not get quarterly date suggestions. In series review, selecting members loads their saved covered-date evidence;
+users can preview and analyze selected members. Fresh conclusive covered-date
+evidence takes precedence over the date hint when the existing monthly
+covered-period convention supports a suggestion. The review flags potential
+overlaps and gaps among loaded evidence without confirming coverage or declaring
+duplicates.
 
 The guided UI is available at `/sources/:correspondentId/series/new`, and
 individual series settings at `/coverage/series/:seriesId/settings`. The submitted request
