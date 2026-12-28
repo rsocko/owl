@@ -15,6 +15,7 @@ import '../styles/document-workspace-inbox.css';
 import '../styles/mobile-triage.css';
 
 type Filter = 'all' | 'related' | 'payment' | 'inbox' | 'action' | 'review';
+type ReviewType = 'all' | 'action_classification' | 'eob_match_review' | 'ocr_quality_review' | 'naming_review' | 'grouping_anomaly' | 'orphan_document' | 'duplicate_document' | 'source_coverage';
 type CompletionOffer = { action_id: number; action_title: string; action_version: number; reason: string };
 type Preview = { id: number; title: string };
 
@@ -40,6 +41,7 @@ export default function MobileTriage() {
   const [error, setError] = useState('');
   const [scope, setScope] = useState<'ready' | 'all'>('ready');
   const [filter, setFilter] = useState<Filter>('all');
+  const [reviewType, setReviewType] = useState<ReviewType>('all');
   const [inbox, setInbox] = useState<InboxTriageDocument[]>([]);
   const [inboxLoaded, setInboxLoaded] = useState(false);
   const [inboxLoading, setInboxLoading] = useState(false);
@@ -123,9 +125,11 @@ export default function MobileTriage() {
 
   const available = useMemo(() => data
     ? triageItems(data, inbox, scope === 'all', reviews).filter((item) => (
-      (filter === 'all' || item.kind === filter) && !skipped.has(item.key) && !decided.has(item.key)
+      (filter === 'all' || item.kind === filter)
+      && (filter !== 'review' || reviewType === 'all' || (item.kind === 'review' && item.review.item_type === reviewType))
+      && !skipped.has(item.key) && !decided.has(item.key)
     ))
-    : [], [data, inbox, reviews, scope, filter, skipped, decided]);
+    : [], [data, inbox, reviews, scope, filter, reviewType, skipped, decided]);
   const item = available[0];
   const handled = (key: string, text: string, dismissal?: { documentId: number; otherId: number }, seriesId?: string) => {
     setDecided((current) => new Set(current).add(key));
@@ -215,6 +219,29 @@ export default function MobileTriage() {
             </button>
           ))}
         </div>
+        {scope === 'all' && filter === 'review' ? (
+          <label className="mobile-triage-subtype">
+            <span>Needs Review subtype</span>
+            <select value={reviewType} onChange={(event) => setReviewType(event.target.value as ReviewType)}>
+              {([
+                ['all', 'All subtypes'],
+                ['action_classification', 'Actions'],
+                ['eob_match_review', 'EOB'],
+                ['ocr_quality_review', 'OCR'],
+                ['naming_review', 'Titles'],
+                ['grouping_anomaly', 'Groups'],
+                ['orphan_document', 'Orphans'],
+                ['duplicate_document', 'Duplicates'],
+                ['source_coverage', 'Series & coverage'],
+              ] as const).map(([value, label]) => {
+                const count = value === 'all'
+                  ? reviews.length
+                  : reviews.filter((review) => review.item_type === value).length;
+                return <option key={value} value={value}>{label} ({count})</option>;
+              })}
+            </select>
+          </label>
+        ) : null}
         {error ? <div className="mobile-triage-alert" role="alert">{error} <button type="button" onClick={() => void loadQueue()}>Retry</button></div> : null}
         {inboxError && scope === 'all' ? <div className="mobile-triage-alert" role="alert">{inboxError} <button type="button" onClick={() => void loadInbox(inboxLoaded ? inboxCursor : null)}>Retry</button></div> : null}
         {reviewsError && scope === 'all' ? <div className="mobile-triage-alert" role="alert">{reviewsError} <button type="button" onClick={() => void loadReviews()}>Retry</button></div> : null}
