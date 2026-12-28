@@ -131,15 +131,15 @@
 .series-timeline-track > li { min-width: 0; }
 .series-timeline-marker, .series-timeline-gap button { position: relative; width: 100%; height: 100%; min-height: 4rem; padding: 0 .5rem .8rem; border: 0; border-radius: 0; background: transparent; color: var(--text); text-align: left; cursor: pointer; }
 .series-timeline-marker::before, .series-timeline-gap button::before { position: absolute; right: 0; bottom: 0; left: 0; height: 4px; background: var(--border); content: ''; }
-.series-timeline-marker::after { position: absolute; bottom: -.275rem; left: .5rem; width: .55rem; height: .55rem; border: 2px solid var(--accent); border-radius: 50%; background: var(--card); content: ''; }
+.series-timeline-marker::after { position: absolute; bottom: -.275rem; left: .5rem; width: .55rem; height: .55rem; border: 2px solid var(--border); border-radius: 50%; background: var(--card); content: ''; }
 .series-timeline-marker.fulfilled::before, .series-timeline-marker.fulfilled_late::before { background: var(--success); }
-.series-timeline-marker.fulfilled::after, .series-timeline-marker.fulfilled_late::after { background: var(--success); }
+.series-timeline-marker.fulfilled::after, .series-timeline-marker.fulfilled_late::after { border-color: var(--success); background: var(--success); }
 .series-timeline-marker.missing::before { background: var(--danger); }
-.series-timeline-marker.missing::after { background: var(--danger); }
+.series-timeline-marker.missing::after { border-color: var(--danger); background: var(--danger); }
 .series-timeline-marker.due_soon::before, .series-timeline-marker.unverified::before { background: var(--warning); }
-.series-timeline-marker.due_soon::after, .series-timeline-marker.unverified::after { background: var(--warning); }
+.series-timeline-marker.due_soon::after, .series-timeline-marker.unverified::after { border-color: var(--warning); background: var(--warning); }
 .series-timeline-marker.upcoming::before { background: var(--accent); }
-.series-timeline-marker.upcoming::after { background: var(--accent); }
+.series-timeline-marker.upcoming::after { border-color: var(--accent); background: var(--accent); }
 .series-timeline-marker strong, .series-timeline-marker span { display: block; }
 .series-timeline-marker strong { font-size: .8rem; }
 .series-timeline-marker span { color: var(--text-muted); font-size: .68rem; }
