@@ -3627,11 +3627,11 @@ class SourceDatabase:
             if (
                 policy
                 and policy.cadence
-                and policy.cadence.frequency in {"quarterly", "annual"}
+                and policy.cadence.frequency in {"quarterly", "semi_annual", "annual"}
                 and not getattr(policy.cadence, "anchor", None)
             ):
                 raise ValueError(
-                    "guided quarterly and annual schedules require a confirmed first due month"
+                    "guided quarterly, semi-annual, and annual schedules require a confirmed first due month"
                 )
             selected = set(setup.series.document_ids)
             for other in self.list_series(setup.series.source_correspondent_id):
@@ -4153,7 +4153,7 @@ class SourceDatabase:
         if cadence is None:
             return []
         periods = []
-        step = {"monthly": 1, "quarterly": 3, "annual": 12}[cadence.frequency]
+        step = {"monthly": 1, "quarterly": 3, "semi_annual": 6, "annual": 12}[cadence.frequency]
         if cadence.anchor and not (rule and rule.rule_type == "quarter"):
             start_month_index = start.year * 12 + start.month - 1
             anchor_month_index = cadence.anchor.month - 1
@@ -4180,15 +4180,14 @@ class SourceDatabase:
                 continue
             if cadence.end_date and due_start > cadence.end_date:
                 break
-            period_key = (
-                f"{cursor.year:04d}-{cursor.month:02d}"
-                if cadence.frequency == "monthly"
-                else (
-                    f"{cursor.year:04d}-Q{((cursor.month - 1) // 3) + 1}"
-                    if cadence.frequency == "quarterly"
-                    else f"{cursor.year:04d}"
-                )
-            )
+            if cadence.frequency == "monthly":
+                period_key = f"{cursor.year:04d}-{cursor.month:02d}"
+            elif cadence.frequency == "quarterly":
+                period_key = f"{cursor.year:04d}-Q{((cursor.month - 1) // 3) + 1}"
+            elif cadence.frequency == "semi_annual":
+                period_key = f"{cursor.year:04d}-S{cursor.month:02d}"
+            else:
+                period_key = f"{cursor.year:04d}"
             periods.append((period_key, due_start, due_end))
             month_index = cursor.year * 12 + cursor.month - 1 + step
             cursor = date(month_index // 12, month_index % 12 + 1, 1)

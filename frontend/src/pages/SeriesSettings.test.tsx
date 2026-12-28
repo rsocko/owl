@@ -286,6 +286,22 @@ describe('Series settings', () => {
     expect(await screen.findByText('Schedule saved.')).toBeInTheDocument();
   });
 
+  it('saves a six-month schedule with a confirmed first due month', async () => {
+    vi.mocked(endpoints.documentSources.updateSeriesSchedule).mockResolvedValue({
+      ...series, schedule: { ...first, cadence: { ...first.cadence!, frequency: 'semi_annual', anchor: { version: 1, month: 11 } } },
+      schedule_review_required: false,
+    });
+    renderPage();
+    fireEvent.change(await screen.findByLabelText('Frequency'), { target: { value: 'semi_annual' } });
+    expect(screen.getByText(/repeat every six months/i)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Save this schedule' })).toBeDisabled();
+    fireEvent.change(screen.getByLabelText('First due month'), { target: { value: '11' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save this schedule' }));
+    await waitFor(() => expect(endpoints.documentSources.updateSeriesSchedule).toHaveBeenCalledWith('series-1', {
+      cadence: { ...first.cadence, frequency: 'semi_annual', anchor: { version: 1, month: 11 } },
+    }));
+  });
+
   it('confirms an unanchored legacy schedule without changing its other policy', async () => {
     vi.mocked(endpoints.documentSources.series).mockResolvedValue([{ ...series, schedule: second, schedule_review_required: true }]);
     vi.mocked(endpoints.documentSources.updateSeriesSchedule).mockResolvedValue({

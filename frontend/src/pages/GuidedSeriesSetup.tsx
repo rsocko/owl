@@ -23,7 +23,7 @@ import {
 import './guided-series-setup.css';
 
 type Mode = 'recurring' | 'one_off' | 'irregular' | 'none';
-type Frequency = 'monthly' | 'quarterly' | 'annual';
+type Frequency = 'monthly' | 'quarterly' | 'semi_annual' | 'annual';
 type ProposalContext = { groups: SeriesProposal[]; groupId: string; selected: number[]; sourceActivated: boolean };
 type PendingRequest = { requestId: string; body?: object; proposal?: ProposalContext };
 
@@ -156,7 +156,7 @@ function SeriesSetup({ sourceId, signalId }: { sourceId: number; signalId: strin
   const schedule = mode === 'none' ? 'No schedule yet'
     : mode === 'irregular' ? 'Irregular, without missing-document alerts'
       : mode === 'one_off' ? `One document${dueEnd ? ` due by ${dueEnd}` : ''}`
-        : `Every ${frequency === 'monthly' ? 'month' : frequency === 'quarterly' ? 'quarter' : 'year'}`;
+        : `Every ${frequency === 'monthly' ? 'month' : frequency === 'quarterly' ? 'quarter' : frequency === 'semi_annual' ? '6 months' : 'year'}`;
   const validTiming = mode === 'none' || mode === 'irregular' || (
     Number.isInteger(Number(grace)) && grace.trim() !== '' && Number(grace) >= 0 && Number(grace) <= 90
     && (mode === 'one_off' ? Boolean(dueStart && dueEnd && dueStart <= dueEnd)
@@ -309,7 +309,7 @@ function SeriesSetup({ sourceId, signalId }: { sourceId: number; signalId: strin
               <label>Document kind<select value={kind} onChange={(event) => setKind(event.target.value as DocumentKind)}>{['statement', 'tax_document', 'renewal', 'invoice', 'bill', 'record', 'receipt', 'other'].map((value) => <option key={value} value={value}>{humanize(value)}</option>)}</select></label>
               <label>What should happen?<select value={mode} onChange={(event) => setMode(event.target.value as Mode)}><option value="recurring">Expect a recurring document</option><option value="one_off">Expect one document by a deadline</option><option value="irregular">Keep an irregular series, without alerts</option><option value="none">Create a series without a schedule</option></select></label>
             </div>
-            {mode === 'recurring' ? <label>How often?<select value={frequency} onChange={(event) => { setFrequency(event.target.value as Frequency); setAnchorMonth(''); }}><option value="monthly">Every month</option><option value="quarterly">Every quarter</option><option value="annual">Every year</option></select></label> : null}
+            {mode === 'recurring' ? <label>How often?<select value={frequency} onChange={(event) => { setFrequency(event.target.value as Frequency); setAnchorMonth(''); }}><option value="monthly">Every month</option><option value="quarterly">Every quarter</option><option value="semi_annual">Every 6 months</option><option value="annual">Every year</option></select></label> : null}
             <div className="guided-series-actions"><Button disabled={!name.trim()} onClick={() => { setSelected([]); setReviewed(false); setStep(2); }}>Continue without history</Button><Button variant="primary" disabled={!name.trim()} onClick={() => setStep(1)}>Find possible matches</Button></div>
           </> : null}
           {!pending && step === 1 ? <>
@@ -350,10 +350,10 @@ function SeriesSetup({ sourceId, signalId }: { sourceId: number; signalId: strin
                 <option value="">Choose a month</option>
                 {CALENDAR_MONTHS.map((month, index) => <option key={month} value={index + 1}>{month}</option>)}
               </select></label>
-              <p className="guided-series-hint">The schedule repeats every {frequency === 'quarterly' ? 'three months' : 'year'} from this month.</p>
+              <p className="guided-series-hint">The schedule repeats every {frequency === 'quarterly' ? 'three months' : frequency === 'semi_annual' ? 'six months' : 'year'} from this month.</p>
             </div> : null}
             {mode === 'one_off' ? <div className="guided-series-fields"><label>Due window starts<input type="date" value={dueStart} onChange={(event) => setDueStart(event.target.value)} /></label><label>Due by<input type="date" value={dueEnd} onChange={(event) => setDueEnd(event.target.value)} /></label><label>Extra days before alert<input type="number" min="0" max="90" value={grace} onChange={(event) => setGrace(event.target.value)} /></label></div> : null}
-            {mode === 'recurring' && frequency !== 'annual' ? <p className="guided-series-hint">OWL can suggest the {frequency === 'monthly' ? 'month' : 'calendar quarter'} containing the document date. Review each suggestion before confirming; the expected arrival window is separate.</p> : null}
+            {mode === 'recurring' && (frequency === 'monthly' || frequency === 'quarterly') ? <p className="guided-series-hint">OWL can suggest the {frequency === 'monthly' ? 'month' : 'calendar quarter'} containing the document date. Review each suggestion before confirming; the expected arrival window is separate.</p> : null}
             {monitoring && source.lifecycle !== 'active' ? <p className="guided-series-warning">This correspondent is not active. Monitoring cannot be enabled until it is active.</p> : null}
             {needsSourceConfirmation && source.lifecycle === 'active' ? <label className="guided-series-check"><input type="checkbox" checked={enableSource} onChange={(event) => setEnableSource(event.target.checked)} /> Enable expectations for this correspondent. This may also enable its other confirmed schedules.</label> : null}
             {mode !== 'none' ? <details><summary>More options: filing and retrieval</summary>

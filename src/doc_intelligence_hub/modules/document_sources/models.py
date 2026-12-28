@@ -781,7 +781,11 @@ def requires_schedule_review(
             return False
         if calendar_rule.rule_type in {"one_off", "quarter"}:
             return calendar_rule.rule_type == "quarter"
-    return bool(cadence and cadence.frequency in {"quarterly", "annual"} and cadence.anchor is None)
+    return bool(
+        cadence
+        and cadence.frequency in {"quarterly", "semi_annual", "annual"}
+        and cadence.anchor is None
+    )
 
 
 class GuidedSeriesSetup(ContractModel):
