@@ -34,6 +34,15 @@ beforeEach(() => {
 });
 
 describe('Correspondents', () => {
+  it('shows an accessible directory skeleton until correspondents are ready', async () => {
+    render(<MemoryRouter><Correspondents /></MemoryRouter>);
+    const loading = screen.getByRole('status', { name: 'Loading correspondents and coverage…' });
+    expect(loading).toHaveClass('correspondents-skeleton-directory');
+    expect(loading.querySelectorAll('.skeleton-line').length).toBeGreaterThan(0);
+    expect(await screen.findByRole('link', { name: 'Harbor Bank' })).toBeInTheDocument();
+    expect(screen.queryByRole('status', { name: 'Loading correspondents and coverage…' })).not.toBeInTheDocument();
+  });
+
   it('refreshes the directory after syncing Paperless', async () => {
     render(<MemoryRouter><Correspondents /></MemoryRouter>);
     await screen.findByRole('link', { name: 'Harbor Bank' });

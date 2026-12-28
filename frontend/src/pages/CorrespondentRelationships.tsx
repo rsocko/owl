@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Link, useParams, useSearchParams } from 'react-router-dom';
 import { Button } from '../components/ui';
+import LoadingSkeleton from '../components/LoadingSkeleton';
 import { endpoints } from '../lib/api';
 import type { DocumentSeries, DocumentSource, ExternalSignal, ExternalSignalRelationship } from '../lib/documentSources';
 import { correspondentTarget } from '../lib/routeTargets';
@@ -71,7 +72,7 @@ function RelationshipReview({ sourceId }: { sourceId: number }) {
     </header>
     {!validSource ? <p role="alert">The correspondent route is invalid.</p> : loadError
       ? <p role="alert">{loadError} <Button onClick={() => { setLoadError(null); setRevision((value) => value + 1); }}>Retry</Button></p>
-      : !data ? <p role="status">Loading relationship evidence...</p> : <>
+      : !data ? <LoadingSkeleton label="Loading relationship evidence..." variant="detail" /> : <>
         {requestedSignal && !signal ? <p role="status">This signal is not associated with this correspondent.</p> : null}
         {data.signals.length > 1 ? <nav aria-label="Associated Tyrion signals">
           {data.signals.map((item) => <Link key={item.id} to={relationshipTarget(sourceId, item.id)} aria-current={signal?.id === item.id ? 'page' : undefined}>{relationshipLabel(item)}</Link>)}

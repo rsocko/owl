@@ -4,6 +4,7 @@ import { Link, useSearchParams } from 'react-router-dom';
 import { OccurrenceDrawer, StateIcon } from '../components/CoverageOccurrenceReview';
 import { CorrespondentIcon } from '../components/CorrespondentIcon';
 import { SeriesIcon } from '../components/SeriesIcon';
+import LoadingSkeleton from '../components/LoadingSkeleton';
 import { Button, Toast } from '../components/ui';
 import { endpoints } from '../lib/api';
 import { scheduleLink } from '../lib/correspondentWorkspace';
@@ -263,10 +264,10 @@ export default function DocumentCoverage() {
         </select>
       </section>
       <main className="coverage-ledger">
-        {occurrenceId && linkedOccurrenceLoading ? <div className="coverage-state-panel" role="status">Loading linked period…</div> : null}
+        {occurrenceId && linkedOccurrenceLoading ? <LoadingSkeleton label="Loading linked period…" rows={1} /> : null}
         {occurrenceId && linkedOccurrenceError ? <div className="coverage-state-panel" role="alert">This linked period could not be loaded: {linkedOccurrenceError}</div> : null}
         <div className="coverage-ledger-heading"><span>Source and schedule</span><span>Expected window</span><span>Coverage</span><span>Evidence</span></div>
-        {loading ? <div className="coverage-state-panel" role="status">Evaluating confirmed schedules…</div> : null}
+        {loading ? <LoadingSkeleton label="Evaluating confirmed schedules…" /> : null}
         {!loading && error ? <div className="coverage-state-panel error" role="alert"><strong>Coverage is unavailable</strong><span>{error}</span><Button onClick={() => void load()}>Retry</Button></div> : null}
         {!loading && !error && visible.length === 0 ? <div className="coverage-state-panel"><strong>No occurrences match these filters</strong><span>Clear a filter or manage source expectations to change what Coverage evaluates.</span></div> : null}
         {!loading && !error ? visible.map((item) => (

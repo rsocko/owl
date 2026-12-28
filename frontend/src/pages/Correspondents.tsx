@@ -2,16 +2,19 @@ import { useMemo, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { Button } from '../components/ui';
 import { CorrespondentIcon } from '../components/CorrespondentIcon';
+import { CorrespondentsSkeleton } from '../components/CorrespondentsSkeleton';
 import { endpoints } from '../lib/api';
 import { correspondentTarget } from '../lib/routeTargets';
 import { formatDate, humanize, type CoverageOccurrence, type DocumentSeries } from '../lib/documentSources';
 import { isActionable, needsScheduleReview, scheduleLink, scheduleMonitoringEligible, seriesHealth, useCorrespondentData, type CorrespondentData } from '../lib/correspondentWorkspace';
 import '../styles/correspondents.css';
 
-export function Status({ data, loading, error, coverageError, retry }: {
+export function Status({ data, loading, error, coverageError, retry, variant = 'list', loadingLabel = 'Loading correspondents and coverage…' }: {
   data: CorrespondentData | null; loading: boolean; error: string | null; coverageError: string | null; retry: () => void;
+  variant?: 'directory' | 'list' | 'detail';
+  loadingLabel?: string;
 }) {
-  if (loading) return <p role="status">Loading correspondents and coverage…</p>;
+  if (loading) return <CorrespondentsSkeleton label={loadingLabel} variant={variant} />;
   if (error || !data) return <div role="alert" className="correspondents-notice"><strong>Correspondents could not load.</strong> {error} <Button onClick={retry}>Retry</Button></div>;
   return coverageError ? <div role="alert" className="correspondents-notice"><strong>Coverage is unavailable.</strong> {coverageError} Series and review information remains available; missing coverage cannot be assessed. <Button onClick={retry}>Retry</Button></div> : null;
 }
@@ -199,7 +202,7 @@ export default function Correspondents({ attention = false }: { attention?: bool
       </div>
     </header>
     {syncStatus ? <p className="correspondents-notice" role={syncStatus.error ? 'alert' : 'status'}>{syncStatus.message}</p> : null}
-    <Status data={data} loading={loading} error={error} coverageError={coverageError} retry={retry} />
+    <Status data={data} loading={loading} error={error} coverageError={coverageError} retry={retry} variant={attention ? 'list' : 'directory'} />
     {!loading && !error && data ? attention ? <>
       <div className="correspondents-toolbar">
         <label>Show<select value={show} onChange={(event) => setFilter('show', event.target.value)}><option value="">Actionable coverage and reviews</option><option value="all">All coverage periods</option>{['unverified', 'missing', 'due_soon', 'fulfilled', 'fulfilled_late', 'upcoming', 'unmonitored', 'skipped', 'cancelled'].map((state) => <option key={state} value={state}>{humanize(state)}</option>)}</select></label>

@@ -3,6 +3,7 @@ import { Link } from 'react-router-dom';
 import { endpoints } from '../lib/api';
 import { formatDate, humanize, type CorrespondentActivity as Activity, type SourceDocument } from '../lib/documentSources';
 import { Button } from './ui';
+import LoadingSkeleton from './LoadingSkeleton';
 
 export default function CorrespondentActivity({ correspondentId, sourceEvidenceAt, documents, onPreview, onActivity }: {
   correspondentId: number;
@@ -63,14 +64,14 @@ export default function CorrespondentActivity({ correspondentId, sourceEvidenceA
     <div className="activity-grid">
       <section className="activity-group" aria-labelledby="activity-actions">
         <h3 id="activity-actions">Actions</h3>
-        {error ? <div role="alert">Action and payment evidence unavailable: {error} <Button onClick={() => setRevision((value) => value + 1)}>Retry activity</Button></div> : !activity ? <p role="status">Loading action and payment evidence…</p> : <dl>
+        {error ? <div role="alert">Action and payment evidence unavailable: {error} <Button onClick={() => setRevision((value) => value + 1)}>Retry activity</Button></div> : !activity ? <LoadingSkeleton label="Loading action and payment evidence…" rows={2} /> : <dl>
           {actionRow('Latest update', activity.action, 'Updated')}
           {actionRow('Latest completed', activity.completed_action, 'Completed')}
         </dl>}
       </section>
       <section className="activity-group" aria-labelledby="activity-payments">
         <h3 id="activity-payments">Payment evidence</h3>
-        {error ? <p>Unavailable; retry in Actions.</p> : !activity ? <p>Loading…</p> : <dl>
+        {error ? <p>Unavailable; retry in Actions.</p> : !activity ? <LoadingSkeleton label="Loading payment evidence…" rows={2} /> : <dl>
           {paymentRow('Possible payment', activity.possible_payment, 'Observed')}
           {paymentRow('Recorded match', activity.recorded_payment, 'Recorded')}
           <div className="activity-entry">
