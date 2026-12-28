@@ -117,6 +117,19 @@ it('requires an explicit primary for an occupied period and keeps both documents
   expect(await screen.findByText(/All documents are retained/)).toBeInTheDocument();
 });
 
+it('allows a later invoice to be added to an earlier quarterly period as primary', async () => {
+  periods.mockResolvedValue([{
+    id: 'quarter', period_key: '2026-Q1', series_name: 'Quarterly', due_start: '2026-01-01',
+    due_end: '2026-01-31', state: 'fulfilled', fulfilled_document_id: 7, period_document_ids: [7],
+  }]);
+  render(<SeriesPeriodReview documentId={1} documentDate="2026-02-28" seriesId="s1"
+    initialPeriodId="quarter" initialPeriodKey="2026-Q1" onCompare={() => {}} />);
+  expect(await screen.findByText(/Outside expected window/)).toBeInTheDocument();
+  fireEvent.click(await screen.findByLabelText('Make this document primary'));
+  fireEvent.click(await screen.findByRole('button', { name: 'Confirm period match' }));
+  await waitFor(() => expect(confirm).toHaveBeenCalledWith('quarter', 1, 1, 7, [7], expect.any(Object), expect.any(Object)));
+});
+
 it('requires choosing a primary when older overlapping documents have none', async () => {
   periods.mockResolvedValue([{
     id: 'period-1', period_key: '2026-10', series_id: 's1', series_name: 'Monthly bill', due_end: '2026-10-31', state: 'missing',

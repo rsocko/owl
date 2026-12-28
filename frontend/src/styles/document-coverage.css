@@ -143,7 +143,7 @@
 .series-timeline-marker strong, .series-timeline-marker span { display: block; }
 .series-timeline-marker strong { font-size: .8rem; }
 .series-timeline-marker span { color: var(--text-muted); font-size: .68rem; }
-.series-timeline-marker .series-timeline-marker-review { position: absolute; top: calc(100% + .35rem); right: 0; left: .5rem; color: var(--text); font-weight: 750; overflow-wrap: anywhere; }
+.series-timeline-marker .series-timeline-marker-review { position: absolute; top: calc(100% + .35rem); right: 0; left: .5rem; color: var(--accent); font-weight: 750; overflow-wrap: anywhere; }
 .series-timeline-marker[aria-pressed="true"] { background: var(--accent-bg); }
 .series-timeline-marker:focus-visible, .series-timeline-gap button:focus-visible { outline: 3px solid color-mix(in srgb, var(--accent) 32%, transparent); outline-offset: 2px; }
 .series-timeline-gap button { display: grid; align-content: center; gap: .2rem; color: var(--text-muted); background: var(--surface-hover); }
@@ -169,6 +169,7 @@
 .series-period-evidence small { color: var(--text-muted); font-size: .62rem; line-height: 1.4; }
 .series-period-evidence small.series-date-within { color: color-mix(in srgb, var(--success) 40%, var(--text)); }
 .series-period-evidence small.series-date-outside { color: color-mix(in srgb, var(--warning) 40%, var(--text)); }
+.series-period-evidence small.series-comparison-signals { color: var(--text); font-weight: 600; }
 .series-suggestion-action { width: fit-content; margin-top: .35rem; }
 .series-period-thumb { width: 4rem; height: 5rem; flex: 0 0 4rem; padding: 0; overflow: hidden; border: 1px solid var(--border); border-radius: .2rem; background: var(--surface-hover); cursor: pointer; }
 .series-period-thumb img { width: 100%; height: 100%; object-fit: contain; }

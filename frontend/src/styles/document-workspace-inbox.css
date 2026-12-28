@@ -667,6 +667,7 @@
 .period-conflict { display: grid; gap: .5rem; margin-top: .5rem; padding: .75rem; border: 1px solid var(--warning); border-radius: var(--radius-sm); background: var(--warning-bg); }
 .period-conflict > div { display: grid; justify-items: start; gap: .4rem; }
 .intake-primary-choice span { min-width: 0; overflow-wrap: anywhere; }
+.intake-series-period .period-next-step { padding: .6rem .75rem; border-left: 3px solid var(--accent); background: var(--accent-bg); color: var(--text); }
 .intake-primary-choice small { display: block; color: var(--text-muted); }
 
 .intake-period-timeline {
