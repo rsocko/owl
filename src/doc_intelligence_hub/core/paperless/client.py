@@ -1734,6 +1734,17 @@ class PaperlessClient:
             max_attempts=1,
         )
 
+    async def submit_document_bulk_edit(
+        self, document_ids: list[int], method: str, parameters: dict[str, Any]
+    ) -> httpx.Response:
+        """Submit a bulk edit once; an interrupted write must not be retried blindly."""
+        return await self._request(
+            "POST",
+            "/api/documents/bulk_edit/",
+            json={"documents": document_ids, "method": method, "parameters": parameters},
+            max_attempts=1,
+        )
+
     async def get_task(self, task_id: str) -> dict[str, Any] | None:
         """Fetch one Paperless task's status by its Celery task id.
 

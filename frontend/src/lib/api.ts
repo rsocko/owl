@@ -85,6 +85,20 @@ export interface PaperlessDocumentMetadata {
   preview_url?: string;
 }
 
+export interface BulkCustomField {
+  id: number;
+  name: string;
+  data_type: string | null;
+  editable: boolean;
+  is_account_identifier: boolean;
+  options: Array<{ id: number | string; label: string }>;
+}
+
+export type PaperlessBulkEdit =
+  | { document_ids: number[]; method: 'set_correspondent' | 'set_document_type' | 'set_storage_path' | 'add_tag' | 'remove_tag'; value: number | null }
+  | { document_ids: number[]; method: 'remove_custom_field'; value: number }
+  | { document_ids: number[]; method: 'set_custom_field'; value: number; custom_value: string | number | boolean | number[]; identifier_class?: import('./accountIdentifier').AccountIdentifierClass };
+
 export type MonarchDeliveryState =
   | 'not_submitted'
   | 'submitting'
@@ -152,6 +166,12 @@ export const endpoints = {
     list: () => api.get('/api/document-views'),
     browseCatalog: () => api.get('/api/document-views/browse/catalog'),
     browseDocuments: (query: string) => api.get(`/api/document-views/browse/documents?${query}`),
+    browseStoragePaths: () => api.get<Array<{ id: number; name: string }>>('/api/document-views/browse/storage-paths'),
+    bulkCustomFields: () => api.get<{ custom_fields: BulkCustomField[] }>('/api/document-views/browse/bulk-custom-fields'),
+    bulkEdit: (body: PaperlessBulkEdit) =>
+      api.post<{ task_id: string } | { status: 'completed' }>('/api/document-views/browse/bulk-edit', body),
+    bulkEditTask: (taskId: string) =>
+      api.get<{ status: 'pending' | 'success' | 'failure' | 'revoked' }>(`/api/document-views/browse/bulk-edit/task?task_id=${encodeURIComponent(taskId)}`),
     browseIndicators: (documentIds: number[]) =>
       api.post<{ needs_attention: number[] }>('/api/document-views/browse/indicators', { document_ids: documentIds }),
     browseObligations: (documentIds: number[]) =>
