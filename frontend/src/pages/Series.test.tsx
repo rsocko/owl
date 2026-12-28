@@ -13,18 +13,13 @@ describe('Series', () => {
   });
 
   it('lists series with working detail links and filters by correspondent', async () => {
-<<<<<<< HEAD
-    render(<MemoryRouter><Series /></MemoryRouter>);
+    const { container } = render(<MemoryRouter><Series /></MemoryRouter>);
     const seriesLink = await screen.findByRole('link', { name: 'Checking' });
     expect(seriesLink).toHaveAttribute('href', '/coverage/series/a%2Fb');
+    expect(container.querySelector('.correspondents-icon-line')).toBeInTheDocument();
     expect(seriesLink.closest('article')?.querySelector('.correspondents-source-line .correspondent-icon img')).toHaveAttribute(
       'src', '/api/sources/1/custom-icon?revision=source-rev',
     );
-=======
-    const { container } = render(<MemoryRouter><Series /></MemoryRouter>);
-    expect(await screen.findByRole('link', { name: 'Checking' })).toHaveAttribute('href', '/coverage/series/a%2Fb');
-    expect(container.querySelector('.correspondents-icon-line')).toBeInTheDocument();
->>>>>>> origin/main
     fireEvent.change(screen.getByRole('searchbox', { name: 'Find a series' }), { target: { value: 'Harbor' } });
     expect(screen.getByRole('link', { name: 'Checking' })).toBeInTheDocument();
     fireEvent.change(screen.getByRole('searchbox', { name: 'Find a series' }), { target: { value: 'Other' } });

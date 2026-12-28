@@ -48,17 +48,11 @@ export default function Series() {
           <h2>Reviewed series ({entries.length})</h2>
           {entries.map(({ series, source }) => <article className="correspondents-row" key={series.id}>
             <div>
-<<<<<<< HEAD
-              <SeriesIcon series={series} />{' '}
-              <Link className="correspondents-name" to={`/coverage/series/${encodeURIComponent(series.id)}`}>{series.name}</Link>
+              <div className="correspondents-icon-line"><SeriesIcon series={series} /><Link className="correspondents-name" to={`/coverage/series/${encodeURIComponent(series.id)}`}>{series.name}</Link></div>
               <p className="correspondents-source-line">
                 {source ? <CorrespondentIcon value={source.icon} correspondentId={source.correspondent_id} revision={source.updated_at} /> : null}
                 <span>{source?.current_name ?? `Correspondent ${series.source_correspondent_id}`} · {humanize(series.kind)}{series.discriminator ? ` · ${series.discriminator}` : ''}</span>
               </p>
-=======
-              <div className="correspondents-icon-line"><SeriesIcon series={series} /><Link className="correspondents-name" to={`/coverage/series/${encodeURIComponent(series.id)}`}>{series.name}</Link></div>
-              <p>{source ?? `Correspondent ${series.source_correspondent_id}`} · {humanize(series.kind)}{series.discriminator ? ` · ${series.discriminator}` : ''}</p>
->>>>>>> origin/main
             </div>
           </article>)}
         </section> : <p className="correspondents-empty">{search.trim() ? 'No series match your search.' : 'No reviewed series yet.'} <Link to="/correspondents-home">Browse correspondents</Link></p>}
