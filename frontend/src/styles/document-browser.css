@@ -270,6 +270,8 @@
 .browse-configured-fields dl div { display: flex; gap: .35rem; font-size: .8rem; }
 .browse-configured-fields dt { color: var(--text-muted); font-weight: 600; }
 .browse-configured-fields dd { margin: 0; }
+.browse-configured-fields-group { margin-top: .8rem; }
+.browse-configured-fields-group h3 { margin: 0 0 .35rem; font-size: inherit; font-weight: 700; }
 @container (max-width: 560px) {
   .browse-document-detail--embedded .document-workspace-frame-header { grid-template-columns: minmax(0, 1fr); gap: .5rem; }
   .browse-document-detail--embedded .document-workspace-frame-metadata { grid-column: auto; grid-row: auto; grid-template-columns: repeat(3, minmax(0, 1fr)); }

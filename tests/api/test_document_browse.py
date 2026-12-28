@@ -1104,12 +1104,44 @@ def test_display_field_settings_persist_and_validate(client):
     body = {
         "document_types": [{"subject_id": 11, "field_ids": [3, 4]}],
         "saved_views": [{"subject_id": 7, "field_ids": [4]}],
+        "detail_default": [
+            {"id": "financial", "name": "Financial", "field_ids": [3], "visible": True}
+        ],
+        "detail_default_configured": True,
+        "detail_document_types": [
+            {
+                "subject_id": 11,
+                "groups": [
+                    {"id": "account", "name": "Account", "field_ids": [4], "visible": False}
+                ],
+            }
+        ],
     }
-    assert client.get(path).json() == {"document_types": [], "saved_views": []}
+    empty = {
+        "document_types": [],
+        "saved_views": [],
+        "detail_default": [],
+        "detail_default_configured": False,
+        "detail_document_types": [],
+    }
+    assert client.get(path).json() == empty
     assert client.put(path, json=body).json() == body
     assert client.get(path).json() == body
-    duplicate = {**body, "saved_views": [body["saved_views"][0], body["saved_views"][0]]}
-    assert client.put(path, json=duplicate).status_code == 422
+    duplicate_view = {**body, "saved_views": [body["saved_views"][0], body["saved_views"][0]]}
+    assert client.put(path, json=duplicate_view).status_code == 422
+    duplicate_detail_field = {
+        **body,
+        "detail_document_types": [
+            {
+                "subject_id": 11,
+                "groups": [
+                    {"id": "one", "name": "One", "field_ids": [3], "visible": True},
+                    {"id": "two", "name": "Two", "field_ids": [3], "visible": True},
+                ],
+            }
+        ],
+    }
+    assert client.put(path, json=duplicate_detail_field).status_code == 422
     assert client.get(path).json() == body
 
 
@@ -1175,26 +1207,146 @@ def test_saved_view_display_fields_override_document_type_defaults(client, paper
         ),
     )
     settings = {
-        "document_types": [{"subject_id": 11, "field_ids": [3, 4, 6]}],
-        "saved_views": [{"subject_id": 7, "field_ids": [5, 6]}],
+        "document_types": [{"subject_id": 11, "field_ids": [4, 3, 6]}],
+        "saved_views": [{"subject_id": 7, "field_ids": [6, 5]}],
     }
     assert client.put("/api/document-views/browse/field-settings", json=settings).status_code == 200
 
     viewed = client.get("/api/document-views/browse/documents?saved_view=7")
     assert viewed.status_code == 200
     assert viewed.json()["results"][0]["display_fields"] == [
-        {"label": "Saved-view field", "value": "saved view"},
         {"label": "Due date", "value": "2026-03-01"},
-        {"label": "Paid", "value": True},
+        {"label": "Saved-view field", "value": "saved view"},
     ]
 
     typed = client.get("/api/document-views/browse/documents")
     assert typed.status_code == 200
     assert typed.json()["results"][0]["display_fields"] == [
-        {"label": "Type default", "value": "type default"},
         {"label": "Second type default", "value": "second type default"},
+        {"label": "Type default", "value": "type default"},
         {"label": "Due date", "value": "2026-03-01"},
-        {"label": "Paid", "value": True},
+    ]
+
+
+def test_detail_field_groups_apply_by_document_type_and_preserve_other_fields(
+    client, paperless_transport
+):
+    responses, _ = paperless_transport
+    long_text = "Review note " + "x" * 240
+    responses["/api/documents/", 1] = (
+        200,
+        _page(
+            [
+                {
+                    "id": 8,
+                    "title": "Invoice",
+                    "document_type": 11,
+                    "custom_fields": [
+                        {"field": 3, "value": "Account 123"},
+                        {"field": 4, "value": "2026-03-01"},
+                        {"field": 5, "value": "Hidden"},
+                        {"field": 6, "value": "New field"},
+                        {"field": 7, "value": 2},
+                        {"field": 8, "value": [42, 43]},
+                        {"field": 9, "value": long_text},
+                    ],
+                }
+            ]
+        ),
+    )
+    responses["/api/custom_fields/", 1] = (
+        200,
+        _page(
+            [
+                {"id": 3, "name": "Account number"},
+                {"id": 4, "name": "Document Due Date"},
+                {"id": 5, "name": "Private note"},
+                {"id": 6, "name": "New field"},
+                {
+                    "id": 7,
+                    "name": "Service plan",
+                    "data_type": "select",
+                    "extra_data": {"select_options": [{"id": 2, "label": "Annual"}]},
+                },
+                {"id": 8, "name": "Related documents", "data_type": "documentlink"},
+                {"id": 9, "name": "Notes", "data_type": "longtext"},
+            ]
+        ),
+    )
+    settings = {
+        "document_types": [],
+        "saved_views": [],
+        "detail_default": [],
+        "detail_default_configured": False,
+        "detail_document_types": [
+            {
+                "subject_id": 11,
+                "groups": [
+                    {
+                        "id": "payment",
+                        "name": "Payment",
+                        "field_ids": [4, 3],
+                        "visible": True,
+                    },
+                    {
+                        "id": "private",
+                        "name": "Private",
+                        "field_ids": [5],
+                        "visible": False,
+                    },
+                ],
+            }
+        ],
+    }
+    assert client.put("/api/document-views/browse/field-settings", json=settings).status_code == 200
+
+    viewed = client.get("/api/document-views/browse/documents")
+    assert viewed.status_code == 200
+    document = viewed.json()["results"][0]
+    assert document["detail_fields_configured"] is True
+    assert document["detail_fields"] == [
+        {
+            "field_id": 4,
+            "label": "Due date",
+            "value": "2026-03-01",
+            "group_id": "payment",
+            "group_name": "Payment",
+        },
+        {
+            "field_id": 3,
+            "label": "Account number",
+            "value": "Account 123",
+            "group_id": "payment",
+            "group_name": "Payment",
+        },
+        {
+            "field_id": 6,
+            "label": "New field",
+            "value": "New field",
+            "group_id": "other",
+            "group_name": "Other fields",
+        },
+        {
+            "field_id": 7,
+            "label": "Service plan",
+            "value": "Annual",
+            "group_id": "other",
+            "group_name": "Other fields",
+        },
+        {
+            "field_id": 8,
+            "label": "Related documents",
+            "value": "Document #42, Document #43",
+            "group_id": "other",
+            "group_name": "Other fields",
+        },
+        {
+            "field_id": 9,
+            "label": "Notes",
+            "value": long_text,
+            "group_id": "other",
+            "group_name": "Other fields",
+        },
     ]
 
 
