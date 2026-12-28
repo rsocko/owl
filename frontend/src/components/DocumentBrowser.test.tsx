@@ -30,7 +30,7 @@ vi.mock('../lib/api', () => ({
     documentViews: { browseCatalog: vi.fn(), browseDocuments: vi.fn(), browseIndicators: vi.fn(), browseGroupingValues: vi.fn(), browseStoragePaths: vi.fn(), bulkCustomFields: vi.fn(), bulkEdit: vi.fn(), bulkEditTask: vi.fn(), groups: vi.fn(), saveGroups: vi.fn(), previewView: vi.fn(), createView: vi.fn(), updateView: vi.fn() },
     ocrQuality: { indicators: vi.fn() },
     documentSources: { series: vi.fn(), addSeriesMembers: vi.fn() },
-    intake: { documentSuggestions: vi.fn(), documentCore: vi.fn(), refresh: vi.fn() },
+    intake: { documentSuggestions: vi.fn(), documentCore: vi.fn(), refresh: vi.fn(), extractCheck: vi.fn() },
     documents: { thumbnailUrl: (id: number) => `/thumb/${id}` },
   },
 }));
@@ -156,6 +156,52 @@ describe('DocumentBrowser', () => {
     fireEvent.click(screen.getByRole('button', { name: 'List view' }));
     expect(screen.getByRole('checkbox', { name: 'Select Bill' })).toBeChecked();
     expect(screen.queryByText('Select', { selector: 'label' })).not.toBeInTheDocument();
+  });
+
+  it('warns about other document types and reports each batch result without blocking them', async () => {
+    vi.mocked(endpoints.documentViews.browseCatalog).mockResolvedValue({
+      views: [], correspondents: [], document_types: [{ id: 1, name: 'Check-Paid' }, { id: 2, name: 'Letter' }], tags: [],
+    });
+    vi.mocked(endpoints.documentViews.browseDocuments).mockResolvedValue({
+      results: [{ id: 42, title: 'Check', document_type: 1 }, { id: 43, title: 'Letter', document_type: 2 }],
+      count: 2, next_page: null,
+    });
+    vi.mocked(endpoints.intake.documentCore).mockImplementation(async (id) => ({ document: { id, modified: 'v1' } }));
+    vi.mocked(endpoints.intake.extractCheck).mockImplementation(async (id) => {
+      if (id === 43) throw new Error('No check found');
+      return { document_id: 42, source_modified: 'v1', page: 1, direction: 'unknown', suggestions: [], warnings: [] };
+    });
+    render(<MemoryRouter><DocumentBrowser /></MemoryRouter>);
+    fireEvent.click(await screen.findByRole('button', { name: 'Select page' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Check image analysis' }));
+    expect(screen.getByText(/1 selected document is not classified as Check-Paid/)).toBeInTheDocument();
+    expect(endpoints.intake.extractCheck).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: 'Send first pages to AI' }));
+    expect(await screen.findByRole('link', { name: 'Review Check' })).toHaveAttribute('href', '/document-views/42');
+    expect(await screen.findByText(/No check found/)).toBeInTheDocument();
+    expect(endpoints.intake.extractCheck).toHaveBeenCalledWith(42, 'v1', expect.any(Function), expect.any(AbortSignal), true);
+    expect(endpoints.intake.extractCheck).toHaveBeenCalledTimes(2);
+  });
+
+  it('limits concurrent check extractions to two and cancels them on navigation', async () => {
+    vi.mocked(endpoints.documentViews.browseDocuments).mockResolvedValue({
+      results: [42, 43, 44].map((id) => ({ id, title: `Check ${id}` })), count: 3, next_page: null,
+    });
+    vi.mocked(endpoints.intake.documentCore).mockImplementation(async (id) => ({ document: { id, modified: 'v1' } }));
+    let finish!: (value: Awaited<ReturnType<typeof endpoints.intake.extractCheck>>) => void;
+    vi.mocked(endpoints.intake.extractCheck).mockImplementation(() => new Promise((resolve) => { finish = resolve; }));
+    const { unmount } = render(<MemoryRouter><DocumentBrowser /></MemoryRouter>);
+    fireEvent.click(await screen.findByRole('button', { name: 'Select page' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Check image analysis' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Send first pages to AI' }));
+    await waitFor(() => expect(endpoints.intake.extractCheck).toHaveBeenCalledTimes(2));
+    const calls = vi.mocked(endpoints.intake.extractCheck).mock.calls;
+    const second = calls[1][0];
+    await act(async () => finish({ document_id: Number(second), source_modified: 'v1', page: 1, direction: 'unknown', suggestions: [], warnings: [] }));
+    await waitFor(() => expect(endpoints.intake.extractCheck).toHaveBeenCalledTimes(3));
+    const signal = calls[0][3];
+    unmount();
+    expect(signal?.aborted).toBe(true);
   });
 
   it('submits a Paperless tag edit and refreshes only after task completion', async () => {

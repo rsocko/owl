@@ -12,6 +12,7 @@ import LoadingSkeleton from './LoadingSkeleton';
 import { formatDocumentCurrency } from '../lib/currency';
 import { useCurrencySettings } from './CurrencySettings';
 import { useOcrIndicators } from '../hooks/useOcrIndicators';
+import { Button, Modal } from './ui';
 import '../styles/document-browser.css';
 
 type Named = { id: number; name: string };
@@ -47,6 +48,7 @@ type GroupBy = 'none' | 'month' | 'correspondent' | 'series' | 'obligation' | 'r
 type GroupValue = { key: string; label: string };
 type DocumentGroup = { key: string; label: string; documents: Document[] };
 type BulkMethod = PaperlessBulkEdit['method'];
+type BatchCheckItem = { id: number; title: string; status: string; done: boolean; success: boolean };
 const EMPTY_DOCUMENTS: Document[] = [];
 const BULK_TASK_KEY = 'owl.document-browser.bulk-task';
 const BULK_UNCONFIRMED_KEY = 'owl.document-browser.bulk-unconfirmed';
@@ -205,7 +207,10 @@ export default function DocumentBrowser({ viewMetadata = {} }: { viewMetadata?: 
   const [bulkSeriesRevision, setBulkSeriesRevision] = useState(0);
   const [bulkSeriesError, setBulkSeriesError] = useState('');
   const [bulkSeriesId, setBulkSeriesId] = useState('');
-  const [bulkBusy, setBulkBusy] = useState<'series' | 'metadata' | 'actions' | 'paperless' | null>(null);
+  const [bulkBusy, setBulkBusy] = useState<'series' | 'metadata' | 'actions' | 'paperless' | 'checks' | null>(null);
+  const [confirmBulkChecks, setConfirmBulkChecks] = useState(false);
+  const [batchChecks, setBatchChecks] = useState<BatchCheckItem[]>([]);
+  const batchCheckController = useRef<AbortController | null>(null);
   const [bulkMessage, setBulkMessage] = useState('');
   const [bulkMethod, setBulkMethod] = useState<BulkMethod>('set_correspondent');
   const [bulkValue, setBulkValue] = useState('');
@@ -563,6 +568,10 @@ export default function DocumentBrowser({ viewMetadata = {} }: { viewMetadata?: 
   const canApplyPaperless = isCustomMethod
     ? Boolean(selectedCustomField && (bulkMethod === 'remove_custom_field' || parsedCustomValue !== null))
     : Boolean(bulkValue);
+  const nonCheckPaidCount = selectedDocuments.filter((document) =>
+    names.types.get(document.document_type ?? -1)?.trim().toLowerCase() !== 'check-paid').length;
+
+  useEffect(() => () => { batchCheckController.current?.abort(); }, []);
 
   useEffect(() => {
     if (layout === 'split' || bulkSeriesCorrespondent === null || bulkSeries !== null) return undefined;
@@ -695,6 +704,47 @@ export default function DocumentBrowser({ viewMetadata = {} }: { viewMetadata?: 
       : `${kind === 'metadata' ? 'Metadata' : 'Action'} analysis completed for ${completed} ${completed === 1 ? 'document' : 'documents'}.${kind === 'metadata' ? ' Review suggestions in each document; no metadata was changed.' : ''}`);
     if (kind === 'actions') setIndicatorRevision((current) => current + 1);
     setBulkBusy(null);
+  };
+
+  const runBulkChecks = async () => {
+    const documents = selectedDocuments;
+    if (!documents.length || bulkDisabled || batchCheckController.current) return;
+    setConfirmBulkChecks(false);
+    setBulkBusy('checks');
+    setBulkMessage('');
+    setBatchChecks(documents.map(({ id, title }) => ({ id, title, status: 'Waiting', done: false, success: false })));
+    const controller = new AbortController();
+    batchCheckController.current = controller;
+    let next = 0;
+    const update = (id: number, patch: Partial<BatchCheckItem>) => {
+      if (!controller.signal.aborted) {
+        setBatchChecks((items) => items.map((item) => item.id === id ? { ...item, ...patch } : item));
+      }
+    };
+    const worker = async () => {
+      while (!controller.signal.aborted && next < documents.length) {
+        const document = documents[next++];
+        try {
+          update(document.id, { status: 'Loading document revision' });
+          const core = await endpoints.intake.documentCore(document.id) as { document: { id: number; modified: string } };
+          if (controller.signal.aborted) return;
+          if (core.document.id !== document.id || !core.document.modified) throw new Error('Could not verify the document revision.');
+          const result = await endpoints.intake.extractCheck(document.id, core.document.modified,
+            (progress) => update(document.id, { status: progress.message }), controller.signal, true);
+          if (result.document_id !== document.id || result.source_modified !== core.document.modified) {
+            throw new Error('The result does not match the document revision.');
+          }
+          update(document.id, { status: 'Ready to review', done: true, success: true });
+        } catch (error) {
+          update(document.id, { status: message(error), done: true, success: false });
+        }
+      }
+    };
+    await Promise.all(Array.from({ length: Math.min(2, documents.length) }, () => worker()));
+    if (!controller.signal.aborted) {
+      batchCheckController.current = null;
+      setBulkBusy(null);
+    }
   };
 
   const assignBulkSeries = async () => {
@@ -1150,9 +1200,32 @@ export default function DocumentBrowser({ viewMetadata = {} }: { viewMetadata?: 
                     onClick={() => void runBulkAnalysis('metadata')}>{bulkBusy === 'metadata' ? 'Analyzing metadata…' : 'Analyze metadata'}</button>
                   <button type="button" className="btn" disabled={bulkBusy !== null}
                     onClick={() => void runBulkAnalysis('actions')}>{bulkBusy === 'actions' ? 'Analyzing actions…' : 'Analyze actions'}</button>
+                  <button type="button" className="btn" disabled={bulkDisabled}
+                    onClick={() => setConfirmBulkChecks(true)}>{bulkBusy === 'checks' ? 'Analyzing checks…' : 'Check image analysis'}</button>
                 </div>
                 </>
               ) : null}
+              {confirmBulkChecks ? <Modal title="Analyze check images" onClose={() => setConfirmBulkChecks(false)} footer={<>
+                <Button onClick={() => setConfirmBulkChecks(false)}>Cancel</Button>
+                <Button variant="primary" onClick={() => void runBulkChecks()}>Send first pages to AI</Button>
+              </>}>
+                <p>This sends the saved first-page image of each of {selectedDocuments.length} selected documents,
+                  including sensitive information visible on it, to OWL&apos;s configured AI gateway and its model provider.
+                  Only use a route you trust.</p>
+                {nonCheckPaidCount ? <p>{nonCheckPaidCount} selected {nonCheckPaidCount === 1 ? 'document is' : 'documents are'} not
+                  classified as Check-Paid or have no known type. Continue only if they contain checks.</p> : null}
+                <p>Suggestions are saved for later review and do not change metadata or complete payments. Leaving this page
+                  cancels unfinished extractions. Only one identifiable check on each first page can be analyzed.</p>
+              </Modal> : null}
+              {batchChecks.length ? <section aria-label="Check image analysis results">
+                <p role="status" aria-live="polite">
+                  Check image analysis: {batchChecks.filter((item) => item.done).length} of {batchChecks.length} finished.
+                </p>
+                <ul>{batchChecks.map((item) => <li key={item.id}>
+                  {item.success ? <Link to={`/document-views/${item.id}`}>Review {item.title}</Link> : <strong>{item.title}</strong>}
+                  {' — '}{item.status}
+                </li>)}</ul>
+              </section> : null}
             </div>
           ) : null}
           {bulkTaskId ? <p role="status">Paperless bulk edit queued (task {bulkTaskId}). Waiting for completion.</p> : null}

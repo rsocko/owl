@@ -12,6 +12,7 @@ vi.mock('../lib/api', () => ({
   endpoints: {
     intake: {
       documentCore: vi.fn(), documentSuggestions: vi.fn(), documentActions: vi.fn(),
+      savedCheckExtraction: vi.fn().mockResolvedValue({ result: null, stale: false }),
       documentRelationships: vi.fn().mockResolvedValue({ relationships: [] }), saveDocument: vi.fn(),
     },
     actionQueue: { updateAction: vi.fn() },
