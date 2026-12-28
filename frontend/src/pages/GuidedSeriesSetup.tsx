@@ -3,6 +3,7 @@ import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import GuidedSeriesAccountMatches from '../components/GuidedSeriesAccountMatches';
 import CoveredPeriodConventionSelect from '../components/CoveredPeriodConventionSelect';
 import SeriesTimingSuggestion from '../components/SeriesTimingSuggestion';
+import LoadingSkeleton from '../components/LoadingSkeleton';
 import { Button } from '../components/ui';
 import { ApiError, endpoints } from '../lib/api';
 import { correspondentTarget } from '../lib/routeTargets';
@@ -314,7 +315,7 @@ function SeriesSetup({ sourceId, signalId }: { sourceId: number; signalId: strin
     }
   };
 
-  if (loading) return <div className="guided-series-state" role="status">Loading source and documents…</div>;
+  if (loading) return <div className="guided-series-state"><LoadingSkeleton label="Loading source and documents…" variant="form" rows={3} /></div>;
   if (!source) return <div className="guided-series-state" role="alert"><p>{error}</p><Button onClick={() => setLoadVersion((value) => value + 1)}>Retry</Button>{signalId && Number.isSafeInteger(sourceId) && sourceId > 0
     ? <> <Link to={relationshipTarget(sourceId, signalId)}>Review relationship</Link></>
     : <> <Link to={correspondentTarget()}>Back to correspondents</Link></>}</div>;

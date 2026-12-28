@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { Button, PageHeader } from '../components/ui';
 import { CorrespondentIcon } from '../components/CorrespondentIcon';
+import { CorrespondentsSkeleton } from '../components/CorrespondentsSkeleton';
 import { SeriesIcon } from '../components/SeriesIcon';
 import { endpoints } from '../lib/api';
 import { humanize, type DocumentSeries, type DocumentSource } from '../lib/documentSources';
@@ -41,7 +42,7 @@ export default function Series() {
     <div className="correspondents-page series-index">
       <PageHeader title="Series" desc="Browse reviewed document series and their coverage." />
       {error ? <div role="alert" className="correspondents-notice">Series could not load. {error} <Button onClick={() => setRevision((value) => value + 1)}>Retry</Button></div> : null}
-      {!data && !error ? <p role="status">Loading series…</p> : null}
+      {!data && !error ? <CorrespondentsSkeleton label="Loading series…" /> : null}
       {data ? <>
         <div className="correspondents-toolbar"><label>Find a series<input value={search} onChange={(event) => setSearch(event.target.value)} type="search" /></label></div>
         {entries.length ? <section className="correspondents-group" aria-label="Reviewed series">
