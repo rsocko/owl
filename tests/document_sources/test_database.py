@@ -1635,9 +1635,12 @@ def test_six_month_schedule_does_not_inherit_monthly_matches(tmp_path) -> None:
         assert six_month.fulfilled_document_id is None
         assert six_month.state == "missing"
         _confirm(database, six_month.id, 102, date(2026, 1, 5), as_of=date(2026, 1, 31))
-        assert database.evaluate_coverage(date(2026, 1, 31), horizon_start=date(2026, 1, 1))[
-            0
-        ].fulfilled_document_id == 102
+        assert (
+            database.evaluate_coverage(date(2026, 1, 31), horizon_start=date(2026, 1, 1))[
+                0
+            ].fulfilled_document_id
+            == 102
+        )
     finally:
         database.close()
 
