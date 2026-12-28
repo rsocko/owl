@@ -793,6 +793,7 @@ class GuidedSeriesSetup(ContractModel):
     series: DocumentSeriesCreate
     expectation: DocumentExpectationPolicy | None = None
     disposition: Literal["expectations_configured"] | None = None
+    signal_id: str | None = Field(default=None, min_length=1)
 
     @model_validator(mode="after")
     def validate_supported_monitoring(self) -> GuidedSeriesSetup:
@@ -813,6 +814,7 @@ class SeriesSetupRequest(ContractModel):
     series: DocumentSeriesCreate
     schedule: DocumentExpectationPolicy | None = None
     disposition: Literal["expectations_configured"] | None = None
+    signal_id: str | None = Field(default=None, min_length=1)
 
     @model_validator(mode="after")
     def validate_supported_monitoring(self) -> SeriesSetupRequest:
@@ -821,6 +823,7 @@ class SeriesSetupRequest(ContractModel):
             series=self.series,
             expectation=self.schedule,
             disposition=self.disposition,
+            signal_id=self.signal_id,
         )
         return self
 

@@ -699,6 +699,76 @@ def test_guided_series_setup_is_atomic_idempotent_and_recoverable(
     assert empty.json()["series"]["document_ids"] == []
 
 
+def test_account_guided_setup_links_atomically_and_recovers(client, app, mock_paperless, tmp_path):
+    database_path = _configure_database(app, tmp_path)
+    mock_paperless.list_correspondents.return_value = [{"id": 42, "name": "Bank"}]
+    client.post("/api/sources/sync")
+    deployment = paperless_deployment_identity("http://paperless.test")
+    database = Database(database_path)
+    with database.connect() as connection:
+        connection.execute(
+            """INSERT INTO external_document_candidates (
+                id, deployment_id, connector_ref, series_ref, source_generation,
+                source_as_of, kind, active, display_hint, confidence, basis_json
+            ) VALUES (?, ?, 'tyrion', 'account', 'test', '2026-10-19T00:00:00Z',
+                      'accountStatementCandidate', 1, 'Account', 0.9, '[]')""",
+            ("account", deployment),
+        )
+    database.close()
+    relationship_url = "/api/external-signals/account/relationship"
+    assert client.put(relationship_url, json={
+        "source_correspondent_id": 42, "resolution": "linked", "safe_label": "Checking"
+    }).status_code == 200
+    body = {
+        "request_id": "account-setup",
+        "series": {"source_correspondent_id": 42, "name": "Checking", "kind": "statement"},
+        "signal_id": "account",
+    }
+    response = client.post("/api/series/setup", json=body)
+    assert response.status_code == 201, response.text
+    result = response.json()
+    relationship = client.get("/api/external-signals").json()[0]["relationship"]
+    assert relationship["series_ids"] == [result["series"]["id"]]
+    assert relationship["safe_label"] == "Checking"
+    assert client.post("/api/series/setup", json=body).json() == result
+    assert client.get("/api/series/setup-requests/account-setup").json() == result
+    second = client.post("/api/series/setup", json={**body, "request_id": "second"})
+    assert second.status_code == 201
+    assert set(client.get("/api/external-signals").json()[0]["relationship"]["series_ids"]) == {
+        result["series"]["id"], second.json()["series"]["id"]
+    }
+    failed_schedule = client.post("/api/series/setup", json={
+        **body,
+        "request_id": "failed-account-setup",
+        "schedule": {
+            "expectation_mode": "irregular",
+            "evidence": {"source": "user"},
+            "acquisition_source_id": "missing",
+        },
+    })
+    assert failed_schedule.status_code == 404
+    assert len(client.get("/api/series?correspondent_id=42").json()) == 2
+    assert len(client.get("/api/external-signals").json()[0]["relationship"]["series_ids"]) == 2
+    assert client.get("/api/series/setup-requests/failed-account-setup").status_code == 404
+
+    database = Database(database_path)
+    with database.connect() as connection:
+        connection.execute("UPDATE external_document_candidates SET active = 0 WHERE id = 'account'")
+    database.close()
+    assert client.post("/api/series/setup", json={**body, "request_id": "inactive"}).status_code == 409
+    database = Database(database_path)
+    with database.connect() as connection:
+        connection.execute("UPDATE external_document_candidates SET active = 1 WHERE id = 'account'")
+    database.close()
+    assert client.put(relationship_url, json={
+        "source_correspondent_id": 42, "resolution": "not_expected"
+    }).status_code == 200
+    failed = client.post("/api/series/setup", json={**body, "request_id": "stale"})
+    assert failed.status_code == 409
+    assert len(client.get("/api/series?correspondent_id=42").json()) == 2
+    assert client.get("/api/series/setup-requests/stale").status_code == 404
+
+
 def test_guided_setup_rolls_back_when_disposition_is_invalid(
     client, app, mock_paperless, tmp_path
 ) -> None:

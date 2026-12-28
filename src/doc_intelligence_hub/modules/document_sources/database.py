@@ -3623,6 +3623,28 @@ class SourceDatabase:
             existing = self.find_guided_setup(setup)
             if existing is not None:
                 return existing
+            if setup.signal_id is not None:
+                candidate = conn.execute(
+                    """SELECT 1 FROM external_document_candidates
+                       WHERE deployment_id = ? AND id = ? AND active = 1
+                         AND kind = 'accountStatementCandidate'""",
+                    (self.deployment_id, setup.signal_id),
+                ).fetchone()
+                source = self.get_source(setup.series.source_correspondent_id)
+                try:
+                    relationship = self.get_external_relationship(setup.signal_id)
+                except KeyError:
+                    relationship = None
+                if (
+                    candidate is None
+                    or source is None
+                    or source.lifecycle != "active"
+                    or source.disposition in {"no_series_expected", "ignored_retired"}
+                    or relationship is None
+                    or relationship.resolution != "linked"
+                    or relationship.source_correspondent_id != setup.series.source_correspondent_id
+                ):
+                    raise ValueError("Tyrion account is no longer available for series setup")
             policy = setup.expectation
             if (
                 policy
@@ -3638,6 +3660,18 @@ class SourceDatabase:
                 if selected.intersection(other.document_ids):
                     raise ValueError("selected document already belongs to another reviewed series")
             series = self.create_series(setup.series)
+            if setup.signal_id is not None:
+                now = _now()
+                conn.execute(
+                    """INSERT INTO external_signal_series_links
+                       (deployment_id, signal_id, series_id, created_at) VALUES (?, ?, ?, ?)""",
+                    (self.deployment_id, setup.signal_id, series.id, now),
+                )
+                conn.execute(
+                    """UPDATE external_signal_relationships SET updated_at = ?
+                       WHERE deployment_id = ? AND signal_id = ?""",
+                    (now, self.deployment_id, setup.signal_id),
+                )
             expectation = None
             if setup.expectation is not None:
                 policy = DocumentExpectationCreate(

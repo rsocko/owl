@@ -343,9 +343,9 @@ reviewed account without a linked series or applicable no-document decision can
 offer **Start series**. The wizard shows the selected account and can prioritize
 documents with the same masked ending; that ending does not identify an account.
 Document selection and monitoring require separate confirmation. Series setup
-does not link the relationship: return to its review and select the saved series
-to link it explicitly. This account describes the documents and is separate from
-the **Paid From** funding account in series settings.
+links each created series to the selected account. This account describes the
+documents and is separate from the **Paid From** funding account in series
+settings.
 
 To opt out for one signal, open it and save **No document relationship**. This
 does not change the correspondent's overall disposition or delete any series or
