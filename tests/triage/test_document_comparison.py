@@ -26,20 +26,32 @@ def test_visual_comparison_limits_pages_and_uses_vision(monkeypatch):
         rendered_pages.append(page_number)
         return b"png", 200, 200
 
-    create = AsyncMock(return_value=SimpleNamespace(choices=[SimpleNamespace(
-        finish_reason="stop",
-        message=SimpleNamespace(content='{"assessment":"possibly_same","explanation":"Similar",'
-            '"first":{"amount":null,"date":null,"description":"First"},'
-            '"second":{"amount":"10","date":null,"description":"Second"}}'),
-    )]))
-    client = SimpleNamespace(with_options=lambda **_: SimpleNamespace(
-        chat=SimpleNamespace(completions=SimpleNamespace(create=create))
-    ))
+    create = AsyncMock(
+        return_value=SimpleNamespace(
+            choices=[
+                SimpleNamespace(
+                    finish_reason="stop",
+                    message=SimpleNamespace(
+                        content='{"assessment":"possibly_same","explanation":"Similar",'
+                        '"first":{"amount":null,"date":null,"description":"First"},'
+                        '"second":{"amount":"10","date":null,"description":"Second"}}'
+                    ),
+                )
+            ]
+        )
+    )
+    client = SimpleNamespace(
+        with_options=lambda **_: SimpleNamespace(
+            chat=SimpleNamespace(completions=SimpleNamespace(create=create))
+        )
+    )
     monkeypatch.setattr(comparison, "render_page_image", render_page_image)
     monkeypatch.setattr(comparison, "get_llm_client", lambda: client)
-    monkeypatch.setattr(comparison, "get_llm_settings", lambda: SimpleNamespace(
-        timeout=30, vision_model="vision", model="text"
-    ))
+    monkeypatch.setattr(
+        comparison,
+        "get_llm_settings",
+        lambda: SimpleNamespace(timeout=30, vision_model="vision", model="text"),
+    )
     result, counts = asyncio.run(comparison.compare_previews(pdf(4), pdf(1)))
     assert counts == [4, 1]
     assert rendered_pages == [1, 2, 3, 1]
@@ -75,11 +87,14 @@ def test_preview_page_count_reports_invalid_pdf(monkeypatch):
     client.aclose.assert_awaited_once()
 
 
-@pytest.mark.parametrize(("checksums", "expected"), [
-    (["abc", "abc"], "same"),
-    (["abc", "def"], "different"),
-    (["abc", None], "unavailable"),
-])
+@pytest.mark.parametrize(
+    ("checksums", "expected"),
+    [
+        (["abc", "abc"], "same"),
+        (["abc", "def"], "different"),
+        (["abc", None], "unavailable"),
+    ],
+)
 def test_checksum_comparison(monkeypatch, checksums, expected):
     client = SimpleNamespace(
         get_document=AsyncMock(side_effect=[{"checksum": value} for value in checksums]),
@@ -99,8 +114,10 @@ def test_comparison_auto_analysis_defaults_off(monkeypatch):
 def test_comparison_auto_analysis_setting_can_be_enabled(monkeypatch):
     stored = {}
     monkeypatch.setattr(duplicates, "set_triage_setting", stored.__setitem__)
-    result = asyncio.run(duplicates.update_comparison_settings(
-        duplicates.ComparisonSettingsRequest(auto_analyze=True)
-    ))
+    result = asyncio.run(
+        duplicates.update_comparison_settings(
+            duplicates.ComparisonSettingsRequest(auto_analyze=True)
+        )
+    )
     assert result == {"auto_analyze": True}
     assert stored["comparison_auto_analyze"] == "true"

@@ -285,7 +285,12 @@ async def compare_checksums(request: Request, first_id: int, second_id: int) -> 
         second = await client.get_document(second_id)
         first_checksum, second_checksum = first.get("checksum"), second.get("checksum")
         status = "unavailable"
-        if isinstance(first_checksum, str) and first_checksum.strip() and isinstance(second_checksum, str) and second_checksum.strip():
+        if (
+            isinstance(first_checksum, str)
+            and first_checksum.strip()
+            and isinstance(second_checksum, str)
+            and second_checksum.strip()
+        ):
             status = "same" if first_checksum == second_checksum else "different"
         return {"status": status}
     finally:
