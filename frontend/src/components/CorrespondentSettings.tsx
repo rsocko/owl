@@ -47,7 +47,6 @@ export default function CorrespondentSettings({ source, onSaved, onReload, onBus
   const [paperlessValue, setPaperlessValue] = useState<PaperlessDraft | null>(null);
   const [paperlessError, setPaperlessError] = useState('');
   const [categoryTagSettings, setCategoryTagSettings] = useState<CategoryTagSettings | null>(null);
-  const [tagName, setTagName] = useState('');
   const [revision, setRevision] = useState(0);
   const [editing, setEditing] = useState(initialEditing);
   const [busy, setBusy] = useState(false);
@@ -68,6 +67,10 @@ export default function CorrespondentSettings({ source, onSaved, onReload, onBus
   const [iconError, setIconError] = useState('');
   const [syncFailed, setSyncFailed] = useState(false);
   const [iconFile, setIconFile] = useState<File | null>(null);
+  const categoryMatches = (categoryTagSettings?.tags ?? []).filter(
+    (tag) => tag.name.trim().toLocaleLowerCase() === local.category.trim().toLocaleLowerCase(),
+  );
+  const linkedTag = categoryTagSettings?.tags.find((tag) => tag.id === local.categoryTagId);
 
   useEffect(() => { onBusyChange?.(busy || lookupBusy || reopening); }, [busy, lookupBusy, reopening, onBusyChange]);
 
@@ -158,8 +161,8 @@ export default function CorrespondentSettings({ source, onSaved, onReload, onBus
   }
 
   async function createAndLinkTag() {
-    const name = tagName.trim();
-    if (!name || busy || reopening || !paperless?.writes_enabled) return;
+    const name = local.category.trim();
+    if (!name || categoryMatches.length || !categoryTagSettings?.available || busy || reopening || !paperless?.writes_enabled) return;
     setBusy(true); setError(''); setNotice('');
     try {
       const response = await endpoints.intake.createTaxonomy('tag', name) as { value: { id: number; name: string } };
@@ -170,10 +173,9 @@ export default function CorrespondentSettings({ source, onSaved, onReload, onBus
       } : current);
       setLocal((current) => ({
         ...current,
-        category: current.category || created.name,
+        category: created.name,
         categoryTagId: created.id,
       }));
-      setTagName('');
       setNotice(`${created.name} was created in Paperless and linked in this draft. Save settings to keep the link.`);
     } catch (reason) {
       setError(`Could not create Paperless tag: ${reason instanceof Error ? reason.message : 'Unknown error'}.`);
@@ -281,44 +283,32 @@ export default function CorrespondentSettings({ source, onSaved, onReload, onBus
     {notice ? <p role="status">{notice}</p> : null}
     {editing ? <form onSubmit={(event) => { event.preventDefault(); void save(); }}>
       <fieldset disabled={busy || reopening || localLocked}>
-      <label>Category<input list={`category-tags-${source.correspondent_id}`} value={local.category} maxLength={80} onChange={(event) => setLocal({ ...local, category: event.target.value })} /></label>
+      <label>Category<input list={`category-tags-${source.correspondent_id}`} value={local.category} maxLength={80} onChange={(event) => {
+        const category = event.target.value;
+        const matches = (categoryTagSettings?.tags ?? []).filter(
+          (tag) => tag.name.trim().toLocaleLowerCase() === category.trim().toLocaleLowerCase(),
+        );
+        setLocal({ ...local, category, categoryTagId: category.trim() && matches.length === 1 ? matches[0].id : null });
+      }} /></label>
       <datalist id={`category-tags-${source.correspondent_id}`}>
         {(categoryTagSettings?.tags ?? [])
-          .filter((tag) => (categoryTagSettings?.tag_ids.length ?? 0) === 0
-            || categoryTagSettings?.tag_ids.includes(tag.id))
+          .filter((tag) => tag.name.length <= 80 && ((categoryTagSettings?.tag_ids.length ?? 0) === 0
+            || categoryTagSettings?.tag_ids.includes(tag.id)
+            || tag.id === local.categoryTagId))
           .map((tag) => <option key={tag.id} value={tag.name} />)}
       </datalist>
-      <label>Linked Paperless tag
-        <select
-          value={local.categoryTagId ?? ''}
-          disabled={!categoryTagSettings?.available}
-          onChange={(event) => setLocal({
-            ...local,
-            categoryTagId: event.target.value ? Number(event.target.value) : null,
-          })}
-        >
-          <option value="">No linked tag</option>
-          {local.categoryTagId != null
-            && !(categoryTagSettings?.tags ?? []).some((tag) => tag.id === local.categoryTagId)
-            ? <option value={local.categoryTagId}>Unavailable Paperless tag #{local.categoryTagId}</option>
-            : null}
-          {(categoryTagSettings?.tags ?? [])
-            .filter((tag) => (categoryTagSettings?.tag_ids.length ?? 0) === 0
-              || categoryTagSettings?.tag_ids.includes(tag.id)
-              || tag.id === local.categoryTagId)
-            .map((tag) => <option key={tag.id} value={tag.id}>{tag.name}</option>)}
-        </select>
-      </label>
-      {categoryTagSettings && !categoryTagSettings.available
-        ? <p>{categoryTagSettings.error ?? 'Paperless tags are unavailable; the saved category and link are preserved.'}</p>
+      {local.categoryTagId != null ? <p>Linked Paperless tag: {linkedTag?.name ?? `#${local.categoryTagId} (unavailable)`}.</p> : null}
+      {local.category.trim() && local.categoryTagId == null && categoryMatches.length > 1
+        ? <p>Multiple Paperless tags have this name. This category will not be linked to a tag.</p>
         : null}
-      <div className="correspondent-create-category-tag">
-        <label>New Paperless tag name<input value={tagName} maxLength={150}
-          disabled={busy || reopening || !paperless?.writes_enabled || localLocked}
-          onChange={(event) => setTagName(event.target.value)} /></label>
-        <Button type="button" disabled={!tagName.trim() || busy || reopening || !paperless?.writes_enabled || localLocked}
-          onClick={() => void createAndLinkTag()}>Create and link tag</Button>
-      </div>
+      {categoryTagSettings && !categoryTagSettings.available
+        ? <p>{categoryTagSettings.error ?? 'Paperless tags are unavailable.'} Changing the category removes its existing tag link.</p>
+        : null}
+      {categoryTagSettings?.available && local.category.trim() && categoryMatches.length === 0 && local.categoryTagId == null
+        ? <div><Button type="button" disabled={busy || reopening || !paperless?.writes_enabled || localLocked}
+          onClick={() => void createAndLinkTag()}>Create in Paperless</Button>
+          <p>Optional: creates the tag immediately; save settings to link it to this correspondent.</p></div>
+        : null}
       <label>Website<input type="url" value={local.website} maxLength={2048} placeholder="https://example.com" onChange={(event) => setLocal({ ...local, website: event.target.value })} /></label>
       <div className="correspondent-icon-choice"><span>Icon</span><CorrespondentIcon value={local.icon} correspondentId={source.correspondent_id} revision={baseline.updated_at} /><Button ref={pickerTrigger} type="button" aria-haspopup="dialog" onClick={() => { setPickerColor(splitIcon(local.icon).color); setPickerError(''); setPickerOpen(true); }}>Choose icon</Button>{local.icon ? <Button type="button" onClick={() => setLocal({ ...local, icon: null })}>Clear icon</Button> : null}</div>
       <label>Custom icon <input type="file" accept="image/png,image/jpeg,image/webp" onChange={(event) => { setIconFile(event.target.files?.[0] ?? null); setIconError(''); }} /></label>
