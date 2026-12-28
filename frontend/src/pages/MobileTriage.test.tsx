@@ -90,6 +90,14 @@ describe('mobile triage', () => {
     mocks.previewTitleReview.mockResolvedValue({ findings: [], matched_document_count: 0, writes_enabled: true });
   });
 
+  it('shows a review skeleton while the queue loads', async () => {
+    render(<MemoryRouter><MobileTriage /></MemoryRouter>);
+    const loading = screen.getByRole('status', { name: 'Loading review queue…' });
+    expect(loading.querySelector('.skeleton-line')).toBeInTheDocument();
+    expect(await screen.findByRole('heading', { name: 'Nothing ready' })).toBeInTheDocument();
+    expect(screen.queryByRole('status', { name: 'Loading review queue…' })).not.toBeInTheDocument();
+  });
+
   it('uses stored suggestions, opens both documents, and requires an unknown relationship type', async () => {
     mocks.queue.mockResolvedValue({ related: [related], payments: [], actions: [], prefetch_failures: 0 });
     render(<MemoryRouter><MobileTriage /></MemoryRouter>);

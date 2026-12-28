@@ -11,6 +11,7 @@ import SeriesTitlePreview from '../components/SeriesTitlePreview';
 import SeriesCoveredDateAnalysis from '../components/SeriesCoveredDateAnalysis';
 import type { PeriodEvidence } from '../components/PeriodEvidenceDetails';
 import { SeriesIcon } from '../components/SeriesIcon';
+import LoadingSkeleton from '../components/LoadingSkeleton';
 import { endpoints } from '../lib/api';
 import { documentDatePeriod } from '../lib/documentDatePeriod';
 import { suggestCoveredPeriod } from '../lib/coveredPeriod';
@@ -772,7 +773,7 @@ export default function DocumentSeriesDetail() {
   };
 
   if (error && !series) return <div className="coverage-state-panel error" role="alert">{error}</div>;
-  if (!series) return <div className="coverage-state-panel" role="status">Loading reviewed series…</div>;
+  if (!series) return <LoadingSkeleton label="Loading reviewed series…" variant="detail" />;
 
   const selectionControls = <>
     <div className="series-selection-toolbar">
@@ -885,7 +886,7 @@ export default function DocumentSeriesDetail() {
           {ocrIndicators.error ? <p role="alert">OCR indicators unavailable. <Button size="sm" onClick={ocrIndicators.retry}>Retry</Button></p> : null}
           {acquisitionSourceError ? <p role="alert">{acquisitionSourceError} <Button onClick={() => setAcquisitionSourceRevision((value) => value + 1)}>Retry acquisition method</Button></p> : null}
           {periodError ? <p role="alert">Coverage unavailable: {periodError} <Button onClick={() => setPeriodRevision((value) => value + 1)}>Retry coverage</Button></p>
-            : periods === null ? <p role="status">Loading coverage periods…</p>
+            : periods === null ? <LoadingSkeleton label="Loading coverage periods…" rows={3} />
               : periods.length === 0 ? <p>No evaluated periods in this window. A series without a schedule is valid.</p> : <>
                 <ol className="series-timeline-track" aria-label="Coverage periods">
                   {timelineGroups.map((group) => {
@@ -1032,7 +1033,7 @@ export default function DocumentSeriesDetail() {
             placeholder="Search title, date, period, type, tag, or document ID" />
         </label> : null}
         {assignmentError ? <p role="alert">Assignment history is unavailable: {assignmentError} <Button onClick={() => setPeriodRevision((value) => value + 1)}>Retry assignment history</Button></p>
-          : assignments === null ? <p role="status">Loading complete assignment history…</p>
+          : assignments === null ? <LoadingSkeleton label="Loading complete assignment history…" rows={3} />
             : <>
               {unknownAssignmentIds.length ? <p role="alert">Assignment status is unknown for {unknownAssignmentIds.length} member{unknownAssignmentIds.length === 1 ? '' : 's'}. Refresh the series before relying on this list.</p> : null}
               {!membersNeedingPeriodReview.length && !unknownAssignmentIds.length ? <p>No members currently need period review.</p> : null}

@@ -57,6 +57,14 @@ describe('DocumentBrowser', () => {
     });
   });
 
+  it('matches document loading placeholders to the selected layout', async () => {
+    vi.mocked(endpoints.documentViews.browseDocuments).mockImplementation(() => new Promise(() => {}));
+    render(<MemoryRouter><DocumentBrowser /></MemoryRouter>);
+    expect(screen.getByRole('status', { name: 'Loading documents…' })).toHaveClass('loading-skeleton-cards');
+    fireEvent.click(screen.getByRole('button', { name: 'Split view' }));
+    expect(screen.getByRole('status', { name: 'Loading documents…' })).toHaveClass('loading-skeleton-documents');
+  });
+
   it('shows OCR concerns separately from action indicators in grid, list, and split views', async () => {
     vi.mocked(endpoints.ocrQuality.indicators).mockResolvedValue({
       assessments: [{ document_id: 42, review_status: 'UNCERTAIN' }],

@@ -11,6 +11,7 @@ import { SeriesIcon } from '../components/SeriesIcon';
 import CorrespondentPayeeSuggestions from '../components/CorrespondentPayeeSuggestions';
 import CorrespondentAttentionList, { type AttentionItem } from '../components/CorrespondentAttentionList';
 import AsyncKpiValue from '../components/AsyncKpiValue';
+import LoadingSkeleton from '../components/LoadingSkeleton';
 import { Button } from '../components/ui';
 import { endpoints } from '../lib/api';
 import { formatDate, humanize, matchingAlgorithms, type CorrespondentActivity as Activity, type CoverageOccurrence, type DocumentSeries, type DocumentSource, type ExternalSignal, type PaperlessCorrespondentSettings, type SeriesAnalysisResult, type SourceDocument } from '../lib/documentSources';
@@ -353,7 +354,7 @@ export default function CorrespondentWorkspace() {
 
   return <div className="correspondents-page correspondent-detail">
     <Link to={`/correspondents-home${directoryQuery ? `?${directoryQuery}` : ''}`}>Back to correspondents</Link>
-    <Status data={data} loading={loading} error={error} coverageError={coverageError} retry={retry} />
+    <Status data={data} loading={loading} error={error} coverageError={coverageError} retry={retry} variant="detail" />
     {!loading && !error && data && !source ? <p role="alert" className="correspondents-notice">This correspondent was not found. Return to the directory to sync Paperless.</p> : null}
     {!loading && !error && source ? <>
       <header className="correspondents-header correspondent-detail-header">
@@ -385,20 +386,20 @@ export default function CorrespondentWorkspace() {
             {series.length ? series.map((item) => <SeriesBlock key={item.id} source={source} series={item} coverageError={coverageError} documents={currentDocuments} onPreview={setPreview} occurrences={occurrences.filter((occurrence) => occurrence.series_id === item.id)} />) : <p className="correspondents-empty">No reviewed series yet. Analyze documents or set up a series to get started.</p>}
             <details className="correspondent-assignment" open={unassignedOpen} onToggle={(event) => setUnassignedOpen(event.currentTarget.open)}>
               <summary>Documents not assigned to a series</summary>
-              {unassignedOpen ? documentsLoading || documentsSourceId !== sourceId ? <p role="status">Loading documents…</p> : documentsError ? <p>Documents are unavailable; retry in Recent documents.</p> :
+              {unassignedOpen ? documentsLoading || documentsSourceId !== sourceId ? <LoadingSkeleton label="Loading documents…" variant="documents" rows={2} /> : documentsError ? <p>Documents are unavailable; retry in Recent documents.</p> :
                 <UnassignedDocuments key={sourceId} correspondentId={sourceId} documents={currentDocuments} series={series} onPreview={setPreview}
                   onChanged={(saved, documentIds, seriesId, titleMessage) => { setUnassignedOpen(false); setAnalysisMessage(saved ? `Documents assigned to the series. Membership does not confirm a period. ${titleMessage ?? 'Titles were not changed.'}` : null); setPeriodHandoff(saved && documentIds && seriesId ? { sourceId, documentIds, seriesId } : null); setTitleHandoff(saved && seriesId ? { sourceId, seriesId } : null); retry(); }} /> : null}
             </details>
           </section>
           <section className="correspondent-recent" aria-label="Recent documents">
             <div className="correspondent-recent-heading"><div><h2>Recent documents <span className="correspondent-subcount">{!documentsLoading && !documentsError && documentsSourceId === sourceId ? `${currentDocuments.length} total` : ''}</span></h2><p>Browse and preview by document date.</p></div><Link to={`/document-views?correspondent=${sourceId}`}>View all documents</Link></div>
-            {documentsLoading || documentsSourceId !== sourceId ? <p role="status">Loading recent documents…</p> : documentsError ? <p role="alert">Documents unavailable: {documentsError} <Button onClick={() => setDocumentRevision((value) => value + 1)}>Retry documents</Button></p> : currentDocuments.length ? <RecentDocumentTiles documents={currentDocuments.slice(0, 3)} series={series} activity={activity} onPreview={setPreview} /> : <p>No documents returned.</p>}
+            {documentsLoading || documentsSourceId !== sourceId ? <LoadingSkeleton label="Loading recent documents…" variant="cards" rows={3} /> : documentsError ? <p role="alert">Documents unavailable: {documentsError} <Button onClick={() => setDocumentRevision((value) => value + 1)}>Retry documents</Button></p> : currentDocuments.length ? <RecentDocumentTiles documents={currentDocuments.slice(0, 3)} series={series} activity={activity} onPreview={setPreview} /> : <p>No documents returned.</p>}
           </section>
           </div>
           <details ref={analysisRef} className="correspondent-analysis">
             <summary><strong>Analyze documents</strong> <span>Evidence-based or optional AI analysis</span></summary>
             <p>Every suggestion requires review.</p>
-            {documentsLoading ? <p role="status">Loading documents for analysis…</p> : documentsError ? <p>Documents are unavailable; retry in Recent documents.</p> :
+            {documentsLoading ? <LoadingSkeleton label="Loading documents for analysis…" variant="documents" rows={2} /> : documentsError ? <p>Documents are unavailable; retry in Recent documents.</p> :
               <CorrespondentAnalysis key={sourceId} correspondentId={sourceId} documents={orderedDocuments} series={series} onPreview={setPreview}
                 suggestionRequest={suggestionRequest?.sourceId === sourceId ? suggestionRequest : null}
                 onAnalysisUpdated={() => setAnalysisRevision((value) => value + 1)}
@@ -424,7 +425,7 @@ export default function CorrespondentWorkspace() {
           <section className="correspondent-activity" aria-label="Tyrion relationships" id="correspondent-relationships">
             <h2>Tyrion relationships</h2>
             <p className="correspondent-relationship-context">Reviewed links and possible matches</p>
-            {currentSignals?.error ? <p role="alert">Relationships unavailable: {currentSignals.error} <Button onClick={() => setSignalsRevision((value) => value + 1)}>Retry relationships</Button></p> : !currentSignals?.signals ? <p role="status">Loading associated relationships…</p> : currentSignals.signals.length ? <ul className="correspondent-relationships" role="list">
+            {currentSignals?.error ? <p role="alert">Relationships unavailable: {currentSignals.error} <Button onClick={() => setSignalsRevision((value) => value + 1)}>Retry relationships</Button></p> : !currentSignals?.signals ? <LoadingSkeleton label="Loading associated relationships…" rows={2} /> : currentSignals.signals.length ? <ul className="correspondent-relationships" role="list">
               {currentSignals.signals.map((signal) => {
                 const { status, tone, context, linkedSeries, canStart } = relationshipContext(signal, source, series);
                 const label = relationshipLabel(signal);

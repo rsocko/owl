@@ -7,6 +7,7 @@ import { ApiError, endpoints } from '../lib/api';
 import { BrowseDocument } from '../pages/BrowseDocumentDetail';
 import type { DocumentSeries } from '../lib/documentSources';
 import WorkspaceQueueControls from './document-workspace/WorkspaceQueueControls';
+import LoadingSkeleton from './LoadingSkeleton';
 import { formatDocumentCurrency } from '../lib/currency';
 import { useCurrencySettings } from './CurrencySettings';
 import { useOcrIndicators } from '../hooks/useOcrIndicators';
@@ -933,6 +934,7 @@ export default function DocumentBrowser({ viewMetadata = {} }: { viewMetadata?: 
             <button type="button" className="btn" onClick={() => setGroupingRevision((current) => current + 1)}>Retry grouping</button>
           </p> : null}
           {page?.custom_fields_available === false ? <p role="status">Paperless custom fields are unavailable for this page.</p> : null}
+          {layout !== 'split' && loading ? <LoadingSkeleton label="Loading documents…" variant={layout === 'grid' ? 'cards' : 'documents'} /> : null}
           {layout !== 'split' && !loading && page && !page.results.length ? <p>No documents match these criteria.</p> : null}
           {!loading && page && layout !== 'split' ? <div className={`browser-documents ${layout} ${size}`}>
             {groupedDocuments.map((group) => <Fragment key={group.key}>
@@ -1011,7 +1013,7 @@ export default function DocumentBrowser({ viewMetadata = {} }: { viewMetadata?: 
                 />
               </div>
               <div className="document-workspace-queue" ref={splitQueueRef}>
-              {loading ? <p role="status">Loading documents…</p> : null}
+              {loading ? <LoadingSkeleton label="Loading documents…" variant="documents" /> : null}
               {pageError ? <div role="alert"><p>{pageError}</p><button className="btn" onClick={() => setPageRevision((current) => current + 1)}>Retry documents</button></div> : null}
               {!loading && page && !splitDocuments.length && !splitNextPage ? <p>No documents match these criteria.</p> : null}
               {!loading && page && !pageError ? groupedDocuments.map((group) => <Fragment key={group.key}>
