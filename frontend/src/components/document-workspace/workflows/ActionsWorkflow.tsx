@@ -200,6 +200,12 @@ function normalizedStatus(value?: string | null) {
   return (value || 'pending').toLowerCase();
 }
 
+function lifecycleForStatus(value?: string | null): LifecycleFilter {
+  const status = normalizedStatus(value);
+  if (status === 'snoozed') return 'snoozed';
+  return RESOLVED_STATUSES.has(status) ? 'resolved' : 'pending';
+}
+
 function formatDate(value?: string | null) {
   if (!value) return 'No due date';
   const parsed = parseApiDate(value);
@@ -338,6 +344,8 @@ export default function ActionsWorkflow() {
   const { defaultCurrency } = useCurrencySettings();
   const [searchParams, setSearchParams] = useSearchParams();
   const linkedActionId = Number(searchParams.get('action')) || null;
+  const initialLinkedActionId = useRef(linkedActionId);
+  const [unavailableActionId, setUnavailableActionId] = useState<number | null>(null);
   const ocrFocus = searchParams.get('inspect') === 'ocr';
   const [actions, setActions] = useState<ActionItem[]>([]);
   const [todoDocuments, setTodoDocuments] = useState<TodoDocument[]>([]);
@@ -348,7 +356,9 @@ export default function ActionsWorkflow() {
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [toast, setToast] = useState<ToastState>(null);
-  const [lifecycleFilter, setLifecycleFilter] = useState<LifecycleFilter>('pending');
+  const [lifecycleFilter, setLifecycleFilter] = useState<LifecycleFilter>(
+    () => linkedActionId ? lifecycleForStatus(searchParams.get('status')) : 'pending',
+  );
   const [dueFilters, setDueFilters] = useState<ActionDueFilter[]>([]);
   const [today, setToday] = useState(() => new Date());
   const [typeFilters, setTypeFilters] = useState<string[]>([]);
@@ -407,6 +417,12 @@ export default function ActionsWorkflow() {
         if (!(page.actions ?? []).length) break;
       }
       const supported = loaded.filter((action) => !['FILE', 'ARCHIVE'].includes((action.action_type || '').toUpperCase()));
+      if (initialLinkedActionId.current !== null) {
+        const linkedAction = supported.find((action) => action.id === initialLinkedActionId.current && action.document_id != null);
+        if (linkedAction) setLifecycleFilter(lifecycleForStatus(linkedAction.status));
+        else setUnavailableActionId(initialLinkedActionId.current);
+        initialLinkedActionId.current = null;
+      }
       setQueueStatus(statusResponse);
       setActions(supported);
       setTodoDocuments(todoResult.documents);
@@ -820,6 +836,9 @@ export default function ActionsWorkflow() {
     return <div className="document-workspace-loading"><SkeletonLoader variant="table" /></div>;
   }
   if (error) return <ErrorState message={error} onRetry={() => void loadData()} />;
+  if (unavailableActionId !== null) {
+    return <div role="alert">Action #{unavailableActionId} is unavailable in the Action Queue. <a href="#/actions" onClick={() => setUnavailableActionId(null)}>Open Action Queue</a></div>;
+  }
 
   const previewUrl = selectedAction?.document_id
     ? `${endpoints.documents.previewUrl(selectedAction.document_id)}#page=1&view=FitH`
@@ -1423,7 +1442,7 @@ export default function ActionsWorkflow() {
                       onCreate={async (nextDraft: DocumentActionDraft) => {
                         setBusy('new-action');
                         try {
-                          await endpoints.actionQueue.splitAction(String(selectedAction.id), documentActionMutation(nextDraft));
+                          await endpoints.intake.createAction(selectedGroup.documentId, documentActionMutation(nextDraft));
                           await loadData();
                         } finally {
                           setBusy(null);

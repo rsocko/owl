@@ -606,7 +606,7 @@ def test_series_assignments_distinguish_all_history_and_unverified_candidates(tm
         finally:
             conn.set_trace_callback(None)
         assert aggregate == {series.id: assignments, empty.id: []}
-        assert sum(query.lstrip().upper().startswith("SELECT") for query in queries) == 4
+        assert sum(query.lstrip().upper().startswith("SELECT") for query in queries) == 5
         other = SourceDatabase(database.path, "other-deployment")
         try:
             other.sync_sources([{"id": 42, "name": "Other"}])
@@ -994,10 +994,12 @@ def test_correction_moves_unmatched_members_atomically_and_preserves_other_match
         correction = SeriesCorrection(
             operation="move", document_ids=[102], target_series_id=target.id
         )
+        database.dismiss_period_suggestion(source.id, 102, "2026-01")
         preview = database.preview_series_correction(source.id, correction)
         database.apply_series_correction(source.id, correction, preview)
         assert database.get_series(source.id).document_ids == [101]
         assert database.get_series(target.id).document_ids == [102, 103]
+        assert database.series_assignments(target.id)[0]["dismissed_period_suggestions"] == []
         assert database._member_periods(source.id)["2026-01"]["document_id"] == 101
         assert database._member_periods(target.id)["2026-02"]["document_id"] == 103
         with pytest.raises(ValueError):
@@ -1480,6 +1482,15 @@ def test_coverage_reassignment_preserves_membership_in_other_series(tmp_path) ->
                 ("2026-Q4", date(2026, 12, 5)),
             ],
         ),
+        (
+            "semi_annual",
+            11,
+            [
+                ("2025-S11", date(2025, 11, 5)),
+                ("2026-S05", date(2026, 5, 5)),
+                ("2026-S11", date(2026, 11, 5)),
+            ],
+        ),
         ("annual", 1, [("2026", date(2026, 1, 5)), ("2027", date(2027, 1, 5))]),
         ("annual", 12, [("2025", date(2025, 12, 5)), ("2026", date(2026, 12, 5))]),
     ],
@@ -1522,6 +1533,12 @@ def test_anchored_cadences_are_horizon_invariant_and_persisted(tmp_path) -> None
             frequency="annual",
             anchor_month=7,
         )
+        semi_annual = _expectation(
+            database,
+            _empty_series(database, "Six monthly").id,
+            frequency="semi_annual",
+            anchor_month=11,
+        )
         database.update_source(
             42,
             DocumentSourceUpdate(disposition="expectations_configured"),
@@ -1535,7 +1552,7 @@ def test_anchored_cadences_are_horizon_invariant_and_persisted(tmp_path) -> None
             date(2027, 12, 31),
             horizon_start=date(2026, 6, 1),
         )
-        for expectation in (quarterly, annual):
+        for expectation in (quarterly, annual, semi_annual):
             broad_periods = {
                 item.period_key: (item.due_start, item.due_end)
                 for item in broad
@@ -1562,6 +1579,68 @@ def test_anchored_cadences_are_horizon_invariant_and_persisted(tmp_path) -> None
         )
         assert database.get_expectation(quarterly.id).cadence.anchor.version == 1
         assert database.get_expectation(quarterly.id).cadence.anchor.month == 2
+    finally:
+        database.close()
+
+
+def test_six_month_occurrences_respect_date_bounds_and_month_end(tmp_path) -> None:
+    database = _database(tmp_path)
+    try:
+        _sync_bank(database)
+        series = _series(database)
+        expectation = _expectation(database, series.id, frequency="semi_annual", anchor_month=8)
+        database.update_expectation(
+            expectation.id,
+            DocumentExpectationUpdate(
+                cadence=Cadence(
+                    frequency="semi_annual",
+                    expected_day=31,
+                    anchor=CadenceAnchor(version=1, month=8),
+                    start_date=date(2024, 3, 1),
+                    end_date=date(2025, 3, 1),
+                )
+            ),
+        )
+        database.update_source(42, DocumentSourceUpdate(disposition="expectations_configured"))
+        occurrences = database.evaluate_coverage(date(2025, 12, 31), horizon_start=date(2024, 1, 1))
+        assert [(item.period_key, item.due_start) for item in occurrences] == [
+            ("2024-S08", date(2024, 8, 31)),
+            ("2025-S02", date(2025, 2, 28)),
+        ]
+    finally:
+        database.close()
+
+
+def test_six_month_schedule_does_not_inherit_monthly_matches(tmp_path) -> None:
+    database = _database(tmp_path)
+    try:
+        _sync_bank(database)
+        series = _series(database)
+        expectation = _expectation(database, series.id)
+        database.update_source(42, DocumentSourceUpdate(disposition="expectations_configured"))
+        monthly = database.evaluate_coverage(date(2026, 1, 31), horizon_start=date(2026, 1, 1))[0]
+        _confirm(database, monthly.id, 101, date(2026, 1, 5), as_of=date(2026, 1, 31))
+        database.update_expectation(
+            expectation.id,
+            DocumentExpectationUpdate(
+                cadence=Cadence(
+                    frequency="semi_annual",
+                    expected_day=5,
+                    anchor=CadenceAnchor(version=1, month=1),
+                )
+            ),
+        )
+        six_month = database.evaluate_coverage(date(2026, 1, 31), horizon_start=date(2026, 1, 1))[0]
+        assert six_month.period_key == "2026-S01"
+        assert six_month.fulfilled_document_id is None
+        assert six_month.state == "missing"
+        _confirm(database, six_month.id, 102, date(2026, 1, 5), as_of=date(2026, 1, 31))
+        assert (
+            database.evaluate_coverage(date(2026, 1, 31), horizon_start=date(2026, 1, 1))[
+                0
+            ].fulfilled_document_id
+            == 102
+        )
     finally:
         database.close()
 

@@ -2469,6 +2469,21 @@ async def list_series_assignments(request: Request, series_id: str) -> list[dict
         database.close()
 
 
+@router.post("/series/{series_id}/members/{document_id}/period-suggestions/{period_key}/dismiss")
+async def dismiss_period_suggestion(
+    request: Request, series_id: str, document_id: int, period_key: str
+) -> dict[str, str]:
+    database = _database(request)
+    try:
+        try:
+            database.dismiss_period_suggestion(series_id, document_id, period_key)
+            return {"status": "dismissed"}
+        except (KeyError, ValueError) as exc:
+            _domain_error(exc)
+    finally:
+        database.close()
+
+
 @router.post("/series/{series_id}/migration-review", response_model=DocumentSeries)
 async def complete_series_migration_review(request: Request, series_id: str) -> DocumentSeries:
     database = _database(request)
@@ -2539,6 +2554,45 @@ async def update_document_series(
             return database.update_series(series_id, body)
         except (KeyError, ValueError) as exc:
             _domain_error(exc)
+    finally:
+        database.close()
+
+
+@router.put("/series/{series_id}/custom-icon", response_model=DocumentSeries)
+async def upload_series_icon(
+    request: Request, series_id: str, expected_updated_at: datetime
+) -> DocumentSeries:
+    data = bytearray()
+    async for chunk in request.stream():
+        if len(data) + len(chunk) > 1024 * 1024:
+            raise_api_error(413, "icon_too_large", "Choose an image no larger than 1 MB.")
+        data.extend(chunk)
+    try:
+        image = normalize_uploaded_icon(bytes(data))
+    except ValueError as exc:
+        raise_api_error(422, "invalid_icon", str(exc))
+    database = _database(request)
+    try:
+        try:
+            return database.save_series_icon(series_id, expected_updated_at, image)
+        except (KeyError, ValueError) as exc:
+            _domain_error(exc)
+    finally:
+        database.close()
+
+
+@router.get("/series/{series_id}/custom-icon")
+async def get_series_icon(request: Request, series_id: str) -> Response:
+    database = _database(request)
+    try:
+        image = database.get_series_icon(series_id)
+        if image is None:
+            raise_api_error(404, "custom_icon_not_found", "No uploaded icon is available.")
+        return Response(
+            image,
+            media_type="image/png",
+            headers={"Cache-Control": "no-store", "X-Content-Type-Options": "nosniff"},
+        )
     finally:
         database.close()
 

@@ -9,6 +9,7 @@ import useUnsavedWorkspaceWarning from '../components/document-workspace/useUnsa
 import DocumentActionsTab from '../components/document-workspace/tabs/DocumentActionsTab';
 import DocumentOcrTab from '../components/document-workspace/tabs/DocumentOcrTab';
 import DocumentRelatedTab from '../components/document-workspace/tabs/DocumentRelatedTab';
+import DocumentInvestigationTab from '../components/document-workspace/tabs/DocumentInvestigationTab';
 import DocumentRelationshipsPanel from '../components/DocumentRelationshipsPanel';
 import { WorkspaceNavigationContext } from '../components/document-workspace/WorkspaceNavigationGuard';
 import DocumentNotesHistory from '../components/DocumentNotesHistory';
@@ -20,9 +21,17 @@ import '../styles/document-browser.css';
 import '../styles/document-workspace.css';
 import '../styles/document-workspace-inbox.css';
 
-type Tab = 'details' | 'actions' | 'related' | 'notes' | 'history' | 'ocr';
+type Tab = 'details' | 'actions' | 'related' | 'investigation' | 'notes' | 'history' | 'ocr';
 type Navigation = { previous: boolean; next: boolean; onPrevious: () => void; onNext: () => void };
-type BrowsePage = { results: Array<{ id: number }>; next_page: number | null };
+type BrowsePage = {
+  results: Array<{
+    id: number;
+    tags?: number[];
+    display_fields_configured?: boolean;
+    display_fields?: Array<{ label: string; value: string | number | boolean }>;
+  }>;
+  next_page: number | null;
+};
 type NavigationError = { kind: 'missing' | 'empty-page' } | { kind: 'failed'; message: string; direction?: -1 | 1 };
 const errorMessage = (error: unknown) => error instanceof Error ? error.message : 'The request failed.';
 
@@ -50,7 +59,9 @@ export function BrowseDocument({ documentId, embedded = false, onDirtyChange, na
   );
   const [tab, setTab] = useState<Tab>(() => {
     const params = new URLSearchParams(location.search);
-    return params.get('reviewPayment') === '1' ? 'actions' : params.get('tab') === 'related' ? 'related' : 'details';
+    return params.get('reviewPayment') === '1' ? 'actions'
+      : params.get('tab') === 'related' ? 'related'
+        : params.get('tab') === 'investigation' ? 'investigation' : 'details';
   });
   const [detailsDirty, setDetailsDirty] = useState(false);
   const [actionDirty, setActionDirty] = useState(false);
@@ -130,6 +141,15 @@ export function BrowseDocument({ documentId, embedded = false, onDirtyChange, na
     }
   }, [documentId]);
 
+  const changeTab = useCallback((value: string) => {
+    if ((detailsDirty || actionDirty || noteDirty || busy) && value !== tab) {
+      setMessage('Save or discard your changes before switching tabs.');
+      return;
+    }
+    setMessage('');
+    setTab(value as Tab);
+  }, [detailsDirty, actionDirty, noteDirty, busy, tab]);
+
   useEffect(() => { void loadCore(); void loadActions(); }, [loadCore, loadActions]);
 
   const runAction = async (operation: () => Promise<unknown>) => {
@@ -205,6 +225,16 @@ export function BrowseDocument({ documentId, embedded = false, onDirtyChange, na
   if (!core || error) return <ErrorState message={`Document unavailable: ${error}`} onRetry={() => void loadCore()} />;
   const correspondent = core.taxonomies.correspondents.find((item) => item.id === core.document.correspondent);
   const documentType = core.taxonomies.document_types.find((item) => item.id === core.document.document_type);
+  const browseDocument = browsePage?.results.find((item) => item.id === documentId);
+  const displayFields = browseDocument?.display_fields ?? [];
+  const paidTag = browseDocument?.tags?.some((id) =>
+    core.taxonomies.tags.find((tag) => tag.id === id)?.name.trim().toLocaleLowerCase() === 'paid',
+  ) ?? false;
+  const paidField = displayFields.some((field) => field.label === 'Paid' && field.value === true);
+  const visibleDisplayFields = displayFields.filter((field) => field.label !== 'Paid'
+    && (!(paidTag || paidField) || field.label !== 'Due date')
+    && (browseDocument?.display_fields_configured || field.label !== 'Check number'
+      || /\b(?:check|cheque)\b/i.test(documentType?.name || '')));
   return <div className={`browse-document-detail${embedded ? ' browse-document-detail--embedded' : ''}`}>
     {dirty && controls ? <p role="status">Save or discard your changes before moving to another document.</p> : null}
     {message ? <p role="status">{message}</p> : null}
@@ -231,14 +261,7 @@ export function BrowseDocument({ documentId, embedded = false, onDirtyChange, na
         setMessage('');
         setTab('actions');
       }}
-      onTabChange={(value) => {
-        if ((detailsDirty || actionDirty || noteDirty || busy) && value !== tab) {
-          setMessage('Save or discard your changes before switching tabs.');
-          return;
-        }
-        setMessage('');
-        setTab(value as Tab);
-      }}
+      onTabChange={changeTab}
       previewUrl={`${core.preview_url || endpoints.documents.previewUrl(documentId)}#page=1&view=FitH`}
       headerActions={controls || core.paperless_url ? <>
         {controls ? <div className="browser-detail-navigation">
@@ -265,11 +288,20 @@ export function BrowseDocument({ documentId, embedded = false, onDirtyChange, na
         </div> : null}
         {core.paperless_url ? <a className="btn" href={core.paperless_url} target="_blank" rel="noreferrer">Open in Paperless</a> : null}
       </> : undefined}
-      tabs={[{ key: 'details', label: 'Details' }, { key: 'actions', label: 'Actions' }, { key: 'related', label: 'Related' }, { key: 'notes', label: 'Notes' }, { key: 'history', label: 'History' }, ocrTab(ocr.assessment)]}
+      tabs={[{ key: 'details', label: 'Details' }, { key: 'actions', label: 'Actions' }, { key: 'related', label: 'Related' }, { key: 'investigation', label: 'Investigate' }, { key: 'notes', label: 'Notes' }, { key: 'history', label: 'History' }, ocrTab(ocr.assessment)]}
     >
-      {tab === 'details' ? <DocumentDetailsEditor documentId={documentId} onDirtyChange={setDetailsDirty}
-        onSaved={() => void loadCore()} onSaveAndNext={controls ? () => setAdvanceAfterSave(true) : undefined}
-        canSaveAndNext={Boolean(controls?.next) && !navigationBusy} /> : null}
+      {tab === 'details' ? <>
+        {visibleDisplayFields.length || paidTag || paidField ? <section aria-label="Configured Paperless fields" className="browse-configured-fields">
+          <h2>Configured Paperless fields</h2>
+          {paidTag ? <p>PAID tag in Paperless</p> : paidField ? <p>Paid · Paperless field</p> : null}
+          <dl>{visibleDisplayFields.map((field) => <div key={`${field.label}-${String(field.value)}`}>
+            <dt>{field.label}</dt><dd>{String(field.value)}</dd>
+          </div>)}</dl>
+        </section> : null}
+        <DocumentDetailsEditor documentId={documentId} onDirtyChange={setDetailsDirty}
+          onSaved={() => void loadCore()} onSaveAndNext={controls ? () => setAdvanceAfterSave(true) : undefined}
+          canSaveAndNext={Boolean(controls?.next) && !navigationBusy} />
+      </> : null}
       {tab === 'actions' ? <DocumentActionsTab
         documentId={documentId} actions={actions} selectedActionId={selectedAction}
         onSelectAction={(id) => { setPaymentFocus(null); setSelectedAction(id); }} paymentFocus={paymentFocus}
@@ -293,6 +325,9 @@ export function BrowseDocument({ documentId, embedded = false, onDirtyChange, na
       {tab === 'notes' ? <DocumentNotesHistory documentId={documentId} mode="notes" onDirtyChange={setNoteDirty} /> : null}
       {tab === 'history' ? <DocumentNotesHistory documentId={documentId} mode="history" /> : null}
       {tab === 'ocr' ? <DocumentOcrTab documentId={documentId} state={ocr} inspectHref={`/ocr-quality/documents/${documentId}`} /> : null}
+      <div hidden={tab !== 'investigation'}>
+        <DocumentInvestigationTab documentId={documentId} onOpenActions={() => changeTab('actions')} />
+      </div>
     </DocumentWorkspaceDocumentView>
   </div>;
 }

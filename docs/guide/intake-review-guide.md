@@ -23,6 +23,50 @@ more** at the end of the list to retrieve the next page.
 Paperless must contain a tag named `Inbox`. If that tag is missing, OWL reports
 the configuration problem instead of showing an empty or broader queue.
 
+## Read-only document investigation pilot
+
+The investigation API answers a question using Paperless OCR for one primary
+document and up to four explicitly selected, directly linked OWL documents.
+Links must be active, and all selected documents must be accessible through
+OWL's configured Paperless account. Suggested but unconfirmed links are not
+included. The question is limited to 2,000 characters; at most 12,000 OCR
+characters per document are sent to the configured LLM. The report identifies
+the sources and discloses empty or truncated OCR. Answers and citations are
+AI-generated and may be wrong; check the original documents. OWL does not
+execute model-requested tools or change Paperless documents.
+
+The pilot is disabled by default; configure Paperless and the existing
+`LLM_BASE_URL`, `LLM_API_KEY` and `LLM_MODEL` settings, then set
+`OWL_INVESTIGATIONS_ENABLED=true` to opt in. Each POST must include explicit
+`provider_consent: true`. Questions and bounded OCR are sent to the configured
+LLM service, so use a service appropriate for the documents' sensitivity and
+consider its own logging and retention policies. The LLM must support
+OpenAI-compatible JSON chat completions. OWL sends the same empty Bifrost MCP
+filters used for check extraction, but gateways can ignore these headers.
+**Before enabling**, verify that the configured gateway actually honors these
+filters and does not inject or execute MCP tools; otherwise do not enable the
+pilot. For Docker Compose, set the opt-in variable in the environment or
+`.env` file and recreate the OWL container.
+
+Restrict OWL and its database to a trusted network or authenticated reverse
+proxy. Investigation endpoints do not authenticate individual users. Paperless
+access is rechecked on every report retrieval using OWL's configured account;
+this is not a per-user Paperless permission check. OWL logs job IDs, document
+IDs, configured model and status, but not questions, OCR or reports.
+
+Investigation statuses and completed reports are stored in
+`data/investigations.db` (the `/app/data` persistent volume in the Docker
+deployment). Set `OWL_INVESTIGATIONS_DB_PATH` to a persistent local-volume path
+for other deployments. OWL does not store raw OCR or questions in this database.
+Reports, source titles and document IDs can be sensitive. Rows are deleted
+30 days after their last status update, lazily on the next investigation API
+request, so idle installations retain them longer. Manage backups, filesystem
+copies and their retention separately; database deletion does not erase backups.
+In-flight jobs do **not** resume after a process restart. Polling marks jobs
+still queued or running after five minutes as failed; submit a new investigation
+to retry. Completed reports remain available only while their database and all
+source documents remain accessible.
+
 ## Mobile Triage
 
 Open **Mobile Triage** from navigation for a card-by-card review. **Ready to
@@ -80,6 +124,10 @@ and confirming a period. A suggested series must be confirmed before a period
 can be assigned. Recent document links show series members, not coverage status.
 Each series has at most one schedule; resolve any migration review before
 relying on its schedule.
+
+Dismiss an incorrect date-based period suggestion to hide that suggestion for
+the document and period. The document stays in the series and can still be
+assigned to a period manually; other documents' suggestions are unaffected.
 
 The period review compares the document date with the selected period's
 expected arrival window: within is green, outside by up to 30 days is amber,

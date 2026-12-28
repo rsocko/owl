@@ -4,7 +4,7 @@ import json
 from datetime import UTC, datetime
 
 import pytest
-from sqlalchemy import create_engine, text
+from sqlalchemy import create_engine, event, text
 
 from doc_intelligence_hub.modules.eob_matching.database import (
     BillRecord,
@@ -300,6 +300,77 @@ class TestPaymentTracking:
         db.refresh(m)
         assert m.paid_amount == 150.0
         assert m.payment_status == "overpaid"
+
+
+def test_payment_summary_large_dataset_aggregates_latest_bills(db):
+    from doc_intelligence_hub.modules.eob_matching.database import payment_summary
+
+    assert payment_summary(db) == {
+        "total_billed": 0.0,
+        "total_due": 0.0,
+        "total_paid": 0.0,
+        "unpaid_count": 0,
+        "partial_count": 0,
+        "paid_count": 0,
+        "overpaid_count": 0,
+    }
+    db.bulk_insert_mappings(
+        BillRecord,
+        [{"document_id": i, "balance_due": 100.0} for i in range(1500)],
+    )
+    db.bulk_insert_mappings(
+        BillRecord,
+        [
+            {
+                "document_id": i,
+                "balance_due": 0.0 if i % 3 == 0 else None,
+                "total_amount": 40.0,
+            }
+            for i in range(1500)
+        ],
+    )
+    statuses = ["unpaid", "partial", "paid", "overpaid", "", "other"]
+    db.bulk_insert_mappings(
+        MatchRecord,
+        [
+            {
+                "eob_document_id": i,
+                "bill_document_id": i,
+                "score": 1.0,
+                "confidence": "HIGH",
+                "status": "confirmed" if i % 5 else "candidate",
+                "paid_amount": float(i % 60),
+                "payment_status": statuses[i % len(statuses)],
+            }
+            for i in range(1800)
+        ],
+    )
+    db.commit()
+    statements = []
+
+    def capture(conn, cursor, statement, parameters, context, executemany):
+        if statement.lstrip().upper().startswith("SELECT"):
+            statements.append(statement)
+
+    engine = db.get_bind()
+    event.listen(engine, "before_cursor_execute", capture)
+    try:
+        result = payment_summary(db)
+    finally:
+        event.remove(engine, "before_cursor_execute", capture)
+    confirmed = [i for i in range(1800) if i % 5]
+    balances = {i: (0.0 if i % 3 == 0 else 40.0) for i in range(1500)}
+    assert result == {
+        "total_billed": sum(balances[i] for i in confirmed if i in balances),
+        "total_due": sum(max(balances[i] - i % 60, 0) for i in confirmed if i in balances),
+        "total_paid": sum(i % 60 for i in confirmed),
+        "unpaid_count": sum(statuses[i % 6] in ("", "unpaid") for i in confirmed),
+        "partial_count": sum(statuses[i % 6] == "partial" for i in confirmed),
+        "paid_count": sum(statuses[i % 6] == "paid" for i in confirmed),
+        "overpaid_count": sum(statuses[i % 6] == "overpaid" for i in confirmed),
+    }
+    assert len(statements) == 1
+    assert "sum(" in statements[0].lower() and "count(" in statements[0].lower()
 
     def test_multiple_payments_aggregate(self, db):
         from doc_intelligence_hub.modules.eob_matching.database import (

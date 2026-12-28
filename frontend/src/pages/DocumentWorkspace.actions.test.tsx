@@ -256,15 +256,53 @@ const actions = [
   },
 ];
 
-function renderWorkspace() {
+function renderWorkspace(path = '/actions') {
   return render(
-    <MemoryRouter initialEntries={['/actions']}>
+    <MemoryRouter initialEntries={[path]}>
       <DocumentWorkspace mode="actions" />
     </MemoryRouter>,
   );
 }
 
 describe('DocumentWorkspace actions mode', () => {
+  it.each([
+    ['completed', 'Resolved'],
+    ['dismissed', 'Resolved'],
+    ['not_an_action', 'Resolved'],
+    ['snoozed', 'Remind later'],
+  ])('opens a linked %s action in its lifecycle view', async (status, label) => {
+    actionsMock.mockResolvedValue({
+      actions: [actions[0], { ...actions[2], status }],
+      total: 2,
+    });
+    renderWorkspace(`/actions?action=3&status=${status}`);
+    expect(await screen.findByRole('button', { name: /Insurance renewal/ })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Edit Title' })).toHaveTextContent('Review renewal options');
+    expect(screen.getByRole('button', { name: 'Action status' })).toHaveTextContent(label);
+  });
+
+  it('selects the requested sibling action instead of the primary action', async () => {
+    renderWorkspace('/actions?action=2&status=pending');
+    expect(await screen.findByRole('button', { name: 'Edit Title' })).toHaveTextContent('Sign autopay authorization');
+  });
+
+  it('uses the action’s current status if the linked status is stale', async () => {
+    actionsMock.mockResolvedValue({
+      actions: [actions[0], { ...actions[2], status: 'completed' }],
+      total: 2,
+    });
+    renderWorkspace('/actions?action=3&status=pending');
+    expect(await screen.findByRole('button', { name: 'Edit Title' })).toHaveTextContent('Review renewal options');
+    expect(screen.getByRole('button', { name: 'Action status' })).toHaveTextContent('Resolved');
+  });
+
+  it('explains when a linked action is unavailable rather than opening another action', async () => {
+    renderWorkspace('/actions?action=999&status=pending');
+    expect(await screen.findByRole('alert')).toHaveTextContent('Action #999 is unavailable');
+    expect(screen.getByRole('link', { name: 'Open Action Queue' })).toBeInTheDocument();
+    expect(screen.queryByText('Pay electric bill')).not.toBeInTheDocument();
+  });
+
   it('shows a shared document amount once for sibling actions', async () => {
     actionsMock.mockResolvedValue({
       actions: actions.slice(0, 2).map((action) => ({
@@ -2498,6 +2536,31 @@ describe('DocumentWorkspace actions mode', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
     fireEvent.click(screen.getByRole('button', { name: 'Add action' }));
     expect(screen.getByLabelText('Title')).toHaveValue('');
+  });
+
+  it('captures another task on the document rather than splitting the selected action', async () => {
+    createActionMock.mockResolvedValueOnce({ id: 99 });
+    renderWorkspace();
+    fireEvent.click(await screen.findByRole('button', { name: 'Add action' }));
+    fireEvent.change(screen.getByLabelText('Title'), { target: { value: 'Call the office' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Add action' }));
+
+    await waitFor(() => expect(createActionMock).toHaveBeenCalledWith(
+      101, expect.objectContaining({ title: 'Call the office', action_type: 'TASK' }),
+    ));
+    expect(splitActionMock).not.toHaveBeenCalled();
+    await waitFor(() => expect(screen.queryByLabelText('Title')).not.toBeInTheDocument());
+  });
+
+  it('retains a task draft if document action creation fails', async () => {
+    createActionMock.mockRejectedValueOnce(new Error('Creation failed'));
+    renderWorkspace();
+    fireEvent.click(await screen.findByRole('button', { name: 'Add action' }));
+    fireEvent.change(screen.getByLabelText('Title'), { target: { value: 'Call the office' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Add action' }));
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('Creation failed');
+    expect(screen.getByLabelText('Title')).toHaveValue('Call the office');
   });
 
   it('retains the selected draft when filtering the queue', async () => {

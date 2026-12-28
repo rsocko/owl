@@ -27,6 +27,7 @@ describe('covered-period suggestions', () => {
   it.each([
     ['quarterly', 2, '2026-02-01', '2026-04-30'],
     ['quarterly', 12, '2026-12-01', '2027-02-28'],
+    ['semi_annual', 2, '2026-02-01', '2026-07-31'],
     ['annual', 1, '2025-01-01', '2025-12-31'],
     ['annual', 12, '2025-12-01', '2026-11-30'],
   ] as const)('does not guess %s cycles anchored in month %i', (frequency, month, start, end) => {

@@ -51,6 +51,7 @@ const sourceOne: DocumentSource = {
   lifecycle: 'active',
   reopen_reasons: ['repeatable_pattern_detected'],
   aliases: ['Harbor Financial'],
+  icon: 'upload',
   created_at: '2026-01-01T00:00:00Z',
   updated_at: '2026-10-18T00:00:00Z',
   last_evidence_at: '2026-10-18T00:00:00Z',
@@ -714,11 +715,17 @@ describe('Document Sources', () => {
 
     const input = screen.getByRole('combobox', { name: 'Document source' });
     fireEvent.change(input, { target: { value: 'Pine' } });
-    expect(screen.getByRole('option', { name: /Pine Mutual/ })).toBeInTheDocument();
+    const pineOption = screen.getByRole('option', { name: /Pine Mutual/ });
+    expect(pineOption).toBeInTheDocument();
     expect(screen.queryByRole('option', { name: /Harbor Bank/ })).not.toBeInTheDocument();
+    fireEvent.change(input, { target: { value: 'Harbor' } });
+    const harborOption = screen.getByRole('option', { name: /Harbor Bank/ });
+    expect(harborOption.querySelector('.correspondent-icon img')).toHaveAttribute(
+      'src', '/api/sources/41/custom-icon?revision=2026-10-18T00%3A00%3A00Z',
+    );
 
-    fireEvent.click(screen.getByRole('option', { name: /Pine Mutual/ }));
-    expect(input).toHaveValue('Pine Mutual');
+    fireEvent.click(harborOption);
+    expect(input).toHaveValue('Harbor Bank');
   });
 
   it('shows an institution-name suggestion without preselecting a correspondent', async () => {
