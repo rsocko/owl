@@ -347,6 +347,12 @@ does not link the relationship: return to its review and select the saved series
 to link it explicitly. This account describes the documents and is separate from
 the **Paid From** funding account in series settings.
 
+Timing suggestions are advisory and are applied only when you choose **Use timing
+suggestion**. Suggested extra days include a seven-day minimum buffer, which you
+can change, including to zero. Extra days are saved even if monitoring is off.
+Coverage shows the expected window without schedule grace; grace delays a missing
+alert until after that window and any occurrence-specific extension.
+
 To opt out for one signal, open it and save **No document relationship**. This
 does not change the correspondent's overall disposition or delete any series or
 schedules. A correspondent-wide **No series expected** decision separately

@@ -265,6 +265,7 @@ export default function DocumentCoverage() {
       <main className="coverage-ledger">
         {occurrenceId && linkedOccurrenceLoading ? <div className="coverage-state-panel" role="status">Loading linked period…</div> : null}
         {occurrenceId && linkedOccurrenceError ? <div className="coverage-state-panel" role="alert">This linked period could not be loaded: {linkedOccurrenceError}</div> : null}
+        <p>Expected windows exclude schedule grace days, which delay missing-document alerts after the window.</p>
         <div className="coverage-ledger-heading"><span>Source and schedule</span><span>Expected window</span><span>Coverage</span><span>Evidence</span></div>
         {loading ? <div className="coverage-state-panel" role="status">Evaluating confirmed schedules…</div> : null}
         {!loading && error ? <div className="coverage-state-panel error" role="alert"><strong>Coverage is unavailable</strong><span>{error}</span><Button onClick={() => void load()}>Retry</Button></div> : null}

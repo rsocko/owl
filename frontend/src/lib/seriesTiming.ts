@@ -64,7 +64,7 @@ export function suggestSeriesTiming(
 
   return {
     expectedDay,
-    graceDays: Math.min(90, Math.ceil(lateVariation)),
+    graceDays: Math.min(90, Math.max(7, Math.ceil(lateVariation))),
     periodCount: periods.size,
     observedFrom: dates[0],
     observedTo: dates[dates.length - 1],

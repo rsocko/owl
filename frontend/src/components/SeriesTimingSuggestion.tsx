@@ -24,8 +24,9 @@ export default function SeriesTimingSuggestion({
       </p>
       <p>
         A document date may not be when it was available or received. Sparse history, unusual dates,
-        or delayed imports can mislead. This will not change saved settings or alert timing unless
-        you apply, review, and save it.
+        or delayed imports can mislead. The suggested extra days include a minimum seven-day buffer
+        and can be changed, including to zero. This will not change saved settings or alert timing
+        unless you apply, review, and save it.
       </p>
       {applyNote ? <p>{applyNote}</p> : null}
       <Button type="button" onClick={onApply}>Use timing suggestion</Button>

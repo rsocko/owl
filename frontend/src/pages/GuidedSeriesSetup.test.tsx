@@ -66,13 +66,52 @@ describe('Guided series setup', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Continue to settings' }));
 
     expect(await screen.findByRole('region', { name: 'Advisory timing suggestion' }))
-      .toHaveTextContent('day 30 with 1 extra days');
+      .toHaveTextContent('day 30 with 7 extra days');
     expect(screen.getByLabelText('Expected near day of the month')).toHaveValue(28);
     fireEvent.click(screen.getByRole('button', { name: 'Use timing suggestion' }));
     expect(screen.getByLabelText('Expected near day of the month')).toHaveValue(30);
-    expect(screen.getByLabelText('Extra days before alert')).toHaveValue(1);
+    expect(screen.getByLabelText('Extra days before alert')).toHaveValue(7);
     expect(mocks.setupSeries).not.toHaveBeenCalled();
     expect(screen.getByText(/may not be when it was available or received/i)).toBeInTheDocument();
+  });
+
+  it('saves manually entered timing without dismissing or applying the suggestion', async () => {
+    mocks.series.mockResolvedValue([]);
+    mocks.documents.mockResolvedValue([
+      { id: 1, title: 'January', created: '2026-01-10', document_type: 'Statement', tags: [] },
+      { id: 2, title: 'February', created: '2026-02-10', document_type: 'Statement', tags: [] },
+      { id: 3, title: 'March', created: '2026-03-10', document_type: 'Statement', tags: [] },
+    ]);
+    renderSetup();
+    fireEvent.change(await screen.findByLabelText('What document do you expect?'), { target: { value: 'Statements' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Find possible matches' }));
+    screen.getAllByRole('checkbox', { name: /^Select / }).forEach((checkbox) => fireEvent.click(checkbox));
+    fireEvent.click(screen.getByRole('checkbox', { name: /I reviewed the selected documents/ }));
+    fireEvent.click(screen.getByRole('button', { name: 'Continue to settings' }));
+    expect(screen.getByRole('region', { name: 'Advisory timing suggestion' })).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText('Expected near day of the month'), { target: { value: '20' } });
+    fireEvent.change(screen.getByLabelText('Extra days before alert'), { target: { value: '0' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Create series' }));
+    await waitFor(() => expect(mocks.setupSeries).toHaveBeenCalledWith(expect.objectContaining({
+      schedule: expect.objectContaining({ cadence: expect.objectContaining({ expected_day: 20 }), grace_period_days: 0 }),
+    })));
+  });
+
+  it.each(['recurring', 'one_off'])('preserves %s grace when monitoring is off', async (mode) => {
+    renderSetup();
+    fireEvent.change(await screen.findByLabelText('What document do you expect?'), { target: { value: 'Statements' } });
+    if (mode === 'one_off') fireEvent.change(screen.getByLabelText('What should happen?'), { target: { value: mode } });
+    fireEvent.click(screen.getByRole('button', { name: 'Continue without history' }));
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Monitor for a missing document' }));
+    if (mode === 'one_off') {
+      fireEvent.change(screen.getByLabelText('Due window starts'), { target: { value: '2026-01-01' } });
+      fireEvent.change(screen.getByLabelText('Due by'), { target: { value: '2026-01-15' } });
+    }
+    fireEvent.change(screen.getByLabelText('Extra days before alert'), { target: { value: '12' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Create series' }));
+    await waitFor(() => expect(mocks.setupSeries).toHaveBeenCalledWith(expect.objectContaining({
+      schedule: expect.objectContaining({ monitoring_mode: 'none', grace_period_days: 12 }),
+    })));
   });
 
   it('uses the scoped account to prioritize real document evidence without selecting or activating anything', async () => {

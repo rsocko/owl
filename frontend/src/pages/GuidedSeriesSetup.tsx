@@ -255,7 +255,7 @@ function SeriesSetup({ sourceId, signalId }: { sourceId: number; signalId: strin
       calendar_rule: mode === 'one_off' ? {
         rule_type: 'one_off', occurrence_id: `source-${sourceId}-${dueEnd}`, due_start: dueStart, due_end: dueEnd, occurrence_status: 'pending',
       } : null,
-      grace_period_days: monitoring ? Number(grace) : 0,
+      grace_period_days: mode === 'recurring' || mode === 'one_off' ? Number(grace) : 0,
       importance,
       fulfillment_rule: { match_series: true, match_kind: true, match_calendar_period: monitoring, required_tag_ids: [], required_document_type_id: null },
       evidence: { source: 'user', reason_codes: ['user_confirmed_series'], confidence: null, sample_size: targetDocuments.length, observed_from: null, observed_to: null },
@@ -353,6 +353,7 @@ function SeriesSetup({ sourceId, signalId }: { sourceId: number; signalId: strin
               <p className="guided-series-hint">The schedule repeats every {frequency === 'quarterly' ? 'three months' : frequency === 'semi_annual' ? 'six months' : 'year'} from this month.</p>
             </div> : null}
             {mode === 'one_off' ? <div className="guided-series-fields"><label>Due window starts<input type="date" value={dueStart} onChange={(event) => setDueStart(event.target.value)} /></label><label>Due by<input type="date" value={dueEnd} onChange={(event) => setDueEnd(event.target.value)} /></label><label>Extra days before alert<input type="number" min="0" max="90" value={grace} onChange={(event) => setGrace(event.target.value)} /></label></div> : null}
+            {mode === 'recurring' || mode === 'one_off' ? <p className="guided-series-hint">Extra days delay missing-document alerts after the expected window; they do not extend the window shown in Coverage. They are saved even when monitoring is off.</p> : null}
             {mode === 'recurring' && (frequency === 'monthly' || frequency === 'quarterly') ? <p className="guided-series-hint">OWL can suggest the {frequency === 'monthly' ? 'month' : 'calendar quarter'} containing the document date. Review each suggestion before confirming; the expected arrival window is separate.</p> : null}
             {monitoring && source.lifecycle !== 'active' ? <p className="guided-series-warning">This correspondent is not active. Monitoring cannot be enabled until it is active.</p> : null}
             {needsSourceConfirmation && source.lifecycle === 'active' ? <label className="guided-series-check"><input type="checkbox" checked={enableSource} onChange={(event) => setEnableSource(event.target.checked)} /> Enable expectations for this correspondent. This may also enable its other confirmed schedules.</label> : null}
