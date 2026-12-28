@@ -264,6 +264,22 @@ class MetadataExtractionRun(Base):
     error = Column(Text, nullable=True)
 
 
+class DocumentComparisonAnalysis(Base):
+    """Saved AI comparison of a document pair, ordered by document ID."""
+
+    __tablename__ = "document_comparison_analyses"
+
+    low_id = Column(Integer, primary_key=True)
+    high_id = Column(Integer, primary_key=True)
+    low_hash = Column(String, nullable=False)
+    high_hash = Column(String, nullable=False)
+    model = Column(String, nullable=False)
+    prompt_version = Column(String, nullable=False)
+    result_json = Column(Text, nullable=False)
+    page_counts_json = Column(Text, nullable=False)
+    analyzed_at = Column(DateTime, nullable=False)
+
+
 # ------------------------------------------------------------------
 # Engine / session helpers
 # ------------------------------------------------------------------
@@ -375,6 +391,7 @@ def _naming_deployment_filter(deployment: str | None):
 def list_queue_items(
     *,
     item_type: str | None = None,
+    action_type: str | None = None,
     status: str | None = None,
     search: str | None = None,
     ocr_review_status: str | None = None,
@@ -392,6 +409,11 @@ def list_queue_items(
 
         if item_type:
             query = query.filter(TriageQueueItem.item_type == item_type)
+        if action_type:
+            query = query.filter(
+                TriageQueueItem.item_type == "action_classification",
+                TriageQueueItem.metadata_json.like(f'%"action_type": "{action_type}"%'),
+            )
         if status:
             query = query.filter(TriageQueueItem.status == status)
         else:
@@ -601,6 +623,7 @@ def get_queue_stats(*, naming_deployment: Any = _ALL_NAMING_DEPLOYMENTS) -> dict
 def count_queue_items(
     *,
     item_type: str | None = None,
+    action_type: str | None = None,
     status: str = "pending",
     search: str | None = None,
     ocr_review_status: str | None = None,
@@ -616,6 +639,11 @@ def count_queue_items(
             query = query.filter(_naming_deployment_filter(naming_deployment))
         if item_type is not None:
             query = query.filter(TriageQueueItem.item_type == item_type)
+        if action_type:
+            query = query.filter(
+                TriageQueueItem.item_type == "action_classification",
+                TriageQueueItem.metadata_json.like(f'%"action_type": "{action_type}"%'),
+            )
         if search:
             needle = f"%{search.strip()}%"
             query = query.filter(
@@ -1843,6 +1871,56 @@ def get_triage_setting(key: str, default: str | None = None) -> str | None:
     try:
         row = session.query(TriageSetting).filter(TriageSetting.key == key).first()
         return row.value if row else default
+    finally:
+        session.close()
+
+
+def get_comparison_analysis(low_id: int, high_id: int) -> dict[str, Any] | None:
+    """Return the saved AI comparison for an ordered document pair."""
+    session = get_session()
+    try:
+        row = session.get(DocumentComparisonAnalysis, (low_id, high_id))
+        if row is None:
+            return None
+        return {
+            "low_hash": row.low_hash,
+            "high_hash": row.high_hash,
+            "model": row.model,
+            "prompt_version": row.prompt_version,
+            "result": json.loads(row.result_json),
+            "page_counts": json.loads(row.page_counts_json),
+            "analyzed_at": row.analyzed_at.replace(tzinfo=UTC).isoformat(),
+        }
+    finally:
+        session.close()
+
+
+def save_comparison_analysis(
+    *,
+    low_id: int,
+    high_id: int,
+    low_hash: str,
+    high_hash: str,
+    model: str,
+    prompt_version: str,
+    result: dict[str, Any],
+    page_counts: list[int],
+) -> None:
+    """Replace the saved AI comparison for an ordered document pair."""
+    session = get_session()
+    try:
+        row = session.get(DocumentComparisonAnalysis, (low_id, high_id))
+        if row is None:
+            row = DocumentComparisonAnalysis(low_id=low_id, high_id=high_id)
+            session.add(row)
+        row.low_hash = low_hash
+        row.high_hash = high_hash
+        row.model = model
+        row.prompt_version = prompt_version
+        row.result_json = json.dumps(result)
+        row.page_counts_json = json.dumps(page_counts)
+        row.analyzed_at = datetime.now(UTC)
+        session.commit()
     finally:
         session.close()
 

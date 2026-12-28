@@ -282,6 +282,29 @@ describe('mobile triage', () => {
     expect(mocks.reviewQueue).toHaveBeenCalledWith('status=pending&limit=200');
   });
 
+  it('filters pending Needs Review candidates by subtype', async () => {
+    mocks.reviewQueue.mockResolvedValue({ items: [
+      {
+        id: 'ocr-review-1', item_type: 'ocr_quality_review', priority: 90, status: 'pending',
+        target_type: 'document', target_id: '9', reason: 'OCR failed', metadata: null, created_at: null,
+      },
+      {
+        id: 'title-review-1', item_type: 'naming_review', priority: 50, status: 'pending',
+        target_type: 'series', target_id: 's1', reason: 'Title mismatch', metadata: { name: 'Monthly bills' }, created_at: null,
+      },
+    ] });
+    mocks.series.mockResolvedValue([{
+      id: 's1', name: 'Monthly bills', document_ids: [1], schedule: { title_convention: { template: '{name} {date}' } },
+    }]);
+    render(<MemoryRouter><MobileTriage /></MemoryRouter>);
+    fireEvent.click(await screen.findByRole('button', { name: 'View all items' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Needs Review' }));
+    const subtype = await screen.findByLabelText('Needs Review subtype');
+    fireEvent.change(subtype, { target: { value: 'ocr_quality_review' } });
+    expect(await screen.findByRole('heading', { name: 'OCR failed' })).toBeInTheDocument();
+    expect(screen.queryByText('Title mismatch')).not.toBeInTheDocument();
+  });
+
   it('opens a series title review inline from a Needs Review candidate', async () => {
     mocks.reviewQueue.mockResolvedValue({ items: [{
       id: 'title-1', item_type: 'naming_review', priority: 50, status: 'pending',

@@ -100,7 +100,8 @@ it('suggests and dismisses the calendar quarter containing the document date wit
 
 it.each([
   ['2026-Q1', 'Jan 1 – Mar 31'],
-  ['2026-S10', 'Oct 1 – Mar 31'],
+  ['2026-H1', 'Jan 1 – Jun 30'],
+  ['2026-H2', 'Jul 1 – Dec 31'],
 ])('shows the covered date range beneath the selected period %s', async (periodKey, dateRange) => {
   const period = {
     id: 'selected', period_key: periodKey, series_name: 'Periodic statement',
