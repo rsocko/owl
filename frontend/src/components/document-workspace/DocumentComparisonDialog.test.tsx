@@ -49,6 +49,12 @@ beforeEach(() => {
   Object.defineProperty(URL, 'revokeObjectURL', { configurable: true, value: vi.fn() });
 });
 
+it('renders outside the opening page so its form styles cannot reach the controls', () => {
+  const { container } = render(<main className="series-editor"><DocumentComparisonDialog documentId={1} otherId={2} onClose={() => {}} /></main>);
+  expect(container.querySelector('dialog')).toBeNull();
+  expect(document.body.querySelector(':scope > dialog')).not.toBeNull();
+});
+
 it('highlights different page counts and known metadata without AI', async () => {
   render(<DocumentComparisonDialog documentId={1} otherId={2} onClose={() => {}} />);
   const pages = await screen.findByRole('row', { name: /Pages/ });
@@ -58,6 +64,7 @@ it('highlights different page counts and known metadata without AI', async () =>
   expect(screen.getByText('4 pages')).toBeInTheDocument();
   const amount = screen.getByRole('row', { name: /Amount/ });
   expect(within(amount).getByText('≠ Differs')).toBeInTheDocument();
+  expect(within(amount).getByText('$96.42')).toBeInTheDocument();
   const date = screen.getByRole('row', { name: /Document date/ });
   expect(within(date).queryByText('≠ Differs')).not.toBeInTheDocument();
   const period = screen.getByRole('row', { name: /Coverage period/ });
@@ -111,7 +118,7 @@ it('provides document actions and dismisses only a period suggestion', async () 
 
 it('runs manual AI comparison and describes bounded results', async () => {
   render(<DocumentComparisonDialog documentId={1} otherId={2} onClose={() => {}} />);
-  expect(await screen.findByText(/checksums differ/)).toBeInTheDocument();
+  expect(await screen.findByText(/checksums differ/i)).toBeInTheDocument();
   expect(analyze).not.toHaveBeenCalled();
   fireEvent.click(screen.getByRole('button', { name: 'Analyze with AI' }));
   expect(await screen.findByText('Likely duplicate')).toBeInTheDocument();
@@ -160,8 +167,8 @@ it('loads both real document previews and their key metadata independently', asy
   expect(await screen.findByTitle('Preview of document #2')).toBeInTheDocument();
   expect(fetch).toHaveBeenCalledWith('/preview/1', expect.objectContaining({ signal: expect.any(AbortSignal) }));
   expect(fetch).toHaveBeenCalledWith('/preview/2', expect.objectContaining({ signal: expect.any(AbortSignal) }));
-  expect(await screen.findByText('96.42')).toBeInTheDocument();
-  expect(screen.getByText('84.20')).toBeInTheDocument();
+  expect(await screen.findByText('$96.42')).toBeInTheDocument();
+  expect(screen.getByText('$84.20')).toBeInTheDocument();
   fireEvent.click(screen.getByRole('button', { name: 'Close comparison' }));
   expect(close).toHaveBeenCalledOnce();
 });

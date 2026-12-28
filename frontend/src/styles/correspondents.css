@@ -54,6 +54,11 @@
 .correspondents-source-line { display: flex; align-items: center; gap: .35rem; }
 .correspondents-source-line .correspondent-icon { flex-basis: 18px; width: 18px; height: 18px; }
 .correspondents-source-line .correspondent-icon svg { width: 18px; height: 18px; }
+.series-list-heading { flex-wrap: wrap; overflow-wrap: anywhere; }
+.series-list-correspondent { display: inline-flex; align-items: center; gap: .35rem; font-size: .82rem; }
+.series-list-correspondent .correspondent-icon { flex-basis: 18px; width: 18px; height: 18px; }
+.series-list-correspondent .correspondent-icon svg { width: 18px; height: 18px; }
+.series-list-summary { overflow-wrap: anywhere; }
 .correspondents-name { font-weight: 750; }
 .correspondents-series { display: flex; align-items: baseline; gap: .6rem 1rem; flex-wrap: wrap; margin-top: .7rem; font-size: .82rem; }
 .correspondents-series > span { color: var(--text-muted); }
