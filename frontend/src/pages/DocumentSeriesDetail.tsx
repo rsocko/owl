@@ -442,6 +442,8 @@ export default function DocumentSeriesDetail() {
   const [reviewDocument, setReviewDocument] = useState<{ document: SourceDocument; period?: { id: string; key: string } } | null>(null);
   const [selectedPeriodId, setSelectedPeriodId] = useState<string | null>(null);
   const [comparison, setComparison] = useState<{ current: number; other: number; currentLabel?: string; periodId?: string; periodKey?: string; suggestionIds?: number[] } | null>(null);
+  // Periods reload after a save; keep the compared one so the open dialog does not lose its footer.
+  const comparedPeriod = useRef<CoveragePeriodReview | null>(null);
   const [correctionPreview, setCorrectionPreview] = useState<CorrectionPreview | null>(null);
   const correctionPreviewRef = useRef<HTMLElement>(null);
   const [offerTitleReview, setOfferTitleReview] = useState(false);
@@ -809,8 +811,37 @@ export default function DocumentSeriesDetail() {
     }
   };
 
+  const removeMissingDocument = async (id: number, periodKey?: string) => {
+    if (series?.document_ids.includes(id)) {
+      const result = await endpoints.documentSources.previewSeriesCorrection(seriesId, { operation: 'remove', document_ids: [id] }) as CorrectionPreview;
+      await endpoints.documentSources.applySeriesCorrection(seriesId, {
+        correction: result.correction,
+        preview: result,
+        resolutions: [
+          ...result.affected_matches.map((item) => ({ document_id: item.document_id, action: 'unmatch' })),
+          ...result.affected_schedule_matches.map((item) => ({
+            document_id: item.document_id, series_id: item.series_id, period_key: item.period_key, action: 'unmatch',
+          })),
+        ],
+      });
+      await load();
+    } else if (periodKey) {
+      await endpoints.documentSources.dismissPeriodSuggestion(seriesId, id, periodKey);
+    }
+    setPeriodRevision((value) => value + 1);
+  };
+
   if (error && !series) return <div className="coverage-state-panel error" role="alert">{error}</div>;
   if (!series) return <LoadingSkeleton label="Loading reviewed series…" variant="detail" />;
+
+  const foundPeriod = periods?.find((item) => item.id === comparison?.periodId);
+  if (foundPeriod) comparedPeriod.current = foundPeriod;
+  const comparisonOccurrence = comparison && comparedPeriod.current?.id === comparison.periodId ? comparedPeriod.current : null;
+  const comparisonCandidates = comparisonOccurrence ? [...new Set([
+    ...periodDocumentIds(comparisonOccurrence),
+    ...(comparisonOccurrence.pending_document_id == null ? [] : [comparisonOccurrence.pending_document_id]),
+    ...dateSuggestions.filter((item) => item.month === comparisonOccurrence.period_key).map((item) => item.document.id),
+  ])] : [];
 
   const selectionControls = <>
     <div className="series-selection-toolbar">
@@ -1247,6 +1278,17 @@ export default function DocumentSeriesDetail() {
         onChange={setPreview} onClose={() => setPreview(null)} /> : null}
       {comparison ? <DocumentComparisonDialog documentId={comparison.current} otherId={comparison.other} currentLabel={comparison.currentLabel}
         periodKey={comparison.periodKey} suggestionIds={comparison.suggestionIds} reviewableIds={series.document_ids}
+        candidates={comparisonCandidates}
+        contextLabel={comparison.periodKey ? `${series.name} · Period ${comparison.periodKey}` : series.name}
+        period={comparisonOccurrence && canReviewPeriod ? {
+          occurrenceId: comparisonOccurrence.id,
+          key: comparisonOccurrence.period_key,
+          primaryId: comparisonOccurrence.fulfilled_document_id ?? null,
+          documentIds: periodDocumentIds(comparisonOccurrence),
+          memberIds: series.document_ids,
+        } : undefined}
+        onPrimarySaved={() => setPeriodRevision((value) => value + 1)}
+        onRemoveDocument={(id) => removeMissingDocument(id, comparison.periodKey)}
         onDismissSuggestion={comparison.periodKey ? async (id) => {
           await endpoints.documentSources.dismissPeriodSuggestion(seriesId, id, comparison.periodKey!);
           setPeriodRevision((value) => value + 1);
