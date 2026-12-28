@@ -3,6 +3,7 @@ import { Link, useSearchParams } from 'react-router-dom';
 import { Button } from '../components/ui';
 import { CorrespondentIcon } from '../components/CorrespondentIcon';
 import { CorrespondentsSkeleton } from '../components/CorrespondentsSkeleton';
+import { SeriesIcon } from '../components/SeriesIcon';
 import { endpoints } from '../lib/api';
 import { correspondentTarget } from '../lib/routeTargets';
 import { formatDate, humanize, type CoverageOccurrence, type DocumentSeries } from '../lib/documentSources';
@@ -297,7 +298,7 @@ export default function Correspondents({ attention = false }: { attention?: bool
             <div className="correspondents-directory-series">
               {sourceSeries.map((series) => {
                 const periods = data.occurrences.filter((item) => item.series_id === series.id);
-                return <div className="correspondents-series" key={series.id}><Link className="correspondents-series-name" to={`/coverage/series/${encodeURIComponent(series.id)}`}>{series.name}</Link>
+                return <div className="correspondents-series" key={series.id}><div className="correspondents-icon-line">{series.icon ? <SeriesIcon series={series} /> : null}<Link className="correspondents-series-name" to={`/coverage/series/${encodeURIComponent(series.id)}`}>{series.name}</Link></div>
                   <div className="correspondents-series-health">{seriesHealth(source, series, periods, coverageError).map((label) => <span className={`correspondents-status ${label.tone}`} key={label.text}>{label.text}</span>)}</div>
                   {series.schedule ? <p className="correspondents-schedule-summary">{humanize(series.schedule.status)}</p> : null}
                   <Link className="correspondents-schedule-link" aria-label={`${series.schedule ? 'Review series settings' : 'Configure schedule'} for ${series.name}`} to={scheduleLink(series.id)}>{series.schedule ? 'Review series settings' : 'Configure schedule'}</Link></div>;
