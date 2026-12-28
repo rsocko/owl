@@ -8,6 +8,7 @@ import { Button } from '../components/ui';
 import { ApiError, endpoints } from '../lib/api';
 import { correspondentTarget } from '../lib/routeTargets';
 import { quarterlyTimingExample, recurringExpectedMonths, suggestSeriesTiming } from '../lib/seriesTiming';
+import { DEFAULT_SERIES_TITLE_TEMPLATE, seriesTitleExample } from '../lib/seriesTitleExample';
 import { accountSuffix, matchingAccountSuffix, relationshipContext, relationshipLabel, relationshipTarget } from '../lib/tyrionRelationships';
 import SeriesProposals from './SeriesProposals';
 import { proposeSeries, type SeriesProposal } from './seriesProposalGrouping';
@@ -36,19 +37,6 @@ function documentPriority(document: SourceDocument, kind: DocumentKind) {
   const type = document.document_type?.toLowerCase() ?? '';
   if (type.includes(humanize(kind).toLowerCase())) return 0;
   return type.includes('receipt') && kind !== 'receipt' ? 2 : 1;
-}
-
-function titleExample(template: string, targetName: string, targetKind: DocumentKind, correspondentName: string) {
-  const values: Record<string, string> = {
-    correspondent: correspondentName,
-    series: targetName,
-    kind: humanize(targetKind),
-    document_type: humanize(targetKind),
-    period: '2026-01',
-    document_date: '2026-01-31',
-    subject: targetName,
-  };
-  return template.replace(/\{([^{}]+)\}/g, (placeholder, field: string) => values[field] ?? (field.startsWith('tag_') ? 'Example' : placeholder)).trim();
 }
 
 export default function GuidedSeriesSetup() {
@@ -83,7 +71,7 @@ function SeriesSetup({ sourceId, signalId }: { sourceId: number; signalId: strin
   const [dueStart, setDueStart] = useState('');
   const [dueEnd, setDueEnd] = useState('');
   const [importance, setImportance] = useState<'routine' | 'important' | 'critical'>('routine');
-  const [titleTemplate, setTitleTemplate] = useState('{correspondent} - {period}');
+  const [titleTemplate, setTitleTemplate] = useState(DEFAULT_SERIES_TITLE_TEMPLATE);
   const [acquisitionId, setAcquisitionId] = useState('');
   const [acquisitionNotes, setAcquisitionNotes] = useState('');
   const [showAcquisitionCreator, setShowAcquisitionCreator] = useState(false);
@@ -183,6 +171,8 @@ function SeriesSetup({ sourceId, signalId }: { sourceId: number; signalId: strin
   const monitoring = monitor && mode !== 'none' && mode !== 'irregular';
   const needsSourceConfirmation = monitoring && source?.disposition !== 'expectations_configured';
   const currentProposal = proposals?.find((group) => group.id === activeProposal && !group.savedId);
+  const example = seriesTitleExample(titleTemplate, (currentProposal?.name ?? name).trim(), currentProposal?.kind ?? kind, source?.current_name);
+  const exampleTooLong = mode !== 'none' && titleTemplate.trim() !== '' && example.length > 128;
   const timingDocuments = currentProposal
     ? documents.filter((document) => currentProposal.documentIds.includes(document.id))
     : selectedDocuments;
@@ -253,7 +243,7 @@ function SeriesSetup({ sourceId, signalId }: { sourceId: number; signalId: strin
     const targetName = currentProposal?.name.trim() ?? name.trim();
     const targetKind = currentProposal?.kind ?? kind;
     const targetDocuments = currentProposal?.documentIds ?? selected;
-    if (!source || !targetName || (proposals && (!currentProposal || !currentProposal.reviewed || !targetDocuments.length)) || !validTiming || !validAnchor || saving
+    if (!source || !targetName || (proposals && (!currentProposal || !currentProposal.reviewed || !targetDocuments.length)) || !validTiming || !validAnchor || exampleTooLong || saving
       || (needsSourceConfirmation && !enableSource) || (monitoring && source.lifecycle !== 'active')) return;
     if (typeof crypto.randomUUID !== 'function') {
       setError('A secure browser connection is required to save this series safely.');
@@ -278,7 +268,7 @@ function SeriesSetup({ sourceId, signalId }: { sourceId: number; signalId: strin
       title_convention: titleTemplate.trim() ? {
         template: titleTemplate.trim(),
         date_basis: 'period',
-        example: titleExample(titleTemplate.trim(), targetName, targetKind, source.current_name),
+        example,
       } : null,
       acquisition_source_id: acquisitionId || null,
       acquisition_notes: acquisitionNotes.trim() || null,
@@ -402,7 +392,9 @@ function SeriesSetup({ sourceId, signalId }: { sourceId: number; signalId: strin
               <CoveredPeriodConventionSelect value={periodConvention} onChange={setPeriodConvention} />
               <p className="guided-series-hint">Optional: if you enter a covered date range, choose which end labels the period. This does not change document-date suggestions.</p>
               <label>Importance<select value={importance} onChange={(event) => setImportance(event.target.value as typeof importance)}><option value="routine">Routine</option><option value="important">Important</option><option value="critical">Critical</option></select></label>
-              <label>Paperless title convention<input value={titleTemplate} onChange={(event) => setTitleTemplate(event.target.value)} /></label>
+              <label>Paperless title convention<input maxLength={256} value={titleTemplate} onChange={(event) => setTitleTemplate(event.target.value)} /></label>
+              {titleTemplate.trim() ? <p className="guided-series-hint">Example title: {example}</p> : null}
+              {exampleTooLong ? <p className="guided-series-warning" role="alert">The example title exceeds 128 characters. Shorten the convention or series name.</p> : null}
               <p className="guided-series-hint">Saving settings does not change Paperless documents.</p>
               <label>Acquisition source<select value={acquisitionId} onChange={(event) => setAcquisitionId(event.target.value)}><option value="">Not configured</option>{acquisitionSources.map((item) => <option key={item.id} value={item.id}>{humanize(item.channel)} · {humanize(item.delivery_mode)}</option>)}</select></label>
               {acquisitionSources.length === 0
@@ -431,7 +423,7 @@ function SeriesSetup({ sourceId, signalId }: { sourceId: number; signalId: strin
             </details> : null}
             {!validTiming ? <p className="guided-series-warning">Enter a valid due window or a day from 1 to 31 and grace period from 0 to 90 days.</p> : null}
             {!validAnchor ? <p className="guided-series-warning">Choose an expected month to confirm this schedule.</p> : null}
-            <div className="guided-series-actions"><Button disabled={saving} onClick={() => setStep(currentProposal ? 3 : 1)}>Back</Button><Button variant="primary" disabled={saving || !validTiming || !validAnchor || (needsSourceConfirmation && !enableSource) || (monitoring && source.lifecycle !== 'active')} onClick={() => void save()}>{saving ? 'Saving…' : 'Create series'}</Button></div>
+            <div className="guided-series-actions"><Button disabled={saving} onClick={() => setStep(currentProposal ? 3 : 1)}>Back</Button><Button variant="primary" disabled={saving || !validTiming || !validAnchor || exampleTooLong || (needsSourceConfirmation && !enableSource) || (monitoring && source.lifecycle !== 'active')} onClick={() => void save()}>{saving ? 'Saving…' : 'Create series'}</Button></div>
             <p className="guided-series-hint">Choices stay while this setup is open. Leaving discards unfinished choices.</p>
           </> : null}
         </section>

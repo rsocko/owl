@@ -286,6 +286,8 @@ the acceptance. By default, adding a series member does not rename it.
 
 In Series settings, add, edit or remove a schedule's convention and expand
 **Available placeholders** to see the fields the current renderer supports.
+New conventions default to `{period} - {series}`. The illustrative example
+updates as you edit the template; you can also edit the example in settings.
 Saving settings does not rename documents. You can explicitly opt in to
 automatic title updates when newly confirmed members join a series. OWL only
 updates titles with complete, unambiguous evidence and Paperless writes enabled;
