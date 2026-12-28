@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 from types import SimpleNamespace
 
 import httpx
@@ -39,6 +40,369 @@ def paperless_transport(monkeypatch):
 
 def _page(results, *, count=None, next=None):
     return {"results": results, "count": len(results) if count is None else count, "next": next}
+
+
+@pytest.mark.parametrize(
+    ("method", "value", "parameter"),
+    [
+        ("set_correspondent", 3, "correspondent"),
+        ("set_document_type", None, "document_type"),
+        ("set_storage_path", 8, "storage_path"),
+        ("add_tag", 4, "tag"),
+        ("remove_tag", 4, "tag"),
+    ],
+)
+def test_bulk_metadata_edit_submits_exact_paperless_operation(
+    client, paperless_transport, method, value, parameter
+):
+    responses, requests = paperless_transport
+    client.app.state.hub_settings.write_to_paperless = True
+    responses["POST", "/api/documents/bulk_edit/", 1] = (200, {"result": "OK", "task_id": "task-1"})
+    result = client.post(
+        "/api/document-views/browse/bulk-edit",
+        json={
+            "document_ids": [42, 43],
+            "method": method,
+            "value": value,
+        },
+    )
+    assert result.status_code == 202
+    assert result.json() == {"task_id": "task-1"}
+    assert json.loads(requests[0].content) == {
+        "documents": [42, 43],
+        "method": method,
+        "parameters": {parameter: value},
+    }
+
+
+def test_bulk_edit_rejects_unsafe_requests_and_respects_write_setting(client, paperless_transport):
+    _, requests = paperless_transport
+    client.app.state.hub_settings.write_to_paperless = False
+    body = {"document_ids": [42], "method": "add_tag", "value": 4}
+    assert client.post("/api/document-views/browse/bulk-edit", json=body).status_code == 403
+    client.app.state.hub_settings.write_to_paperless = True
+    for bad_body in (
+        {**body, "method": "delete"},
+        {**body, "document_ids": [42, 42]},
+        {**body, "document_ids": []},
+        {**body, "value": None},
+    ):
+        assert client.post("/api/document-views/browse/bulk-edit", json=bad_body).status_code == 422
+    assert not requests
+
+
+@pytest.mark.parametrize(
+    "status,payload", [(400, {}), (500, {}), (200, {"result": "OK", "task_id": ""})]
+)
+def test_bulk_edit_reports_unconfirmed_upstream_result(
+    client, paperless_transport, status, payload
+):
+    responses, requests = paperless_transport
+    client.app.state.hub_settings.write_to_paperless = True
+    responses["POST", "/api/documents/bulk_edit/", 1] = (status, payload)
+    result = client.post(
+        "/api/document-views/browse/bulk-edit",
+        json={
+            "document_ids": [42],
+            "method": "add_tag",
+            "value": 4,
+        },
+    )
+    assert result.status_code == 502
+    assert result.json()["error"]["code"] == "paperless_write_unconfirmed"
+    assert len(requests) == 1
+
+
+def test_bulk_edit_accepts_synchronous_paperless_success(client, paperless_transport):
+    responses, requests = paperless_transport
+    client.app.state.hub_settings.write_to_paperless = True
+    responses["POST", "/api/documents/bulk_edit/", 1] = (200, {"result": "OK"})
+    result = client.post(
+        "/api/document-views/browse/bulk-edit",
+        json={"document_ids": [42], "method": "add_tag", "value": 4},
+    )
+    assert result.status_code == 202
+    assert result.json() == {"status": "completed"}
+    assert len(requests) == 1
+
+
+def test_bulk_edit_task_requires_the_requested_task_id(client, paperless_transport):
+    responses, _ = paperless_transport
+    responses["/api/tasks/", 1] = (200, _page([{"task_id": "other", "status": "success"}]))
+    result = client.get("/api/document-views/browse/bulk-edit/task", params={"task_id": "task-1"})
+    assert result.json() == {"status": "pending"}
+    responses["/api/tasks/", 1] = (200, _page([{"task_id": "task-1", "status": "success"}]))
+    result = client.get("/api/document-views/browse/bulk-edit/task", params={"task_id": "task-1"})
+    assert result.json() == {"status": "success"}
+
+
+def test_bulk_edit_storage_paths_are_loaded_from_paperless(client, paperless_transport):
+    responses, _ = paperless_transport
+    responses["/api/storage_paths/", 1] = (200, _page([{"id": 8, "name": "Household"}]))
+    result = client.get("/api/document-views/browse/storage-paths")
+    assert result.status_code == 200
+    assert result.json() == [{"id": 8, "name": "Household"}]
+
+
+def test_bulk_custom_field_catalog_exposes_types_and_read_only_fields(client, paperless_transport):
+    responses, _ = paperless_transport
+    responses["/api/custom_fields/", 1] = (
+        200,
+        _page(
+            [
+                {"id": 9, "name": "Account Identifier", "data_type": "string"},
+                {"id": 10, "name": "Action Status", "data_type": "string"},
+                {
+                    "id": 11,
+                    "name": "Priority",
+                    "data_type": "select",
+                    "extra_data": {
+                        "select_options": [
+                            {"id": 7, "label": "High"},
+                            {"id": "low", "label": "Low"},
+                        ]
+                    },
+                },
+                {"id": 12, "name": "Links", "data_type": "documentlink"},
+            ]
+        ),
+    )
+    result = client.get("/api/document-views/browse/bulk-custom-fields")
+    assert result.status_code == 200
+    fields = result.json()["custom_fields"]
+    assert fields[0]["editable"] and fields[0]["is_account_identifier"]
+    assert fields[1]["editable"] is False
+    assert fields[2]["options"] == [{"id": 7, "label": "High"}, {"id": "low", "label": "Low"}]
+    assert fields[3]["editable"] is False
+
+
+@pytest.mark.parametrize(
+    ("field", "custom_value", "expected"),
+    [
+        ({"id": 3, "name": "Note", "data_type": "string"}, "Reviewed", "Reviewed"),
+        (
+            {"id": 3, "name": "Detailed note", "data_type": "longtext"},
+            "Line one\nLine two",
+            "Line one\nLine two",
+        ),
+        ({"id": 3, "name": "Count", "data_type": "integer"}, 0, 0),
+        ({"id": 3, "name": "Approved", "data_type": "boolean"}, False, False),
+        ({"id": 3, "name": "Amount", "data_type": "monetary"}, "12.35", "12.35"),
+        ({"id": 3, "name": "Amount", "data_type": "monetary"}, "USD-12.35", "USD-12.35"),
+        (
+            {"id": 3, "name": "Website", "data_type": "url"},
+            "https://example.com",
+            "https://example.com",
+        ),
+        (
+            {
+                "id": 3,
+                "name": "Priority",
+                "data_type": "select",
+                "extra_data": {"select_options": [{"id": 7, "label": "High"}]},
+            },
+            7,
+            7,
+        ),
+    ],
+)
+def test_bulk_custom_field_set_validates_and_submits_value(
+    client, paperless_transport, field, custom_value, expected
+):
+    responses, requests = paperless_transport
+    client.app.state.hub_settings.write_to_paperless = True
+    responses["/api/custom_fields/", 1] = (200, _page([field]))
+    responses["POST", "/api/documents/bulk_edit/", 1] = (200, {"result": "OK", "task_id": "task-1"})
+    result = client.post(
+        "/api/document-views/browse/bulk-edit",
+        json={
+            "document_ids": [42, 43],
+            "method": "set_custom_field",
+            "value": 3,
+            "custom_value": custom_value,
+        },
+    )
+    assert result.status_code == 202
+    assert json.loads(requests[-1].content) == {
+        "documents": [42, 43],
+        "method": "modify_custom_fields",
+        "parameters": {"add_custom_fields": {"3": expected}, "remove_custom_fields": []},
+    }
+
+
+def test_bulk_custom_field_remove_only_removes_chosen_field(client, paperless_transport):
+    responses, requests = paperless_transport
+    client.app.state.hub_settings.write_to_paperless = True
+    responses["/api/custom_fields/", 1] = (
+        200,
+        _page([{"id": 3, "name": "Note", "data_type": "string"}]),
+    )
+    responses["POST", "/api/documents/bulk_edit/", 1] = (200, {"result": "OK", "task_id": "task-1"})
+    result = client.post(
+        "/api/document-views/browse/bulk-edit",
+        json={
+            "document_ids": [42],
+            "method": "remove_custom_field",
+            "value": 3,
+        },
+    )
+    assert result.status_code == 202
+    assert json.loads(requests[-1].content)["parameters"] == {
+        "add_custom_fields": {},
+        "remove_custom_fields": [3],
+    }
+
+
+@pytest.mark.parametrize(
+    ("field", "value", "code"),
+    [
+        (
+            {"id": 3, "name": "Action Status", "data_type": "string"},
+            "done",
+            "custom_field_not_editable",
+        ),
+        ({"id": 3, "name": "Count", "data_type": "integer"}, True, "invalid_custom_field_value"),
+        (
+            {"id": 3, "name": "Links", "data_type": "documentlink"},
+            [99],
+            "custom_field_not_editable",
+        ),
+        ({"id": 3, "name": "Note", "data_type": "string"}, "a" * 129, "invalid_custom_field_value"),
+        ({"id": 3, "name": "Count", "data_type": "integer"}, 2**31, "invalid_custom_field_value"),
+        (
+            {"id": 3, "name": "Count", "data_type": "integer"},
+            -(2**31) - 1,
+            "invalid_custom_field_value",
+        ),
+        (
+            {"id": 3, "name": "Website", "data_type": "url"},
+            "not a url",
+            "invalid_custom_field_value",
+        ),
+        (
+            {"id": 3, "name": "Amount", "data_type": "monetary"},
+            "12.345",
+            "invalid_custom_field_value",
+        ),
+        (
+            {"id": 3, "name": "Amount", "data_type": "monetary"},
+            "1234567890123",
+            "invalid_custom_field_value",
+        ),
+        (
+            {"id": 3, "name": "Amount", "data_type": "monetary"},
+            "USD" + "9" * 64 + ".00",
+            "invalid_custom_field_value",
+        ),
+        ({"id": 3, "name": "Amount", "data_type": "float"}, "1e9999", "invalid_custom_field_value"),
+        (
+            {"id": 3, "name": "Account Identifier", "data_type": "string"},
+            "DEMO1234",
+            "account_identifier_class_required",
+        ),
+        (
+            {
+                "id": 3,
+                "name": "Priority",
+                "data_type": "select",
+                "extra_data": {"select_options": [{"id": 7, "label": "High"}]},
+            },
+            "7",
+            "invalid_custom_field_value",
+        ),
+    ],
+)
+def test_bulk_custom_field_rejects_protected_or_invalid_values(
+    client, paperless_transport, field, value, code
+):
+    responses, requests = paperless_transport
+    client.app.state.hub_settings.write_to_paperless = True
+    responses["/api/custom_fields/", 1] = (200, _page([field]))
+    result = client.post(
+        "/api/document-views/browse/bulk-edit",
+        json={
+            "document_ids": [42, 43],
+            "method": "set_custom_field",
+            "value": 3,
+            "custom_value": value,
+        },
+    )
+    assert result.status_code == 422
+    assert result.json()["error"]["code"] == code
+    assert all(request.method != "POST" for request in requests)
+
+
+def test_bulk_custom_field_rejects_removing_document_links(client, paperless_transport):
+    responses, requests = paperless_transport
+    client.app.state.hub_settings.write_to_paperless = True
+    responses["/api/custom_fields/", 1] = (
+        200,
+        _page(
+            [
+                {"id": 3, "name": "Links", "data_type": "documentlink"},
+            ]
+        ),
+    )
+    result = client.post(
+        "/api/document-views/browse/bulk-edit",
+        json={
+            "document_ids": [42],
+            "method": "remove_custom_field",
+            "value": 3,
+        },
+    )
+    assert result.status_code == 422
+    assert result.json()["error"]["code"] == "custom_field_not_editable"
+    assert all(request.method != "POST" for request in requests)
+
+
+def test_bulk_account_identifier_uses_existing_identifier_validation(client, paperless_transport):
+    responses, requests = paperless_transport
+    client.app.state.hub_settings.write_to_paperless = True
+    responses["/api/custom_fields/", 1] = (
+        200,
+        _page(
+            [
+                {
+                    "id": 3,
+                    "name": "Account Identifier",
+                    "data_type": "string",
+                }
+            ]
+        ),
+    )
+    responses["POST", "/api/documents/bulk_edit/", 1] = (200, {"result": "OK", "task_id": "task-1"})
+    result = client.post(
+        "/api/document-views/browse/bulk-edit",
+        json={
+            "document_ids": [42],
+            "method": "set_custom_field",
+            "value": 3,
+            "custom_value": "ACCT-2025-8675309",
+            "identifier_class": "service_account",
+        },
+    )
+    assert result.status_code == 202
+    assert json.loads(requests[-1].content)["parameters"]["add_custom_fields"] == {
+        "3": "ACCT-2025-8675309",
+    }
+
+
+def test_bulk_custom_field_catalog_failure_does_not_submit(client, paperless_transport):
+    responses, requests = paperless_transport
+    client.app.state.hub_settings.write_to_paperless = True
+    responses["/api/custom_fields/", 1] = (503, {})
+    result = client.post(
+        "/api/document-views/browse/bulk-edit",
+        json={
+            "document_ids": [42],
+            "method": "remove_custom_field",
+            "value": 3,
+        },
+    )
+    assert result.status_code == 503
+    assert result.json()["error"]["code"] == "custom_field_catalog_unavailable"
+    assert all(request.method != "POST" for request in requests)
 
 
 def test_catalog_fetches_all_pages_independent_of_launcher(client, paperless_transport):

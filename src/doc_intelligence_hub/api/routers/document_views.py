@@ -4,18 +4,23 @@ from __future__ import annotations
 
 import asyncio
 import json
+import math
+import re
 from datetime import UTC, datetime
+from decimal import Decimal
 from enum import Enum
 from typing import Annotated, Any, Literal
 
 import httpx
 from fastapi import APIRouter, HTTPException, Query, Request
 from pydantic import (
+    AnyUrl,
     BaseModel,
     ConfigDict,
     Field,
     StrictBool,
     StrictInt,
+    TypeAdapter,
     ValidationError,
     model_validator,
 )
@@ -23,6 +28,12 @@ from sqlalchemy.exc import SQLAlchemyError
 
 from doc_intelligence_hub.api.routers import make_paperless_client
 from doc_intelligence_hub.api.routers.document_sources import _database as source_database
+from doc_intelligence_hub.api.routers.intake_review import (
+    _custom_field_editable,
+    _metadata_spec_by_name,
+    _ordinary_select_options,
+    _validate_custom_field_value,
+)
 from doc_intelligence_hub.core.document_views import (
     OWL_VIEW_DEFINITIONS,
     DocumentViewConfig,
@@ -30,7 +41,11 @@ from doc_intelligence_hub.core.document_views import (
     ViewLaunch,
     ViewProvider,
 )
-from doc_intelligence_hub.core.paperless import PaperlessClient
+from doc_intelligence_hub.core.paperless import (
+    AccountIdentifierClass,
+    MetadataFieldKey,
+    PaperlessClient,
+)
 from doc_intelligence_hub.core.paperless.client import (
     SavedViewWriteConflict,
     SavedViewWriteForbidden,
@@ -150,6 +165,42 @@ class BrowseIndicatorsRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     document_ids: list[Annotated[StrictInt, Field(gt=0)]] = Field(max_length=100)
+
+
+class BrowseBulkEditRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    document_ids: list[Annotated[StrictInt, Field(gt=0)]] = Field(min_length=1, max_length=100)
+    method: Literal[
+        "set_correspondent",
+        "set_document_type",
+        "set_storage_path",
+        "add_tag",
+        "remove_tag",
+        "set_custom_field",
+        "remove_custom_field",
+    ]
+    value: Annotated[StrictInt, Field(gt=0)] | None
+    custom_value: Any = None
+    identifier_class: AccountIdentifierClass | None = None
+
+    @model_validator(mode="after")
+    def validate_edit(self) -> BrowseBulkEditRequest:
+        if len(set(self.document_ids)) != len(self.document_ids):
+            raise ValueError("Duplicate document ID")
+        if (
+            self.method in {"add_tag", "remove_tag", "set_custom_field", "remove_custom_field"}
+            and self.value is None
+        ):
+            raise ValueError("A tag or custom field is required")
+        if self.method == "set_custom_field":
+            if "custom_value" not in self.model_fields_set or self.custom_value is None:
+                raise ValueError("A custom field value is required")
+        elif "custom_value" in self.model_fields_set or "identifier_class" in self.model_fields_set:
+            raise ValueError(
+                "Custom field value and identifier type apply only when setting a field"
+            )
+        return self
 
 
 class BrowseGroupingValuesRequest(BaseModel):
@@ -287,7 +338,7 @@ def _require_paperless_writes(request: Request) -> None:
             403,
             detail={
                 "code": "paperless_writes_disabled",
-                "message": "Enable Paperless writes before saving views.",
+                "message": "Enable Paperless writes before making changes.",
             },
         )
 
@@ -353,6 +404,240 @@ async def update_browse_view(
             )
         )
     except (PaperlessError, CircuitOpenError, httpx.HTTPError, ValidationError) as exc:
+        raise _browse_error(exc) from exc
+    finally:
+        await paperless.aclose()
+
+
+@router.get("/browse/storage-paths", response_model=list[BrowseNamedItem])
+async def browse_storage_paths(request: Request) -> list[BrowseNamedItem]:
+    paperless = make_paperless_client(request, timeout=15.0)
+    try:
+        return [
+            BrowseNamedItem.model_validate(item) for item in await paperless.list_storage_paths()
+        ]
+    except (PaperlessError, CircuitOpenError, httpx.HTTPError, ValidationError) as exc:
+        raise _browse_error(exc) from exc
+    finally:
+        await paperless.aclose()
+
+
+async def _bulk_custom_field_definitions(paperless: PaperlessClient) -> list[dict[str, Any]]:
+    definitions = await paperless.list_custom_fields()
+    if not isinstance(definitions, list):
+        raise ValueError("Invalid Paperless custom-field catalog")
+    valid = [
+        item
+        for item in definitions
+        if isinstance(item, dict)
+        and type(item.get("id")) is int
+        and item["id"] > 0
+        and isinstance(item.get("name"), str)
+        and item["name"].strip()
+    ]
+    if len({item["id"] for item in valid}) != len(valid):
+        raise ValueError("Duplicate Paperless custom-field ID")
+    return valid
+
+
+def _bulk_custom_field_editable(definition: dict[str, Any]) -> bool:
+    # Older Paperless bulk endpoints do not validate reciprocal link permissions.
+    return definition.get("data_type") != "documentlink" and _custom_field_editable(definition)
+
+
+def _validate_bulk_custom_constraints(definition: dict[str, Any], value: Any) -> None:
+    field_type = definition.get("data_type")
+    valid = True
+    if field_type == "string":
+        valid = len(value) <= 128
+    elif field_type == "integer":
+        valid = -(2**31) <= value < 2**31
+    elif field_type in {"float", "decimal"}:
+        valid = math.isfinite(float(Decimal(str(value))))
+    elif field_type == "url":
+        try:
+            url = TypeAdapter(AnyUrl).validate_python(value)
+            valid = len(value) <= 200 and url.scheme in {"http", "https", "ftp", "ftps"}
+        except ValidationError:
+            valid = False
+    elif field_type == "select":
+        valid = len(str(value)) <= 16
+    elif field_type == "monetary":
+        text = str(value)
+        if re.fullmatch(r"[A-Z]{3}-?\d+\.\d{1,2}", text):
+            valid = len(text) <= 128 and len(text[3:].lstrip("-").split(".")[0]) <= 63
+        else:
+            number = Decimal(text)
+            _, digits, exponent = number.as_tuple()
+            decimal_places = max(-exponent, 0)
+            total_digits = max(len(digits) + max(exponent, 0), decimal_places)
+            valid = len(text) <= 128 and total_digits <= 12 and decimal_places <= 2
+    if not valid:
+        raise HTTPException(
+            422,
+            detail={
+                "code": "invalid_custom_field_value",
+                "message": f"Invalid value for custom field {definition['name']}.",
+                "field_ids": [definition["id"]],
+            },
+        )
+
+
+@router.get("/browse/bulk-custom-fields")
+async def browse_bulk_custom_fields(request: Request) -> dict[str, list[dict[str, Any]]]:
+    paperless = make_paperless_client(request, timeout=15.0)
+    try:
+        definitions = await _bulk_custom_field_definitions(paperless)
+        fields = []
+        for item in definitions:
+            matched = _metadata_spec_by_name(item["name"])
+            fields.append(
+                {
+                    "id": item["id"],
+                    "name": item["name"],
+                    "data_type": item.get("data_type"),
+                    "editable": _bulk_custom_field_editable(item),
+                    "is_account_identifier": bool(
+                        matched and matched[0] is MetadataFieldKey.ACCOUNT_IDENTIFIER
+                    ),
+                    "options": _ordinary_select_options(item)
+                    if item.get("data_type") == "select"
+                    else [],
+                }
+            )
+        return {"custom_fields": fields}
+    except (PaperlessError, CircuitOpenError, httpx.HTTPError, ValueError, TypeError) as exc:
+        raise _browse_error(exc) from exc
+    finally:
+        await paperless.aclose()
+
+
+@router.post("/browse/bulk-edit", status_code=202)
+async def browse_bulk_edit(request: Request, body: BrowseBulkEditRequest) -> dict[str, str]:
+    _require_paperless_writes(request)
+    parameter = {
+        "set_correspondent": "correspondent",
+        "set_document_type": "document_type",
+        "set_storage_path": "storage_path",
+        "add_tag": "tag",
+        "remove_tag": "tag",
+    }.get(body.method)
+    paperless = make_paperless_client(request, timeout=15.0)
+    try:
+        method = body.method
+        if parameter is None:
+            try:
+                definitions = await _bulk_custom_field_definitions(paperless)
+            except (
+                PaperlessError,
+                CircuitOpenError,
+                httpx.HTTPError,
+                ValueError,
+                TypeError,
+            ) as exc:
+                raise HTTPException(
+                    503,
+                    detail={
+                        "code": "custom_field_catalog_unavailable",
+                        "message": "Could not verify Paperless custom fields; no changes were submitted.",
+                    },
+                ) from exc
+            definition = next((item for item in definitions if item["id"] == body.value), None)
+            if definition is None or not _bulk_custom_field_editable(definition):
+                raise HTTPException(
+                    422,
+                    detail={
+                        "code": "custom_field_not_editable",
+                        "message": "This custom field is unavailable or read-only in OWL.",
+                    },
+                )
+            method = "modify_custom_fields"
+            if body.method == "remove_custom_field":
+                parameters = {"add_custom_fields": {}, "remove_custom_fields": [body.value]}
+            else:
+                matched = _metadata_spec_by_name(definition["name"])
+                if body.identifier_class is not None and (
+                    not matched or matched[0] is not MetadataFieldKey.ACCOUNT_IDENTIFIER
+                ):
+                    raise HTTPException(
+                        422,
+                        detail={
+                            "code": "invalid_identifier_type",
+                            "message": "Identifier type applies only to Account Identifier.",
+                        },
+                    )
+                field_id, normalized = _validate_custom_field_value(
+                    definition, body.custom_value, body.identifier_class, definitions
+                )
+                if field_id != body.value or normalized is None:
+                    raise HTTPException(
+                        422,
+                        detail={
+                            "code": "invalid_custom_field_value",
+                            "message": "Choose a valid, non-empty custom field value.",
+                        },
+                    )
+                _validate_bulk_custom_constraints(definition, normalized)
+                parameters = {
+                    "add_custom_fields": {str(field_id): normalized},
+                    "remove_custom_fields": [],
+                }
+        else:
+            parameters = {parameter: body.value}
+        response = await paperless.submit_document_bulk_edit(body.document_ids, method, parameters)
+        if response.status_code in {401, 403, 404, 422}:
+            raise HTTPException(
+                response.status_code,
+                detail={
+                    "code": "paperless_rejected",
+                    "message": "Paperless rejected the bulk edit. Check permissions and selection.",
+                },
+            )
+        try:
+            payload = response.json()
+        except ValueError:
+            payload = None
+        if (
+            not response.is_success
+            or not isinstance(payload, dict)
+            or payload.get("result") != "OK"
+        ):
+            raise PaperlessError("Paperless did not confirm the bulk edit")
+        # Older Paperless releases complete bulk edits synchronously without a task ID.
+        if "task_id" not in payload:
+            return {"status": "completed"}
+        if not isinstance(payload["task_id"], str) or not payload["task_id"].strip():
+            raise PaperlessError("Paperless did not confirm the bulk edit task")
+        return {"task_id": payload["task_id"]}
+    except (PaperlessError, CircuitOpenError, httpx.HTTPError) as exc:
+        raise HTTPException(
+            502,
+            detail={
+                "code": "paperless_write_unconfirmed",
+                "message": (
+                    "The bulk edit may have been submitted. "
+                    "Check the documents and Paperless tasks before retrying."
+                ),
+            },
+        ) from exc
+    finally:
+        await paperless.aclose()
+
+
+@router.get("/browse/bulk-edit/task")
+async def browse_bulk_edit_task(
+    request: Request, task_id: str = Query(min_length=1, max_length=200)
+) -> dict[str, str]:
+    paperless = make_paperless_client(request, timeout=15.0)
+    try:
+        task = await paperless.get_task(task_id)
+        if not isinstance(task, dict) or task.get("task_id") != task_id:
+            return {"status": "pending"}
+        status = task.get("status")
+        if status not in {"success", "failure", "revoked"}:
+            return {"status": "pending"}
+        return {"status": status}
+    except (PaperlessError, CircuitOpenError, httpx.HTTPError, ValueError, TypeError) as exc:
         raise _browse_error(exc) from exc
     finally:
         await paperless.aclose()

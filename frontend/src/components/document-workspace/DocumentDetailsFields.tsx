@@ -666,10 +666,13 @@ export default function DocumentDetailsFields({
                                       <option value="true">Yes</option>
                                       <option value="false">No</option>
                                     </select>
+                                  ) : field.data_type === 'longtext' ? (
+                                    <textarea value={metadata.customFields[String(field.field)] || ''} disabled={!core.write_enabled}
+                                      onChange={(event) => setMetadata({ ...metadata, customFields: { ...metadata.customFields, [String(field.field)]: event.target.value } })} />
                                   ) : (
                                     <input
-                                      type={field.data_type === 'date' ? 'date' : ['float', 'decimal', 'integer', 'monetary'].includes(field.data_type || '') ? 'number' : field.data_type === 'url' ? 'url' : 'text'}
-                                      step={['float', 'decimal', 'monetary'].includes(field.data_type || '') ? 'any' : undefined}
+                                      type={field.data_type === 'date' ? 'date' : ['float', 'decimal', 'integer'].includes(field.data_type || '') ? 'number' : field.data_type === 'url' ? 'url' : 'text'}
+                                      step={['float', 'decimal'].includes(field.data_type || '') ? 'any' : undefined}
                                       value={metadata.customFields[String(field.field)] || ''}
                                       disabled={!core.write_enabled}
                                       onChange={(event) => setMetadata({ ...metadata, customFields: { ...metadata.customFields, [String(field.field)]: event.target.value } })}

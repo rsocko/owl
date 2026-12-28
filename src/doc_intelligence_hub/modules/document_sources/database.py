@@ -3362,10 +3362,10 @@ class SourceDatabase:
 
     def dismiss_period_suggestion(self, series_id: str, document_id: int, period_key: str) -> None:
         if not (
-            re.fullmatch(r"[0-9]{4}-(?:0[1-9]|1[0-2]|Q[1-4])", period_key)
+            re.fullmatch(r"[0-9]{4}-(?:0[1-9]|1[0-2]|Q[1-4]|H[1-2]|S(?:0[1-9]|1[0-2]))", period_key)
             and period_key[:4] != "0000"
         ):
-            raise ValueError("Invalid monthly or quarterly period.")
+            raise ValueError("Invalid period key.")
         conn = self.connect()
         with _attachment_transaction(conn):
             assignments = self.series_assignments(series_id)
@@ -4219,7 +4219,7 @@ class SourceDatabase:
             elif cadence.frequency == "quarterly":
                 period_key = f"{cursor.year:04d}-Q{((cursor.month - 1) // 3) + 1}"
             elif cadence.frequency == "semi_annual":
-                period_key = f"{cursor.year:04d}-S{cursor.month:02d}"
+                period_key = f"{cursor.year:04d}-H{1 if cursor.month <= 6 else 2}"
             else:
                 period_key = f"{cursor.year:04d}"
             periods.append((period_key, due_start, due_end))

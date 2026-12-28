@@ -1486,9 +1486,9 @@ def test_coverage_reassignment_preserves_membership_in_other_series(tmp_path) ->
             "semi_annual",
             11,
             [
-                ("2025-S11", date(2025, 11, 5)),
-                ("2026-S05", date(2026, 5, 5)),
-                ("2026-S11", date(2026, 11, 5)),
+                ("2025-H2", date(2025, 11, 5)),
+                ("2026-H1", date(2026, 5, 5)),
+                ("2026-H2", date(2026, 11, 5)),
             ],
         ),
         ("annual", 1, [("2026", date(2026, 1, 5)), ("2027", date(2027, 1, 5))]),
@@ -1633,8 +1633,8 @@ def test_six_month_occurrences_respect_date_bounds_and_month_end(tmp_path) -> No
         database.update_source(42, DocumentSourceUpdate(disposition="expectations_configured"))
         occurrences = database.evaluate_coverage(date(2025, 12, 31), horizon_start=date(2024, 1, 1))
         assert [(item.period_key, item.due_start) for item in occurrences] == [
-            ("2024-S08", date(2024, 8, 31)),
-            ("2025-S02", date(2025, 2, 28)),
+            ("2024-H2", date(2024, 8, 31)),
+            ("2025-H1", date(2025, 2, 28)),
         ]
     finally:
         database.close()
@@ -1660,7 +1660,7 @@ def test_six_month_schedule_does_not_inherit_monthly_matches(tmp_path) -> None:
             ),
         )
         six_month = database.evaluate_coverage(date(2026, 1, 31), horizon_start=date(2026, 1, 1))[0]
-        assert six_month.period_key == "2026-S01"
+        assert six_month.period_key == "2026-H1"
         assert six_month.fulfilled_document_id is None
         assert six_month.state == "missing"
         _confirm(database, six_month.id, 102, date(2026, 1, 5), as_of=date(2026, 1, 31))
