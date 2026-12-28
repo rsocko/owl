@@ -32,10 +32,14 @@ describe('SeriesList', () => {
   it('includes unscheduled series without treating them as attention', async () => {
     render(<MemoryRouter><SeriesList /></MemoryRouter>);
     expect(await screen.findByRole('link', { name: 'Checking' })).toHaveAttribute('href', '/coverage/series/s1');
+<<<<<<< HEAD
     const checkingArticle = screen.getByRole('link', { name: 'Checking' }).closest('article');
     expect(checkingArticle?.querySelector('.correspondents-source-line .correspondent-icon img')).toHaveAttribute(
       'src', '/api/sources/1/custom-icon?revision=rev%2F1',
     );
+=======
+    expect(screen.getByRole('link', { name: 'Checking' }).closest('article')?.querySelector('.correspondents-icon-line')).toBeInTheDocument();
+>>>>>>> origin/main
     expect(screen.getByRole('link', { name: 'Irregular records' })).toBeInTheDocument();
     fireEvent.change(screen.getByLabelText('Show'), { target: { value: 'attention' } });
     expect(screen.getByRole('link', { name: 'Checking' })).toBeInTheDocument();
