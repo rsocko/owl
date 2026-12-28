@@ -3,16 +3,27 @@ import { StrictMode } from 'react';
 import { beforeEach, expect, it, vi } from 'vitest';
 import DocumentComparisonDialog from './DocumentComparisonDialog';
 
-const { core, settings, saveSettings, checksums, analyze, pageCount } = vi.hoisted(() => ({
+const { core, settings, saveSettings, checksums, analyze, pageCount, saved, saveValues, indicators, confirm, recognition } = vi.hoisted(() => ({
   core: vi.fn(), settings: vi.fn(), saveSettings: vi.fn(), checksums: vi.fn(), analyze: vi.fn(), pageCount: vi.fn(),
+  saved: vi.fn(), saveValues: vi.fn(), indicators: vi.fn(), confirm: vi.fn(), recognition: vi.fn(),
 }));
 vi.mock('../../lib/api', () => ({
   endpoints: {
     intake: { documentCore: core },
     documents: { previewUrl: (id: number) => `/preview/${id}` },
-    duplicates: { comparisonSettings: settings, saveComparisonSettings: saveSettings, compareChecksums: checksums, analyzeComparison: analyze, comparisonPageCount: pageCount },
+    duplicates: {
+      comparisonSettings: settings, saveComparisonSettings: saveSettings, compareChecksums: checksums, analyzeComparison: analyze,
+      comparisonPageCount: pageCount, savedComparison: saved, saveComparisonValues: saveValues,
+    },
+    ocrQuality: { indicators },
+    coverage: { recognitionWithDocumentDate: recognition, confirmPeriod: confirm },
   },
 }));
+
+const analysis = {
+  result: { assessment: 'possibly_same', explanation: 'Similar visible pages.', first: { amount: '10', date: null, description: 'Statement' }, second: { amount: '10', date: null, description: 'Statement' } },
+  page_counts: [4, 3], page_limit: 3, analyzed_at: '2026-10-11T12:00:00Z', corrected_fields: { first: [], second: [] },
+};
 
 beforeEach(() => {
   core.mockReset().mockImplementation((id: number) => Promise.resolve({
@@ -25,10 +36,12 @@ beforeEach(() => {
   saveSettings.mockReset().mockImplementation((auto_analyze: boolean) => Promise.resolve({ auto_analyze }));
   checksums.mockReset().mockResolvedValue({ status: 'different' });
   pageCount.mockReset().mockResolvedValue({ page_count: 2 });
-  analyze.mockReset().mockResolvedValue({
-    result: { assessment: 'possibly_same', explanation: 'Similar visible pages.', first: { amount: '10', date: null, description: 'Statement' }, second: { amount: '10', date: null, description: 'Statement' } },
-    page_counts: [4, 3], page_limit: 3,
-  });
+  analyze.mockReset().mockResolvedValue(analysis);
+  saved.mockReset().mockResolvedValue({ analysis: null });
+  saveValues.mockReset().mockResolvedValue({ results: [{ document_id: 1, field_name: 'document_amount', status: 'saved' }] });
+  indicators.mockReset().mockResolvedValue({ assessments: [] });
+  recognition.mockReset().mockResolvedValue({ conflicts: [] });
+  confirm.mockReset().mockResolvedValue({ fulfilled_document_id: 2 });
   vi.stubGlobal('fetch', vi.fn().mockImplementation(() => Promise.resolve(
     new Response('%PDF-1.4', { headers: { 'content-type': 'application/pdf' } }),
   )));
@@ -39,17 +52,16 @@ beforeEach(() => {
 it('highlights different page counts and known metadata without AI', async () => {
   render(<DocumentComparisonDialog documentId={1} otherId={2} onClose={() => {}} />);
   const pages = await screen.findByRole('row', { name: /Pages/ });
-  await waitFor(() => expect(within(pages).getByText('Different')).toBeInTheDocument());
-  expect(within(pages).getByText('3')).toHaveClass('document-comparison-different');
-  expect(within(pages).getByText('4')).toHaveClass('document-comparison-different');
-  expect(screen.getByText('3 pages · Different')).toBeInTheDocument();
-  expect(screen.getByText('4 pages · Different')).toBeInTheDocument();
+  await waitFor(() => expect(within(pages).getByText('≠ Differs')).toBeInTheDocument());
+  expect(pages).toHaveClass('differs');
+  expect(screen.getByText('3 pages')).toBeInTheDocument();
+  expect(screen.getByText('4 pages')).toBeInTheDocument();
   const amount = screen.getByRole('row', { name: /Amount/ });
-  expect(within(amount).getByText('Different')).toBeInTheDocument();
+  expect(within(amount).getByText('≠ Differs')).toBeInTheDocument();
   const date = screen.getByRole('row', { name: /Document date/ });
-  expect(within(date).queryByText('Different')).not.toBeInTheDocument();
+  expect(within(date).queryByText('≠ Differs')).not.toBeInTheDocument();
   const period = screen.getByRole('row', { name: /Coverage period/ });
-  expect(within(period).queryByText('Different')).not.toBeInTheDocument();
+  expect(within(period).queryByText('≠ Differs')).not.toBeInTheDocument();
   expect(analyze).not.toHaveBeenCalled();
   expect(pageCount).not.toHaveBeenCalled();
 });
@@ -66,8 +78,8 @@ it('falls back to preview page counts and does not compare unknown values or equ
   const pages = screen.getByRole('row', { name: /Pages/ });
   expect(within(pages).getByText('3')).toBeInTheDocument();
   expect(within(pages).getByText('Unavailable')).toBeInTheDocument();
-  expect(within(pages).queryByText('Different')).not.toBeInTheDocument();
-  expect(within(screen.getByRole('row', { name: /Amount/ })).queryByText('Different')).not.toBeInTheDocument();
+  expect(within(pages).queryByText('≠ Differs')).not.toBeInTheDocument();
+  expect(within(screen.getByRole('row', { name: /Amount/ })).queryByText('≠ Differs')).not.toBeInTheDocument();
 });
 
 it('does not infer an account difference from masked identifiers of different lengths', async () => {
@@ -79,7 +91,7 @@ it('does not infer an account difference from masked identifiers of different le
   const account = screen.getByRole('row', { name: /Account/ });
   expect(await within(account).findByText('Ending 1234')).toBeInTheDocument();
   expect(within(account).getByText('Ending 34')).toBeInTheDocument();
-  expect(within(account).queryByText('Different')).not.toBeInTheDocument();
+  expect(within(account).queryByText('≠ Differs')).not.toBeInTheDocument();
 });
 
 it('provides document actions and dismisses only a period suggestion', async () => {
@@ -102,8 +114,13 @@ it('runs manual AI comparison and describes bounded results', async () => {
   expect(await screen.findByText(/checksums differ/)).toBeInTheDocument();
   expect(analyze).not.toHaveBeenCalled();
   fireEvent.click(screen.getByRole('button', { name: 'Analyze with AI' }));
-  expect(await screen.findByText('Possibly the same document')).toBeInTheDocument();
-  expect(screen.getByText(/up to 3 pages/)).toHaveTextContent('#1: 4, #2: 3');
+  expect(await screen.findByText('Likely duplicate')).toBeInTheDocument();
+  expect(screen.getByText(/first 3 pages/)).toBeInTheDocument();
+  expect(screen.queryByText('Similar visible pages.')).not.toBeInTheDocument();
+  fireEvent.click(screen.getByRole('button', { name: 'Why?' }));
+  expect(screen.getByText('Similar visible pages.')).toBeInTheDocument();
+  fireEvent.click(screen.getByRole('button', { name: 'Re-run' }));
+  expect(analyze).toHaveBeenLastCalledWith(1, 2, expect.any(AbortSignal), true);
 });
 
 it('automatically analyzes only when enabled, and can stop waiting', async () => {
@@ -119,7 +136,7 @@ it('automatically analyzes only when enabled, and can stop waiting', async () =>
 
 it('saves automatic analysis for future comparisons without starting it immediately', async () => {
   render(<DocumentComparisonDialog documentId={1} otherId={2} onClose={() => {}} />);
-  const toggle = await screen.findByRole('checkbox', { name: /Automatically analyze/ });
+  const toggle = await screen.findByRole('checkbox', { name: 'Auto-analyze' });
   await waitFor(() => expect(toggle).toBeEnabled());
   fireEvent.click(toggle);
   await waitFor(() => expect(toggle).toBeChecked());
@@ -157,6 +174,74 @@ it('reports a metadata failure without hiding either PDF preview', async () => {
   expect(await screen.findByText(/Metadata for document #1 unavailable: Paperless unavailable/)).toBeInTheDocument();
   await waitFor(() => expect(screen.getByTitle('Preview of document #1')).toBeInTheDocument());
   expect(screen.getByTitle('Preview of document #2')).toBeInTheDocument();
+});
+
+it('shows a saved analysis without running it again, even with auto-analyze on', async () => {
+  settings.mockResolvedValue({ auto_analyze: true });
+  saved.mockResolvedValue({ analysis });
+  render(<DocumentComparisonDialog documentId={1} otherId={2} onClose={() => {}} />);
+  expect(await screen.findByText(/Saved analysis/)).toBeInTheDocument();
+  await waitFor(() => expect(screen.getByRole('checkbox', { name: 'Auto-analyze' })).toBeChecked());
+  expect(analyze).not.toHaveBeenCalled();
+});
+
+it('offers to save page values that are missing and keeps conflicting saved values by default', async () => {
+  saved.mockResolvedValue({ analysis: { ...analysis, result: { ...analysis.result,
+    first: { ...analysis.result.first, amount: '99.00', invoice_number: 'INV-7' },
+    second: { ...analysis.result.second, amount: '84.20' },
+  } } });
+  core.mockImplementation((id: number) => Promise.resolve({ document: {
+    id, title: 'Bill', created: '2026-10-10', modified: `m${id}`, page_count: 1,
+    review_fields: [{ field_key: 'document_amount', value: id === 1 ? '96.42' : '84.20' }],
+  } }));
+  render(<DocumentComparisonDialog documentId={1} otherId={2} onClose={() => {}} />);
+  expect(await screen.findByText('1 field missing from these documents')).toBeInTheDocument();
+  expect(screen.getByRole('radio', { name: 'Keep saved for Amount on document 1' })).toBeChecked();
+  fireEvent.click(screen.getByRole('button', { name: 'Save to Paperless' }));
+  await waitFor(() => expect(saveValues).toHaveBeenCalledWith({
+    first_id: 1, second_id: 2, changes: [{ document_id: 1, field_name: 'invoice_number', replace: false }],
+    expected_modified: { 1: 'm1' },
+  }));
+  expect(await screen.findByText(/Saved 1 value to Paperless/)).toBeInTheDocument();
+});
+
+it('says when the differences-only view has nothing to show', async () => {
+  core.mockImplementation((id: number) => Promise.resolve({ document: { id, title: 'Bill', created: '2026-10-10', page_count: 1 } }));
+  render(<DocumentComparisonDialog documentId={1} otherId={2} onClose={() => {}} />);
+  await screen.findAllByText('✓ Match');
+  fireEvent.click(screen.getByRole('checkbox', { name: 'Differences only' }));
+  expect(screen.getByText('No differences')).toBeInTheDocument();
+});
+
+it('switches either side among three documents but not to the one already shown', async () => {
+  render(<DocumentComparisonDialog documentId={1} otherId={2} candidates={[1, 2, 3]} onClose={() => {}} />);
+  const left = screen.getByRole('combobox', { name: 'Left document' });
+  expect(within(left).getByRole('option', { name: /#2 — shown on other side/ })).toBeDisabled();
+  fireEvent.change(screen.getByRole('combobox', { name: 'Right document' }), { target: { value: '3' } });
+  expect(await screen.findByTitle('Preview of document #3')).toBeInTheDocument();
+  expect(screen.queryByTitle('Preview of document #2')).not.toBeInTheDocument();
+  expect(within(left).getByRole('option', { name: /#3 — shown on other side/ })).toBeDisabled();
+});
+
+it('keeps both documents with the chosen primary', async () => {
+  const onSaved = vi.fn();
+  render(<DocumentComparisonDialog documentId={1} otherId={2} onPrimarySaved={onSaved} onClose={() => {}}
+    period={{ occurrenceId: 'occ', key: '2026-10', primaryId: 1, documentIds: [1], memberIds: [1, 2] }} />);
+  fireEvent.click(screen.getByRole('radio', { name: '#2' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Keep both' }));
+  await waitFor(() => expect(onSaved).toHaveBeenCalled());
+  expect(confirm).toHaveBeenCalledWith('occ', 2, 2, 1, [1], expect.any(Object), expect.any(Object));
+});
+
+it('flags a document that is gone from Paperless and offers to remove it', async () => {
+  core.mockImplementation((id: number) => id === 2
+    ? Promise.reject(Object.assign(new Error('Not found'), { status: 404 }))
+    : Promise.resolve({ document: { id, title: 'Bill', created: '2026-10-10', page_count: 1 } }));
+  const remove = vi.fn().mockResolvedValue(undefined);
+  render(<DocumentComparisonDialog documentId={1} otherId={2} reviewableIds={[1, 2]} onRemoveDocument={remove} onClose={() => {}} />);
+  expect(await screen.findByText('#2 is no longer in Paperless.')).toBeInTheDocument();
+  fireEvent.click(screen.getByRole('button', { name: 'Remove from period and series' }));
+  await waitFor(() => expect(remove).toHaveBeenCalledWith(2));
 });
 
 it('retries one failed preview without interrupting the other', async () => {

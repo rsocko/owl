@@ -66,6 +66,30 @@ export class ApiError extends Error {
 
 }
 
+export type ComparisonSaveField = 'account_identifier' | 'invoice_number' | 'document_amount' | 'document_due_date' | 'document_date';
+
+export interface ComparisonPageValues {
+  amount: string | null;
+  date: string | null;
+  due_date?: string | null;
+  account_number?: string | null;
+  invoice_number?: string | null;
+  description: string;
+}
+
+export interface ComparisonAnalysis {
+  result: {
+    assessment: 'possibly_same' | 'different' | 'uncertain';
+    explanation: string;
+    first: ComparisonPageValues;
+    second: ComparisonPageValues;
+  };
+  page_counts: number[];
+  page_limit: number;
+  analyzed_at: string;
+  corrected_fields: { first: ComparisonSaveField[]; second: ComparisonSaveField[] };
+}
+
 export interface DocumentSummaryModel {
   document_id: number | string;
   title?: string | null;
@@ -762,12 +786,19 @@ export const endpoints = {
     saveComparisonSettings: (auto_analyze: boolean) => api.put<{ auto_analyze: boolean }>('/api/duplicates/comparison/settings', { auto_analyze }),
     compareChecksums: (first: number, second: number) => api.get<{ status: 'same' | 'different' | 'unavailable' }>(`/api/duplicates/comparison/checksum?first_id=${first}&second_id=${second}`),
     comparisonPageCount: (id: number) => api.get<{ page_count: number }>(`/api/duplicates/comparison/documents/${id}/page-count`),
-    analyzeComparison: (first_id: number, second_id: number, signal: AbortSignal) =>
-      api.post<{
-        result: { assessment: 'possibly_same' | 'different' | 'uncertain'; explanation: string; first: { amount: string | null; date: string | null; description: string }; second: { amount: string | null; date: string | null; description: string } };
-        page_counts: number[];
-        page_limit: number;
-      }>('/api/duplicates/comparison/analyze', { first_id, second_id }, signal),
+    savedComparison: (first: number, second: number) =>
+      api.get<{ analysis: ComparisonAnalysis | null }>(`/api/duplicates/comparison/analysis?first_id=${first}&second_id=${second}`),
+    analyzeComparison: (first_id: number, second_id: number, signal: AbortSignal, force = false) =>
+      api.post<ComparisonAnalysis>('/api/duplicates/comparison/analyze', { first_id, second_id, force }, signal),
+    saveComparisonValues: (body: {
+      first_id: number;
+      second_id: number;
+      changes: { document_id: number; field_name: ComparisonSaveField; replace: boolean }[];
+      expected_modified: Record<number, string>;
+    }) =>
+      api.post<{ results: { document_id: number; field_name: ComparisonSaveField; status: string; message?: string }[] }>(
+        '/api/duplicates/comparison/save', body,
+      ),
     list: (params?: string) => api.get(`/api/duplicates${params ? `?${params}` : ''}`),
     get: (id: string) => api.get(`/api/duplicates/${id}`),
     resolve: (id: string, body: { resolution: string; primary_doc_id?: number; relationship_type?: string }) =>

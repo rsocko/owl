@@ -138,6 +138,7 @@ def document_indicators(body: OcrIndicatorsRequest) -> dict[str, list[dict[str, 
                 {
                     "document_id": row.document_id,
                     "review_status": row.review_status,
+                    "machine_score": row.machine_score,
                     "assessed_at": serialize_utc_datetime(row.updated_at),
                     **accepted.get(row.document_id, {}),
                 }

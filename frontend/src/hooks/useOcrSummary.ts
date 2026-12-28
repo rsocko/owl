@@ -43,7 +43,7 @@ export interface OcrAssessment {
 
 export type OcrIndicatorAssessment = Pick<OcrAssessment,
   'document_id' | 'review_status' | 'assessed_at' | 'has_accepted_ocr_candidate'
-  | 'accepted_candidate_at' | 'accepted_candidate_pending_invalidation'>;
+  | 'accepted_candidate_at' | 'accepted_candidate_pending_invalidation' | 'machine_score'>;
 
 export interface OcrCandidateSummary {
   candidate_id: string;
