@@ -174,6 +174,19 @@ describe('Series settings', () => {
     expect(endpoints.documentSources.updateSeriesSchedule).not.toHaveBeenCalled();
   });
 
+  it('saves not-applicable payment mode separately from an unset mode', async () => {
+    vi.mocked(endpoints.documentSources.updateSeries).mockResolvedValue({
+      ...series, expected_payment_mode: 'not_applicable',
+    });
+    renderPage();
+    fireEvent.change(await screen.findByLabelText('Expected payment mode'), { target: { value: 'not_applicable' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save payment settings' }));
+    await waitFor(() => expect(endpoints.documentSources.updateSeries).toHaveBeenCalledWith('series-1', {
+      expected_payment_mode: 'not_applicable',
+    }));
+    expect(await screen.findByText('Payment settings saved.')).toBeInTheDocument();
+  });
+
   it('preserves a stale account and allows clearing it when discovery fails', async () => {
     vi.mocked(endpoints.documentSources.series).mockResolvedValue([{ ...series, paid_from_account_id: 'stale' }]);
     vi.mocked(endpoints.documentSources.externalSignals).mockRejectedValue(new Error('Offline'));
