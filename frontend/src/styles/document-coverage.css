@@ -144,6 +144,7 @@
 .series-timeline-marker strong { font-size: .8rem; }
 .series-timeline-marker span { color: var(--text-muted); font-size: .68rem; }
 .series-timeline-marker .series-timeline-marker-review { position: absolute; top: calc(100% + .35rem); right: 0; left: .5rem; color: var(--accent); font-weight: 750; overflow-wrap: anywhere; }
+.series-timeline-marker .series-timeline-marker-review--multiple { right: auto; max-width: calc(100% - .5rem); padding: .08rem .3rem; border: 1px solid var(--purple); border-radius: var(--radius-sm); background: color-mix(in srgb, var(--purple) 14%, var(--card)); color: var(--text); line-height: 1.25; }
 .series-timeline-marker[aria-pressed="true"] { background: var(--accent-bg); }
 .series-timeline-marker:focus-visible, .series-timeline-gap button:focus-visible { outline: 3px solid color-mix(in srgb, var(--accent) 32%, transparent); outline-offset: 2px; }
 .series-timeline-gap button { display: grid; align-content: center; gap: .2rem; color: var(--text-muted); background: var(--surface-hover); }
