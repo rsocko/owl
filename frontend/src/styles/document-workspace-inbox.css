@@ -661,6 +661,8 @@
 .period-window.outside { background: var(--warning-bg); color: color-mix(in srgb, var(--warning) 50%, var(--text)); }
 .period-window.far { background: var(--danger-bg); color: color-mix(in srgb, var(--danger) 60%, var(--text)); }
 .period-review-evidence { display: grid; gap: .75rem; min-width: 0; }
+.period-review-actions { display: flex; flex-wrap: wrap; gap: .5rem; min-width: 0; }
+.period-review-actions > .btn { flex: 1 1 auto; }
 .intake-series-period > button { justify-self: start; }
 .period-review-evidence details { color: var(--text-muted); }
 .period-review-evidence summary { cursor: pointer; overflow-wrap: anywhere; }
