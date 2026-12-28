@@ -120,13 +120,13 @@ def test_saved_analysis_is_reused_masked_and_saved_without_overwriting(monkeypat
         update_document=AsyncMock(),
         aclose=AsyncMock(),
     )
-    page = {"amount": "$12.50", "date": "2026-01-09", "description": "Account 1234-5678-6817"}
+    page = {"amount": "$12.50", "date": "2026-01-09", "description": "Account 0000-0000-4321"}
     compare = AsyncMock(
         return_value=(
             comparison.VisualComparison(
                 assessment="possibly_same",
-                explanation="Both show 123456786817.",
-                first={**page, "account_number": "123456786817"},
+                explanation="Both show 000000004321.",
+                first={**page, "account_number": "000000004321"},
                 second={**page, "description": "Second"},
             ),
             [2, 1],
@@ -148,12 +148,12 @@ def test_saved_analysis_is_reused_masked_and_saved_without_overwriting(monkeypat
         )
         assert created["page_counts"] == [2, 1]
         assert created["result"]["first"]["amount"] == "12.50"
-        assert created["result"]["first"]["account_number"] == "Ending 6817"
-        assert "123456786817" not in str(created)
-        assert "1234-5678-6817" not in str(created)
+        assert created["result"]["first"]["account_number"] == "Ending 4321"
+        assert "000000004321" not in str(created)
+        assert "0000-0000-4321" not in str(created)
 
         saved = asyncio.run(duplicates.get_saved_comparison(request, 1, 2))["analysis"]
-        assert saved["result"]["second"]["account_number"] == "Ending 6817"
+        assert saved["result"]["second"]["account_number"] == "Ending 4321"
         assert saved["page_counts"] == [1, 2]
         asyncio.run(
             duplicates.analyze_comparison(
