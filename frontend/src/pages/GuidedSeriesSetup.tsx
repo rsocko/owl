@@ -7,7 +7,7 @@ import LoadingSkeleton from '../components/LoadingSkeleton';
 import { Button } from '../components/ui';
 import { ApiError, endpoints } from '../lib/api';
 import { correspondentTarget } from '../lib/routeTargets';
-import { quarterlyTimingExample, suggestSeriesTiming } from '../lib/seriesTiming';
+import { quarterlyTimingExample, recurringExpectedMonths, suggestSeriesTiming } from '../lib/seriesTiming';
 import { accountSuffix, matchingAccountSuffix, relationshipContext, relationshipLabel, relationshipTarget } from '../lib/tyrionRelationships';
 import SeriesProposals from './SeriesProposals';
 import { proposeSeries, type SeriesProposal } from './seriesProposalGrouping';
@@ -347,7 +347,7 @@ function SeriesSetup({ sourceId, signalId }: { sourceId: number; signalId: strin
               <label>Document kind<select value={kind} onChange={(event) => setKind(event.target.value as DocumentKind)}>{['statement', 'tax_document', 'renewal', 'invoice', 'bill', 'record', 'receipt', 'other'].map((value) => <option key={value} value={value}>{humanize(value)}</option>)}</select></label>
               <label>What should happen?<select value={mode} onChange={(event) => setMode(event.target.value as Mode)}><option value="recurring">Expect a recurring document</option><option value="one_off">Expect one document by a deadline</option><option value="irregular">Keep an irregular series, without alerts</option><option value="none">Create a series without a schedule</option></select></label>
             </div>
-            {mode === 'recurring' ? <label>How often?<select value={frequency} onChange={(event) => { const next = event.target.value as Frequency; setFrequency(next); setAnchorMonth(next === 'quarterly' ? '3' : ''); }}><option value="monthly">Every month</option><option value="quarterly">Every quarter</option><option value="semi_annual">Every 6 months</option><option value="annual">Every year</option></select></label> : null}
+            {mode === 'recurring' ? <label>How often?<select value={frequency} onChange={(event) => { const next = event.target.value as Frequency; setFrequency(next); setAnchorMonth(next === 'quarterly' ? '3' : next === 'semi_annual' ? '6' : ''); }}><option value="monthly">Every month</option><option value="quarterly">Every quarter</option><option value="semi_annual">Every 6 months</option><option value="annual">Every year</option></select></label> : null}
             <div className="guided-series-actions"><Button disabled={!name.trim()} onClick={() => { setSelected([]); setReviewed(false); setStep(2); }}>Continue without history</Button><Button variant="primary" disabled={!name.trim()} onClick={() => setStep(1)}>Find possible matches</Button></div>
           </> : null}
           {!pending && step === 1 ? <>
@@ -384,16 +384,18 @@ function SeriesSetup({ sourceId, signalId }: { sourceId: number; signalId: strin
               }}
             /> : null}
             {mode === 'recurring' && frequency !== 'monthly' ? <div>
-              <label>{frequency === 'quarterly' ? 'One expected month' : 'First due month'}<select value={anchorMonth} onChange={(event) => setAnchorMonth(event.target.value)}>
+              <label>One expected month<select value={anchorMonth} onChange={(event) => setAnchorMonth(event.target.value)}>
                 <option value="">Choose a month</option>
                 {CALENDAR_MONTHS.map((month, index) => <option key={month} value={index + 1}>{month}</option>)}
               </select></label>
-              <p className="guided-series-hint">The schedule repeats every {frequency === 'quarterly' ? 'three months' : frequency === 'semi_annual' ? 'six months' : 'year'} from this month.</p>
-              {frequency === 'quarterly' ? <p className="guided-series-hint">Choose a month when the document is expected, not the first month of the period. {quarterlyTimingExample(Number(anchorMonth), Number(day))}</p> : null}
+              <p className="guided-series-hint">Choose a month when documents are expected, often the month on the document date. This is not a payment due date. {anchorMonth ? `Expected months: ${recurringExpectedMonths(frequency, Number(anchorMonth))}.` : ''}</p>
+              {frequency === 'quarterly' || frequency === 'semi_annual' ? <p className="guided-series-hint">{frequency === 'quarterly' ? 'Calendar quarters end in March, June, September and December.' : 'Calendar half-years end in June and December.'} Choose a different month if the document dates differ. This choice does not determine the covered period.</p> : null}
+              {frequency === 'quarterly' ? <p className="guided-series-hint">{quarterlyTimingExample(Number(anchorMonth), Number(day))}</p> : null}
+              <p className="guided-series-hint">OWL compares document dates with this window and uses it for monitoring.</p>
             </div> : null}
             {mode === 'one_off' ? <div className="guided-series-fields"><label>Due window starts<input type="date" value={dueStart} onChange={(event) => setDueStart(event.target.value)} /></label><label>Due by<input type="date" value={dueEnd} onChange={(event) => setDueEnd(event.target.value)} /></label><label>Extra days before alert<input type="number" min="0" max="90" value={grace} onChange={(event) => setGrace(event.target.value)} /></label></div> : null}
             {mode === 'recurring' || mode === 'one_off' ? <p className="guided-series-hint">Extra days delay missing-document alerts after the expected window; they do not extend the window shown in Coverage. They are saved even when monitoring is off.</p> : null}
-            {mode === 'recurring' && (frequency === 'monthly' || frequency === 'quarterly') ? <p className="guided-series-hint">OWL can suggest the {frequency === 'monthly' ? 'month' : 'calendar quarter'} containing the document date. Review each suggestion before confirming; the expected arrival window is separate.</p> : null}
+            {mode === 'recurring' && (frequency === 'monthly' || frequency === 'quarterly') ? <p className="guided-series-hint">OWL can suggest the {frequency === 'monthly' ? 'month' : 'calendar quarter'} containing the document date. Review each suggestion before confirming; the expected window is separate.</p> : null}
             {monitoring && source.lifecycle !== 'active' ? <p className="guided-series-warning">This correspondent is not active. Monitoring cannot be enabled until it is active.</p> : null}
             {needsSourceConfirmation && source.lifecycle === 'active' ? <label className="guided-series-check"><input type="checkbox" checked={enableSource} onChange={(event) => setEnableSource(event.target.checked)} /> Enable expectations for this correspondent. This may also enable its other confirmed schedules.</label> : null}
             {mode !== 'none' ? <details><summary>More options: filing and retrieval</summary>
@@ -428,7 +430,7 @@ function SeriesSetup({ sourceId, signalId }: { sourceId: number; signalId: strin
               <label>Retrieval guidance<textarea rows={3} value={acquisitionNotes} onChange={(event) => setAcquisitionNotes(event.target.value)} /></label>
             </details> : null}
             {!validTiming ? <p className="guided-series-warning">Enter a valid due window or a day from 1 to 31 and grace period from 0 to 90 days.</p> : null}
-            {!validAnchor ? <p className="guided-series-warning">Choose the first due month to confirm this schedule.</p> : null}
+            {!validAnchor ? <p className="guided-series-warning">Choose an expected month to confirm this schedule.</p> : null}
             <div className="guided-series-actions"><Button disabled={saving} onClick={() => setStep(currentProposal ? 3 : 1)}>Back</Button><Button variant="primary" disabled={saving || !validTiming || !validAnchor || (needsSourceConfirmation && !enableSource) || (monitoring && source.lifecycle !== 'active')} onClick={() => void save()}>{saving ? 'Saving…' : 'Create series'}</Button></div>
             <p className="guided-series-hint">Choices stay while this setup is open. Leaving discards unfinished choices.</p>
           </> : null}
