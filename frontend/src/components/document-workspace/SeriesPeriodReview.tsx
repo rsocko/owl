@@ -35,12 +35,17 @@ function periodName(key: string): string {
 
 function periodDateRange(key: string): string | null {
   const quarter = /^(\d{4})-Q([1-4])$/.exec(key);
-  const halfYear = /^(\d{4})-S(0[1-9]|1[0-2])$/.exec(key);
-  const match = quarter ?? halfYear;
+  const halfYear = /^(\d{4})-H([1-2])$/.exec(key);
+  const legacyHalfYear = /^(\d{4})-S(0[1-9]|1[0-2])$/.exec(key);
+  const match = quarter ?? halfYear ?? legacyHalfYear;
   if (!match) return null;
 
   const year = Number(match[1]);
-  const startMonth = quarter ? (Number(quarter[2]) - 1) * 3 + 1 : Number(match[2]);
+  const startMonth = quarter
+    ? (Number(quarter[2]) - 1) * 3 + 1
+    : halfYear
+      ? (Number(halfYear[2]) - 1) * 6 + 1
+      : Number(legacyHalfYear![2]);
   const monthCount = quarter ? 3 : 6;
   const start = new Date(0);
   start.setUTCHours(0, 0, 0, 0);

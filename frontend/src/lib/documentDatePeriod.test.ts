@@ -19,6 +19,13 @@ describe('documentDatePeriod', () => {
     expect(documentDatePeriod(null, 'quarterly')).toBeNull();
   });
 
+  it('maps semiannual dates to H1 and H2', () => {
+    expect(documentDatePeriod('2026-01-01', 'semi_annual')).toBe('2026-H1');
+    expect(documentDatePeriod('2026-06-30', 'semi_annual')).toBe('2026-H1');
+    expect(documentDatePeriod('2026-07-01', 'semi_annual')).toBe('2026-H2');
+    expect(documentDatePeriod('2026-12-31', 'semi_annual')).toBe('2026-H2');
+  });
+
   it.each([
     ['2024-03-01', '2024-02'],
     ['2021-03-01', '2021-02'],
