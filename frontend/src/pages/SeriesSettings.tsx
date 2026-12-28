@@ -8,7 +8,7 @@ import SeriesTimingSuggestion from '../components/SeriesTimingSuggestion';
 import LoadingSkeleton from '../components/LoadingSkeleton';
 import { endpoints } from '../lib/api';
 import { CALENDAR_MONTHS, humanize, type AcquisitionSource, type DocumentExpectation, type DocumentSeries, type ExternalSignal, type SeriesSchedule, type SourceDocument } from '../lib/documentSources';
-import { quarterlyTimingExample, suggestSeriesTiming } from '../lib/seriesTiming';
+import { quarterlyTimingExample, recurringExpectedMonths, suggestSeriesTiming } from '../lib/seriesTiming';
 import './SeriesSettings.css';
 
 type SettingsData = {
@@ -211,12 +211,12 @@ function CreateSchedule({ series, documents, onSaved }: { series: DocumentSeries
         <option value="recurring">Recurring</option><option value="one_off">One-time</option><option value="irregular">Irregular</option>
       </select></label>
       {mode === 'recurring' ? <>
-        <label>Frequency<select value={frequency} onChange={(event) => { const next = event.target.value as typeof frequency; setFrequency(next); setAnchor(next === 'quarterly' ? '3' : ''); }}>
+        <label>Frequency<select value={frequency} onChange={(event) => { const next = event.target.value as typeof frequency; setFrequency(next); setAnchor(next === 'quarterly' ? '3' : next === 'semi_annual' ? '6' : ''); }}>
           <option value="monthly">Monthly</option><option value="quarterly">Quarterly</option><option value="semi_annual">Every 6 months</option><option value="annual">Annual</option>
         </select></label>
         <label>Expected near day<input type="number" min="1" max="31" required value={day} onChange={(event) => setDay(event.target.value)} /></label>
         <label>Schedule grace period (days)<input type="number" min="0" max="365" required value={grace} onChange={(event) => setGrace(event.target.value)} /></label>
-        {frequency !== 'monthly' ? <label>First due month<select required value={anchor} onChange={(event) => setAnchor(event.target.value)}>
+        {frequency !== 'monthly' ? <label>One expected month<select required value={anchor} onChange={(event) => setAnchor(event.target.value)}>
           <option value="">Choose a month</option>{CALENDAR_MONTHS.map((month, index) => <option key={month} value={index + 1}>{month}</option>)}
         </select></label> : null}
       </> : mode === 'one_off' ? <>
@@ -224,7 +224,8 @@ function CreateSchedule({ series, documents, onSaved }: { series: DocumentSeries
         <label>Due window ends<input type="date" required value={dueEnd} min={dueStart || undefined} onChange={(event) => setDueEnd(event.target.value)} /></label>
       </> : null}
     </div>
-    {mode === 'recurring' && frequency === 'quarterly' ? <p>Choose an expected month, not the first month of the covered period. {quarterlyTimingExample(Number(anchor), Number(day))} Schedule grace delays the alert; it does not extend the expected window.</p> : null}
+    {mode === 'recurring' && frequency !== 'monthly' ? <p>Choose a month when documents are expected, often the month on the document date, not a payment due date. {anchor ? `Expected months: ${recurringExpectedMonths(frequency, Number(anchor))}.` : ''} {frequency === 'quarterly' ? quarterlyTimingExample(Number(anchor), Number(day)) : null} OWL compares document dates with this window and uses it for monitoring. Schedule grace delays the alert; it does not extend the window.</p> : null}
+    {mode === 'recurring' && (frequency === 'quarterly' || frequency === 'semi_annual') ? <p>{frequency === 'quarterly' ? 'Calendar quarters end in March, June, September and December.' : 'Calendar half-years end in June and December.'} Choose a different month if the document dates differ. This choice does not determine the covered period.</p> : null}
     {mode === 'recurring' && timingSuggestion ? <SeriesTimingSuggestion
       key={`${frequency}-${timingSuggestion.expectedDay}-${timingSuggestion.graceDays}-${timingSuggestion.periodCount}-${timingSuggestion.observedTo}`}
       suggestion={timingSuggestion}
@@ -440,8 +441,8 @@ function ScheduleEditor({ series, schedule, acquisitionSources, documents, onSav
         <div><h2>Schedule settings</h2><p>{humanize(schedule.expectation_mode)} · {humanize(schedule.status)}</p></div>
       </header>
       {series.schedule_review_required ? <p className="series-settings-warning">Needs schedule review. {calendar?.rule_type === 'quarter'
-        ? 'This legacy quarter rule is not used to calculate recurring due dates. Remove it and review the schedule timing below.'
-        : 'Choose and save the first due month to confirm this schedule.'}</p> : null}
+        ? 'This legacy quarter rule is not used to calculate recurring expected dates. Remove it and review the schedule timing below.'
+        : 'Choose and save an expected month to confirm this schedule.'}</p> : null}
       <fieldset disabled={saving}>
         <section id="schedule-monitoring">
           <h3>Monitoring</h3>
@@ -470,7 +471,7 @@ function ScheduleEditor({ series, schedule, acquisitionSources, documents, onSav
               <label>Expected near day<input type="number" min="1" max="31" value={cadence.expected_day ?? ''} onChange={(event) => update({ cadence: { ...cadence, expected_day: event.target.value === '' ? null : event.target.valueAsNumber } })} /></label>
               <label>Series start date<input type="date" max={cadence.end_date ?? undefined} value={cadence.start_date ?? ''} onChange={(event) => update({ cadence: { ...cadence, start_date: event.target.value || null } })} /></label>
               <label>Series end date<input type="date" min={cadence.start_date ?? undefined} value={cadence.end_date ?? ''} onChange={(event) => update({ cadence: { ...cadence, end_date: event.target.value || null } })} /></label>
-              {showAnchor ? <label>First due month<select value={cadence.anchor?.month ?? ''} onChange={(event) => update({
+              {showAnchor ? <label>One expected month<select value={cadence.anchor?.month ?? ''} onChange={(event) => update({
                 cadence: { ...cadence, anchor: event.target.value ? { version: 1, month: Number(event.target.value) } : null },
               })}>
                 <option value="" disabled={Boolean(schedule.cadence?.frequency === cadence.frequency && schedule.cadence.anchor)}>Not confirmed</option>
@@ -486,7 +487,7 @@ function ScheduleEditor({ series, schedule, acquisitionSources, documents, onSav
                 grace_period_days: timingSuggestion.graceDays,
               })}
             /> : null}
-            {cadence ? <p>Only recurring occurrences with due dates on or after the start date and on or before the end date are evaluated.</p> : null}
+            {cadence ? <p>Only recurring occurrences whose expected window starts on or after the start date and on or before the end date are evaluated.</p> : null}
             {calendar?.rule_type === 'one_off' ? <>
               <label>Due window starts<input type="date" required max={calendar.due_end ?? undefined} value={calendar.due_start ?? ''} onChange={(event) => update({ calendar_rule: { ...calendar, due_start: event.target.value || null } })} /></label>
               <label>Due window ends<input type="date" required min={calendar.due_start ?? undefined} value={calendar.due_end ?? ''} onChange={(event) => update({ calendar_rule: { ...calendar, due_end: event.target.value || null } })} /></label>
@@ -513,12 +514,12 @@ function ScheduleEditor({ series, schedule, acquisitionSources, documents, onSav
             <Button type="button" onClick={() => update({ calendar_rule: { rule_type: 'one_off', occurrence_id: `${series.id}-one-off`, due_start: '', due_end: '', occurrence_status: 'pending' } })}>Add due window</Button>
           </p> : null}
           {calendar?.rule_type === 'quarter' ? <p>
-            Removing the legacy quarter rule changes the stored policy. Review the frequency and first due month before saving.{' '}
+            Removing the legacy quarter rule changes the stored policy. Review the frequency and expected month before saving.{' '}
             <Button type="button" onClick={() => update({ calendar_rule: null })}>Remove legacy quarter rule</Button>
           </p> : null}
-          {needsAnchor && removedQuarterRule ? <p>Choose the first due month before saving.</p> : null}
-          {showAnchor ? <p>Due dates repeat every {cadence?.frequency === 'quarterly' ? 'three months' : cadence?.frequency === 'semi_annual' ? 'six months' : 'year'} from the first due month. Unconfirmed legacy schedules retain their existing timing until you choose and save a month.</p> : null}
-          {showAnchor && cadence?.frequency === 'quarterly' ? <p>Choose an expected month, not the first month of the covered period. {quarterlyTimingExample(cadence.anchor?.month ?? 0, cadence.expected_day, cadence.availability_delay_days)} Schedule grace delays the alert; it does not extend the expected window.</p> : null}
+          {needsAnchor && removedQuarterRule ? <p>Choose an expected month before saving.</p> : null}
+          {showAnchor && cadence ? <p>Choose a month when documents are expected, often the month on the document date, not a payment due date. {cadence.anchor ? `Expected months: ${recurringExpectedMonths(cadence.frequency, cadence.anchor.month)}.` : ''} {cadence.frequency === 'quarterly' ? quarterlyTimingExample(cadence.anchor?.month ?? 0, cadence.expected_day, cadence.availability_delay_days) : null} OWL compares document dates with this window and uses it for monitoring. Schedule grace delays the alert; it does not extend the window. Unconfirmed legacy schedules retain their existing timing until you choose and save a month.</p> : null}
+          {showAnchor && (cadence?.frequency === 'quarterly' || cadence?.frequency === 'semi_annual') ? <p>{cadence.frequency === 'quarterly' ? 'Calendar quarters end in March, June, September and December.' : 'Calendar half-years end in June and December.'} Choose a different month if the document dates differ. This choice does not determine the covered period.</p> : null}
           {cadence && cadence.grace_period_days > 0 ? (
             <p>
               The stored cadence grace is {cadence.grace_period_days} days; the schedule grace is {draft.grace_period_days} days.
