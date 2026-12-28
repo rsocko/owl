@@ -181,8 +181,10 @@
 .series-period-gap { display: block !important; color: var(--text-muted); font-size: .72rem; }
 .series-period-gap button { padding: 0; border: 0; color: var(--accent); background: transparent; font: inherit; text-decoration: underline; cursor: pointer; }
 .series-timeline-legend { padding: .65rem 1.1rem; border-top: 1px solid var(--border); color: var(--text-muted); font-size: .65rem; }
-.series-review-prompts { display: flex; flex-wrap: wrap; gap: .75rem; margin-top: 1rem; }
-.series-review-prompts > div { display: flex; flex-wrap: wrap; align-items: center; gap: .75rem; padding: .65rem .75rem; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--card); }
+.series-review-prompts { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: .75rem; margin-top: 1rem; }
+.series-review-prompts > div { min-width: 0; display: flex; flex-direction: column; align-items: flex-start; gap: .75rem; padding: .65rem .75rem; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--card); overflow-wrap: anywhere; }
+.series-review-prompts > div > * { max-width: 100%; }
+.series-review-prompts > p { grid-column: 1 / -1; }
 .series-review-prompts > .series-review-prompt--success { border-color: color-mix(in srgb, var(--success) 38%, var(--border)); background: color-mix(in srgb, var(--success-bg) 72%, var(--card)); }
 .series-review-prompts > .series-review-prompt--warning { border-color: color-mix(in srgb, var(--warning) 42%, var(--border)); background: color-mix(in srgb, var(--warning-bg) 72%, var(--card)); }
 .series-review-prompts > .series-review-prompt--danger { border-color: color-mix(in srgb, var(--danger) 38%, var(--border)); background: color-mix(in srgb, var(--danger-bg) 72%, var(--card)); }
@@ -254,6 +256,7 @@ dialog.series-assignment-dialog[open] { width: min(94vw, 48rem); }
 .series-editor-grid aside p { color: var(--text-muted); font-size: .65rem; line-height: 1.5; }
 .series-editor-grid aside label { margin-bottom: .65rem; }
 @media (max-width: 900px) {
+  .series-review-prompts { grid-template-columns: 1fr; }
   .coverage-page-header, .series-editor > header { flex-direction: column; }
   .coverage-summary { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .coverage-summary button:nth-child(2n) { border-right: 0; }
