@@ -1516,6 +1516,35 @@ def test_anchored_occurrence_keys_follow_due_cycle_across_years(
         database.close()
 
 
+def test_quarter_end_schedule_uses_last_day_of_q3(tmp_path) -> None:
+    database = _database(tmp_path)
+    try:
+        _sync_bank(database)
+        series = _series(database)
+        expectation = _expectation(database, series.id, frequency="quarterly", anchor_month=3)
+        database.update_expectation(
+            expectation.id,
+            DocumentExpectationUpdate(
+                cadence=Cadence(
+                    frequency="quarterly",
+                    expected_day=31,
+                    grace_period_days=0,
+                    anchor=CadenceAnchor(version=1, month=3),
+                )
+            ),
+        )
+        database.update_source(42, DocumentSourceUpdate(disposition="expectations_configured"))
+        occurrences = database.evaluate_coverage(date(2026, 12, 31), horizon_start=date(2026, 1, 1))
+        q3 = next(
+            item
+            for item in occurrences
+            if item.expectation_id == expectation.id and item.period_key == "2026-Q3"
+        )
+        assert q3.due_start == q3.due_end == date(2026, 9, 30)
+    finally:
+        database.close()
+
+
 def test_anchored_cadences_are_horizon_invariant_and_persisted(tmp_path) -> None:
     database = _database(tmp_path)
     try:

@@ -317,19 +317,23 @@ describe('Guided series setup', () => {
     })));
   });
 
-  it('requires an anchor even without monitoring and submits quarterly timing', async () => {
+  it('defaults quarterly timing to the last month of each quarter and allows changing it', async () => {
     mocks.setupSeries.mockRejectedValueOnce(new Error('Connection lost'));
     renderSetup();
     fireEvent.change(await screen.findByLabelText('What document do you expect?'), { target: { value: 'Statements' } });
     fireEvent.change(screen.getByLabelText('How often?'), { target: { value: 'quarterly' } });
     fireEvent.click(screen.getByRole('button', { name: 'Continue without history' }));
     fireEvent.click(screen.getByRole('checkbox', { name: /Monitor for a missing document/i }));
-    expect(screen.getByRole('button', { name: 'Create series' })).toBeDisabled();
-    fireEvent.change(screen.getByLabelText('First due month'), { target: { value: '2' } });
+    expect(screen.getByLabelText('One expected month')).toHaveValue('3');
+    fireEvent.change(screen.getByLabelText('Expected near day of the month'), { target: { value: '31' } });
+    expect(screen.getByText(/expected window starts September 30, 2026/)).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText('One expected month'), { target: { value: '1' } });
+    expect(screen.getByText(/expected window starts July 31, 2026/)).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText('One expected month'), { target: { value: '3' } });
     fireEvent.change(screen.getByLabelText('How should a covered date range be labeled?'), { target: { value: 'ask_me' } });
     fireEvent.click(screen.getByRole('button', { name: 'Create series' }));
     await waitFor(() => expect(mocks.setupSeries).toHaveBeenCalledWith(expect.objectContaining({
-      schedule: expect.objectContaining({ cadence: expect.objectContaining({ frequency: 'quarterly', anchor: { version: 1, month: 2 } }), monitoring_mode: 'none' }),
+      schedule: expect.objectContaining({ cadence: expect.objectContaining({ frequency: 'quarterly', expected_day: 31, anchor: { version: 1, month: 3 } }), monitoring_mode: 'none' }),
     })));
     expect(await screen.findByRole('alert')).toHaveTextContent('Connection lost');
     fireEvent.click(screen.getByRole('button', { name: 'Retry the same request' }));
