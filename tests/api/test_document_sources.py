@@ -716,9 +716,13 @@ def test_account_guided_setup_links_atomically_and_recovers(client, app, mock_pa
         )
     database.close()
     relationship_url = "/api/external-signals/account/relationship"
-    assert client.put(relationship_url, json={
-        "source_correspondent_id": 42, "resolution": "linked", "safe_label": "Checking"
-    }).status_code == 200
+    assert (
+        client.put(
+            relationship_url,
+            json={"source_correspondent_id": 42, "resolution": "linked", "safe_label": "Checking"},
+        ).status_code
+        == 200
+    )
     body = {
         "request_id": "account-setup",
         "series": {"source_correspondent_id": 42, "name": "Checking", "kind": "statement"},
@@ -735,17 +739,21 @@ def test_account_guided_setup_links_atomically_and_recovers(client, app, mock_pa
     second = client.post("/api/series/setup", json={**body, "request_id": "second"})
     assert second.status_code == 201
     assert set(client.get("/api/external-signals").json()[0]["relationship"]["series_ids"]) == {
-        result["series"]["id"], second.json()["series"]["id"]
+        result["series"]["id"],
+        second.json()["series"]["id"],
     }
-    failed_schedule = client.post("/api/series/setup", json={
-        **body,
-        "request_id": "failed-account-setup",
-        "schedule": {
-            "expectation_mode": "irregular",
-            "evidence": {"source": "user"},
-            "acquisition_source_id": "missing",
+    failed_schedule = client.post(
+        "/api/series/setup",
+        json={
+            **body,
+            "request_id": "failed-account-setup",
+            "schedule": {
+                "expectation_mode": "irregular",
+                "evidence": {"source": "user"},
+                "acquisition_source_id": "missing",
+            },
         },
-    })
+    )
     assert failed_schedule.status_code == 404
     assert len(client.get("/api/series?correspondent_id=42").json()) == 2
     assert len(client.get("/api/external-signals").json()[0]["relationship"]["series_ids"]) == 2
@@ -753,16 +761,25 @@ def test_account_guided_setup_links_atomically_and_recovers(client, app, mock_pa
 
     database = Database(database_path)
     with database.connect() as connection:
-        connection.execute("UPDATE external_document_candidates SET active = 0 WHERE id = 'account'")
+        connection.execute(
+            "UPDATE external_document_candidates SET active = 0 WHERE id = 'account'"
+        )
     database.close()
-    assert client.post("/api/series/setup", json={**body, "request_id": "inactive"}).status_code == 409
+    assert (
+        client.post("/api/series/setup", json={**body, "request_id": "inactive"}).status_code == 409
+    )
     database = Database(database_path)
     with database.connect() as connection:
-        connection.execute("UPDATE external_document_candidates SET active = 1 WHERE id = 'account'")
+        connection.execute(
+            "UPDATE external_document_candidates SET active = 1 WHERE id = 'account'"
+        )
     database.close()
-    assert client.put(relationship_url, json={
-        "source_correspondent_id": 42, "resolution": "not_expected"
-    }).status_code == 200
+    assert (
+        client.put(
+            relationship_url, json={"source_correspondent_id": 42, "resolution": "not_expected"}
+        ).status_code
+        == 200
+    )
     failed = client.post("/api/series/setup", json={**body, "request_id": "stale"})
     assert failed.status_code == 409
     assert len(client.get("/api/series?correspondent_id=42").json()) == 2
