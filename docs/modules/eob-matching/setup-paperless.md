@@ -104,7 +104,8 @@ OWL provisions only durable archive metadata:
 | Account Identifier | Text | EOB or bill; automatic only at 95%+ extraction confidence and governed by identifier class |
 | Patient Name | Text | EOB or bill; reviewer confirmation required |
 | Provider Name | Text | EOB or bill; reviewer confirmation required |
-| Date of Service | Date | EOB or bill; automatic at 85%+ extraction confidence or after confirmation |
+| Date of Service | Date | Single service date or range start; EOB or bill; automatic at 85%+ extraction confidence or after confirmation |
+| Date of Service End | Date | Optional range end; EOB or bill; automatic at 85%+ extraction confidence or after confirmation |
 | Patient Responsibility | Monetary | EOB only; automatic at 85%+ extraction confidence or after confirmation |
 | Claim Number | Text | EOB only; reviewer confirmation required |
 | Invoice Number | Text | Bill only; reviewer confirmation required |
@@ -114,6 +115,10 @@ Run the setup command to create missing canonical fields:
 ```bash
 eob-match setup
 ```
+
+Alternatively, use **Action Queue Operations → Paperless metadata schema** to check
+the complete OWL schema and set up missing fields when Paperless writeback is enabled.
+Existing single-date records are not rewritten; an unknown end remains empty.
 
 Paperless's native **Document Type** is authoritative. OWL does not create or write
 `Normalized Document Type`, `EOB Document Type`, match score/confidence, match
