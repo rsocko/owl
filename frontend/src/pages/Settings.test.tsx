@@ -36,7 +36,7 @@ vi.mock('../lib/api', () => ({
   },
   endpoints: {
     settings: {
-      get: vi.fn().mockResolvedValue({ write_to_paperless: true }),
+      get: vi.fn().mockResolvedValue({ write_to_paperless: true, investigations_enabled: false }),
       update: vi.fn(),
     },
     currencySettings: {
@@ -137,6 +137,19 @@ beforeEach(() => {
 });
 
 describe('Action Queue settings', () => {
+  it('saves the persistent document investigation setting', async () => {
+    render(<Settings />);
+    const checkbox = await screen.findByRole('checkbox', { name: 'Allow document investigations' });
+    expect(checkbox).not.toBeChecked();
+    fireEvent.click(checkbox);
+    fireEvent.click(screen.getByRole('button', { name: 'Save investigation setting' }));
+
+    await waitFor(() => expect(endpoints.settings.update).toHaveBeenCalledWith({
+      investigations_enabled: true,
+    }));
+    expect(await screen.findByText('Document investigation setting saved.')).toBeInTheDocument();
+  });
+
   it('saves an explicit saved-view field override', async () => {
     render(<Settings />);
     fireEvent.change(await screen.findByLabelText('Configure'), { target: { value: 'saved_views' } });

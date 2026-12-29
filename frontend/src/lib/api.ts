@@ -172,8 +172,23 @@ export const endpoints = {
   },
   paperlessHealth: () => api.get('/api/paperless/health'),
   settings: {
-    get: () => api.get('/api/settings'),
-    update: (body: unknown) => api.put('/api/settings', body),
+    get: () => api.get<{
+      llm_base_url?: string | null;
+      llm_model?: string | null;
+      write_to_paperless?: boolean | null;
+      covered_date_ai_enabled?: boolean | null;
+      investigations_enabled?: boolean | null;
+      paperless_url?: string | null;
+      ollama_url?: string | null;
+      ollama_model?: string | null;
+    }>('/api/settings'),
+    update: (body: {
+      llm_model?: string;
+      llm_base_url?: string;
+      write_to_paperless?: boolean;
+      covered_date_ai_enabled?: boolean;
+      investigations_enabled?: boolean;
+    }) => api.put('/api/settings', body),
   },
   currencySettings: {
     get: () => api.get<{ default_currency: string }>('/api/currency-settings'),
