@@ -62,6 +62,7 @@ beforeEach(() => {
   mocks.addMembers.mockReset().mockResolvedValue({});
   mocks.coverage.mockReset().mockResolvedValue(occurrences);
   mocks.get.mockReset().mockImplementation((path: string) => Promise.resolve(path.includes('ai-disclosure') ? { disclosure: 'Selected OCR excerpts may be sent to a configured provider.' } : path.endsWith('/exclusion-rules') ? { rules: [], suggestions: [], missing_added: false } : []));
+  mocks.post.mockReset();
   mocks.setMetadata.mockReset();
   mocks.paperlessSettings.mockReset().mockResolvedValue({ name: 'Harbor Bank', match: '', matching_algorithm: 6, is_insensitive: true, revision: 'revision', writes_enabled: true });
   mocks.updatePaperlessSettings.mockReset();
@@ -145,6 +146,7 @@ describe('Correspondent workspace', () => {
     expect(within(context).getByRole('region', { name: 'Latest activity' })).toBeInTheDocument();
 
     const sections = ['Items needing attention', 'Series', 'Loose documents'].map((name) => screen.getByRole('region', { name }));
+    expect(within(screen.getByRole('navigation', { name: 'Correspondent overview' })).queryByRole('link', { name: /Needs attention/ })).not.toBeInTheDocument();
     const readingOrder = [...sections, context];
     readingOrder.slice(1).forEach((section, index) => {
       expect(readingOrder[index].compareDocumentPosition(section)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
@@ -393,8 +395,82 @@ describe('Correspondent workspace', () => {
     const attention = screen.getByRole('region', { name: 'Items needing attention' });
     expect(within(attention).getByText('Monthly statement · 2026-10')).toBeInTheDocument();
     expect(within(attention).getByRole('link', { name: 'Inspect coverage: Checking · Monthly statement · 2026-10' })).toHaveAttribute('href', '/coverage?occurrence=o1');
+    expect(within(attention).getByRole('link', { name: 'Inspect coverage: Checking · Monthly statement · 2026-10' }).closest('article')).toHaveClass('desk-todo-item', 'missing');
     expect(within(attention).queryByRole('link', { name: /Review series settings:/ })).not.toBeInTheDocument();
     expect(await screen.findByRole('button', { name: 'View Unassigned notice' })).toBeInTheDocument();
+  });
+
+  it('distinguishes loading, loaded, and unavailable stack previews', async () => {
+    let finishDocuments!: (value: unknown[]) => void;
+    mocks.documents.mockReturnValue(new Promise((resolve) => { finishDocuments = resolve; }));
+    renderWorkspace();
+    const stack = await screen.findByRole('link', { name: 'Open Checking series' });
+    expect(within(stack).getByRole('status', { name: 'Loading documents for Checking' })).toBeInTheDocument();
+    expect(stack.querySelectorAll('.desk-sheet')).toHaveLength(3);
+    await act(async () => { finishDocuments([{ id: 101, title: 'October statement', created: '2026-10-31', tags: [] }]); });
+    const frame = stack.querySelector('.desk-paper-frame');
+    expect(frame).toHaveAttribute('data-preview-state', 'loading');
+    const image = frame?.querySelector('img');
+    expect(image).not.toBeNull();
+    fireEvent.load(image!);
+    expect(frame).toHaveAttribute('data-preview-state', 'loaded');
+    expect(frame).not.toHaveClass('loading');
+    fireEvent.error(image!);
+    expect(frame).toHaveAttribute('data-preview-state', 'error');
+    expect(frame).not.toHaveClass('loading');
+    expect(within(stack).getByText('Preview unavailable')).toBeInTheDocument();
+  });
+
+  it('places the period legend before the stacks and their actions after the timeline', async () => {
+    mocks.activity.mockResolvedValue({
+      pending_actions: [{ action_id: 7, document_id: 101, title: 'Pay bill', action_type: 'PAY', status: 'pending', urgency: 'HIGH' }],
+      bills: [{ action_id: 7, document_id: 101, title: 'Pay bill', status: 'pending', amount: 40, currency: 'USD', receipt_document_ids: [] }],
+    });
+    renderWorkspace();
+    const panel = await screen.findByRole('region', { name: 'Series' });
+    const timeline = await within(panel).findByRole('list', { name: 'Recent periods for Checking' });
+    const legend = within(panel).getByRole('list', { name: 'Period colors' });
+    const action = within(panel).getByRole('button', { name: /Pay \$40\.00: Pay bill/ });
+    expect(legend.compareDocumentPosition(timeline) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(timeline.compareDocumentPosition(action) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(within(panel).getByText('Amount not extracted')).toBeInTheDocument();
+    fireEvent.click(within(panel).getByText('What does “Amount not extracted” mean?'));
+    expect(within(panel).getByText(/This does not mean you have not opened it/)).toBeVisible();
+  });
+
+  it('opens extraction for the selected document without starting it or discarding an active review', async () => {
+    renderWorkspace();
+    const extract = await screen.findByRole('button', { name: 'Extract amount from October statement' });
+    const stack = screen.getByRole('link', { name: 'Open Checking series' });
+    expect(stack).not.toContainElement(extract);
+    fireEvent.click(extract);
+    const review = screen.getByRole('region', { name: 'Amount extraction review' });
+    expect(review).toHaveFocus();
+    fireEvent.click(within(review).getByText('Selected: October statement · Change selection'));
+    expect(within(review).getByRole('checkbox', { name: 'Select October statement' })).toBeChecked();
+    expect(within(review).getByRole('checkbox', { name: 'Select Unassigned notice' })).not.toBeChecked();
+    expect(mocks.post).not.toHaveBeenCalled();
+
+    mocks.post.mockResolvedValueOnce({ documents: [], truncated: false });
+    fireEvent.click(within(review).getByRole('button', { name: 'Preview metadata scope' }));
+    await waitFor(() => expect(mocks.post).toHaveBeenCalledWith('/api/metadata-extraction/preview', { correspondent_id: 1, document_ids: [101] }));
+    expect(mocks.post).toHaveBeenCalledTimes(1);
+    fireEvent.click(screen.getByRole('button', { name: 'Extract amount from Unassigned notice' }));
+    expect(within(review).getByRole('alert')).toHaveTextContent('Close the current extraction review');
+    expect(within(review).getByRole('checkbox', { name: 'Select October statement' })).toBeChecked();
+    expect(within(review).getByRole('heading', { name: 'Review extraction scope' })).toBeInTheDocument();
+  });
+
+  it('does not offer extraction for known amounts or completed extraction states', async () => {
+    desk.get.mockResolvedValue({ standalone_document_ids: [], amount_states: { '101': 'suggested', '102': 'none' } });
+    mocks.documents.mockResolvedValue([
+      { id: 101, title: 'October statement', created: '2026-10-31', document_type: 'Statement', tags: [] },
+      { id: 102, title: 'Unassigned notice', created: '2026-11-01', document_type: 'Notice', tags: [] },
+      { id: 103, title: 'Known amount', created: '2026-11-02', document_type: 'Notice', document_amount: '23.00', tags: [] },
+    ]);
+    renderWorkspace();
+    await screen.findByRole('button', { name: 'View Known amount' });
+    expect(screen.queryByRole('button', { name: /Extract amount from/ })).not.toBeInTheDocument();
   });
 
   it('shows the canonical series name once in each attention row', async () => {
@@ -439,7 +515,7 @@ describe('Correspondent workspace', () => {
     await screen.findByRole('heading', { name: 'Harbor Bank' });
     const scroll = vi.spyOn(window, 'scrollTo').mockImplementation(() => {});
     try {
-      expect(fireEvent.click(screen.getByRole('link', { name: /Needs attention/ }))).toBe(false);
+      expect(fireEvent.click(within(screen.getByRole('navigation', { name: 'Correspondent overview' })).getByRole('link', { name: /Reviewed series/ }))).toBe(false);
       expect(fireEvent.click(screen.getByRole('link', { name: 'Review correspondent' }))).toBe(false);
       await waitFor(() => expect(scroll).toHaveBeenCalledTimes(1));
       expect(screen.getByRole('dialog', { name: 'Correspondent settings' })).toBeInTheDocument();
@@ -815,7 +891,7 @@ describe('Correspondent workspace', () => {
       <Link to="/correspondents-home/2">Other correspondent</Link>
       <Routes><Route path="/correspondents-home/:correspondentId" element={<CorrespondentWorkspace />} /></Routes>
     </MemoryRouter>);
-    await screen.findByRole('button', { name: /Preview First source document/ });
+    await screen.findAllByRole('button', { name: /Preview First source document/ });
     await screen.findByRole('link', { name: 'First source action' });
     fireEvent.click(screen.getByRole('link', { name: 'Other correspondent' }));
     await screen.findByRole('heading', { name: 'Other Bank' });
@@ -869,6 +945,9 @@ describe('Correspondent workspace', () => {
     });
     renderWorkspace();
     const mark = await screen.findByRole('button', { name: 'Mark paid: Pay bill' });
+    const card = mark.closest('article');
+    expect(card).toHaveClass('desk-todo-item', 'due');
+    expect(within(card as HTMLElement).getByRole('button', { name: 'Preview October statement' })).toBeInTheDocument();
     expect(desk.updateAction).not.toHaveBeenCalled();
     fireEvent.click(mark);
     fireEvent.click(await screen.findByRole('button', { name: 'Undo' }));

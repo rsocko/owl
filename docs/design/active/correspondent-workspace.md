@@ -19,13 +19,15 @@ outside a series, such as receipts that no bill claims.
 
 ## Layout
 
-1. Header and the existing KPI strip.
-2. **To do**: missing and due periods, unpaid bills, unlinked receipts, reviews.
+1. Header with compact links to documents, series and relationships.
+2. **To do** cards: missing and due periods, unpaid bills, unlinked receipts, reviews.
 3. **Filed here**: a view switch (Desk, Ledger, Amounts) and **Show amounts**.
    Desk puts Series beside Loose documents. Ledger and Amounts use one column.
 4. Context: correspondent settings, Tyrion relationships, recent activity.
 
 Loose documents and the series replace the earlier "Recent documents" list.
+The cards retain sorting and paging for large real-world queues. Their count is
+limited to loaded sources and is not a claim that no other work exists.
 
 ## Views
 
@@ -66,11 +68,17 @@ unmonitored series is not reported as having nothing missing.
 
 ## Amounts
 
-An amount can be read, awaiting review, absent from the document, or never
-looked for. These are different states: **Not read** is drawn as a placeholder
-and left out of averages, and the page offers to start extraction through the
-existing review flow. Amounts are read from documents and are not proof of
-payment.
+An amount can be read, awaiting review, absent from the document, or have no
+successful extraction result. **Amount not extracted** means there is no saved
+amount and no successful metadata extraction result recorded; an earlier
+attempt may have failed. It does not describe whether the person opened the
+document. These amounts are left out of averages. **Extract amount** opens the
+existing metadata review with that document selected; extraction can suggest
+other fields and runs or saves nothing until the user chooses to proceed. An
+open review is preserved until closed. Amounts are not proof of payment.
+
+Stacked sheets animate only while the document list or preview is loading;
+they stop on success or failure, and remain static with reduced motion.
 
 ## Loose documents
 

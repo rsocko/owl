@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { CalendarDays, FileText, Link2, ListTodo, ReceiptText } from 'lucide-react';
 import { Button } from './ui';
 
 const PAGE_SIZE = 5;
@@ -8,7 +9,17 @@ export interface AttentionItem {
   type: string;
   urgent?: boolean;
   dueDate?: string | null;
+  tone?: 'missing' | 'due';
+  preview?: ReactNode;
   content: ReactNode;
+}
+
+function AttentionIcon({ type }: { type: string }) {
+  const Icon = type === 'Coverage' || type === 'Schedule' ? CalendarDays
+    : type === 'Receipt' || type === 'Payment' ? ReceiptText
+      : type === 'Relationship' ? Link2
+        : type === 'Series suggestion' ? FileText : ListTodo;
+  return <span className="desk-todo-icon"><Icon size={21} aria-hidden="true" /></span>;
 }
 
 export default function CorrespondentAttentionList({ items, focus }: {
@@ -68,7 +79,12 @@ export default function CorrespondentAttentionList({ items, focus }: {
     {[{ label: 'Due or missing', urgent: true }, { label: 'Review', urgent: false }].map(({ label, urgent }) => {
       const group = visible.filter((item) => Boolean(item.urgent) === urgent);
       return group.length ? <section key={label} aria-label={label}><h3>{label}</h3>
-        {group.map((item) => <div key={item.id} tabIndex={-1} data-focused={focus?.id === item.id} className="desk-todo-item">{item.content}</div>)}
+        <div className="desk-todo-grid">
+          {group.map((item) => <article key={item.id} tabIndex={-1} data-focused={focus?.id === item.id} className={`desk-todo-item${item.tone ? ` ${item.tone}` : ''}`}>
+            <div className="desk-todo-visual">{item.preview ?? <AttentionIcon type={item.type} />}</div>
+            <div className="desk-todo-content">{item.content}</div>
+          </article>)}
+        </div>
       </section> : null;
     })}
   </div>;
