@@ -13,22 +13,30 @@ const scenarios = {
       { tone: 'blue', label: 'Relationship', title: 'Possible Tyrion account link', detail: 'Savings account ending 1394 · not linked yet', action: 'Review relationship', panel: 'relationships' },
     ],
     seriesRows: [
-      { name: 'Checking statements', cadence: 'monthly', detail: 'Monthly · 4821', docCount: 10, status: '1 missing', tone: 'danger', latest: 'Oct 31, 2026', latestDoc: 101, evidence: 'Payment to review', periods: [{ label: 'Sep 2026', count: 1, status: 'Matched' }, { label: 'Oct 2026', count: 1, status: 'Matched', doc: 101 }, { label: 'Nov 2026', count: 0, status: 'Missing', candidate: 110 }, { label: 'Dec 2026', count: 0, status: 'Due soon' }] },
-      { name: 'Annual tax forms', cadence: 'annual', detail: 'Annual · 4821', docCount: 3, status: 'Monitoring on', tone: '', latest: 'Feb 15, 2026', latestDoc: 99, evidence: 'Evidence unavailable', periods: [{ label: '2024', count: 1, status: 'Matched' }, { label: '2025', count: 1, status: 'Matched', doc: 99 }, { label: '2026', count: 1, status: 'Matched' }] },
-      { name: 'Credit card statements', cadence: 'monthly', detail: 'Monthly · 7730', docCount: 6, status: 'Up to date', tone: '', latest: 'Nov 25, 2026', latestDoc: 109, evidence: 'Receipt to match', periods: [{ label: 'Sep 2026', count: 1, status: 'Matched' }, { label: 'Oct 2026', count: 1, status: 'Matched', doc: 108 }, { label: 'Nov 2026', count: 1, status: 'Matched', doc: 109 }, { label: 'Dec 2026', count: 0, status: 'Due soon' }] },
+      { name: 'Checking statements', cadence: 'monthly', detail: 'Monthly · 4821', docCount: 10, status: '1 missing', tone: 'danger', latest: 'Oct 31, 2026', latestDoc: 101, evidence: 'Payment to review', periods: [{ label: 'Sep 2026', count: 1, status: 'Matched' }, { label: 'Oct 2026', count: 1, status: 'Matched', doc: 101 }, { label: 'Nov 2026', count: 0, status: 'Missing', candidate: 110 }, { label: 'Dec 2026', count: 0, status: 'Due now', candidate: 112 }, { label: 'Jan 2027', count: 0, status: 'Upcoming' }] },
+      { name: 'Annual tax forms', cadence: 'annual', detail: 'Annual · 4821', docCount: 3, status: 'Monitoring on', tone: '', latest: 'Feb 15, 2026', latestDoc: 99, evidence: 'Evidence unavailable', periods: [{ label: '2024', count: 1, status: 'Matched' }, { label: '2025', count: 1, status: 'Matched', doc: 99 }, { label: '2026', count: 1, status: 'Matched' }, { label: '2027', count: 0, status: 'Upcoming' }] },
+      { name: 'Credit card statements', cadence: 'monthly', detail: 'Monthly · 7730', docCount: 6, status: 'Up to date', tone: '', latest: 'Nov 25, 2026', latestDoc: 109, evidence: 'Receipt to match', acquisition: { channel: 'portal_manual', mode: 'pull' }, periods: [{ label: 'Sep 2026', count: 1, status: 'Matched' }, { label: 'Oct 2026', count: 1, status: 'Matched', doc: 108 }, { label: 'Nov 2026', count: 1, status: 'Matched', doc: 109 }, { label: 'Dec 2026', count: 0, status: 'Due now' }, { label: 'Jan 2027', count: 0, status: 'Upcoming' }] },
     ],
     docs: [
       { title: 'December checking statement', date: 'Dec 23, 2026', kind: 'Statement', id: 112, member: 'Unassigned', suggestedPeriod: '2026-12' },
       { title: 'November savings statement', date: 'Dec 01, 2026', kind: 'Statement', id: 111, member: 'Unassigned', suggestedPeriod: '2026-11' },
       { title: 'November checking statement copy', date: 'Nov 30, 2026', kind: 'Statement', id: 110, member: 'Unassigned', suggestedPeriod: '2026-11' },
       { title: 'Card payment receipt', date: 'Dec 02, 2026', kind: 'Receipt', id: 106, member: 'Unassigned', amount: '$518.40' },
-      { title: 'November card statement', date: 'Nov 25, 2026', kind: 'Statement', id: 109, member: 'Credit card statements', amount: '$518.40' },
+      { title: 'November card statement', date: 'Nov 25, 2026', kind: 'Statement', id: 109, member: 'Credit card statements', amount: '$518.40', todo: { type: 'PAY', due: 'Dec 28', done: false } },
       { title: 'November deposit receipt', date: 'Nov 18, 2026', kind: 'Receipt', id: 105, member: 'Unassigned', amount: '$1,200.00' },
       { title: 'October card payment receipt', date: 'Nov 02, 2026', kind: 'Receipt', id: 104, member: 'Unassigned', amount: '$642.10', linkedTo: 108 },
-      { title: 'October card statement', date: 'Oct 25, 2026', kind: 'Statement', id: 108, member: 'Credit card statements', amount: '$642.10' },
-      { title: 'October savings statement', date: 'Oct 31, 2026', kind: 'Statement', id: 103, member: 'Unassigned', suggestedPeriod: '2026-10' },
+      { title: 'October card statement', date: 'Oct 25, 2026', kind: 'Statement', id: 108, member: 'Credit card statements', amount: '$642.10', todo: { type: 'PAY', due: 'Nov 28', done: true } },
+      { title: 'October savings statement', date: 'Oct 31, 2026', kind: 'Statement', id: 103, member: 'Unassigned', suggestedPeriod: '2026-10', unread: true },
+      { title: 'Annual card fee notice', date: 'Oct 12, 2026', kind: 'Notice', id: 97, member: 'Unassigned', unread: true, todo: { type: 'REVIEW', text: 'Check the new annual fee', done: false } },
+      { title: 'Safe deposit box invoice', date: 'Sep 20, 2026', kind: 'Invoice', id: 96, member: 'Unassigned', unread: true },
+      { title: 'Wire transfer confirmation', date: 'Aug 14, 2026', kind: 'Receipt', id: 95, member: 'Unassigned', amount: '$2,500.00', standalone: true },
+      { title: 'Rate change notice', date: 'Jul 02, 2026', kind: 'Notice', id: 94, member: 'Unassigned' },
+      { title: 'Privacy notice', date: 'May 18, 2026', kind: 'Notice', id: 93, member: 'Unassigned', unread: true },
+      { title: 'Replacement card letter', date: 'Apr 09, 2026', kind: 'Letter', id: 92, member: 'Unassigned' },
+      { title: 'Overdraft policy update', date: 'Mar 03, 2026', kind: 'Notice', id: 91, member: 'Unassigned' },
+      { title: 'Account welcome letter', date: 'Jan 12, 2023', kind: 'Letter', id: 90, member: 'Unassigned' },
       { title: 'October checking statement', date: 'Oct 31, 2026', kind: 'Statement', id: 101, member: 'Checking statements' },
-      { title: '2025 tax form', date: 'Feb 15, 2026', kind: 'Tax form', id: 99, member: 'Annual tax forms' },
+      { title: '2025 tax form', date: 'Feb 15, 2026', kind: 'Tax form', id: 99, member: 'Annual tax forms', todo: { type: 'SHARE', text: 'Send to accountant', due: 'Jan 15', done: false } },
     ],
     relationships: [
       { icon: 'A', title: 'Checking · ending 4821', detail: 'Linked to checking statements', status: 'Linked', tone: '' },
@@ -122,7 +130,7 @@ function preview(index, from = previewReturn) {
   const doc = current.docs[index];
   const back = from?.startsWith('series-documents-') ? `<button class="text-button preview-back" data-action="series-documents" data-index="${Number(from.slice(17))}">← Back to series documents</button>` : from?.startsWith('series-') ? `<button class="text-button preview-back" data-series="${Number(from.slice(7))}">← Back to series</button>` : from && from !== 'overview' ? `<button class="text-button preview-back" data-action="${escapeText(from)}">← Back to ${from === 'unassigned' ? 'unassigned documents' : ['suggestion', 'old-evidence'].includes(from) ? 'suggestion' : from === 'coverage-match' ? 'period review' : from === 'activity' ? 'payment review' : 'documents'}</button>` : '';
   openPanel(doc.title, `${back}<div class="preview-controls"><button class="button" data-prev ${position <= 0 ? 'disabled' : ''}>Previous</button><span>${position + 1} of ${previewScope.length} shown</span><button class="button" data-next ${position >= previewScope.length - 1 ? 'disabled' : ''}>Next</button></div>
-    <div class="preview-sheet"><h3>${escapeText(current.name)}</h3><p>${escapeText(doc.kind)} · ${escapeText(doc.date)} · Example #${doc.id}</p><div class="line"></div><div class="line short"></div><div class="line"></div><div class="line"></div><div class="line short"></div><p>Illustrative preview only; not a real document.</p></div>
+    ${actionLine(doc)}<div class="preview-sheet">${paidMark(doc)}<h3>${escapeText(current.name)}</h3><p>${escapeText(doc.kind)} · ${escapeText(doc.date)} · Example #${doc.id}</p><div class="line"></div><div class="line short"></div><div class="line"></div><div class="line"></div><div class="line short"></div><p>Illustrative preview only; not a real document.</p></div>
     <p style="margin-top:12px">Proposed placement: reuse OWL’s existing document viewer and navigation.</p>`);
 }
 
@@ -140,7 +148,7 @@ function seriesDetail(index, layout = 'calendar') {
   if (!item) return;
   const monitored = current.monitoring && item.status !== 'Not monitored';
   const periods = item.periods || [];
-  const cells = periods.map((period, n) => `<button class="period-cell ${period.status === 'Missing' && monitored ? 'missing' : ''}" data-action="period-detail" data-index="${index}" data-from="${n}"><strong>${escapeText(period.label)}</strong><span>${escapeText(monitored ? period.status : 'Not monitored')}</span><small>${period.count} ${period.count === 1 ? 'document' : 'documents'}</small></button>`).join('');
+  const cells = periods.map((period, n) => `<button class="period-cell ${periodState(period, monitored).key}" data-action="period-detail" data-index="${index}" data-from="${n}"><strong>${escapeText(period.label)}</strong><span>${escapeText(periodState(period, monitored).text)}</span><small>${period.count} ${period.count === 1 ? 'document' : 'documents'}</small></button>`).join('');
   openPanel(item.name, `<p>${escapeText(item.detail)}${Number.isInteger(item.docCount) ? ` · ${item.docCount} documents` : ''} · ${escapeText(monitored ? item.status : 'Monitoring off')}</p>
     <div class="period-heading"><div><h3>Coverage by period</h3><span>Example periods · select one for details</span></div><div class="view-switch" role="group" aria-label="Period view"><button class="button" data-action="series-calendar" data-index="${index}" aria-pressed="${layout === 'calendar'}">Calendar</button><button class="button" data-action="series-list" data-index="${index}" aria-pressed="${layout === 'list'}">List</button></div></div>
     ${periods.length ? `<div class="${layout === 'calendar' ? 'period-calendar' : 'period-list'}">${cells}</div>` : '<div class="panel-box"><strong>No schedule configured</strong><p>Set a schedule before evaluating coverage. Assigned documents remain in the series.</p></div>'}
@@ -207,7 +215,7 @@ function openAction(action, index, from) {
     const period = item?.periods?.[Number(from)];
     if (!period) return;
     const doc = current.docs.find((entry) => entry.id === period.doc);
-    return openPanel(`${item.name} · ${period.label}`, `<button class="text-button preview-back" data-series="${index}">← Back to series</button><p>${escapeText(current.monitoring ? period.status : 'Not monitored')} · ${period.count} ${period.count === 1 ? 'matched document' : 'matched documents'}</p>${doc ? miniDocs([doc], { from: `series-${index}` }) : period.count ? '<p>Matched document details are not shown in this sample.</p>' : '<p>No matched documents in this example period.</p>'}${period.candidate && current.monitoring ? '<button class="button primary" data-action="coverage-match">Review possible match</button>' : ''}<p>A candidate is not a confirmed period match.</p>`);
+    return openPanel(`${item.name} · ${period.label}`, `<button class="text-button preview-back" data-series="${index}">← Back to series</button><p>${escapeText(current.monitoring ? period.status : 'Not monitored')} · ${period.count} ${period.count === 1 ? 'matched document' : 'matched documents'}</p>${doc ? miniDocs([doc], { from: `series-${index}` }) : period.count ? '<p>Matched document details are not shown in this sample.</p>' : '<p>No matched documents in this example period.</p>'}${period.candidate === 110 && current.monitoring ? '<button class="button primary" data-action="coverage-match">Review possible match</button>' : ''}${period.candidate && period.candidate !== 110 && current.monitoring ? `<h3>Possible match</h3>${miniDocs(current.docs.filter((entry) => entry.id === period.candidate), { from: `series-${index}` })}<button class="button primary" data-desk="confirm-period" data-index="${index}" data-from="${from}">Confirm it covers ${escapeText(period.label)}</button>` : ''}<p>A candidate is not a confirmed period match.</p>`);
   }
   if (action === 'series-documents') {
     const item = current.seriesRows[index];
@@ -244,7 +252,7 @@ function openAction(action, index, from) {
     const target = assignmentDraft.target ?? (current.seriesRows.length ? '0' : 'new');
     return openPanel('Assign documents and review periods', `<button class="text-button preview-back" data-action="${from}">← Back to review</button><p>${chosen.length} selected. First choose a series, then optionally record the period each document covers.</p><label class="panel-field">Assign to<select id="assignment-target">${current.seriesRows.map((row, i) => `<option value="${i}" ${target === String(i) ? 'selected' : ''}>${escapeText(row.name)}</option>`).join('')}<option value="new" ${target === 'new' ? 'selected' : ''}>New series</option></select></label><label class="panel-field" id="new-series-field" ${target === 'new' ? '' : 'hidden'}>New series name<input id="new-series-name" value="${escapeText(assignmentDraft.name ?? (from === 'suggestion' ? 'Savings statements' : ''))}" maxlength="100"></label>
       <h3>Covered periods <span class="optional">optional</span></h3><p>Document date can differ from covered period. Enter a reviewed year (2026) or month (2026-11); leave blank to decide later.</p>
-      ${chosen.map((doc) => `<div class="period-review"><div>${miniDocs([doc], { from })}</div><label class="panel-field">Covered period for ${escapeText(doc.title)}<input type="text" inputmode="numeric" data-covered-period="${doc.id}" value="${escapeText(periodDrafts.get(doc.id) || '')}" placeholder="YYYY or YYYY-MM"></label>${doc.suggestedPeriod ? `<div class="period-suggestion">Possible period: ${doc.suggestedPeriod} <button class="text-button" data-use-period="${doc.id}" data-value="${doc.suggestedPeriod}">Use suggestion</button></div>` : ''}</div>`).join('')}
+      ${chosen.map((doc) => `<div class="period-review"><div>${miniDocs([doc], { from })}</div><label class="panel-field">Covered period for ${escapeText(doc.title)}<input type="text" inputmode="numeric" data-covered-period="${doc.id}" value="${escapeText(periodDrafts.get(doc.id) || '')}" placeholder="YYYY or YYYY-MM"></label>${doc.suggestedPeriod ? `<div class="period-suggestion">Possible period: ${doc.suggestedPeriod} <span data-chip="${doc.suggestedPeriod}">${periodChip(current.seriesRows[Number(target)], doc.suggestedPeriod)}</span> <button class="text-button" data-use-period="${doc.id}" data-value="${doc.suggestedPeriod}">Use suggestion</button></div>` : ''}</div>`).join('')}
       <p>Saving membership and period labels does not confirm coverage. Review each scheduled occurrence separately. A new series starts without a schedule or monitoring.${chosen.some((doc) => doc.nonrecurring) ? ' Assigning a marked document also clears its not-recurring mark.' : ''}</p><button class="button primary" data-action="assign-apply" data-from="${from}">Apply to example</button><p class="feedback" id="feedback" role="status"></p>`);
   }
   if (action === 'assign-apply') {
@@ -381,7 +389,7 @@ document.addEventListener('click', (event) => {
 document.addEventListener('change', (event) => {
   if (event.target.id === 'paperless-mode') $('matching-rule-fields').hidden = ['Auto', 'None', 'Unavailable'].includes(event.target.value);
   if (event.target.id === 'setting-decision') $('revisit-field').hidden = event.target.value !== 'waiting';
-  if (event.target.id === 'assignment-target') { $('new-series-field').hidden = event.target.value !== 'new'; assignmentDraft.target = event.target.value; }
+  if (event.target.id === 'assignment-target') { $('new-series-field').hidden = event.target.value !== 'new'; assignmentDraft.target = event.target.value; document.querySelectorAll('[data-chip]').forEach((chip) => { chip.innerHTML = periodChip(current.seriesRows[Number(event.target.value)], chip.dataset.chip); }); }
   if (event.target.dataset.selectDoc) {
     const id = Number(event.target.dataset.selectDoc);
     if (event.target.checked) selectedDocs.add(id); else selectedDocs.delete(id);

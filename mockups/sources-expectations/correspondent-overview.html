@@ -43,13 +43,14 @@
     <section class="todo" id="attention" aria-labelledby="todo-heading">
       <h2 id="todo-heading">To do <span class="subcount" id="attention-count"></span></h2>
       <div id="attention-list" class="todo-list"></div>
+      <button class="text-button" id="todo-more" data-desk="todo-more" hidden></button>
+      <p class="feedback" id="todo-feedback" role="status"></p>
     </section>
 
     <div class="view-bar">
       <h2>Filed here</h2>
       <div class="view-tools">
         <label class="switch"><input type="checkbox" id="amount-toggle" checked> Show amounts</label>
-        <button class="button" data-desk="scan">Scan loose documents</button>
         <div class="segmented" role="group" aria-label="Page layout">
           <button data-view="desk" aria-pressed="true">Desk</button>
           <button data-view="ledger" aria-pressed="false">Ledger</button>
@@ -64,14 +65,17 @@
       <section class="series-area" id="series" aria-labelledby="series-heading">
         <div class="area-heading"><h3 id="series-heading">Series <span class="subcount" id="series-heading-count"></span></h3><button class="text-button" data-action="timeline">Coverage timeline →</button></div>
         <div id="series-list"></div>
-        <p class="legend" id="period-legend"><span><i class="key matched"></i>Matched</span><span><i class="key missing"></i>Missing</span><span><i class="key candidate"></i>Possible match</span><span><i class="key due"></i>Not yet due</span><span><i class="key off"></i>Not evaluated</span></p>
+        <p class="legend" id="period-legend"><span><i class="key matched"></i>Matched</span><span><i class="key missing"></i>Missing</span><span><i class="key due"></i>Due now</span><span><i class="key upcoming"></i>Upcoming</span><span><i class="key off"></i>Not evaluated</span><span><i class="key candidate"></i>Hatched: possible match</span></p>
       </section>
 
       <section class="loose-area" id="documents" aria-labelledby="loose-heading">
         <div class="area-heading"><h3 id="loose-heading">Loose documents <span class="subcount" id="loose-count"></span></h3><button class="text-button" data-action="unassigned">Select several →</button></div>
         <p class="area-note">Not in a series. Receipts linked to a bill are clipped to it instead.</p>
+        <button class="button" data-desk="scan">Suggest where these go</button>
+        <div class="loose-search"><input type="search" id="loose-search" placeholder="Search loose documents" aria-label="Search loose documents"><select id="loose-kind" aria-label="Document type"><option value="">All types</option></select></div>
         <div class="filter-chips" id="loose-filters" role="group" aria-label="Filter loose documents"></div>
         <div id="documents-list"></div>
+        <div class="pager" id="loose-pager" hidden></div>
         <p class="feedback" id="loose-feedback" role="status"></p>
       </section>
     </div>
@@ -99,7 +103,7 @@
     </div>
     <details class="design-notes">
       <summary>What is new in this proposal?</summary>
-      <p>Issue #698: one page for series, loose documents and next actions, shown as a Desk (document stacks) or a Ledger (periods side by side). Receipt-to-bill links from this page, the “no bill expected” decision and the combined to-do list are proposed. Linking a receipt does not record a payment, complete an action, add series membership or confirm a period. Series open the redesigned series page; full browsing reuses the existing document browser.</p>
+      <p>Issue #698: one page for series, loose documents and next actions, shown as a Desk (document stacks) or a Ledger (periods side by side). Receipt-to-bill links from this page, the “no bill expected” decision, the combined to-do list, “ready to download” prompts, reading amounts and filing suggestions are proposed. Automatic fetching is not built. Linking a receipt does not record a payment, complete an action, add series membership or confirm a period; marking paid is always your decision. Series open the redesigned series page; full browsing reuses the existing document browser.</p>
       <p>The existing correspondent workspace already offers source decisions, analysis, series, timelines and previews. This layout brings the next action and recent documents forward. Unified correspondent settings and Paperless metadata editing, website lookup, custom icon uploads, signature-based suggestions, per-series activity, cross-source suggestion aggregation, correspondent-scoped relationship review, payee links, and a series-filtered document jump are proposed—not claims about shipped behavior. Paperless matching settings require fetching and exposing fields beyond the ID and name currently synced to OWL.</p>
       <p>Source-wide “No series expected” stops eligible monitoring. Marking individual documents not recurring is a separate, reversible decision. Membership does not confirm a coverage period; linking Tyrion context does not create a series or turn on monitoring.</p>
     </details>
