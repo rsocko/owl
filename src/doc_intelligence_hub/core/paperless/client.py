@@ -977,13 +977,20 @@ class PaperlessClient:
                 params["fields"] = "id,title,created,added,correspondent,document_type,tags"
                 return await self._browse_page("/api/documents/", params)
 
+        membership_summary = None
         if document_ids is None:
             result = await browse_page()
         elif not document_ids:
             result = {"results": [], "count": 0, "next": None}
+            membership_summary = {
+                "total": 0,
+                "matching": 0,
+                "unavailable": 0
+                if not any((saved_view, search, correspondent, document_type, tag))
+                else None,
+            }
         else:
-            # Scan the correspondent-scoped Paperless result in its own order so
-            # membership is applied before pagination, including for title sorts.
+            # Apply membership before pagination, retaining Paperless ordering.
             sort = params.get("ordering", "-created")
             params["ordering"] = f"{sort},{'-' if sort.startswith('-') else ''}id"
             params["page_size"] = 100
@@ -1032,10 +1039,24 @@ class PaperlessClient:
                 raise SeriesBrowseError(
                     "Paperless results changed during series filtering; retry the request."
                 )
+            unfiltered = not any((saved_view, search, correspondent, document_type, tag))
+            missing = sorted(document_ids - seen) if unfiltered else []
+            if missing:
+                selected.extend(
+                    {"id": document_id, "series_member_unavailable": True}
+                    for index, document_id in enumerate(missing, start=matched)
+                    if start <= index < start + page_size
+                )
+            matching = matched + len(missing)
+            membership_summary = {
+                "total": len(document_ids),
+                "matching": matching,
+                "unavailable": len(missing) if unfiltered else None,
+            }
             result = {
                 "results": selected,
-                "count": matched,
-                "next": "more" if start + page_size < matched else None,
+                "count": matching,
+                "next": "more" if start + page_size < matching else None,
             }
         allowed_fields = (
             "id",
@@ -1045,6 +1066,7 @@ class PaperlessClient:
             "correspondent",
             "document_type",
             "tags",
+            "series_member_unavailable",
         )
         display_names = {
             "document amount": "Amount",
@@ -1060,7 +1082,9 @@ class PaperlessClient:
             for document in result["results"]
         ]
         custom_fields_available = include_custom_fields and all(
-            isinstance(document.get("custom_fields"), list) for document in result["results"]
+            isinstance(document.get("custom_fields"), list)
+            for document in result["results"]
+            if not document.get("series_member_unavailable")
         )
         if result["results"] and custom_fields_available:
             try:
@@ -1115,6 +1139,8 @@ class PaperlessClient:
                     and str(item.get("name") or "").strip().casefold() == "action amount"
                 }
                 for source, target in zip(result["results"], documents, strict=True):
+                    if source.get("series_member_unavailable"):
+                        continue
                     fields: list[tuple[int, dict[str, Any]]] = []
                     configured_ids = (
                         display_fields_by_view.get(saved_view)
@@ -1261,12 +1287,15 @@ class PaperlessClient:
             except (RuntimeError, ValueError, httpx.HTTPError, PaperlessError, CircuitOpenError):
                 logger.warning("Paperless browse custom fields are unavailable")
                 custom_fields_available = False
-        return {
+        response = {
             "results": documents,
             "count": result["count"],
             "next_page": page + 1 if result["next"] is not None else None,
             "custom_fields_available": custom_fields_available if include_custom_fields else None,
         }
+        if membership_summary is not None:
+            response["series_membership"] = membership_summary
+        return response
 
     async def preview_browse_view(
         self,

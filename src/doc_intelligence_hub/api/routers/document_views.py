@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
 import math
 import re
 from datetime import UTC, datetime
@@ -71,6 +72,7 @@ from doc_intelligence_hub.modules.triage.database import (
 )
 
 router = APIRouter(prefix="/api/document-views", tags=["document-views"])
+logger = logging.getLogger(__name__)
 _MAX_CONCURRENT_PAPERLESS_COUNTS = 5
 _BROWSE_GROUPS_KEY = "document_views.browse_groups"
 _BROWSE_FIELD_SETTINGS_KEY = "document_views.display_fields"
@@ -206,6 +208,9 @@ class BrowseDocuments(BaseModel):
     count: int
     next_page: int | None
     custom_fields_available: bool | None
+    series_membership: dict[str, int | None] | None = None
+    series_metadata_unavailable: bool | None = None
+    series_metadata_error: dict[str, Any] | None = None
 
 
 class BrowseIndicatorsRequest(BaseModel):
@@ -743,7 +748,7 @@ async def browse_custom_fields(request: Request) -> dict[str, list[dict[str, Any
         await paperless.aclose()
 
 
-@router.get("/browse/documents", response_model=BrowseDocuments)
+@router.get("/browse/documents", response_model=BrowseDocuments, response_model_exclude_unset=True)
 async def browse_documents(
     request: Request,
     saved_view: Annotated[int | None, Query(gt=0)] = None,
@@ -807,7 +812,8 @@ async def browse_documents(
                         "message": "This series belongs to a different correspondent.",
                     },
                 )
-            correspondent = reviewed.source_correspondent_id
+            # Membership belongs to OWL, even if Paperless changed the correspondent.
+            correspondent = None
             membership = set(reviewed.document_ids)
             revision = reviewed.membership_revision
         finally:
@@ -871,8 +877,55 @@ async def browse_documents(
                     )
             finally:
                 database.close()
+            assert result.series_membership is not None
+            result.series_membership["revision"] = revision
         return result
-    except (PaperlessError, CircuitOpenError, httpx.HTTPError, ValidationError) as exc:
+    except (CircuitOpenError, httpx.HTTPError) as exc:
+        transient = (
+            isinstance(exc, (CircuitOpenError, httpx.TransportError))
+            or isinstance(exc, httpx.HTTPStatusError)
+            and (exc.response.status_code == 429 or exc.response.status_code >= 500)
+        )
+        if not transient or membership is None or any((saved_view, search, document_type, tag)):
+            raise _browse_error(exc) from exc
+        logger.warning("Paperless series metadata unavailable: %s", exc)
+        database = source_database(request)
+        try:
+            reviewed = database.get_series(series)
+            if reviewed is None or reviewed.membership_revision != revision:
+                raise HTTPException(
+                    409,
+                    detail={
+                        "code": "series_membership_changed",
+                        "message": "Series membership changed while loading; retry.",
+                    },
+                )
+        finally:
+            database.close()
+        ids = sorted(membership)
+        start = (page - 1) * page_size
+        return BrowseDocuments(
+            results=[
+                {"id": item, "series_member_unavailable": True}
+                for item in ids[start : start + page_size]
+            ],
+            count=len(ids),
+            next_page=page + 1 if start + page_size < len(ids) else None,
+            custom_fields_available=False,
+            series_membership={
+                "total": len(ids),
+                "matching": len(ids),
+                "unavailable": None,
+                "revision": revision,
+            },
+            series_metadata_unavailable=True,
+            series_metadata_error={
+                "code": "paperless_unavailable",
+                "message": "Paperless metadata is temporarily unavailable. Retry loading the series.",
+                "retryable": True,
+            },
+        )
+    except (PaperlessError, ValidationError) as exc:
         raise _browse_error(exc) from exc
     finally:
         await paperless.aclose()

@@ -1104,6 +1104,43 @@ def test_series_schedule_accepts_existing_unmonitored_cadence(
     assert all(item["schedule"] is not None for item in client.get("/api/series").json())
 
 
+def test_guarded_series_schedule_api_rejects_stale_subsection_save(
+    client, app, mock_paperless, tmp_path
+):
+    _configure_database(app, tmp_path)
+    mock_paperless.list_correspondents.return_value = [{"id": 42, "name": "Bank"}]
+    client.post("/api/sources/sync")
+    series = client.post(
+        "/api/series", json={"source_correspondent_id": 42, "name": "A", "kind": "record"}
+    ).json()
+    created = _post_series_schedule(
+        client,
+        json={
+            "source_correspondent_id": 42,
+            "series_id": series["id"],
+            "kind": "record",
+            "expectation_mode": "recurring",
+            "status": "confirmed",
+            "cadence": {"frequency": "monthly"},
+            "monitoring_mode": "none",
+            "fulfillment_rule": {"match_series": False},
+            "evidence": {"source": "user"},
+        },
+    ).json()
+    url = f"/api/series/{series['id']}/schedule/guarded"
+    revision = created["schedule_updated_at"]
+    first = client.patch(
+        url, json={"expected_updated_at": revision, "update": {"importance": "important"}}
+    )
+    assert first.status_code == 200
+    assert first.json()["schedule"]["cadence"] == created["schedule"]["cadence"]
+    stale = client.patch(
+        url, json={"expected_updated_at": revision, "update": {"acquisition_notes": "Old"}}
+    )
+    assert stale.status_code == 409
+    assert client.get("/api/series").json()[0]["schedule"]["acquisition_notes"] is None
+
+
 def test_standalone_attachment_endpoint_is_removed(client, app, mock_paperless, tmp_path):
     _configure_database(app, tmp_path)
     mock_paperless.list_correspondents.return_value = [{"id": 42, "name": "Bank"}]
@@ -1933,6 +1970,34 @@ def test_document_source_expectation_and_coverage_api(
     assert coverage.status_code == 200
     assert coverage.json()[0]["kind"] == "statement"
     assert coverage.json()[0]["state"] == "missing"
+
+
+def test_series_deletion_api_requires_current_preview_and_replays(
+    client, app, mock_paperless, tmp_path
+):
+    _configure_database(app, tmp_path)
+    mock_paperless.list_correspondents.return_value = [{"id": 42, "name": "Example Bank"}]
+    client.post("/api/sources/sync")
+    series = client.post(
+        "/api/series",
+        json={
+            "source_correspondent_id": 42,
+            "name": "Checking",
+            "kind": "statement",
+            "document_ids": [1, 2],
+        },
+    ).json()
+    url = f"/api/series/{series['id']}"
+    preview = client.get(f"{url}/deletion-preview").json()
+    assert preview["member_document_ids"] == [1, 2]
+    assert preview["impact"]["members"] == 2
+    assert client.patch(url, json={"name": "Changed"}).status_code == 200
+    assert client.post(f"{url}/delete", json={"revision": preview["revision"]}).status_code == 409
+    preview = client.get(f"{url}/deletion-preview").json()
+    assert client.post(f"{url}/delete", json={"revision": preview["revision"]}).status_code == 204
+    assert client.post(f"{url}/delete", json={"revision": preview["revision"]}).status_code == 204
+    assert client.get(f"{url}/deletion-preview").status_code == 404
+    mock_paperless.update_document.assert_not_awaited()
 
 
 def test_series_correction_api_requires_current_preview(client, app, mock_paperless, tmp_path):

@@ -94,6 +94,14 @@ class CoveredDatesStore:
                 attempt_token TEXT NOT NULL, PRIMARY KEY (deployment_id, document_id)
             )"""
         )
+        self.connection.execute(
+            """CREATE TABLE IF NOT EXISTS covered_date_series_queue (
+                deployment_id TEXT NOT NULL, document_id INTEGER NOT NULL,
+                generation INTEGER NOT NULL DEFAULT 1, state TEXT NOT NULL DEFAULT 'pending',
+                force INTEGER NOT NULL DEFAULT 0, last_error TEXT,
+                PRIMARY KEY (deployment_id, document_id)
+            )"""
+        )
         self.connection.commit()
 
     def close(self) -> None:
@@ -112,6 +120,95 @@ class CoveredDatesStore:
             (self.deployment_id,),
         ).fetchone()
         return int(row[0]) if row else None
+
+    def enqueue_series_documents(self, document_ids: list[int], *, force: bool) -> None:
+        with self.connection:
+            self.connection.executemany(
+                """INSERT INTO covered_date_series_queue (deployment_id, document_id, force)
+                   VALUES (?, ?, ?)
+                   ON CONFLICT(deployment_id, document_id) DO UPDATE SET
+                   generation = generation + 1, state = 'pending',
+                   force = MAX(force, excluded.force), last_error = NULL""",
+                [(self.deployment_id, document_id, int(force)) for document_id in document_ids],
+            )
+
+    def queue_series_backlog(self) -> None:
+        if not self.connection.execute(
+            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='document_series_members_v2'"
+        ).fetchone():
+            return
+        with self.connection:
+            self.connection.execute(
+                """INSERT OR IGNORE INTO covered_date_series_queue (deployment_id, document_id)
+                   SELECT DISTINCT s.deployment_id, m.document_id
+                   FROM document_series_members_v2 m
+                   JOIN document_series_v2 s ON s.id = m.series_id
+                   LEFT JOIN covered_date_evidence e
+                     ON e.deployment_id = s.deployment_id AND e.document_id = m.document_id
+                   LEFT JOIN covered_date_series_queue q
+                     ON q.deployment_id = s.deployment_id AND q.document_id = m.document_id
+                   WHERE s.deployment_id = ? AND e.document_id IS NULL AND q.document_id IS NULL
+                   LIMIT 20""",
+                (self.deployment_id,),
+            )
+
+    def pending_series_documents(self, limit: int = 5) -> list[tuple[int, int, bool]]:
+        if not self.connection.execute(
+            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='document_series_members_v2'"
+        ).fetchone():
+            return []
+        return [
+            (row[0], row[1], bool(row[2]))
+            for row in self.connection.execute(
+                """SELECT document_id, generation, force FROM covered_date_series_queue
+                   WHERE deployment_id = ? AND state = 'pending' AND EXISTS (
+                       SELECT 1 FROM document_series_members_v2 m
+                       JOIN document_series_v2 s ON s.id = m.series_id
+                       WHERE s.deployment_id = covered_date_series_queue.deployment_id
+                         AND m.document_id = covered_date_series_queue.document_id
+                   )
+                   ORDER BY document_id LIMIT ?""",
+                (self.deployment_id, limit),
+            )
+        ]
+
+    def finish_series_document(
+        self, document_id: int, generation: int, owner: str, *, error: str | None = None
+    ) -> None:
+        with self.connection:
+            self.connection.execute("BEGIN IMMEDIATE")
+            self.assert_lease(owner)
+            self.connection.execute(
+                """UPDATE covered_date_series_queue SET state = ?, force = 0, last_error = ?
+                   WHERE deployment_id = ? AND document_id = ? AND generation = ?""",
+                (
+                    "failed" if error else "complete",
+                    error,
+                    self.deployment_id,
+                    document_id,
+                    generation,
+                ),
+            )
+
+    def series_document_status(self, document_ids: list[int]) -> list[dict[str, Any]]:
+        result = []
+        for document_id in document_ids:
+            row = self.connection.execute(
+                """SELECT state, last_error FROM covered_date_series_queue
+                   WHERE deployment_id = ? AND document_id = ?""",
+                (self.deployment_id, document_id),
+            ).fetchone()
+            result.append(
+                {
+                    "document_id": document_id,
+                    "state": row[0]
+                    if row
+                    else ("complete" if self.get(document_id) else "pending"),
+                    "last_error": row[1] if row else None,
+                    "background_retry": self.get_retry(document_id),
+                }
+            )
+        return result
 
     def claim_lease(self, owner: str, duration: float) -> bool:
         with self.connection:

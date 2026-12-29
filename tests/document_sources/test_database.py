@@ -572,6 +572,148 @@ def test_discard_migrated_series_removes_only_its_history(tmp_path):
         database.close()
 
 
+def test_series_deletion_is_guarded_atomic_and_replayable(tmp_path):
+    database = _database(tmp_path)
+    try:
+        _sync_bank(database)
+        series = _series(database)
+        other = _empty_series(database, "Other")
+        _expectation(database, series.id)
+        conn = database.connect()
+        with conn:
+            conn.execute("""CREATE TABLE external_document_candidates (
+                id TEXT PRIMARY KEY, deployment_id TEXT, expectation_id TEXT,
+                outcome TEXT, reviewed_at TEXT, reviewed_source_generation TEXT,
+                FOREIGN KEY (expectation_id) REFERENCES document_series_v2(id) ON DELETE RESTRICT
+            )""")
+            conn.execute("""CREATE TABLE external_candidate_expectations (
+                deployment_id TEXT, candidate_id TEXT, expectation_id TEXT, sort_order INTEGER,
+                FOREIGN KEY (expectation_id) REFERENCES document_series_v2(id) ON DELETE RESTRICT
+            )""")
+            conn.execute(
+                "INSERT INTO external_document_candidates VALUES ('candidate', ?, ?, 'mapped', 'now', 'v1')",
+                (DEPLOYMENT_ID, series.id),
+            )
+            conn.executemany(
+                "INSERT INTO external_candidate_expectations VALUES (?, 'candidate', ?, ?)",
+                [(DEPLOYMENT_ID, series.id, 0), (DEPLOYMENT_ID, other.id, 1)],
+            )
+            conn.execute(
+                "INSERT INTO document_series_members_v2 (series_id, document_id, created_at) VALUES (?, 101, 'now')",
+                (other.id,),
+            )
+            conn.execute(
+                """INSERT INTO series_schedule_migration_review
+                   (deployment_id, series_id, expectation_id, reason)
+                   VALUES (?, ?, ?, 'standalone_schedule')""",
+                (DEPLOYMENT_ID, series.id, series.id),
+            )
+            conn.execute(
+                """INSERT INTO document_series_legacy_aliases
+                   (deployment_id, legacy_id, series_id, created_at) VALUES (?, 'legacy', ?, 'now')""",
+                (DEPLOYMENT_ID, series.id),
+            )
+            conn.execute(
+                """INSERT INTO coverage_occurrences
+                   (id, deployment_id, expectation_id, period_key, due_start, due_end, state, evaluated_at)
+                   VALUES ('delete-occurrence', ?, ?, '2020-01', '2020-01-01', '2020-01-31', 'unverified', 'now')""",
+                (DEPLOYMENT_ID, series.id),
+            )
+            conn.execute(
+                """INSERT INTO coverage_recognition_events
+                   (id, occurrence_id, document_id, event_type, decision_json, created_at)
+                   VALUES ('delete-event', 'delete-occurrence', 101, 'pending', '{}', 'now')"""
+            )
+            conn.execute(
+                """INSERT INTO coverage_schedule_matches
+                   (expectation_id, period_key, document_id, provenance, updated_at)
+                   VALUES (?, '2020-01', 101, 'confirmed', 'now')""",
+                (series.id,),
+            )
+        preview = database.preview_series_deletion(series.id)
+        assert preview["member_document_ids"] == [101, 102]
+        assert preview["impact"]["members"] == 2
+        assert preview["impact"]["recognition_events"] == 1
+        assert preview["impact"]["aliases"] == 1
+        database.add_series_members(series.id, [103])
+        with pytest.raises(ValueError, match="Preview deletion again"):
+            database.delete_series(series.id, preview["revision"])
+        preview = database.preview_series_deletion(series.id)
+        with conn:
+            conn.execute("""CREATE TRIGGER prevent_test_deletion BEFORE DELETE ON document_series_v2
+                            BEGIN SELECT RAISE(ABORT, 'test rollback'); END""")
+        with pytest.raises(sqlite3.IntegrityError, match="test rollback"):
+            database.delete_series(series.id, preview["revision"])
+        assert database.get_series(series.id).document_ids == [101, 102, 103]
+        with conn:
+            conn.execute("DROP TRIGGER prevent_test_deletion")
+        database.delete_series(series.id, preview["revision"])
+        database.delete_series(series.id, preview["revision"])
+        assert database.get_series(series.id) is None
+        assert database.get_series(other.id).document_ids == [101]
+        candidate = conn.execute("SELECT * FROM external_document_candidates").fetchone()
+        assert candidate["expectation_id"] == other.id
+        assert candidate["outcome"] == "mapped"
+        assert (
+            conn.execute("SELECT COUNT(*) FROM external_candidate_expectations").fetchone()[0] == 1
+        )
+        assert not conn.execute("PRAGMA foreign_key_check").fetchall()
+    finally:
+        database.close()
+
+
+def test_cross_correspondent_membership_guard_and_legacy_overlap_removal(tmp_path):
+    database = _database(tmp_path)
+    try:
+        database.sync_sources([{"id": 42, "name": "A"}, {"id": 43, "name": "B"}])
+        source = _series(database)
+        target = database.create_series(
+            DocumentSeriesCreate(source_correspondent_id=43, name="B", kind="statement")
+        )
+        with pytest.raises(ValueError, match="another reviewed series"):
+            database.add_series_members(target.id, [101])
+        conn = database.connect()
+        with conn:
+            conn.execute(
+                "INSERT INTO document_series_members_v2 (series_id, document_id, created_at) VALUES (?, 101, 'now')",
+                (target.id,),
+            )
+        assert database.get_series(source.id).overlapping_document_ids == [101]
+        assert database.get_series(target.id).overlapping_document_ids == [101]
+        correction = SeriesCorrection(operation="remove", document_ids=[101])
+        preview = database.preview_series_correction(source.id, correction)
+        database.apply_series_correction(source.id, correction, preview)
+        assert database.get_series(source.id).document_ids == [102]
+        assert database.get_series(target.id).document_ids == [101]
+        assert database.get_series(target.id).overlapping_document_ids == []
+    finally:
+        database.close()
+
+
+def test_guarded_schedule_update_preserves_other_fields_and_rejects_stale(tmp_path):
+    database = _database(tmp_path)
+    try:
+        _sync_bank(database)
+        series = _series(database)
+        schedule = _expectation(database, series.id)
+        updated = database.update_expectation(
+            schedule.id,
+            DocumentExpectationUpdate(importance="important"),
+            expected_updated_at=schedule.updated_at,
+        )
+        assert updated.importance == "important"
+        assert updated.cadence == schedule.cadence
+        with pytest.raises(ValueError, match="schedule changed"):
+            database.update_expectation(
+                schedule.id,
+                DocumentExpectationUpdate(grace_period_days=3),
+                expected_updated_at=schedule.updated_at,
+            )
+        assert database.get_expectation(schedule.id) == updated
+    finally:
+        database.close()
+
+
 def test_series_assignments_distinguish_all_history_and_unverified_candidates(tmp_path):
     database = _database(tmp_path)
     try:
