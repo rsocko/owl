@@ -171,6 +171,19 @@ it('does not infer an account difference from masked identifiers of different le
   expect(within(account).queryByText('≠ Differs')).not.toBeInTheDocument();
 });
 
+it('shows only the last four digits of plain account numbers', async () => {
+  core.mockImplementation((id: number) => Promise.resolve({ document: {
+    id, title: 'Bill', created: '2026-10-10', page_count: 1,
+    review_fields: [{ field_key: 'account_identifier', value: id === 1 ? '1234567890' : '5799' }],
+  } }));
+  render(<DocumentComparisonDialog documentId={1} otherId={2} onClose={() => {}} />);
+  const account = screen.getByRole('row', { name: /Account/ });
+  expect(await within(account).findByText('Ending 7890')).toBeInTheDocument();
+  expect(within(account).getByText('Ending 5799')).toBeInTheDocument();
+  expect(within(account).queryByText('On file')).not.toBeInTheDocument();
+  expect(within(account).queryByText('1234567890')).not.toBeInTheDocument();
+});
+
 it('provides document actions and dismisses only a period suggestion', async () => {
   const dismiss = vi.fn().mockResolvedValue(undefined);
   const review = vi.fn();
