@@ -385,6 +385,7 @@ button.browser-thumbnail:focus-visible { outline: 2px solid var(--accent); outli
 @media (max-width: 560px) {
   .series-document-browser-filters, .series-document-browser-toolbar { align-items: stretch; flex-direction: column; }
   .series-document-browser-filters label, .series-document-browser-toolbar > label, .series-document-browser-toolbar .browser-label { width: 100%; }
+  .series-document-browser-toolbar .browser-label { flex: 0 1 auto; }
   .series-document-browser-row { grid-template-columns: 1.25rem 3.5rem minmax(0, 1fr); gap: .55rem; padding: .75rem; }
   .series-document-browser-thumb { width: 3.5rem; height: 4.5rem; }
   .series-document-browser-actions, .series-document-browser-owner-disabled { grid-column: 2 / -1; justify-content: flex-start; }
