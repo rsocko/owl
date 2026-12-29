@@ -3,7 +3,7 @@
 const scenarios = {
   bank: {
     name: 'Harbor Bank', id: 42, category: 'Financial', status: 'Series monitored', statusClass: '',
-    documents: 18, dateRange: "Jan '23 – Dec '26", dateRangeLabel: 'Documents dated January 2023 through December 2026', series: 2, monitored: 2, attention: 2, links: 1, website: '', icon: 'bank',
+    documents: 26, dateRange: "Jan '23 – Dec '26", dateRangeLabel: 'Documents dated January 2023 through December 2026', series: 3, monitored: 3, attention: 2, links: 1, website: '', icon: 'bank',
     decision: 'Series are configured. Other documents may still be one-off.', decisionValue: 'configured', monitoring: true,
     matching: 'Auto', matchText: '', insensitive: true, matchingHint: 'Paperless learns from previously filed documents.',
     attentionRows: [
@@ -15,12 +15,17 @@ const scenarios = {
     seriesRows: [
       { name: 'Checking statements', cadence: 'monthly', detail: 'Monthly · 4821', docCount: 10, status: '1 missing', tone: 'danger', latest: 'Oct 31, 2026', latestDoc: 101, evidence: 'Payment to review', periods: [{ label: 'Sep 2026', count: 1, status: 'Matched' }, { label: 'Oct 2026', count: 1, status: 'Matched', doc: 101 }, { label: 'Nov 2026', count: 0, status: 'Missing', candidate: 110 }, { label: 'Dec 2026', count: 0, status: 'Due soon' }] },
       { name: 'Annual tax forms', cadence: 'annual', detail: 'Annual · 4821', docCount: 3, status: 'Monitoring on', tone: '', latest: 'Feb 15, 2026', latestDoc: 99, evidence: 'Evidence unavailable', periods: [{ label: '2024', count: 1, status: 'Matched' }, { label: '2025', count: 1, status: 'Matched', doc: 99 }, { label: '2026', count: 1, status: 'Matched' }] },
+      { name: 'Credit card statements', cadence: 'monthly', detail: 'Monthly · 7730', docCount: 6, status: 'Up to date', tone: '', latest: 'Nov 25, 2026', latestDoc: 109, evidence: 'Receipt to match', periods: [{ label: 'Sep 2026', count: 1, status: 'Matched' }, { label: 'Oct 2026', count: 1, status: 'Matched', doc: 108 }, { label: 'Nov 2026', count: 1, status: 'Matched', doc: 109 }, { label: 'Dec 2026', count: 0, status: 'Due soon' }] },
     ],
     docs: [
       { title: 'December checking statement', date: 'Dec 23, 2026', kind: 'Statement', id: 112, member: 'Unassigned', suggestedPeriod: '2026-12' },
       { title: 'November savings statement', date: 'Dec 01, 2026', kind: 'Statement', id: 111, member: 'Unassigned', suggestedPeriod: '2026-11' },
       { title: 'November checking statement copy', date: 'Nov 30, 2026', kind: 'Statement', id: 110, member: 'Unassigned', suggestedPeriod: '2026-11' },
-      { title: 'November deposit receipt', date: 'Nov 18, 2026', kind: 'Receipt', id: 105, member: 'Unassigned' },
+      { title: 'Card payment receipt', date: 'Dec 02, 2026', kind: 'Receipt', id: 106, member: 'Unassigned', amount: '$518.40' },
+      { title: 'November card statement', date: 'Nov 25, 2026', kind: 'Statement', id: 109, member: 'Credit card statements', amount: '$518.40' },
+      { title: 'November deposit receipt', date: 'Nov 18, 2026', kind: 'Receipt', id: 105, member: 'Unassigned', amount: '$1,200.00' },
+      { title: 'October card payment receipt', date: 'Nov 02, 2026', kind: 'Receipt', id: 104, member: 'Unassigned', amount: '$642.10', linkedTo: 108 },
+      { title: 'October card statement', date: 'Oct 25, 2026', kind: 'Statement', id: 108, member: 'Credit card statements', amount: '$642.10' },
       { title: 'October savings statement', date: 'Oct 31, 2026', kind: 'Statement', id: 103, member: 'Unassigned', suggestedPeriod: '2026-10' },
       { title: 'October checking statement', date: 'Oct 31, 2026', kind: 'Statement', id: 101, member: 'Checking statements' },
       { title: '2025 tax form', date: 'Feb 15, 2026', kind: 'Tax form', id: 99, member: 'Annual tax forms' },
@@ -81,43 +86,20 @@ const iconSvg = (icon) => {
   return `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${paths[icon] || paths.building}</svg>`;
 };
 
-function render() {
-  current = scenarios[$('scenario').value];
-  const visibleAttention = current.attentionRows.filter((item) => (current.monitoring || item.panel !== 'coverage') && (!item.docIds || current.docs.some((doc) => item.docIds.includes(doc.id) && doc.member === 'Unassigned' && !doc.nonrecurring)));
+function renderContext() {
   $('source-name').textContent = current.name;
   $('source-status').className = `pill ${current.statusClass}`;
   $('source-status').textContent = current.monitoring && current.monitored ? `${current.monitored} of ${current.series} series monitored` : current.status;
   $('source-icon').innerHTML = current.iconData ? `<img alt="" src="${current.iconData}">` : iconSvg(current.icon);
   $('source-category').textContent = current.category;
-  $('source-id').textContent = `Paperless #${current.id}`;
-  $('source-website').textContent = current.website ? current.website.replace(/^https?:\/\//, '') : '';
   $('document-count').textContent = current.documents;
   $('document-range').textContent = current.dateRange;
   $('document-range').parentElement.setAttribute('aria-label', current.dateRangeLabel);
-  $('series-count').textContent = current.series;
-  $('attention-count').textContent = visibleAttention.length;
-  $('link-count').textContent = current.links;
-  $('attention-summary').textContent = visibleAttention.length ? 'items to review' : 'none shown';
   const suggestedLinks = current.relationships.filter((row) => row.status === 'Suggested').length;
-  $('link-summary').textContent = suggestedLinks ? `${suggestedLinks} suggested →` : current.links ? 'reviewed links' : 'none reviewed';
-  $('excluded-link').textContent = `Marked not recurring (${current.docs.filter((doc) => doc.member === 'Unassigned' && doc.nonrecurring).length} shown)`;
-  $('series-heading-count').textContent = current.series;
-  $('documents-heading-count').textContent = `${current.documents} total`;
+  $('link-summary').textContent = suggestedLinks ? `${suggestedLinks} suggested Tyrion link` : current.links ? 'Tyrion links reviewed' : 'No Tyrion links reviewed';
   $('decision-copy').textContent = current.decision;
   $('paperless-match').textContent = current.matching;
   $('paperless-hint').textContent = current.matchingHint;
-  $('attention-list').innerHTML = visibleAttention.length ? visibleAttention.map((row) => `<div class="attention-row">
-    <span class="state-icon ${row.tone}" aria-hidden="true">${row.tone === 'red' ? '!' : '?'}</span>
-    <div class="row-copy"><strong>${escapeText(row.title)}</strong><small>${escapeText(row.docIds ? `${current.docs.filter((doc) => row.docIds.includes(doc.id) && doc.member === 'Unassigned' && !doc.nonrecurring).length} remaining · account ending 1394 · monthly dates` : row.detail)}</small></div>
-    ${row.docIds ? `<div class="attention-thumbs">${row.docIds.map((id) => { const i = current.docs.findIndex((doc) => doc.id === id && doc.member === 'Unassigned' && !doc.nonrecurring); return i < 0 ? '' : `<button class="small-thumb" data-preview="${i}" data-return="overview" aria-label="Preview ${escapeText(current.docs[i].title)}">${paper('Statement')}</button>`; }).join('')}</div>` : ''}
-    <div class="row-end">${badge(row.label, row.tone === 'red' ? 'danger' : 'info')}<button class="text-button" data-action="${row.panel}">${escapeText(row.action)} →</button></div>
-  </div>`).join('') : '<div class="empty"><strong>No items shown</strong><p>Coverage is only assessed for eligible monitored schedules.</p></div>';
-  $('series-list').innerHTML = current.seriesRows.length ? current.seriesRows.map((row, i) => `<div class="series-row compact-series">
-    <div class="series-title"><button class="text-button series-name" data-series="${i}">${escapeText(row.name)} →</button>${badge(current.monitoring ? row.status : 'Monitoring off', current.monitoring ? row.tone : 'neutral')}</div>
-    <div class="series-meta">${escapeText(row.detail)}${Number.isInteger(row.docCount) ? ` · ${row.docCount} documents` : ''}</div>
-    <div class="series-evidence"><span>Latest: ${row.latestDoc ? `<button class="text-button" data-preview="${current.docs.findIndex((doc) => doc.id === row.latestDoc)}" data-return="series-${i}">${escapeText(row.latest)}</button>` : escapeText(row.latest || 'Unknown')}</span>${row.evidence === 'Payment to review' ? '<button class="text-button" data-action="activity">Payment to review →</button>' : `<span>${escapeText(row.evidence || 'Evidence unavailable')}</span>`}</div>
-  </div>`).join('') : `<div class="empty"><strong>No reviewed series</strong><p>${current.status === 'No series expected' ? 'A correspondent-wide no-series decision is recorded; new evidence can be reviewed.' : 'Analyze the available documents or start a series yourself.'}</p><button class="text-button" data-action="analyze">Analyze documents →</button></div>`;
-  $('documents-list').innerHTML = current.docs.slice(0, 3).map((doc, i) => `<article class="document"><button data-preview="${i}" aria-label="Preview ${escapeText(doc.title)}">${paper(doc.kind)}</button><div class="doc-info"><strong title="${escapeText(doc.title)}">${escapeText(doc.title)}</strong><small>${escapeText(doc.date)} · ${escapeText(doc.kind)}</small></div></article>`).join('');
   $('relationship-list').innerHTML = current.relationships.length ? current.relationships.map((row) => `<div class="relationship-row"><span class="relationship-mark">${escapeText(row.icon)}</span><div class="row-copy"><strong>${escapeText(row.title)}</strong><small>${escapeText(row.detail)}</small></div>${badge(row.status, row.tone)}</div>`).join('') : `<div class="empty"><strong>No reviewed relationships</strong><p>Available signals can be reviewed; absence of links is not proof of no relationship.</p></div>`;
   $('activity-list').innerHTML = current.activity.length ? current.activity.map((item) => `<div class="activity-row"><time>${escapeText(item.date)}</time><div class="row-copy"><strong>${escapeText(item.title)}</strong><small>${escapeText(item.detail)}</small></div><button class="text-button" data-action="activity">Review</button></div>`).join('') : '<p class="empty">No action or payment evidence returned. Other activity may exist.</p>';
 }
@@ -207,7 +189,7 @@ function openAction(action, index, from) {
   const name = escapeText(current.name);
   if (action === 'analyze') return openPanel('Analyze documents', `<p>Choose what OWL should examine for ${name}. All results require your review.</p>
     <label class="panel-field">Documents to analyze<select id="scope"><option>All ${current.documents} documents</option><option>Selected documents</option><option>Most recent documents</option></select></label>
-    <div class="panel-box"><strong>Evidence-based analysis</strong><p>Uses available document evidence to suggest groups; it does not change membership.</p><button class="button primary" data-demo="Analysis preview: possible groups would appear here for review.">Analyze evidence</button></div>
+    <div class="panel-box"><strong>Evidence-based analysis</strong><p>Uses available document evidence to suggest groups; it does not change membership.</p><button class="button primary" data-desk="scan">Analyze evidence</button></div>
     <details><summary>Optional AI analysis</summary><p>In the app, select documents and review the data-sharing disclosure before consenting. This prototype does not send anything.</p></details><p class="feedback" id="feedback" role="status"></p>`);
   if (action === 'setup') return openPanel('Set up a series', `<p>Start with ${name}, choose the documents that belong together, then optionally set a schedule.</p><p>Setup and scheduling do not by themselves confirm which document covers each period.</p><a class="button primary" href="guided-series.html">Open earlier setup prototype (separate fictional scenario)</a>`);
   if (action === 'nonrecurring-list') { unassignedFilter = 'excluded'; selectedDocs.clear(); return openAction('unassigned'); }
@@ -432,5 +414,4 @@ document.addEventListener('input', (event) => {
   for (const option of $('setting-icon').options) option.hidden = !option.textContent.toLowerCase().includes(query) && !option.selected;
 });
 $('panel').addEventListener('close', () => { paperlessPending = null; iconDraft = null; previewReturn = null; previewScope = []; periodDrafts.clear(); assignmentDraft = { target: null, name: null }; });
-$('scenario').addEventListener('change', () => { paperlessPending = null; selectedDocs.clear(); periodDrafts.clear(); assignmentDraft = { target: null, name: null }; unassignedFilter = 'all'; previewReturn = null; previewScope = []; render(); });
-render();
+$('scenario').addEventListener('change', () => { paperlessPending = null; selectedDocs.clear(); periodDrafts.clear(); assignmentDraft = { target: null, name: null }; unassignedFilter = 'all'; previewReturn = null; previewScope = []; });
