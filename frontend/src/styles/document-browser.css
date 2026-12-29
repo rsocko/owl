@@ -250,7 +250,6 @@ button.browser-thumbnail:focus-visible { outline: 2px solid var(--accent); outli
   .browse-document-detail--embedded .document-workspace-frame-body { min-height: 48rem; grid-template-columns: 1fr; grid-template-rows: minmax(24rem, 46vh) minmax(28rem, auto); overflow: visible; }
   .browse-document-detail--embedded .document-workspace-frame-panel { border-top: 1px solid var(--border); border-left: 0; }
 }
-.browser-pagination { display: flex; align-items: center; justify-content: center; gap: 12px; margin-top: 20px; }
 .browser-group-row { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-top: 14px; }
 .browser-group-row fieldset { display: flex; flex-basis: 100%; flex-wrap: wrap; gap: 10px; border: 1px solid var(--border); }
 .browser-save-view h3 { margin: 0 0 8px; }

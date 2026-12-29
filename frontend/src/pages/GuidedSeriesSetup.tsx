@@ -28,6 +28,7 @@ type Mode = 'recurring' | 'one_off' | 'irregular' | 'none';
 type Frequency = 'monthly' | 'quarterly' | 'semi_annual' | 'annual';
 type ProposalContext = { groups: SeriesProposal[]; groupId: string; selected: number[]; sourceActivated: boolean };
 type PendingRequest = { requestId: string; body?: object; proposal?: ProposalContext };
+const MAX_SELECTED_DOCUMENTS = 5000;
 
 function errorMessage(error: unknown) {
   return error instanceof Error ? error.message : 'The request could not be completed. Please try again.';
@@ -65,6 +66,7 @@ function SeriesSetup({ sourceId, signalId }: { sourceId: number; signalId: strin
   const [periodConvention, setPeriodConvention] = useState<'start_date' | 'end_date' | 'ask_me' | ''>('');
   const [selected, setSelected] = useState<number[]>([]);
   const [reviewed, setReviewed] = useState(false);
+  const [selectionError, setSelectionError] = useState<string | null>(null);
   const [monitor, setMonitor] = useState(signalId === null);
   const [day, setDay] = useState('28');
   const [grace, setGrace] = useState('7');
@@ -154,7 +156,20 @@ function SeriesSetup({ sourceId, signalId }: { sourceId: number; signalId: strin
       || (suffix ? Number(matchingAccountSuffix(b, suffix)) - Number(matchingAccountSuffix(a, suffix)) : 0)
       || b.created.localeCompare(a.created)),
   [assigned, documents, kind, suffix]);
-  const selectedDocuments = documents.filter((document) => selected.includes(document.id));
+  const selectedSet = useMemo(() => new Set(selected), [selected]);
+  const selectedDocuments = documents.filter((document) => selectedSet.has(document.id));
+  const eligibleIds = useMemo(() => new Set(matches.map((document) => document.id)), [matches]);
+  const selectionEligible = selected.every((id) => eligibleIds.has(id));
+  const changeSelection = (next: number[]) => {
+    if (next.length > MAX_SELECTED_DOCUMENTS) {
+      setSelectionError('A series can contain at most 5,000 selected documents. This selection was not changed.');
+      return;
+    }
+    setSelectionError(null);
+    if (next.length === selected.length && next.every((id) => selectedSet.has(id))) return;
+    setSelected(next);
+    setReviewed(false);
+  };
   const accountEvidence = new Set(selectedDocuments.map((document) => document.account_identifier_display).filter(Boolean));
   const unresolvedSelected = selectedDocuments.some((document) => !document.account_identifier_display?.trim() || document.account_identifier_source === 'extraction_failed');
   const schedule = mode === 'none' ? 'No schedule yet'
@@ -243,6 +258,10 @@ function SeriesSetup({ sourceId, signalId }: { sourceId: number; signalId: strin
     const targetName = currentProposal?.name.trim() ?? name.trim();
     const targetKind = currentProposal?.kind ?? kind;
     const targetDocuments = currentProposal?.documentIds ?? selected;
+    if (targetDocuments.length > MAX_SELECTED_DOCUMENTS || (!currentProposal && !selectionEligible)) {
+      setError('The selected documents exceed the 5,000-document limit or are no longer eligible. Return to matches and review the selection.');
+      return;
+    }
     if (!source || !targetName || (proposals && (!currentProposal || !currentProposal.reviewed || !targetDocuments.length)) || !validTiming || !validAnchor || exampleTooLong || saving
       || (needsSourceConfirmation && !enableSource) || (monitoring && source.lifecycle !== 'active')) return;
     if (typeof crypto.randomUUID !== 'function') {
@@ -338,7 +357,7 @@ function SeriesSetup({ sourceId, signalId }: { sourceId: number; signalId: strin
               <label>What should happen?<select value={mode} onChange={(event) => setMode(event.target.value as Mode)}><option value="recurring">Expect a recurring document</option><option value="one_off">Expect one document by a deadline</option><option value="irregular">Keep an irregular series, without alerts</option><option value="none">Create a series without a schedule</option></select></label>
             </div>
             {mode === 'recurring' ? <label>How often?<select value={frequency} onChange={(event) => { const next = event.target.value as Frequency; setFrequency(next); setAnchorMonth(next === 'quarterly' ? '3' : next === 'semi_annual' ? '6' : ''); }}><option value="monthly">Every month</option><option value="quarterly">Every quarter</option><option value="semi_annual">Every 6 months</option><option value="annual">Every year</option></select></label> : null}
-            <div className="guided-series-actions"><Button disabled={!name.trim()} onClick={() => { setSelected([]); setReviewed(false); setStep(2); }}>Continue without history</Button><Button variant="primary" disabled={!name.trim()} onClick={() => setStep(1)}>Find possible matches</Button></div>
+            <div className="guided-series-actions"><Button disabled={!name.trim()} onClick={() => { setSelected([]); setReviewed(false); setSelectionError(null); setStep(2); }}>Continue without history</Button><Button variant="primary" disabled={!name.trim()} onClick={() => setStep(1)}>Find possible matches</Button></div>
           </> : null}
           {!pending && step === 1 ? <>
             <h2>Review possible matches</h2>
@@ -346,12 +365,12 @@ function SeriesSetup({ sourceId, signalId }: { sourceId: number; signalId: strin
             {suffix && matches.some((document) => matchingAccountSuffix(document, suffix)) ? <p className="guided-series-hint">Within each document type, evidence ending in {suffix} appears first. A shared ending does not identify an account; other documents are still available.</p> : null}
             <p className="guided-series-hint">OWL checks these assignments again when you save. Later membership changes may affect them.</p>
             {series.length ? <details><summary>Existing series</summary>{series.map((item) => <p key={item.id}><Link to={`/coverage/series/${item.id}`}>{item.name}</Link> · {item.document_ids.length} documents</p>)}</details> : null}
-            <GuidedSeriesAccountMatches documents={matches} selected={selected} priority={(document) => documentPriority(document, kind)} onToggle={(id) => { setReviewed(false); setSelected((current) => current.includes(id) ? current.filter((item) => item !== id) : [...current, id]); }} />
+            <GuidedSeriesAccountMatches documents={matches} selected={selected} priority={(document) => documentPriority(document, kind)} onSelectionChange={changeSelection} selectionError={selectionError} />
             {accountEvidence.size > 1 ? <p className="guided-series-warning">Different account identifiers are selected. Only group them if you have verified they belong together.</p> : null}
             {unresolvedSelected ? <p className="guided-series-warning">Some selected documents have unresolved account evidence. Review each document before adding it to this series.</p> : null}
             <p className="guided-series-hint">Membership does not confirm which period a document fulfills. Review period matches separately in coverage.</p>
             {selected.length ? <label className="guided-series-check"><input type="checkbox" checked={reviewed} onChange={(event) => setReviewed(event.target.checked)} /> I reviewed the selected documents and their account evidence.</label> : null}
-            <div className="guided-series-actions"><Button onClick={() => setStep(0)}>Back</Button>{selected.length ? <Button onClick={() => { setProposals(proposeSeries(selectedDocuments, source.current_name)); setStep(3); }}>Propose separate series</Button> : null}<Button variant="primary" disabled={selected.length > 0 && !reviewed} onClick={() => setStep(2)}>Continue to settings</Button></div>
+            <div className="guided-series-actions"><Button onClick={() => setStep(0)}>Back</Button>{selected.length ? <Button disabled={!selectionEligible} onClick={() => { setProposals(proposeSeries(selectedDocuments, source.current_name)); setStep(3); }}>Propose separate series</Button> : null}<Button variant="primary" disabled={!selectionEligible || selected.length > 0 && !reviewed} onClick={() => setStep(2)}>Continue to settings</Button></div>
           </> : null}
           {!pending && step === 3 && proposals ? <SeriesProposals documents={selectedDocuments} groups={proposals} onChange={setProposals} onReview={(id) => { setActiveProposal(id); setStep(2); }} onBack={() => {
             if (proposals.some((group) => group.savedId)) navigate(correspondentTarget(sourceId));
