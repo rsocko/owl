@@ -58,8 +58,11 @@ export function documentCurrency(core: IntakeCore): string | null {
 }
 
 function accountEnding(text: string): string | null {
-  const ending = text.match(/(?:ending\s+|[*•xX]{2,})([a-zA-Z0-9]{2,8})$/i);
-  return ending ? `Ending ${ending[1]}` : null;
+  const clean = text.trim();
+  const ending = clean.match(/(?:ending\s+|[*•xX]{2,})([a-zA-Z0-9]{2,8})$/i);
+  if (ending) return `Ending ${ending[1]}`;
+  const digits = clean.replace(/[\s-]/g, '');
+  return /^\d{4,}$/.test(digits) ? `Ending ${digits.slice(-4)}` : null;
 }
 
 export function comparable(text: string | null, kind: string): string | null {
