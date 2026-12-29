@@ -99,6 +99,7 @@ export interface ComparisonAnalysis {
   result: {
     assessment: 'possibly_same' | 'different' | 'uncertain';
     duplicate_confidence?: number | null;
+    image_match?: 'identical' | 'different' | 'uncertain' | null;
     explanation: string;
     first: ComparisonPageValues;
     second: ComparisonPageValues;
@@ -899,6 +900,7 @@ export const endpoints = {
     comparisonSettings: () => api.get<{ auto_analyze: boolean }>('/api/duplicates/comparison/settings'),
     saveComparisonSettings: (auto_analyze: boolean) => api.put<{ auto_analyze: boolean }>('/api/duplicates/comparison/settings', { auto_analyze }),
     compareChecksums: (first: number, second: number) => api.get<{ status: 'same' | 'different' | 'unavailable' }>(`/api/duplicates/comparison/checksum?first_id=${first}&second_id=${second}`),
+    compareOcr: (first: number, second: number) => api.get<{ status: 'same' | 'different' | 'insufficient' }>(`/api/duplicates/comparison/ocr?first_id=${first}&second_id=${second}`),
     comparisonPageCount: (id: number) => api.get<{ page_count: number }>(`/api/duplicates/comparison/documents/${id}/page-count`),
     savedComparison: (first: number, second: number) =>
       api.get<{ analysis: ComparisonAnalysis | null }>(`/api/duplicates/comparison/analysis?first_id=${first}&second_id=${second}`),

@@ -3,8 +3,8 @@ import { StrictMode } from 'react';
 import { beforeEach, expect, it, vi } from 'vitest';
 import DocumentComparisonDialog from './DocumentComparisonDialog';
 
-const { core, settings, saveSettings, checksums, analyze, pageCount, saved, saveValues, assess, confirm, recognition, impact, remove, cleanUp } = vi.hoisted(() => ({
-  core: vi.fn(), settings: vi.fn(), saveSettings: vi.fn(), checksums: vi.fn(), analyze: vi.fn(), pageCount: vi.fn(),
+const { core, settings, saveSettings, checksums, compareOcr, analyze, pageCount, saved, saveValues, assess, confirm, recognition, impact, remove, cleanUp } = vi.hoisted(() => ({
+  core: vi.fn(), settings: vi.fn(), saveSettings: vi.fn(), checksums: vi.fn(), compareOcr: vi.fn(), analyze: vi.fn(), pageCount: vi.fn(),
   saved: vi.fn(), saveValues: vi.fn(), assess: vi.fn(), confirm: vi.fn(), recognition: vi.fn(),
   impact: vi.fn(), remove: vi.fn(), cleanUp: vi.fn(),
 }));
@@ -17,7 +17,7 @@ vi.mock('../../lib/api', () => ({
       deletionImpact: impact, delete: remove, cleanUpDeleted: cleanUp,
     },
     duplicates: {
-      comparisonSettings: settings, saveComparisonSettings: saveSettings, compareChecksums: checksums, analyzeComparison: analyze,
+      comparisonSettings: settings, saveComparisonSettings: saveSettings, compareChecksums: checksums, compareOcr, analyzeComparison: analyze,
       comparisonPageCount: pageCount, savedComparison: saved, saveComparisonValues: saveValues,
       link: linkGet, setLink: linkSet,
     },
@@ -41,6 +41,7 @@ beforeEach(() => {
   settings.mockReset().mockResolvedValue({ auto_analyze: false });
   saveSettings.mockReset().mockImplementation((auto_analyze: boolean) => Promise.resolve({ auto_analyze }));
   checksums.mockReset().mockResolvedValue({ status: 'different' });
+  compareOcr.mockReset().mockResolvedValue({ status: 'different' });
   pageCount.mockReset().mockResolvedValue({ page_count: 2 });
   analyze.mockReset().mockResolvedValue(analysis);
   saved.mockReset().mockResolvedValue({ analysis: null });
@@ -79,7 +80,7 @@ it('adds nothing until a relationship is chosen, then saves it in the chosen dir
 it('suggests a duplicate in review and offers to delete the copy once marked', async () => {
   linkGet.mockResolvedValue({ link_type: 'none', source_document_id: null, pair: { id: 'p', status: 'pending', similarity_score: 0.9 } });
   render(<DocumentComparisonDialog documentId={1} otherId={2} review={{ score: 0.9 }} onClose={() => {}} />);
-  expect(screen.getByText('90% match')).toBeInTheDocument();
+  expect(screen.queryByText('90% match')).not.toBeInTheDocument();
   expect(await screen.findByRole('combobox', { name: 'Relationship' })).toHaveValue('duplicate');
   await screen.findByText('$96.42');
   expect(linkSet).not.toHaveBeenCalled();
@@ -122,6 +123,24 @@ it('highlights different page counts and known metadata without AI', async () =>
   expect(within(period).queryByText('≠ Differs')).not.toBeInTheDocument();
   expect(analyze).not.toHaveBeenCalled();
   expect(pageCount).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole('button', { name: 'Why?' }));
+  expect(screen.getByText('Page counts differ; the score is limited.')).toBeInTheDocument();
+  expect(screen.getByText('OCR text differs; this does not reduce the score.')).toBeInTheDocument();
+});
+
+it('shows strong OCR evidence and the AI image judgment separately', async () => {
+  compareOcr.mockResolvedValue({ status: 'same' });
+  core.mockImplementation((id: number) => Promise.resolve({ document: {
+    id, title: 'Bill', created: '2026-10-10', page_count: 1,
+  } }));
+  saved.mockResolvedValue({ analysis: { ...analysis, page_counts: [1, 1], result: {
+    ...analysis.result, image_match: 'identical',
+  } } });
+  render(<DocumentComparisonDialog documentId={1} otherId={2} onClose={() => {}} />);
+  expect(await screen.findByText('Overall match confidence: 95%')).toBeInTheDocument();
+  fireEvent.click(screen.getByRole('button', { name: 'Why?' }));
+  expect(screen.getByText(/Substantial OCR text matches exactly/)).toBeInTheDocument();
+  expect(screen.getByText(/AI says the supplied page images appear identical/)).toBeInTheDocument();
 });
 
 it('falls back to preview page counts and does not compare unknown values or equivalent amounts', async () => {
@@ -172,39 +191,42 @@ it('runs manual AI comparison and describes bounded results', async () => {
   expect(await screen.findByText(/checksums differ/i)).toBeInTheDocument();
   expect(analyze).not.toHaveBeenCalled();
   fireEvent.click(screen.getByRole('button', { name: 'Analyze with AI' }));
-  expect(await screen.findByText('Likely duplicate')).toBeInTheDocument();
-  expect(screen.getByText('AI duplicate confidence: 83%')).toBeInTheDocument();
+  expect(await screen.findByText('AI: Likely duplicate')).toBeInTheDocument();
+  expect(screen.getByText(/Overall match confidence:/)).toBeInTheDocument();
   expect(screen.getByText(/first 3 pages/)).toBeInTheDocument();
   expect(screen.queryByText('Similar visible pages.')).not.toBeInTheDocument();
   fireEvent.click(screen.getByRole('button', { name: 'Why?' }));
   expect(screen.getByText('Similar visible pages.')).toBeInTheDocument();
+  expect(screen.getByText('AI estimates 83% duplicate confidence.')).toBeInTheDocument();
   fireEvent.click(screen.getByRole('button', { name: 'Re-run' }));
   expect(analyze).toHaveBeenLastCalledWith(1, 2, expect.any(AbortSignal), true);
 });
 
-it('shows unavailable confidence for a likely duplicate when the model did not provide it', async () => {
+it('retains the overall score when the model did not provide confidence', async () => {
   saved.mockResolvedValue({ analysis: { ...analysis, result: { ...analysis.result, duplicate_confidence: null } } });
   render(<DocumentComparisonDialog documentId={1} otherId={2} onClose={() => {}} />);
-  expect(await screen.findByText('AI duplicate confidence unavailable')).toBeInTheDocument();
+  expect(await screen.findByText('AI: Likely duplicate')).toBeInTheDocument();
+  expect(screen.getByText(/Overall match confidence:/)).toBeInTheDocument();
 });
 
-it('keeps the verdict and full confidence together and updates them after a re-run', async () => {
+it('updates the overall score when AI changes its verdict after a re-run', async () => {
   saved.mockResolvedValue({ analysis: { ...analysis, result: { ...analysis.result, duplicate_confidence: 1 } } });
   analyze.mockResolvedValue({ ...analysis, result: { ...analysis.result, assessment: 'different' } });
   render(<DocumentComparisonDialog documentId={1} otherId={2} onClose={() => {}} />);
-  const confidence = await screen.findByText('AI duplicate confidence: 100%');
+  const confidence = await screen.findByText('AI: Likely duplicate');
   const signal = confidence.closest('[role="status"]');
   expect(signal).toHaveTextContent('Likely duplicate');
   expect(signal).toHaveClass('possibly_same');
   fireEvent.click(screen.getByRole('button', { name: 'Re-run' }));
-  expect(await screen.findByText('Documents appear different')).toBeInTheDocument();
-  expect(screen.queryByText(/AI duplicate confidence/)).not.toBeInTheDocument();
+  expect(await screen.findByText('AI: Documents appear different')).toBeInTheDocument();
+  fireEvent.click(screen.getByRole('button', { name: 'Why?' }));
+  expect(screen.getByText(/AI considers the visible documents different/)).toBeInTheDocument();
 });
 
 it('does not show duplicate confidence for a different-document verdict', async () => {
   saved.mockResolvedValue({ analysis: { ...analysis, result: { ...analysis.result, assessment: 'different' } } });
   render(<DocumentComparisonDialog documentId={1} otherId={2} onClose={() => {}} />);
-  expect(await screen.findByText('Documents appear different')).toBeInTheDocument();
+  expect(await screen.findByText('AI: Documents appear different')).toBeInTheDocument();
   expect(screen.queryByText(/AI duplicate confidence/)).not.toBeInTheDocument();
 });
 
@@ -268,6 +290,15 @@ it('shows a saved analysis without running it again, even with auto-analyze on',
   expect(await screen.findByText(/Saved analysis/)).toBeInTheDocument();
   await waitFor(() => expect(screen.getByRole('checkbox', { name: 'Auto-analyze' })).toBeChecked());
   expect(analyze).not.toHaveBeenCalled();
+});
+
+it('discards a saved AI verdict when a refresh finds it is no longer current', async () => {
+  saved.mockResolvedValueOnce({ analysis }).mockResolvedValue({ analysis: null });
+  render(<DocumentComparisonDialog documentId={1} otherId={2} onClose={() => {}} />);
+  expect(await screen.findByText('AI: Likely duplicate')).toBeInTheDocument();
+  fireEvent.focus(window);
+  expect(await screen.findByText('AI not analyzed')).toBeInTheDocument();
+  await waitFor(() => expect(saved).toHaveBeenCalledTimes(2));
 });
 
 it('offers to save page values that are missing and keeps conflicting saved values by default', async () => {

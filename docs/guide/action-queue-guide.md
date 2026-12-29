@@ -233,9 +233,21 @@ different scan of the same document.
   window does not offer it.
 - Dismissing a period suggestion keeps the document in the series.
 
+The **overall match confidence** is an advisory, uncalibrated heuristic, available before
+AI runs. It combines matching title, date, correspondent, page count, amount, due date,
+invoice number and account ending when available, plus file checksum and AI evidence.
+Basic metadata alone produces a lower score. Matching page counts add modest support;
+different counts limit the score. A substantial exact OCR text match (ignoring whitespace)
+is strong positive evidence, while differing OCR or file checksums do not reduce it.
+Short or repetitive OCR is not used as evidence. Expand **Why?** to see the evidence and
+limitations. An amount match does not establish that both values have the same meaning.
+These scores are not probabilities or proof that documents are duplicates.
+
 **Analyze with AI** sends images of up to the first three pages of each document to the
-configured AI model provider. A likely duplicate verdict includes the model's estimated
-duplicate confidence when available; it is advisory, not proof of duplication. The result
+configured AI model provider. The model separately judges whether the supplied images
+appear identical, not just whether extracted fields agree; this is not a pixel-by-pixel
+check and does not cover pages not sent. Its duplicate verdict and confidence contribute
+to the overall score. The result
 is saved and shown again without re-running until either file changes or the analysis
 version changes; **Re-run** forces a new analysis. Values
 found on the page that are missing from a document are marked **Not saved** and can be
