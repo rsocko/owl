@@ -103,7 +103,7 @@ vi.mock('../lib/api', () => ({
     documentViews: { fieldSettings: vi.fn().mockResolvedValue({
       detail_default: [], detail_default_configured: false, detail_document_types: [],
     }) },
-    documentSources: { seriesContext: seriesContextMock, seriesSuggestions: seriesSuggestionsMock, confirmSeriesSuggestion: confirmSeriesSuggestionMock, recentSeriesDocuments: recentSeriesDocumentsMock, addSeriesMembers: addSeriesMembersMock, dismissSeriesSuggestion: vi.fn() },
+    documentSources: { seriesContext: seriesContextMock, seriesSuggestions: seriesSuggestionsMock, confirmSeriesSuggestion: confirmSeriesSuggestionMock, recentSeriesDocuments: recentSeriesDocumentsMock, addSeriesMembers: addSeriesMembersMock, dismissSeriesSuggestion: vi.fn(), seriesAssignments: vi.fn().mockResolvedValue([{ document_id: 1, is_member: true, legacy_period: null, confirmed: [], candidates: [], pending: [], dismissed_period_suggestions: [] }]) },
     coverage: { seriesPeriods: seriesPeriodsMock },
     intake: {
       documents: documentsMock,
@@ -1032,7 +1032,7 @@ describe('DocumentWorkspace inbox mode', () => {
     expect(screen.getByRole('status')).toHaveTextContent('Not analyzed');
   });
 
-  it('adds both documents to their suggested reviewed series, not a pairwise link', async () => {
+  it('finds an existing series member explicitly and adds both documents without a pairwise link', async () => {
     const series = { id: 'series-1', name: 'Monthly utility', document_ids: [7], source_correspondent_id: 1 };
     seriesPeriodsMock.mockResolvedValue([{
       id: 'oct', period_key: '2026-10', series_id: 'e1', series_name: 'Monthly utility',
@@ -1070,15 +1070,43 @@ describe('DocumentWorkspace inbox mode', () => {
 
     const suggestion = (await screen.findByText(/Possible series:/)).closest('.intake-series-suggestion') as HTMLElement;
     expect(suggestion).toHaveTextContent('Monthly utility');
-    expect(await within(suggestion).findByText(/May match 2026-10/)).toBeInTheDocument();
+    expect(await within(suggestion).findByText('Date suggestion')).toBeInTheDocument();
     expect(within(suggestion).queryByRole('radio')).not.toBeInTheDocument();
     const recent = await screen.findByLabelText('Recent series documents');
     expect(within(recent).getByRole('button', { name: /September utility statement/ })).toBeInTheDocument();
+    expect(screen.queryByLabelText('Relationship type for September utility statement')).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Find related' }));
+    fireEvent.change(screen.getByLabelText('Search Paperless documents'), { target: { value: 'September' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Search' }));
     await waitFor(() => expect(screen.getByLabelText('Recurring series for September utility statement')).toHaveValue('series-1'));
     fireEvent.click(screen.getByRole('button', { name: 'Add to series' }));
     await waitFor(() => expect(addSeriesMembersMock).toHaveBeenCalledWith('series-1', [1, 7]));
     expect(createRelationshipMock).not.toHaveBeenCalled();
     expect(await screen.findByRole('link', { name: 'Monthly utility' })).toHaveAttribute('href', '#/coverage/series/series-1');
+  });
+
+  it('removes a newly added series member from related suggestions immediately', async () => {
+    const series = { id: 'series-1', name: 'Monthly utility', document_ids: [], source_correspondent_id: 1 };
+    seriesContextMock.mockResolvedValue({ correspondent_id: 1, series: [series] });
+    addSeriesMembersMock.mockResolvedValue({ ...series, document_ids: [1, 7] });
+    relationshipCandidatesMock.mockResolvedValue({
+      candidates: [{
+        document: { id: 7, title: 'Unassigned statement', created: '2026-09-14', thumbnail_url: '/thumb/7', preview_url: '/preview/7' },
+        suggested: true,
+        recommendation: {
+          source_document_id: 1, target_document_id: 7, relationship_type: 'same_sequence',
+          confidence: 0.58, reason_codes: ['correspondent_match'], priority_adjustment: 0, priority_explanation: '',
+        },
+      }],
+    });
+    renderPage('/inbox?document=1&tab=related');
+    const type = await screen.findByLabelText('Relationship type for Unassigned statement');
+    fireEvent.keyDown(type, { key: 'ArrowDown', code: 'ArrowDown' });
+    fireEvent.click(screen.getByRole('option', { name: 'Add to recurring series' }));
+    fireEvent.change(screen.getByLabelText('Recurring series for Unassigned statement'), { target: { value: 'series-1' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Add to series' }));
+    await waitFor(() => expect(addSeriesMembersMock).toHaveBeenCalledWith('series-1', [1, 7]));
+    await waitFor(() => expect(screen.queryByLabelText('Relationship type for Unassigned statement')).not.toBeInTheDocument());
   });
 
   it('links an other related document without creating series membership', async () => {
@@ -1190,7 +1218,9 @@ describe('DocumentWorkspace inbox mode', () => {
       })),
     });
     renderPage('/inbox?document=1&tab=related');
-    await screen.findByLabelText('Relationship type for Statement 8');
+    await screen.findByText('No suggestions found. Use Find related to search Paperless.');
+    expect(screen.queryByLabelText('Relationship type for Statement 7')).not.toBeInTheDocument();
+    expect(screen.queryByLabelText('Relationship type for Statement 8')).not.toBeInTheDocument();
     expect(screen.queryByText(/Possible series:/)).not.toBeInTheDocument();
     expect(recentSeriesDocumentsMock).not.toHaveBeenCalled();
   });
@@ -1211,6 +1241,9 @@ describe('DocumentWorkspace inbox mode', () => {
       }],
     });
     renderPage('/inbox?document=1&tab=related');
+    fireEvent.click(await screen.findByRole('button', { name: 'Find related' }));
+    fireEvent.change(screen.getByLabelText('Search Paperless documents'), { target: { value: 'Invoice copy' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Search' }));
     expect(await screen.findByLabelText('Relationship type for Invoice copy')).toHaveValue('');
     fireEvent.click(await screen.findByText('Choose another series'));
     await screen.findByRole('link', { name: 'Open correspondent workspace' });
@@ -1236,6 +1269,9 @@ describe('DocumentWorkspace inbox mode', () => {
     });
     addSeriesMembersMock.mockRejectedValue(new Error('A selected document already belongs to another reviewed series.'));
     renderPage('/inbox?document=1&tab=related');
+    fireEvent.click(await screen.findByRole('button', { name: 'Find related' }));
+    fireEvent.change(screen.getByLabelText('Search Paperless documents'), { target: { value: 'September' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Search' }));
     fireEvent.click(await screen.findByRole('button', { name: 'Add to series' }));
     expect(await screen.findByText(/already belongs to another reviewed series/)).toBeInTheDocument();
     expect(createRelationshipMock).not.toHaveBeenCalled();

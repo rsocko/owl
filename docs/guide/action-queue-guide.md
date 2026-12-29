@@ -166,8 +166,10 @@ using their existing date. The new end field is provisioned alongside existing
 medical metadata, subject to the same projection safeguards.
 
 Use **Add to recurring series** to add the current document and a candidate to a
-reviewed series in Sources. A series already containing either document is suggested
-when unambiguous; review it before adding. The Related tab is also available for
+reviewed series in Sources. Documents already in a series for the current
+correspondent are omitted from **Suggested**; use **Find related** to find them
+when needed. A series already containing either document is suggested when
+unambiguous; review it before adding. The Related tab is also available for
 TODO-tagged documents without actions and for document-backed action and OCR
 items in Needs Review. Separately, **Recurring series**
 suggests matches for the current document using a matching masked account identifier
