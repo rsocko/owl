@@ -1915,7 +1915,9 @@ export default function DocumentSeriesDetail() {
       {settingsVisited ? <section id="series-panel-settings" role="tabpanel" aria-labelledby="series-tab-settings" className="series-embedded-settings"
         hidden={activeTab !== 'settings'}>
         <Link to={`/coverage/series/${encodeURIComponent(series.id)}/settings`}>Open standalone settings</Link>
-        <SeriesSettingsPanel seriesId={series.id} embedded onSeriesChanged={updateSavedSeries} />
+        <SeriesSettingsPanel seriesId={series.id} embedded onSeriesChanged={updateSavedSeries}
+          initialSeries={series}
+          documentHistory={{ documents: documentsLoading || documentsError ? [] : documents, loading: documentsLoading, unavailable: Boolean(documentsError) }} />
         <div className="series-delete-entry">
           <h2>Delete this series</h2>
           <p>Preview all stored members and related records before deleting. Paperless documents are never deleted.</p>
