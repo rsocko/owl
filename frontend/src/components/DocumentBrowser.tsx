@@ -290,6 +290,8 @@ export default function DocumentBrowser({ viewMetadata = {} }: { viewMetadata?: 
   const filter = viewSearch.trim().toLocaleLowerCase();
   const view = catalog?.views.find((item) => String(item.id) === selectedView);
   const requestQuery = params.toString();
+  const documentQuery = new URLSearchParams(requestQuery);
+  documentQuery.set('browse_context', '1');
   const currentQuery = useRef(requestQuery);
   currentQuery.current = requestQuery;
   const detailDirtyRef = useRef(detailDirty);
@@ -1295,11 +1297,11 @@ export default function DocumentBrowser({ viewMetadata = {} }: { viewMetadata?: 
                 <input type="checkbox" aria-label={`Select ${document.title}`} checked={selectedDocumentIds.has(document.id)}
                   disabled={bulkDisabled} onChange={(event) => setDocumentSelection(document.id, event.target.checked)} />
               </label>
-              <DocumentThumbnail document={document} target={`/document-views/${document.id}${requestQuery ? `?${requestQuery}` : ''}`}
+              <DocumentThumbnail document={document} target={`/document-views/${document.id}?${documentQuery.toString()}`}
                 selectionCount={selectedDocumentIds.size} selected={selectedDocumentIds.has(document.id)} disabled={bulkDisabled}
                 onToggle={() => setDocumentSelection(document.id, !selectedDocumentIds.has(document.id))} />
               <div className="browser-document-body">
-                <Link className="browser-document-title" to={`/document-views/${document.id}${requestQuery ? `?${requestQuery}` : ''}`}>{document.title}</Link>
+                <Link className="browser-document-title" to={`/document-views/${document.id}?${documentQuery.toString()}`}>{document.title}</Link>
                 {attention.includes(document.id) ? <p className="browser-attention">Needs attention · Open OWL action</p> : null}
                 {ocrIndicators.attention.has(document.id) ? <p className="browser-attention">OCR needs review</p> : null}
                 <p>{document.created || 'Date not set'}{document.document_type ? ` · ${names.types.get(document.document_type) || `Type #${document.document_type}`}` : ''}</p>

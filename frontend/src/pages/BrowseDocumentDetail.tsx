@@ -92,6 +92,12 @@ export function BrowseDocument({ documentId, embedded = false, onDirtyChange, na
   dirtyRef.current = dirty;
   const search = location.search;
   const browseParams = new URLSearchParams(search);
+  const hasBrowseContext = browseParams.get('browse_context') === '1'
+    || ['saved_view', 'search', 'correspondent', 'series', 'document_type', 'tag', 'ordering', 'page', 'page_size']
+      .some((key) => browseParams.has(key));
+  browseParams.delete('browse_context');
+  const browseQuery = browseParams.toString();
+  const browseHref = `/document-views${browseQuery ? `?${browseQuery}` : ''}`;
   const pageNumber = Number(browseParams.get('page') || 1);
   const index = browsePage?.results.findIndex((item) => item.id === documentId) ?? -1;
   const ocr = useOcrSummary(documentId);
@@ -105,18 +111,20 @@ export function BrowseDocument({ documentId, embedded = false, onDirtyChange, na
     let current = true;
     setBrowsePage(null);
     setNavigationError(null);
-    endpoints.documentViews.browseDocuments(search.replace(/^\?/, ''))
+    endpoints.documentViews.browseDocuments(browseQuery)
       .then((response) => {
         if (!current) return;
         const result = response as BrowsePage;
         setBrowsePage(result);
-        if (!result.results.some((item) => item.id === documentId)) {
+        if (hasBrowseContext && !result.results.some((item) => item.id === documentId)) {
           setNavigationError({ kind: 'missing' });
         }
       })
-      .catch((reason: unknown) => { if (current) setNavigationError({ kind: 'failed', message: errorMessage(reason) }); });
+      .catch((reason: unknown) => {
+        if (current) setNavigationError({ kind: 'failed', message: errorMessage(reason) });
+      });
     return () => { current = false; };
-  }, [documentId, embedded, search, navigationRevision]);
+  }, [documentId, embedded, browseQuery, hasBrowseContext, navigationRevision]);
   useEffect(() => {
     onDirtyChange?.(detailsDirty || actionDirty || noteDirty || busy);
   }, [detailsDirty, actionDirty, noteDirty, busy, onDirtyChange]);
@@ -196,7 +204,9 @@ export function BrowseDocument({ documentId, embedded = false, onDirtyChange, na
     setNavigationBusy(true);
     setNavigationError(null);
     try {
-      const result = await endpoints.documentViews.browseDocuments(params.toString()) as BrowsePage;
+      const requestParams = new URLSearchParams(params);
+      requestParams.delete('browse_context');
+      const result = await endpoints.documentViews.browseDocuments(requestParams.toString()) as BrowsePage;
       const target = direction === -1 ? result.results.at(-1) : result.results[0];
       if (!target) {
         if (active.current) setNavigationError({ kind: 'empty-page' });
@@ -213,12 +223,14 @@ export function BrowseDocument({ documentId, embedded = false, onDirtyChange, na
       if (active.current) setNavigationBusy(false);
     }
   };
-  const controls = embedded ? navigation : {
+  const browseControls = {
     previous: index >= 0 && (index > 0 || pageNumber > 1),
     next: index >= 0 && (index < (browsePage?.results.length ?? 0) - 1 || Boolean(browsePage?.next_page)),
     onPrevious: () => void moveDocument(-1),
     onNext: () => void moveDocument(1),
   };
+  const availableControls = embedded ? navigation : hasBrowseContext ? browseControls : undefined;
+  const controls = availableControls && (availableControls.previous || availableControls.next) ? availableControls : undefined;
   const nextControl = useRef(controls);
   nextControl.current = controls;
   useEffect(() => {
@@ -266,7 +278,7 @@ export function BrowseDocument({ documentId, embedded = false, onDirtyChange, na
       document={{
         id: documentId,
         title: core.document.title,
-        context: <>{!embedded ? <Link className="browser-back" to={`/document-views${location.search}`}>Back to documents</Link> : null}<span>Document #{documentId}</span></>,
+        context: <>{!embedded ? <Link className="browser-back" to={browseHref}>Back to documents</Link> : null}<span>Document #{documentId}</span></>,
         date: core.document.created || 'Not set',
         correspondent: correspondent ? <Link to={`/correspondents-home/${correspondent.id}`}>{correspondent.name}</Link> : 'Not set',
         documentType: documentType?.name || 'Not set',
@@ -287,25 +299,24 @@ export function BrowseDocument({ documentId, embedded = false, onDirtyChange, na
       }}
       onTabChange={changeTab}
       previewUrl={`${core.preview_url || endpoints.documents.previewUrl(documentId)}#page=1&view=FitH`}
-      headerActions={controls || core.paperless_url ? <>
-        {controls ? <div className="browser-detail-navigation">
-          <nav aria-label="Document navigation" className="browser-detail-navigation-controls">
+      headerActions={controls || navigationError || core.paperless_url ? <>
+        {controls || navigationError ? <div className="browser-detail-navigation">
+          {controls ? <nav aria-label="Document navigation" className="browser-detail-navigation-controls">
             <button type="button" className="btn browser-detail-navigation-button" aria-label="Previous document" title="Previous document" disabled={dirty || navigationBusy || !controls.previous} onClick={controls.onPrevious}><ChevronLeft size={18} aria-hidden="true" /></button>
             <button type="button" className="btn browser-detail-navigation-button" aria-label="Next document" title="Next document" disabled={dirty || navigationBusy || !controls.next} onClick={controls.onNext}><ChevronRight size={18} aria-hidden="true" /></button>
-          </nav>
-          {navigationError ? <div role="alert" className="browser-detail-navigation-warning">
-            <TriangleAlert size={16} aria-hidden="true" />
+          </nav> : null}
+          {navigationError ? <div role={navigationError.kind === 'failed' ? 'alert' : 'status'} className={`browser-detail-navigation-${navigationError.kind === 'failed' ? 'warning' : 'notice'}`}>
+            {navigationError.kind === 'failed' ? <TriangleAlert size={16} aria-hidden="true" /> : null}
             <div>
-              <strong>Navigation unavailable.</strong>{' '}
               {navigationError.kind !== 'failed' ? <>
                 {navigationError.kind === 'missing' ? 'This document is no longer on this results page.' : 'The adjacent results page is empty.'}{' '}
-                <Link to={`/document-views${location.search}`}>Back to documents</Link>
+                <Link to={browseHref}>Back to documents</Link>
               </> : <>
-                {navigationError.message}{' '}
+                {hasBrowseContext ? 'Navigation unavailable' : 'Document fields unavailable'}: {navigationError.message}{' '}
                 <button type="button" onClick={() => {
                   if (navigationError.direction) void moveDocument(navigationError.direction);
                   else setNavigationRevision((value) => value + 1);
-                }}>Retry navigation</button>
+                }}>{hasBrowseContext ? 'Retry navigation' : 'Retry'}</button>
               </>}
             </div>
           </div> : null}

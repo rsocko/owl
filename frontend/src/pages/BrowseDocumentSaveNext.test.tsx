@@ -90,7 +90,7 @@ describe('document save and next navigation', () => {
     const router = createMemoryRouter([{
       path: '/', element: <WorkspaceNavigationProvider><Outlet /></WorkspaceNavigationProvider>,
       children: [{ path: 'document-views/:documentId', element: <BrowseDocumentDetail /> }],
-    }], { initialEntries: ['/document-views/42'] });
+    }], { initialEntries: ['/document-views/42?browse_context=1'] });
     render(<RouterProvider router={router} />);
     fireEvent.click(await screen.findByRole('button', { name: 'Edit Title: Document 42' }));
     fireEvent.change(screen.getByLabelText('Title'), { target: { value: 'Saved title' } });
