@@ -2975,10 +2975,13 @@ async def correspondent_common_tags(
                     _raise_paperless_error(exc, "loading correspondent tag history")
             finally:
                 await client.aclose()
-            entry = (time.monotonic(), [
-                (doc.get("id"), doc.get("document_type"), doc.get("tags") or [])
-                for doc in documents
-            ])
+            entry = (
+                time.monotonic(),
+                [
+                    (doc.get("id"), doc.get("document_type"), doc.get("tags") or [])
+                    for doc in documents
+                ],
+            )
             if len(cache) >= 128 and correspondent_id not in cache:
                 del cache[min(cache, key=lambda key: cache[key][0])]
             cache[correspondent_id] = entry
@@ -2993,10 +2996,11 @@ async def correspondent_common_tags(
         if document_type_id is not None and doc_type == document_type_id:
             same_type.update(tag_ids)
     ranked = sorted(general, key=lambda tag: (-same_type[tag], -general[tag], tag))
-    return {"tags": [
-        {"id": tag, "same_type_count": same_type[tag], "count": general[tag]}
-        for tag in ranked
-    ]}
+    return {
+        "tags": [
+            {"id": tag, "same_type_count": same_type[tag], "count": general[tag]} for tag in ranked
+        ]
+    }
 
 
 @router.get("/documents/{document_id}/actions")

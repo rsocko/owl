@@ -63,7 +63,9 @@ def test_correspondent_common_tags_cache_and_rank_by_draft_type(client, mock_pap
         {"id": 3, "same_type_count": 1, "count": 2},
         {"id": 4, "same_type_count": 0, "count": 1},
     ]
-    second = client.get("/api/intake/correspondents/1/common-tags?document_id=43&document_type_id=3")
+    second = client.get(
+        "/api/intake/correspondents/1/common-tags?document_id=43&document_type_id=3"
+    )
     assert second.status_code == 200
     assert second.json()["tags"][0] == {"id": 3, "same_type_count": 1, "count": 1}
     mock_paperless.list_documents.assert_awaited_once_with(
