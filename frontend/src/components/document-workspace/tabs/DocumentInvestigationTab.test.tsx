@@ -111,7 +111,8 @@ describe('DocumentInvestigationTab', () => {
     fireEvent.click(screen.getByLabelText(/I agree to send follow-up questions/));
     fireEvent.click(screen.getByRole('button', { name: 'Send follow-up' }));
     expect(await screen.findByText('Follow-up answer')).toBeInTheDocument();
-    expect(screen.getByText('What changed?')).toBeInTheDocument();
+    expect(screen.getByText('What changed?', { selector: 'p' })).toBeInTheDocument();
+    await waitFor(() => expect(screen.getByRole('textbox', { name: 'Ask a follow-up' })).toHaveValue(''));
     expect(screen.getByText('First answer')).toBeInTheDocument();
     expect(mocks.post).toHaveBeenCalledWith('/api/investigations/original/follow-ups', {
       question: 'What changed?', history: [{ question: 'Original question', answer: 'First answer' }],
