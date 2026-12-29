@@ -21,7 +21,7 @@ import { documentDatePeriod } from '../lib/documentDatePeriod';
 import { documentDateRange } from '../lib/seriesDocumentDates';
 import { suggestCoveredPeriod } from '../lib/coveredPeriod';
 import { useOcrIndicators } from '../hooks/useOcrIndicators';
-import { DEFAULT_SERIES_DOCUMENT_QUERY, formatDate, humanize, matchesSeriesDocumentAssignmentFilter, seriesScheduleViews, type AcquisitionSource, type CoveragePeriodReview, type DocumentSeries, type SeriesBrowseDocument, type SeriesBrowsePage, type SeriesCoveredDateStatusItem, type SeriesDeletionPreview, type SeriesDocumentAssignment, type SourceDocument } from '../lib/documentSources';
+import { DEFAULT_SERIES_DOCUMENT_QUERY, formatDate, humanize, matchesSeriesDocumentAssignmentFilter, seriesScheduleViews, type SeriesAcquisition, type CoveragePeriodReview, type DocumentSeries, type SeriesBrowseDocument, type SeriesBrowsePage, type SeriesCoveredDateStatusItem, type SeriesDeletionPreview, type SeriesDocumentAssignment, type SourceDocument } from '../lib/documentSources';
 import '../styles/document-coverage.css';
 import '../styles/document-workspace-inbox.css';
 
@@ -111,7 +111,7 @@ function periodNeedsReview(period: CoveragePeriodReview) {
     || period.confirmation_review_required === true || periodDocumentIds(period).length > 1;
 }
 
-function periodStatusLabel(period: CoveragePeriodReview, migrationReviewRequired: boolean, acquisitionSource: AcquisitionSource | null) {
+function periodStatusLabel(period: CoveragePeriodReview, migrationReviewRequired: boolean, acquisitionSource: SeriesAcquisition | null) {
   if (migrationReviewRequired) return 'Unmonitored';
   if (period.state === 'fulfilled') return 'Received';
   if (period.state === 'fulfilled_late') return 'Received late';
@@ -290,7 +290,7 @@ function PeriodDetailsDialog({
   period: CoveragePeriodReview;
   seriesName: string;
   migrationReviewRequired: boolean;
-  acquisitionSource: AcquisitionSource | null;
+  acquisitionSource: SeriesAcquisition | null;
   documents: SourceDocument[];
   documentsLoading: boolean;
   documentsFailed: boolean;
@@ -553,9 +553,6 @@ export default function DocumentSeriesDetail() {
   const [periodLinkLoading, setPeriodLinkLoading] = useState(false);
   const [periodLinkError, setPeriodLinkError] = useState<string | null>(null);
   const [periodLinkRevision, setPeriodLinkRevision] = useState(0);
-  const [acquisitionSource, setAcquisitionSource] = useState<AcquisitionSource | null>(null);
-  const [acquisitionSourceError, setAcquisitionSourceError] = useState<string | null>(null);
-  const [acquisitionSourceRevision, setAcquisitionSourceRevision] = useState(0);
   const [assignments, setAssignments] = useState<SeriesDocumentAssignment[] | null>(null);
   const [coveredDateStatus, setCoveredDateStatus] = useState<Record<number, SeriesCoveredDateStatusItem>>({});
   const [coveredDateStatusError, setCoveredDateStatusError] = useState<string | null>(null);
@@ -1042,24 +1039,7 @@ export default function DocumentSeriesDetail() {
     const timeout = window.setTimeout(() => setCoveredDateStatusPollRevision((value) => value + 1), 5000);
     return () => window.clearTimeout(timeout);
   }, [pendingCoveredDateIdsKey, coveredDateStatusPollRevision]);
-  useEffect(() => {
-    let active = true;
-    const sourceId = series?.schedule?.acquisition_source_id;
-    setAcquisitionSource(null);
-    setAcquisitionSourceError(null);
-    if (!sourceId) return () => { active = false; };
-    void endpoints.documentSources.acquisitionSources().then((sources) => {
-      if (!active) return;
-      const source = (sources as AcquisitionSource[]).find((item) => item.id === sourceId) ?? null;
-      setAcquisitionSource(source);
-      if (!source) setAcquisitionSourceError('The configured acquisition method is unavailable; showing the general receipt-window status.');
-    }).catch((reason: unknown) => {
-      if (active) setAcquisitionSourceError(reason instanceof Error
-        ? `The acquisition method could not be loaded: ${reason.message}. Showing the general receipt-window status.`
-        : 'The acquisition method could not be loaded. Showing the general receipt-window status.');
-    });
-    return () => { active = false; };
-  }, [series?.schedule?.acquisition_source_id, acquisitionSourceRevision]);
+  const acquisitionSource = series?.schedule?.acquisition ?? null;
 
   const otherSeries = useMemo(() => allSeries.filter((item) => item.id !== seriesId && item.source_correspondent_id === series?.source_correspondent_id), [allSeries, series, seriesId]);
   const detailDocuments = useMemo(() => {
@@ -1675,7 +1655,7 @@ export default function DocumentSeriesDetail() {
           {indicatorError ? <p role="alert">Action indicators unavailable: {indicatorError} <Button size="sm" onClick={() => setIndicatorRevision((value) => value + 1)}>Retry</Button></p> : null}
           {titleIndicatorError ? <p role="alert">Title indicators unavailable: {titleIndicatorError} <Button size="sm" onClick={() => setIndicatorRevision((value) => value + 1)}>Retry</Button></p> : null}
           {ocrIndicators.error ? <p role="alert">OCR indicators unavailable. <Button size="sm" onClick={ocrIndicators.retry}>Retry</Button></p> : null}
-          {acquisitionSourceError ? <p role="alert">{acquisitionSourceError} <Button onClick={() => setAcquisitionSourceRevision((value) => value + 1)}>Retry acquisition method</Button></p> : null}
+          {series.schedule?.acquisition_source_id && !acquisitionSource ? <p role="alert">The previous acquisition method is unavailable; showing the general receipt-window status. Review acquisition settings.</p> : null}
           {periodError ? <p role="alert">Coverage unavailable: {periodError} <Button onClick={() => {
             setPeriodError(null);
             setPeriodErrorWindowOffset(null);

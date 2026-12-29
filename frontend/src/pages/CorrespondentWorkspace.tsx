@@ -24,7 +24,7 @@ import LoadingSkeleton from '../components/LoadingSkeleton';
 import { Button } from '../components/ui';
 import { endpoints } from '../lib/api';
 import { stateLabel } from '../lib/coverageReview';
-import { formatDate, humanize, matchingAlgorithms, type AcquisitionSource, type ActivityBill, type CorrespondentActivity as Activity, type CorrespondentDesk, type CoverageOccurrence, type DocumentSource, type ExternalSignal, type PaperlessCorrespondentSettings, type SeriesAnalysisResult, type SourceDocument } from '../lib/documentSources';
+import { formatDate, humanize, matchingAlgorithms, type ActivityBill, type CorrespondentActivity as Activity, type CorrespondentDesk, type CoverageOccurrence, type DocumentSource, type ExternalSignal, type PaperlessCorrespondentSettings, type SeriesAnalysisResult, type SourceDocument } from '../lib/documentSources';
 import { isActionable, needsScheduleReview, scheduleLink, scheduleMonitoringEligible, useCorrespondentData } from '../lib/correspondentWorkspace';
 import { accountSeriesSetupTarget, relationshipContext, relationshipLabel, relationshipTarget } from '../lib/tyrionRelationships';
 import { Status } from './Correspondents';
@@ -123,7 +123,7 @@ export default function CorrespondentWorkspace() {
   const { defaultCurrency } = useCurrencySettings();
   const [view, setView] = useState<keyof typeof viewLabels>('desk');
   const [showAmounts, setShowAmounts] = useState(true);
-  const [deskState, setDeskState] = useState<{ sourceId: number; desk: CorrespondentDesk | null; excluded: number[]; acquisitionSources: AcquisitionSource[]; error: boolean } | null>(null);
+  const [deskState, setDeskState] = useState<{ sourceId: number; desk: CorrespondentDesk | null; excluded: number[]; error: boolean } | null>(null);
   const [deskRevision, setDeskRevision] = useState(0);
   const [activityRefresh, setActivityRefresh] = useState(0);
   const [looseFilter, setLooseFilter] = useState<LooseFilter>('all');
@@ -174,14 +174,12 @@ export default function CorrespondentWorkspace() {
     void Promise.allSettled([
       endpoints.correspondentDesk.get(loadedSourceId),
       endpoints.correspondentDesk.exclusions(loadedSourceId),
-      endpoints.documentSources.acquisitionSources(),
-    ]).then(([desk, exclusions, acquisition]) => {
+    ]).then(([desk, exclusions]) => {
       if (!active) return;
       setDeskState({
         sourceId: loadedSourceId,
         desk: desk.status === 'fulfilled' ? desk.value ?? null : null,
         excluded: exclusions.status === 'fulfilled' ? (exclusions.value ?? []).map((item) => item.document_id) : [],
-        acquisitionSources: acquisition.status === 'fulfilled' ? (acquisition.value as AcquisitionSource[] | undefined) ?? [] : [],
         error: desk.status === 'rejected',
       });
     });
@@ -365,7 +363,6 @@ export default function CorrespondentWorkspace() {
   const currentAnalysis = analysisState?.sourceId === sourceId ? analysisState : null;
   const seriesSuggestions = currentAnalysis?.result?.suggestions ?? [];
   const currentDesk = deskState?.sourceId === sourceId ? deskState : null;
-  const acquisitionSources = currentDesk?.acquisitionSources ?? [];
   const documentMap = new Map(currentDocuments.map((document) => [document.id, document]));
   const memberIds = new Set(series.flatMap((item) => item.document_ids));
   const receiptIds = new Set(bills.flatMap((bill) => bill.receipt_document_ids));
@@ -374,7 +371,7 @@ export default function CorrespondentWorkspace() {
   const excludedIds = new Set(currentDesk?.excluded ?? []);
   const unmatchedReceipts = looseDocuments.filter((document) => isReceipt(document) && !standaloneIds.has(document.id) && !excludedIds.has(document.id));
   const deskContext: DeskContext = {
-    documents: documentMap, bills, activity, desk: currentDesk?.desk ?? null, defaultCurrency, showAmounts, justPaid, acquisitionSources,
+    documents: documentMap, bills, activity, desk: currentDesk?.desk ?? null, defaultCurrency, showAmounts, justPaid,
     onPreview: setPreview,
     onFocusTodo: (itemId) => {
       const payment = itemId.replace(/^action:/, 'payment:');
@@ -399,13 +396,15 @@ export default function CorrespondentWorkspace() {
     const title = linked?.name ?? item.series_name;
     const context = [linked && linked.name !== item.series_name ? item.series_name : null, item.period_key, item.pending_document_id != null ? `Pending proposal: Paperless #${item.pending_document_id}` : null].filter(Boolean).join(' · ');
     const acquisition = item.state === 'due_soon' && item.pending_document_id == null
-      ? acquisitionSources.find((entry) => entry.id === linked?.schedule?.acquisition_source_id) : undefined;
+      ? linked?.schedule?.acquisition : undefined;
     return <div key={item.id}><div className="correspondent-attention-line correspondent-attention-compact">
       <div className="correspondent-attention-copy"><strong>{title}</strong><small>{context}</small></div>
       <div className="correspondent-attention-end"><span className={`correspondents-status ${item.state}`}>{stateLabel(item.state)}</span><Link to={occurrenceLink(item)} aria-label={`Inspect coverage: ${title} · ${context}`}>Inspect coverage</Link></div>
     </div>
       {acquisition ? <details className="desk-get"><summary>{statementDirective(acquisition)}</summary>
-        <p>{acquisition.instructions || 'No retrieval instructions are recorded for this source.'}</p>
+        {acquisition.instructions ? <p>{acquisition.instructions}</p> : null}
+        {linked?.schedule?.acquisition_notes ? <p>{linked.schedule.acquisition_notes}</p>
+          : !acquisition.instructions ? <p>No retrieval instructions are recorded for this series.</p> : null}
         {acquisition.portal_url && /^https?:\/\//i.test(acquisition.portal_url) ? <p><a href={acquisition.portal_url} target="_blank" rel="noreferrer">Open the provider site</a></p> : null}
         <p>OWL does not download it for you. File the statement in Paperless, then review this period.</p>
       </details> : null}

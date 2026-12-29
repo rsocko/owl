@@ -355,6 +355,7 @@ export interface DocumentExpectation {
     on_add?: 'review' | 'automatic';
     queue_enabled?: boolean;
   } | null;
+  acquisition?: SeriesAcquisition | null;
   acquisition_source_id?: string | null;
   acquisition_notes?: string | null;
   evidence: {
@@ -458,6 +459,8 @@ export interface AcquisitionSource {
   instructions?: string | null;
   portal_url?: string | null;
 }
+
+export type SeriesAcquisition = Pick<AcquisitionSource, 'channel' | 'delivery_mode' | 'instructions' | 'portal_url'>;
 
 export interface CoverageOccurrence {
   id: string;

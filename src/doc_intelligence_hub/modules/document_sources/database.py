@@ -842,9 +842,53 @@ class SourceDatabase:
             if row is not None and row["version"] < SOURCE_SCHEMA_VERSION:
                 self._migrate_series_policy_into_series(self._connection)
             self._migrate_statement_expectations_into_series(self._connection)
-            self._create_series_schedule_view(self._connection)
+            self._snapshot_acquisition_sources(self._connection)
+            columns = {
+                item["name"]
+                for item in self._connection.execute("PRAGMA table_info(source_expectations)")
+            }
+            if columns and "acquisition_json" not in columns:
+                with self._connection:
+                    self._connection.execute("BEGIN IMMEDIATE")
+                    columns = {
+                        item["name"]
+                        for item in self._connection.execute(
+                            "PRAGMA table_info(source_expectations)"
+                        )
+                    }
+                    if "acquisition_json" not in columns:
+                        self._connection.execute("DROP VIEW source_expectations")
+                    self._create_series_schedule_view(self._connection)
+            else:
+                self._create_series_schedule_view(self._connection)
             self._create_document_expectations_compatibility_view(self._connection)
         return self._connection
+
+    @staticmethod
+    def _snapshot_acquisition_sources(conn: sqlite3.Connection) -> None:
+        if not conn.execute(
+            "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'acquisition_sources'"
+        ).fetchone():
+            return
+        with conn:
+            conn.execute(
+                """UPDATE document_series_v2 AS series
+                   SET schedule_json = json_set(schedule_json, '$.acquisition', json((
+                       SELECT json_object('channel', source.channel,
+                           'delivery_mode', source.delivery_mode,
+                           'instructions', source.instructions, 'portal_url', source.portal_url)
+                       FROM acquisition_sources AS source
+                       WHERE source.deployment_id = series.deployment_id
+                         AND source.id = json_extract(series.schedule_json, '$.acquisition_source_id')
+                   )))
+                   WHERE json_extract(schedule_json, '$.acquisition_source_id') IS NOT NULL
+                     AND json_extract(schedule_json, '$.acquisition') IS NULL
+                     AND EXISTS (
+                       SELECT 1 FROM acquisition_sources AS source
+                       WHERE source.deployment_id = series.deployment_id
+                         AND source.id = json_extract(series.schedule_json, '$.acquisition_source_id')
+                     )"""
+            )
 
     @staticmethod
     def _migrate_source_dispositions(conn: sqlite3.Connection) -> None:
@@ -921,6 +965,7 @@ class SourceDatabase:
                       json_extract(s.schedule_json, '$.metadata_policy') AS metadata_policy_json,
                       json_extract(s.schedule_json, '$.acquisition_source_id')
                           AS acquisition_source_id,
+                      json_extract(s.schedule_json, '$.acquisition') AS acquisition_json,
                       json_extract(s.schedule_json, '$.acquisition_notes') AS acquisition_notes,
                       json_extract(s.schedule_json, '$.created_at') AS created_at,
                       json_extract(s.schedule_json, '$.updated_at') AS updated_at
@@ -930,6 +975,11 @@ class SourceDatabase:
 
     @staticmethod
     def _create_document_expectations_compatibility_view(conn: sqlite3.Connection) -> None:
+        trigger = conn.execute(
+            "SELECT sql FROM sqlite_master WHERE type = 'trigger' AND name = 'document_expectations_update'"
+        ).fetchone()
+        if trigger and "'acquisition', json_extract(schedule_json" not in trigger["sql"]:
+            conn.execute("DROP TRIGGER document_expectations_update")
         conn.execute(
             """CREATE VIEW IF NOT EXISTS document_expectations AS
                SELECT s.id, s.deployment_id,
@@ -1143,6 +1193,7 @@ class SourceDatabase:
                             CASE WHEN NEW.title_convention_json IS NULL THEN NULL
                                  ELSE json(NEW.title_convention_json) END,
                         'metadata_policy', json(NEW.metadata_policy_json),
+                        'acquisition', json_extract(schedule_json, '$.acquisition'),
                         'acquisition_source_id', NEW.acquisition_source_id,
                         'acquisition_notes', NEW.acquisition_notes,
                         'created_at', NEW.created_at,
@@ -3561,6 +3612,7 @@ class SourceDatabase:
             if row["title_convention_json"]
             else None,
             "metadata_policy": json.loads(row["metadata_policy_json"]),
+            "acquisition": json.loads(row["acquisition_json"]) if row["acquisition_json"] else None,
             "acquisition_source_id": row["acquisition_source_id"],
             "acquisition_notes": row["acquisition_notes"],
             "created_at": row["created_at"],
@@ -3602,6 +3654,7 @@ class SourceDatabase:
                 mode="json",
                 exclude={"source_correspondent_id", "series_id", "kind"},
             )
+            self._copy_legacy_acquisition(schedule)
             schedule["created_at"] = now
             schedule["updated_at"] = now
             conn.execute(
@@ -4288,6 +4341,12 @@ class SourceDatabase:
             raise KeyError("document_expectation_not_found")
         data = {name: getattr(current, name) for name in DocumentExpectationPolicy.model_fields}
         data.update(update.model_dump(exclude_unset=True))
+        if (
+            "acquisition_source_id" in update.model_fields_set
+            and "acquisition" not in update.model_fields_set
+        ):
+            data["acquisition"] = None
+            self._copy_legacy_acquisition(data)
         validated = DocumentExpectationPolicy.model_validate(data)
         previous = DocumentExpectationPolicy.model_validate(
             {name: getattr(current, name) for name in DocumentExpectationPolicy.model_fields}
@@ -4305,8 +4364,11 @@ class SourceDatabase:
             raise ValueError("series belongs to a different document source")
         if series.kind != current.kind:
             raise ValueError("expectation kind must match its reviewed series")
-        if validated.acquisition_source_id and not self._acquisition_source_exists(
+        if (
             validated.acquisition_source_id
+            and validated.acquisition_source_id != current.acquisition_source_id
+            and validated.acquisition is None
+            and not self._acquisition_source_exists(validated.acquisition_source_id)
         ):
             raise KeyError("acquisition_source_not_found")
         with self.connect() as conn:
@@ -4378,6 +4440,22 @@ class SourceDatabase:
             ).fetchone()
             is not None
         )
+
+    def _copy_legacy_acquisition(self, schedule: dict[str, Any]) -> None:
+        source_id = schedule.get("acquisition_source_id")
+        if not source_id or schedule.get("acquisition") is not None:
+            return
+        row = (
+            self.connect()
+            .execute(
+                """SELECT channel, delivery_mode, instructions, portal_url
+               FROM acquisition_sources WHERE deployment_id = ? AND id = ?""",
+                (self.deployment_id, source_id),
+            )
+            .fetchone()
+        )
+        if row is not None:
+            schedule["acquisition"] = dict(row)
 
     def expectation_is_coverage_eligible(self, expectation_id: str) -> bool:
         expectation = self.get_expectation(expectation_id)

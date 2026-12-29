@@ -18,7 +18,7 @@ const first: SeriesSchedule = {
   cadence: { frequency: 'monthly', expected_day: 15, availability_delay_days: 4, grace_period_days: 9 },
   importance: 'important', monitoring_mode: 'presence', grace_period_days: 7,
   fulfillment_rule: { match_series: true, match_kind: true, match_calendar_period: true, required_tag_ids: [42], required_document_type_id: 12 },
-  acquisition_source_id: 'portal', acquisition_notes: 'Download securely',
+  acquisition: { channel: 'portal_manual', delivery_mode: 'pull', instructions: null, portal_url: null }, acquisition_notes: 'Download securely',
   evidence: { source: 'user', reason_codes: ['reviewed'], sample_size: 2 },
 };
 const second: SeriesSchedule = { ...first, cadence: { ...first.cadence!, frequency: 'annual' } };
@@ -741,6 +741,22 @@ describe('Series settings', () => {
     );
   });
 
+  it('saves acquisition details on this series without creating a shared source', async () => {
+    const acquisition = { channel: 'email_manual', delivery_mode: 'pull', instructions: null, portal_url: 'https://mail.example' };
+    vi.mocked(endpoints.documentSources.updateSeriesScheduleGuarded).mockResolvedValueOnce({
+      ...series, schedule: { ...first, acquisition },
+    });
+    renderPage();
+    await openSettingsSection('Acquisition & retrieval');
+    fireEvent.change(await screen.findByLabelText('How do you receive this document?'), { target: { value: 'email_manual' } });
+    fireEvent.change(screen.getByLabelText('Portal URL (optional)'), { target: { value: 'https://mail.example' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save this schedule' }));
+    await waitFor(() => expect(endpoints.documentSources.updateSeriesScheduleGuarded).toHaveBeenCalledWith(
+      'series-1', series.schedule_updated_at, { acquisition, acquisition_source_id: null },
+    ));
+    expect(endpoints.documentSources.createAcquisitionSource).not.toHaveBeenCalled();
+  });
+
   it('saves only the active subsection and preserves an invalid filing draft', async () => {
     vi.mocked(endpoints.documentSources.updateSeriesSchedule).mockResolvedValue({
       ...series, schedule: { ...first, status: 'dismissed' },
@@ -788,16 +804,15 @@ describe('Series settings', () => {
     expect(endpoints.documentSources.updateSeriesSchedule).toHaveBeenCalledWith('series-1', { acquisition_notes: 'Keep this retrieval note' });
   });
 
-  it('keeps an uncreated acquisition-source draft across a different subsection save', async () => {
+  it('keeps a series acquisition draft across a different subsection save', async () => {
     vi.mocked(endpoints.documentSources.updateSeriesSchedule).mockResolvedValue({
       ...series, schedule: { ...first, status: 'dismissed' },
     });
     renderPage();
     await openSettingsSection('Acquisition & retrieval');
-    fireEvent.click(await screen.findByRole('button', { name: 'Add acquisition source' }));
-    const url = screen.getByLabelText('Portal URL (optional)');
+    const url = await screen.findByLabelText('Portal URL (optional)');
     fireEvent.change(url, { target: { value: 'not a URL' } });
-    fireEvent.change(screen.getByLabelText('Source instructions (optional)'), { target: { value: 'Keep this uncreated' } });
+    fireEvent.change(screen.getByLabelText('Retrieval guidance'), { target: { value: 'Keep this draft' } });
     await openSettingsSection('Monitoring');
     fireEvent.change(screen.getByLabelText('Schedule status'), { target: { value: 'dismissed' } });
     fireEvent.click(screen.getByRole('button', { name: 'Save this schedule' }));
@@ -808,7 +823,7 @@ describe('Series settings', () => {
 
     await openSettingsSection('Acquisition & retrieval');
     expect(screen.getByLabelText('Portal URL (optional)')).toHaveValue('not a URL');
-    expect(screen.getByLabelText('Source instructions (optional)')).toHaveValue('Keep this uncreated');
+    expect(screen.getByLabelText('Retrieval guidance')).toHaveValue('Keep this draft');
   });
 
   it('shows a schedule conflict without losing the draft', async () => {

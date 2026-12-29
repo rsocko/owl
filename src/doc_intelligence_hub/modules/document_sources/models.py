@@ -17,10 +17,13 @@ from pydantic import (
 )
 
 from doc_intelligence_hub.modules.statements.correspondent_models import (
+    AcquisitionChannel,
+    AcquisitionSourceBase,
     AvailabilityWindow,
     Cadence,
     CalendarRule,
     CorrespondentAnalysisResult,
+    DeliveryMode,
     DocumentMetadataSnapshot,
     EscalationPolicy,
     ExpectationEvidence,
@@ -695,6 +698,18 @@ class SourceSeriesAnalysisResult(CorrespondentAnalysisResult):
     recent_limit: int | None = None
 
 
+class SeriesAcquisition(ContractModel):
+    channel: AcquisitionChannel
+    delivery_mode: DeliveryMode
+    instructions: str | None = Field(default=None, max_length=2000)
+    portal_url: str | None = Field(default=None, max_length=2048)
+
+    @field_validator("portal_url")
+    @classmethod
+    def validate_portal_url(cls, value: str | None) -> str | None:
+        return AcquisitionSourceBase.validate_safe_portal_url(value)
+
+
 class DocumentExpectationPolicy(ContractModel):
     expectation_mode: ExpectationMode
     status: ExpectationStatus = "suggested"
@@ -711,6 +726,7 @@ class DocumentExpectationPolicy(ContractModel):
     evidence: ExpectationEvidence
     title_convention: TitleConvention | None = None
     metadata_policy: MetadataPolicy = Field(default_factory=MetadataPolicy)
+    acquisition: SeriesAcquisition | None = None
     acquisition_source_id: str | None = None
     acquisition_notes: str | None = Field(default=None, max_length=4000)
 
@@ -767,6 +783,7 @@ class DocumentExpectationUpdate(ContractModel):
     evidence: ExpectationEvidence | None = None
     title_convention: TitleConvention | None = None
     metadata_policy: MetadataPolicy | None = None
+    acquisition: SeriesAcquisition | None = None
     acquisition_source_id: str | None = None
     acquisition_notes: str | None = Field(default=None, max_length=4000)
 

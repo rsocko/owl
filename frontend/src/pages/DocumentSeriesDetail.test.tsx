@@ -645,9 +645,8 @@ describe('DocumentSeriesDetail', () => {
     const acquisitionSource = source as { id: string; channel: string; delivery_mode: string } | null;
     mocks.series.mockResolvedValue([{
       ...original[0],
-      schedule: { status: 'confirmed', acquisition_source_id: acquisitionSource?.id },
+      schedule: { status: 'confirmed', acquisition: acquisitionSource },
     }, original[1]]);
-    if (acquisitionSource) mocks.acquisitionSources.mockResolvedValue([acquisitionSource]);
     mocks.periods.mockResolvedValue([
       { id: 'period-1', period_key: '2026-01', series_name: 'Monthly checking', due_start: '2026-01-01', due_end: '2026-01-31', state: 'due_soon', period_document_ids: [] },
     ]);
@@ -670,7 +669,7 @@ describe('DocumentSeriesDetail', () => {
     render(<MemoryRouter initialEntries={['/coverage/series/series-a']}><Routes>
       <Route path="/coverage/series/:seriesId" element={<DocumentSeriesDetail />} />
     </Routes></MemoryRouter>);
-    expect(await screen.findByRole('alert')).toHaveTextContent('The configured acquisition method is unavailable');
+    expect(await screen.findByRole('alert')).toHaveTextContent('The previous acquisition method is unavailable');
     expect(screen.getAllByText('In receipt window')).not.toHaveLength(0);
   });
 

@@ -73,7 +73,7 @@ describe('SeriesList', () => {
 
   it('shows member document dates and configured inventory details without suggesting continuous coverage', async () => {
     mocks.series.mockResolvedValue([
-      { id: 's1', source_correspondent_id: 1, name: 'Checking', kind: 'statement', document_ids: [1, 2], schedule: { status: 'confirmed', cadence: { frequency: 'monthly', start_date: '2000-01-01' }, acquisition_source_id: 'portal' } },
+      { id: 's1', source_correspondent_id: 1, name: 'Checking', kind: 'statement', document_ids: [1, 2], schedule: { status: 'confirmed', cadence: { frequency: 'monthly', start_date: '2000-01-01' }, acquisition: { channel: 'portal_manual', delivery_mode: 'pull' } } },
       { id: 's2', source_correspondent_id: 1, name: 'Irregular records', kind: 'record', document_ids: [], schedule: null },
     ]);
     mocks.documents.mockResolvedValue([
@@ -82,7 +82,7 @@ describe('SeriesList', () => {
     render(<MemoryRouter><SeriesList /></MemoryRouter>);
     const article = (await screen.findByRole('link', { name: 'Checking' })).closest('article')!;
     await waitFor(() => expect(article).toHaveTextContent('Document dates: May 2021 – Oct 2026'));
-    expect(article).toHaveTextContent('Monthly · Portal Manual · Pull');
+    expect(article).toHaveTextContent('Monthly · Portal Manual');
     expect(article.querySelector('.series-list-heading')).toContainElement(within(article).getByRole('link', { name: 'Harbor Bank' }));
     expect(screen.getByText(/not continuous coverage/)).toBeInTheDocument();
     expect(within(screen.getByRole('link', { name: 'Irregular records' }).closest('article')!).getByText(/No cadence.*No documents/)).toBeInTheDocument();
