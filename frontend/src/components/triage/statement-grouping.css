@@ -42,9 +42,9 @@
 .sg-btn:hover { opacity: 0.85; }
 .sg-btn:disabled { opacity: 0.5; cursor: not-allowed; }
 .sg-btn-split { background: #8b5cf6; color: #fff; }
-.sg-btn-merge { background: #3498db; color: #fff; }
+.sg-btn-merge { background: var(--action-fill); color: #fff; }
 .sg-btn-rename { background: transparent; color: var(--text, #1a1d2e); border: 1px solid var(--border, #e0e3ea); }
-.sg-btn-confirm { background: #2ecc71; color: #fff; margin-left: auto; }
+.sg-btn-confirm { background: var(--success-fill); color: #fff; margin-left: auto; }
 
 /* ── Anomaly Indicators ── */
 .sg-anomalies { display: flex; flex-wrap: wrap; gap: 8px; }

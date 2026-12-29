@@ -4,8 +4,8 @@ title: "OWL UI Design System Implementation Plan"
 
 # OWL UI design system implementation plan
 
-**Status:** Proposed rollout; the OWL wordmark is updated, but the broader
-implementation and audit are not complete.
+**Status:** Rollout in progress; the OWL wordmark and shared palette are updated,
+but the broader implementation and audit are not complete.
 The [design system](../../../DESIGN.md) is the target contract and current token
 inventory. The [product context](../../../PRODUCT.md) and
 [user journeys](use-case-catalog-and-user-journeys.md) govern user outcomes.
@@ -27,7 +27,7 @@ compare the existing marks and palettes and inspect illustrative target states.
   pairs remain subject to accessibility and visual review. For dark status text,
   favor the stronger current green and a red closer to the current CSS.
   The selected light review palette uses `#14804d` success, `#cb3b37` danger,
-  and `#d67600` warning. The user selected compact amber knowing that it fails
+  and `#d67600` warning, now reflected in the shared light theme. The user selected compact amber knowing that it fails
   contrast on white; record this as an accessibility nonconformance, not a
   claim of compliance, when planning adoption.
 - **Selected identity:** the compact winged owl with yellow-surround eyes,

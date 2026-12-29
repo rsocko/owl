@@ -807,11 +807,7 @@
 }
 
 .document-comparison-signal.possibly_same {
-  padding: .35rem .6rem;
-  border: 1px solid var(--warning);
-  border-radius: var(--radius-sm);
-  background: var(--warning-bg);
-  color: var(--text);
+  color: var(--warning);
 }
 
 .document-comparison-signal.possibly_same .document-comparison-pill {

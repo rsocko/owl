@@ -119,9 +119,9 @@
 }
 
 .doc-preview-actions .doc-action-primary {
-  background: var(--accent);
+  background: var(--action-fill);
   color: #fff;
-  border-color: var(--accent);
+  border-color: var(--action-fill);
 }
 
 .doc-preview-actions .doc-action-primary:hover {

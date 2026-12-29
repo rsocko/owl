@@ -137,7 +137,7 @@
 
 .sources-mode-switch button:last-child { border-right: 0; }
 .sources-mode-switch button:hover { background: var(--surface-hover); color: var(--text); }
-.sources-mode-switch button.active { background: var(--accent); color: white; }
+.sources-mode-switch button.active { background: var(--action-fill); color: white; }
 .sources-mode-switch span { margin-left: .15rem; font-size: .58rem; opacity: .85; }
 
 .sources-search-row {
@@ -189,7 +189,7 @@
   place-items: center;
   border: 2px solid var(--card);
   border-radius: 999px;
-  background: var(--accent);
+  background: var(--action-fill);
   color: white;
   font-size: .52rem;
   font-weight: 850;
@@ -534,7 +534,7 @@
 .source-decision .source-disposition-options input { position: absolute; width: 1px; height: 1px; min-height: 0; padding: 0; opacity: 0; pointer-events: none; }
 .source-disposition-options label:focus-within { outline: 2px solid var(--accent); outline-offset: 2px; }
 .source-disposition-options label > span { grid-row: 1 / 3; width: 1rem; height: 1rem; margin-top: .05rem; display: grid; place-items: center; border: 1px solid var(--border); border-radius: 50%; color: white; }
-.source-disposition-options label.active > span { border-color: var(--accent); background: var(--accent); }
+.source-disposition-options label.active > span { border-color: var(--action-fill); background: var(--action-fill); }
 .source-disposition-options label > span svg { width: .7rem; height: .7rem; stroke-width: 2.5; }
 .source-disposition-options strong { font-size: .68rem; }
 .source-disposition-options small { color: var(--text-muted); font-size: .58rem; line-height: 1.35; }
@@ -709,7 +709,7 @@
 .signal-resolution legend span { margin-left: .25rem; color: var(--text-muted); font-weight: 500; }
 .signal-resolution fieldset > p { margin: 0; color: var(--text-muted); font-size: .6rem; }
 .signal-check { padding: .35rem; display: flex; align-items: flex-start; gap: .45rem; color: var(--text); font-weight: 500; cursor: pointer; }
-.signal-check input { width: auto; min-height: 0; margin-top: .15rem; accent-color: var(--accent); }
+.signal-check input { width: auto; min-height: 0; margin-top: .15rem; accent-color: var(--action-fill); }
 .signal-check span { display: grid; gap: .08rem; }
 .signal-check strong { font-size: .65rem; }
 .signal-check small { color: var(--text-muted); font-size: .56rem; }
@@ -740,7 +740,7 @@
 .expectation-steps li button > span { width: 1.45rem; height: 1.45rem; display: grid; place-items: center; border: 1px solid var(--border); border-radius: 50%; background: var(--card); font-size: .56rem; z-index: 1; }
 .expectation-steps li button > span svg { width: .75rem; height: .75rem; }
 .expectation-steps li.active button { color: var(--text); }
-.expectation-steps li.active button > span { border-color: var(--accent); background: var(--accent); color: white; }
+.expectation-steps li.active button > span { border-color: var(--action-fill); background: var(--action-fill); color: white; }
 .expectation-steps li.complete button { color: var(--accent); }
 .expectation-steps li.complete button > span { border-color: var(--success); background: var(--success-bg); color: color-mix(in srgb, var(--success) 70%, var(--text)); }
 
@@ -790,7 +790,7 @@
 .expectation-choice-grid button:hover,
 .expectation-choice-grid button.active { border-color: var(--accent); background: var(--selected-bg); }
 .expectation-choice-grid button > span { grid-row: 1 / 3; width: 1rem; height: 1rem; display: grid; place-items: center; border: 1px solid var(--border); border-radius: 50%; }
-.expectation-choice-grid button.active > span { border-color: var(--accent); background: var(--accent); color: white; }
+.expectation-choice-grid button.active > span { border-color: var(--action-fill); background: var(--action-fill); color: white; }
 .expectation-choice-grid button span svg { width: .7rem; height: .7rem; }
 .expectation-choice-grid strong { font-size: .7rem; }
 .expectation-choice-grid small { color: var(--text-muted); font-size: .6rem; }
@@ -798,7 +798,7 @@
 .expectation-choice-row { width: fit-content; display: flex; border: 1px solid var(--border); border-radius: .5rem; overflow: hidden; }
 .expectation-choice-row button { min-height: 2.35rem; padding: .4rem .8rem; border: 0; border-right: 1px solid var(--border); background: var(--card); color: var(--text-muted); font-size: .68rem; font-weight: 750; cursor: pointer; }
 .expectation-choice-row button:last-child { border-right: 0; }
-.expectation-choice-row button.active { background: var(--accent); color: white; }
+.expectation-choice-row button.active { background: var(--action-fill); color: white; }
 .expectation-field-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: .7rem; }
 .expectation-field-grid label { display: grid; gap: .3rem; color: var(--text-muted); font-size: .6rem; font-weight: 750; }
 .expectation-step-panel details { border-top: 1px solid var(--border); padding-top: .8rem; }

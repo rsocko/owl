@@ -2,30 +2,31 @@
 name: OWL
 description: Evidence-led document intelligence and review workspace
 colors:
-  canvas-light: "#f5f6fa"
+  canvas-light: "#f3f5f9"
   surface-light: "#ffffff"
-  surface-hover-light: "#f8f9fc"
-  border-light: "#e0e3ea"
-  text-light: "#1a1d2e"
-  text-muted-light: "#6b7280"
-  action-light: "#3498db"
-  action-hover-light: "#2e86c1"
-  success-light: "#2ecc71"
-  warning-light: "#f39c12"
-  danger-light: "#e74c3c"
-  selected-light: "#eef6ff"
-  canvas-dark: "#0f1117"
-  surface-dark: "#1a1d27"
-  surface-hover-dark: "#222633"
-  border-dark: "#2a2e3b"
-  text-dark: "#e4e7ef"
-  text-muted-dark: "#8b92a8"
-  action-dark: "#4f8ff7"
-  action-hover-dark: "#6ba0f9"
+  surface-hover-light: "#f3f5f9"
+  border-light: "#cbd2de"
+  text-light: "#18263c"
+  text-muted-light: "#526179"
+  action-light: "#1f5fa9"
+  action-hover-light: "#174d89"
+  success-light: "#14804d"
+  warning-light: "#d67600"
+  danger-light: "#cb3b37"
+  selected-light: "#eaf2fe"
+  canvas-dark: "#111827"
+  surface-dark: "#1c2738"
+  surface-hover-dark: "#263347"
+  border-dark: "#46546a"
+  text-dark: "#eef3fb"
+  text-muted-dark: "#b2c0d3"
+  action-dark: "#a4c7ff"
+  action-hover-dark: "#c4dcff"
+  action-fill-dark: "#2866a8"
   success-dark: "#3dd68c"
   warning-dark: "#f5a623"
-  danger-dark: "#ef5350"
-  selected-dark: "#1e2a3d"
+  danger-dark: "#f67471"
+  selected-dark: "#263b58"
 typography:
   body:
     fontFamily: "-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif"
@@ -113,28 +114,31 @@ The selected light review palette uses `#14804d` green, `#cb3b37` red, and
 `#d67600` amber. The user selected the amber for compact text knowing it fails
 normal-text contrast on white (3.26:1): this is a known accessibility
 nonconformance, not a fully compliant exception. The selection is shown in the
-visual guide, not yet implemented in production.
+visual guide and implemented in production; tinted backgrounds need separate
+contrast checks.
 
 ### Current token inventory
 
 These are **current CSS values**, not an accessibility certification. Alpha
 backgrounds composite over their actual surface and must be checked there.
 `--purple` and `--pink` exist in both themes but are not general semantic
-status roles. `--selected-border` currently equals `--accent` in both themes.
+status roles. `--selected-border` equals `--accent` in both themes.
 
 | CSS role | Light | Dark | Intended use |
 | --- | --- | --- | --- |
-| `--bg` | `#f5f6fa` | `#0f1117` | Application canvas |
-| `--card` | `#ffffff` | `#1a1d27` | Content surface |
-| `--surface-hover` | `#f8f9fc` | `#222633` | Neutral hover or nested surface |
-| `--border` | `#e0e3ea` | `#2a2e3b` | Quiet separation, not automatically a compliant control boundary |
-| `--text` | `#1a1d2e` | `#e4e7ef` | Primary text |
-| `--text-muted` | `#6b7280` | `#8b92a8` | Secondary text where contrast permits |
-| `--accent`, `--accent-hover` | `#3498db`, `#2e86c1` | `#4f8ff7`, `#6ba0f9` | Action, selection and focus; split into accessible foreground/fill roles |
-| `--success`, `--warning`, `--danger` | `#2ecc71`, `#f39c12`, `#e74c3c` | `#3dd68c`, `#f5a623`, `#ef5350` | Status signals; split text, fill and background roles |
-| `--selected-bg` | `#eef6ff` | `#1e2a3d` | Selected surface, with a non-color cue |
-| `--success-bg`, `--warning-bg`, `--danger-bg` | Corresponding RGB at 15% | Corresponding RGB at 15% | Low-emphasis state backgrounds |
-| `--accent-bg`, `--muted-bg` | Accent and muted RGB at 12% | Accent at 15%, muted at 12% | Selected and subdued backgrounds |
+| `--bg` | `#f3f5f9` | `#111827` | Application canvas |
+| `--card` | `#ffffff` | `#1c2738` | Content surface |
+| `--surface-hover` | `#f3f5f9` | `#263347` | Neutral hover or nested surface |
+| `--border` | `#cbd2de` | `#46546a` | Quiet separation, not automatically a compliant control boundary |
+| `--text` | `#18263c` | `#eef3fb` | Primary text |
+| `--text-muted` | `#526179` | `#b2c0d3` | Secondary text where contrast permits |
+| `--accent`, `--accent-hover` | `#1f5fa9`, `#174d89` | `#a4c7ff`, `#c4dcff` | Action text, selection and focus |
+| `--action-fill`, `--action-fill-hover` | `#1f5fa9`, `#174d89` | `#2866a8`, `#20568f` | Solid actions with white text |
+| `--success`, `--warning`, `--danger` | `#14804d`, `#d67600`, `#cb3b37` | `#3dd68c`, `#f5a623`, `#f67471` | Status signals |
+| `--success-fill`, `--danger-fill` | `#14804d`, `#cb3b37` | `#14804d`, `#cb3b37` | Solid status buttons with white text |
+| `--selected-bg` | `#eaf2fe` | `#263b58` | Selected surface, with a non-color cue |
+| `--success-bg`, `--warning-bg`, `--danger-bg` | Corresponding RGB at 10%, 15%, 10% | Corresponding RGB at 15% | Low-emphasis state backgrounds |
+| `--accent-bg`, `--muted-bg` | Accent and muted RGB at 12% | Accent and muted RGB at 15% | Selected and subdued backgrounds |
 
 **The Signal Separation Rule.** Brand gold is confined to the identity mark or
 clearly decorative illustrations, not action controls, selected states,
@@ -152,15 +156,12 @@ Required control boundaries, state indicators, and focus indicators need 3:1
 against adjacent colors. Check composited colors, hover, selected, both themes,
 and overlays. Disabled controls remain legible, although WCAG exempts inactive
 controls from minimum contrast. Do not claim existing tokens comply globally:
-white against current light `--accent`, `--success`, and `--danger` is
-approximately 3.15:1, 2.10:1, and 3.82:1 respectively. Repair the underlying
-role pairs rather than darkening an entire palette without checking semantics.
+feature-specific colors and tinted role pairs still need an audit.
 
 Both themes are supported. [`useTheme`](frontend/src/hooks/useTheme.ts) uses a
 saved choice when present and otherwise follows the system preference; preserve
 the choice on return. Do not introduce a dark-only redesign or treat one theme
-as an afterthought. A navy/slate identity is a direction, not permission to
-change production values before the paired contrast and pilot checks in the plan.
+as an afterthought. Continue the paired contrast and pilot checks in the plan.
 
 ## Typography
 
