@@ -62,7 +62,21 @@ export default function MetadataOnlyBatchExtraction({ correspondentId, documents
   const [error, setError] = useState<string | null>(null);
   const matching = documents.filter((document) =>
     `${document.title} ${document.id} ${document.document_type ?? ''}`
-      .toLowerCase().includes(search.trim().toLowerCase()));
+      .toLowerCase().includes(search.trim().toLowerCase()))
+    .sort((a, b) => Number(initialDocumentIds?.includes(b.id) ?? false) - Number(initialDocumentIds?.includes(a.id) ?? false));
+  const selectedLabel = picked.length === 1
+    ? `Selected: ${documents.find((document) => document.id === picked[0])?.title ?? `Document #${picked[0]}`}`
+    : `${picked.length} selected`;
+  const selection = <div>
+    <label>Find documents<input type="search" value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Title, ID or type" /></label>
+    <p>{picked.length} selected. Choose up to 50.</p>
+    <SourceDocumentList documents={matching} selected={picked} onToggle={(id) => {
+      setPicked((current) => current.includes(id)
+        ? current.filter((value) => value !== id)
+        : current.length < 50 ? [...current, id] : current);
+      resetPreview();
+    }} onPreview={() => undefined} />
+  </div>;
 
   function resetPreview() {
     setPreview(null);
@@ -156,16 +170,9 @@ export default function MetadataOnlyBatchExtraction({ correspondentId, documents
         <option value="correspondent">Correspondent documents</option>
         <option value="selected">Select documents</option>
       </select></label>
-      {mode === 'selected' ? <div>
-        <label>Find documents<input type="search" value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Title, ID or type" /></label>
-        <p>{picked.length} selected. Choose up to 50.</p>
-        <SourceDocumentList documents={matching} selected={picked} onToggle={(id) => {
-          setPicked((current) => current.includes(id)
-            ? current.filter((value) => value !== id)
-            : current.length < 50 ? [...current, id] : current);
-          resetPreview();
-        }} onPreview={() => undefined} />
-      </div> : null}
+      {mode === 'selected' ? initialDocumentIds?.length
+        ? <details><summary>{selectedLabel} · Change selection</summary>{selection}</details>
+        : selection : null}
     </fieldset>
     <Button disabled={busy !== null || (mode === 'selected' && (!picked.length || picked.length > 50))} onClick={() => void loadPreview()}>
       {busy === 'preview' ? 'Preparing preview…' : 'Preview metadata scope'}

@@ -267,8 +267,14 @@ Tyrion relationships and recent activity. On narrow screens everything stacks.
 **Filed here** has three views. **Desk** shows each series as a stack with its
 recent periods, **Ledger** shows one slot per period, and **Amounts** charts the
 amounts read from statements. **Show amounts** overlays them on documents.
-**Not read** means nothing has tried to read an amount yet, and it is left out
-of averages; use **Read amounts** to review and start extraction. Period colors
+**Amount not extracted** means there is no saved amount and no successful metadata
+extraction result recorded for the document; an earlier attempt may have failed.
+It does not mean you haven't opened the document. These amounts are left out
+of averages. Use **Extract amount** to open metadata review with that document
+selected, or the bulk extraction controls to select several. Other metadata can
+also be suggested; nothing runs or saves until you choose to proceed. Close an
+open review before opening another. Paper stacks animate while loading and stop
+on success or failure; reduced-motion settings keep them still. Period colors
 are red for missing, amber for due or unverified, blue for upcoming, green for
 matched and grey when not evaluated; hatching marks a possible match that still
 needs confirmation.
@@ -372,7 +378,7 @@ migration review is complete. Guided policy setup is also available for
 selected schedule fields; it preserves other stored policy. Tyrion links are
 visible and editable from the correspondent workspace.
 
-**To do** shows five items at a time, with due or missing items before
+**To do** shows five cards at a time, with due or missing items before
 other reviews. Sort by due date or type within each group, and expand **Preview
 evidence** on an item to inspect its documents. On-demand payee suggestions are
 under **Tyrion relationships**, separate from the attention count.
