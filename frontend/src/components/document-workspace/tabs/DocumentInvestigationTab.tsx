@@ -1,8 +1,11 @@
-import { useEffect, useRef, useState, type FormEvent } from 'react';
+import { lazy, Suspense, useEffect, useRef, useState, type FormEvent } from 'react';
 import { Link } from 'react-router-dom';
 import { api, endpoints } from '../../../lib/api';
 import { Button } from '../../ui';
+import { useInvestigationFollowups } from './useInvestigationFollowups';
 import './document-investigation.css';
+
+const InvestigationFollowupThread = lazy(() => import('./InvestigationFollowupThread'));
 
 type InvestigationStatus = 'queued' | 'running' | 'completed' | 'failed';
 
@@ -27,6 +30,11 @@ interface LinkedDocument {
   title: string;
 }
 
+interface DiscoveryResult {
+  candidates: Array<LinkedDocument & { created: string | null }>;
+  limited: boolean;
+}
+
 const MAX_RELATED_DOCUMENTS = 4;
 const MAX_QUESTION_LENGTH = 2000;
 const POLL_INTERVAL_MS = 2000;
@@ -34,7 +42,7 @@ const MAX_RETRY_INTERVAL_MS = 30_000;
 const STARTER_PROMPTS = [
   'Summarize this document and identify its key dates, amounts, and obligations.',
   'What should I verify in this document before taking action?',
-  'Compare this document with the selected linked documents. What changed?',
+  'Compare this document with the selected documents. What changed?',
 ];
 const COMPLETED_REFRESH_INTERVAL_MS = 30_000;
 
@@ -99,6 +107,11 @@ function InvestigationPanel({
   const [consented, setConsented] = useState(false);
   const [linkedDocuments, setLinkedDocuments] = useState<LinkedDocument[]>([]);
   const [selectedIds, setSelectedIds] = useState<number[]>([]);
+  const [searchQuery, setSearchQuery] = useState('');
+  const [searchResults, setSearchResults] = useState<DiscoveryResult['candidates']>([]);
+  const [searchMessage, setSearchMessage] = useState<string | null>(null);
+  const [searchError, setSearchError] = useState<string | null>(null);
+  const [searching, setSearching] = useState(false);
   const [linksLoading, setLinksLoading] = useState(true);
   const [linksError, setLinksError] = useState<string | null>(null);
   const [linksAttempt, setLinksAttempt] = useState(0);
@@ -109,11 +122,20 @@ function InvestigationPanel({
   const [submitError, setSubmitError] = useState<string | null>(null);
   const [pollError, setPollError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
+  const [investigationQuestion, setInvestigationQuestion] = useState('');
   const requestNumber = useRef(0);
+  const searchController = useRef<AbortController | null>(null);
   const jobStatus = useRef<InvestigationStatus | null>(null);
+  const followups = useInvestigationFollowups(jobId, () => {
+    setInvestigation((current) => current
+      ? { ...current, answer: null, sources: [], error: null } : null);
+    setPollError('A source or follow-up became unavailable. Rechecking access to the original report.');
+    setPollRevision((revision) => revision + 1);
+  });
 
   useEffect(() => () => {
     requestNumber.current += 1;
+    searchController.current?.abort();
   }, []);
 
   useEffect(() => {
@@ -123,6 +145,7 @@ function InvestigationPanel({
     setLinksError(null);
     setLinkedDocuments([]);
     setSelectedIds([]);
+    setConsented(false);
 
     void api.get<{
       relationships: Array<{
@@ -222,13 +245,42 @@ function InvestigationPanel({
     setSelectedIds((current) => current.includes(id)
       ? current.filter((selected) => selected !== id)
       : current.length < MAX_RELATED_DOCUMENTS ? [...current, id] : current);
+    setConsented(false);
+  }
+
+  async function searchLibrary() {
+    const query = searchQuery.trim();
+    if (!query || query.length > MAX_QUESTION_LENGTH || searching) return;
+    const controller = new AbortController();
+    searchController.current = controller;
+    setSearching(true);
+    setSearchError(null);
+    setSearchMessage(null);
+    try {
+      const result = await api.post<DiscoveryResult>('/api/investigations/discovery', { query }, controller.signal);
+      if (controller.signal.aborted) return;
+      const candidates = result.candidates.filter((candidate) => candidate.id !== documentId
+        && !linkedDocuments.some((document) => document.id === candidate.id));
+      setSearchResults((current) => [...new Map([
+        ...current.filter((candidate) => selectedIds.includes(candidate.id)),
+        ...candidates,
+      ].map((candidate) => [candidate.id, candidate])).values()]);
+      setSearchMessage([
+        candidates.length === 0 ? 'No additional documents found in these results.' : '',
+        result.limited ? 'Showing the first 20 results. Refine your search to see others.' : '',
+      ].filter(Boolean).join(' ') || null);
+    } catch (reason) {
+      if (!controller.signal.aborted) setSearchError(errorMessage(reason));
+    } finally {
+      if (!controller.signal.aborted) setSearching(false);
+    }
   }
 
   async function startInvestigation(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const trimmedQuestion = question.trim();
     if (!consented || !trimmedQuestion || trimmedQuestion.length > MAX_QUESTION_LENGTH
-      || submitting || selectedIds.length > MAX_RELATED_DOCUMENTS) return;
+      || submitting || searching || selectedIds.length > MAX_RELATED_DOCUMENTS) return;
     setSubmitting(true);
     setSubmitError(null);
     setPollError(null);
@@ -243,9 +295,12 @@ function InvestigationPanel({
         question: trimmedQuestion,
         related_document_ids: selectedIds,
         provider_consent: true,
+        ...(selectedIds.some((id) => !linkedDocuments.some((document) => document.id === id))
+          ? { evidence_scope: 'selected' } : {}),
       });
       if (request !== requestNumber.current) return;
       safeSaveJobId(documentId, result.id);
+      setInvestigationQuestion(trimmedQuestion);
       jobStatus.current = result.status;
       setInvestigation(result);
       setJobId(result.id);
@@ -256,7 +311,8 @@ function InvestigationPanel({
     }
   }
 
-  const busy = submitting || restoring || Boolean(jobId && (!investigation || ['queued', 'running'].includes(investigation.status)));
+  const busy = submitting || restoring || followups.sending || Boolean(followups.pending)
+    || Boolean(jobId && (!investigation || ['queued', 'running'].includes(investigation.status)));
   const relatedLimitReached = selectedIds.length >= MAX_RELATED_DOCUMENTS;
 
   return (
@@ -264,19 +320,19 @@ function InvestigationPanel({
       <header className="document-investigation-header">
         <div>
           <h2 id="document-investigation-heading">Investigate this document</h2>
-          <p>Ask a question about this document, with optional context from linked documents.</p>
+          <p>Ask a question about this document, with optional context from documents you select.</p>
         </div>
       </header>
 
       <div className="document-investigation-limits">
         <strong>Scope and coverage</strong>
-        <p>Questions are limited to 2,000 characters. You may select up to 4 active linked documents. Up to 12,000 OCR characters per document are sent; empty or truncated OCR coverage is called out in the answer.</p>
+        <p>Questions are limited to 2,000 characters. You may select up to 4 additional documents. Up to 12,000 OCR characters per document are sent; empty or truncated OCR coverage is called out in the answer.</p>
         <p>Completed reports are retained for 30 days and lazily removed on the next investigation request; backups need separate cleanup. Queued or running jobs interrupted by a server restart are not resumed and fail after 5 minutes.</p>
       </div>
 
       <div className="document-investigation-prompts" aria-label="Starter questions">
         {STARTER_PROMPTS.map((prompt) => (
-          <button key={prompt} type="button" className="btn ghost" onClick={() => setQuestion(prompt)} disabled={busy}>
+          <button key={prompt} type="button" className="btn ghost" onClick={() => { setQuestion(prompt); setConsented(false); }} disabled={busy}>
             {prompt}
           </button>
         ))}
@@ -290,7 +346,7 @@ function InvestigationPanel({
             maxLength={MAX_QUESTION_LENGTH}
             rows={4}
             disabled={busy}
-            onChange={(event) => setQuestion(event.target.value)}
+            onChange={(event) => { setQuestion(event.target.value); setConsented(false); }}
             placeholder="What should I know about this document?"
             aria-describedby="document-investigation-question-count"
           />
@@ -299,9 +355,10 @@ function InvestigationPanel({
           {question.length} / {MAX_QUESTION_LENGTH} characters
         </div>
 
-        <fieldset className="document-investigation-related" disabled={busy || linksLoading}>
-          <legend>Optional linked documents ({selectedIds.length} / {MAX_RELATED_DOCUMENTS})</legend>
-          <p>Only active direct OWL document relationships are available here. Nothing else is selected automatically.</p>
+        <fieldset className="document-investigation-related" disabled={busy || linksLoading || searching}>
+          <legend>Optional documents ({selectedIds.length} / {MAX_RELATED_DOCUMENTS})</legend>
+          <p>Choose linked documents or search the library below. Nothing is selected automatically, and selections do not create relationships.</p>
+          <h3>Linked documents</h3>
           {linksLoading ? <p role="status">Loading linked documents…</p> : null}
           {!linksLoading && !linksError && linkedDocuments.length === 0
             ? <p>No active linked documents are available.</p> : null}
@@ -324,22 +381,62 @@ function InvestigationPanel({
         {linksError ? (
           <div className="document-investigation-links-error" role="status">
             <p>Linked documents could not be loaded: {linksError}. You can retry or continue with this document only.</p>
-            <Button size="sm" onClick={() => setLinksAttempt((attempt) => attempt + 1)}>Retry linked documents</Button>
+            <Button size="sm" disabled={searching} onClick={() => setLinksAttempt((attempt) => attempt + 1)}>Retry linked documents</Button>
           </div>
         ) : null}
 
+        <section className="document-investigation-search" aria-labelledby="document-investigation-search-heading">
+          <h3 id="document-investigation-search-heading">Find other documents</h3>
+          <p>Search Paperless by title or content. Search does not send the question or OCR to the AI provider.</p>
+          <label htmlFor="document-investigation-search-query">Search terms</label>
+          <div className="document-investigation-search-controls">
+            <input id="document-investigation-search-query" type="search" value={searchQuery}
+              maxLength={MAX_QUESTION_LENGTH} disabled={busy || searching}
+              onChange={(event) => setSearchQuery(event.target.value)}
+              onKeyDown={(event) => {
+                if (event.key === 'Enter') {
+                  event.preventDefault();
+                  if (!busy && !linksLoading) void searchLibrary();
+                }
+              }}
+              placeholder="Names, dates, or keywords" />
+            <Button size="sm" disabled={busy || searching || !question.trim()}
+              onClick={() => setSearchQuery(question.trim())}>Use question</Button>
+            <Button size="sm" disabled={busy || linksLoading || searching || !searchQuery.trim()}
+              onClick={() => void searchLibrary()}>{searching ? 'Searching…' : 'Search library'}</Button>
+          </div>
+          {searching ? <p role="status">Searching Paperless…</p> : null}
+          {searchMessage ? <p role="status">{searchMessage}</p> : null}
+          {searchError ? <p role="alert" className="document-investigation-error">Search failed: {searchError}</p> : null}
+          {searchResults.length ? (
+            <fieldset className="document-investigation-search-results" disabled={busy || searching || linksLoading}>
+              <legend>Results from library search</legend>
+              <div className="document-investigation-related-list">
+                {searchResults.filter((document) => !linkedDocuments.some((linked) => linked.id === document.id)).map((document) => (
+                  <label key={document.id}>
+                    <input type="checkbox" checked={selectedIds.includes(document.id)}
+                      disabled={!selectedIds.includes(document.id) && relatedLimitReached}
+                      onChange={() => toggleRelated(document.id)} />
+                    <span>{document.title} <small>#{document.id}{document.created ? ` · ${document.created.slice(0, 10)}` : ''}</small></span>
+                  </label>
+                ))}
+              </div>
+            </fieldset>
+          ) : null}
+        </section>
+
         <div className="document-investigation-consent">
           <h3>Before you send</h3>
-          <p>The OCR text for this document and any linked documents you explicitly select will be sent to OWL&apos;s configured AI gateway and its model provider, which may be an external service. Only send documents you are authorized to share. Completed reports are retained for 30 days; backups may be retained separately.</p>
+          <p>Your question, document IDs and titles, and the OCR text for this document and any documents you explicitly select will be sent to OWL&apos;s configured AI gateway and its model provider, which may be an external service. Only send documents you are authorized to share. Completed reports are retained for 30 days; backups may be retained separately.</p>
           <label>
             <input type="checkbox" checked={consented} disabled={busy} onChange={(event) => setConsented(event.target.checked)} />
-            I understand and agree to send the selected OCR text for this investigation.
+            I understand and agree to send this question and the selected documents for this investigation.
           </label>
         </div>
 
         <div className="document-investigation-submit">
           <Button type="submit" variant="primary" disabled={!consented || !question.trim()
-            || question.trim().length > MAX_QUESTION_LENGTH || busy || linksLoading}>
+            || question.trim().length > MAX_QUESTION_LENGTH || busy || linksLoading || searching}>
             {submitting ? 'Submitting…' : busy ? 'Investigation in progress…' : 'Start investigation'}
           </Button>
           {restoring ? <span role="status">Restoring saved investigation…</span> : null}
@@ -380,8 +477,13 @@ function InvestigationPanel({
                   ))}
                 </ul>
               ) : <p>No source documents were reported.</p>}
+              <Suspense fallback={<p role="status">Loading follow-up questions…</p>}>
+                <InvestigationFollowupThread key={investigation.id} followups={followups}
+                  original={{ question: investigationQuestion, answer: investigation.answer || '' }}
+                  busy={busy || !investigation.answer} />
+              </Suspense>
               <div className="document-investigation-action">
-                <p>Want to follow up? No Owl action has been created. Open Actions to enter and review the action details yourself before saving.</p>
+                <p>No Owl action has been created. Open Actions to enter and review the action details yourself before saving.</p>
                 <Button size="sm" onClick={onOpenActions}>Open Actions to draft a follow-up</Button>
               </div>
             </>

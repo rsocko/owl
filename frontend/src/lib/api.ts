@@ -6,6 +6,7 @@
  */
 
 import type { RecognitionConflict, RecognitionReview } from './documentSources';
+import type { SeriesBrowsePage } from './documentSources';
 import { streamCheckExtraction, type CheckExtractionProgress } from './checkExtraction';
 import type { CheckExtractionResult } from '../components/document-workspace/documentDetailsModel';
 
@@ -81,6 +82,7 @@ export interface ComparisonPageValues {
 export interface ComparisonAnalysis {
   result: {
     assessment: 'possibly_same' | 'different' | 'uncertain';
+    duplicate_confidence?: number | null;
     explanation: string;
     first: ComparisonPageValues;
     second: ComparisonPageValues;
@@ -191,6 +193,19 @@ export const endpoints = {
     list: () => api.get('/api/document-views'),
     browseCatalog: () => api.get('/api/document-views/browse/catalog'),
     browseDocuments: (query: string) => api.get(`/api/document-views/browse/documents?${query}`),
+    browseSeriesDocuments: (seriesId: string, page: number, options?: {
+      pageSize: number; ordering: string; search: string;
+      membershipRevision: number; documentIds?: number[]; availability?: 'available' | 'unavailable';
+      signal?: AbortSignal;
+    }) => api.post<SeriesBrowsePage>(
+      `/api/document-views/browse/documents?${new URLSearchParams({
+        series: seriesId, page: String(page), page_size: String(options?.pageSize ?? 100),
+        ...(options ? { ordering: options.ordering, ...(options.search.trim() ? { search: options.search.trim() } : {}) } : {}),
+      })}`,
+      options ? { membership_revision: options.membershipRevision, document_ids: options.documentIds,
+        availability: options.availability } : undefined,
+      options?.signal,
+    ),
     browseStoragePaths: () => api.get<Array<{ id: number; name: string }>>('/api/document-views/browse/storage-paths'),
     bulkCustomFields: () => api.get<{ custom_fields: BulkCustomField[] }>('/api/document-views/browse/bulk-custom-fields'),
     bulkEdit: (body: PaperlessBulkEdit) =>
@@ -392,12 +407,29 @@ export const endpoints = {
       api.post<import('./documentSources').DocumentSeries>(`/api/series/${encodeURIComponent(seriesId)}/schedule`, body),
     updateSeriesSchedule: (seriesId: string, body: unknown) =>
       api.patch<import('./documentSources').DocumentSeries>(`/api/series/${encodeURIComponent(seriesId)}/schedule`, body),
+    updateSeriesScheduleGuarded: (seriesId: string, expectedUpdatedAt: string, update: import('./documentSources').DocumentExpectationUpdate) =>
+      api.patch<import('./documentSources').DocumentSeries>(`/api/series/${encodeURIComponent(seriesId)}/schedule/guarded`, {
+        expected_updated_at: expectedUpdatedAt,
+        update,
+      }),
     seriesScheduleCoverageEligibility: (seriesId: string) =>
       api.get<{ eligible: boolean }>(`/api/series/${encodeURIComponent(seriesId)}/schedule/coverage-eligibility`),
     completeSeriesMigrationReview: (seriesId: string) =>
       api.post<import('./documentSources').DocumentSeries>(`/api/series/${encodeURIComponent(seriesId)}/migration-review`),
     discardMigratedSeries: (seriesId: string) =>
       api.delete(`/api/series/${encodeURIComponent(seriesId)}/migration-review`),
+    seriesDeletionPreview: (seriesId: string) =>
+      api.get<import('./documentSources').SeriesDeletionPreview>(`/api/series/${encodeURIComponent(seriesId)}/deletion-preview`),
+    deleteSeries: (seriesId: string, revision: string) =>
+      api.post<void>(`/api/series/${encodeURIComponent(seriesId)}/delete`, { revision }),
+    seriesCoveredDateStatus: (seriesId: string, documentIds: number[]) =>
+      api.post<import('./documentSources').SeriesCoveredDateStatus>(
+        `/api/covered-date-evidence/series/${encodeURIComponent(seriesId)}/status`, { document_ids: documentIds },
+      ),
+    rescanSeriesCoveredDates: (seriesId: string, documentIds: number[]) =>
+      api.post<{ queued_document_ids: number[] }>(
+        `/api/covered-date-evidence/series/${encodeURIComponent(seriesId)}/rescan`, { document_ids: documentIds },
+      ),
     previewSeriesCorrection: (seriesId: string, body: unknown) => api.post(`/api/series/${seriesId}/correction/preview`, body),
     applySeriesCorrection: (seriesId: string, body: unknown) => api.post(`/api/series/${seriesId}/correction/apply`, body),
     addSeriesMembers: (seriesId: string, documentIds: number[]) =>

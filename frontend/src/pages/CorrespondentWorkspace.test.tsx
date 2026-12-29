@@ -4,6 +4,11 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import CorrespondentWorkspace from './CorrespondentWorkspace';
 import CorrespondentRelationships from './CorrespondentRelationships';
 
+vi.mock('@number-flow/react', async () => {
+  const React = await import('react');
+  return { default: () => React.createElement('number-flow-react') };
+});
+
 const mocks = vi.hoisted(() => ({ list: vi.fn(), series: vi.fn(), suggestions: vi.fn(), addMembers: vi.fn(), documents: vi.fn(), activity: vi.fn(), signals: vi.fn(), coverage: vi.fn(), get: vi.fn(), post: vi.fn(), setMetadata: vi.fn(), paperlessSettings: vi.fn(), updatePaperlessSettings: vi.fn(), getSource: vi.fn(), eligibility: vi.fn(), setDisposition: vi.fn(), reopen: vi.fn(), websiteSettings: vi.fn(), website: vi.fn(), getSeriesAnalysis: vi.fn() }));
 const saveRelationship = vi.hoisted(() => vi.fn());
 const desk = vi.hoisted(() => ({ get: vi.fn(), exclusions: vi.fn(), markStandalone: vi.fn(), unmarkStandalone: vi.fn(), updateAction: vi.fn(), linkDocument: vi.fn(), unlinkDocument: vi.fn(), acquisitionSources: vi.fn() }));
@@ -668,11 +673,82 @@ describe('Correspondent workspace', () => {
     expect(within(relationships).getByText('Inactive')).toBeInTheDocument();
     expect(within(relationships).getByText('No documents expected')).toBeInTheDocument();
     expect(within(relationships).queryByText(/Other account/)).not.toBeInTheDocument();
-    expect(within(relationships).getByRole('link', { name: 'Review relationships' })).toHaveAttribute('href', '/correspondents-home/1/relationships');
+    expect(within(relationships).queryByRole('button', { name: /Show all/ })).not.toBeInTheDocument();
+    expect(within(relationships).queryByRole('link', { name: 'Review relationships' })).not.toBeInTheDocument();
     expect(mocks.signals).toHaveBeenCalledWith(false);
     fireEvent.click(detail);
     expect(await screen.findByRole('heading', { name: 'Harbor checking · ending 4821' })).toBeInTheDocument();
     expect(saveRelationship).not.toHaveBeenCalled();
+  });
+
+  it('adds selected unassociated accounts and shows other correspondent assignments without moving them', async () => {
+    mocks.list.mockResolvedValue([source, { ...source, correspondent_id: 2, current_name: 'Other Bank' }]);
+    let signals = [
+      account('existing', 'Existing'),
+      account('other', 'Other account', 'linked', [], 2),
+      { ...account('new1', 'Savings'), relationship: null },
+      { ...account('reviewed', 'Reviewed account', 'not_expected'), relationship: { ...account('reviewed', 'Reviewed account', 'not_expected').relationship, source_correspondent_id: null } },
+      { ...account('new2', 'Checking'), relationship: null },
+    ];
+    mocks.signals.mockImplementation(async () => signals);
+    saveRelationship.mockImplementation(async (id, body) => {
+      const relationship = { ...body, signal_id: id };
+      signals = signals.map((signal) => signal.id === id ? { ...signal, relationship } : signal);
+      return relationship;
+    });
+    renderWorkspace();
+    const panel = await screen.findByRole('region', { name: 'Tyrion relationships' });
+    await within(panel).findByRole('link', { name: 'Existing · ending 4821' });
+    expect(within(panel).queryByText('Savings · ending 4821')).not.toBeInTheDocument();
+    fireEvent.click(within(panel).getByText('Add account relationships'));
+    const savings = await within(panel).findByRole('checkbox', { name: /Savings/ });
+    expect(within(panel).getAllByRole('checkbox').map((item) => item.closest('li')?.textContent)).toEqual([
+      expect.stringContaining('Savings'), expect.stringContaining('Reviewed account'),
+      expect.stringContaining('Checking'), expect.stringContaining('Other account'),
+    ]);
+    fireEvent.click(savings);
+    fireEvent.click(within(panel).getByRole('checkbox', { name: /Checking/ }));
+    expect(within(panel).getByRole('checkbox', { name: /Other account/ })).toBeDisabled();
+    expect(within(panel).getByText('Associated with Other Bank')).toBeInTheDocument();
+    fireEvent.click(within(panel).getByRole('button', { name: 'Add selected (2)' }));
+    expect(await within(panel).findByText('2 accounts added. No series or schedule was created.')).toBeInTheDocument();
+    await within(panel).findByRole('link', { name: 'Savings · ending 4821' });
+    expect(saveRelationship).toHaveBeenCalledTimes(2);
+    expect(saveRelationship).toHaveBeenCalledWith('new1', expect.objectContaining({ source_correspondent_id: 1, resolution: 'linked', series_ids: [] }));
+    expect(saveRelationship).not.toHaveBeenCalledWith('other', expect.anything());
+  });
+
+  it('does not overwrite an account reviewed after selection', async () => {
+    const candidate = { ...account('new', 'Savings'), relationship: null };
+    mocks.signals.mockResolvedValue([candidate]);
+    renderWorkspace();
+    const panel = await screen.findByRole('region', { name: 'Tyrion relationships' });
+    await within(panel).findByText(/No associated Tyrion account/);
+    fireEvent.click(within(panel).getByText('Add account relationships'));
+    fireEvent.click(await within(panel).findByRole('checkbox', { name: /Savings/ }));
+    mocks.signals.mockResolvedValue([account('new', 'Savings', 'linked', [], 2)]);
+    fireEvent.click(within(panel).getByRole('button', { name: 'Add selected (1)' }));
+    expect(await within(panel).findByRole('alert')).toHaveTextContent('An account changed since it was selected');
+    expect(saveRelationship).not.toHaveBeenCalled();
+  });
+
+  it('reports partial account additions when a later save fails', async () => {
+    const candidates = [
+      { ...account('first', 'Savings'), relationship: null },
+      { ...account('second', 'Checking'), relationship: null },
+    ];
+    mocks.signals.mockResolvedValue(candidates);
+    saveRelationship.mockResolvedValueOnce({ ...account('first', 'Savings').relationship }).mockRejectedValueOnce(new Error('Save failed'));
+    renderWorkspace();
+    const panel = await screen.findByRole('region', { name: 'Tyrion relationships' });
+    await within(panel).findByText(/No associated Tyrion account/);
+    fireEvent.click(within(panel).getByText('Add account relationships'));
+    fireEvent.click(await within(panel).findByRole('checkbox', { name: /Savings/ }));
+    fireEvent.click(within(panel).getByRole('checkbox', { name: /Checking/ }));
+    fireEvent.click(within(panel).getByRole('button', { name: 'Add selected (2)' }));
+    expect(await within(panel).findByText('1 account was added before the error.')).toBeInTheDocument();
+    expect(within(panel).getByRole('alert')).toHaveTextContent('Save failed');
+    expect(within(panel).getByRole('checkbox', { name: /Checking/ })).toBeChecked();
   });
 
   it('saves a scoped no-document decision only after explicit review and keeps it visible on return', async () => {

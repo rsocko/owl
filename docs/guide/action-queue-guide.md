@@ -218,8 +218,10 @@ different scan of the same document.
 - Dismissing a period suggestion keeps the document in the series.
 
 **Analyze with AI** sends images of up to the first three pages of each document to the
-configured AI model provider. The result is advisory, is saved, and is shown again
-without re-running until either file changes; **Re-run** forces a new analysis. Values
+configured AI model provider. A likely duplicate verdict includes the model's estimated
+duplicate confidence when available; it is advisory, not proof of duplication. The result
+is saved and shown again without re-running until either file changes or the analysis
+version changes; **Re-run** forces a new analysis. Values
 found on the page that are missing from a document are marked **Not saved** and can be
 saved to Paperless. A saved value that differs from the page is kept unless you choose
 **Use page value**, and values a person cleared are not refilled unless you select them.
@@ -999,7 +1001,7 @@ curl -X PUT http://service-005.example.invalid/api/admin/schedules/action_queue 
 
 Set `WRITE_TO_PAPERLESS=true` to allow OWL to enrich documents with custom fields. When `false`, OWL operates read-only and actions exist only in OWL's database.
 
-Use **Action Queue Operations → Paperless metadata schema** to validate and provision the
+Use **Settings → Paperless → Metadata schema** to validate and provision the
 complete active OWL metadata registry. The check covers durable document fields, action
 status, and generic relationships, including **Date of Service End**. Expand **Review field
 status** to see missing or incompatible fields. With Paperless writeback enabled, choose

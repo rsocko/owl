@@ -56,17 +56,31 @@
 .settings-nav-link:hover { background: var(--surface-hover); }
 .settings-nav-link.active { background: var(--accent-bg); color: var(--text); font-weight: 700; }
 .settings-nav-link:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.settings-subnav {
+  margin-left: 20px;
+  padding-left: 8px;
+  border-left: 1px solid var(--border);
+}
+.settings-subnav .settings-nav-link { color: var(--text-muted); }
+.settings-subnav .settings-nav-link.active { color: var(--text); }
 .settings-no-results { padding: 0 10px; color: var(--text-muted); }
 .settings-content { min-width: 0; }
 .settings-content .section { scroll-margin-top: calc(var(--topnav-height) + 16px); }
-.settings-group-heading {
-  margin: 32px 0 12px;
-  font-size: 1.1rem;
-}
-.settings-group-heading:first-child { margin-top: 0; }
+.settings-content [hidden] { display: none; }
+.settings-content > .section:first-child { margin-top: 0; }
+.settings-content #paperless-schema { margin-top: 20px; }
 .settings-status { margin: 20px 0; }
 .settings-status summary { cursor: pointer; font-weight: 600; }
 .settings-status .stat-grid { margin-top: 12px; }
+.settings-schema-list { margin: 16px 0; }
+.settings-schema-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 16px;
+  padding: 8px 0;
+  border-bottom: 1px solid var(--border);
+}
 
 @media (max-width: 720px) {
   .settings-layout { grid-template-columns: minmax(0, 1fr); gap: 24px; }
