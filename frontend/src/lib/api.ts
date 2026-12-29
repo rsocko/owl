@@ -296,6 +296,16 @@ export const endpoints = {
     candidateMerge: (id: string, sourceId: string) =>
       api.post(`/api/statements/series/${id}/candidate-merge/${sourceId}`),
   },
+  correspondentDesk: {
+    get: (correspondentId: number) =>
+      api.get<import('./documentSources').CorrespondentDesk>(`/api/sources/${correspondentId}/desk`),
+    markStandalone: (correspondentId: number, documentId: number) =>
+      api.put(`/api/sources/${correspondentId}/standalone-documents/${documentId}`),
+    unmarkStandalone: (correspondentId: number, documentId: number) =>
+      api.delete(`/api/sources/${correspondentId}/standalone-documents/${documentId}`),
+    exclusions: (correspondentId: number) =>
+      api.get<{ document_id: number }[]>(`/api/sources/${correspondentId}/series-analysis/document-exclusions`),
+  },
   documentSources: {
     seriesContext: (documentId: number, signal?: AbortSignal) =>
       api.get(`/api/documents/${documentId}/series-context`, signal),

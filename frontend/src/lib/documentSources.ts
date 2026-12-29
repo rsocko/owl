@@ -205,6 +205,25 @@ export interface CorrespondentActivity {
   paid_tag: { document_id: number; observed_at: string | null; refresh_failed: boolean } | null;
   pending_actions?: (ActivityAction & { urgency: string | null; due_date: string | null })[];
   payment_reviews?: { action_id: number | null; document_id: number; candidate_count: number }[];
+  bills?: ActivityBill[];
+}
+
+export interface ActivityBill {
+  action_id: number;
+  document_id: number;
+  title: string;
+  status: 'pending' | 'acknowledged' | 'completed';
+  due_date: string | null;
+  amount: number | null;
+  currency: string | null;
+  completed_at: string | null;
+  receipt_document_ids: number[];
+}
+
+export interface CorrespondentDesk {
+  standalone_document_ids: number[];
+  /** Keyed by document ID. A document that is absent has never been analyzed. */
+  amount_states: Record<string, 'suggested' | 'none'>;
 }
 
 interface ActivityAction {

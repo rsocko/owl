@@ -260,10 +260,32 @@ include every match. After assigning documents, use **Review period** to
 open each document's related-workflow view; period confirmation remains
 optional and separate.
 
-The correspondent workspace puts **Needs attention**, **Series**, and
-**Recent documents** in the main column. Series and recent documents appear
-side by side when the available column is wide enough and stack otherwise.
-Recent tiles show their reviewed series and document type when available.
+The correspondent workspace is a single page for day-to-day work: **To do**,
+then **Filed here** (**Series** beside **Loose documents**), then settings,
+Tyrion relationships and recent activity. On narrow screens everything stacks.
+
+**Filed here** has three views. **Desk** shows each series as a stack with its
+recent periods, **Ledger** shows one slot per period, and **Amounts** charts the
+amounts read from statements. **Show amounts** overlays them on documents.
+**Not read** means nothing has tried to read an amount yet, and it is left out
+of averages; use **Read amounts** to review and start extraction. Period colors
+are red for missing, amber for due or unverified, blue for upcoming, green for
+matched and grey when not evaluated; hatching marks a possible match that still
+needs confirmation.
+
+Unpaid bills from the Action Queue appear in **To do**, on the series and above
+the matching month. **Mark paid** completes the action (with **Undo**) and only
+then stamps the document **Paid**. **Link to a bill** attaches a receipt as
+evidence; it does not mark anything paid. A matching amount is shown only as a
+hint. When a statement is expected and the series records how you get it, a
+prompt such as **Ready to download** shows the saved instructions. OWL does not
+download statements for you.
+
+**Loose documents** lists documents outside every series, six per page, with
+search, type and receipt filters. **Mark standalone** stops a receipt being
+offered for matching. **Suggest where these go** checks for series candidates;
+review each suggestion before adding it.
+
 Opening a document from a series or correspondent shows the centered document
 preview. Use **Previous** and **Next** to browse the current preview list, or
 **View side by side** to inspect a document while selecting or reviewing
@@ -273,9 +295,7 @@ Payment indicators link to review and distinguish possible matches from
 recorded matches; the activity feed is limited and may be stale, so no indicator
 does not establish that no payment exists. **View all documents** opens the
 correspondent-filtered document browser, including its paging and filters.
-On wide screens, Paperless source
-details, Tyrion relationships, and recent activity sit beside them; on narrow
-screens, that context follows the main column. A series page shows
+A series page shows
 the past year's evaluated periods and their associated document counts; open
 a period in Coverage to inspect evidence and confirm it. Series membership
 alone is not a period confirmation. A series filter cannot be saved as a
@@ -352,7 +372,7 @@ migration review is complete. Guided policy setup is also available for
 selected schedule fields; it preserves other stored policy. Tyrion links are
 visible and editable from the correspondent workspace.
 
-**Needs attention** shows five items at a time, with due or missing items before
+**To do** shows five items at a time, with due or missing items before
 other reviews. Sort by due date or type within each group, and expand **Preview
 evidence** on an item to inspect its documents. On-demand payee suggestions are
 under **Tyrion relationships**, separate from the attention count.
