@@ -991,6 +991,10 @@ class PaperlessClient:
             }
         else:
             # Apply membership before pagination, retaining Paperless ordering.
+            unfiltered = not any((saved_view, search, correspondent, document_type, tag))
+            restrict_ids = unfiltered and len(document_ids) <= 200
+            if restrict_ids:
+                params["id__in"] = ",".join(str(item) for item in sorted(document_ids))
             sort = params.get("ordering", "-created")
             params["ordering"] = f"{sort},{'-' if sort.startswith('-') else ''}id"
             params["page_size"] = 100
@@ -1019,6 +1023,7 @@ class PaperlessClient:
                         or not isinstance(document_id, int)
                         or document_id <= 0
                         or document_id in seen
+                        or (restrict_ids and document_id not in document_ids)
                     ):
                         raise SeriesBrowseError(
                             "Paperless returned invalid or duplicate documents during series filtering; retry the request."
@@ -1039,7 +1044,6 @@ class PaperlessClient:
                 raise SeriesBrowseError(
                     "Paperless results changed during series filtering; retry the request."
                 )
-            unfiltered = not any((saved_view, search, correspondent, document_type, tag))
             missing = sorted(document_ids - seen) if unfiltered else []
             if missing:
                 selected.extend(

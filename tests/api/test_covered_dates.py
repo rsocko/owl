@@ -7,6 +7,7 @@ from unittest.mock import AsyncMock
 import pytest
 
 from doc_intelligence_hub.core.paperless.client import PaperlessPage
+from doc_intelligence_hub.core.resilience import PaperlessError
 
 
 @pytest.fixture
@@ -113,7 +114,7 @@ def test_series_backlog_failure_and_explicit_rescan(client, mock_paperless, conf
 
     def unavailable(item):
         if item == 2:
-            raise RuntimeError("unavailable")
+            raise PaperlessError("unavailable")
         return original(item)
 
     mock_paperless.get_document.side_effect = unavailable
@@ -136,6 +137,36 @@ def test_series_backlog_failure_and_explicit_rescan(client, mock_paperless, conf
     )
     assert gateway.await_count == 2
     mock_paperless.update_document.assert_not_awaited()
+
+
+def test_series_background_surfaces_unexpected_programming_errors(
+    client, mock_paperless, configured
+):
+    from doc_intelligence_hub.modules.document_sources.database import SourceDatabase
+    from doc_intelligence_hub.modules.document_sources.models import DocumentSeriesCreate
+    from doc_intelligence_hub.modules.statements.correspondent_models import (
+        paperless_deployment_identity,
+    )
+
+    _, path = configured
+    database = SourceDatabase(path, paperless_deployment_identity("http://paperless.test"))
+    database.sync_sources([{"id": 42, "name": "Example"}])
+    series = database.create_series(
+        DocumentSeriesCreate(
+            source_correspondent_id=42, name="Old", kind="statement", document_ids=[1]
+        )
+    )
+    database.close()
+    mock_paperless.list_documents.return_value = [{"id": 100}]
+    client.post("/api/covered-date-evidence/background")
+    mock_paperless.get_document.side_effect = RuntimeError("unexpected bug")
+    response = client.post("/api/covered-date-evidence/background")
+    assert response.status_code == 500
+    assert response.json()["error"]["code"] == "internal_server_error"
+    status = client.post(
+        f"/api/covered-date-evidence/series/{series.id}/status", json={"document_ids": [1]}
+    ).json()
+    assert status["items"][0]["state"] == "pending"
 
 
 def test_new_old_series_member_is_queued_and_newer_rescan_survives_completion(

@@ -6,14 +6,16 @@ import logging
 from datetime import date
 from typing import Any
 
+import httpx
 from fastapi import APIRouter, HTTPException, Query, Request
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
 
 from doc_intelligence_hub.api.routers import (
     load_statement_config_from_request,
     make_paperless_client,
     raise_api_error,
 )
+from doc_intelligence_hub.core.resilience import CircuitOpenError, PaperlessError
 from doc_intelligence_hub.modules.document_sources.covered_dates import (
     CoveredDateResult,
     extract_covered_dates,
@@ -118,7 +120,10 @@ async def rescan_series_evidence(
     store = _store(request)
     try:
         _validate_series_selection(request, store, series_id, body.document_ids)
-        store.enqueue_series_documents(body.document_ids, force=True)
+        try:
+            store.enqueue_series_documents(body.document_ids, force=True, series_id=series_id)
+        except ValueError as exc:
+            raise_api_error(409, "series_membership_changed", str(exc))
         return {"queued_document_ids": body.document_ids}
     finally:
         store.close()
@@ -401,7 +406,14 @@ async def analyze_new_covered_dates(request: Request) -> dict[str, Any]:
                     )
                 except LeaseLostError:
                     raise
-                except Exception:
+                except (
+                    HTTPException,
+                    httpx.HTTPError,
+                    PaperlessError,
+                    CircuitOpenError,
+                    TimeoutError,
+                    ValidationError,
+                ):
                     logger.exception(
                         "Series covered-date analysis failed for document %s", document_id
                     )

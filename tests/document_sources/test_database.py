@@ -705,6 +705,157 @@ def test_series_membership_uniqueness_is_scoped_to_deployment(tmp_path):
         other_deployment.close()
 
 
+def test_series_queue_cleanup_preserves_shared_members_evidence_and_other_deployments(tmp_path):
+    from doc_intelligence_hub.modules.document_sources.covered_dates_store import CoveredDatesStore
+
+    database = _database(tmp_path)
+    other_deployment = SourceDatabase(database.path, "paperless:other")
+    store = CoveredDatesStore(database.path, DEPLOYMENT_ID)
+    try:
+        _sync_bank(database)
+        _sync_bank(other_deployment)
+        source = _series(database)
+        other = _empty_series(database, "Other")
+        _series(other_deployment)
+        conn = database.connect()
+        with conn:
+            conn.execute(
+                "INSERT INTO document_series_members_v2 VALUES (?, 101, NULL, NULL, 'now')",
+                (other.id,),
+            )
+            conn.execute(
+                "INSERT INTO covered_date_evidence VALUES (?, 101, '{}')", (DEPLOYMENT_ID,)
+            )
+            conn.execute(
+                "INSERT INTO covered_date_background_retry VALUES (?, 101, 3, NULL, 'failed', 'token')",
+                (DEPLOYMENT_ID,),
+            )
+        database.update_series(source.id, DocumentSeriesUpdate(document_ids=[101]))
+        assert (
+            conn.execute(
+                "SELECT 1 FROM covered_date_series_queue WHERE deployment_id = ? AND document_id = 102",
+                (DEPLOYMENT_ID,),
+            ).fetchone()
+            is None
+        )
+        assert conn.execute(
+            "SELECT 1 FROM covered_date_series_queue WHERE deployment_id = ? AND document_id = 102",
+            ("paperless:other",),
+        ).fetchone()
+        preview = database.preview_series_deletion(source.id)
+        database.delete_series(source.id, preview["revision"])
+        assert conn.execute(
+            "SELECT 1 FROM covered_date_series_queue WHERE deployment_id = ? AND document_id = 101",
+            (DEPLOYMENT_ID,),
+        ).fetchone()
+        with pytest.raises(RuntimeError, match="rollback"):
+            with conn:
+                conn.execute(
+                    "DELETE FROM document_series_members_v2 WHERE series_id = ?", (other.id,)
+                )
+                raise RuntimeError("rollback")
+        assert conn.execute(
+            "SELECT 1 FROM covered_date_series_queue WHERE deployment_id = ? AND document_id = 101",
+            (DEPLOYMENT_ID,),
+        ).fetchone()
+        database.delete_series(other.id, database.preview_series_deletion(other.id)["revision"])
+        assert (
+            conn.execute(
+                "SELECT 1 FROM covered_date_series_queue WHERE deployment_id = ? AND document_id = 101",
+                (DEPLOYMENT_ID,),
+            ).fetchone()
+            is None
+        )
+        assert conn.execute(
+            "SELECT 1 FROM covered_date_series_queue WHERE deployment_id = ? AND document_id = 101",
+            ("paperless:other",),
+        ).fetchone()
+        assert conn.execute("SELECT COUNT(*) FROM covered_date_evidence").fetchone()[0] == 1
+        assert conn.execute("SELECT COUNT(*) FROM covered_date_background_retry").fetchone()[0] == 1
+        with conn:
+            conn.execute(
+                "INSERT INTO covered_date_series_queue (deployment_id, document_id) VALUES (?, 999)",
+                (DEPLOYMENT_ID,),
+            )
+        store.queue_series_backlog()
+        assert (
+            conn.execute(
+                "SELECT 1 FROM covered_date_series_queue WHERE deployment_id = ? AND document_id = 999",
+                (DEPLOYMENT_ID,),
+            ).fetchone()
+            is None
+        )
+    finally:
+        store.close()
+        database.close()
+        other_deployment.close()
+
+
+def test_removed_and_readded_member_cannot_be_completed_by_an_old_analysis(tmp_path):
+    from doc_intelligence_hub.modules.document_sources.covered_dates_store import CoveredDatesStore
+
+    database = _database(tmp_path)
+    store = CoveredDatesStore(database.path, DEPLOYMENT_ID)
+    try:
+        _sync_bank(database)
+        series = _series(database)
+        old_generation = next(
+            item[1] for item in store.pending_series_documents() if item[0] == 101
+        )
+        assert store.claim_lease("test", 60)
+        database.update_series(series.id, DocumentSeriesUpdate(document_ids=[102]))
+        with pytest.raises(ValueError, match="no longer members"):
+            store.enqueue_series_documents([101], force=True, series_id=series.id)
+        database.add_series_members(series.id, [101])
+        store.finish_series_document(101, old_generation, "test")
+        pending = {item[0]: item[1] for item in store.pending_series_documents()}
+        assert pending[101] > old_generation
+        store.release_lease("test")
+    finally:
+        store.close()
+        database.close()
+
+
+def test_series_queue_sequence_migrates_existing_generations(tmp_path):
+    database = _database(tmp_path)
+    _sync_bank(database)
+    series = _series(database)
+    conn = database.connect()
+    with conn:
+        conn.execute("DROP TRIGGER covered_date_series_member_added_v2")
+        conn.execute("DROP TABLE covered_date_series_queue_sequence")
+        conn.execute("UPDATE covered_date_series_queue SET generation = 50 WHERE document_id = 101")
+        conn.execute("""CREATE TRIGGER covered_date_series_member_added
+                        AFTER INSERT ON document_series_members_v2 BEGIN
+                            UPDATE covered_date_series_queue SET generation = generation + 1
+                            WHERE document_id = NEW.document_id;
+                        END""")
+    database.close()
+    database = _database(tmp_path)
+    try:
+        database.update_series(series.id, DocumentSeriesUpdate(document_ids=[102]))
+        database.add_series_members(series.id, [101])
+        row = (
+            database.connect()
+            .execute(
+                "SELECT generation FROM covered_date_series_queue WHERE deployment_id = ? AND document_id = 101",
+                (DEPLOYMENT_ID,),
+            )
+            .fetchone()
+        )
+        assert row[0] > 50
+        assert (
+            database.connect()
+            .execute(
+                "SELECT 1 FROM sqlite_master WHERE type = 'trigger' AND name = 'covered_date_series_member_added'"
+            )
+            .fetchone()
+            is None
+        )
+    finally:
+        database.close()
+
+
 def test_guarded_schedule_update_preserves_other_fields_and_rejects_stale(tmp_path):
     database = _database(tmp_path)
     try:

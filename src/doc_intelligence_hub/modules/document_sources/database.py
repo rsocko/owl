@@ -133,13 +133,83 @@ CREATE TABLE IF NOT EXISTS covered_date_series_queue (
     PRIMARY KEY (deployment_id, document_id)
 );
 
-CREATE TRIGGER IF NOT EXISTS covered_date_series_member_added
+CREATE TABLE IF NOT EXISTS covered_date_series_queue_sequence (
+    deployment_id TEXT PRIMARY KEY,
+    generation INTEGER NOT NULL
+);
+
+BEGIN IMMEDIATE;
+INSERT INTO covered_date_series_queue_sequence (deployment_id, generation)
+SELECT deployment_id, MAX(generation) FROM covered_date_series_queue GROUP BY deployment_id
+ON CONFLICT(deployment_id) DO UPDATE SET generation = excluded.generation
+WHERE excluded.generation > covered_date_series_queue_sequence.generation;
+
+CREATE TRIGGER IF NOT EXISTS covered_date_series_member_added_v2
 AFTER INSERT ON document_series_members_v2
 BEGIN
-    INSERT INTO covered_date_series_queue (deployment_id, document_id)
-    SELECT deployment_id, NEW.document_id FROM document_series_v2 WHERE id = NEW.series_id
+    INSERT INTO covered_date_series_queue_sequence (deployment_id, generation)
+    SELECT deployment_id, 1 FROM document_series_v2 WHERE id = NEW.series_id
+    ON CONFLICT(deployment_id) DO UPDATE SET generation = generation + 1;
+    INSERT INTO covered_date_series_queue (deployment_id, document_id, generation)
+    SELECT s.deployment_id, NEW.document_id, q.generation FROM document_series_v2 s
+    JOIN covered_date_series_queue_sequence q ON q.deployment_id = s.deployment_id
+    WHERE s.id = NEW.series_id
     ON CONFLICT(deployment_id, document_id) DO UPDATE SET
-        generation = generation + 1, state = 'pending', last_error = NULL;
+        generation = excluded.generation, state = 'pending', last_error = NULL;
+END;
+DROP TRIGGER IF EXISTS covered_date_series_member_added;
+COMMIT;
+
+CREATE TRIGGER IF NOT EXISTS covered_date_series_member_removed
+AFTER DELETE ON document_series_members_v2
+BEGIN
+    DELETE FROM covered_date_series_queue
+    WHERE document_id = OLD.document_id
+      AND deployment_id = (SELECT deployment_id FROM document_series_v2 WHERE id = OLD.series_id)
+      AND NOT EXISTS (
+          SELECT 1 FROM document_series_members_v2 m
+          JOIN document_series_v2 s ON s.id = m.series_id
+          WHERE s.deployment_id = covered_date_series_queue.deployment_id
+            AND m.document_id = OLD.document_id
+      );
+END;
+
+CREATE TRIGGER IF NOT EXISTS covered_date_series_member_moved
+AFTER UPDATE OF series_id, document_id ON document_series_members_v2
+WHEN OLD.series_id != NEW.series_id OR OLD.document_id != NEW.document_id
+BEGIN
+    DELETE FROM covered_date_series_queue
+    WHERE document_id = OLD.document_id
+      AND deployment_id = (SELECT deployment_id FROM document_series_v2 WHERE id = OLD.series_id)
+      AND NOT EXISTS (
+          SELECT 1 FROM document_series_members_v2 m
+          JOIN document_series_v2 s ON s.id = m.series_id
+          WHERE s.deployment_id = covered_date_series_queue.deployment_id
+            AND m.document_id = OLD.document_id
+      );
+    INSERT INTO covered_date_series_queue_sequence (deployment_id, generation)
+    SELECT deployment_id, 1 FROM document_series_v2 WHERE id = NEW.series_id
+    ON CONFLICT(deployment_id) DO UPDATE SET generation = generation + 1;
+    INSERT OR IGNORE INTO covered_date_series_queue (deployment_id, document_id, generation)
+    SELECT s.deployment_id, NEW.document_id, q.generation FROM document_series_v2 s
+    JOIN covered_date_series_queue_sequence q ON q.deployment_id = s.deployment_id
+    WHERE s.id = NEW.series_id;
+END;
+
+CREATE TRIGGER IF NOT EXISTS covered_date_series_deleted
+BEFORE DELETE ON document_series_v2
+BEGIN
+    DELETE FROM covered_date_series_queue
+    WHERE deployment_id = OLD.deployment_id
+      AND document_id IN (
+          SELECT document_id FROM document_series_members_v2 WHERE series_id = OLD.id
+      )
+      AND NOT EXISTS (
+          SELECT 1 FROM document_series_members_v2 m
+          JOIN document_series_v2 s ON s.id = m.series_id
+          WHERE s.deployment_id = OLD.deployment_id AND s.id != OLD.id
+            AND m.document_id = covered_date_series_queue.document_id
+      );
 END;
 
 CREATE TABLE IF NOT EXISTS document_series_period_suggestion_dismissals (
