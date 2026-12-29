@@ -19,8 +19,11 @@ def paperless_transport(monkeypatch):
         requests.append(request)
         page = int(request.url.params.get("page", 1))
         value = responses.get(
-            (request.method, request.url.path, page),
-            responses.get((request.url.path, page)),
+            (request.url.path, page, request.url.params.get("id__in")),
+            responses.get(
+                (request.method, request.url.path, page),
+                responses.get((request.url.path, page)),
+            ),
         )
         if value is None:
             return httpx.Response(404, json={"detail": "not found"})
@@ -564,13 +567,13 @@ def test_series_browse_filters_before_pagination_and_keeps_paperless_order(
         "source_database",
         lambda _: SimpleNamespace(get_series=lambda _: series, close=lambda: None),
     )
-    for page, start, end in [(1, 1, 101), (2, 101, 201), (3, 201, 202)]:
+    for page, ids in [(1, [3]), (2, [104, 201])]:
         responses["/api/documents/", page] = (
             200,
             _page(
-                [{"id": item, "title": f"Document {item}"} for item in range(start, end)],
-                count=201,
-                next="next" if page < 3 else None,
+                [{"id": item, "title": f"Document {item:03}"} for item in ids],
+                count=3,
+                next="next" if page == 1 else None,
             ),
         )
     result = client.get(
@@ -593,7 +596,8 @@ def test_series_browse_filters_before_pagination_and_keeps_paperless_order(
         "custom_fields_available": None,
         "series_membership": {"total": 3, "matching": 3, "unavailable": None, "revision": 4},
     }
-    assert len(requests) == 3
+    assert len(requests) == 2
+    assert all(request.url.params["id__in"] == "3,104,201" for request in requests)
     assert all("correspondent__id" not in request.url.params for request in requests)
     assert all(request.url.params["query"] == "invoice" for request in requests)
     assert all(request.url.params["ordering"] == "title,id" for request in requests)
@@ -672,7 +676,7 @@ def test_id_filtered_series_browse_preserves_order_across_paperless_pages(
     assert all(request.url.params["ordering"] == "title,id" for request in requests)
 
 
-def test_large_series_browse_uses_existing_scan_instead_of_oversized_id_query(
+def test_large_series_browse_uses_bounded_id_queries_without_deployment_scans(
     client, paperless_transport, monkeypatch
 ):
     responses, requests = paperless_transport
@@ -688,7 +692,135 @@ def test_large_series_browse_uses_existing_scan_instead_of_oversized_id_query(
     result = client.get("/api/document-views/browse/documents", params={"series": "s1"})
     assert result.status_code == 200
     assert result.json()["series_membership"]["total"] == 201
-    assert "id__in" not in requests[0].url.params
+    document_requests = [request for request in requests if request.url.path == "/api/documents/"]
+    assert len(document_requests) == 2
+    assert document_requests[0].url.params["id__in"] == ",".join(map(str, range(1, 201)))
+    assert document_requests[1].url.params["id__in"] == "201"
+
+
+def test_large_series_orders_documents_across_member_id_batches(
+    client,
+    paperless_transport,
+    monkeypatch,
+):
+    responses, requests = paperless_transport
+    series = SimpleNamespace(
+        source_correspondent_id=2, document_ids=list(range(1, 202)), membership_revision=4
+    )
+    monkeypatch.setattr(
+        document_views,
+        "source_database",
+        lambda _: SimpleNamespace(
+            get_series=lambda _: series,
+            close=lambda: None,
+        ),
+    )
+    first_batch = ",".join(map(str, range(1, 201)))
+    for page, ids in [(1, range(200, 100, -1)), (2, range(100, 0, -1))]:
+        responses["/api/documents/", page, first_batch] = (
+            200,
+            _page(
+                [{"id": item, "created": "2025-01-01"} for item in ids],
+                count=200,
+                next="next" if page == 1 else None,
+            ),
+        )
+    responses["/api/documents/", 1, "201"] = (200, _page([{"id": 201, "created": "2026-01-01"}]))
+    result = client.get(
+        "/api/document-views/browse/documents",
+        params={
+            "series": "s1",
+            "ordering": "-created",
+            "page_size": 1,
+            "include_custom_fields": "false",
+        },
+    )
+    assert result.status_code == 200
+    assert result.json()["results"] == [{"id": 201, "created": "2026-01-01"}]
+    assert result.json()["count"] == 201
+    assert len(requests) == 3
+
+
+@pytest.mark.parametrize("failure", [httpx.ConnectError, httpx.ReadTimeout])
+def test_wrapped_transport_failures_keep_series_browsing_available(client, monkeypatch, failure):
+    from unittest.mock import AsyncMock
+
+    from doc_intelligence_hub.core.resilience import PaperlessError
+
+    series = SimpleNamespace(
+        source_correspondent_id=2, document_ids=[3, 104], membership_revision=4
+    )
+    monkeypatch.setattr(
+        document_views,
+        "source_database",
+        lambda _: SimpleNamespace(
+            get_series=lambda _: series,
+            close=lambda: None,
+        ),
+    )
+    error = PaperlessError("Paperless retries exhausted")
+    error.__cause__ = failure("offline")
+    monkeypatch.setattr(
+        document_views,
+        "make_paperless_client",
+        lambda *args, **kwargs: SimpleNamespace(
+            browse_documents=AsyncMock(side_effect=error),
+            aclose=AsyncMock(),
+        ),
+    )
+    result = client.get("/api/document-views/browse/documents", params={"series": "s1"})
+    assert result.status_code == 200
+    assert [item["id"] for item in result.json()["results"]] == [3, 104]
+    assert result.json()["series_metadata_unavailable"] is True
+    assert result.json()["series_membership"]["unavailable"] is None
+    assert (
+        client.get(
+            "/api/document-views/browse/documents",
+            params={
+                "series": "s1",
+                "search": "invoice",
+            },
+        ).status_code
+        == 502
+    )
+
+
+def test_series_page_filters_are_scoped_and_preserve_full_membership_total(
+    client,
+    paperless_transport,
+    monkeypatch,
+):
+    responses, requests = paperless_transport
+    series = SimpleNamespace(
+        source_correspondent_id=2, document_ids=[3, 104, 201], membership_revision=4
+    )
+    monkeypatch.setattr(
+        document_views,
+        "source_database",
+        lambda _: SimpleNamespace(
+            get_series=lambda _: series,
+            close=lambda: None,
+        ),
+    )
+    responses["/api/documents/", 1] = (200, _page([{"id": 104}]))
+    url = "/api/document-views/browse/documents?series=s1&page_size=25"
+    result = client.post(
+        url,
+        json={"document_ids": [104, 201], "membership_revision": 4, "availability": "unavailable"},
+    )
+    assert result.status_code == 200
+    assert result.json()["results"] == [{"id": 201, "series_member_unavailable": True}]
+    assert result.json()["series_membership"] == {
+        "total": 3,
+        "matching": 1,
+        "unavailable": 1,
+        "revision": 4,
+    }
+    assert requests[0].url.params["id__in"] == "104,201"
+    assert (
+        client.post(url, json={"document_ids": [999], "membership_revision": 4}).status_code == 409
+    )
+    assert client.post(url, json={"membership_revision": 3}).status_code == 409
 
 
 def test_series_browse_remains_manageable_when_paperless_is_unreachable(

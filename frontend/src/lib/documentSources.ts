@@ -100,6 +100,29 @@ export interface SeriesDocumentAssignment {
   dismissed_period_suggestions?: string[];
 }
 
+export interface SeriesDocumentBrowserQuery {
+  query: string;
+  sort: 'newest' | 'oldest' | 'title' | 'id';
+  pageSize: number;
+  pageNumber: number;
+  periodFilter: string;
+  titleFilter: string;
+  availabilityFilter: string;
+}
+
+export const DEFAULT_SERIES_DOCUMENT_QUERY: SeriesDocumentBrowserQuery = {
+  query: '', sort: 'newest', pageSize: 25, pageNumber: 1,
+  periodFilter: 'all', titleFilter: 'all', availabilityFilter: 'all',
+};
+
+export function seriesDocumentAssignmentState(assignment?: SeriesDocumentAssignment) {
+  if (!assignment) return 'unknown';
+  if (assignment.pending.length || assignment.candidates.length
+    || assignment.confirmed.some((item) => item.review_required)
+    || !assignment.confirmed.length && assignment.legacy_period) return 'review';
+  return assignment.confirmed.length ? 'confirmed' : 'unassigned';
+}
+
 export interface SeriesAssignmentHistory {
   series_id: string;
   assignments: SeriesDocumentAssignment[];

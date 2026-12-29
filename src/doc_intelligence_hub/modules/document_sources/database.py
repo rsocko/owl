@@ -122,6 +122,14 @@ CREATE TABLE IF NOT EXISTS document_series_members_v2 (
     created_at TEXT NOT NULL,
     PRIMARY KEY (series_id, document_id)
 );
+CREATE INDEX IF NOT EXISTS idx_series_members_document
+    ON document_series_members_v2(document_id, series_id);
+
+CREATE TABLE IF NOT EXISTS guided_series_setup_tombstones (
+    deployment_id TEXT NOT NULL,
+    request_id TEXT NOT NULL,
+    PRIMARY KEY (deployment_id, request_id)
+);
 
 CREATE TABLE IF NOT EXISTS covered_date_series_queue (
     deployment_id TEXT NOT NULL,
@@ -3011,12 +3019,7 @@ class SourceDatabase:
             current = self.get_series(series_id)
             if current is None:
                 raise KeyError("document_series_not_found")
-            for other in self.list_series():
-                if other.id != series_id and set(other.document_ids).intersection(document_ids):
-                    raise ValueError(
-                        "A selected document already belongs to another reviewed series. "
-                        "Use the membership editor to move or merge it."
-                    )
+            self._guard_membership_overlap(conn, self.deployment_id, series_id, document_ids)
             added = set(document_ids) - set(current.document_ids)
             merged = sorted(set(current.document_ids).union(document_ids))
             if merged != current.document_ids:
@@ -3352,6 +3355,26 @@ class SourceDatabase:
             )
 
     @staticmethod
+    def _guard_membership_overlap(
+        conn: sqlite3.Connection, deployment_id: str, series_id: str, document_ids: list[int]
+    ) -> None:
+        ids = sorted(set(document_ids))
+        for start in range(0, len(ids), 500):
+            batch = ids[start : start + 500]
+            placeholders = ",".join("?" for _ in batch)
+            if conn.execute(
+                f"""SELECT 1 FROM document_series_members_v2 m
+                    JOIN document_series_v2 s ON s.id = m.series_id
+                    WHERE s.deployment_id = ? AND m.series_id != ?
+                      AND m.document_id IN ({placeholders}) LIMIT 1""",
+                (deployment_id, series_id, *batch),
+            ).fetchone():
+                raise ValueError(
+                    "A selected document already belongs to another reviewed series. "
+                    "Use the membership editor to move or merge it."
+                )
+
+    @staticmethod
     def _replace_members(conn: sqlite3.Connection, series_id: str, document_ids: list[int]) -> None:
         existing = {
             row["document_id"]: row
@@ -3364,19 +3387,9 @@ class SourceDatabase:
             owner = conn.execute(
                 "SELECT deployment_id FROM document_series_v2 WHERE id = ?", (series_id,)
             ).fetchone()
-            placeholders = ",".join("?" for _ in added)
-            overlap = conn.execute(
-                f"""SELECT 1 FROM document_series_members_v2 m
-                    JOIN document_series_v2 s ON s.id = m.series_id
-                    WHERE s.deployment_id = ? AND m.series_id != ?
-                      AND m.document_id IN ({placeholders}) LIMIT 1""",
-                (owner["deployment_id"], series_id, *sorted(added)),
-            ).fetchone()
-            if overlap:
-                raise ValueError(
-                    "A selected document already belongs to another reviewed series. "
-                    "Preview a membership correction instead."
-                )
+            SourceDatabase._guard_membership_overlap(
+                conn, owner["deployment_id"], series_id, list(added)
+            )
         removed = set(existing) - set(document_ids)
         SourceDatabase._guard_pending_recognition(conn, series_id, removed)
         if removed:
@@ -3950,6 +3963,12 @@ class SourceDatabase:
                 (self.deployment_id, series_id, series_id),
             )
             conn.execute(
+                """INSERT OR IGNORE INTO guided_series_setup_tombstones (deployment_id, request_id)
+                   SELECT deployment_id, request_id FROM guided_series_setup_requests
+                   WHERE deployment_id = ? AND json_extract(result_json, '$.series.id') = ?""",
+                (self.deployment_id, series_id),
+            )
+            conn.execute(
                 """DELETE FROM guided_series_setup_requests WHERE deployment_id = ?
                    AND json_extract(result_json, '$.series.id') = ?""",
                 (self.deployment_id, series_id),
@@ -3968,6 +3987,7 @@ class SourceDatabase:
             )
 
     def get_guided_setup(self, request_id: str) -> GuidedSeriesSetupResult | None:
+        self._guard_deleted_setup(request_id)
         row = (
             self.connect()
             .execute(
@@ -3980,6 +4000,7 @@ class SourceDatabase:
         return GuidedSeriesSetupResult.model_validate_json(row["result_json"]) if row else None
 
     def find_guided_setup(self, setup: GuidedSeriesSetup) -> GuidedSeriesSetupResult | None:
+        self._guard_deleted_setup(setup.request_id)
         row = (
             self.connect()
             .execute(
@@ -3994,6 +4015,21 @@ class SourceDatabase:
         if GuidedSeriesSetup.model_validate_json(row["request_json"]) != setup:
             raise ValueError("request_id was already used for a different setup")
         return GuidedSeriesSetupResult.model_validate_json(row["result_json"])
+
+    def _guard_deleted_setup(self, request_id: str) -> None:
+        if (
+            self.connect()
+            .execute(
+                """SELECT 1 FROM guided_series_setup_tombstones
+               WHERE deployment_id = ? AND request_id = ?""",
+                (self.deployment_id, request_id),
+            )
+            .fetchone()
+        ):
+            raise ValueError(
+                "This setup request belongs to a deleted series. "
+                "Start a new setup to create a new series."
+            )
 
     def create_guided_setup(self, setup: GuidedSeriesSetup) -> GuidedSeriesSetupResult:
         conn = self.connect()
@@ -4035,10 +4071,6 @@ class SourceDatabase:
                 raise ValueError(
                     "guided quarterly, semi-annual, and annual schedules require a confirmed first due month"
                 )
-            selected = set(setup.series.document_ids)
-            for other in self.list_series(setup.series.source_correspondent_id):
-                if selected.intersection(other.document_ids):
-                    raise ValueError("selected document already belongs to another reviewed series")
             series = self.create_series(setup.series)
             if setup.signal_id is not None:
                 now = _now()

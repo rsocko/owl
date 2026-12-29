@@ -107,15 +107,18 @@ describe('DocumentSeriesDetail', () => {
       { id: 'series-a', source_correspondent_id: 42, name: 'Checking', kind: 'statement', document_ids: [1, 2], schedule: { status: 'confirmed' }, membership_revision: 3, created_at: '2026-01-01', updated_at: '2026-01-01' },
       { id: 'series-b', source_correspondent_id: 42, name: 'Savings', kind: 'statement', document_ids: [3], schedule: null, membership_revision: 1, created_at: '2026-01-01', updated_at: '2026-01-01' },
     ]);
-    mocks.browseSeriesDocuments.mockReset().mockImplementation(async (_seriesId: string, page: number) => ({
-      results: page === 1 ? [
+    mocks.browseSeriesDocuments.mockReset().mockImplementation(async (_seriesId: string, page: number, options?: { documentIds?: number[] }) => {
+      const rows = [
         { id: 1, title: 'January checking statement', created: '2026-01-31', document_type: 1, tags: [] },
         { id: 2, title: 'February checking statement', created: '2026-02-28', document_type: 1, tags: [] },
-      ] : [],
-      count: 2,
+      ].filter((row) => options?.documentIds === undefined || options.documentIds.includes(row.id));
+      return {
+      results: page === 1 ? rows : [],
+      count: rows.length,
       next_page: null,
-      series_membership: { total: 2, matching: 2, unavailable: 0, revision: 3 },
-    }));
+      series_membership: { total: 2, matching: rows.length, unavailable: 0, revision: 3 },
+      };
+    });
     mocks.acquisitionSources.mockReset().mockResolvedValue([]);
     mocks.expectations.mockReset().mockResolvedValue([
       { id: 'policy', series_id: 'series-a', source_correspondent_id: 42, name: 'Monthly checking', kind: 'statement', expectation_mode: 'recurring', status: 'confirmed', importance: 'important', monitoring_mode: 'presence', grace_period_days: 3, evidence: { source: 'user', reason_codes: [], sample_size: 1 } },
@@ -1210,22 +1213,28 @@ describe('DocumentSeriesDetail', () => {
   it('filters complete membership before pagination and preserves selection across filters and tabs', async () => {
     const original = await mocks.series();
     const memberIds = Array.from({ length: 26 }, (_, index) => index + 1);
-    mocks.series.mockResolvedValue([{ ...original[0], document_ids: memberIds }, original[1]]);
+    mocks.series.mockResolvedValue([{ ...original[0], document_ids: memberIds, membership_revision: 9 }, original[1]]);
     const documents = memberIds.slice(0, 25).map((id) => ({
       id, title: `Checking statement ${id}`, created: '2026-01-31', document_type: 'Statement', tags: [],
     }));
     mocks.documents.mockResolvedValue(documents);
-    mocks.browseSeriesDocuments.mockImplementation(async (_seriesId: string, page: number) => ({
-      results: page === 1 ? [...documents, { id: 26, series_member_unavailable: true }] : [],
-      count: 26,
-      next_page: null,
-      series_membership: { total: 26, matching: 26, unavailable: 1, revision: 9 },
-    }));
+    mocks.browseSeriesDocuments.mockImplementation(async (_seriesId: string, page: number, options: { pageSize: number; availability?: string }) => {
+      const rows = options.availability === 'unavailable' ? [{ id: 26, series_member_unavailable: true }]
+        : [...documents, { id: 26, series_member_unavailable: true }];
+      const start = (page - 1) * options.pageSize;
+      return {
+        results: rows.slice(start, start + options.pageSize), count: rows.length,
+        next_page: start + options.pageSize < rows.length ? page + 1 : null,
+        series_membership: { total: 26, matching: rows.length, unavailable: 1, revision: 9 },
+      };
+    });
     render(<MemoryRouter initialEntries={['/coverage/series/series-a']}><Routes>
       <Route path="/coverage/series/:seriesId" element={<DocumentSeriesDetail />} />
     </Routes></MemoryRouter>);
     fireEvent.click(await screen.findByRole('tab', { name: 'Series documents' }));
     expect(await screen.findByText('26 matching · 26 total')).toBeInTheDocument();
+    expect(mocks.browseSeriesDocuments).toHaveBeenCalledTimes(1);
+    expect(mocks.browseSeriesDocuments).toHaveBeenCalledWith('series-a', 1, expect.objectContaining({ pageSize: 25 }));
     fireEvent.click(screen.getByRole('button', { name: 'Select this page' }));
     expect(screen.getByText('25 selected')).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Next' }));
@@ -1234,11 +1243,11 @@ describe('DocumentSeriesDetail', () => {
     expect(within(unavailableRow!).getByText('Title status unknown')).toBeInTheDocument();
     fireEvent.change(screen.getByRole('combobox', { name: 'Availability' }), { target: { value: 'unavailable' } });
     expect(await screen.findByText('1 matching · 26 total')).toBeInTheDocument();
-    expect(screen.getByText('25 selected · 25 outside filters')).toBeInTheDocument();
+    expect(screen.getByText('25 selected · 25 on other pages or outside filters')).toBeInTheDocument();
     expect(screen.getByText('Unavailable', { selector: '.coverage-status' })).toBeInTheDocument();
     fireEvent.click(screen.getByRole('tab', { name: 'Coverage' }));
     fireEvent.click(screen.getByRole('tab', { name: 'Series documents' }));
-    expect(await screen.findByText('25 selected')).toBeInTheDocument();
+    expect(await screen.findByText(/25 selected/)).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Re-scan selected covered dates' }));
     await waitFor(() => expect(mocks.rescanSeriesCoveredDates).toHaveBeenCalledWith('series-a', expect.arrayContaining(memberIds.slice(0, 25))));
     expect(mocks.confirmPeriod).not.toHaveBeenCalled();
@@ -1303,8 +1312,9 @@ describe('DocumentSeriesDetail', () => {
     expect(within(row!).getByText('Availability unknown')).toBeInTheDocument();
     expect(within(row!).getByText('Title status unknown')).toBeInTheDocument();
     expect(within(row!).queryByText('Title clear')).not.toBeInTheDocument();
+    mocks.browseSeriesDocuments.mockRejectedValue(new ApiError('Metadata unavailable for filtering', 502));
     fireEvent.change(screen.getByRole('combobox', { name: 'Title review' }), { target: { value: 'clear' } });
-    expect(screen.getByText('0 matching · 2 total')).toBeInTheDocument();
+    expect(await screen.findByText('0 matching · 2 total')).toBeInTheDocument();
   });
 
   it('resets Add pagination when toggling assigned documents while preserving selection', async () => {
@@ -1336,7 +1346,10 @@ describe('DocumentSeriesDetail', () => {
   });
 
   it('reconciles membership that advances between the Series and browse requests', async () => {
-    mocks.browseSeriesDocuments.mockResolvedValue({
+    const original = await mocks.series();
+    mocks.browseSeriesDocuments.mockImplementation(async () => {
+      mocks.series.mockResolvedValue([{ ...original[0], document_ids: [1, 2, 4], membership_revision: 4 }, original[1]]);
+      return {
       results: [
         { id: 1, title: 'January checking statement', created: '2026-01-31', tags: [] },
         { id: 2, title: 'February checking statement', created: '2026-02-28', tags: [] },
@@ -1344,6 +1357,7 @@ describe('DocumentSeriesDetail', () => {
       ],
       count: 3, next_page: null,
       series_membership: { total: 3, matching: 3, unavailable: 0, revision: 4 },
+      };
     });
     render(<MemoryRouter initialEntries={['/coverage/series/series-a']}><Routes>
       <Route path="/coverage/series/:seriesId" element={<DocumentSeriesDetail />} />
@@ -1388,7 +1402,9 @@ describe('DocumentSeriesDetail', () => {
     render(<MemoryRouter initialEntries={['/coverage/series/series-a']}><Routes>
       <Route path="/coverage/series/:seriesId" element={<DocumentSeriesDetail />} />
     </Routes></MemoryRouter>);
+    fireEvent.click(await screen.findByRole('tab', { name: 'Series documents' }));
     await waitFor(() => expect(mocks.browseSeriesDocuments).toHaveBeenCalledTimes(1));
+    fireEvent.click(screen.getByRole('tab', { name: 'Coverage' }));
     fireEvent.click(await screen.findByRole('button', { name: 'Mark migration review complete' }));
     await screen.findByText(/membership revision 5/);
     await act(async () => finishOldBrowse({
@@ -1409,13 +1425,78 @@ describe('DocumentSeriesDetail', () => {
     const { unmount } = render(<MemoryRouter initialEntries={['/coverage/series/series-a']}><Routes>
       <Route path="/coverage/series/:seriesId" element={<DocumentSeriesDetail />} />
     </Routes></MemoryRouter>);
+    fireEvent.click(await screen.findByRole('tab', { name: 'Series documents' }));
     await waitFor(() => expect(mocks.browseSeriesDocuments).toHaveBeenCalledTimes(1));
+    const signal = mocks.browseSeriesDocuments.mock.calls[0][2].signal as AbortSignal;
+    expect(signal.aborted).toBe(false);
     unmount();
+    expect(signal.aborted).toBe(true);
     await act(async () => finishPage({
       results: [{ id: 1, title: 'January checking statement', tags: [] }],
       count: 2, next_page: 2,
       series_membership: { total: 2, matching: 2, unavailable: 0, revision: 3 },
     }));
     expect(mocks.browseSeriesDocuments).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not prefetch membership pages on Coverage without documents needing metadata', async () => {
+    render(<MemoryRouter initialEntries={['/coverage/series/series-a']}><Routes>
+      <Route path="/coverage/series/:seriesId" element={<DocumentSeriesDetail />} />
+    </Routes></MemoryRouter>);
+    await screen.findByRole('heading', { name: 'Checking', level: 1 });
+    await act(async () => {});
+    expect(mocks.browseSeriesDocuments).not.toHaveBeenCalled();
+  });
+
+  it('keeps polling unchanged pending IDs until completion and refreshes their saved evidence', async () => {
+    vi.useFakeTimers();
+    try {
+      let requests = 0;
+      mocks.seriesCoveredDateStatus.mockImplementation(async (_id: string, ids: number[]) => ({
+        items: ids.map((id) => ({ document_id: id, state: ++requests >= 7 ? 'complete' : 'pending', last_error: null })),
+      }));
+      mocks.get.mockResolvedValue({
+        stale: false, status: 'conclusive',
+        candidates: [{ start_date: '2026-01-01', end_date: '2026-01-31', source: 'structured' }],
+      });
+      render(<MemoryRouter initialEntries={['/coverage/series/series-a']}><Routes>
+        <Route path="/coverage/series/:seriesId" element={<DocumentSeriesDetail />} />
+      </Routes></MemoryRouter>);
+      await act(async () => {});
+      fireEvent.click(screen.getByRole('tab', { name: 'Series documents' }));
+      await act(async () => {});
+      expect(mocks.seriesCoveredDateStatus).toHaveBeenCalledTimes(2);
+      await act(async () => { await vi.advanceTimersByTimeAsync(5000); });
+      expect(mocks.seriesCoveredDateStatus).toHaveBeenCalledTimes(3);
+      await act(async () => { await vi.advanceTimersByTimeAsync(5000); });
+      expect(mocks.seriesCoveredDateStatus).toHaveBeenCalledTimes(4);
+      expect(screen.getAllByText('Covered dates: Dates found')).toHaveLength(2);
+      const finishedCalls = mocks.seriesCoveredDateStatus.mock.calls.length;
+      await act(async () => { await vi.advanceTimersByTimeAsync(20_000); });
+      expect(mocks.seriesCoveredDateStatus).toHaveBeenCalledTimes(finishedCalls);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('debounces remote series searches instead of requesting every keystroke', async () => {
+    vi.useFakeTimers();
+    try {
+      render(<MemoryRouter initialEntries={['/coverage/series/series-a']}><Routes>
+        <Route path="/coverage/series/:seriesId" element={<DocumentSeriesDetail />} />
+      </Routes></MemoryRouter>);
+      await act(async () => {});
+      fireEvent.click(screen.getByRole('tab', { name: 'Series documents' }));
+      await act(async () => {});
+      const search = screen.getByRole('searchbox', { name: 'Search series documents' });
+      for (const value of ['stat', 'state', 'statement']) fireEvent.change(search, { target: { value } });
+      await act(async () => { await vi.advanceTimersByTimeAsync(299); });
+      expect(mocks.browseSeriesDocuments).toHaveBeenCalledTimes(1);
+      await act(async () => { await vi.advanceTimersByTimeAsync(1); });
+      expect(mocks.browseSeriesDocuments).toHaveBeenCalledTimes(2);
+      expect(mocks.browseSeriesDocuments).toHaveBeenLastCalledWith('series-a', 1, expect.objectContaining({ search: 'statement' }));
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

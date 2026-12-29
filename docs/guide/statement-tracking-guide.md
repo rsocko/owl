@@ -210,6 +210,10 @@ search, sorting, period-review, title-review, and availability filters, then
 select a page or keep a selection while moving between pages and filters.
 Counts describe the full matching set. Adding a member does not assign a
 covered period or confirm a match.
+Document pages load on demand rather than preloading the entire series.
+Paperless lookups are restricted to member IDs in bounded batches, not a scan
+of every document in the deployment. Coverage loads only the metadata needed
+for its visible periods and member review.
 
 **Add from correspondent** searches documents from the series' correspondent.
 Hide documents already assigned to another series by default; they can be
@@ -230,8 +234,10 @@ Acquisition & retrieval, and Naming & filing. One section is visible at a time.
 Save or discard each section independently; unsaved drafts in other sections
 remain local, including when switching to another main Series tab.
 Schedule saves use a revision guard. If another change makes the saved schedule
-stale, reload the authoritative schedule or review the conflict before saving
-again; the draft is retained. Renaming a series or changing its policy does
+stale, choose **Reload saved schedule; keep drafts**. This updates the saved
+revision and unchanged fields while retaining edits in every schedule section.
+Review the latest saved policy and your retained edits before saving again;
+nothing is automatically resubmitted. Renaming a series or changing its policy does
 not rewrite membership, period assignments, or history.
 Creating an acquisition source is separate from attaching it: save the
 Acquisition & retrieval section to attach the new source to this series.
@@ -241,6 +247,8 @@ Select up to 50 members and choose **Re-scan selected covered dates** to queue
 work, or re-scan one member from its row. Pending, found, review, and failed
 states are evidence only: they do not confirm a covered period. Review
 supporting evidence and uncertainty in **Assign period** or **Review match**.
+Pending status continues refreshing while work remains queued. Saved evidence
+loads for the visible documents and refreshes when their background work completes.
 
 If a migrated series needs review, the page identifies known blocking member
 IDs and links to their review. Completing the review removes only the migration
@@ -248,6 +256,9 @@ hold; it does not change members or period assignments. Deletion requires a
 fresh preview of every stored member ID and related-record impact, including
 unavailable members. Confirming the preview removes series records and
 membership, but never deletes the underlying Paperless documents.
+A minimal setup-request tombstone prevents a delayed retry of an old setup from
+recreating the deleted series. Deliberately starting a new setup uses a new request
+ID and can reuse the documents; it is not blocked by that tombstone.
 
 ## API Reference
 

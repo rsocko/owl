@@ -2451,7 +2451,10 @@ async def setup_document_series(request: Request, body: SeriesSetupRequest) -> S
 async def get_series_setup_request(request: Request, request_id: str) -> SeriesSetupResult:
     database = _database(request)
     try:
-        result = database.get_guided_setup(request_id)
+        try:
+            result = database.get_guided_setup(request_id)
+        except ValueError as exc:
+            _domain_error(exc)
         if result is None:
             raise_api_error(404, "series_setup_not_found", "Series setup request not found.")
         return SeriesSetupResult(series=result.series)

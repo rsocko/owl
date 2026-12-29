@@ -662,6 +662,57 @@ def test_series_deletion_is_guarded_atomic_and_replayable(tmp_path):
         database.close()
 
 
+def test_deleted_setup_cannot_be_replayed_but_a_new_setup_can_use_its_documents(tmp_path):
+    database = _database(tmp_path)
+    try:
+        _sync_bank(database)
+        setup = GuidedSeriesSetup(
+            request_id="old-setup",
+            series=DocumentSeriesCreate(
+                source_correspondent_id=42,
+                name="Checking",
+                kind="record",
+                document_ids=[101],
+            ),
+        )
+        original = database.create_guided_setup(setup)
+        preview = database.preview_series_deletion(original.series.id)
+        database.delete_series(original.series.id, preview["revision"])
+        for retry in (
+            lambda: database.create_guided_setup(setup),
+            lambda: database.find_guided_setup(setup),
+            lambda: database.get_guided_setup(setup.request_id),
+        ):
+            with pytest.raises(ValueError, match="deleted series"):
+                retry()
+        assert database.list_series() == []
+        replacement = database.create_guided_setup(
+            setup.model_copy(update={"request_id": "new-setup"})
+        )
+        assert replacement.series.id != original.series.id
+        assert replacement.series.document_ids == [101]
+    finally:
+        database.close()
+
+
+def test_add_members_checks_only_requested_documents_without_materializing_other_series(
+    tmp_path, monkeypatch
+):
+    database = _database(tmp_path)
+    try:
+        _sync_bank(database)
+        series = _series(database)
+        _empty_series(database, "Other")
+        monkeypatch.setattr(
+            database,
+            "list_series",
+            lambda *args: pytest.fail("Membership checks must not load all series"),
+        )
+        assert database.add_series_members(series.id, [103]).document_ids == [101, 102, 103]
+    finally:
+        database.close()
+
+
 def test_cross_correspondent_membership_guard_and_legacy_overlap_removal(tmp_path):
     database = _database(tmp_path)
     try:

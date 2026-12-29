@@ -748,6 +748,30 @@ async def browse_custom_fields(request: Request) -> dict[str, list[dict[str, Any
         await paperless.aclose()
 
 
+class SeriesBrowseSelection(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    document_ids: list[Annotated[StrictInt, Field(gt=0)]] | None = Field(
+        default=None, max_length=100_000
+    )
+    membership_revision: Annotated[StrictInt, Field(ge=0)]
+    availability: Literal["available", "unavailable"] | None = None
+
+
+def _transient_browse_error(error: Exception) -> bool:
+    seen: set[int] = set()
+    cause: BaseException | None = error
+    while cause is not None and id(cause) not in seen:
+        seen.add(id(cause))
+        if isinstance(cause, (CircuitOpenError, httpx.TransportError)):
+            return True
+        if isinstance(cause, httpx.HTTPStatusError):
+            return cause.response.status_code == 429 or cause.response.status_code >= 500
+        cause = cause.__cause__
+    return False
+
+
+@router.post("/browse/documents", response_model=BrowseDocuments, response_model_exclude_unset=True)
 @router.get("/browse/documents", response_model=BrowseDocuments, response_model_exclude_unset=True)
 async def browse_documents(
     request: Request,
@@ -761,6 +785,7 @@ async def browse_documents(
     page: Annotated[int, Query(ge=1)] = 1,
     page_size: Annotated[int, Query(ge=1, le=100)] = 25,
     include_custom_fields: bool = True,
+    body: SeriesBrowseSelection | None = None,
 ) -> BrowseDocuments:
     if ordering in {"due", "+due", "-due"}:
         raise HTTPException(
@@ -780,18 +805,23 @@ async def browse_documents(
         "title",
         "+title",
         "-title",
+        "id",
+        "-id",
     }:
         raise HTTPException(
             422,
             detail={
                 "code": "ordering_unsupported",
-                "message": "Ordering must be created, added, or title, optionally prefixed by + or -; due-date sorting is not supported.",
+                "message": "Ordering must be created, added, or title (optionally prefixed by + or -), or id/-id; due-date sorting is not supported.",
             },
         )
     if ordering and ordering.startswith("+"):
         ordering = ordering[1:]
     membership: set[int] | None = None
     revision: int | None = None
+    membership_total: int | None = None
+    if body is not None and series is None:
+        raise HTTPException(422, detail="Series selection requires a series.")
     if series is not None:
         database = source_database(request)
         try:
@@ -816,6 +846,21 @@ async def browse_documents(
             correspondent = None
             membership = set(reviewed.document_ids)
             revision = reviewed.membership_revision
+            membership_total = len(membership)
+            if body is not None:
+                if body.membership_revision != revision or (
+                    body.document_ids is not None
+                    and not set(body.document_ids).issubset(membership)
+                ):
+                    raise HTTPException(
+                        409,
+                        detail={
+                            "code": "series_membership_changed",
+                            "message": "Series membership changed; reload the series.",
+                        },
+                    )
+                if body.document_ids is not None:
+                    membership.intersection_update(body.document_ids)
         finally:
             database.close()
     paperless = make_paperless_client(request, timeout=15.0)
@@ -847,6 +892,7 @@ async def browse_documents(
                 page_size=page_size,
                 include_custom_fields=include_custom_fields,
                 document_ids=membership,
+                availability=body.availability if body is not None else None,
                 display_fields_by_type={
                     rule.subject_id: rule.field_ids for rule in field_settings.document_types
                 },
@@ -879,14 +925,22 @@ async def browse_documents(
                 database.close()
             assert result.series_membership is not None
             result.series_membership["revision"] = revision
+            result.series_membership["total"] = membership_total
         return result
-    except (CircuitOpenError, httpx.HTTPError) as exc:
-        transient = (
-            isinstance(exc, (CircuitOpenError, httpx.TransportError))
-            or isinstance(exc, httpx.HTTPStatusError)
-            and (exc.response.status_code == 429 or exc.response.status_code >= 500)
-        )
-        if not transient or membership is None or any((saved_view, search, document_type, tag)):
+    except (CircuitOpenError, httpx.HTTPError, PaperlessError) as exc:
+        if (
+            not _transient_browse_error(exc)
+            or membership is None
+            or any(
+                (
+                    saved_view,
+                    search,
+                    document_type,
+                    tag,
+                    body.availability if body else None,
+                )
+            )
+        ):
             raise _browse_error(exc) from exc
         logger.warning("Paperless series metadata unavailable: %s", exc)
         database = source_database(request)
@@ -913,7 +967,7 @@ async def browse_documents(
             next_page=page + 1 if start + page_size < len(ids) else None,
             custom_fields_available=False,
             series_membership={
-                "total": len(ids),
+                "total": membership_total,
                 "matching": len(ids),
                 "unavailable": None,
                 "revision": revision,
@@ -925,7 +979,7 @@ async def browse_documents(
                 "retryable": True,
             },
         )
-    except (PaperlessError, ValidationError) as exc:
+    except ValidationError as exc:
         raise _browse_error(exc) from exc
     finally:
         await paperless.aclose()

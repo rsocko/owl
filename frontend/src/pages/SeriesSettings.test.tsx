@@ -722,6 +722,48 @@ describe('Series settings', () => {
     expect(screen.getByRole('button', { name: 'Discard changes' })).toBeEnabled();
   });
 
+  it('recovers a schedule conflict with the latest revision while keeping drafts in other sections', async () => {
+    vi.mocked(endpoints.documentSources.updateSeriesSchedule).mockRejectedValueOnce(new Error('Schedule revision conflict'));
+    renderPage();
+    await openSettingsSection('Acquisition & retrieval');
+    fireEvent.change(screen.getByLabelText('Retrieval guidance'), { target: { value: 'Keep my draft' } });
+    await openSettingsSection('Monitoring');
+    fireEvent.change(screen.getByLabelText('Schedule status'), { target: { value: 'dismissed' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save this schedule' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('Schedule revision conflict');
+
+    const latest = { ...series, schedule_updated_at: '2026-12-29T00:00:00Z',
+      schedule: { ...first, status: 'retired' as const, grace_period_days: 12, acquisition_notes: 'Another saved note' } };
+    vi.mocked(endpoints.documentSources.series).mockResolvedValue([latest]);
+    fireEvent.click(screen.getByRole('button', { name: 'Reload saved schedule; keep drafts' }));
+    expect(await screen.findByText(/All unsaved schedule edits were kept/)).toBeInTheDocument();
+    expect(screen.getByLabelText('Schedule status')).toHaveValue('dismissed');
+    expect(screen.getByLabelText('Schedule grace period (days)')).toHaveValue(12);
+    vi.mocked(endpoints.documentSources.updateSeriesSchedule).mockResolvedValue({
+      ...latest, schedule: { ...latest.schedule, status: 'dismissed' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Save this schedule' }));
+    await waitFor(() => expect(endpoints.documentSources.updateSeriesScheduleGuarded).toHaveBeenLastCalledWith(
+      series.id, latest.schedule_updated_at, { status: 'dismissed' },
+    ));
+    await screen.findByText('Schedule saved.');
+    await openSettingsSection('Acquisition & retrieval');
+    expect(screen.getByLabelText('Retrieval guidance')).toHaveValue('Keep my draft');
+  });
+
+  it('leaves schedule drafts intact when reloading a conflict fails', async () => {
+    vi.mocked(endpoints.documentSources.updateSeriesSchedule).mockRejectedValueOnce(new Error('Conflict'));
+    renderPage();
+    fireEvent.change(await screen.findByLabelText('Schedule status'), { target: { value: 'dismissed' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save this schedule' }));
+    await screen.findByRole('alert');
+    vi.mocked(endpoints.documentSources.series).mockRejectedValue(new Error('Offline'));
+    fireEvent.click(screen.getByRole('button', { name: 'Reload saved schedule; keep drafts' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('Offline');
+    expect(screen.getByLabelText('Schedule status')).toHaveValue('dismissed');
+    expect(endpoints.documentSources.updateSeriesScheduleGuarded).toHaveBeenCalledTimes(1);
+  });
+
   it('keeps the embedded panel free of standalone chrome and reports saved series changes', async () => {
     const onSeriesChanged = vi.fn();
     render(<MemoryRouter initialEntries={['/embedded']}><Routes>

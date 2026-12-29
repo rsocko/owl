@@ -6,7 +6,7 @@ import Select from 'react-select';
 import { ApiError, endpoints, type BulkCustomField, type PaperlessBulkEdit } from '../lib/api';
 import { ACCOUNT_IDENTIFIER_CLASSES, type AccountIdentifierClass } from '../lib/accountIdentifier';
 import { BrowseDocument } from '../pages/BrowseDocumentDetail';
-import { formatDate, type DocumentSeries, type SeriesCoveredDateStatusItem, type SeriesDocumentAssignment, type SourceDocument } from '../lib/documentSources';
+import { DEFAULT_SERIES_DOCUMENT_QUERY, formatDate, seriesDocumentAssignmentState, type DocumentSeries, type SeriesCoveredDateStatusItem, type SeriesDocumentAssignment, type SeriesDocumentBrowserQuery, type SourceDocument } from '../lib/documentSources';
 import type { PeriodEvidence } from './PeriodEvidenceDetails';
 import WorkspaceQueueControls from './document-workspace/WorkspaceQueueControls';
 import LoadingSkeleton from './LoadingSkeleton';
@@ -83,6 +83,13 @@ export interface ContextualDocumentBrowserProps {
   onAddSelected?: () => void;
   adding?: boolean;
   selectionActions?: ReactNode;
+  pagination?: {
+    query: SeriesDocumentBrowserQuery;
+    ids: number[];
+    count: number;
+    loading: boolean;
+    onChange: (query: SeriesDocumentBrowserQuery) => void;
+  };
 }
 
 export interface DocumentBrowserProps {
@@ -97,20 +104,6 @@ type ContextualRow = {
   owner?: DocumentSeries;
   assignment?: SeriesDocumentAssignment;
 };
-
-function needsAssignmentReview(assignment?: SeriesDocumentAssignment) {
-  return Boolean(assignment && (assignment.pending.length || assignment.candidates.length
-    || assignment.confirmed.some((item) => item.review_required)
-    || (!assignment.confirmed.length && assignment.legacy_period)));
-}
-
-function assignmentState(assignment?: SeriesDocumentAssignment) {
-  if (!assignment) return 'unknown';
-  if (needsAssignmentReview(assignment)) return 'review';
-  if (assignment.confirmed.length) return 'confirmed';
-  if (assignment.pending.length || assignment.candidates.length || assignment.legacy_period) return 'review';
-  return 'unassigned';
-}
 
 function coveredDateState(evidence?: PeriodEvidence | null, status?: SeriesCoveredDateStatusItem, statusError?: string | null) {
   if (status?.state === 'pending') return 'Analysis pending';
@@ -130,15 +123,28 @@ export function SeriesDocumentBrowser({
   coveredEvidence = {}, coveredDateStatus = {}, coveredDateStatusError, onRescanCoveredDates, onRescanDocument,
   onRetryCoveredDateStatus, rescanError, rescanDisabled = true,
   selectedIds, onSelectionChange, onPreview, onAssignPeriod, onReviewTitle, onAddSelected,
-  adding = false, selectionActions,
+  adding = false, selectionActions, pagination,
 }: ContextualDocumentBrowserProps) {
-  const [query, setQuery] = useState('');
-  const [sort, setSort] = useState<'newest' | 'oldest' | 'title' | 'id'>('newest');
-  const [pageSize, setPageSize] = useState(25);
-  const [pageNumber, setPageNumber] = useState(1);
-  const [periodFilter, setPeriodFilter] = useState('all');
-  const [titleFilter, setTitleFilter] = useState('all');
-  const [availabilityFilter, setAvailabilityFilter] = useState('all');
+  const [localPageQuery, setLocalPageQuery] = useState(DEFAULT_SERIES_DOCUMENT_QUERY);
+  const pageQuery = pagination?.query ?? localPageQuery;
+  const { query, sort, pageSize, pageNumber, periodFilter, titleFilter, availabilityFilter } = pageQuery;
+  const updatePageQuery = <K extends keyof SeriesDocumentBrowserQuery>(
+    key: K, value: SeriesDocumentBrowserQuery[K] | ((current: SeriesDocumentBrowserQuery[K]) => SeriesDocumentBrowserQuery[K]),
+    resetPage = true,
+  ) => {
+    const nextValue = typeof value === 'function' ? value(pageQuery[key]) : value;
+    if (nextValue === pageQuery[key]) return;
+    const next = { ...pageQuery, [key]: nextValue, ...(resetPage ? { pageNumber: 1 } : {}) };
+    if (pagination) pagination.onChange(next);
+    else setLocalPageQuery(next);
+  };
+  const setQuery = (value: string) => updatePageQuery('query', value);
+  const setSort = (value: SeriesDocumentBrowserQuery['sort']) => updatePageQuery('sort', value);
+  const setPageSize = (value: number) => updatePageQuery('pageSize', value);
+  const setPageNumber = (value: number | ((current: number) => number)) => updatePageQuery('pageNumber', value, false);
+  const setPeriodFilter = (value: string) => updatePageQuery('periodFilter', value);
+  const setTitleFilter = (value: string) => updatePageQuery('titleFilter', value);
+  const setAvailabilityFilter = (value: string) => updatePageQuery('availabilityFilter', value);
   const [typeFilter, setTypeFilter] = useState('');
   const [tagFilter, setTagFilter] = useState('');
   const [accountFilter, setAccountFilter] = useState('');
@@ -159,14 +165,23 @@ export function SeriesDocumentBrowser({
   const tagOptions = useMemo(() => [...new Set(documents.flatMap((item) => item.tags))]
     .sort((left, right) => left.localeCompare(right, undefined, { sensitivity: 'base' })), [documents]);
   useEffect(() => {
-    if (mode === 'members' && titleReviewState !== 'ready') setTitleFilter('all');
-    if (mode === 'members' && memberDetailsState !== 'ready') setAvailabilityFilter('all');
-  }, [mode, titleReviewState, memberDetailsState]);
-  const memberRows = useMemo<ContextualRow[]>(() => series.document_ids.map((id) => {
+    if (mode !== 'members') return;
+    const next = {
+      ...pageQuery,
+      titleFilter: titleReviewState === 'error' ? 'all' : pageQuery.titleFilter,
+      availabilityFilter: memberDetailsState === 'error' ? 'all' : pageQuery.availabilityFilter,
+    };
+    if (next.titleFilter === pageQuery.titleFilter && next.availabilityFilter === pageQuery.availabilityFilter) return;
+    next.pageNumber = 1;
+    if (pagination) pagination.onChange(next);
+    else setLocalPageQuery(next);
+  }, [mode, titleReviewState, memberDetailsState, pageQuery, pagination]);
+  const memberIds = pagination?.ids ?? series.document_ids;
+  const memberRows = useMemo<ContextualRow[]>(() => memberIds.map((id) => {
     const document = documentsById.get(id);
     const availability = memberUnavailableIds.has(id) ? 'unavailable' : memberDetailsState === 'ready' ? 'not found' : 'details unavailable';
     return { id, title: document?.title ?? `Document #${id} · ${availability}`, document, assignment: assignmentById.get(id) };
-  }), [series.document_ids, documentsById, assignmentById, memberDetailsState, memberUnavailableIds]);
+  }), [memberIds, documentsById, assignmentById, memberDetailsState, memberUnavailableIds]);
   const candidateRows = useMemo<ContextualRow[]>(() => documents.flatMap((document) => {
     const owner = ownerById.get(document.id);
     if (owner?.id === series.id) return [];
@@ -175,12 +190,13 @@ export function SeriesDocumentBrowser({
   const dateRangeInvalid = Boolean(createdAfter && createdBefore && createdAfter > createdBefore);
   const baseRows = mode === 'members' ? memberRows : candidateRows;
   const matchedRows = useMemo(() => {
+    if (pagination) return baseRows;
     const search = query.trim().toLocaleLowerCase();
     return baseRows.filter((row) => {
       const document = row.document;
       const ownerIsHidden = mode === 'add' && row.owner && !showAssigned;
       if (ownerIsHidden || dateRangeInvalid) return false;
-      const periodState = assignmentState(row.assignment);
+      const periodState = seriesDocumentAssignmentState(row.assignment);
       if (mode === 'members') {
         if (periodFilter !== 'all' && periodState !== periodFilter) return false;
         if (titleFilter === 'review' && titleReviewState === 'ready' && !titleFindings.has(row.id)) return false;
@@ -211,14 +227,22 @@ export function SeriesDocumentBrowser({
     });
   }, [baseRows, mode, query, periodFilter, titleFilter, titleReviewState, titleFindings, availabilityFilter,
     typeFilter, tagFilter, accountFilter, createdAfter, createdBefore, dateRangeInvalid, showAssigned, sort,
-    memberDetailsState, memberUnavailableIds]);
-  const totalPages = Math.ceil(matchedRows.length / pageSize);
-  useEffect(() => { setPageNumber((current) => Math.max(1, Math.min(current, Math.max(1, totalPages)))); }, [totalPages]);
-  const pageRows = matchedRows.slice((pageNumber - 1) * pageSize, pageNumber * pageSize);
+    memberDetailsState, memberUnavailableIds, pagination]);
+  const matchingCount = pagination?.count ?? matchedRows.length;
+  const totalPages = Math.ceil(matchingCount / pageSize);
+  const boundedPage = Math.max(1, Math.min(pageNumber, Math.max(1, totalPages)));
+  useEffect(() => {
+    if (pagination?.loading || boundedPage === pageNumber) return;
+    const next = { ...pageQuery, pageNumber: boundedPage };
+    if (pagination) pagination.onChange(next);
+    else setLocalPageQuery(next);
+  }, [boundedPage, pageNumber, pageQuery, pagination]);
+  const pageRows = pagination ? matchedRows : matchedRows.slice((pageNumber - 1) * pageSize, pageNumber * pageSize);
   const selectedSet = useMemo(() => new Set(selectedIds), [selectedIds]);
   const visibleSelectable = pageRows.filter((row) => !row.owner || mode === 'members').map((row) => row.id);
   const allVisibleSelected = visibleSelectable.length > 0 && visibleSelectable.every((id) => selectedSet.has(id));
-  const selectedOutsideFilter = selectedIds.filter((id) => !matchedRows.some((row) => row.id === id)).length;
+  const matchedIds = new Set(matchedRows.map((row) => row.id));
+  const selectedOutsideFilter = selectedIds.filter((id) => !matchedIds.has(id)).length;
   const setSelected = (id: number, checked: boolean) => {
     const next = new Set(selectedIds);
     if (checked) next.add(id);
@@ -231,24 +255,22 @@ export function SeriesDocumentBrowser({
     onSelectionChange([...next]);
   };
   const clearFilters = () => {
-    setQuery('');
-    setPeriodFilter('all');
-    setTitleFilter('all');
-    setAvailabilityFilter('all');
+    const next = { ...pageQuery, query: '', periodFilter: 'all', titleFilter: 'all', availabilityFilter: 'all', pageNumber: 1 };
+    if (pagination) pagination.onChange(next);
+    else setLocalPageQuery(next);
     setTypeFilter('');
     setTagFilter('');
     setAccountFilter('');
     setCreatedAfter('');
     setCreatedBefore('');
-    setPageNumber(1);
   };
   const pageButtons = Array.from({ length: Math.max(0, Math.min(totalPages, 5)) }, (_, index) => {
     const start = Math.max(1, Math.min(pageNumber - 2, totalPages - 4));
     return start + index;
   });
   const assignedElsewhereCount = mode === 'add' ? candidateRows.filter((row) => row.owner).length : 0;
-  const showingStart = matchedRows.length ? (pageNumber - 1) * pageSize + 1 : 0;
-  const showingEnd = Math.min(pageNumber * pageSize, matchedRows.length);
+  const showingStart = matchingCount ? (pageNumber - 1) * pageSize + 1 : 0;
+  const showingEnd = Math.min(pageNumber * pageSize, matchingCount);
 
   return <section className="series-document-browser" aria-label={mode === 'members' ? 'Series documents' : 'Add documents from correspondent'}>
     <header className="series-document-browser-heading">
@@ -261,13 +283,13 @@ export function SeriesDocumentBrowser({
         onClick={onAddSelected}>{adding ? 'Adding selected…' : `Add ${selectedIds.length || ''} selected`}</Button> : null}
     </header>
     {mode === 'members' ? <div className="series-document-browser-filters">
-      <label>Period review<select value={periodFilter} onChange={(event) => { setPeriodFilter(event.target.value); setPageNumber(1); }}>
+      <label>Period review<select value={periodFilter} onChange={(event) => setPeriodFilter(event.target.value)}>
         <option value="all">All assignments</option><option value="review">Needs review</option><option value="confirmed">Confirmed assignment</option><option value="unassigned">No period assigned</option><option value="unknown">Assignment unavailable</option>
       </select></label>
-      <label>Title review<select value={titleFilter} disabled={titleReviewState !== 'ready'} onChange={(event) => { setTitleFilter(event.target.value); setPageNumber(1); }}>
+      <label>Title review<select value={titleFilter} disabled={titleReviewState !== 'ready'} onChange={(event) => setTitleFilter(event.target.value)}>
         <option value="all">All title states</option><option value="review">Needs title review</option><option value="clear">No title finding</option>
       </select></label>
-      <label>Availability<select value={availabilityFilter} disabled={memberDetailsState !== 'ready'} onChange={(event) => { setAvailabilityFilter(event.target.value); setPageNumber(1); }}>
+      <label>Availability<select value={availabilityFilter} disabled={memberDetailsState !== 'ready'} onChange={(event) => setAvailabilityFilter(event.target.value)}>
         <option value="all">All documents</option><option value="available">Available</option><option value="unavailable">Unavailable</option>
       </select></label>
     </div> : <div className="series-document-browser-filters series-document-browser-filters--add">
@@ -289,21 +311,21 @@ export function SeriesDocumentBrowser({
     </div>}
     <div className="series-document-browser-toolbar">
       <label className="browser-label">{mode === 'members' ? 'Search series documents' : 'Search correspondent documents'}
-        <input type="search" value={query} onChange={(event) => { setQuery(event.target.value); setPageNumber(1); }}
+        <input type="search" value={query} onChange={(event) => setQuery(event.target.value)}
           placeholder="Title, document ID, date, type, tag, account or amount" />
       </label>
-      <label>Sort<select value={sort} onChange={(event) => { setSort(event.target.value as typeof sort); setPageNumber(1); }}>
+      <label>Sort<select value={sort} onChange={(event) => setSort(event.target.value as typeof sort)}>
         <option value="newest">Date: newest</option><option value="oldest">Date: oldest</option><option value="title">Title: A–Z</option><option value="id">Document ID</option>
       </select></label>
-      <label>Rows per page<select value={pageSize} onChange={(event) => { setPageSize(Number(event.target.value)); setPageNumber(1); }}>
+      <label>Rows per page<select value={pageSize} onChange={(event) => setPageSize(Number(event.target.value))}>
         <option value={25}>25</option><option value={50}>50</option><option value={100}>100</option>
       </select></label>
       <Button size="sm" onClick={clearFilters}>Clear filters</Button>
     </div>
     {dateRangeInvalid ? <p role="alert" className="series-document-browser-error">Start date must not be after the end date.</p> : null}
     <div className="series-document-browser-selection" aria-live="polite">
-      <strong>{matchedRows.length.toLocaleString('en-US')} matching · {baseRows.length.toLocaleString('en-US')} total</strong>
-      <span>{selectedIds.length.toLocaleString('en-US')} selected{selectedOutsideFilter ? ` · ${selectedOutsideFilter} outside filters` : ''}</span>
+      <strong>{matchingCount.toLocaleString('en-US')} matching · {(pagination ? series.document_ids.length : baseRows.length).toLocaleString('en-US')} total</strong>
+      <span>{selectedIds.length.toLocaleString('en-US')} selected{selectedOutsideFilter ? ` · ${selectedOutsideFilter} ${pagination ? 'on other pages or outside filters' : 'outside filters'}` : ''}</span>
       <Button size="sm" disabled={!visibleSelectable.length} onClick={selectPage}>{allVisibleSelected ? 'Clear this page' : 'Select this page'}</Button>
       {mode === 'members' && series.kind === 'statement' && onRescanCoveredDates
         ? <Button size="sm" disabled={rescanDisabled} onClick={onRescanCoveredDates}>Re-scan selected covered dates</Button> : null}
@@ -322,7 +344,7 @@ export function SeriesDocumentBrowser({
         const document = row.document;
         const disabled = mode === 'add' && Boolean(row.owner);
         const assignment = row.assignment;
-        const state = assignmentState(assignment);
+        const state = seriesDocumentAssignmentState(assignment);
         const titleState = titleReviewState === 'error' ? 'Review unavailable'
           : titleReviewState === 'loading' ? 'Checking title review'
             : titleFindings.has(row.id) ? 'Title review' : document ? 'Title clear' : 'Title status unknown';
@@ -369,12 +391,12 @@ export function SeriesDocumentBrowser({
           {mode === 'add' && disabled ? <span className="series-document-browser-owner-disabled">Assigned elsewhere</span> : null}
         </article>;
       })}
-      {!pageRows.length ? <div className="series-document-browser-empty" role="status">
+      {!pageRows.length && !pagination?.loading ? <div className="series-document-browser-empty" role="status">
         {mode === 'members' ? 'No series documents match these filters.' : 'No addable documents match these filters.'}
       </div> : null}
     </div>
     <div className="series-document-browser-footer">
-      <span>Showing {showingStart.toLocaleString('en-US')}–{showingEnd.toLocaleString('en-US')} of {matchedRows.length.toLocaleString('en-US')}</span>
+      <span>Showing {showingStart.toLocaleString('en-US')}–{showingEnd.toLocaleString('en-US')} of {matchingCount.toLocaleString('en-US')}</span>
       <nav className="browser-pagination" aria-label={mode === 'members' ? 'Series document pages' : 'Add document pages'}>
         <Button size="sm" disabled={pageNumber <= 1} onClick={() => setPageNumber((current) => current - 1)}>Previous</Button>
         {pageButtons.map((number) => <Button key={number} size="sm" aria-current={pageNumber === number ? 'page' : undefined}

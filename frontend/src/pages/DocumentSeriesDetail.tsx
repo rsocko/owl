@@ -14,11 +14,11 @@ import { SeriesIcon } from '../components/SeriesIcon';
 import DocumentBrowser from '../components/DocumentBrowser';
 import { SeriesSettingsPanel } from './SeriesSettings';
 import LoadingSkeleton from '../components/LoadingSkeleton';
-import { ApiError, endpoints } from '../lib/api';
+import { api, ApiError, endpoints } from '../lib/api';
 import { documentDatePeriod } from '../lib/documentDatePeriod';
 import { suggestCoveredPeriod } from '../lib/coveredPeriod';
 import { useOcrIndicators } from '../hooks/useOcrIndicators';
-import { formatDate, humanize, seriesScheduleViews, type AcquisitionSource, type CoveragePeriodReview, type DocumentSeries, type SeriesBrowseDocument, type SeriesBrowsePage, type SeriesCoveredDateStatusItem, type SeriesDeletionPreview, type SeriesDocumentAssignment, type SourceDocument } from '../lib/documentSources';
+import { DEFAULT_SERIES_DOCUMENT_QUERY, formatDate, humanize, seriesDocumentAssignmentState, seriesScheduleViews, type AcquisitionSource, type CoveragePeriodReview, type DocumentSeries, type SeriesBrowseDocument, type SeriesBrowsePage, type SeriesCoveredDateStatusItem, type SeriesDeletionPreview, type SeriesDocumentAssignment, type SourceDocument } from '../lib/documentSources';
 import '../styles/document-coverage.css';
 import '../styles/document-workspace-inbox.css';
 
@@ -473,6 +473,7 @@ export default function DocumentSeriesDetail() {
   const [seriesBrowseLoading, setSeriesBrowseLoading] = useState(false);
   const [seriesBrowseError, setSeriesBrowseError] = useState<string | null>(null);
   const [seriesBrowseRevision, setSeriesBrowseRevision] = useState(0);
+  const [seriesBrowseQuery, setSeriesBrowseQuery] = useState(DEFAULT_SERIES_DOCUMENT_QUERY);
   const [adding, setAdding] = useState<number[]>([]);
   const [reviewSearch, setReviewSearch] = useState('');
   const [reviewLimit, setReviewLimit] = useState(20);
@@ -524,6 +525,7 @@ export default function DocumentSeriesDetail() {
   const [rescanBusy, setRescanBusy] = useState(false);
   const [rescanError, setRescanError] = useState<string | null>(null);
   const [coveredEvidence, setCoveredEvidence] = useState<Record<number, PeriodEvidence | null>>({});
+  const [coveredEvidenceError, setCoveredEvidenceError] = useState<string | null>(null);
   const [correspondentName, setCorrespondentName] = useState('');
   const [activeTab, setActiveTab] = useState<'coverage' | 'documents' | 'add' | 'settings'>('coverage');
   const [settingsVisited, setSettingsVisited] = useState(false);
@@ -595,105 +597,78 @@ export default function DocumentSeriesDetail() {
     }
   }, [series, titleReview]);
   useEffect(() => { setOfferTitleReview(false); }, [seriesId]);
+  const seriesMembershipIdsKey = JSON.stringify(seriesMembershipIds);
+  const seriesMemberIdSet = useMemo(() => new Set(JSON.parse(seriesMembershipIdsKey) as number[]), [seriesMembershipIdsKey]);
+  const seriesBrowseFilterIds = useMemo(() => {
+    if (seriesBrowseQuery.periodFilter === 'all' && seriesBrowseQuery.titleFilter === 'all') return undefined;
+    const byId = new Map((assignments ?? []).map((item) => [item.document_id, item]));
+    return (JSON.parse(seriesMembershipIdsKey) as number[]).filter((id) =>
+      (seriesBrowseQuery.periodFilter === 'all' || seriesDocumentAssignmentState(byId.get(id)) === seriesBrowseQuery.periodFilter)
+      && (seriesBrowseQuery.titleFilter === 'all' || titleFindings.has(id) === (seriesBrowseQuery.titleFilter === 'review')));
+  }, [seriesMembershipIdsKey, seriesBrowseQuery.periodFilter, seriesBrowseQuery.titleFilter, assignments, titleFindings]);
+  const coverageBrowseIdsKey = JSON.stringify([...new Set([
+    ...(periods ?? []).flatMap((period) => [...periodDocumentIds(period), ...(period.pending_document_id == null ? [] : [period.pending_document_id])]),
+    ...(assignments ?? []).filter((item) => item.pending.length || item.candidates.length
+      || item.confirmed.some((match) => match.review_required)
+      || !item.confirmed.length && (series?.schedule?.status === 'confirmed' || item.legacy_period))
+      .slice(0, 50).map((item) => item.document_id),
+  ])].filter((id) => seriesMemberIdSet.has(id)).slice(0, 100));
+  const coverageRequestIdsKey = activeTab === 'coverage' ? coverageBrowseIdsKey : '[]';
   useEffect(() => {
-    if (seriesMembershipRevision === undefined) return;
+    const coverageIds = JSON.parse(coverageRequestIdsKey) as number[];
+    if (seriesMembershipRevision === undefined || activeTab !== 'documents' && (activeTab !== 'coverage' || !coverageIds.length)) return;
     let active = true;
+    const controller = new AbortController();
     setSeriesBrowseRows([]);
     setSeriesBrowseMembership(null);
     setSeriesMetadataUnavailable(false);
     setSeriesMetadataError(null);
     setSeriesBrowseError(null);
     setSeriesBrowseLoading(true);
-    const loadAllPages = async () => {
-      let finalRows: SeriesBrowseDocument[] | null = null;
-      let finalMembership: SeriesBrowsePage['series_membership'] | null = null;
-      let finalMetadataUnavailable = false;
-      let finalMetadataError: string | null = null;
-      for (let attempt = 0; attempt < 2 && finalRows === null; attempt += 1) {
-        if (!active) return;
-        const rows: SeriesBrowseDocument[] = [];
-        const seenPages = new Set<number>();
-        let pageNumber: number | null = 1;
-        let expected: SeriesBrowsePage['series_membership'] | null = null;
-        let expectedMetadataUnavailable: boolean | null = null;
-        let expectedMetadataErrorKey: string | null = null;
-        let expectedMetadataErrorMessage: string | null = null;
-        let inconsistent = false;
-        while (pageNumber !== null) {
-          if (!active) return;
-          if (seenPages.has(pageNumber) || seenPages.size >= 1000) {
-            throw new Error('Series document pagination did not advance safely.');
-          }
-          seenPages.add(pageNumber);
-          const page = await endpoints.documentViews.browseSeriesDocuments(seriesId, pageNumber);
-          if (!active) return;
-          const membership = page.series_membership;
-          const metadataUnavailable = page.series_metadata_unavailable === true;
-          const metadataErrorKey = JSON.stringify(page.series_metadata_error ?? null);
-          if (!membership || (membership.unavailable === null && !metadataUnavailable)) {
-            throw new Error('The unfiltered series browse response did not include complete membership totals.');
-          }
-          if (expected && (membership.revision !== expected.revision || membership.total !== expected.total
-            || membership.matching !== expected.matching || membership.unavailable !== expected.unavailable
-            || expectedMetadataUnavailable !== metadataUnavailable
-            || expectedMetadataErrorKey !== metadataErrorKey)) {
-            inconsistent = true;
-            break;
-          }
-          expected ??= membership;
-          expectedMetadataUnavailable ??= metadataUnavailable;
-          expectedMetadataErrorKey ??= metadataErrorKey;
-          expectedMetadataErrorMessage ??= page.series_metadata_error?.message ?? null;
-          rows.push(...page.results);
-          pageNumber = page.next_page;
-        }
-        if (!inconsistent && expected) {
-          const ids = new Set(rows.map((row) => row.id));
-          const unavailable = rows.filter((row) => row.series_member_unavailable === true).length;
-          const availabilityConsistent = expected.unavailable === null
-            ? expectedMetadataUnavailable === true
-            : expectedMetadataUnavailable === false && unavailable === expected.unavailable;
-          if (ids.size === expected.total && rows.length === expected.total
-            && expected.matching === expected.total && availabilityConsistent) {
-            finalRows = rows;
-            finalMembership = expected;
-            finalMetadataUnavailable = expectedMetadataUnavailable === true;
-            finalMetadataError = expectedMetadataErrorMessage;
-          } else {
-            inconsistent = true;
-          }
-        }
-        if (inconsistent && attempt === 1) {
-          throw new Error('Series membership changed while loading its document pages. Retry to load a consistent list.');
-        }
+    const loadPage = async () => {
+      const pageSize = activeTab === 'coverage' ? 100 : seriesBrowseQuery.pageSize;
+      const page = await endpoints.documentViews.browseSeriesDocuments(seriesId, activeTab === 'coverage' ? 1 : seriesBrowseQuery.pageNumber, {
+        pageSize,
+        ordering: activeTab === 'coverage' ? 'id' : { newest: '-created', oldest: 'created', title: 'title', id: 'id' }[seriesBrowseQuery.sort],
+        search: activeTab === 'coverage' ? '' : seriesBrowseQuery.query,
+        membershipRevision: seriesMembershipRevision,
+        signal: controller.signal,
+        documentIds: activeTab === 'coverage' ? coverageIds
+          : seriesBrowseQuery.titleFilter === 'clear' && seriesBrowseQuery.availabilityFilter === 'unavailable' ? [] : seriesBrowseFilterIds,
+        availability: activeTab === 'coverage' ? undefined : seriesBrowseQuery.titleFilter === 'clear' ? 'available'
+          : seriesBrowseQuery.availabilityFilter === 'available' || seriesBrowseQuery.availabilityFilter === 'unavailable'
+            ? seriesBrowseQuery.availabilityFilter : undefined,
+      });
+      if (!active) return;
+      const membership = page.series_membership;
+      const ids = new Set(JSON.parse(seriesMembershipIdsKey) as number[]);
+      if (!membership || membership.revision !== seriesMembershipRevision || membership.total !== ids.size
+        || page.results.length > pageSize || new Set(page.results.map((row) => row.id)).size !== page.results.length
+        || page.results.some((row) => !ids.has(row.id)) || membership.matching !== page.count) {
+        throw new ApiError('Series membership changed while loading its document page. Reload the series and retry.', 409);
       }
-      if (active && finalRows && finalMembership) {
-        const ids = finalRows.map((row) => row.id);
-        const existingIds = new Set(seriesMembershipIds);
-        if (finalMembership.revision < seriesMembershipRevision
-            || (finalMembership.revision === seriesMembershipRevision
-              && (ids.length !== seriesMembershipIds.length || ids.some((id) => !existingIds.has(id))))) {
-          throw new Error('Series membership changed while loading its document pages. Retry to load a consistent list.');
-        }
-        const membershipRevision = finalMembership.revision;
-        const reconcile = (item: DocumentSeries) => item.id === seriesId && item.membership_revision < membershipRevision
-          ? { ...item, document_ids: ids, membership_revision: membershipRevision }
-          : item;
-        setSeries((current) => current ? reconcile(current) : current);
-        setAllSeries((current) => current.map(reconcile));
-        setSeriesBrowseRows(finalRows);
-        setSeriesBrowseMembership(finalMembership);
-        setSeriesMetadataUnavailable(finalMetadataUnavailable);
-        setSeriesMetadataError(finalMetadataError);
-      }
+      setSeriesBrowseRows(page.results);
+      setSeriesBrowseMembership(membership);
+      setSeriesMetadataUnavailable(page.series_metadata_unavailable === true);
+      setSeriesMetadataError(page.series_metadata_error?.message ?? null);
     };
-    void loadAllPages().catch((reason: unknown) => {
-      if (active) setSeriesBrowseError(message(reason));
+    const loadSafely = () => loadPage().catch(async (reason: unknown) => {
+      if (!active) return;
+      setSeriesBrowseError(message(reason));
+      if (reason instanceof ApiError && reason.status === 409) await load();
     }).finally(() => {
       if (active) setSeriesBrowseLoading(false);
     });
-    return () => { active = false; };
-  }, [seriesId, seriesBrowseRevision, seriesMembershipRevision, seriesMembershipIds]);
+    const timeout = activeTab === 'documents' && seriesBrowseQuery.query.trim()
+      ? window.setTimeout(() => void loadSafely(), 300) : null;
+    if (timeout === null) void loadSafely();
+    return () => {
+      active = false;
+      controller.abort();
+      if (timeout !== null) window.clearTimeout(timeout);
+    };
+  }, [seriesId, seriesBrowseRevision, seriesMembershipRevision, seriesMembershipIdsKey, seriesBrowseQuery, seriesBrowseFilterIds, activeTab, coverageRequestIdsKey, load]);
+  useEffect(() => { setSeriesBrowseQuery(DEFAULT_SERIES_DOCUMENT_QUERY); }, [seriesId]);
   useEffect(() => {
     setSeries(null);
     setDocuments([]);
@@ -784,11 +759,31 @@ export default function DocumentSeriesDetail() {
     return () => { active = false; };
   }, [seriesId, periodRevision, seriesMembershipRevision]);
   const coveredDateSeriesId = series?.id;
-  const memberDocumentIds = useMemo(() => series?.document_ids ?? [], [series?.document_ids]);
+  const evidenceScopeKey = JSON.stringify(series?.kind === 'statement' ? [...new Set([
+    ...(activeTab === 'documents' ? seriesBrowseRows.map((row) => row.id) : JSON.parse(coverageBrowseIdsKey) as number[]),
+    ...selected.filter((id) => seriesMemberIdSet.has(id)),
+  ])].slice(0, 100) : []);
+  const memberDocumentIds = useMemo(() => JSON.parse(evidenceScopeKey) as number[], [evidenceScopeKey]);
   const pendingCoveredDateIdsKey = Object.values(coveredDateStatus)
     .filter((item) => item.state === 'pending')
     .map((item) => item.document_id)
     .join(',');
+  const completedCoveredDateIdsKey = Object.values(coveredDateStatus)
+    .filter((item) => item.state === 'complete').map((item) => item.document_id).join(',');
+  useEffect(() => {
+    let active = true;
+    setCoveredEvidenceError(null);
+    const loadEvidence = async () => {
+      for (let index = 0; index < memberDocumentIds.length; index += 10) {
+        if (!active) return;
+        const results = await Promise.all(memberDocumentIds.slice(index, index + 10).map(async (id) =>
+          [id, await api.get<PeriodEvidence | null>(`/api/covered-date-evidence/${id}`)] as const));
+        if (active) updateCoveredEvidence(Object.fromEntries(results));
+      }
+    };
+    void loadEvidence().catch((reason: unknown) => { if (active) setCoveredEvidenceError(message(reason)); });
+    return () => { active = false; };
+  }, [memberDocumentIds, completedCoveredDateIdsKey, coveredDateSeriesId, coveredDateStatusRevision, updateCoveredEvidence]);
   useEffect(() => {
     let active = true;
     setCoveredDateStatus({});
@@ -813,10 +808,13 @@ export default function DocumentSeriesDetail() {
     coveredDateStatusPollCursor.current = (start + ids.length) % pendingIds.length;
     let active = true;
     void endpoints.documentSources.seriesCoveredDateStatus(coveredDateSeriesId, ids).then((response) => {
-      if (active) setCoveredDateStatus((current) => ({
+      if (active) {
+        setCoveredDateStatusError(null);
+        setCoveredDateStatus((current) => ({
         ...current,
         ...Object.fromEntries(response.items.map((item) => [item.document_id, item])),
-      }));
+        }));
+      }
     }).catch((reason: unknown) => {
       if (active) setCoveredDateStatusError(reason instanceof Error ? reason.message : 'Covered-date status could not be loaded.');
     });
@@ -826,7 +824,7 @@ export default function DocumentSeriesDetail() {
     if (!pendingCoveredDateIdsKey) return;
     const timeout = window.setTimeout(() => setCoveredDateStatusPollRevision((value) => value + 1), 5000);
     return () => window.clearTimeout(timeout);
-  }, [pendingCoveredDateIdsKey]);
+  }, [pendingCoveredDateIdsKey, coveredDateStatusPollRevision]);
   useEffect(() => {
     let active = true;
     const sourceId = series?.schedule?.acquisition_source_id;
@@ -1208,6 +1206,9 @@ export default function DocumentSeriesDetail() {
     <Button size="sm" disabled={!selectedMembers.length || busy} onClick={() => setMembershipAction('move')}>Move selected</Button>
     <Button size="sm" disabled={!selectedMembers.length || busy} onClick={() => void prepareCorrection({ operation: 'remove', document_ids: selectedMembers })}>Preview removal</Button>
   </>;
+  const showStoredMemberPage = Boolean(seriesBrowseError && !seriesBrowseQuery.query.trim()
+    && [seriesBrowseQuery.periodFilter, seriesBrowseQuery.titleFilter, seriesBrowseQuery.availabilityFilter].every((value) => value === 'all'));
+  const storedPageStart = (seriesBrowseQuery.pageNumber - 1) * seriesBrowseQuery.pageSize;
   const selectionControls = <>
     <div className="series-selection-toolbar">
       <strong>{selectedMembers.length} member{selectedMembers.length === 1 ? '' : 's'} selected</strong>
@@ -1216,6 +1217,8 @@ export default function DocumentSeriesDetail() {
       {series.kind === 'statement' ? <Button size="sm" disabled={!selectedMembers.length || selectedMembers.length > 50 || rescanBusy}
         onClick={() => void rescanCoveredDates()}>Re-scan covered dates</Button> : null}
     </div>
+    {coveredEvidenceError ? <p role="alert">Saved covered-date evidence could not be loaded: {coveredEvidenceError}
+      <Button size="sm" onClick={() => setCoveredDateStatusRevision((value) => value + 1)}>Retry saved evidence</Button></p> : null}
     {rescanError ? <p role="alert">{rescanError}</p> : null}
     {membershipAction === 'split' ? <div className="series-selection-form">
       <label>New series name<input value={newName} onChange={(event) => setNewName(event.target.value)} /></label>
@@ -1585,8 +1588,10 @@ export default function DocumentSeriesDetail() {
         })}
       </section> : null}
       </div> : activeTab === 'documents' ? <section id="series-panel-documents" role="tabpanel" aria-labelledby="series-tab-documents">
+        {coveredEvidenceError ? <p role="alert">Saved covered-date evidence could not be loaded: {coveredEvidenceError}
+          <Button size="sm" onClick={() => setCoveredDateStatusRevision((value) => value + 1)}>Retry saved evidence</Button></p> : null}
         {seriesBrowseError ? <p role="alert">Series documents could not be loaded: {seriesBrowseError}
-          <Button size="sm" onClick={() => setSeriesBrowseRevision((value) => value + 1)}>Retry series documents</Button></p> : null}
+          <Button size="sm" onClick={() => { void load(); setSeriesBrowseRevision((value) => value + 1); }}>Retry series documents</Button></p> : null}
         {seriesMetadataUnavailable ? <p role="status" className="series-document-browser-error">
           {seriesMetadataError ?? 'Paperless metadata is temporarily unavailable. Stored member IDs are shown, but individual document availability is unknown; this does not mean the documents were deleted.'}
           <Button size="sm" onClick={() => setSeriesBrowseRevision((value) => value + 1)}>Retry metadata</Button>
@@ -1594,6 +1599,14 @@ export default function DocumentSeriesDetail() {
         {documentsError ? <p role="alert">Document details could not be loaded: {documentsError} <Button size="sm" onClick={() => void load()}>Retry document details</Button></p> : null}
         <DocumentBrowser contextual={{
           mode: 'members', series, allSeries, correspondentName, documents: detailDocuments,
+          pagination: {
+            query: seriesBrowseQuery, ids: showStoredMemberPage
+              ? series.document_ids.slice(storedPageStart, storedPageStart + seriesBrowseQuery.pageSize)
+              : seriesBrowseRows.map((row) => row.id),
+            count: seriesBrowseMembership?.matching ?? (showStoredMemberPage ? series.document_ids.length : 0),
+            loading: seriesBrowseLoading || seriesBrowseMembership === null && !seriesBrowseError,
+            onChange: setSeriesBrowseQuery,
+          },
           memberDetailsState: seriesBrowseError || seriesMetadataUnavailable ? 'error' : seriesBrowseLoading || seriesBrowseMembership === null ? 'loading' : 'ready',
           memberUnavailableIds: new Set(seriesMetadataUnavailable ? [] : seriesBrowseRows.filter((row) => row.series_member_unavailable).map((row) => row.id)),
           assignments: assignments ?? [], titleFindings,
@@ -1684,8 +1697,6 @@ export default function DocumentSeriesDetail() {
             <Button disabled={busy} onClick={() => setCorrectionPreview(null)}>Cancel preview</Button></div>
         </section>
       ) : null}
-      {series.kind === 'statement' ? <SeriesCoveredDateAnalysis key={seriesId} correspondentId={series.source_correspondent_id}
-        selected={selectedMembers} documents={memberDocuments} onEvidence={updateCoveredEvidence} showWorkspace={false} /> : null}
       {toast ? <Toast message={toast} tone="success" onDismiss={() => setToast(null)} /> : null}
       {titleDialogOpen && titleSchedules.length && !series.migration_review_required ? <TitleReviewDialog schedules={titleSchedules} seriesName={series.name}
         documents={detailDocuments} memberCount={series.document_ids.length} onPreview={setPreview}

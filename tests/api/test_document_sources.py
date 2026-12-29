@@ -1214,6 +1214,22 @@ def test_guided_setup_creates_series_schedule_and_retry_is_idempotent(
         ).status_code
         == 422
     )
+    series_id = result["series"]["id"]
+    preview = client.get(f"/api/series/{series_id}/deletion-preview").json()
+    assert (
+        client.post(
+            f"/api/series/{series_id}/delete", json={"revision": preview["revision"]}
+        ).status_code
+        == 204
+    )
+    assert client.post("/api/series/setup", json=body).status_code == 409
+    assert client.get("/api/series/setup-requests/attach-existing").status_code == 409
+    assert client.get("/api/series?correspondent_id=42").json() == []
+    recreated = client.post(
+        "/api/series/setup", json={**body, "request_id": "deliberate-new-setup"}
+    )
+    assert recreated.status_code == 201
+    assert recreated.json()["series"]["id"] != series_id
 
 
 def test_guided_setup_rejects_moving_an_existing_schedule(client, app, mock_paperless, tmp_path):

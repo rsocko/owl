@@ -574,6 +574,7 @@ function ExistingScheduleSections({ activeSection, series, schedule, acquisition
   const [savingSection, setSavingSection] = useState<ScheduleSection | null>(null);
   const [errors, setErrors] = useState<Partial<Record<ScheduleSection, string>>>({});
   const [savedSection, setSavedSection] = useState<ScheduleSection | null>(null);
+  const [recoveryNotice, setRecoveryNotice] = useState('');
   const [sourceOpen, setSourceOpen] = useState(false);
   const [sourceTouched, setSourceTouched] = useState(false);
   const [sourceSaving, setSourceSaving] = useState(false);
@@ -689,6 +690,34 @@ function ExistingScheduleSections({ activeSection, series, schedule, acquisition
     setSavedSection(null);
   };
 
+  const reloadSavedSchedule = async (section: ScheduleSection) => {
+    if (savingSection) return;
+    setSavingSection(section);
+    setRecoveryNotice('');
+    try {
+      const saved = (await endpoints.documentSources.series() as DocumentSeries[]).find((item) => item.id === series.id);
+      if (!saved?.schedule || !saved.schedule_updated_at) throw new Error('The saved schedule is unavailable. Your drafts have not been changed.');
+      const next = { ...saved.schedule };
+      for (const key of Object.values(scheduleSectionKeys).flat()) {
+        if (changed(key)) Object.assign(next, { [key]: draft[key] });
+      }
+      setBaseSchedule(saved.schedule);
+      setDraft(next);
+      setScheduleRevision(saved.schedule_updated_at);
+      setErrors({});
+      setSavedSection(null);
+      onSaved(saved);
+      setRecoveryNotice('Saved settings reloaded. All unsaved schedule edits were kept; review them against the latest saved settings before saving.');
+    } catch (failure) {
+      setErrors((current) => ({ ...current, [section]: errorMessage(failure) }));
+    } finally {
+      setSavingSection(null);
+    }
+  };
+  const recoveryControl = (section: ScheduleSection) => errors[section]
+    ? <Button type="button" disabled={savingSection !== null} onClick={() => void reloadSavedSchedule(section)}>Reload saved schedule; keep drafts</Button>
+    : null;
+
   const createSource = async (event: React.FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     setSourceSaving(true);
@@ -721,6 +750,7 @@ function ExistingScheduleSections({ activeSection, series, schedule, acquisition
   const filingDirty = changedSection('filing');
 
   return <>
+    {recoveryNotice && Object.keys(scheduleSectionKeys).includes(activeSection) ? <p role="status">{recoveryNotice}</p> : null}
     <section className="series-settings-panel" id="settings-panel-monitoring" role="tabpanel" aria-labelledby="settings-tab-monitoring" tabIndex={-1} hidden={activeSection !== 'monitoring'}>
       <div className="series-settings-intro" id="series-schedules" tabIndex={-1}>
         <h2>Monitoring and timing</h2>
@@ -814,6 +844,7 @@ function ExistingScheduleSections({ activeSection, series, schedule, acquisition
             {' '}Cadence grace is preserved when you edit this schedule.
           </p> : null}
           {monitoringError ? <p className="series-settings-error" role="alert">Could not save monitoring settings: {monitoringError} Your edits are still here.</p> : null}
+          {recoveryControl('monitoring')}
           {savedSection === 'monitoring' ? <p role="status">Schedule saved.</p> : null}
           <div className="series-settings-actions">
             <Button type="submit" variant="primary" disabled={!monitoringDirty || savingSection !== null || needsAnchor || needsTiming}>Save this schedule</Button>
@@ -845,6 +876,7 @@ function ExistingScheduleSections({ activeSection, series, schedule, acquisition
           {rule && (rule.match_kind || rule.match_calendar_period) ? <p>OWL cannot currently verify {rule.match_kind && rule.match_calendar_period ? 'document kind or covered period' : rule.match_kind ? 'document kind' : 'covered period'} from authoritative metadata. Proposed period matches remain unverified and open for review, not fulfilled or missing, unless you explicitly confirm receipt.</p> : null}
           <p>Other recognition and filing rules remain unchanged. Saving does not rewrite Paperless documents.</p>
           {recognitionError ? <p className="series-settings-error" role="alert">Could not save recognition settings: {recognitionError} Your edits are still here.</p> : null}
+          {recoveryControl('recognition')}
           {savedSection === 'recognition' ? <p role="status">Schedule saved.</p> : null}
           <div className="series-settings-actions">
             <Button type="submit" variant="primary" disabled={!recognitionDirty || savingSection !== null}>Save this schedule</Button>
@@ -867,6 +899,7 @@ function ExistingScheduleSections({ activeSection, series, schedule, acquisition
             <label>Retrieval guidance<textarea maxLength={4000} rows={3} value={draft.acquisition_notes ?? ''} onChange={(event) => update({ acquisition_notes: event.target.value || null })} /></label>
           </div>
           {acquisitionError ? <p className="series-settings-error" role="alert">Could not save acquisition settings: {acquisitionError} Your edits are still here.</p> : null}
+          {recoveryControl('acquisition')}
           {savedSection === 'acquisition' ? <p role="status">Schedule saved.</p> : null}
           <div className="series-settings-actions">
             <Button type="submit" variant="primary" disabled={!changedSection('acquisition') || savingSection !== null}>Save this schedule</Button>
@@ -960,6 +993,7 @@ function ExistingScheduleSections({ activeSection, series, schedule, acquisition
             <Button type="button" onClick={() => update({ title_convention: { template: DEFAULT_SERIES_TITLE_TEMPLATE, date_basis: 'period', example: seriesTitleExample(DEFAULT_SERIES_TITLE_TEMPLATE, series.name, series.kind) } })}>Add title convention</Button></>}
           <p><Link to={`/coverage/series/${encodeURIComponent(series.id)}?titleReview=1`}>Review proposed document titles</Link></p>
           {filingError ? <p className="series-settings-error" role="alert">Could not save naming and filing settings: {filingError} Your edits are still here.</p> : null}
+          {recoveryControl('filing')}
           {savedSection === 'filing' ? <p role="status">Schedule saved.</p> : null}
           <div className="series-settings-actions">
             <Button type="submit" variant="primary" disabled={!filingDirty || savingSection !== null || invalidTitleConvention}>Save this schedule</Button>

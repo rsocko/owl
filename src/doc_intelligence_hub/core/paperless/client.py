@@ -913,6 +913,7 @@ class PaperlessClient:
         page_size: int,
         include_custom_fields: bool = True,
         document_ids: set[int] | None = None,
+        availability: str | None = None,
         display_fields_by_type: dict[int, list[int]] | None = None,
         display_fields_by_view: dict[int, list[int]] | None = None,
         detail_groups_by_type: dict[int, list[dict[str, Any]]] | None = None,
@@ -990,75 +991,82 @@ class PaperlessClient:
                 else None,
             }
         else:
-            # Apply membership before pagination, retaining Paperless ordering.
             unfiltered = not any((saved_view, search, correspondent, document_type, tag))
-            restrict_ids = unfiltered and len(document_ids) <= 200
-            if restrict_ids:
-                params["id__in"] = ",".join(str(item) for item in sorted(document_ids))
+            if len(document_ids) > 100_000:
+                raise SeriesBrowseError("Series browsing supports at most 100,000 members.")
             sort = params.get("ordering", "-created")
             params["ordering"] = f"{sort},{'-' if sort.startswith('-') else ''}id"
             params["page_size"] = 100
-            params["page"] = 1
-            selected: list[dict[str, Any]] = []
+            matched_documents: list[dict[str, Any]] = []
             seen: set[int] = set()
-            matched = 0
-            expected_count: int | None = None
             start = (page - 1) * page_size
-            while True:
-                current = await browse_page()
-                if expected_count is None:
-                    expected_count = current["count"]
-                    if expected_count > 100_000:
+            ids = sorted(document_ids)
+            for offset in range(0, len(ids), 200):
+                batch = set(ids[offset : offset + 200])
+                params["id__in"] = ",".join(str(item) for item in sorted(batch))
+                params["page"] = 1
+                expected_count: int | None = None
+                batch_seen: set[int] = set()
+                while True:
+                    current = await browse_page()
+                    if expected_count is None:
+                        expected_count = current["count"]
+                    if current["count"] != expected_count or expected_count > len(batch):
                         raise SeriesBrowseError(
-                            "Series filtering requires scanning more than 100,000 documents; narrow the filters."
+                            "Paperless returned inconsistent results or ignored the member-ID filter."
                         )
-                if current["count"] != expected_count:
+                    for document in current["results"]:
+                        document_id = document.get("id")
+                        if (
+                            isinstance(document_id, bool)
+                            or not isinstance(document_id, int)
+                            or document_id not in batch
+                            or document_id in seen
+                        ):
+                            raise SeriesBrowseError(
+                                "Paperless returned invalid or duplicate documents during series filtering; retry the request."
+                            )
+                        seen.add(document_id)
+                        batch_seen.add(document_id)
+                        matched_documents.append(document)
+                    if current["next"] is None:
+                        break
+                    if not current["results"] or len(batch_seen) >= expected_count:
+                        raise SeriesBrowseError(
+                            "Paperless returned inconsistent pagination during series filtering; retry the request."
+                        )
+                    params["page"] += 1
+                if len(batch_seen) != expected_count:
                     raise SeriesBrowseError(
                         "Paperless results changed during series filtering; retry the request."
                     )
-                for document in current["results"]:
-                    document_id = document.get("id")
-                    if (
-                        isinstance(document_id, bool)
-                        or not isinstance(document_id, int)
-                        or document_id <= 0
-                        or document_id in seen
-                        or (restrict_ids and document_id not in document_ids)
-                    ):
-                        raise SeriesBrowseError(
-                            "Paperless returned invalid or duplicate documents during series filtering; retry the request."
-                        )
-                    seen.add(document_id)
-                    if document_id in document_ids:
-                        if start <= matched < start + page_size:
-                            selected.append(document)
-                        matched += 1
-                if current["next"] is None:
-                    break
-                if not current["results"] or len(seen) >= expected_count:
-                    raise SeriesBrowseError(
-                        "Paperless returned inconsistent pagination during series filtering; retry the request."
-                    )
-                params["page"] += 1
-            if len(seen) != expected_count:
-                raise SeriesBrowseError(
-                    "Paperless results changed during series filtering; retry the request."
+            field = sort.lstrip("+-")
+            if len(ids) > 200:
+                matched_documents.sort(
+                    key=lambda document: (
+                        document["id"]
+                        if field == "id"
+                        else str(document.get(field) or "").casefold(),
+                        document["id"],
+                    ),
+                    reverse=sort.startswith("-"),
                 )
             missing = sorted(document_ids - seen) if unfiltered else []
-            if missing:
-                selected.extend(
+            if availability == "unavailable":
+                matched_documents = []
+            if availability != "available":
+                matched_documents.extend(
                     {"id": document_id, "series_member_unavailable": True}
-                    for index, document_id in enumerate(missing, start=matched)
-                    if start <= index < start + page_size
+                    for document_id in missing
                 )
-            matching = matched + len(missing)
+            matching = len(matched_documents)
             membership_summary = {
                 "total": len(document_ids),
                 "matching": matching,
                 "unavailable": len(missing) if unfiltered else None,
             }
             result = {
-                "results": selected,
+                "results": matched_documents[start : start + page_size],
                 "count": matching,
                 "next": "more" if start + page_size < matching else None,
             }

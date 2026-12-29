@@ -192,8 +192,18 @@ export const endpoints = {
     list: () => api.get('/api/document-views'),
     browseCatalog: () => api.get('/api/document-views/browse/catalog'),
     browseDocuments: (query: string) => api.get(`/api/document-views/browse/documents?${query}`),
-    browseSeriesDocuments: (seriesId: string, page: number) => api.get<SeriesBrowsePage>(
-      `/api/document-views/browse/documents?${new URLSearchParams({ series: seriesId, page: String(page), page_size: '100' })}`,
+    browseSeriesDocuments: (seriesId: string, page: number, options?: {
+      pageSize: number; ordering: string; search: string;
+      membershipRevision: number; documentIds?: number[]; availability?: 'available' | 'unavailable';
+      signal?: AbortSignal;
+    }) => api.post<SeriesBrowsePage>(
+      `/api/document-views/browse/documents?${new URLSearchParams({
+        series: seriesId, page: String(page), page_size: String(options?.pageSize ?? 100),
+        ...(options ? { ordering: options.ordering, ...(options.search.trim() ? { search: options.search.trim() } : {}) } : {}),
+      })}`,
+      options ? { membership_revision: options.membershipRevision, document_ids: options.documentIds,
+        availability: options.availability } : undefined,
+      options?.signal,
     ),
     browseStoragePaths: () => api.get<Array<{ id: number; name: string }>>('/api/document-views/browse/storage-paths'),
     bulkCustomFields: () => api.get<{ custom_fields: BulkCustomField[] }>('/api/document-views/browse/bulk-custom-fields'),
