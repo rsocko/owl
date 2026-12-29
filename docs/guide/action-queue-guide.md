@@ -653,7 +653,9 @@ Tyrion's numeric score or confirm the candidate.
 Series settings can record an optional **Paid From** Tyrion account and expected
 payment mode (Autopay, Manual, or Not applicable). Not set means the mode is
 unknown or unrecorded; Not applicable means the series does not require payment.
-The mode records intent, not payment evidence.
+The mode records intent, not payment evidence. Selecting Not applicable disables
+Paid From; saving clears the series' Paid From setting without changing recorded
+payments. Switching back before saving restores the previous selection.
 **Find from recorded payments** suggests Paid From from posted payments already
 recorded or confirmed for the series' documents; it does not search for new
 transactions. Accounts from different payments are all listed with their supporting

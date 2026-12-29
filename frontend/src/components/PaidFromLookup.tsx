@@ -9,12 +9,13 @@ type Props = {
   documents: SourceDocument[];
   selectedAccountId: string;
   selectableAccountIds: string[];
+  disabled?: boolean;
   onUse: (accountId: string) => void;
 };
 
 const plural = (count: number, noun: string) => `${count} ${noun}${count === 1 ? '' : 's'}`;
 
-export default function PaidFromLookup({ seriesId, documents, selectedAccountId, selectableAccountIds, onUse }: Props) {
+export default function PaidFromLookup({ seriesId, documents, selectedAccountId, selectableAccountIds, disabled, onUse }: Props) {
   const [result, setResult] = useState<PaidFromSuggestion | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
@@ -35,7 +36,7 @@ export default function PaidFromLookup({ seriesId, documents, selectedAccountId,
 
   return (
     <div className="series-paid-from-lookup">
-      <Button type="button" disabled={loading} onClick={() => void find()}>
+      <Button type="button" disabled={disabled || loading} onClick={() => void find()}>
         {loading ? 'Checking recorded payments…' : 'Find from recorded payments'}
       </Button>
       {error ? <p className="series-settings-error" role="alert">Recorded payments could not be checked: {error}</p> : null}
@@ -53,7 +54,7 @@ export default function PaidFromLookup({ seriesId, documents, selectedAccountId,
                   <strong>{name}</strong>
                   {accountId === null ? null : accountId === selectedAccountId
                     ? <span>Selected in Paid From</span>
-                    : <Button type="button" aria-label={`Use ${name}`} onClick={() => onUse(accountId)}>Use this account</Button>}
+                    : <Button type="button" disabled={disabled} aria-label={`Use ${name}`} onClick={() => onUse(accountId)}>Use this account</Button>}
                 </div>
                 {accountId === null ? <p>These details do not match exactly one active Tyrion account. If you recognize it, choose it in Paid From.</p> : null}
                 <details>

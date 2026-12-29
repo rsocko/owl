@@ -831,14 +831,14 @@ describe('DocumentSeriesDetail', () => {
     </Routes></MemoryRouter>);
     fireEvent.click(await screen.findByText(/Find periods with multiple documents/));
     const link = await screen.findByRole('link', { name: '2022-08 · 2 documents' });
-    expect(link).toHaveAttribute('href', '/coverage/series/series-a?period=2022-08');
+    expect(link).toHaveAttribute('href', '/coverage/series/series-a?period=2022-08&period_filter=multiple');
     fireEvent.click(link);
     expect(await screen.findByRole('button', { name: 'Inspect period 2022-08' })).toBeInTheDocument();
     expect(screen.getByLabelText('Show periods')).toHaveValue('multiple');
     expect(screen.getByText('Possible match · not assigned · #2')).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Compare with #1' }));
     expect(screen.getByRole('dialog')).toHaveTextContent('Comparing 1 with 2');
-    expect(screen.getByTestId('location')).toHaveTextContent('period=2022-08&period_due=2022-08-01&period_window=2022-07-01');
+    expect(screen.getByTestId('location')).toHaveTextContent('period=2022-08&period_filter=multiple&period_due=2022-08-01&period_window=2022-07-01');
     expect(mocks.confirmPeriod).not.toHaveBeenCalled();
   });
 
@@ -982,7 +982,7 @@ describe('DocumentSeriesDetail', () => {
     </Routes></MemoryRouter>);
     fireEvent.click(await screen.findByText(/Find periods with multiple documents/));
     const link = await screen.findByRole('link', { name: 'special-period · 2 documents' });
-    expect(link).toHaveAttribute('href', '/coverage/series/series-a?period=special-period&period_due=2022-08-01');
+    expect(link).toHaveAttribute('href', '/coverage/series/series-a?period=special-period&period_due=2022-08-01&period_filter=multiple');
     fireEvent.click(link);
     expect(await screen.findByRole('button', { name: 'Inspect period special-period' })).toBeInTheDocument();
   });
@@ -1055,6 +1055,55 @@ describe('DocumentSeriesDetail', () => {
     ));
     await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Match document to period' })).not.toBeInTheDocument());
     expect(mocks.seriesAssignments).toHaveBeenCalledTimes(2);
+  });
+
+  it.each(['missing', 'review'])('keeps the %s coverage filter when a reviewed period no longer matches it', async (filter) => {
+    const original = await mocks.series();
+    mocks.series.mockResolvedValue([{ ...original[0], schedule: { status: 'confirmed', cadence: { frequency: 'monthly' } } }, original[1]]);
+    const missing = { id: 'period-1', period_key: '2026-01', series_name: 'Monthly', due_start: '2026-01-01', due_end: '2026-01-31', state: 'missing', period_document_ids: [] };
+    const other = { id: 'period-2', period_key: '2026-02', series_name: 'Monthly', due_start: '2026-02-01', due_end: '2026-02-28', state: 'missing', period_document_ids: [] };
+    mocks.periods.mockResolvedValue([missing, other]);
+    mocks.seriesAssignments.mockResolvedValue([
+      { document_id: 1, is_member: true, legacy_period: null, confirmed: [], candidates: [], pending: [] },
+      { document_id: 2, is_member: true, legacy_period: null, confirmed: [], candidates: [], pending: [] },
+    ]);
+    mocks.confirmPeriod.mockImplementation(async () => {
+      const fulfilled = { ...missing, state: 'fulfilled', fulfilled_document_id: 1, period_document_ids: [1] };
+      mocks.periods.mockResolvedValue([fulfilled, other]);
+      mocks.seriesAssignments.mockResolvedValue([
+        { document_id: 1, is_member: true, legacy_period: null, confirmed: [{ period_key: '2026-01', schedule_status: 'confirmed', review_required: false }], candidates: [], pending: [] },
+        { document_id: 2, is_member: true, legacy_period: null, confirmed: [], candidates: [], pending: [] },
+      ]);
+      return fulfilled;
+    });
+    const { unmount } = render(<MemoryRouter initialEntries={['/coverage/series/series-a']}><LocationControls /><Routes>
+      <Route path="/coverage/series/:seriesId" element={<DocumentSeriesDetail />} />
+    </Routes></MemoryRouter>);
+    const review = await screen.findByRole('button', { name: 'Review suggestion for January checking statement, document 1' });
+    fireEvent.change(screen.getByLabelText('Show periods'), { target: { value: filter } });
+    fireEvent.click(review);
+    const dialog = await screen.findByRole('dialog', { name: 'Match document to period' });
+    fireEvent.click(await within(dialog).findByRole('button', { name: 'Confirm period match' }));
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Match document to period' })).not.toBeInTheDocument());
+    await waitFor(() => expect(screen.queryByRole('button', { name: 'Inspect period 2026-01' })).not.toBeInTheDocument());
+    expect(screen.getByLabelText('Show periods')).toHaveValue(filter);
+    expect(screen.getByRole('button', { name: 'Inspect period 2026-02' })).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Browser back' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Browser forward' }));
+    await waitFor(() => expect(screen.getByLabelText('Show periods')).toHaveValue(filter));
+    expect(screen.getByRole('button', { name: 'Inspect period 2026-02' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Inspect period 2026-01' })).not.toBeInTheDocument();
+    const location = screen.getByTestId('location').textContent!;
+    unmount();
+    render(<MemoryRouter initialEntries={[location]}><LocationControls /><Routes>
+      <Route path="/coverage/series/:seriesId" element={<DocumentSeriesDetail />} />
+    </Routes></MemoryRouter>);
+    expect(await screen.findByLabelText('Show periods')).toHaveValue(filter);
+    expect(await screen.findByRole('button', { name: 'Inspect period 2026-02' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Inspect period 2026-01' })).not.toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText('Show periods'), { target: { value: 'all' } });
+    expect(screen.getByTestId('location')).not.toHaveTextContent('period_filter');
   });
 
   it('lets a member be matched to a different period without covered-date analysis', async () => {
