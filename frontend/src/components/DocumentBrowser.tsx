@@ -6,7 +6,7 @@ import Select from 'react-select';
 import { ApiError, endpoints, type BulkCustomField, type PaperlessBulkEdit } from '../lib/api';
 import { ACCOUNT_IDENTIFIER_CLASSES, type AccountIdentifierClass } from '../lib/accountIdentifier';
 import { BrowseDocument } from '../pages/BrowseDocumentDetail';
-import type { DocumentSeries, SeriesCoveredDateStatusItem, SeriesDocumentAssignment, SourceDocument } from '../lib/documentSources';
+import { formatDate, type DocumentSeries, type SeriesCoveredDateStatusItem, type SeriesDocumentAssignment, type SourceDocument } from '../lib/documentSources';
 import type { PeriodEvidence } from './PeriodEvidenceDetails';
 import WorkspaceQueueControls from './document-workspace/WorkspaceQueueControls';
 import LoadingSkeleton from './LoadingSkeleton';
@@ -339,7 +339,7 @@ export function SeriesDocumentBrowser({
           <div className="series-document-browser-content">
             <strong>{row.title}</strong>
             <div className="series-document-browser-meta">
-              <span>#{row.id}</span><span>{document?.created ? new Date(document.created).toLocaleDateString() : 'Date unavailable'}</span>
+              <span>#{row.id}</span><span>{document?.created ? formatDate(document.created) : 'Date unavailable'}</span>
               {document?.document_type ? <span>{document.document_type}</span> : null}
               {document?.document_amount ? <span>{document.document_amount} {document.document_currency ?? ''}</span> : null}
               {document?.account_identifier_display ? <span>Account evidence: {document.account_identifier_display} · advisory only</span> : null}

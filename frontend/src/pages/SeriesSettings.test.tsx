@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { endpoints } from '../lib/api';
@@ -741,7 +741,8 @@ describe('Series settings', () => {
   it('supports roving keyboard navigation between settings tabs', async () => {
     renderPage();
     const monitoring = await screen.findByRole('tab', { name: 'Monitoring' });
-    monitoring.focus();
+    await waitFor(() => expect(monitoring).toHaveAttribute('aria-selected', 'true'));
+    act(() => monitoring.focus());
     fireEvent.keyDown(monitoring, { key: 'ArrowRight' });
     expect(screen.getByRole('tab', { name: 'Recognition' })).toHaveAttribute('aria-selected', 'true');
     expect(document.getElementById('settings-panel-monitoring')).toHaveAttribute('hidden');

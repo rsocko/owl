@@ -583,14 +583,14 @@ function ExistingScheduleSections({ activeSection, series, schedule, acquisition
   const [sourceUrl, setSourceUrl] = useState('');
   const [sourceInstructions, setSourceInstructions] = useState('');
 
-  const changed = (key: keyof SeriesSchedule) => JSON.stringify(draft[key]) !== JSON.stringify(baseSchedule[key]);
-  const changedSection = (section: ScheduleSection) => scheduleSectionKeys[section].some(changed);
+  const changed = useCallback((key: keyof SeriesSchedule) => JSON.stringify(draft[key]) !== JSON.stringify(baseSchedule[key]), [draft, baseSchedule]);
+  const changedSection = useCallback((section: ScheduleSection) => scheduleSectionKeys[section].some(changed), [changed]);
   useEffect(() => {
     for (const section of Object.keys(scheduleSectionKeys) as ScheduleSection[]) onDraftChange(section, changedSection(section));
-  }, [draft, baseSchedule, onDraftChange]);
+  }, [changedSection, onDraftChange]);
   useEffect(() => {
     onDraftChange('acquisition', changedSection('acquisition') || sourceOpen || sourceTouched);
-  }, [sourceOpen, sourceTouched, draft, baseSchedule, onDraftChange]);
+  }, [sourceOpen, sourceTouched, changedSection, onDraftChange]);
 
   const update = (patch: Partial<SeriesSchedule>) => {
     setDraft((current) => ({ ...current, ...patch }));

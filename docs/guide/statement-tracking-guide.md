@@ -225,12 +225,16 @@ is separate: it previews the entire source series regardless of the current
 selection. The emptied source series and its policy remain available until
 explicitly deleted.
 
-**Schedule & settings** embeds the seven settings sections. Save or discard
-each section independently; unsaved drafts in other sections remain local.
+**Schedule & settings** embeds General, Icon, Payment, Monitoring, Recognition,
+Acquisition & retrieval, and Naming & filing. One section is visible at a time.
+Save or discard each section independently; unsaved drafts in other sections
+remain local, including when switching to another main Series tab.
 Schedule saves use a revision guard. If another change makes the saved schedule
 stale, reload the authoritative schedule or review the conflict before saving
 again; the draft is retained. Renaming a series or changing its policy does
 not rewrite membership, period assignments, or history.
+Creating an acquisition source is separate from attaching it: save the
+Acquisition & retrieval section to attach the new source to this series.
 
 For statement series, covered-date evidence is shown as a concise status.
 Select up to 50 members and choose **Re-scan selected covered dates** to queue

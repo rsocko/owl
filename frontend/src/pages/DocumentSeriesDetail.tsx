@@ -1,5 +1,5 @@
 import { ArrowLeft, ChevronLeft, ChevronRight, ClipboardList, Pencil, ScanText } from 'lucide-react';
-import { type ComponentType, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { type MouseEvent, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { Button, Toast } from '../components/ui';
 import { OccurrenceDrawer } from '../components/CoverageOccurrenceReview';
@@ -12,7 +12,7 @@ import SeriesCoveredDateAnalysis from '../components/SeriesCoveredDateAnalysis';
 import type { PeriodEvidence } from '../components/PeriodEvidenceDetails';
 import { SeriesIcon } from '../components/SeriesIcon';
 import DocumentBrowser from '../components/DocumentBrowser';
-import * as SeriesSettingsModule from './SeriesSettings';
+import { SeriesSettingsPanel } from './SeriesSettings';
 import LoadingSkeleton from '../components/LoadingSkeleton';
 import { ApiError, endpoints } from '../lib/api';
 import { documentDatePeriod } from '../lib/documentDatePeriod';
@@ -22,17 +22,21 @@ import { formatDate, humanize, seriesScheduleViews, type AcquisitionSource, type
 import '../styles/document-coverage.css';
 import '../styles/document-workspace-inbox.css';
 
-type SeriesSettingsPanelProps = {
-  seriesId: string;
-  embedded?: boolean;
-  onSeriesChanged?: (saved: DocumentSeries) => void;
-};
-const EmbeddedSeriesSettingsPanel = (SeriesSettingsModule as typeof SeriesSettingsModule & {
-  SeriesSettingsPanel?: ComponentType<SeriesSettingsPanelProps>;
-}).SeriesSettingsPanel;
-
 function message(error: unknown): string {
   return error instanceof Error ? error.message : 'The series membership change could not be saved.';
+}
+
+function focusReviewSection(event: MouseEvent<HTMLAnchorElement>, targetId = 'members-period-review') {
+  event.preventDefault();
+  const target = document.getElementById(targetId);
+  target?.focus({ preventScroll: true });
+  target?.scrollIntoView?.();
+}
+
+function withLatestMembership(saved: DocumentSeries, current: DocumentSeries | null | undefined): DocumentSeries {
+  return current?.id === saved.id && current.membership_revision > saved.membership_revision
+    ? { ...saved, document_ids: current.document_ids, membership_revision: current.membership_revision }
+    : saved;
 }
 
 function coverageWindow(offset: number) {
@@ -522,6 +526,10 @@ export default function DocumentSeriesDetail() {
   const [coveredEvidence, setCoveredEvidence] = useState<Record<number, PeriodEvidence | null>>({});
   const [correspondentName, setCorrespondentName] = useState('');
   const [activeTab, setActiveTab] = useState<'coverage' | 'documents' | 'add' | 'settings'>('coverage');
+  const [settingsVisited, setSettingsVisited] = useState(false);
+  useEffect(() => {
+    if (activeTab === 'settings') setSettingsVisited(true);
+  }, [activeTab]);
   const [migrationBusy, setMigrationBusy] = useState(false);
   const [migrationError, setMigrationError] = useState<string | null>(null);
   const [deletionOpen, setDeletionOpen] = useState(false);
@@ -553,14 +561,10 @@ export default function DocumentSeriesDetail() {
       if (revision !== loadRevision.current) return;
       setAllSeries((previous) => seriesResponse.map((item) => {
         const existing = previous.find((entry) => entry.id === item.id);
-        return existing && existing.membership_revision > item.membership_revision
-          ? { ...item, document_ids: existing.document_ids, membership_revision: existing.membership_revision }
-          : item;
+        return withLatestMembership(item, existing);
       }));
       const current = seriesResponse.find((item) => item.id === seriesId) ?? null;
-      setSeries((previous) => current && previous?.id === current.id && previous.membership_revision > current.membership_revision
-        ? { ...current, document_ids: previous.document_ids, membership_revision: previous.membership_revision }
-        : current);
+      setSeries((previous) => current ? withLatestMembership(current, previous) : current);
       if (current) {
         loadingDocuments = true;
         const evidence = await endpoints.documentSources.documents(current.source_correspondent_id) as SourceDocument[];
@@ -701,6 +705,7 @@ export default function DocumentSeriesDetail() {
     setCoveredEvidence({});
     setAdding([]);
     setActiveTab('coverage');
+    setSettingsVisited(false);
     setPreview(null);
     setDetailPeriod(null);
     setReviewDocument(null);
@@ -1093,8 +1098,8 @@ export default function DocumentSeriesDetail() {
   };
 
   const updateSavedSeries = (saved: DocumentSeries) => {
-    setSeries(saved);
-    setAllSeries((current) => current.map((item) => item.id === saved.id ? saved : item));
+    setSeries((current) => current?.id === saved.id ? withLatestMembership(saved, current) : current);
+    setAllSeries((current) => current.map((item) => item.id === saved.id ? withLatestMembership(saved, item) : item));
   };
 
   const rescanCoveredDates = async (documentIds: number[] = selectedMembers) => {
@@ -1239,7 +1244,7 @@ export default function DocumentSeriesDetail() {
       </nav>
       <header>
         <div><h1><SeriesIcon series={series} />{' '}{series.name}</h1><p>{humanize(series.kind)} series · membership revision {series.membership_revision}</p></div>
-        <Link className="coverage-primary-link" to={`/coverage/series/${encodeURIComponent(series.id)}/settings`}>Open standalone settings</Link>
+        <Button variant="primary" onClick={() => setActiveTab('add')}>Add documents</Button>
       </header>
       <nav className="series-detail-tabs" role="tablist" aria-label="Series workspace">
         <button id="series-tab-coverage" type="button" role="tab" aria-selected={activeTab === 'coverage'} aria-controls="series-panel-coverage"
@@ -1254,17 +1259,12 @@ export default function DocumentSeriesDetail() {
       {activeTab === 'coverage' ? <div id="series-panel-coverage" role="tabpanel" aria-labelledby="series-tab-coverage">
       <section className="series-review-prompts" aria-label="Series review actions">
         <div role="group" aria-label="Members needing period review" className={`series-review-prompt--${memberPromptHealth}`}>
-          <strong>Members needing period review</strong>
-          <a href="#members-period-review" onClick={(event) => {
-            event.preventDefault();
-            const target = document.getElementById('members-period-review');
-            target?.focus({ preventScroll: true });
-            target?.scrollIntoView?.();
-          }}>{assignmentError || assignments === null ? 'Review members' : `Review ${membersNeedingPeriodReview.length} member${membersNeedingPeriodReview.length === 1 ? '' : 's'}${unknownAssignmentIds.length ? ` · ${unknownAssignmentIds.length} assignment${unknownAssignmentIds.length === 1 ? '' : 's'} unknown` : ''}`}</a>
+          <strong>Period review</strong>
+          <a href="#members-period-review" onClick={focusReviewSection}>{assignmentError || assignments === null ? 'Review members' : `Review ${membersNeedingPeriodReview.length} member${membersNeedingPeriodReview.length === 1 ? '' : 's'}${unknownAssignmentIds.length ? ` · ${unknownAssignmentIds.length} assignment${unknownAssignmentIds.length === 1 ? '' : 's'} unknown` : ''}`}</a>
         </div>
         <div role="group" aria-label="Document titles" className={`series-review-prompt--${titlePromptHealth}`}>
-          <strong>Document titles</strong>
-          <Button disabled={!titleSchedules.length || series.migration_review_required} onClick={() => setTitleDialogOpen(true)}>Review titles</Button>
+          <strong>Title review</strong>
+          <Button size="sm" disabled={!titleSchedules.length || series.migration_review_required} onClick={() => setTitleDialogOpen(true)}>Review titles</Button>
         </div>
         <div role="group" aria-label="Missing periods" aria-live="polite" className={`series-review-prompt--${missingPromptHealth}`}>
           <strong>Missing periods</strong>
@@ -1274,18 +1274,19 @@ export default function DocumentSeriesDetail() {
                 <Button size="sm" onClick={() => setMissingSummaryRevision((value) => value + 1)}>Retry count</Button></>
                 : missingSummaryPeriods === null ? <span role="status">Checking the last three years…</span>
                   : missingSummary.length ? <>
-                    <span><b>{missingSummary.length}</b> missing {missingSummary.length === 1 ? 'period' : 'periods'} in the last three years</span>
-                    {firstMissingPeriod ? <Button size="sm" onClick={() => {
+                    <span id="series-missing-summary" className={firstMissingPeriod ? 'sr-only' : undefined}><b>{missingSummary.length}</b> missing {missingSummary.length === 1 ? 'period' : 'periods'} in the last three years</span>
+                    {firstMissingPeriod ? <Button size="sm" aria-label={`Jump to oldest missing · ${firstMissingPeriod.period_key}`}
+                      aria-describedby="series-missing-summary" title="Show the oldest missing period in the last three years" onClick={() => {
                       const targetOffset = periodWindowOffset(firstMissingPeriod.due_start);
                       setPeriodFilter('missing');
                       setPendingMissingJump({ periodId: firstMissingPeriod.id, windowOffset: targetOffset });
                       setWindowOffset(targetOffset);
-                    }}>Jump to oldest missing · {firstMissingPeriod.period_key}</Button> : null}
+                    }}>{missingSummary.length} missing</Button> : null}
                   </> : <span>No missing periods in the last three years.</span>}
         </div>
         {titleReview && (!series.schedule || series.schedule.status !== 'confirmed' || series.schedule.expectation_mode === 'not_expected' || !series.schedule.title_convention) &&
           <p role="alert">This title convention is no longer available. Refresh Needs Review.</p>}
-        {series.migration_review_required ? <section id="series-migration-review" className="series-migration-review" aria-label="Migration review">
+        {series.migration_review_required ? <section id="series-migration-review" className="series-migration-review" aria-label="Migration review" tabIndex={-1}>
           <h2>Review the migrated series</h2>
           <p>Existing membership and period assignments are preserved. Completing this review removes only the monitoring hold; it does not change documents or period matches.</p>
           <p>The server does not provide legacy-source provenance. The following records have verifiable review signals:</p>
@@ -1300,11 +1301,11 @@ export default function DocumentSeriesDetail() {
           </div> : null}
           {membersNeedingPeriodReview.length ? <div><strong>Members needing period review</strong>
             <ul>{membersNeedingPeriodReview.map((assignment) => <li key={assignment.document_id}>
-              <a href="#members-period-review">Review document #{assignment.document_id}</a>
+              <a href="#members-period-review" onClick={focusReviewSection}>Review document #{assignment.document_id}</a>
             </li>)}</ul>
           </div> : null}
           {unknownAssignmentIds.length ? <div><strong>Assignment state unavailable</strong>
-            <ul>{unknownAssignmentIds.map((id) => <li key={id}><a href="#members-period-review">Review document #{id}</a></li>)}</ul>
+            <ul>{unknownAssignmentIds.map((id) => <li key={id}><a href="#members-period-review" onClick={focusReviewSection}>Review document #{id}</a></li>)}</ul>
           </div> : null}
           {!series.overlapping_document_ids?.length && !membersNeedingPeriodReview.length && !unknownAssignmentIds.length
             ? <p>No specific blocking member IDs were returned.</p> : null}
@@ -1319,7 +1320,10 @@ export default function DocumentSeriesDetail() {
       <section className="series-coverage-periods" aria-label="Series coverage periods">
         <h2>Coverage timeline</h2>
         <p>Review periods or select documents to manage series membership.</p>
-        <Link to={`/document-views?series=${encodeURIComponent(series.id)}`}>Open this series in Documents</Link>
+        <div className="series-document-entrypoints">
+          <Link to={`/document-views?series=${encodeURIComponent(series.id)}`}>Open this series in Documents</Link>
+          <Button size="sm" onClick={() => setActiveTab('add')}>Add documents to this series</Button>
+        </div>
         <div className="series-timeline-toolbar">
           <label className="series-timeline-filter">Show periods
             <select value={periodFilter} onChange={(event) => setPeriodFilter(event.target.value)}>
@@ -1502,7 +1506,7 @@ export default function DocumentSeriesDetail() {
         <h2 id="members-period-review-heading">Members needing period review</h2>
         <p>Only confirmed members of this series are listed. Suggestions are not assignments; check the covered dates before confirming.</p>
         {series.migration_review_required ? <p>Period matching is paused until migration review is complete.{' '}
-          <a href="#series-migration-review">Review migrated series</a>
+          <a href="#series-migration-review" onClick={(event) => focusReviewSection(event, 'series-migration-review')}>Review migrated series</a>
         </p> : !canReviewPeriod ? <p>To choose periods for these documents, confirm an active monitoring schedule in{' '}
           <Button size="sm" onClick={() => setActiveTab('settings')}>Schedule &amp; settings</Button>.
         </p> : <p>Choose <strong>Assign period</strong> beside a member to pick and confirm its period. Adding a document alone does not assign it.</p>}
@@ -1617,15 +1621,17 @@ export default function DocumentSeriesDetail() {
         {offerTitleReview && titleSchedules.length ? <p role="status">
           <button type="button" className="coverage-text-link" onClick={() => { setActiveTab('coverage'); setTitleDialogOpen(true); }}>Review titles in this series</button>
         </p> : null}
-      </section> : <section id="series-panel-settings" role="tabpanel" aria-labelledby="series-tab-settings" className="series-embedded-settings">
-        {EmbeddedSeriesSettingsPanel ? <EmbeddedSeriesSettingsPanel seriesId={series.id} embedded onSeriesChanged={updateSavedSeries} />
-          : <p role="alert">The embedded Schedule &amp; settings panel is not available in this build. <Link to={`/coverage/series/${encodeURIComponent(series.id)}/settings`}>Open standalone settings</Link>.</p>}
+      </section> : null}
+      {settingsVisited ? <section id="series-panel-settings" role="tabpanel" aria-labelledby="series-tab-settings" className="series-embedded-settings"
+        hidden={activeTab !== 'settings'}>
+        <Link to={`/coverage/series/${encodeURIComponent(series.id)}/settings`}>Open standalone settings</Link>
+        <SeriesSettingsPanel seriesId={series.id} embedded onSeriesChanged={updateSavedSeries} />
         <div className="series-delete-entry">
           <h2>Delete this series</h2>
           <p>Preview all stored members and related records before deleting. Paperless documents are never deleted.</p>
           <Button variant="danger" onClick={openDeletionPreview}>Review deletion</Button>
         </div>
-      </section>}
+      </section> : null}
       {error ? <div className="coverage-inline-error" role="alert">{error}</div> : null}
       {correctionPreview ? (
         <section ref={correctionPreviewRef} tabIndex={-1} className="series-policy-boundary series-correction-preview" aria-label="Membership correction preview">

@@ -1,8 +1,10 @@
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
+import { useState } from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { ApiError } from '../lib/api';
 import DocumentSeriesDetail from './DocumentSeriesDetail';
+import type { DocumentSeries } from '../lib/documentSources';
 
 const mocks = vi.hoisted(() => ({
   series: vi.fn(),
@@ -39,6 +41,20 @@ const mocks = vi.hoisted(() => ({
   core: vi.fn(),
   get: vi.fn(),
   post: vi.fn(),
+}));
+vi.mock('./SeriesSettings', () => ({
+  SeriesSettingsPanel: function SettingsPanel({ onSeriesChanged }: {
+    onSeriesChanged?: (saved: DocumentSeries) => void;
+  }) {
+    const [draft, setDraft] = useState('');
+    return <div>
+      <label>Settings draft<input value={draft} onChange={(event) => setDraft(event.target.value)} /></label>
+      <button onClick={async () => {
+        const items = await mocks.series();
+        onSeriesChanged?.({ ...items[0], name: 'Saved series name', document_ids: [1], membership_revision: 2 });
+      }}>Save settings response</button>
+    </div>;
+  },
 }));
 
 vi.mock('../lib/api', () => ({
@@ -165,6 +181,50 @@ describe('DocumentSeriesDetail', () => {
     ]);
   });
 
+  it('keeps settings drafts when switching main tabs without mounting settings before the first visit', async () => {
+    render(<MemoryRouter initialEntries={['/coverage/series/series-a']}><Routes>
+      <Route path="/coverage/series/:seriesId" element={<DocumentSeriesDetail />} />
+    </Routes></MemoryRouter>);
+    await screen.findByRole('button', { name: 'Add documents' });
+    expect(screen.queryByLabelText('Settings draft')).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('tab', { name: 'Schedule & settings' }));
+    fireEvent.change(screen.getByLabelText('Settings draft'), { target: { value: 'Keep this draft' } });
+    fireEvent.click(screen.getByRole('tab', { name: 'Series documents' }));
+    expect(screen.queryByRole('textbox', { name: 'Settings draft' })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('tab', { name: 'Schedule & settings' }));
+    expect(screen.getByRole('textbox', { name: 'Settings draft' })).toHaveValue('Keep this draft');
+  });
+
+  it('keeps calendar-only document dates on their recorded day in the series browser', async () => {
+    const documents = await mocks.documents();
+    mocks.documents.mockResolvedValue(documents.map((item: { id: number }) => item.id === 1 ? { ...item, created: '2026-03-01' } : item));
+    const page = await mocks.browseSeriesDocuments('series-a', 1);
+    mocks.browseSeriesDocuments.mockResolvedValue({
+      ...page, results: page.results.map((item: { id: number }) => item.id === 1 ? { ...item, created: '2026-03-01' } : item),
+    });
+    render(<MemoryRouter initialEntries={['/coverage/series/series-a']}><Routes>
+      <Route path="/coverage/series/:seriesId" element={<DocumentSeriesDetail />} />
+    </Routes></MemoryRouter>);
+    fireEvent.click(await screen.findByRole('tab', { name: 'Series documents' }));
+    expect(await screen.findByText('Mar 1, 2026')).toBeInTheDocument();
+  });
+
+  it('does not roll back newer membership when settings returns an older series snapshot', async () => {
+    mocks.seriesAssignments.mockResolvedValue([1, 2].map((id) => ({
+      document_id: id, is_member: true, legacy_period: null, confirmed: [], candidates: [], pending: [],
+    })));
+    render(<MemoryRouter initialEntries={['/coverage/series/series-a']}><Routes>
+      <Route path="/coverage/series/:seriesId" element={<DocumentSeriesDetail />} />
+    </Routes></MemoryRouter>);
+    await screen.findByRole('link', { name: 'Review 2 members' });
+    mocks.browseSeriesDocuments.mockImplementation(() => new Promise(() => {}));
+    fireEvent.click(screen.getByRole('tab', { name: 'Schedule & settings' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Save settings response' }));
+    await screen.findByRole('heading', { name: 'Saved series name', level: 1 });
+    fireEvent.click(screen.getByRole('tab', { name: 'Coverage' }));
+    expect(await screen.findByRole('link', { name: 'Review 2 members' })).toBeInTheDocument();
+  });
+
   it.each([false, true])('handles a title review deep link with migration review %s', async (migrationRequired) => {
     setNamingSchedule({
       name: 'Monthly checking', expectation_mode: 'recurring', status: 'confirmed',
@@ -182,6 +242,33 @@ describe('DocumentSeriesDetail', () => {
       await waitFor(() => expect(mocks.previewTitleReview).toHaveBeenCalledWith('series-a'));
       expect(await screen.findByText('No title changes require review in the available documents.')).toBeInTheDocument();
     }
+  });
+
+  it('opens the inline document picker from the header and coverage without adding documents', async () => {
+    render(<MemoryRouter initialEntries={['/coverage/series/series-a']}><Routes>
+      <Route path="/coverage/series/:seriesId" element={<DocumentSeriesDetail />} />
+    </Routes></MemoryRouter>);
+    fireEvent.click(await screen.findByRole('button', { name: 'Add documents' }));
+    expect(screen.getByRole('tab', { name: /Add from/ })).toHaveAttribute('aria-selected', 'true');
+    fireEvent.click(screen.getByRole('tab', { name: 'Coverage' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Add documents to this series' }));
+    expect(screen.getByRole('tab', { name: /Add from/ })).toHaveAttribute('aria-selected', 'true');
+    expect(mocks.addSeriesMembers).not.toHaveBeenCalled();
+  });
+
+  it('focuses member review from migration links without replacing the application hash', async () => {
+    const items = await mocks.series();
+    mocks.series.mockResolvedValue([{ ...items[0], migration_review_required: true }, items[1]]);
+    mocks.seriesAssignments.mockResolvedValue([1, 2].map((id) => ({
+      document_id: id, is_member: true, legacy_period: null, confirmed: [], candidates: [], pending: [],
+    })));
+    render(<MemoryRouter initialEntries={['/coverage/series/series-a']}><Routes>
+      <Route path="/coverage/series/:seriesId" element={<DocumentSeriesDetail />} />
+    </Routes></MemoryRouter>);
+    expect(fireEvent.click(await screen.findByRole('link', { name: 'Review document #1' }))).toBe(false);
+    expect(screen.getByRole('region', { name: 'Members needing period review' })).toHaveFocus();
+    expect(fireEvent.click(screen.getByRole('link', { name: 'Review migrated series' }))).toBe(false);
+    expect(screen.getByRole('region', { name: 'Migration review' })).toHaveFocus();
   });
 
   it('shows a schedule convention and previews title differences without writing', async () => {
@@ -1052,7 +1139,7 @@ describe('DocumentSeriesDetail', () => {
       <Route path="/coverage/series/:seriesId" element={<DocumentSeriesDetail />} />
     </Routes></MemoryRouter>);
     const review = await screen.findByRole('region', { name: 'Members needing period review' });
-    expect(review).toHaveTextContent('February checking statement');
+    await waitFor(() => expect(review).toHaveTextContent('February checking statement'));
     expect(review).toHaveTextContent('Legacy period hint: 2026-01; not confirmation.');
     expect(review).toHaveTextContent('Potential match: 2026-02 (schedule: Confirmed); not confirmed.');
     expect(within(review).getByRole('button', { name: 'Review proposal for February checking statement, document 2' })).toBeInTheDocument();
