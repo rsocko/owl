@@ -346,9 +346,7 @@ def test_manual_payment_evidence_link_offers_obligation_completion(client, mock_
         db.close()
 
 
-def test_manual_payment_evidence_without_payable_action_saves_relationship(
-    client, mock_paperless
-):
+def test_manual_payment_evidence_without_payable_action_saves_relationship(client, mock_paperless):
     documents = {
         10: {"id": 10, "title": "Samsung Loan - Affirm Stmt", "document_type": 1},
         20: {"id": 20, "title": "Samsung Loan Payment", "document_type": 2},
