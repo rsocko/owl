@@ -1559,7 +1559,7 @@ describe('DocumentSeriesDetail', () => {
       <Route path="/coverage/series/:seriesId" element={<DocumentSeriesDetail />} />
     </Routes></MemoryRouter>);
     expect(await screen.findByText('No schedule configured; schedules are optional.')).toBeInTheDocument();
-    expect(screen.getByRole('group', { name: 'Members needing period review' })).toHaveClass('series-review-prompt--neutral');
+    await waitFor(() => expect(screen.getByRole('group', { name: 'Members needing period review' })).toHaveClass('series-review-prompt--neutral'));
     fireEvent.click(screen.getByRole('tab', { name: 'Schedule & settings' }));
     expect(screen.getByRole('tabpanel', { name: 'Schedule & settings' })).toBeInTheDocument();
     fireEvent.click(screen.getByRole('tab', { name: 'Series documents' }));
