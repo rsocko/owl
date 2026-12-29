@@ -539,6 +539,8 @@ export default function DocumentSeriesDetail() {
   const [periodFilter, setPeriodFilter] = useState('all');
   const [windowOffset, setWindowOffset] = useState(0);
   const loadRevision = useRef(0);
+  const seriesMembershipRevision = series?.id === seriesId ? series.membership_revision : undefined;
+  const seriesMembershipIds = useMemo(() => series?.id === seriesId ? series.document_ids : [], [series?.id, series?.document_ids, seriesId]);
 
   const load = useCallback(async () => {
     const revision = ++loadRevision.current;
@@ -549,9 +551,16 @@ export default function DocumentSeriesDetail() {
     try {
       const seriesResponse = await endpoints.documentSources.series() as DocumentSeries[];
       if (revision !== loadRevision.current) return;
-      setAllSeries(seriesResponse);
+      setAllSeries((previous) => seriesResponse.map((item) => {
+        const existing = previous.find((entry) => entry.id === item.id);
+        return existing && existing.membership_revision > item.membership_revision
+          ? { ...item, document_ids: existing.document_ids, membership_revision: existing.membership_revision }
+          : item;
+      }));
       const current = seriesResponse.find((item) => item.id === seriesId) ?? null;
-      setSeries(current);
+      setSeries((previous) => current && previous?.id === current.id && previous.membership_revision > current.membership_revision
+        ? { ...current, document_ids: previous.document_ids, membership_revision: previous.membership_revision }
+        : current);
       if (current) {
         loadingDocuments = true;
         const evidence = await endpoints.documentSources.documents(current.source_correspondent_id) as SourceDocument[];
@@ -583,6 +592,7 @@ export default function DocumentSeriesDetail() {
   }, [series, titleReview]);
   useEffect(() => { setOfferTitleReview(false); }, [seriesId]);
   useEffect(() => {
+    if (seriesMembershipRevision === undefined) return;
     let active = true;
     setSeriesBrowseRows([]);
     setSeriesBrowseMembership(null);
@@ -596,6 +606,7 @@ export default function DocumentSeriesDetail() {
       let finalMetadataUnavailable = false;
       let finalMetadataError: string | null = null;
       for (let attempt = 0; attempt < 2 && finalRows === null; attempt += 1) {
+        if (!active) return;
         const rows: SeriesBrowseDocument[] = [];
         const seenPages = new Set<number>();
         let pageNumber: number | null = 1;
@@ -605,11 +616,13 @@ export default function DocumentSeriesDetail() {
         let expectedMetadataErrorMessage: string | null = null;
         let inconsistent = false;
         while (pageNumber !== null) {
+          if (!active) return;
           if (seenPages.has(pageNumber) || seenPages.size >= 1000) {
             throw new Error('Series document pagination did not advance safely.');
           }
           seenPages.add(pageNumber);
           const page = await endpoints.documentViews.browseSeriesDocuments(seriesId, pageNumber);
+          if (!active) return;
           const membership = page.series_membership;
           const metadataUnavailable = page.series_metadata_unavailable === true;
           const metadataErrorKey = JSON.stringify(page.series_metadata_error ?? null);
@@ -651,6 +664,19 @@ export default function DocumentSeriesDetail() {
         }
       }
       if (active && finalRows && finalMembership) {
+        const ids = finalRows.map((row) => row.id);
+        const existingIds = new Set(seriesMembershipIds);
+        if (finalMembership.revision < seriesMembershipRevision
+            || (finalMembership.revision === seriesMembershipRevision
+              && (ids.length !== seriesMembershipIds.length || ids.some((id) => !existingIds.has(id))))) {
+          throw new Error('Series membership changed while loading its document pages. Retry to load a consistent list.');
+        }
+        const membershipRevision = finalMembership.revision;
+        const reconcile = (item: DocumentSeries) => item.id === seriesId && item.membership_revision < membershipRevision
+          ? { ...item, document_ids: ids, membership_revision: membershipRevision }
+          : item;
+        setSeries((current) => current ? reconcile(current) : current);
+        setAllSeries((current) => current.map(reconcile));
         setSeriesBrowseRows(finalRows);
         setSeriesBrowseMembership(finalMembership);
         setSeriesMetadataUnavailable(finalMetadataUnavailable);
@@ -663,7 +689,7 @@ export default function DocumentSeriesDetail() {
       if (active) setSeriesBrowseLoading(false);
     });
     return () => { active = false; };
-  }, [seriesId, seriesBrowseRevision]);
+  }, [seriesId, seriesBrowseRevision, seriesMembershipRevision, seriesMembershipIds]);
   useEffect(() => {
     setSeries(null);
     setDocuments([]);
@@ -741,6 +767,7 @@ export default function DocumentSeriesDetail() {
     setPendingMissingJump(null);
   }, [pendingMissingJump, periods, windowOffset]);
   useEffect(() => {
+    if (seriesMembershipRevision === undefined) return;
     let active = true;
     setAssignments(null);
     setAssignmentError(null);
@@ -750,7 +777,7 @@ export default function DocumentSeriesDetail() {
       if (active) setAssignmentError(reason instanceof Error ? reason.message : 'Assignment history could not be loaded.');
     });
     return () => { active = false; };
-  }, [seriesId, periodRevision]);
+  }, [seriesId, periodRevision, seriesMembershipRevision]);
   const coveredDateSeriesId = series?.id;
   const memberDocumentIds = useMemo(() => series?.document_ids ?? [], [series?.document_ids]);
   const pendingCoveredDateIdsKey = Object.values(coveredDateStatus)
