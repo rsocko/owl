@@ -5109,6 +5109,8 @@ class SourceDatabase:
         covered_start: date | None = None,
         covered_end: date | None = None,
         covered_dates: dict[str, Any] | None = None,
+        move_from_period_key: str | None = None,
+        require_move_confirmation: bool = False,
     ) -> CoverageOccurrence:
         if confirm_by_user and reviewed_recognition is None:
             raise ValueError("Human confirmation requires a recognition review.")
@@ -5219,8 +5221,7 @@ class SourceDatabase:
                         "Confirm this document's series membership before matching a period.",
                     )
             elsewhere = conn.execute(
-                """SELECT d.*, d.evidence_json IS NOT NULL
-                              OR m.document_id IS NOT NULL AS confirmed
+                """SELECT d.*, m.document_id IS NOT NULL AS is_primary
                    FROM coverage_schedule_documents d
                    LEFT JOIN coverage_schedule_matches m
                      ON m.expectation_id = d.expectation_id AND m.period_key = d.period_key
@@ -5228,11 +5229,27 @@ class SourceDatabase:
                    WHERE d.expectation_id = ? AND d.document_id = ? AND d.period_key != ?""",
                 (expectation.id, document_id, row["period_key"]),
             ).fetchone()
-            if elsewhere and elsewhere["confirmed"]:
+            if move_from_period_key is not None and (
+                not elsewhere or elsewhere["period_key"] != move_from_period_key
+            ):
+                raise CoverageAssignmentConflict(
+                    "series_period_conflict",
+                    "The document's previous period changed; refresh and review it again.",
+                )
+            if elsewhere and require_move_confirmation and move_from_period_key is None:
+                raise CoverageAssignmentConflict(
+                    "series_period_conflict",
+                    f"This document is already assigned to {elsewhere['period_key']} "
+                    "in this schedule. Refresh and confirm the move.",
+                )
+            if elsewhere and (
+                elsewhere["is_primary"]
+                or (elsewhere["evidence_json"] is not None and move_from_period_key is None)
+            ):
                 raise CoverageAssignmentConflict(
                     "series_period_conflict",
                     f"This document is already confirmed for {elsewhere['period_key']} "
-                    "in this schedule.",
+                    "in this schedule. Refresh and review the existing assignment.",
                 )
             now = _now()
             evidence = {
@@ -5302,8 +5319,32 @@ class SourceDatabase:
                 return self._recalculate_occurrence(occurrence_id, as_of or date.today())
             date_value = document_date.isoformat() if document_date else None
             if elsewhere:
-                # A tentative assignment moves with the confirmation.
                 self._unmatch_schedule_document_locked(elsewhere, now)
+                if expectation.series_id:
+                    conn.execute(
+                        """UPDATE document_series_members_v2 SET period_key = NULL
+                           WHERE series_id = ? AND document_id = ? AND period_key = ?""",
+                        (expectation.series_id, document_id, elsewhere["period_key"]),
+                    )
+                previous = conn.execute(
+                    """SELECT p.* FROM coverage_recognition_pending p
+                       JOIN coverage_occurrences o ON o.id = p.occurrence_id
+                       WHERE o.deployment_id = ? AND o.expectation_id = ?
+                         AND o.period_key = ? AND p.document_id = ?""",
+                    (self.deployment_id, expectation.id, elsewhere["period_key"], document_id),
+                ).fetchone()
+                if previous:
+                    conn.execute(
+                        "DELETE FROM coverage_recognition_pending WHERE occurrence_id = ?",
+                        (previous["occurrence_id"],),
+                    )
+                    conn.execute(
+                        """INSERT INTO coverage_recognition_events
+                           (id, occurrence_id, document_id, event_type, decision_json, created_at)
+                           VALUES (?, ?, ?, 'discarded', ?, ?)""",
+                        (uuid.uuid4().hex, previous["occurrence_id"], document_id, previous["review_json"], now),
+                    )
+                    self._recalculate_occurrence_locked(previous["occurrence_id"], as_of or date.today())
             conn.execute(
                 """INSERT INTO coverage_schedule_documents
                        (expectation_id, period_key, document_id, document_date, evidence_json, updated_at)
@@ -5410,6 +5451,7 @@ class SourceDatabase:
         expected_primary_document_id: int | None,
         expected_period_document_ids: list[int],
         *,
+        move_from_period_key: str | None = None,
         documents: dict[int, dict[str, Any] | None],
         document_dates: dict[int, date | None],
         reviewed_recognitions: dict[int, RecognitionReview],
@@ -5471,6 +5513,8 @@ class SourceDatabase:
                     if evidence.get("covered_end")
                     else None,
                     covered_dates=covered_dates.get(item),
+                    move_from_period_key=move_from_period_key if item == document_id else None,
+                    require_move_confirmation=True,
                 )
             return self._recalculate_occurrence_locked(occurrence_id, date.today())
 

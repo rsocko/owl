@@ -476,7 +476,7 @@ export const endpoints = {
     detail: (occurrenceId: string) => api.get(`/api/coverage/occurrences/${occurrenceId}`),
     nearMatches: (occurrenceId: string) =>
       api.get(`/api/coverage/occurrences/${occurrenceId}/near-matches`),
-    confirmPeriod: (occurrenceId: string, documentId: number, primaryDocumentId: number, expectedPrimaryDocumentId: number | null, expectedPeriodDocumentIds: number[], reviewedRecognitions: Record<number, RecognitionReview>, acknowledgedConflicts: Record<number, RecognitionConflict[]>) =>
+    confirmPeriod: (occurrenceId: string, documentId: number, primaryDocumentId: number, expectedPrimaryDocumentId: number | null, expectedPeriodDocumentIds: number[], reviewedRecognitions: Record<number, RecognitionReview>, acknowledgedConflicts: Record<number, RecognitionConflict[]>, moveFromPeriodKey?: string) =>
       api.post<import('./documentSources').CoverageOccurrence>(`/api/coverage/occurrences/${encodeURIComponent(occurrenceId)}/confirm-period`, {
         document_id: documentId,
         primary_document_id: primaryDocumentId,
@@ -484,6 +484,7 @@ export const endpoints = {
         expected_period_document_ids: expectedPeriodDocumentIds,
         reviewed_recognitions: reviewedRecognitions,
         acknowledged_conflicts: acknowledgedConflicts,
+        ...(moveFromPeriodKey ? { move_from_period_key: moveFromPeriodKey } : {}),
       }),
     extendGrace: (occurrenceId: string, extendUntil: string) =>
       api.post(`/api/coverage/occurrences/${occurrenceId}/extend-grace`, {

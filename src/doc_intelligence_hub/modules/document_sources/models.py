@@ -539,6 +539,7 @@ class CoveragePeriodConfirmation(ContractModel):
     primary_document_id: int = Field(gt=0)
     expected_primary_document_id: int | None = Field(default=None, gt=0)
     expected_period_document_ids: list[int] = Field(max_length=5000)
+    move_from_period_key: str | None = Field(default=None, min_length=1, max_length=100)
     reviewed_recognitions: dict[int, RecognitionReview]
     acknowledged_conflicts: dict[int, list[RecognitionConflict]] = Field(default_factory=dict)
 

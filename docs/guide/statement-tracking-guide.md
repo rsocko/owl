@@ -184,10 +184,10 @@ and the period counts only once. The same review is available in the document
 workspace. A series has at most one schedule, and membership alone never confirms
 a period.
 
-If a document is only tentatively assigned to another period (it is not that
-period's primary and you have never confirmed it), confirming a different period
-moves it there. A document already confirmed for a period, including its primary,
-is not moved.
+To move a non-primary document to another period, acknowledge that its previous
+assignment will be removed, then confirm the new period. The previous period's
+primary and other documents remain in place. A document that is primary for
+another period cannot be moved this way.
 
 For a later invoice that belongs to the same quarterly or six-month period,
 choose that original period manually. Keep both documents and choose the newer

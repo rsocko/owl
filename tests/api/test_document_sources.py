@@ -3135,6 +3135,30 @@ def test_period_confirmation_checks_source_membership_and_stale_primary(
         1,
         2,
     ]
+    october = next(item for item in later.json() if item["period_key"] == "2026-10")
+    new_review = client.get(
+        f"/api/coverage/occurrences/{october['id']}/recognition/2",
+        params={"use_document_date": "true"},
+    ).json()
+    move_body = {
+        "document_id": 2,
+        "primary_document_id": 2,
+        "expected_primary_document_id": None,
+        "expected_period_document_ids": [],
+        "reviewed_recognitions": {"2": new_review},
+        "acknowledged_conflicts": {"2": new_review["conflicts"]},
+    }
+    move_path = f"/api/coverage/occurrences/{october['id']}/confirm-period"
+    assert client.post(move_path, json=move_body).status_code == 409
+    moved = client.post(move_path, json={**move_body, "move_from_period_key": "2026-09"})
+    assert moved.status_code == 200, moved.text
+    assert moved.json()["fulfilled_document_id"] == 2
+    refreshed = client.get(
+        f"/api/series/{series['id']}/coverage-periods",
+        params={"horizon_start": "2026-09-01", "as_of": "2026-10-31"},
+    ).json()
+    assert next(item for item in refreshed if item["period_key"] == "2026-09")["period_document_ids"] == [1]
+    assert next(item for item in refreshed if item["period_key"] == "2026-10")["period_document_ids"] == [2]
 
 
 def test_series_suggestions_report_sampled_members_as_limited(
