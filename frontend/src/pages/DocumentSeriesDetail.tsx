@@ -608,6 +608,8 @@ export default function DocumentSeriesDetail() {
     }, { replace: true });
   };
   const [windowOffset, setWindowOffset] = useState(0);
+  const [timelineMinHeight, setTimelineMinHeight] = useState(0);
+  const timelineShellRef = useRef<HTMLDivElement>(null);
   const loadRevision = useRef(0);
   const seriesMembershipRevision = series?.id === seriesId ? series.membership_revision : undefined;
   const linkSchedule = series?.id === seriesId ? series.schedule : undefined;
@@ -804,6 +806,7 @@ export default function DocumentSeriesDetail() {
     setSelectedPeriodId(null);
     setComparison(null);
     setWindowOffset(0);
+    setTimelineMinHeight(0);
     setPendingMissingJump(null);
     setPendingPeriodJump(null);
     setCorrectionPreview(null);
@@ -1183,6 +1186,11 @@ export default function DocumentSeriesDetail() {
     setPeriodLinkRevision((value) => value + 1);
   };
   const movePeriodWindow = (direction: number) => {
+    const bounds = timelineShellRef.current?.getBoundingClientRect();
+    if (bounds) {
+      // Keep the visible part of the shell from collapsing while periods reload.
+      setTimelineMinHeight(Math.min(bounds.height, Math.max(0, window.innerHeight - bounds.top)));
+    }
     if (linkedPeriod || linkedPeriodDate || linkedPeriodWindow) {
       setSearchParams((current) => {
         const next = new URLSearchParams(current);
@@ -1648,7 +1656,7 @@ export default function DocumentSeriesDetail() {
         {!comparisonIndexOpen && linkedPeriod && comparisonIndexError ? <p role="alert">{comparisonIndexError} <Button size="sm" onClick={() => setComparisonIndexRevision((value) => value + 1)}>Retry comparison evidence</Button></p> : null}
         {periodLinkLoading ? <p role="status">Opening period {linkedPeriod}…</p> : null}
         {periodLinkError ? <p role="alert">{periodLinkError} <Button size="sm" onClick={() => setPeriodLinkRevision((value) => value + 1)}>Retry period</Button></p> : null}
-        <div className="series-timeline-shell">
+        <div ref={timelineShellRef} className="series-timeline-shell" style={{ minHeight: timelineMinHeight || undefined }}>
           <header className="series-timeline-header">
             <div className="series-timeline-window series-timeline-window--earlier">
               <Button size="sm" onClick={() => movePeriodWindow(-1)}><ChevronLeft size={16} aria-hidden="true" /> Earlier periods</Button>

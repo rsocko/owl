@@ -1370,6 +1370,31 @@ describe('DocumentSeriesDetail', () => {
     expect(pageCalls().at(-1)).toEqual(first);
   });
 
+  it('preserves the visible timeline height while changing period windows, including on failure', async () => {
+    render(<MemoryRouter initialEntries={['/coverage/series/series-a']}><Routes>
+      <Route path="/coverage/series/:seriesId" element={<DocumentSeriesDetail />} />
+    </Routes></MemoryRouter>);
+    await screen.findByText(/No evaluated periods in this window/);
+    const earlier = screen.getByRole('button', { name: 'Earlier periods' });
+    const shell = earlier.closest('.series-timeline-shell') as HTMLDivElement;
+    const bounds = vi.spyOn(shell, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 100, 900, 1400));
+    let resolvePeriods!: (periods: never[]) => void;
+    mocks.periods.mockImplementationOnce(() => new Promise<never[]>((resolve) => { resolvePeriods = resolve; }));
+
+    fireEvent.click(earlier);
+    expect(shell).toHaveStyle({ minHeight: `${Math.min(1400, window.innerHeight - 100)}px` });
+    expect(await screen.findByText('Loading coverage periods…')).toBeInTheDocument();
+    await act(async () => { resolvePeriods([]); });
+    expect(await screen.findByText(/No evaluated periods in this window/)).toBeInTheDocument();
+    expect(shell).toHaveStyle({ minHeight: `${Math.min(1400, window.innerHeight - 100)}px` });
+
+    bounds.mockReturnValue(new DOMRect(0, -200, 900, 1000));
+    mocks.periods.mockRejectedValueOnce(new Error('Network error'));
+    fireEvent.click(screen.getByRole('button', { name: 'Later periods' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('Coverage unavailable: Network error');
+    expect(shell).toHaveStyle({ minHeight: `${Math.min(1000, window.innerHeight + 200)}px` });
+  });
+
   it('keeps selected members across period windows and previews a split without a duplicate member list', async () => {
     const period = (id: string, key: string, documentId: number) => ({
       id, period_key: key, series_name: 'Monthly', due_start: `${key}-01`, due_end: `${key}-28`,
