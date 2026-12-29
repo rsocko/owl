@@ -988,6 +988,19 @@
 
 .document-comparison-tag.unsaved { border-color: var(--accent); color: var(--accent); }
 
+.document-comparison-editable {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.document-comparison-editable:hover:not(:disabled),
+.document-comparison-editable:focus-visible { text-decoration: underline; }
+.document-comparison-editable:disabled { cursor: default; }
+
 .document-comparison-conflict {
   display: flex;
   flex-wrap: wrap;

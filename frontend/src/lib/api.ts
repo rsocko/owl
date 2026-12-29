@@ -907,7 +907,7 @@ export const endpoints = {
     saveComparisonValues: (body: {
       first_id: number;
       second_id: number;
-      changes: { document_id: number; field_name: ComparisonSaveField; replace: boolean }[];
+      changes: { document_id: number; field_name: ComparisonSaveField; replace: boolean; value?: string }[];
       expected_modified: Record<number, string>;
     }) =>
       api.post<{ results: { document_id: number; field_name: ComparisonSaveField; status: string; message?: string }[] }>(

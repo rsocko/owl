@@ -290,6 +290,59 @@ it('offers to save page values that are missing and keeps conflicting saved valu
   expect(await screen.findByText(/Saved 1 value to Paperless/)).toBeInTheDocument();
 });
 
+it('edits an AI value and a missing field while keeping other suggestions selected', async () => {
+  saved.mockResolvedValue({ analysis });
+  core.mockImplementation((id: number) => Promise.resolve({ document: {
+    id, title: 'Bill', created: '2026-10-10', modified: `m${id}`, page_count: 1, review_fields: [],
+  } }));
+  render(<DocumentComparisonDialog documentId={1} otherId={2} onClose={() => {}} />);
+  const amount = screen.getByRole('row', { name: /Amount/ });
+  await waitFor(() => expect(within(amount).getByRole('checkbox', { name: 'Save Amount to document 1' })).toBeChecked());
+  expect(within(amount).getByRole('checkbox', { name: 'Save Amount to document 2' })).toBeChecked();
+  fireEvent.click(within(amount).getByRole('button', { name: 'Edit Amount on document 1' }));
+  const input = within(amount).getByRole('textbox', { name: 'Amount on document 1' });
+  fireEvent.change(input, { target: { value: '15.00' } });
+  fireEvent.blur(input);
+  expect(within(amount).getByText('≠ Differs')).toBeInTheDocument();
+
+  const account = screen.getByRole('row', { name: /Account/ });
+  fireEvent.click(within(account).getByRole('button', { name: 'Edit Account on document 1' }));
+  const accountInput = within(account).getByRole('textbox', { name: 'Account on document 1' });
+  fireEvent.change(accountInput, { target: { value: '12345678' } });
+  fireEvent.blur(accountInput);
+  expect(within(account).getByText('Ending 5678')).toBeInTheDocument();
+  expect(within(account).queryByText('12345678')).not.toBeInTheDocument();
+  fireEvent.click(screen.getByRole('button', { name: 'Save to Paperless' }));
+  await waitFor(() => expect(saveValues).toHaveBeenCalledWith({
+    first_id: 1, second_id: 2,
+    changes: [
+      { document_id: 1, field_name: 'account_identifier', replace: true, value: '12345678' },
+      { document_id: 1, field_name: 'document_amount', replace: true, value: '15.00' },
+      { document_id: 2, field_name: 'document_amount', replace: false },
+    ],
+    expected_modified: { 1: 'm1', 2: 'm2' },
+  }));
+});
+
+it('allows editing a saved value without running analysis', async () => {
+  core.mockImplementation((id: number) => Promise.resolve({ document: {
+    id, title: 'Bill', created: '2026-10-10', modified: `m${id}`, page_count: 1,
+  } }));
+  render(<DocumentComparisonDialog documentId={1} otherId={2} onClose={() => {}} />);
+  fireEvent.click(await screen.findByRole('button', { name: 'Edit Document date on document 1' }));
+  const input = screen.getByRole('textbox', { name: 'Document date on document 1' });
+  fireEvent.change(input, { target: { value: '2026-10-11' } });
+  fireEvent.blur(input);
+  expect(within(screen.getByRole('row', { name: /Document date/ })).getByText('≠ Differs')).toBeInTheDocument();
+  fireEvent.click(screen.getByRole('button', { name: 'Save to Paperless' }));
+  await waitFor(() => expect(saveValues).toHaveBeenCalledWith({
+    first_id: 1, second_id: 2,
+    changes: [{ document_id: 1, field_name: 'document_date', replace: true, value: '2026-10-11' }],
+    expected_modified: { 1: 'm1' },
+  }));
+  expect(analyze).not.toHaveBeenCalled();
+});
+
 it('scores both documents for text quality and names the better copy', async () => {
   assess.mockImplementation((id: number) => Promise.resolve({ machine_score: id === 1 ? 92 : 61 }));
   render(<StrictMode><DocumentComparisonDialog documentId={1} otherId={2} onClose={() => {}} /></StrictMode>);
