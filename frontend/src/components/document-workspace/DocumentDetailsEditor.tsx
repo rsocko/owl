@@ -9,7 +9,7 @@ import SaveSplitButton from './SaveSplitButton';
 import {
   applyMetadataSuggestion, errorMessage, formatConflictValue, initialMetadata, omitConflictField,
   sourceConflictDetails, sparseMetadataPatch,
-  type IntakeCore, type IntakeSavePayload, type MetadataDraft, type PendingWriteConflict,
+  type DetailLayoutSettings, type IntakeCore, type IntakeSavePayload, type MetadataDraft, type PendingWriteConflict, type ReviewField,
   type CheckExtractionResult, type Suggestion, type TaxonomyKind, type TaxonomyValue,
 } from './documentDetailsModel';
 
@@ -38,6 +38,10 @@ export default function DocumentDetailsEditor({
   const [suggestionsAvailable, setSuggestionsAvailable] = useState(false);
   const [suggestionsStale, setSuggestionsStale] = useState(false);
   const [loading, setLoading] = useState(true);
+  const [detailLayout, setDetailLayout] = useState<DetailLayoutSettings | null>(null);
+  const [layoutLoading, setLayoutLoading] = useState(true);
+  const [layoutError, setLayoutError] = useState('');
+  const [layoutRetry, setLayoutRetry] = useState(0);
   const [loadingSuggestions, setLoadingSuggestions] = useState(true);
   const [error, setError] = useState('');
   const [suggestionError, setSuggestionError] = useState('');
@@ -63,6 +67,23 @@ export default function DocumentDetailsEditor({
   const extractionGeneration = useRef(0);
   const hasSavedCheck = useRef(false);
   const saveAndNext = useRef(false);
+
+  useEffect(() => {
+    let active = true;
+    setLayoutLoading(true);
+    setLayoutError('');
+    void endpoints.documentViews.fieldSettings().then((settings) => {
+      if (active) setDetailLayout(settings as DetailLayoutSettings);
+    }).catch((reason: unknown) => {
+      if (active) {
+        setDetailLayout(null);
+        setLayoutError(errorMessage(reason));
+      }
+    }).finally(() => {
+      if (active) setLayoutLoading(false);
+    });
+    return () => { active = false; };
+  }, [layoutRetry]);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -391,15 +412,34 @@ export default function DocumentDetailsEditor({
     });
   };
 
-  if (loading) return <SkeletonLoader variant="detail-panel" />;
+  if (loading || layoutLoading) return <SkeletonLoader variant="detail-panel" />;
   if (error || !core || !metadata) {
     return <ErrorState message={`${message ? `${message} ` : ''}Document details unavailable: ${error}`} onRetry={() => void load()} />;
   }
   const pendingRecoveredFields = (core.document.review_fields || []).filter((field) =>
     field.recovered_from_document && metadata.customFields[String(field.field)] !== baseline?.customFields[String(field.field)],
   );
+  const reviewIds = new Set((core.document.review_fields || []).map((field) => field.field));
+  const additionalFields: ReviewField[] = (core.document.custom_fields || [])
+    .filter((field) => !reviewIds.has(field.field) && field.value != null && field.value !== ''
+      && (!Array.isArray(field.value) || field.value.length > 0))
+    .map((field) => {
+      const definition = core.taxonomies.custom_fields.find((item) => item.id === field.field);
+      const option = definition?.extra_data?.select_options?.find((item) => String(item.id) === String(field.value));
+      return {
+        field: field.field,
+        name: definition?.name || `Field #${field.field}`,
+        value: option?.label ?? field.value,
+        data_type: definition?.data_type,
+        editable: false,
+        audit: false,
+      };
+    });
   return (
     <div className="document-workspace-metadata-tab">
+      {layoutError ? <p role="alert">Could not load the detail layout: {layoutError}. Showing the built-in layout.{' '}
+        <button type="button" onClick={() => setLayoutRetry((value) => value + 1)}>Retry layout</button>
+      </p> : null}
       <div className="workspace-panel-heading">
         <div>
           <h3 className="check-details-heading">
@@ -451,6 +491,7 @@ export default function DocumentDetailsEditor({
       ))}
       <DocumentDetailsFields
         core={{ ...core, write_enabled: core.write_enabled && !busy }} metadata={metadata} setMetadata={setMetadata}
+        detailLayout={detailLayout} additionalFields={additionalFields}
         accountIdentifierClass={accountClass} setAccountIdentifierClass={setAccountClass}
         recognizedCorrespondent={checkExtraction?.recognized_correspondent}
         suggestions={[...suggestions, ...(checkExtraction?.suggestions || [])]} suggestionSources={sources} suggestionsCached={cached}

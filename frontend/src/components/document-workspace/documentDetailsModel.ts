@@ -8,6 +8,20 @@ export interface TaxonomyValue {
   colour?: string | null;
   color?: string | null;
   data_type?: string | null;
+  extra_data?: { select_options?: Array<{ id: number | string; label: string }> } | null;
+}
+
+export interface DetailGroup {
+  id: string;
+  name: string;
+  field_ids: number[];
+  visible: boolean;
+}
+
+export interface DetailLayoutSettings {
+  detail_default: DetailGroup[];
+  detail_default_configured: boolean;
+  detail_document_types: Array<{ subject_id: number; groups: DetailGroup[] }>;
 }
 
 export function normalizeTagColour(tag?: TaxonomyValue): string | null {
@@ -72,6 +86,7 @@ export interface IntakeCore {
     storage_path?: number | null;
     tags?: number[];
     review_fields?: ReviewField[];
+    custom_fields?: Array<{ field: number; value: unknown }>;
   };
   taxonomies: {
     tags: TaxonomyValue[];
