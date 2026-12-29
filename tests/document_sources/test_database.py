@@ -7,7 +7,10 @@ from threading import Barrier
 import pytest
 
 from doc_intelligence_hub.modules.document_sources import database as source_database_module
-from doc_intelligence_hub.modules.document_sources.database import SourceDatabase
+from doc_intelligence_hub.modules.document_sources.database import (
+    GuidedSetupRejected,
+    SourceDatabase,
+)
 from doc_intelligence_hub.modules.document_sources.models import (
     DocumentExpectationCreate,
     DocumentExpectationUpdate,
@@ -2425,6 +2428,58 @@ def test_concurrent_guided_setup_retries_create_one_result(tmp_path) -> None:
     database = _database(tmp_path)
     try:
         assert len(database.list_series()) == 1
+    finally:
+        database.close()
+
+
+def test_guided_setup_rejection_serializes_with_concurrent_creation(tmp_path) -> None:
+    database = _database(tmp_path)
+    _sync_bank(database)
+    database.close()
+    setup = GuidedSeriesSetup.model_validate(
+        {
+            "request_id": "concurrent-rejection",
+            "series": {"source_correspondent_id": 42, "name": "New", "kind": "record"},
+        }
+    )
+    barrier = Barrier(2)
+
+    def create():
+        db = _database(tmp_path)
+        try:
+            db.connect()
+            barrier.wait(timeout=10)
+            try:
+                return db.create_guided_setup(setup)
+            except GuidedSetupRejected:
+                return None
+        finally:
+            db.close()
+
+    def reject():
+        db = _database(tmp_path)
+        try:
+            db.connect()
+            barrier.wait(timeout=10)
+            return db.reject_guided_setup(setup, "Membership changed", 409)
+        finally:
+            db.close()
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        create_future = pool.submit(create)
+        reject_future = pool.submit(reject)
+        created, existing = create_future.result(), reject_future.result()
+    database = _database(tmp_path)
+    try:
+        if created is None:
+            assert existing is None
+            assert database.list_series() == []
+            with pytest.raises(GuidedSetupRejected):
+                database.create_guided_setup(setup)
+        else:
+            assert existing == created
+            assert len(database.list_series()) == 1
+            assert database.get_guided_setup(setup.request_id) == created
     finally:
         database.close()
 

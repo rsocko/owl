@@ -9,6 +9,7 @@ import { ApiError, endpoints } from '../lib/api';
 import { correspondentTarget } from '../lib/routeTargets';
 import { quarterlyTimingExample, recurringExpectedMonths, suggestSeriesTiming } from '../lib/seriesTiming';
 import { DEFAULT_SERIES_TITLE_TEMPLATE, seriesTitleExample } from '../lib/seriesTitleExample';
+import { isRejectedSeriesSetup } from '../lib/seriesSetupRecovery';
 import { accountSuffix, matchingAccountSuffix, relationshipContext, relationshipLabel, relationshipTarget } from '../lib/tyrionRelationships';
 import SeriesProposals from './SeriesProposals';
 import { proposeSeries, type SeriesProposal } from './seriesProposalGrouping';
@@ -27,7 +28,29 @@ import './guided-series-setup.css';
 type Mode = 'recurring' | 'one_off' | 'irregular' | 'none';
 type Frequency = 'monthly' | 'quarterly' | 'semi_annual' | 'annual';
 type ProposalContext = { groups: SeriesProposal[]; groupId: string; selected: number[]; sourceActivated: boolean };
-type PendingRequest = { requestId: string; body?: object; proposal?: ProposalContext };
+type SetupDraft = {
+  name: string; kind: DocumentKind; mode: Mode; frequency: Frequency; anchorMonth: string;
+  periodConvention: 'start_date' | 'end_date' | 'ask_me' | ''; selected: number[]; reviewed: boolean;
+  monitor: boolean; day: string; grace: string; dueStart: string; dueEnd: string;
+  importance: 'routine' | 'important' | 'critical'; titleTemplate: string;
+  acquisitionId: string; acquisitionNotes: string; showAcquisitionCreator: boolean;
+  acquisitionChannel: string; acquisitionDeliveryMode: string; acquisitionInstructions: string;
+  acquisitionPortalUrl: string; enableSource: boolean; proposals: SeriesProposal[] | null;
+  activeProposal: string | null;
+};
+type PendingRequest = { requestId: string; body?: object; proposal?: ProposalContext; draft?: SetupDraft };
+type LegacySetupBody = {
+  series?: { name?: string; kind?: DocumentKind; document_ids?: number[] };
+  schedule?: {
+    expectation_mode?: Mode; covered_period_convention?: SetupDraft['periodConvention'];
+    cadence?: { frequency?: Frequency; expected_day?: number; anchor?: { month?: number } } | null;
+    monitoring_mode?: string; grace_period_days?: number; importance?: SetupDraft['importance'];
+    calendar_rule?: { due_start?: string; due_end?: string } | null;
+    title_convention?: { template?: string } | null;
+    acquisition_source_id?: string | null; acquisition_notes?: string | null;
+  } | null;
+  disposition?: string | null;
+};
 const MAX_SELECTED_DOCUMENTS = 5000;
 
 function errorMessage(error: unknown) {
@@ -86,6 +109,7 @@ function SeriesSetup({ sourceId, signalId }: { sourceId: number; signalId: strin
   const [saving, setSaving] = useState(false);
   const [enableSource, setEnableSource] = useState(false);
   const [pending, setPending] = useState<PendingRequest | null>(null);
+  const [unverifiedResultId, setUnverifiedResultId] = useState<string | null>(null);
   const [proposals, setProposals] = useState<SeriesProposal[] | null>(null);
   const [activeProposal, setActiveProposal] = useState<string | null>(null);
   const recoveryKey = `guided-series-request:${sourceId}`;
@@ -196,6 +220,7 @@ function SeriesSetup({ sourceId, signalId }: { sourceId: number; signalId: strin
     : null;
 
   const complete = (result: { series: DocumentSeries }, proposal?: ProposalContext) => {
+    if (!result?.series?.id) throw new Error('The saved result did not identify a series.');
     sessionStorage.removeItem(recoveryKey);
     setPending(null);
     if (proposal) {
@@ -207,13 +232,72 @@ function SeriesSetup({ sourceId, signalId }: { sourceId: number; signalId: strin
     } else navigate(`/coverage/series/${result.series.id}`, { replace: true });
   };
 
+  const restoreRejected = (request: PendingRequest, rejection: ApiError) => {
+    const draft = request.draft;
+    if (!draft) {
+      const body = request.body as LegacySetupBody | undefined;
+      if (body?.series) {
+        const schedule = body.schedule;
+        setName(body.series.name ?? ''); setKind(body.series.kind ?? 'statement');
+        setSelected(request.proposal?.selected ?? body.series.document_ids ?? []);
+        setMode(schedule?.expectation_mode ?? 'none');
+        setFrequency(schedule?.cadence?.frequency ?? 'monthly');
+        setAnchorMonth(schedule?.cadence?.anchor?.month?.toString() ?? '');
+        setPeriodConvention(schedule?.covered_period_convention ?? '');
+        setMonitor(schedule?.monitoring_mode !== 'none' && Boolean(schedule?.monitoring_mode));
+        setDay(schedule?.cadence?.expected_day?.toString() ?? '28');
+        setGrace(schedule?.grace_period_days?.toString() ?? '7');
+        setDueStart(schedule?.calendar_rule?.due_start ?? '');
+        setDueEnd(schedule?.calendar_rule?.due_end ?? '');
+        setImportance(schedule?.importance ?? 'routine');
+        setTitleTemplate(schedule?.title_convention?.template ?? DEFAULT_SERIES_TITLE_TEMPLATE);
+        setAcquisitionId(schedule?.acquisition_source_id ?? '');
+        setAcquisitionNotes(schedule?.acquisition_notes ?? '');
+        setEnableSource(body.disposition === 'expectations_configured');
+        setProposals(request.proposal?.groups ?? null);
+        setActiveProposal(request.proposal?.groupId ?? null);
+        setStep(2);
+      } else {
+        setStep(0);
+      }
+    } else {
+      setName(draft.name); setKind(draft.kind); setMode(draft.mode); setFrequency(draft.frequency);
+      setAnchorMonth(draft.anchorMonth); setPeriodConvention(draft.periodConvention);
+      setSelected(draft.selected); setReviewed(draft.reviewed); setMonitor(draft.monitor);
+      setDay(draft.day); setGrace(draft.grace); setDueStart(draft.dueStart); setDueEnd(draft.dueEnd);
+      setImportance(draft.importance); setTitleTemplate(draft.titleTemplate);
+      setAcquisitionId(draft.acquisitionId); setAcquisitionNotes(draft.acquisitionNotes);
+      setShowAcquisitionCreator(draft.showAcquisitionCreator); setAcquisitionChannel(draft.acquisitionChannel);
+      setAcquisitionDeliveryMode(draft.acquisitionDeliveryMode); setAcquisitionInstructions(draft.acquisitionInstructions);
+      setAcquisitionPortalUrl(draft.acquisitionPortalUrl); setEnableSource(draft.enableSource);
+      setProposals(draft.proposals); setActiveProposal(draft.activeProposal); setStep(2);
+    }
+    sessionStorage.removeItem(recoveryKey);
+    setPending(null);
+    setError(`No series was created: ${rejection.message}. Review your choices or return to matches, correct the issue, and submit again.${draft ? '' : ' This older recovery record did not include a complete draft; check all restored fields.'}`);
+  };
+
   const checkRecovery = async () => {
     if (!pending) return;
     setSaving(true);
     setError(null);
     try {
-      complete(await endpoints.documentSources.getSeriesSetup(pending.requestId) as { series: DocumentSeries }, pending.proposal);
+      if (!pending.body) {
+        const result = await endpoints.documentSources.getSeriesSetup(pending.requestId) as { series: DocumentSeries };
+        setUnverifiedResultId(result.series.id);
+        setError('A saved result exists, but this older recovery record has no request to compare. Inspect the series before taking further action; recovery remains open.');
+        return;
+      }
+      complete(await endpoints.documentSources.checkSeriesSetup(pending.requestId, pending.body) as { series: DocumentSeries }, pending.proposal);
     } catch (recoveryError) {
+      if (isRejectedSeriesSetup(recoveryError)) {
+        if (!pending.body) {
+          setError('This older recovery record has no request to compare with the rejection. Check the reviewed series before taking further action; recovery remains open.');
+          return;
+        }
+        restoreRejected(pending, recoveryError);
+        return;
+      }
       setError(recoveryError instanceof ApiError && recoveryError.status === 404
         ? 'No completed setup was found yet. Check again before starting another setup; the original request may still be processing.'
         : `Could not check the saved result: ${errorMessage(recoveryError)}`);
@@ -222,30 +306,22 @@ function SeriesSetup({ sourceId, signalId }: { sourceId: number; signalId: strin
     }
   };
 
-  const submit = async (requestId: string, body: object, proposal?: ProposalContext) => {
+  const submit = async (request: PendingRequest & { body: object }) => {
     setSaving(true);
     setError(null);
     try {
-      sessionStorage.setItem(recoveryKey, JSON.stringify({ requestId, body, proposal }));
+      sessionStorage.setItem(recoveryKey, JSON.stringify(request));
     } catch {
       setError('Browser session storage is unavailable. Enable it before saving so OWL can safely recover an interrupted request.');
       setSaving(false);
       return;
     }
-    setPending({ requestId, body, proposal });
+    setPending(request);
     try {
-      complete(await endpoints.documentSources.setupSeries(body) as { series: DocumentSeries }, proposal);
+      complete(await endpoints.documentSources.setupSeries(request.body) as { series: DocumentSeries }, request.proposal);
     } catch (saveError) {
-      if (saveError instanceof ApiError && saveError.status >= 400 && saveError.status < 500 && saveError.status !== 408 && saveError.status !== 409) {
-        sessionStorage.removeItem(recoveryKey);
-        setPending(null);
-        if (proposal) {
-          setProposals(proposal.groups);
-          setSelected(proposal.selected);
-          setActiveProposal(proposal.groupId);
-          setStep(2);
-        }
-        setError(errorMessage(saveError));
+      if (isRejectedSeriesSetup(saveError)) {
+        restoreRejected(request, saveError);
       } else {
         setError(`The save result is unknown: ${errorMessage(saveError)}. Retry the same request or check its result before starting another setup.`);
       }
@@ -300,7 +376,14 @@ function SeriesSetup({ sourceId, signalId }: { sourceId: number; signalId: strin
       disposition: needsSourceConfirmation && enableSource ? 'expectations_configured' : null,
       ...(signalId !== null ? { signal_id: signalId } : {}),
     };
-    await submit(requestId, body, currentProposal && proposals ? { groups: proposals, groupId: currentProposal.id, selected, sourceActivated: Boolean(needsSourceConfirmation && enableSource) } : undefined);
+    const draft: SetupDraft = {
+      name, kind, mode, frequency, anchorMonth, periodConvention, selected, reviewed, monitor,
+      day, grace, dueStart, dueEnd, importance, titleTemplate, acquisitionId, acquisitionNotes,
+      showAcquisitionCreator, acquisitionChannel, acquisitionDeliveryMode, acquisitionInstructions,
+      acquisitionPortalUrl, enableSource, proposals, activeProposal,
+    };
+    const proposal = currentProposal && proposals ? { groups: proposals, groupId: currentProposal.id, selected, sourceActivated: Boolean(needsSourceConfirmation && enableSource) } : undefined;
+    await submit({ requestId, body, proposal, draft });
   };
 
   const createAcquisitionSource = async (event: FormEvent<HTMLFormElement>) => {
@@ -345,7 +428,8 @@ function SeriesSetup({ sourceId, signalId }: { sourceId: number; signalId: strin
             <h2>Check the setup result</h2>
             <p>The save may have completed. Check its result before creating another series.</p>
             <p>The submitted request is retained in this browser tab for safe retry until its result is known.</p>
-            <div className="guided-series-actions"><Button disabled={saving} onClick={() => void checkRecovery()}>Check saved result</Button>{pending.body ? <Button variant="primary" disabled={saving} onClick={() => void submit(pending.requestId, pending.body!, pending.proposal)}>Retry the same request</Button> : null}</div>
+            {unverifiedResultId ? <Link to={`/coverage/series/${encodeURIComponent(unverifiedResultId)}`}>Inspect the saved series</Link> : null}
+            <div className="guided-series-actions"><Button disabled={saving} onClick={() => void checkRecovery()}>Check saved result</Button>{pending.body ? <Button variant="primary" disabled={saving} onClick={() => void submit({ ...pending, body: pending.body! })}>Retry the same request</Button> : null}</div>
           </> : step === 0 ? <>
             <h2>What are you looking for?</h2>
             <p>Start with the context you already have. A linked account does not determine what to expect.</p>

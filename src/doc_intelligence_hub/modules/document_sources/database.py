@@ -307,6 +307,15 @@ CREATE TABLE IF NOT EXISTS guided_series_setup_requests (
     PRIMARY KEY (deployment_id, request_id)
 );
 
+CREATE TABLE IF NOT EXISTS guided_series_setup_rejections (
+    deployment_id TEXT NOT NULL,
+    request_id TEXT NOT NULL,
+    request_json TEXT NOT NULL,
+    message TEXT NOT NULL,
+    status_code INTEGER NOT NULL,
+    PRIMARY KEY (deployment_id, request_id)
+);
+
 CREATE TABLE IF NOT EXISTS document_series_deletion_receipts (
     deployment_id TEXT NOT NULL,
     series_id TEXT NOT NULL,
@@ -608,6 +617,14 @@ def _drop_match_document_triggers(conn: sqlite3.Connection) -> list[str]:
     for trigger in triggers:
         conn.execute(f'DROP TRIGGER "{trigger["name"]}"')
     return [trigger["sql"] for trigger in triggers]
+
+
+class GuidedSetupRejected(Exception):
+    """A setup request was rejected and cannot subsequently create a series."""
+
+    def __init__(self, message: str, status_code: int) -> None:
+        super().__init__(message)
+        self.status_code = status_code
 
 
 class SourceDatabase:
@@ -4072,6 +4089,9 @@ class SourceDatabase:
 
     def get_guided_setup(self, request_id: str) -> GuidedSeriesSetupResult | None:
         self._guard_deleted_setup(request_id)
+        rejection = self._guided_setup_rejection(request_id)
+        if rejection:
+            raise GuidedSetupRejected(rejection["message"], rejection["status_code"])
         row = (
             self.connect()
             .execute(
@@ -4085,6 +4105,11 @@ class SourceDatabase:
 
     def find_guided_setup(self, setup: GuidedSeriesSetup) -> GuidedSeriesSetupResult | None:
         self._guard_deleted_setup(setup.request_id)
+        rejection = self._guided_setup_rejection(setup.request_id)
+        if rejection:
+            if GuidedSeriesSetup.model_validate_json(rejection["request_json"]) != setup:
+                raise ValueError("request_id was already used for a different setup")
+            raise GuidedSetupRejected(rejection["message"], rejection["status_code"])
         row = (
             self.connect()
             .execute(
@@ -4099,6 +4124,40 @@ class SourceDatabase:
         if GuidedSeriesSetup.model_validate_json(row["request_json"]) != setup:
             raise ValueError("request_id was already used for a different setup")
         return GuidedSeriesSetupResult.model_validate_json(row["result_json"])
+
+    def _guided_setup_rejection(self, request_id: str) -> sqlite3.Row | None:
+        return (
+            self.connect()
+            .execute(
+                """SELECT request_json, message, status_code FROM guided_series_setup_rejections
+               WHERE deployment_id = ? AND request_id = ?""",
+                (self.deployment_id, request_id),
+            )
+            .fetchone()
+        )
+
+    def reject_guided_setup(
+        self, setup: GuidedSeriesSetup, message: str, status_code: int
+    ) -> GuidedSeriesSetupResult | None:
+        conn = self.connect()
+        with conn:
+            conn.execute("BEGIN IMMEDIATE")
+            existing = self.find_guided_setup(setup)
+            if existing is not None:
+                return existing
+            conn.execute(
+                """INSERT INTO guided_series_setup_rejections
+                   (deployment_id, request_id, request_json, message, status_code)
+                   VALUES (?, ?, ?, ?, ?)""",
+                (
+                    self.deployment_id,
+                    setup.request_id,
+                    setup.model_dump_json(),
+                    message,
+                    status_code,
+                ),
+            )
+        return None
 
     def _guard_deleted_setup(self, request_id: str) -> None:
         if (

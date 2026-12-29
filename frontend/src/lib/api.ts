@@ -410,6 +410,8 @@ export const endpoints = {
     allSeriesAssignments: () =>
       api.get<import('./documentSources').SeriesAssignmentHistory[]>('/api/series/assignments'),
     setupSeries: (body: unknown) => api.post('/api/series/setup', body),
+    checkSeriesSetup: (requestId: string, body: object) =>
+      api.post(`/api/series/setup-requests/${encodeURIComponent(requestId)}/check`, body),
     getSeriesSetup: (requestId: string) => api.get(`/api/series/setup-requests/${encodeURIComponent(requestId)}`),
     createSeries: (body: unknown) => api.post('/api/series', body),
     updateSeries: (seriesId: string, body: unknown) => api.patch(`/api/series/${seriesId}`, body),

@@ -43,6 +43,7 @@ from doc_intelligence_hub.modules.document_sources.covered_dates_store import (
 )
 from doc_intelligence_hub.modules.document_sources.database import (
     CoverageAssignmentConflict,
+    GuidedSetupRejected,
     SourceDatabase,
 )
 from doc_intelligence_hub.modules.document_sources.icons import normalize_uploaded_icon
@@ -2441,8 +2442,24 @@ async def setup_document_series(request: Request, body: SeriesSetupRequest) -> S
                 if not set(body.series.document_ids).issubset({item["id"] for item in documents}):
                     raise ValueError("selected documents no longer belong to this source")
             return SeriesSetupResult(series=database.create_guided_setup(setup).series)
+        except GuidedSetupRejected as exc:
+            raise_api_error(exc.status_code, "series_setup_rejected", str(exc))
         except (KeyError, ValueError) as exc:
-            _domain_error(exc)
+            status_code = 404 if isinstance(exc, KeyError) else 409
+            message = (
+                str(exc.args[0]).replace("_", " ")
+                if isinstance(exc, KeyError) and exc.args
+                else str(exc)
+            )
+            try:
+                existing = database.reject_guided_setup(setup, message, status_code)
+            except GuidedSetupRejected as rejected:
+                raise_api_error(rejected.status_code, "series_setup_rejected", str(rejected))
+            except ValueError as conflict:
+                _domain_error(conflict)
+            if existing is not None:
+                return SeriesSetupResult(series=existing.series)
+            raise_api_error(status_code, "series_setup_rejected", message)
     finally:
         database.close()
 
@@ -2453,6 +2470,36 @@ async def get_series_setup_request(request: Request, request_id: str) -> SeriesS
     try:
         try:
             result = database.get_guided_setup(request_id)
+        except GuidedSetupRejected as exc:
+            raise_api_error(exc.status_code, "series_setup_rejected", str(exc))
+        except ValueError as exc:
+            _domain_error(exc)
+        if result is None:
+            raise_api_error(404, "series_setup_not_found", "Series setup request not found.")
+        return SeriesSetupResult(series=result.series)
+    finally:
+        database.close()
+
+
+@router.post("/series/setup-requests/{request_id}/check", response_model=SeriesSetupResult)
+async def check_series_setup_request(
+    request: Request, request_id: str, body: SeriesSetupRequest
+) -> SeriesSetupResult:
+    if request_id != body.request_id:
+        raise_api_error(409, "policy_conflict", "Request ID does not match the saved request.")
+    setup = GuidedSeriesSetup(
+        request_id=body.request_id,
+        series=body.series,
+        expectation=body.schedule,
+        disposition=body.disposition,
+        signal_id=body.signal_id,
+    )
+    database = _database(request)
+    try:
+        try:
+            result = database.find_guided_setup(setup)
+        except GuidedSetupRejected as exc:
+            raise_api_error(exc.status_code, "series_setup_rejected", str(exc))
         except ValueError as exc:
             _domain_error(exc)
         if result is None:
