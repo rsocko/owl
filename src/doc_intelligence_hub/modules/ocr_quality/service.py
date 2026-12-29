@@ -1397,6 +1397,7 @@ def _assessment_summary(
     row: DocumentAssessment, accepted_info: dict[str, Any] | None = None
 ) -> dict[str, Any]:
     return {
+        "assessment_id": row.id,
         "document_id": row.document_id,
         "document_type": row.document_type,
         "correspondent": row.correspondent,

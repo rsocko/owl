@@ -6,7 +6,7 @@ import { formatDocumentCurrency } from '../../lib/currency';
 import { useCurrencySettings } from '../CurrencySettings';
 import '../../styles/document-workspace-inbox.css';
 
-import type { IntakeCore, MetadataDraft, Suggestion, TaxonomyKind, TaxonomyValue } from './documentDetailsModel';
+import type { DetailLayoutSettings, IntakeCore, MetadataDraft, ReviewField, Suggestion, TaxonomyKind, TaxonomyValue } from './documentDetailsModel';
 import { contrastText, normalizeTagColour } from './documentDetailsModel';
 
 export type MetadataCheck = 'paperless' | 'owl' | 'both';
@@ -421,7 +421,7 @@ function TagPicker({
 export default function DocumentDetailsFields({
   core, metadata, setMetadata, accountIdentifierClass, setAccountIdentifierClass,
   suggestions, recognizedCorrespondent, suggestionSources, suggestionsCached, suggestionsAvailable, suggestionsStale, loadingSuggestions, suggestionError,
-  busyKey, createTaxonomy, applySuggestion, onRefreshSuggestions, metadataCheckNotice,
+  busyKey, createTaxonomy, applySuggestion, onRefreshSuggestions, metadataCheckNotice, detailLayout, additionalFields = [],
 }: {
   core: IntakeCore;
   metadata: MetadataDraft;
@@ -441,11 +441,14 @@ export default function DocumentDetailsFields({
   applySuggestion: (suggestion: Suggestion) => Promise<void>;
   onRefreshSuggestions?: (check: MetadataCheck) => void;
   metadataCheckNotice?: ReactNode;
+  detailLayout?: DetailLayoutSettings | null;
+  additionalFields?: ReviewField[];
 }) {
   const { defaultCurrency } = useCurrencySettings();
   const [addedFields, setAddedFields] = useState<string[]>([]);
   const [check, setCheck] = useState<MetadataCheck>('both');
-  const fields = core.document.review_fields || [];
+  useEffect(() => { setAddedFields([]); }, [core.document.id]);
+  const fields = [...(core.document.review_fields || []), ...additionalFields];
   const currencyField = fields.find((field) => ['currency', 'currency code'].includes(field.name.trim().toLowerCase()));
   const currencyValue = currencyField ? metadata.customFields[String(currencyField.field)] : '';
   const documentCurrency = currencyField?.data_type === 'select'
@@ -465,11 +468,35 @@ export default function DocumentDetailsFields({
       'claim_number',
     ].includes(field.field_key || ''))
     || (/\b(?:check|cheque)\b/i.test(documentType) && /\b(?:check|cheque)\s*(?:number|no\.?|#)/i.test(field.name));
+  const hasStoredValue = (field: ReviewField) => field.value != null && field.value !== ''
+    && (!Array.isArray(field.value) || field.value.length > 0);
   const visibleField = (field: typeof fields[number]) => isFocused(field)
     || Boolean(metadata.customFields[String(field.field)])
+    || hasStoredValue(field)
     || suggestions.some((suggestion) => suggestion.field === 'custom_fields' && suggestion.id === field.field)
     || addedFields.includes(String(field.field));
-  const addable = fields.filter((field) => field.editable && !visibleField(field));
+  const configuredGroups = detailLayout?.detail_document_types.find(
+    (rule) => String(rule.subject_id) === metadata.document_type,
+  )?.groups ?? (detailLayout?.detail_default_configured ? detailLayout.detail_default : null);
+  const assignedVisible = new Set(configuredGroups?.filter((group) => group.visible).flatMap((group) => group.field_ids) || []);
+  const populatedOrRequested = (field: ReviewField) => Boolean(metadata.customFields[String(field.field)])
+    || hasStoredValue(field)
+    || suggestions.some((suggestion) => suggestion.field === 'custom_fields' && suggestion.id === field.field)
+    || addedFields.includes(String(field.field));
+  const otherFields = configuredGroups
+    ? fields.filter((field) => !assignedVisible.has(field.field) && populatedOrRequested(field))
+    : fields.filter((field) => !isFocused(field) && visibleField(field));
+  const groups = configuredGroups
+    ? configuredGroups.filter((group) => group.visible).map((group) => ({
+      id: group.id,
+      title: group.name,
+      fields: group.field_ids.map((id) => fields.find((field) => field.field === id)).filter((field): field is ReviewField => Boolean(field)),
+      open: true,
+    }))
+    : [{ id: 'focused', title: 'Document fields', fields: fields.filter((field) => isFocused(field)), open: true }];
+  const addable = fields.filter((field) => field.editable && !(configuredGroups
+    ? assignedVisible.has(field.field) || populatedOrRequested(field)
+    : visibleField(field)));
   const nameFor = (values: TaxonomyValue[], id: string) => values.find((item) => String(item.id) === id)?.name || '';
   const customDisplay = (field: typeof fields[number]) => {
     const value = metadata.customFields[String(field.field)] || '';
@@ -571,16 +598,13 @@ export default function DocumentDetailsFields({
 
                         {fields.length ? (
                           <>
-                          {[
-                            { title: '', fields: fields.filter((field) => isFocused(field)) },
-                            { title: 'Other fields', fields: fields.filter((field) => !isFocused(field) && visibleField(field)) },
-                          ].map((group) => (
-                          <details className="intake-field-group" key={group.title || 'focused'}
-                            open={!group.title || group.fields.some((field) => suggestions.some(
+                          {[...groups, { id: 'other', title: 'Other fields', fields: otherFields, open: Boolean(otherFields.length && detailLayout !== undefined) }].map((group, index, allGroups) => (
+                          <details className="intake-field-group" key={`${index}-${group.id}`}
+                            open={group.open || group.fields.some((field) => suggestions.some(
                               (suggestion) => suggestion.field === 'custom_fields' && suggestion.id === field.field,
                             )) || undefined}>
-                            <summary><span>{group.title || 'Document fields'}</span>
-                            {group.title && addable.length ? (
+                            <summary><span>{group.title}</span>
+                            {index === allGroups.length - 1 && addable.length ? (
                               <label className="intake-add-field" onClick={(event) => event.stopPropagation()}>
                                 <span>Add field </span>
                                 <select value="" disabled={!core.write_enabled} onChange={(event) => {
@@ -689,7 +713,7 @@ export default function DocumentDetailsFields({
                             ) : (
                               <div className="intake-readonly-field" key={field.field}>
                                 <span>{field.name}{field.audit ? ' · audit' : ''}</span>
-                                <strong>{String(field.value ?? 'Not set')}</strong>
+                                <strong>{Array.isArray(field.value) ? field.value.join(', ') : String(field.value ?? 'Not set')}</strong>
                               </div>
                             ))}
                           </div>

@@ -905,7 +905,7 @@ export const endpoints = {
   },
   ocrQuality: {
     indicators: (documentIds: number[]) =>
-      api.post<{ assessments: import('../hooks/useOcrSummary').OcrIndicatorAssessment[] }>(
+      api.post<{ assessments: import('../hooks/useOcrSummary').OcrDocumentIndicator[] }>(
         '/api/ocr-quality/indicators', { document_ids: documentIds },
       ),
     distribution: () => api.get('/api/ocr-quality/distribution'),

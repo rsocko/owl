@@ -85,6 +85,7 @@ from doc_intelligence_hub.modules.ocr_quality.service import (
     _digest,
     emit_run_alert,
 )
+from doc_intelligence_hub.modules.triage.database import get_ocr_review_states
 
 logger = logging.getLogger(__name__)
 
@@ -133,13 +134,19 @@ def document_indicators(body: OcrIndicatorsRequest) -> dict[str, list[dict[str, 
         )
         service = OcrQualityInventoryService(None, get_ocr_quality_session)  # type: ignore[arg-type]
         accepted = service._accepted_candidate_info(db, body.document_ids)
+        review_states = get_ocr_review_states({row.document_id: row.id for row in assessments})
         return {
             "assessments": [
                 {
                     "document_id": row.document_id,
+                    "assessment_id": row.id,
                     "review_status": row.review_status,
                     "assessed_at": serialize_utc_datetime(row.updated_at),
                     **accepted.get(row.document_id, {}),
+                    **review_states.get(
+                        row.document_id,
+                        {"review_item_id": None, "review_cleared": False},
+                    ),
                 }
                 for row in assessments
             ]
@@ -665,7 +672,10 @@ async def get_document(document_id: int) -> dict[str, Any]:
                 "message": f"No OCR quality assessment for document {document_id}",
             },
         )
-    return detail
+    review_state = get_ocr_review_states({document_id: detail["assessment_id"]}).get(
+        document_id, {"review_item_id": None, "review_cleared": False}
+    )
+    return {**detail, **review_state}
 
 
 @router.post("/documents/{document_id}/assess")
