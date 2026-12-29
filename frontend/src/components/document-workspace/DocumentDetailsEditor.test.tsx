@@ -67,7 +67,7 @@ beforeEach(() => {
 it('restores saved batch suggestions and never applies stale results', async () => {
   vi.mocked(endpoints.intake.savedCheckExtraction).mockResolvedValueOnce({ result: extraction, stale: false });
   const { unmount } = render(<DocumentDetailsEditor documentId={42} onDirtyChange={vi.fn()} onSaved={vi.fn()} />);
-  expect(await screen.findByText('Showing saved batch check suggestions.')).toBeInTheDocument();
+  expect(await screen.findByRole('button', { name: 'About check details' })).toBeInTheDocument();
   expect(screen.getByText('Example Clinic - Check #1596')).toBeInTheDocument();
   unmount();
   vi.mocked(endpoints.intake.savedCheckExtraction).mockResolvedValueOnce({ result: null, stale: true });

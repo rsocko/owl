@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { ScanLine } from 'lucide-react';
-import { Button, ErrorState, Modal, SkeletonLoader } from '../ui';
+import { CircleHelp, ScanLine } from 'lucide-react';
+import { Button, ErrorState, Modal, SkeletonLoader, Tooltip, TooltipProvider } from '../ui';
 import { endpoints } from '../../lib/api';
 import { CheckExtractionFailure, type CheckExtractionDiagnostics, type CheckExtractionProgress } from '../../lib/checkExtraction';
 import type { AccountIdentifierClass } from '../../lib/accountIdentifier';
@@ -147,7 +147,7 @@ export default function DocumentDetailsEditor({
         setSavedCheckNotice('Saved batch check suggestions are stale because the document changed. Run extraction again to review current suggestions.');
       } else if (result && result.document_id === documentId) {
         setCheckExtraction(result);
-        setSavedCheckNotice('Showing saved batch check suggestions.');
+        setSavedCheckNotice('');
       }
     }).catch((loadError: unknown) => {
       if (active && generation === extractionGeneration.current) {
@@ -402,8 +402,16 @@ export default function DocumentDetailsEditor({
     <div className="document-workspace-metadata-tab">
       <div className="workspace-panel-heading">
         <div>
-          <h3>Check details</h3>
-          <p>Read handwriting from the first page and review suggestions before saving.</p>
+          <h3 className="check-details-heading">
+            Check details
+            <TooltipProvider>
+              <Tooltip label="Suggestions come from the first page. A check copy does not prove payment cleared or complete an action.">
+                <button type="button" className="related-help" aria-label="About check details">
+                  <CircleHelp size={16} />
+                </button>
+              </Tooltip>
+            </TooltipProvider>
+          </h3>
         </div>
         <Button disabled={Boolean(busy) || loadingSavedCheck || savedCheckLoadFailed} onClick={requestCheckExtraction}>
           <ScanLine size={16} aria-hidden="true" className={busy === 'check-extraction' ? 'intake-spin' : undefined} />
@@ -413,7 +421,6 @@ export default function DocumentDetailsEditor({
       {busy === 'check-extraction' ? (
         <div role="status">
           <p>{checkProgress?.message} <span aria-hidden="true">{elapsedSeconds}s elapsed.</span></p>
-          <p>No metadata is being changed. OWL limits extraction to 120 seconds; the AI request has a separate timeout.</p>
         </div>
       ) : null}
       {checkError ? (
@@ -436,15 +443,12 @@ export default function DocumentDetailsEditor({
       {savedCheckNotice ? <p role={savedCheckLoadFailed ? 'alert' : 'status'}>{savedCheckNotice}{' '}
         {savedCheckLoadFailed ? <Button onClick={() => setSavedCheckRetry((value) => value + 1)}>Retry saved suggestions</Button> : null}
       </p> : null}
-      {checkExtraction ? (
-        <div role="status">
-          <p>{checkExtraction.suggestions.length
-            ? 'Check suggestions appear below their fields. Choose each value to add it to your draft, then save changes.'
-            : 'No new readable check details were found to suggest.'} Check direction: {checkExtraction.direction}.</p>
-          {checkExtraction.warnings.map((warning) => <p key={warning}>{warning}</p>)}
-          <p>A check copy does not prove payment cleared and never marks an action done.</p>
-        </div>
+      {checkExtraction?.direction === 'unknown' ? (
+        <p className="intake-inline-state" role="status">Check direction unknown. Verify the payee.</p>
       ) : null}
+      {checkExtraction?.warnings.map((warning) => (
+        <p className="intake-inline-state" role="status" key={warning}>{warning}</p>
+      ))}
       <DocumentDetailsFields
         core={{ ...core, write_enabled: core.write_enabled && !busy }} metadata={metadata} setMetadata={setMetadata}
         accountIdentifierClass={accountClass} setAccountIdentifierClass={setAccountClass}
