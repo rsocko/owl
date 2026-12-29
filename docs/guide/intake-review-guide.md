@@ -227,6 +227,12 @@ type when changed so OWL can validate the value before writing it back. For
 legacy masked Paperless values, OWL restores a single confidently labeled exact
 match from the document text and stages it for review and save.
 
+Paperless stores the full identifier, including separators. OWL masks identifiers
+in general-purpose responses and correction history and excludes exact values
+from external projections. A value that cannot produce a masked suffix can still
+be saved to Paperless; its masked display is omitted. Automatic extraction still
+requires a confident, unambiguous classification.
+
 ## Action editing and audit history
 
 Actions can be edited directly. Fields include type, title, payee or owner,
