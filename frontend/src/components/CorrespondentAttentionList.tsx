@@ -14,6 +14,16 @@ export interface AttentionItem {
   content: ReactNode;
 }
 
+function attentionGroup(item: AttentionItem) {
+  if (item.type === 'Action' || item.type === 'Payment') return 0;
+  return item.type === 'Coverage' ? 1 : 2;
+}
+
+function compareDueDates(a: AttentionItem, b: AttentionItem) {
+  if (a.dueDate && b.dueDate) return a.dueDate.localeCompare(b.dueDate);
+  return Number(Boolean(b.dueDate)) - Number(Boolean(a.dueDate));
+}
+
 function AttentionIcon({ type }: { type: string }) {
   const Icon = type === 'Coverage' || type === 'Schedule' ? CalendarDays
     : type === 'Receipt' || type === 'Payment' ? ReceiptText
@@ -35,13 +45,13 @@ export default function CorrespondentAttentionList({ items, focus }: {
   const currentPage = Math.min(page, lastPage);
   const start = currentPage * PAGE_SIZE;
   const sorted = [...items].sort((a, b) => {
-    const priority = Number(Boolean(b.urgent)) - Number(Boolean(a.urgent));
-    if (priority) return priority;
+    const group = attentionGroup(a) - attentionGroup(b);
+    if (group) return group;
     if (sort === 'type') return a.type.localeCompare(b.type);
-    if (sort === 'due') {
-      if (a.dueDate && b.dueDate) return a.dueDate.localeCompare(b.dueDate);
-      return Number(Boolean(b.dueDate)) - Number(Boolean(a.dueDate));
-    }
+    if (sort === 'due') return compareDueDates(a, b);
+    const urgency = Number(Boolean(b.urgent)) - Number(Boolean(a.urgent));
+    if (attentionGroup(a) === 0) return compareDueDates(a, b) || urgency;
+    if (attentionGroup(a) === 1) return urgency || compareDueDates(a, b);
     return 0;
   });
   const visible = sorted.slice(start, start + PAGE_SIZE);
@@ -76,8 +86,9 @@ export default function CorrespondentAttentionList({ items, focus }: {
         <Button size="sm" disabled={currentPage === lastPage} onClick={() => setPage(currentPage + 1)}>Next</Button>
       </nav> : null}
     </div>
-    {[{ label: 'Due or missing', urgent: true }, { label: 'Review', urgent: false }].map(({ label, urgent }) => {
-      const group = visible.filter((item) => Boolean(item.urgent) === urgent);
+    {sort === 'priority' ? <p>Actions and payment reviews come first, ordered by due date; undated items follow. Urgent items come first when dates match. Coverage and other reviews come next.</p> : null}
+    {['Actions and payments', 'Coverage', 'Review'].map((label, index) => {
+      const group = visible.filter((item) => attentionGroup(item) === index);
       return group.length ? <section key={label} aria-label={label}><h3>{label}</h3>
         <div className="desk-todo-grid">
           {group.map((item) => <article key={item.id} tabIndex={-1} data-focused={focus?.id === item.id} className={`desk-todo-item${item.tone ? ` ${item.tone}` : ''}`}>
