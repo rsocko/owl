@@ -799,6 +799,33 @@
 .document-comparison-verdict > p,
 .document-comparison-why { flex-basis: 100%; }
 
+.document-comparison-signal {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: .5rem;
+}
+
+.document-comparison-signal.possibly_same {
+  padding: .35rem .6rem;
+  border: 1px solid var(--warning);
+  border-radius: var(--radius-sm);
+  background: var(--warning-bg);
+  color: var(--text);
+}
+
+.document-comparison-signal.possibly_same .document-comparison-pill {
+  padding: 0;
+  background: transparent;
+  color: inherit;
+}
+
+.document-comparison-confidence {
+  font-size: 1rem;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
 .document-comparison-pill {
   padding: .15rem .7rem;
   border-radius: var(--radius-sm);

@@ -188,6 +188,19 @@ it('shows unavailable confidence for a likely duplicate when the model did not p
   expect(await screen.findByText('AI duplicate confidence unavailable')).toBeInTheDocument();
 });
 
+it('keeps the verdict and full confidence together and updates them after a re-run', async () => {
+  saved.mockResolvedValue({ analysis: { ...analysis, result: { ...analysis.result, duplicate_confidence: 1 } } });
+  analyze.mockResolvedValue({ ...analysis, result: { ...analysis.result, assessment: 'different' } });
+  render(<DocumentComparisonDialog documentId={1} otherId={2} onClose={() => {}} />);
+  const confidence = await screen.findByText('AI duplicate confidence: 100%');
+  const signal = confidence.closest('[role="status"]');
+  expect(signal).toHaveTextContent('Likely duplicate');
+  expect(signal).toHaveClass('possibly_same');
+  fireEvent.click(screen.getByRole('button', { name: 'Re-run' }));
+  expect(await screen.findByText('Documents appear different')).toBeInTheDocument();
+  expect(screen.queryByText(/AI duplicate confidence/)).not.toBeInTheDocument();
+});
+
 it('does not show duplicate confidence for a different-document verdict', async () => {
   saved.mockResolvedValue({ analysis: { ...analysis, result: { ...analysis.result, assessment: 'different' } } });
   render(<DocumentComparisonDialog documentId={1} otherId={2} onClose={() => {}} />);
