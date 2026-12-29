@@ -39,6 +39,8 @@ const {
   documentOcrMock,
   ocrDocumentDetailMock,
   ocrCandidatesMock,
+  ocrIndicatorsMock,
+  triageResolveMock,
   documentRelationshipsMock,
   relationshipCandidatesMock,
   relationshipDismissalsMock,
@@ -69,6 +71,8 @@ const {
   documentOcrMock: vi.fn(),
   ocrDocumentDetailMock: vi.fn(),
   ocrCandidatesMock: vi.fn(),
+  ocrIndicatorsMock: vi.fn(),
+  triageResolveMock: vi.fn(),
   documentRelationshipsMock: vi.fn(),
   relationshipCandidatesMock: vi.fn(),
   relationshipDismissalsMock: vi.fn(),
@@ -121,12 +125,13 @@ vi.mock('../lib/api', () => ({
       deleteAction: deleteActionMock,
     },
     ocrQuality: {
-      indicators: vi.fn().mockResolvedValue({ assessments: [] }),
+      indicators: ocrIndicatorsMock,
       documentDetail: ocrDocumentDetailMock,
       candidates: {
         list: ocrCandidatesMock,
       },
     },
+    triage: { resolve: triageResolveMock },
     actionQueue: {
       updateAction: updateActionMock,
       documentPaymentCheck: vi.fn().mockResolvedValue({
@@ -206,7 +211,8 @@ describe('DocumentWorkspace inbox mode', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     namingPreviewMock.mockResolvedValue({ status: 'none' });
-    vi.mocked(endpoints.ocrQuality.indicators).mockResolvedValue({ assessments: [] });
+    ocrIndicatorsMock.mockResolvedValue({ assessments: [] });
+    triageResolveMock.mockResolvedValue({});
     paymentReviewSummaryMock.mockResolvedValue({ document: { state: 'unchecked', needs_review: false }, actions: [] });
     paymentCheckMock.mockResolvedValue({ payment_check: { state: 'unchecked', candidates: [], revision: 'v1' } });
     window.sessionStorage.clear();
@@ -419,6 +425,45 @@ describe('DocumentWorkspace inbox mode', () => {
 
     expect(await screen.findByRole('tab', { name: 'OCR, needs review' })).toBeInTheDocument();
     expect(screen.queryByText('Poor OCR can make metadata and action analysis stale or incomplete.')).not.toBeInTheDocument();
+  });
+
+  it('clears the OCR tab warning after marking the review complete', async () => {
+    let reviewed = false;
+    ocrIndicatorsMock.mockImplementation(async () => ({
+      assessments: [{
+        document_id: 1,
+        assessment_id: 12,
+        review_status: 'REVIEW_RECOMMENDED',
+        assessed_at: '2026-10-14T10:00:00Z',
+        review_item_id: reviewed ? null : 'ocr-review-1',
+        review_cleared: reviewed,
+      }],
+    }));
+    ocrDocumentDetailMock.mockImplementation(async () => ({
+      document_id: 1,
+      overlay_score: 72,
+      machine_score: 68,
+      review_status: 'REVIEW_RECOMMENDED',
+      quality_scorer_version: '2.0.0',
+      assessed_at: '2026-10-14T10:00:00Z',
+      reasons: [],
+      document_profile: { page_count: 1 },
+      review_item_id: reviewed ? null : 'ocr-review-1',
+      review_cleared: reviewed,
+    }));
+    triageResolveMock.mockImplementation(async () => {
+      reviewed = true;
+      return { status: 'resolved' };
+    });
+    renderPage('/inbox?document=1&tab=ocr');
+
+    expect(await screen.findByRole('tab', { name: 'OCR, needs review' })).toBeInTheDocument();
+    fireEvent.click(await screen.findByRole('button', { name: 'Mark reviewed' }));
+
+    await waitFor(() => expect(screen.getByRole('tab', { name: 'OCR' })).toBeInTheDocument());
+    expect(triageResolveMock).toHaveBeenCalledWith('ocr-review-1', { action: 'mark_reviewed' });
+    expect(screen.getByText('Reminder dismissed. Assessment details remain available below.')).toBeInTheDocument();
+    expect(screen.getByText('Review Recommended')).toBeInTheDocument();
   });
 
   it('renders the authoritative shared OCR summary', async () => {

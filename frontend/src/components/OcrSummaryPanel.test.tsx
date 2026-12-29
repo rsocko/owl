@@ -1,10 +1,12 @@
-import { render, screen } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 import { type OcrSummaryState } from '../hooks/useOcrSummary';
+import { endpoints } from '../lib/api';
 import OcrSummaryPanel from './OcrSummaryPanel';
 
 vi.mock('../lib/api', () => ({
   endpoints: {
+    triage: { resolve: vi.fn() },
     ocrQuality: {
       documentDetail: vi.fn(),
       assessDocument: vi.fn(),
@@ -92,6 +94,52 @@ describe('OcrSummaryPanel', () => {
     expect(screen.getByText('Accepted OCR is still propagating')).toBeInTheDocument();
     expect(screen.getByText('Accepted · updates pending')).toBeInTheDocument();
     expect(screen.getByText('Text placement is inconsistent on several pages.')).toBeInTheDocument();
+  });
+
+  it('offers a reviewed action without changing the assessment', async () => {
+    const reload = vi.fn();
+    vi.mocked(endpoints.triage.resolve).mockResolvedValue({ status: 'resolved' });
+    render(
+      <OcrSummaryPanel
+        documentId={42}
+        state={summary({
+          assessment: {
+            ...summary().assessment!,
+            review_status: 'REVIEW_RECOMMENDED',
+            review_item_id: 'ocr-review-1',
+          },
+          reload,
+        })}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: 'Mark reviewed' }));
+
+    await waitFor(() => expect(endpoints.triage.resolve).toHaveBeenCalledWith(
+      'ocr-review-1',
+      { action: 'mark_reviewed' },
+    ));
+    expect(reload).toHaveBeenCalledOnce();
+    expect(screen.getByText('Review Recommended')).toBeInTheDocument();
+  });
+
+  it('confirms the reminder was dismissed while retaining assessment details', () => {
+    render(
+      <OcrSummaryPanel
+        documentId={42}
+        state={summary({
+          assessment: {
+            ...summary().assessment!,
+            review_status: 'REVIEW_RECOMMENDED',
+            review_cleared: true,
+          },
+        })}
+      />,
+    );
+
+    expect(screen.getByText('Reminder dismissed. Assessment details remain available below.')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Mark reviewed' })).not.toBeInTheDocument();
+    expect(screen.getByText('Review Recommended')).toBeInTheDocument();
   });
 
   it('shows a compact retry state while preserving collapsed searchable text', () => {

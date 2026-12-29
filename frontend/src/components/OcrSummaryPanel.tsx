@@ -6,7 +6,7 @@ import {
   FileSearch,
   RefreshCw,
 } from 'lucide-react';
-import { useMemo } from 'react';
+import { useMemo, useState } from 'react';
 import {
   isOcrSummaryStale,
   useOcrSummary,
@@ -15,6 +15,7 @@ import {
   type OcrSummaryState,
 } from '../hooks/useOcrSummary';
 import { Button, ErrorState, SkeletonLoader } from './ui';
+import { endpoints } from '../lib/api';
 import '../styles/ocr-summary.css';
 
 const ACTIVE_CANDIDATE_STATES = new Set(['requested', 'running']);
@@ -127,11 +128,13 @@ export default function OcrSummaryPanel({
   state,
   inspectHref,
   onInspect,
+  onReviewMarked,
 }: {
   documentId: number;
   state?: OcrSummaryState;
   inspectHref?: string;
   onInspect?: () => void;
+  onReviewMarked?: () => void;
 }) {
   const internalState = useOcrSummary(state ? null : documentId);
   const summary = state ?? internalState;
@@ -139,6 +142,25 @@ export default function OcrSummaryPanel({
   const stale = isOcrSummaryStale(assessment);
   const reasons = useMemo(() => (assessment?.reasons ?? []).slice(0, 3), [assessment?.reasons]);
   const href = inspectHref ?? `#/ocr-quality/documents/${documentId}`;
+  const [reviewBusy, setReviewBusy] = useState(false);
+  const [reviewError, setReviewError] = useState('');
+  const reviewed = Boolean(assessment?.review_cleared);
+
+  const markReviewed = async () => {
+    const reviewItemId = assessment?.review_item_id;
+    if (!reviewItemId || reviewBusy) return;
+    setReviewBusy(true);
+    setReviewError('');
+    try {
+      await endpoints.triage.resolve(reviewItemId, { action: 'mark_reviewed' });
+      summary.reload();
+      onReviewMarked?.();
+    } catch (error) {
+      setReviewError(error instanceof Error ? error.message : 'Unable to mark OCR review complete.');
+    } finally {
+      setReviewBusy(false);
+    }
+  };
 
   if (summary.loading) return <SkeletonLoader variant="detail-panel" />;
 
@@ -147,18 +169,30 @@ export default function OcrSummaryPanel({
       <div className="ocr-summary-heading">
         <div>
           <h3>OCR assessment</h3>
-          <p>Current quality, candidate state, and searchable text.</p>
+          <p>
+            {reviewed
+              ? 'Reminder dismissed. Assessment details remain available below.'
+              : 'Current quality, candidate state, and searchable text.'}
+          </p>
         </div>
-        {onInspect ? (
-          <Button variant="primary" size="sm" onClick={onInspect}>
-            <FileSearch size={16} /> Inspect OCR
-          </Button>
-        ) : (
-          <a className="btn primary" href={href}>
-            <FileSearch size={16} /> Inspect OCR
-          </a>
-        )}
+        <div className="ocr-summary-heading-actions">
+          {assessment?.review_item_id && !reviewed ? (
+            <Button size="sm" disabled={reviewBusy} onClick={() => void markReviewed()}>
+              <CheckCircle2 size={16} /> {reviewBusy ? 'Marking reviewed…' : 'Mark reviewed'}
+            </Button>
+          ) : null}
+          {onInspect ? (
+            <Button variant="primary" size="sm" onClick={onInspect}>
+              <FileSearch size={16} /> Inspect OCR
+            </Button>
+          ) : (
+            <a className="btn primary" href={href}>
+              <FileSearch size={16} /> Inspect OCR
+            </a>
+          )}
+        </div>
       </div>
+      {reviewError ? <p role="alert">Unable to clear OCR reminder: {reviewError}</p> : null}
 
       {!assessment ? (
         <div className="ocr-summary-unassessed">

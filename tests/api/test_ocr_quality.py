@@ -17,6 +17,7 @@ from doc_intelligence_hub.modules.ocr_quality.database import (
 )
 from doc_intelligence_hub.modules.ocr_quality.models import RunStage, RunStatus
 from doc_intelligence_hub.modules.ocr_quality.service import _digest as _scope_digest
+from doc_intelligence_hub.modules.triage.database import create_queue_item
 
 
 @pytest.fixture()
@@ -132,6 +133,56 @@ def test_indicators_use_latest_assessment_and_do_not_create_missing(client, ocr_
         ).status_code
         == 422
     )
+
+
+def test_indicators_reflect_acknowledged_ocr_review(client, ocr_quality_db):
+    db = get_session()
+    try:
+        assessment = DocumentAssessment(
+            run_id="run",
+            first_seen_run_id="run",
+            document_id=777,
+            document_version_key="checksum:reviewed",
+            scorer_version="v1",
+            review_status="REVIEW_RECOMMENDED",
+        )
+        db.add(assessment)
+        db.commit()
+        assessment_id = assessment.id
+    finally:
+        db.close()
+
+    item = create_queue_item(
+        item_type="ocr_quality_review",
+        source="ocr_quality_assessment",
+        target_type="document",
+        target_id="777",
+        reason="OCR quality needs review",
+        metadata={"assessment_id": assessment_id},
+    )
+
+    pending = client.post("/api/ocr-quality/indicators", json={"document_ids": [777]}).json()[
+        "assessments"
+    ][0]
+    assert pending["review_item_id"] == item["id"]
+    assert pending["review_cleared"] is False
+
+    resolved = client.post(
+        f"/api/triage/queue/{item['id']}/resolve", json={"action": "mark_reviewed"}
+    )
+    assert resolved.status_code == 200
+
+    reviewed = client.post("/api/ocr-quality/indicators", json={"document_ids": [777]}).json()[
+        "assessments"
+    ][0]
+    assert reviewed["review_item_id"] is None
+    assert reviewed["review_cleared"] is True
+
+    detail = client.get("/api/ocr-quality/documents/777")
+    assert detail.status_code == 200
+    assert detail.json()["assessment_id"] == assessment_id
+    assert detail.json()["review_item_id"] is None
+    assert detail.json()["review_cleared"] is True
 
 
 def _seed_pre_pr153_runs_table(db_path) -> None:
