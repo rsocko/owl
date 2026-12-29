@@ -1,9 +1,11 @@
-import { useEffect, useRef, useState, type FormEvent } from 'react';
+import { lazy, Suspense, useEffect, useRef, useState, type FormEvent } from 'react';
 import { Link } from 'react-router-dom';
 import { api, endpoints } from '../../../lib/api';
 import { Button } from '../../ui';
 import { useInvestigationFollowups } from './useInvestigationFollowups';
 import './document-investigation.css';
+
+const InvestigationFollowupThread = lazy(() => import('./InvestigationFollowupThread'));
 
 type InvestigationStatus = 'queued' | 'running' | 'completed' | 'failed';
 
@@ -121,8 +123,6 @@ function InvestigationPanel({
   const [pollError, setPollError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [investigationQuestion, setInvestigationQuestion] = useState('');
-  const [followupQuestion, setFollowupQuestion] = useState('');
-  const [followupConsent, setFollowupConsent] = useState(false);
   const requestNumber = useRef(0);
   const searchController = useRef<AbortController | null>(null);
   const jobStatus = useRef<InvestigationStatus | null>(null);
@@ -132,15 +132,6 @@ function InvestigationPanel({
     setPollError('A source or follow-up became unavailable. Rechecking access to the original report.');
     setPollRevision((revision) => revision + 1);
   });
-
-  useEffect(() => {
-    setFollowupQuestion('');
-    setFollowupConsent(false);
-  }, [jobId]);
-
-  useEffect(() => {
-    if (followups.turns.length > 0) setFollowupQuestion('');
-  }, [followups.turns.length]);
 
   useEffect(() => () => {
     requestNumber.current += 1;
@@ -320,14 +311,6 @@ function InvestigationPanel({
     }
   }
 
-  async function sendFollowup(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    const trimmedQuestion = followupQuestion.trim();
-    if (!followupConsent || !trimmedQuestion || trimmedQuestion.length > MAX_QUESTION_LENGTH
-      || !investigation?.answer || busy) return;
-    await followups.send(trimmedQuestion, { question: investigationQuestion, answer: investigation.answer });
-  }
-
   const busy = submitting || restoring || followups.sending || Boolean(followups.pending)
     || Boolean(jobId && (!investigation || ['queued', 'running'].includes(investigation.status)));
   const relatedLimitReached = selectedIds.length >= MAX_RELATED_DOCUMENTS;
@@ -494,38 +477,11 @@ function InvestigationPanel({
                   ))}
                 </ul>
               ) : <p>No source documents were reported.</p>}
-              <section className="document-investigation-followups" aria-labelledby="document-investigation-followups-heading">
-                <h4 id="document-investigation-followups-heading">Follow-up questions</h4>
-                <p>Follow-ups use the same sources. Up to five recent exchanges (24,000 characters total) and the approved OCR are sent to the configured AI provider. To include different documents, start a new investigation.</p>
-                <p>This discussion is only visible during this visit and cannot yet be saved with the report. Follow-up answers remain in server memory for up to 24 hours or until restart; the original report follows the 30-day pilot retention above.</p>
-                {!investigationQuestion ? <p>The original question is unavailable after reopening; follow-ups will use the report instead.</p> : null}
-                {followups.turns.map((turn, index) => (
-                  <div className="document-investigation-followup-turn" key={`${index}-${turn.question}`}>
-                    <strong>Your question</strong>
-                    <p>{turn.question}</p>
-                    <strong>Answer</strong>
-                    <p className="document-investigation-answer">{turn.answer}</p>
-                  </div>
-                ))}
-                {followups.pending ? <p role="status">Preparing an answer to “{followups.pending.question}”…</p> : null}
-                {followups.error ? <p role="alert" className="document-investigation-error">{followups.error}</p> : null}
-                <form onSubmit={(event) => void sendFollowup(event)}>
-                  <label className="document-investigation-question">
-                    Ask a follow-up
-                    <textarea value={followupQuestion} rows={3} maxLength={MAX_QUESTION_LENGTH}
-                      disabled={busy} onChange={(event) => setFollowupQuestion(event.target.value)} />
-                  </label>
-                  <label className="document-investigation-followup-consent">
-                    <input type="checkbox" checked={followupConsent} disabled={busy}
-                      onChange={(event) => setFollowupConsent(event.target.checked)} />
-                    I agree to send follow-up questions, recent conversation and the same approved documents for this visit.
-                  </label>
-                  <Button type="submit" variant="primary"
-                    disabled={busy || !followupConsent || !followupQuestion.trim()}>
-                    {followups.sending ? 'Submitting…' : 'Send follow-up'}
-                  </Button>
-                </form>
-              </section>
+              <Suspense fallback={<p role="status">Loading follow-up questions…</p>}>
+                <InvestigationFollowupThread key={investigation.id} followups={followups}
+                  original={{ question: investigationQuestion, answer: investigation.answer || '' }}
+                  busy={busy || !investigation.answer} />
+              </Suspense>
               <div className="document-investigation-action">
                 <p>No Owl action has been created. Open Actions to enter and review the action details yourself before saving.</p>
                 <Button size="sm" onClick={onOpenActions}>Open Actions to draft a follow-up</Button>

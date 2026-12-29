@@ -210,6 +210,9 @@ search, sorting, period-review, title-review, and availability filters, then
 select a page or keep a selection while moving between pages and filters.
 Counts describe the full matching set. Adding a member does not assign a
 covered period or confirm a match.
+In **Series documents** and **Add from correspondent**, use **Compare
+selected** with at least two selected IDs to compare them side by side. With
+more than two selected, choose either side in the comparison.
 Document pages load on demand rather than preloading the entire series.
 Paperless lookups are restricted to member IDs in bounded batches, not a scan
 of every document in the deployment. Coverage loads only the metadata needed

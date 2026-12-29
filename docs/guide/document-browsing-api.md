@@ -9,6 +9,11 @@ open documents. Selected documents can
 be assigned to an existing series for their shared correspondent, analyzed by
 OWL, or edited in Paperless: set or clear correspondent, document type, or
 storage path, add or remove a tag, or set or remove an editable custom field.
+Use **Compare selected** with at least two documents to open the shared
+side-by-side comparison. When more are selected, choose which two to display
+in the comparison; the selection is not changed.
+The comparison honors the existing auto-analyze setting, which can run AI
+analysis when it opens or when the displayed pair changes.
 Paperless tag hierarchy rules apply: removing a tag also removes descendants.
 OWL-managed read-only fields remain protected. Document-link fields cannot be
 edited in bulk because Paperless also changes reciprocal links and older
