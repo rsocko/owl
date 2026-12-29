@@ -8,7 +8,7 @@ import { CheckExtractionFailure } from '../../lib/checkExtraction';
 vi.mock('../../lib/api', () => ({
   endpoints: { documentViews: { fieldSettings: vi.fn() }, intake: {
     documentCore: vi.fn(), documentSuggestions: vi.fn(), extractCheck: vi.fn(), savedCheckExtraction: vi.fn(),
-    saveDocument: vi.fn(), createTaxonomy: vi.fn(), refresh: vi.fn(),
+    saveDocument: vi.fn(), createTaxonomy: vi.fn(), refresh: vi.fn(), correspondentCommonTags: vi.fn(),
   } },
 }));
 
@@ -63,6 +63,7 @@ beforeEach(() => {
   });
   vi.mocked(endpoints.intake.extractCheck).mockResolvedValue(extraction);
   vi.mocked(endpoints.intake.savedCheckExtraction).mockResolvedValue({ result: null, stale: false });
+  vi.mocked(endpoints.intake.correspondentCommonTags).mockResolvedValue({ tags: [] });
   vi.mocked(endpoints.intake.saveDocument).mockResolvedValue({});
   vi.mocked(endpoints.intake.refresh).mockResolvedValue({ core });
 });
@@ -563,6 +564,83 @@ describe('check extraction in Details', () => {
     await waitFor(() => expect(endpoints.intake.saveDocument).toHaveBeenCalledWith(
       42, expect.objectContaining({ metadata: { correspondent: 4 } }),
     ));
+  });
+
+  it('updates the check title suggestion from the selected correspondent and edited number without extracting again', async () => {
+      await openAndExtract();
+      fireEvent.click(within(screen.getByLabelText('Suggestions for correspondent')).getByRole('button', { name: 'Example Clinic' }));
+      expect(await screen.findByRole('button', { name: 'Example Clinic - Check #1596' })).toBeVisible();
+      fireEvent.click(screen.getByRole('button', { name: 'Edit Check Number: Not set' }));
+      fireEvent.change(screen.getByLabelText('Check Number'), { target: { value: '00123' } });
+      expect(screen.getByRole('button', { name: 'Example Clinic - Check #00123' })).toBeVisible();
+      expect(screen.queryByRole('button', { name: 'Example Clinic - Check #1596' })).not.toBeInTheDocument();
+      expect(screen.getByRole('button', { name: 'Edit Title: Old title' })).toBeVisible();
+      expect(endpoints.intake.extractCheck).toHaveBeenCalledTimes(1);
+      fireEvent.click(screen.getByRole('button', { name: 'Example Clinic - Check #00123' }));
+      expect(screen.getByRole('button', { name: 'Edit Title: Example Clinic - Check #00123' })).toBeVisible();
+      fireEvent.change(screen.getByLabelText('Check Number'), { target: { value: '' } });
+      expect(screen.queryByRole('button', { name: 'Example Clinic - Check #1596' })).not.toBeInTheDocument();
+      fireEvent.click(screen.getByRole('button', { name: 'Discard changes' }));
+      fireEvent.click(within(screen.getByLabelText('Suggestions for correspondent')).getByRole('button', { name: 'Example Clinic' }));
+      expect(screen.getByRole('button', { name: 'Example Clinic - Check #1596' })).toBeVisible();
+  });
+
+  it('offers historical tags for the selected correspondent without applying them', async () => {
+      vi.mocked(endpoints.intake.documentCore).mockResolvedValue({
+        ...core, taxonomies: { ...core.taxonomies, tags: [
+          { id: 2, name: 'Medical' }, { id: 3, name: 'Inbox' },
+        ] },
+      });
+      vi.mocked(endpoints.intake.correspondentCommonTags).mockResolvedValue({
+        tags: [{ id: 2, same_type_count: 2, count: 3 }, { id: 3, same_type_count: 2, count: 3 }],
+      });
+      await openAndExtract();
+      fireEvent.click(within(screen.getByLabelText('Suggestions for correspondent')).getByRole('button', { name: 'Example Clinic' }));
+      const tag = await screen.findByRole('button', { name: 'Medical' });
+      expect(screen.getByText('Used on 2 documents of this type:')).toBeVisible();
+      expect(screen.queryByRole('button', { name: 'Inbox' })).not.toBeInTheDocument();
+      expect(screen.getByRole('button', { name: 'Edit Tags: Not set' })).toBeVisible();
+      fireEvent.click(tag);
+      expect(screen.getByRole('button', { name: 'Edit Tags: Medical' })).toBeVisible();
+  });
+
+  it('suggests a paid-check title after editing an existing check without extraction', async () => {
+    vi.mocked(endpoints.intake.documentCore).mockResolvedValue({
+      ...core,
+      document: { ...core.document, review_fields: [
+        core.document.review_fields[0], { ...core.document.review_fields[1], value: '005' },
+      ] },
+      taxonomies: { ...core.taxonomies, document_types: [{ id: 2, name: 'Checks Paid' }] },
+    });
+    render(<DocumentDetailsEditor documentId={42} onDirtyChange={vi.fn()} onSaved={vi.fn()} />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Edit Check Number: 005' }));
+    fireEvent.change(screen.getByLabelText('Check Number'), { target: { value: '006' } });
+    expect(screen.getByRole('button', { name: 'Bank - Check #006' })).toBeVisible();
+    expect(endpoints.intake.extractCheck).not.toHaveBeenCalled();
+  });
+
+  it('ignores historical tag results for a previously selected correspondent', async () => {
+    let resolveOld!: (value: { tags: { id: number; same_type_count: number; count: number }[] }) => void;
+    vi.mocked(endpoints.intake.documentCore).mockResolvedValue({
+      ...core, taxonomies: { ...core.taxonomies,
+        correspondents: [...core.taxonomies.correspondents, { id: 5, name: 'Other Clinic' }],
+        tags: [{ id: 2, name: 'Old tag' }, { id: 3, name: 'New tag' }],
+      },
+    });
+    vi.mocked(endpoints.intake.correspondentCommonTags)
+      .mockImplementationOnce(() => new Promise((resolve) => { resolveOld = resolve; }))
+      .mockResolvedValueOnce({ tags: [{ id: 3, same_type_count: 1, count: 1 }] });
+    render(<DocumentDetailsEditor documentId={42} onDirtyChange={vi.fn()} onSaved={vi.fn()} />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Edit Correspondent: Bank' }));
+    fireEvent.change(screen.getByRole('combobox', { name: 'Correspondent' }), { target: { value: 'Example Clinic' } });
+    fireEvent.click(screen.getByRole('option', { name: 'Example Clinic' }));
+    await waitFor(() => expect(endpoints.intake.correspondentCommonTags).toHaveBeenCalledTimes(1));
+    fireEvent.change(screen.getByRole('combobox', { name: 'Correspondent' }), { target: { value: 'Other Clinic' } });
+    fireEvent.click(screen.getByRole('option', { name: 'Other Clinic' }));
+    expect(await screen.findByRole('button', { name: 'New tag' })).toBeVisible();
+    await act(async () => { resolveOld({ tags: [{ id: 2, same_type_count: 1, count: 1 }] }); });
+    expect(screen.queryByRole('button', { name: 'Old tag' })).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'New tag' })).toBeVisible();
   });
 
   it('requires confirmation and leaves metadata unchanged until suggestions are chosen and saved', async () => {

@@ -49,6 +49,31 @@ def _document(**overrides):
     }
 
 
+def test_correspondent_common_tags_cache_and_rank_by_draft_type(client, mock_paperless):
+    mock_paperless.list_documents.return_value = [
+        _document(id=42, document_type=2, tags=[9]),
+        _document(id=43, document_type=2, tags=[2, 3]),
+        _document(id=44, document_type=2, tags=[2]),
+        _document(id=45, document_type=3, tags=[3, 4]),
+    ]
+    first = client.get("/api/intake/correspondents/1/common-tags?document_id=42&document_type_id=2")
+    assert first.status_code == 200
+    assert first.json()["tags"] == [
+        {"id": 2, "same_type_count": 2, "count": 2},
+        {"id": 3, "same_type_count": 1, "count": 2},
+        {"id": 4, "same_type_count": 0, "count": 1},
+    ]
+    second = client.get("/api/intake/correspondents/1/common-tags?document_id=43&document_type_id=3")
+    assert second.status_code == 200
+    assert second.json()["tags"][0] == {"id": 3, "same_type_count": 1, "count": 1}
+    mock_paperless.list_documents.assert_awaited_once_with(
+        correspondent_id=1, ordering="-added", limit=200
+    )
+    client.app.state.correspondent_tag_cache[1] = (0, [])
+    assert client.get("/api/intake/correspondents/1/common-tags?document_id=42").status_code == 200
+    assert mock_paperless.list_documents.await_count == 2
+
+
 @pytest.mark.parametrize(
     ("tags", "expected"),
     [([1], True), ([2], False), ([], False), ([99], None), ([1, 99], True), (None, None)],
