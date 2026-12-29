@@ -108,8 +108,8 @@ describe('configured detail layout', () => {
     expect(other).toHaveAttribute('open');
     expect(within(other).getByRole('button', { name: 'Edit Hidden flag: No' })).toBeInTheDocument();
     expect(within(other).getByRole('button', { name: 'Edit Unassigned count: 0' })).toBeInTheDocument();
-    expect(within(other).getByText('Action Status')).toBeInTheDocument();
-    expect(within(other).getByText('not_an_action')).toBeInTheDocument();
+    expect(within(other).queryByText('Action Status')).not.toBeInTheDocument();
+    expect(within(other).queryByText('not_an_action')).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /Edit Hidden empty/ })).not.toBeInTheDocument();
     expect(within(other).getByRole('option', { name: 'Hidden empty' })).toBeInTheDocument();
     fireEvent.change(within(other).getByLabelText('Add field'), { target: { value: '17' } });
