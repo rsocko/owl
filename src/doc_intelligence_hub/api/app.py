@@ -29,6 +29,7 @@ from doc_intelligence_hub.api.routers import (
     correspondent_desk,
     covered_dates,
     dashboard,
+    document_deletion,
     document_sources,
     document_types,
     document_views,
@@ -498,6 +499,7 @@ def create_app(settings: HubSettings | None = None) -> FastAPI:
     app.include_router(metadata.router)
     app.include_router(metadata_extraction.router)
     app.include_router(monarch_delivery.router)
+    app.include_router(document_deletion.router)
     app.include_router(analysis.router)
     app.include_router(insights.router)
     app.include_router(intake_review.router)

@@ -1118,6 +1118,66 @@ def resolve_duplicate_pair(
         session.close()
 
 
+def record_document_deletion(document_id: int, payload: dict[str, Any]) -> None:
+    """Drop open review work for a deleted document and record the deletion.
+
+    Resolved duplicate decisions and relationships are kept, since the document can be restored.
+    """
+    session = get_session()
+    try:
+        pairs = (
+            session.query(DocumentDuplicate)
+            .filter(
+                (DocumentDuplicate.doc_a_id == document_id)
+                | (DocumentDuplicate.doc_b_id == document_id),
+                DocumentDuplicate.status == "pending",
+            )
+            .all()
+        )
+        pair_ids = [pair.id for pair in pairs]
+        session.query(TriageQueueItem).filter(
+            TriageQueueItem.status.in_(["pending", "deferred"]),
+            (
+                (TriageQueueItem.target_type == "document_duplicate")
+                & TriageQueueItem.target_id.in_(pair_ids)
+            )
+            | (
+                (TriageQueueItem.target_type == "document")
+                & (TriageQueueItem.target_id == str(document_id))
+            ),
+        ).update(
+            {
+                "status": "dismissed",
+                "resolved_at": datetime.now(UTC),
+                "resolved_action": "document_deleted",
+            },
+            synchronize_session=False,
+        )
+        for pair in pairs:
+            session.delete(pair)
+        session.query(DocumentComparisonAnalysis).filter(
+            (DocumentComparisonAnalysis.low_id == document_id)
+            | (DocumentComparisonAnalysis.high_id == document_id)
+        ).delete(synchronize_session=False)
+        for model in (RelationshipSuggestionSnapshot, RelationshipPrefetchState):
+            session.query(model).filter(model.document_id == document_id).delete(
+                synchronize_session=False
+            )
+        session.add(
+            CorrectionEvent(
+                event_type="document_deleted",
+                target_type="paperless_document",
+                target_id=str(document_id),
+                payload_json=json.dumps(payload, sort_keys=True),
+                paperless_synced=1,
+                paperless_synced_at=datetime.now(UTC),
+            )
+        )
+        session.commit()
+    finally:
+        session.close()
+
+
 def find_existing_duplicate_pair(doc_a_id: int, doc_b_id: int) -> dict[str, Any] | None:
     """Check if a duplicate pair already exists for the two document IDs (in either order)."""
     session = get_session()

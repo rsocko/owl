@@ -10,6 +10,11 @@ import type { SeriesBrowsePage } from './documentSources';
 import { streamCheckExtraction, type CheckExtractionProgress } from './checkExtraction';
 import type { CheckExtractionResult } from '../components/document-workspace/documentDetailsModel';
 
+export interface DocumentDeletionImpact {
+  series: string[];
+  periods: { series_name: string; period_key: string; is_primary: boolean; is_only: boolean }[];
+}
+
 export interface DuplicateMatch {
   document_id: number;
   title: string | null;
@@ -824,6 +829,11 @@ export const endpoints = {
     thumbnailUrl: (id: string | number) => `/api/statements/documents/${id}/thumb`,
     previewUrl: (id: string | number) => `/api/statements/documents/${id}/preview`,
     downloadUrl: (id: string | number) => `/api/documents/${id}/download`,
+    deletionImpact: (id: number) => api.get<DocumentDeletionImpact>(`/api/documents/${id}/deletion-impact`),
+    /** Moves the document to the Paperless trash and cleans up OWL. */
+    delete: (id: number) => api.delete(`/api/documents/${id}`),
+    /** Cleans up OWL only, for a document Paperless no longer has. */
+    cleanUpDeleted: (id: number) => api.post(`/api/documents/${id}/deleted-cleanup`),
     monarchDelivery: {
       status: (id: string | number) =>
         api.get<MonarchDeliveryResult>(`/api/documents/${id}/monarch-delivery`),

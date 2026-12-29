@@ -3,14 +3,18 @@ import { StrictMode } from 'react';
 import { beforeEach, expect, it, vi } from 'vitest';
 import DocumentComparisonDialog from './DocumentComparisonDialog';
 
-const { core, settings, saveSettings, checksums, analyze, pageCount, saved, saveValues, assess, confirm, recognition } = vi.hoisted(() => ({
+const { core, settings, saveSettings, checksums, analyze, pageCount, saved, saveValues, assess, confirm, recognition, impact, remove, cleanUp } = vi.hoisted(() => ({
   core: vi.fn(), settings: vi.fn(), saveSettings: vi.fn(), checksums: vi.fn(), analyze: vi.fn(), pageCount: vi.fn(),
   saved: vi.fn(), saveValues: vi.fn(), assess: vi.fn(), confirm: vi.fn(), recognition: vi.fn(),
+  impact: vi.fn(), remove: vi.fn(), cleanUp: vi.fn(),
 }));
 vi.mock('../../lib/api', () => ({
   endpoints: {
     intake: { documentCore: core },
-    documents: { previewUrl: (id: number) => `/preview/${id}` },
+    documents: {
+      previewUrl: (id: number) => `/preview/${id}`, thumbnailUrl: (id: number) => `/thumb/${id}`,
+      deletionImpact: impact, delete: remove, cleanUpDeleted: cleanUp,
+    },
     duplicates: {
       comparisonSettings: settings, saveComparisonSettings: saveSettings, compareChecksums: checksums, analyzeComparison: analyze,
       comparisonPageCount: pageCount, savedComparison: saved, saveComparisonValues: saveValues,
@@ -42,6 +46,9 @@ beforeEach(() => {
   assess.mockReset().mockResolvedValue({ machine_score: null });
   recognition.mockReset().mockResolvedValue({ conflicts: [] });
   confirm.mockReset().mockResolvedValue({ fulfilled_document_id: 2 });
+  impact.mockReset().mockResolvedValue({ series: [], periods: [] });
+  remove.mockReset().mockResolvedValue({});
+  cleanUp.mockReset().mockResolvedValue({});
   vi.stubGlobal('fetch', vi.fn().mockImplementation(() => Promise.resolve(
     new Response('%PDF-1.4', { headers: { 'content-type': 'application/pdf' } }),
   )));
@@ -253,11 +260,48 @@ it('flags a document that is gone from Paperless and offers to remove it', async
   core.mockImplementation((id: number) => id === 2
     ? Promise.reject(Object.assign(new Error('Not found'), { status: 404 }))
     : Promise.resolve({ document: { id, title: 'Bill', created: '2026-10-10', page_count: 1 } }));
-  const remove = vi.fn().mockResolvedValue(undefined);
-  render(<DocumentComparisonDialog documentId={1} otherId={2} reviewableIds={[1, 2]} onRemoveDocument={remove} onClose={() => {}} />);
+  const onDeleted = vi.fn();
+  render(<DocumentComparisonDialog documentId={1} otherId={2} onDeleted={onDeleted} onClose={() => {}} />);
   expect(await screen.findByText('#2 is no longer in Paperless.')).toBeInTheDocument();
-  fireEvent.click(screen.getByRole('button', { name: 'Remove from period and series' }));
-  await waitFor(() => expect(remove).toHaveBeenCalledWith(2));
+  fireEvent.click(screen.getByRole('button', { name: 'Remove from series and periods' }));
+  await waitFor(() => expect(onDeleted).toHaveBeenCalledWith(2));
+  expect(cleanUp).toHaveBeenCalledWith(2);
+  expect(remove).not.toHaveBeenCalled();
+  expect(screen.queryByText('#2 is no longer in Paperless.')).not.toBeInTheDocument();
+});
+
+it('deletes a document only after confirmation and stops offering it', async () => {
+  impact.mockResolvedValue({ series: ['Checking'], periods: [{ series_name: 'Checking', period_key: '2026-10', is_primary: true, is_only: false }] });
+  const onDeleted = vi.fn();
+  const close = vi.fn();
+  render(<DocumentComparisonDialog documentId={1} otherId={2} onDeleted={onDeleted} onClose={close}
+    period={{ occurrenceId: 'occ', key: '2026-10', primaryId: 2, documentIds: [1, 2], memberIds: [1, 2] }} />);
+  const other = screen.getByRole('region', { name: 'Other document preview' });
+  fireEvent.click(within(other).getByRole('button', { name: 'Delete' }));
+  const confirmation = screen.getByRole('dialog', { name: 'Delete document #2?' });
+  expect(await within(confirmation).findByText(/The primary document\s+for Checking · 2026-10/)).toBeInTheDocument();
+  expect(remove).not.toHaveBeenCalled();
+  fireEvent.click(within(confirmation).getByRole('button', { name: 'Delete' }));
+  await waitFor(() => expect(onDeleted).toHaveBeenCalledWith(2));
+  expect(remove).toHaveBeenCalledWith(2);
+  expect(screen.getByText(/restore it from the Paperless trash/)).toBeInTheDocument();
+  expect(within(other).getByText('Source document unavailable')).toBeInTheDocument();
+  expect(screen.queryByRole('radio', { name: '#2' })).not.toBeInTheDocument();
+  expect(screen.getByRole('radio', { name: '#1 (current)' })).toBeChecked();
+  expect(close).not.toHaveBeenCalled();
+});
+
+it('keeps the confirmation open when the delete fails', async () => {
+  remove.mockRejectedValue(new Error('Paperless writes are disabled.'));
+  const onDeleted = vi.fn();
+  render(<DocumentComparisonDialog documentId={1} otherId={2} onDeleted={onDeleted} onClose={() => {}} />);
+  fireEvent.click(within(screen.getByRole('region', { name: 'Other document preview' })).getByRole('button', { name: 'Delete' }));
+  const confirmation = screen.getByRole('dialog', { name: 'Delete document #2?' });
+  const button = within(confirmation).getByRole('button', { name: 'Delete' });
+  await waitFor(() => expect(button).toBeEnabled());
+  fireEvent.click(button);
+  expect(await within(confirmation).findByRole('alert')).toHaveTextContent('Paperless writes are disabled.');
+  expect(onDeleted).not.toHaveBeenCalled();
 });
 
 it('retries one failed preview without interrupting the other', async () => {

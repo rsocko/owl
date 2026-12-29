@@ -5,11 +5,12 @@ import { endpoints } from '../../lib/api';
 import { Button } from '../ui';
 import ComparisonReview from './ComparisonReview';
 import type { MetadataState, PageCountState } from './comparisonRows';
+import DeleteDocumentConfirmation from './DeleteDocumentConfirmation';
 import type { IntakeCore } from './documentDetailsModel';
 import DocumentPreviewPane from './DocumentPreviewPane';
 import PrimaryChoice, { type ComparisonPeriod } from './PrimaryChoice';
 
-export default function DocumentComparisonDialog({ documentId, otherId, otherPeriod, currentLabel = 'Current', periodKey, suggestionIds = [], reviewableIds = [], candidates = [], contextLabel, period, onDismissSuggestion, onReviewPeriod, onPrimarySaved, onRemoveDocument, onClose }: {
+export default function DocumentComparisonDialog({ documentId, otherId, otherPeriod, currentLabel = 'Current', periodKey, suggestionIds = [], reviewableIds = [], candidates = [], contextLabel, period, onDismissSuggestion, onReviewPeriod, onPrimarySaved, onDeleted, onClose }: {
   documentId: number;
   otherId: number;
   otherPeriod?: string;
@@ -24,7 +25,8 @@ export default function DocumentComparisonDialog({ documentId, otherId, otherPer
   onDismissSuggestion?: (id: number) => Promise<void>;
   onReviewPeriod?: (id: number) => void;
   onPrimarySaved?: () => void;
-  onRemoveDocument?: (id: number) => Promise<void>;
+  /** Refreshes the opening page after a document is deleted. */
+  onDeleted?: (id: number) => void | Promise<void>;
   onClose: () => void;
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
@@ -36,6 +38,8 @@ export default function DocumentComparisonDialog({ documentId, otherId, otherPer
   const assessing = useRef(new Map<number, Promise<unknown>>());
   const [missing, setMissing] = useState<number[]>([]);
   const [keptMissing, setKeptMissing] = useState<number[]>([]);
+  const [deleted, setDeleted] = useState<number[]>([]);
+  const [confirmingDelete, setConfirmingDelete] = useState<number | null>(null);
   const [busyId, setBusyId] = useState<number | null>(null);
   const [dismissed, setDismissed] = useState<number[]>([]);
   const [actionMessage, setActionMessage] = useState('');
@@ -93,6 +97,8 @@ export default function DocumentComparisonDialog({ documentId, otherId, otherPer
           const core = result as IntakeCore;
           setMetadata((current) => ({ ...current, [id]: { status: 'ready', core } }));
           setMissing((current) => current.filter((item) => item !== id));
+          // It was restored from the Paperless trash.
+          setDeleted((current) => current.filter((item) => item !== id));
           loadPageCount(id, core.document.page_count);
         })
         .catch((reason: unknown) => {
@@ -136,6 +142,32 @@ export default function DocumentComparisonDialog({ documentId, otherId, otherPer
     }
   };
 
+  const finishDeletion = async (id: number, done: string) => {
+    setDeleted((current) => [...current, id]);
+    setActionError('');
+    setActionMessage(done);
+    try {
+      await onDeleted?.(id);
+    } catch {
+      setActionError('This page could not refresh. Reload it to see the current state.');
+    }
+  };
+
+  const cleanUp = async (id: number) => {
+    if (busyId !== null) return;
+    setBusyId(id);
+    setActionError('');
+    setActionMessage('');
+    try {
+      await endpoints.documents.cleanUpDeleted(id);
+      await finishDeletion(id, `Removed #${id} from its series and periods.`);
+    } catch (reason) {
+      setActionError(reason instanceof Error ? reason.message : 'The document could not be removed.');
+    } finally {
+      setBusyId(null);
+    }
+  };
+
   const act = async (id: number, action: (id: number) => Promise<void>, done: string, failure: string) => {
     if (busyId !== null) return;
     setBusyId(id);
@@ -173,21 +205,19 @@ export default function DocumentComparisonDialog({ documentId, otherId, otherPer
     <div className="document-comparison-body">
     {actionMessage ? <p role="status">{actionMessage}</p> : null}
     {actionError ? <p role="alert">{actionError}</p> : null}
-    {pair.filter((id) => missing.includes(id) && !keptMissing.includes(id) && !dismissed.includes(id)).map((id) =>
+    {pair.filter((id) => missing.includes(id) && !keptMissing.includes(id) && !deleted.includes(id)).map((id) =>
       <div key={id} className="document-comparison-notice" role="alert">
         <strong>#{id} is no longer in Paperless.</strong>
         <span>It may be in the trash and can be restored there.</span>
-        {onRemoveDocument && (reviewableIds.includes(id) || suggestionIds.includes(id))
-          ? <Button size="sm" variant="primary" disabled={busyId !== null}
-            onClick={() => void act(id, onRemoveDocument, `Removed #${id} from this comparison’s period and series.`, 'The document could not be removed.')}>
-            {busyId === id ? 'Removing…' : 'Remove from period and series'}
-          </Button> : null}
+        <Button size="sm" variant="primary" disabled={busyId !== null} onClick={() => void cleanUp(id)}>
+          {busyId === id ? 'Removing…' : 'Remove from series and periods'}
+        </Button>
         <Button size="sm" onClick={() => setKeptMissing((current) => [...current, id])}>Keep for now</Button>
       </div>)}
-    <ComparisonReview key={`${leftId}:${rightId}`} ids={pair} headings={[heading(leftId), heading(rightId)]}
+    {pair.some((id) => deleted.includes(id)) ? null : <ComparisonReview key={`${leftId}:${rightId}`} ids={pair} headings={[heading(leftId), heading(rightId)]}
       metadata={metadata} pageCounts={pageCounts} scores={scores} periodValue={periodValue}
       autoAnalyze={autoAnalyze} settingsSaving={settingsSaving} settingsError={settingsError}
-      onAutoAnalyzeChange={(enabled) => void changeAutoAnalyze(enabled)} onReload={retry} />
+      onAutoAnalyzeChange={(enabled) => void changeAutoAnalyze(enabled)} onReload={retry} />}
     {pair.map((id) => {
       const state = metadata[id];
       const pages = pageCounts[id];
@@ -202,7 +232,7 @@ export default function DocumentComparisonDialog({ documentId, otherId, otherPer
       {pair.map((id, side) => {
         const state = metadata[id];
         const pages = pageCounts[id];
-        const gone = missing.includes(id);
+        const gone = missing.includes(id) || deleted.includes(id);
         const label = id === documentId ? `${currentLabel} document preview`
           : pair.includes(documentId) ? 'Other document preview' : `Other document #${id} preview`;
         return <section key={id} aria-label={label}>
@@ -221,11 +251,13 @@ export default function DocumentComparisonDialog({ documentId, otherId, otherPer
               {!gone && state?.status === 'ready' && state.core.paperless_url
                 ? <a className="btn sm" href={state.core.paperless_url} target="_blank" rel="noopener noreferrer">Open in Paperless</a> : null}
               {!gone && onReviewPeriod && reviewableIds.includes(id) ? <Button size="sm" onClick={() => onReviewPeriod(id)}>Review period match</Button> : null}
-              {onDismissSuggestion && suggestionIds.includes(id) && !dismissed.includes(id)
+              {!gone && onDismissSuggestion && suggestionIds.includes(id) && !dismissed.includes(id)
                 ? <Button size="sm" disabled={busyId !== null} onClick={() => void act(id, onDismissSuggestion,
                   `Document #${id} is no longer suggested for ${periodKey}. It remains in the series.`, 'The period suggestion could not be dismissed.')}>
                   {busyId === id ? 'Saving…' : 'Not in this period'}
                 </Button> : null}
+              {!gone ? <Button size="sm" variant="danger" disabled={busyId !== null}
+                onClick={() => setConfirmingDelete(id)}>Delete</Button> : null}
             </div>
           </div>
           <div className="document-comparison-preview">
@@ -236,6 +268,18 @@ export default function DocumentComparisonDialog({ documentId, otherId, otherPer
       })}
     </div>
     </div>
-    {period ? <PrimaryChoice period={period} candidates={allIds} currentId={documentId} onSaved={onPrimarySaved} /> : null}
+    {period ? <PrimaryChoice period={period} candidates={allIds.filter((id) => !deleted.includes(id))} currentId={documentId} onSaved={onPrimarySaved} /> : null}
+    {confirmingDelete !== null ? <DeleteDocumentConfirmation documentId={confirmingDelete}
+      title={(() => {
+        const state = metadata[confirmingDelete];
+        return state?.status === 'ready' ? state.core.document.title : undefined;
+      })()}
+      onCancel={() => setConfirmingDelete(null)}
+      onDelete={async () => {
+        const id = confirmingDelete;
+        await endpoints.documents.delete(id);
+        setConfirmingDelete(null);
+        await finishDeletion(id, `Deleted #${id}. You can restore it from the Paperless trash.`);
+      }} /> : null}
   </dialog>, document.body);
 }

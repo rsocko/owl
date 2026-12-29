@@ -884,6 +884,20 @@
 .document-comparison-pane-head select { width: auto; }
 .document-comparison-actions { margin-left: auto; }
 
+.document-delete-dialog {
+  width: min(28rem, 92vw);
+  padding: 1rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--card);
+  color: var(--text);
+}
+.document-delete-dialog::backdrop { background: rgb(0 0 0 / 50%); }
+.document-delete-dialog h3 { margin: 0 0 .75rem; font-size: 1rem; }
+.document-delete-identity { display: flex; align-items: center; gap: .75rem; overflow-wrap: anywhere; }
+.document-delete-identity img { width: 4rem; max-height: 5rem; object-fit: contain; }
+.document-delete-actions { display: flex; justify-content: flex-end; gap: .5rem; margin-top: 1rem; }
+
 .document-comparison-notice {
   margin-top: .5rem;
   padding: .5rem .75rem;

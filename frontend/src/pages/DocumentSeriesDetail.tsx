@@ -1168,26 +1168,6 @@ export default function DocumentSeriesDetail() {
     }
   };
 
-  const removeMissingDocument = async (id: number, periodKey?: string) => {
-    if (series?.document_ids.includes(id)) {
-      const result = await endpoints.documentSources.previewSeriesCorrection(seriesId, { operation: 'remove', document_ids: [id] }) as CorrectionPreview;
-      await endpoints.documentSources.applySeriesCorrection(seriesId, {
-        correction: result.correction,
-        preview: result,
-        resolutions: [
-          ...result.affected_matches.map((item) => ({ document_id: item.document_id, action: 'unmatch' })),
-          ...result.affected_schedule_matches.map((item) => ({
-            document_id: item.document_id, series_id: item.series_id, period_key: item.period_key, action: 'unmatch',
-          })),
-        ],
-      });
-      await load();
-    } else if (periodKey) {
-      await endpoints.documentSources.dismissPeriodSuggestion(seriesId, id, periodKey);
-    }
-    setPeriodRevision((value) => value + 1);
-  };
-
   if (error && !series) return <div className="coverage-state-panel error" role="alert">{error}</div>;
   if (!series) return <LoadingSkeleton label="Loading reviewed series…" variant="detail" />;
 
@@ -1737,7 +1717,10 @@ export default function DocumentSeriesDetail() {
           memberIds: series.document_ids,
         } : undefined}
         onPrimarySaved={() => setPeriodRevision((value) => value + 1)}
-        onRemoveDocument={(id) => removeMissingDocument(id, comparison.periodKey)}
+        onDeleted={async () => {
+          await load();
+          setPeriodRevision((value) => value + 1);
+        }}
         onDismissSuggestion={comparison.periodKey ? async (id) => {
           await endpoints.documentSources.dismissPeriodSuggestion(seriesId, id, comparison.periodKey!);
           setPeriodRevision((value) => value + 1);
