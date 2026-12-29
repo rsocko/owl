@@ -222,6 +222,8 @@ covered period or confirm a match.
 In **Series documents** and **Add from correspondent**, use **Compare
 selected** with at least two selected IDs to compare them side by side. With
 more than two selected, choose either side in the comparison.
+Click a comparison field to edit a value, including one the AI did not find.
+Selected values are written only when you choose **Save to Paperless**.
 Document pages load on demand rather than preloading the entire series.
 Paperless lookups are restricted to member IDs in bounded batches, not a scan
 of every document in the deployment. Coverage loads only the metadata needed

@@ -102,12 +102,13 @@ function savedValue(core: IntakeCore, key: string): { saved: string | null; comp
   return { saved: value, comparable: comparable(value, key) };
 }
 
-export function buildRows({ ids, metadata, pageCounts, analysis, periodValue }: {
+export function buildRows({ ids, metadata, pageCounts, analysis, periodValue, edits = {} }: {
   ids: [number, number];
   metadata: Record<number, MetadataState>;
   pageCounts: Record<number, PageCountState>;
   analysis: ComparisonAnalysis | null;
   periodValue: (id: number) => { text: string; comparable: string | null } | null;
+  edits?: Record<string, string>;
 }): ComparisonRow[] {
   return FIELDS.map(({ key, label, field }) => {
     const cells = ids.map((id, index): ComparisonCell => {
@@ -121,12 +122,15 @@ export function buildRows({ ids, metadata, pageCounts, analysis, periodValue }: 
       if ('count' in state) return { ...empty, text: String(state.count), comparable: String(state.count) };
       const stored = savedValue(state.core, key);
       const found = field ? analysis?.result[index === 0 ? 'first' : 'second'][PAGE_KEYS[field]] ?? null : null;
-      const foundComparable = comparable(found, key);
+      const edit = field ? edits[`${id}:${field}`] : undefined;
+      const editedValue = edit !== undefined && key === 'account' ? maskEditedAccount(edit) : edit;
+      const page = editedValue ?? found;
+      const foundComparable = key === 'account' && page === 'On file' ? null : comparable(page, key);
       return {
         saved: stored.saved,
-        page: found,
-        text: stored.saved ?? found,
-        comparable: stored.saved ? stored.comparable : foundComparable,
+        page,
+        text: editedValue ?? stored.saved ?? found,
+        comparable: edit !== undefined ? foundComparable : stored.saved ? stored.comparable : foundComparable,
         conflict: Boolean(stored.saved) && canCompare(key, stored.comparable, foundComparable) && stored.comparable !== foundComparable,
       };
     }) as [ComparisonCell, ComparisonCell];
@@ -135,6 +139,14 @@ export function buildRows({ ids, metadata, pageCounts, analysis, periodValue }: 
       : first.comparable === second.comparable ? 'match' : 'differs';
     return { key, label, field, cells, result };
   });
+}
+
+function maskEditedAccount(value: string): string {
+  const normalized = value.trim().replace(/\s+/g, '');
+  const suffix = normalized.match(/([a-zA-Z0-9]{2,4})$/)?.[1];
+  if (suffix) return `Ending ${suffix.toUpperCase()}`;
+  const characters = normalized.replace(/[^a-zA-Z0-9]/g, '');
+  return characters.length > 4 ? `Ending ${characters.slice(-4).toUpperCase()}` : 'On file';
 }
 
 function qualityBand(score: number) {

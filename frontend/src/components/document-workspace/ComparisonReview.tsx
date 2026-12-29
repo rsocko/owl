@@ -21,6 +21,29 @@ const SKIPPED: Record<string, string> = {
 
 const errorText = (reason: unknown, fallback: string) => reason instanceof Error ? reason.message : fallback;
 
+function EditableValue({ label, value, display, disabled, onChange }: {
+  label: string;
+  value: string;
+  display: ReactNode;
+  disabled: boolean;
+  onChange: (value: string) => void;
+}) {
+  const [editing, setEditing] = useState(false);
+  const [draft, setDraft] = useState(value);
+  return editing ? <input autoFocus aria-label={label} value={draft}
+    onChange={(event) => setDraft(event.target.value)}
+    onBlur={() => {
+      if (draft.trim() && draft.trim() !== value) onChange(draft.trim());
+      setEditing(false);
+    }}
+    onKeyDown={(event) => {
+      if (event.key === 'Enter') event.currentTarget.blur();
+      if (event.key === 'Escape') { setDraft(value); setEditing(false); }
+    }} />
+    : <button type="button" className="document-comparison-editable" disabled={disabled}
+      aria-label={`Edit ${label}`} onClick={() => { setDraft(value); setEditing(true); }}>{display}</button>;
+}
+
 /** Verdict, field table and save bar for one pair. Remount it (by key) when the pair changes. */
 export default function ComparisonReview({ ids, headings, leadingRows, metadata, pageCounts, scores, periodValue, autoAnalyze, settingsSaving, settingsError, onAutoAnalyzeChange, onReload }: {
   ids: [number, number];
@@ -48,6 +71,7 @@ export default function ComparisonReview({ ids, headings, leadingRows, metadata,
   const [differencesOnly, setDifferencesOnly] = useState(false);
   const [picks, setPicks] = useState<Record<string, boolean>>({});
   const [replacements, setReplacements] = useState<Record<string, boolean>>({});
+  const [edits, setEdits] = useState<Record<string, string>>({});
   const [saving, setSaving] = useState(false);
   const [saveMessage, setSaveMessage] = useState('');
   const [saveError, setSaveError] = useState('');
@@ -103,7 +127,7 @@ export default function ComparisonReview({ ids, headings, leadingRows, metadata,
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [autoAnalyze, lookupDone, analysis]);
 
-  const rows = [...buildRows({ ids, metadata, pageCounts, analysis, periodValue }), textQualityRow(ids, scores)];
+  const rows = [...buildRows({ ids, metadata, pageCounts, analysis, periodValue, edits }), textQualityRow(ids, scores)];
   const compared = rows.filter((row) => row.result !== 'unknown');
   const differing = compared.filter((row) => row.result === 'differs');
   const notCompared = rows.filter((row) => row.key !== 'quality' && row.result === 'unknown').length;
@@ -113,14 +137,24 @@ export default function ComparisonReview({ ids, headings, leadingRows, metadata,
 
   const corrected = (index: number, field: ComparisonSaveField) =>
     analysis?.corrected_fields[index === 0 ? 'first' : 'second'].includes(field) ?? false;
-  const changes: { document_id: number; field_name: ComparisonSaveField; replace: boolean }[] = [];
+  const changes: { document_id: number; field_name: ComparisonSaveField; replace: boolean; value?: string }[] = [];
   let missing = 0;
   let conflicts = 0;
   let replacing = 0;
+  let edited = 0;
   for (const row of rows) {
     row.cells.forEach((cell, index) => {
-      if (!row.field || !cell.page) return;
+      if (!row.field) return;
       const key = `${ids[index]}:${row.field}`;
+      if (edits[key] !== undefined) {
+        edited += 1;
+        if (!cell.saved) missing += 1;
+        if (picks[key] ?? true) changes.push({
+          document_id: ids[index], field_name: row.field, replace: true, value: edits[key],
+        });
+        return;
+      }
+      if (!cell.page) return;
       if (!cell.saved) {
         missing += 1;
         const wasCorrected = corrected(index, row.field);
@@ -153,6 +187,20 @@ export default function ComparisonReview({ ids, headings, leadingRows, metadata,
         first_id: firstId, second_id: secondId, changes, expected_modified: expected,
       });
       const saved = results.filter((item) => item.status === 'saved').length;
+      setEdits((current) => {
+        const remaining = { ...current };
+        for (const item of results) {
+          if (item.status === 'saved') delete remaining[`${item.document_id}:${item.field_name}`];
+        }
+        return remaining;
+      });
+      setReplacements((current) => {
+        const remaining = { ...current };
+        for (const item of results) {
+          if (item.status === 'saved') delete remaining[`${item.document_id}:${item.field_name}`];
+        }
+        return remaining;
+      });
       const skipped = results.filter((item) => item.status !== 'saved').map((item) =>
         `#${item.document_id} ${rows.find((row) => row.field === item.field_name)?.label ?? item.field_name}: ${item.message ?? SKIPPED[item.status] ?? item.status}`);
       setSaveMessage(`Saved ${saved} ${saved === 1 ? 'value' : 'values'} to Paperless.${skipped.length ? ` Not saved — ${skipped.join('; ')}.` : ''}`);
@@ -169,27 +217,44 @@ export default function ComparisonReview({ ids, headings, leadingRows, metadata,
     const state = metadata[ids[index]];
     // Stored monetary values may carry their own currency, such as "EUR12.50".
     const [, prefix, amount] = value.match(/^([A-Z]{3})\s*(.+)$/) ?? [null, null, value];
-    const currency = prefix ?? (state?.status === 'ready' ? documentCurrency(state.core) : null);
+    const savedCurrency = row.cells[index].saved?.match(/^([A-Z]{3})\s*/)?.[1];
+    const currency = prefix ?? savedCurrency ?? (state?.status === 'ready' ? documentCurrency(state.core) : null);
     return formatDocumentCurrency(amount, currency, defaultCurrency) ?? value;
   };
 
   const renderCell = (row: ComparisonRow, cell: ComparisonCell, index: number) => {
     if (cell.state) return <span className="text-muted">{cell.state === 'loading' ? 'Loading…' : 'Unavailable'}</span>;
-    if (!cell.text) return <span className="text-muted">—</span>;
     if (row.key === 'title') return <>{cell.text}<span className="document-comparison-tag">Saved</span></>;
-    if (!row.field) return cell.text;
+    if (!row.field) return cell.text ?? <span className="text-muted">—</span>;
     const key = `${ids[index]}:${row.field}`;
+    const editable = (value: string | null, visible: string | null) => <EditableValue
+      label={`${row.label} on document ${ids[index]}`}
+      value={row.key === 'account' ? '' : row.key === 'amount' ? (value ?? '').replace(/^[A-Z]{3}\s*/, '') : value ?? ''}
+      display={display(row, visible, index) ?? '—'}
+      disabled={writesDisabled || saving}
+      onChange={(next) => {
+        setEdits((current) => ({ ...current, [key]: next }));
+        setPicks((current) => ({ ...current, [key]: true }));
+      }} />;
+    if (edits[key] !== undefined) return <>{editable(edits[key], cell.text)}
+      <span className="document-comparison-tag unsaved">Not saved</span>
+      <label className="document-comparison-choice">
+        <input type="checkbox" checked={picks[key] ?? true} aria-label={`Save ${row.label} to document ${ids[index]}`}
+          onChange={(event) => setPicks((current) => ({ ...current, [key]: event.target.checked }))} />
+        save
+      </label></>;
+    if (!cell.text) return editable(null, null);
     if (!cell.saved) {
       const wasCorrected = corrected(index, row.field);
-      return <>{display(row, cell.text, index)}<span className="document-comparison-tag unsaved">Not saved</span>
+      return <>{editable(cell.text, cell.text)}<span className="document-comparison-tag unsaved">Not saved</span>
         <label className="document-comparison-choice">
           <input type="checkbox" checked={picks[key] ?? !wasCorrected} aria-label={`Save ${row.label} to document ${ids[index]}`}
             onChange={(event) => setPicks((current) => ({ ...current, [key]: event.target.checked }))} />
           {wasCorrected ? 'save (a person cleared this)' : 'save'}
         </label></>;
     }
-    return <>{display(row, cell.saved, index)}<span className="document-comparison-tag">Saved</span>
-      {cell.conflict ? <span className="document-comparison-conflict">Page reads {display(row, cell.page, index)}
+    return <>{editable(cell.saved, cell.saved)}<span className="document-comparison-tag">Saved</span>
+      {cell.conflict ? <span className="document-comparison-conflict">Page reads {editable(cell.page, cell.page)}
         {corrected(index, row.field) ? ' · the saved value was set by a person' : ''}
         {([false, true] as const).map((replace) => <label key={String(replace)} className="document-comparison-choice">
           <input type="radio" name={`conflict-${key}`} checked={Boolean(replacements[key]) === replace}
@@ -274,12 +339,12 @@ export default function ComparisonReview({ ids, headings, leadingRows, metadata,
           </td></tr> : null}
         </tbody>
       </table>
-      {missing || conflicts ? <div className="document-comparison-savebar">
-        <span>{missing ? `${missing} ${missing === 1 ? 'field' : 'fields'} missing from these documents` : 'Saved values differ from the page'}{replacing ? ` · ${replacing} to replace` : ''}</span>
+      {missing || conflicts || edited ? <div className="document-comparison-savebar">
+        {missing || conflicts ? <span>{missing ? `${missing} ${missing === 1 ? 'field' : 'fields'} missing from these documents` : 'Saved values differ from the page'}{replacing ? ` · ${replacing} to replace` : ''}</span> : null}
         <Button size="sm" variant="primary" disabled={!changes.length || saving || writesDisabled} onClick={() => void save()}>
           {saving ? 'Saving…' : 'Save to Paperless'}
         </Button>
-        <span className="text-muted">{writesDisabled ? 'Paperless writes are turned off in Settings.' : 'A saved value changes only if you choose the page value.'}</span>
+        {writesDisabled || !edited ? <span className="text-muted">{writesDisabled ? 'Paperless writes are turned off in Settings.' : 'A saved value changes only if you choose the page value.'}</span> : null}
       </div> : null}
       {saveMessage ? <p role="status">{saveMessage}</p> : null}
       {saveError ? <p role="alert">{saveError}</p> : null}

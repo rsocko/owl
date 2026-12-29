@@ -190,6 +190,23 @@ class ComparisonValueChange(BaseModel):
     document_id: int = Field(gt=0)
     field_name: ComparisonField
     replace: bool = False
+    value: str | None = Field(default=None, min_length=1, max_length=100)
+
+    @model_validator(mode="after")
+    def validate_value(self) -> ComparisonValueChange:
+        if self.value is None:
+            return self
+        from doc_intelligence_hub.modules.triage.document_comparison import _amount, _iso_date
+
+        value = self.value.strip()
+        if self.field_name == "document_amount":
+            value = _amount(value)
+        elif self.field_name in ("document_date", "document_due_date"):
+            value = _iso_date(value)
+        if not value:
+            raise ValueError(f"Invalid value for {self.field_name}.")
+        self.value = value
+        return self
 
 
 class SaveComparisonValuesRequest(CompareDocumentsRequest):
@@ -510,19 +527,24 @@ async def analyze_comparison(request: Request, body: AnalyzeComparisonRequest) -
 async def save_comparison_values(
     request: Request, body: SaveComparisonValuesRequest
 ) -> dict[str, Any]:
-    """Write page values from the saved analysis to Paperless.
+    """Write reviewed comparison values to Paperless.
 
-    Values come from the server's saved analysis, never from the browser. An existing
-    or previously corrected value is only overwritten when ``replace`` is set.
+    Unedited page values come from the saved analysis. An existing or previously
+    corrected value is only overwritten when ``replace`` is set.
     """
     if not request.app.state.hub_settings.write_to_paperless:
         raise_api_error(409, "paperless_writes_disabled", "Paperless writes are disabled.")
+    init_triage_db()
     client = make_paperless_client(request, timeout=60.0)
     try:
-        first, second = await _preview_pair(client, body.first_id, body.second_id)
-        saved = _current_analysis(body.first_id, body.second_id, first, second)
-        if saved is None:
-            raise_api_error(409, "analysis_unavailable", "Run the analysis again before saving.")
+        saved = None
+        if any(change.value is None for change in body.changes):
+            first, second = await _preview_pair(client, body.first_id, body.second_id)
+            saved = _current_analysis(body.first_id, body.second_id, first, second)
+            if saved is None:
+                raise_api_error(
+                    409, "analysis_unavailable", "Run the analysis again before saving."
+                )
         results: list[dict[str, Any]] = []
         for side, document_id in (("first", body.first_id), ("second", body.second_id)):
             changes = [change for change in body.changes if change.document_id == document_id]
@@ -531,7 +553,7 @@ async def save_comparison_values(
                     await _save_document_values(
                         client,
                         document_id,
-                        saved["result"][side],
+                        saved["result"][side] if saved else {},
                         changes,
                         body.expected_modified[document_id],
                     )
@@ -578,7 +600,11 @@ async def _save_document_values(
             raise HTTPException(status_code=422, detail={"message": str(exc)}) from exc
     for change in changes:
         name = change.field_name
-        value = page_values.get(_COMPARISON_PAGE_KEYS[name])
+        value = (
+            change.value
+            if change.value is not None
+            else page_values.get(_COMPARISON_PAGE_KEYS[name])
+        )
         if value in (None, ""):
             outcome(name, "unavailable")
             continue
