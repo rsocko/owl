@@ -4860,7 +4860,12 @@ class SourceDatabase:
             elif cadence.frequency == "semi_annual":
                 period_key = f"{cursor.year:04d}-H{1 if cursor.month <= 6 else 2}"
             else:
-                period_key = f"{cursor.year:04d}"
+                # An annual period covers one year and its document follows that year;
+                # a December expectation closes its own year.
+                follows_year = (
+                    cadence.anchor and not (rule and rule.rule_type == "quarter")
+                ) and cursor.month != 12
+                period_key = f"{cursor.year - int(bool(follows_year)):04d}"
             periods.append((period_key, due_start, due_end))
             month_index = cursor.year * 12 + cursor.month - 1 + step
             cursor = date(month_index // 12, month_index % 12 + 1, 1)

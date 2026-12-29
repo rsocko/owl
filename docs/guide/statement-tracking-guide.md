@@ -147,8 +147,15 @@ when the document date is on the first; otherwise it suggests the calendar
 month. Other monthly series use the document's calendar month. For anchored
 quarterly schedules it suggests the calendar quarter containing the date. Quarterly labels
 use calendar quarters (Q1 is January–March), independently of the due month.
+Each annual period covers one calendar year, and the expected month follows it:
+January–November means that month after the year ends (a January schedule expects
+the 2025 document in January 2026); December means December of that year. OWL
+suggests annual periods from the document date the same way.
 This is only a hint, not proof of the covered dates or an assignment. No
 background scan is required to show these hints.
+
+The coverage timeline pages six months at a time. Annual and tax-year schedules
+page three calendar years at a time, so each window includes several periods.
 
 The status strip and migration explanation remain available across all tabs.
 Series documents includes assignment history, suggestions, overlaps and

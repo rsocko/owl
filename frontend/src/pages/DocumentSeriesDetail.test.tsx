@@ -1421,6 +1421,25 @@ describe('DocumentSeriesDetail', () => {
     expect(screen.queryByText(/Possible match · not assigned/)).not.toBeInTheDocument();
   });
 
+  it('pages annual series three calendar years at a time and suggests a member by document year', async () => {
+    setNamingSchedule({ status: 'confirmed', cadence: { frequency: 'annual', anchor: '2026-01-28' } });
+    mocks.seriesAssignments.mockResolvedValue([
+      { document_id: 1, is_member: true, legacy_period: null, confirmed: [], candidates: [], pending: [] },
+    ]);
+    mocks.periods.mockResolvedValue([
+      { id: 'annual', period_key: '2025', series_name: 'Annual', due_start: '2026-01-28', due_end: '2026-01-28', state: 'missing', fulfilled_document_id: null, period_document_ids: [] },
+    ]);
+    render(<MemoryRouter initialEntries={['/coverage/series/series-a']}><Routes>
+      <Route path="/coverage/series/:seriesId" element={<DocumentSeriesDetail />} />
+    </Routes></MemoryRouter>);
+    const rows = await screen.findByRole('list', { name: 'Period details' });
+    expect(await within(rows).findByText('Possible match · not assigned · #1')).toBeInTheDocument();
+    const year = new Date().getFullYear();
+    expect(mocks.periods.mock.calls.at(-1)?.slice(1, 3)).toEqual([`${year}-12-31`, `${year - 2}-01-01`]);
+    fireEvent.click(screen.getByRole('button', { name: 'Earlier periods' }));
+    await waitFor(() => expect(mocks.periods.mock.calls.at(-1)?.slice(1, 3)).toEqual([`${year - 3}-12-31`, `${year - 5}-01-01`]));
+  });
+
   it('loads earlier periods without leaving a gap between windows', async () => {
     render(<MemoryRouter initialEntries={['/coverage/series/series-a']}><Routes>
       <Route path="/coverage/series/:seriesId" element={<DocumentSeriesDetail />} />
