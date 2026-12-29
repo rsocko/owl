@@ -153,11 +153,12 @@ describe('Correspondents', () => {
     );
   });
 
-  it('shows assigned series icons next to their names in the directory', async () => {
+  it('shows assigned and default series icons next to their names in the directory', async () => {
     mocks.series.mockResolvedValue([
       { ...series[0], icon: 'upload', updated_at: 'rev/1' },
       { ...series[0], id: 's2', name: 'Credit card', icon: 'lucide:credit-card@#3b82f6' },
-      { ...series[0], id: 's3', name: 'Savings', icon: null },
+      { ...series[0], id: 's3', name: 'Credit card default', icon: null },
+      { ...series[0], id: 's4', name: 'Savings' },
     ]);
     render(<MemoryRouter><Correspondents /></MemoryRouter>);
 
@@ -165,7 +166,12 @@ describe('Correspondents', () => {
     expect(checking.querySelector('.correspondent-icon img')).toHaveAttribute('src', '/api/series/s1/custom-icon?revision=rev%2F1');
     const creditCard = screen.getByRole('link', { name: 'Credit card' }).closest('.correspondents-series')!;
     await waitFor(() => expect(creditCard.querySelector('.correspondent-icon svg')).toHaveClass('lucide-credit-card'));
-    expect(screen.getByRole('link', { name: 'Savings' }).closest('.correspondents-series')!.querySelector('.correspondent-icon')).not.toBeInTheDocument();
+    const defaultCreditCard = screen.getByRole('link', { name: 'Credit card default' }).closest('.correspondents-series')!;
+    const savings = screen.getByRole('link', { name: 'Savings' }).closest('.correspondents-series')!;
+    await waitFor(() => {
+      expect(defaultCreditCard.querySelector('.correspondent-icon svg')).toHaveClass('lucide-credit-card');
+      expect(savings.querySelector('.correspondent-icon svg')).toHaveClass('lucide-landmark');
+    });
   });
 
   it('keeps series settings reviewable and hides no-series-expected sources by default', async () => {
