@@ -210,8 +210,10 @@ different scan of the same document.
 
 - With three or more documents in a period, choose either side from a list. The document
   shown on one side cannot be picked on the other.
-- From a series period, the footer sets the primary document and keeps both (or all) of
-  them assigned to the period. It does not decide whether they are duplicates.
+- The **Relationship** row at the top of the table links the two documents, from any place
+  the comparison opens. See [Link or deduplicate documents](#link-or-deduplicate-documents).
+- From a series period, the row below it sets the primary document and keeps both (or all)
+  of them assigned to the period. It does not decide whether they are duplicates.
 - **Delete** under either document asks you to confirm, naming the document and any
   period it is the primary or only document for. It then deletes the document from
   Paperless (you can restore it from the Paperless trash, which OWL never empties) and
@@ -240,6 +242,27 @@ saved to Paperless. A saved value that differs from the page is kept unless you 
 **Auto-analyze** is off by default and can be changed in the comparison view or under
 **Settings → Documents & automation → Document comparison**. **Stop waiting** cancels the
 OWL request, but the gateway or provider may continue processing it.
+
+### Link or deduplicate documents
+
+A pair has one relationship: **Duplicate**, **Newer version**, **Follow-up notice**,
+**Supporting document**, **Related**, or **Not related**. Choose it in the comparison's
+**Relationship** row, pick which document is primary, newer, the follow-up, or the
+supporting one where that applies, and save. A suggested value is never saved on its own.
+
+- **Duplicate** keeps the primary copy, tags the other `duplicate-of:{primary id}` in
+  Paperless, moves its EOB matches to the primary, and groups an extra open PAY action
+  under the primary's. No action is completed or marked paid, and no document is
+  deleted; you can choose **Delete** afterwards.
+- Changing a duplicate to anything else removes the tag and separates the PAY actions
+  again. EOB matches that were moved stay on the primary.
+
+In Needs Review, a possible duplicate shows both documents, the match score, and
+**Compare**. The comparison starts on **Duplicate**; save it, choose another
+relationship, or choose **Not related** to close the suggestion. **Review later** and
+**Dismiss** are also available there.
+
+### Payment receipts and evidence
 
 Select **Payment receipt / evidence** to link each receipt to the invoice. OWL
 stores the relationship and attempts to project it to Paperless. Linking evidence

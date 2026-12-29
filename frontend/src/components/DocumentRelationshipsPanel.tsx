@@ -1700,6 +1700,7 @@ export default function DocumentRelationshipsPanel({
       </section>
       {comparisonDocument !== null ? <DocumentComparisonDialog documentId={document.id} otherId={comparisonDocument.id}
         otherPeriod={comparisonDocument.period} onClose={() => setComparisonDocument(null)}
+        onLinkChanged={async () => { await load(); onChanged?.(); }}
         onDeleted={async () => { await load(); onChanged?.(); }} /> : null}
 
       <section className="intake-relationship-section">

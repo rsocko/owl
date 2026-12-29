@@ -1,21 +1,23 @@
 import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import type { OcrAssessment } from '../../hooks/useOcrSummary';
-import { endpoints } from '../../lib/api';
+import { endpoints, type DocumentLink } from '../../lib/api';
 import { Button } from '../ui';
 import ComparisonReview from './ComparisonReview';
 import type { MetadataState, PageCountState } from './comparisonRows';
 import DeleteDocumentConfirmation from './DeleteDocumentConfirmation';
 import type { IntakeCore } from './documentDetailsModel';
 import DocumentPreviewPane from './DocumentPreviewPane';
-import PrimaryChoice, { type ComparisonPeriod } from './PrimaryChoice';
+import PrimaryRows, { usePrimaryChoice, type ComparisonPeriod } from './PrimaryChoice';
+import RelationshipRows from './RelationshipRows';
 import '../../styles/document-workspace-inbox.css';
 
-export default function DocumentComparisonDialog({ documentId, otherId, otherPeriod, currentLabel = 'Current', periodKey, suggestionIds = [], reviewableIds = [], candidates = [], contextLabel, period, onDismissSuggestion, onReviewPeriod, onPrimarySaved, onDeleted, onClose }: {
+export default function DocumentComparisonDialog({ documentId, otherId, otherPeriod, currentLabel = 'Current', otherLabel = 'Other', periodKey, suggestionIds = [], reviewableIds = [], candidates = [], contextLabel, period, onDismissSuggestion, onReviewPeriod, onPrimarySaved, onDeleted, review, onLinkChanged, onClose }: {
   documentId: number;
   otherId: number;
   otherPeriod?: string;
   currentLabel?: string;
+  otherLabel?: string;
   periodKey?: string;
   suggestionIds?: number[];
   reviewableIds?: number[];
@@ -28,6 +30,9 @@ export default function DocumentComparisonDialog({ documentId, otherId, otherPer
   onPrimarySaved?: () => void;
   /** Refreshes the opening page after a document is deleted. */
   onDeleted?: (id: number) => void | Promise<void>;
+  /** Set when opened from duplicate review. */
+  review?: { score: number; onReviewLater?: () => void; onDismiss?: () => void };
+  onLinkChanged?: (link: DocumentLink) => void;
   onClose: () => void;
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
@@ -50,6 +55,8 @@ export default function DocumentComparisonDialog({ documentId, otherId, otherPer
   const [settingsError, setSettingsError] = useState('');
   const [leftId, rightId] = pair;
   const allIds = [...new Set([documentId, otherId, ...candidates])];
+  const primaryChoice = usePrimaryChoice(period, allIds.filter((id) => !deleted.includes(id)), documentId, onPrimarySaved);
+  const primaryRows = period ? <PrimaryRows choice={primaryChoice} ids={pair} /> : null;
 
   useEffect(() => {
     const element = dialog.current;
@@ -185,7 +192,7 @@ export default function DocumentComparisonDialog({ documentId, otherId, otherPer
     }
   };
 
-  const heading = (id: number) => `${id === documentId ? currentLabel : 'Other'} · #${id}`;
+  const heading = (id: number) => `${id === documentId ? currentLabel : otherLabel} · #${id}`;
   const periodValue = (id: number) => {
     if (period) {
       return period.documentIds.includes(id)
@@ -201,7 +208,12 @@ export default function DocumentComparisonDialog({ documentId, otherId, otherPer
     <header className="document-comparison-header">
       <h2 id="document-comparison-title">Compare documents</h2>
       {contextLabel ? <span className="text-muted">{contextLabel}</span> : null}
-      <Button size="sm" aria-label="Close comparison" onClick={onClose}>Close</Button>
+      {review ? <strong className="document-comparison-score">{Math.round(review.score * 100)}% match</strong> : null}
+      <div className="document-comparison-header-actions">
+        {review?.onReviewLater ? <Button size="sm" onClick={review.onReviewLater}>Review later</Button> : null}
+        {review?.onDismiss ? <Button size="sm" onClick={review.onDismiss}>Dismiss</Button> : null}
+        <Button size="sm" aria-label="Close comparison" onClick={onClose}>Close</Button>
+      </div>
     </header>
     <div className="document-comparison-body">
     {actionMessage ? <p role="status">{actionMessage}</p> : null}
@@ -215,7 +227,14 @@ export default function DocumentComparisonDialog({ documentId, otherId, otherPer
         </Button>
         <Button size="sm" onClick={() => setKeptMissing((current) => [...current, id])}>Keep for now</Button>
       </div>)}
-    {pair.some((id) => deleted.includes(id)) ? null : <ComparisonReview key={`${leftId}:${rightId}`} ids={pair} headings={[heading(leftId), heading(rightId)]}
+    {pair.some((id) => deleted.includes(id)) ? primaryRows ? <section className="document-comparison-metadata" aria-label="Period primary">
+      <table><tbody>{primaryRows}</tbody></table>
+    </section> : null : <ComparisonReview key={`${leftId}:${rightId}`} ids={pair} headings={[heading(leftId), heading(rightId)]}
+      leadingRows={<>
+        <RelationshipRows ids={pair} metadata={metadata} preferredPrimaryId={period?.primaryId} review={Boolean(review)}
+          onChanged={onLinkChanged} onDelete={setConfirmingDelete} onClose={onClose} />
+        {primaryRows}
+      </>}
       metadata={metadata} pageCounts={pageCounts} scores={scores} periodValue={periodValue}
       autoAnalyze={autoAnalyze} settingsSaving={settingsSaving} settingsError={settingsError}
       onAutoAnalyzeChange={(enabled) => void changeAutoAnalyze(enabled)} onReload={retry} />}
@@ -269,7 +288,6 @@ export default function DocumentComparisonDialog({ documentId, otherId, otherPer
       })}
     </div>
     </div>
-    {period ? <PrimaryChoice period={period} candidates={allIds.filter((id) => !deleted.includes(id))} currentId={documentId} onSaved={onPrimarySaved} /> : null}
     {confirmingDelete !== null ? <DeleteDocumentConfirmation documentId={confirmingDelete}
       title={(() => {
         const state = metadata[confirmingDelete];

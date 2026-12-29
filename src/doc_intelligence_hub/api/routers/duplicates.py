@@ -62,6 +62,10 @@ from doc_intelligence_hub.modules.triage.database import (
 from doc_intelligence_hub.modules.triage.database import (
     init_db as init_triage_db,
 )
+from doc_intelligence_hub.modules.triage.document_links import (
+    get_document_link,
+    set_document_link,
+)
 from doc_intelligence_hub.modules.triage.duplicates import (
     get_document_metadata,
     merge_documents,
@@ -116,6 +120,18 @@ class ResolveRequest(BaseModel):
     relationship_type: str | None = Field(
         default=None,
         description="Typed relationship used when resolution is 'related'",
+    )
+
+
+class DocumentLinkRequest(BaseModel):
+    first_id: int = Field(..., gt=0)
+    second_id: int = Field(..., gt=0)
+    link_type: Literal["duplicate", "supersedes", "follows", "supports", "related", "none"]
+    source_document_id: int | None = Field(
+        default=None,
+        description=(
+            "Primary copy for 'duplicate'; otherwise the newer, follow-up, or supporting document"
+        ),
     )
 
 
@@ -1037,6 +1053,37 @@ async def _project_automatic_relationships(
         bool(projection["synced"]),
     )
     return projection
+
+
+@router.get("/link")
+async def get_link(first_id: int, second_id: int) -> dict[str, Any]:
+    """Get how two documents are currently linked."""
+    return get_document_link(first_id, second_id)
+
+
+@router.put("/link")
+async def put_link(request: Request, body: DocumentLinkRequest) -> dict[str, Any]:
+    """Set, change, or remove the single link between two documents."""
+    try:
+        result = set_document_link(
+            body.first_id, body.second_id, body.link_type, body.source_document_id
+        )
+    except RelationshipConflictError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    changed = result.pop("changed_relationships")
+    projection = await _project_automatic_relationships(
+        {
+            "relationship_ids": [
+                row["id"] for row in changed if row.get("paperless_projection_enabled", True)
+            ]
+        },
+        request,
+    )
+    if projection and not projection["synced"]:
+        result["projection_error"] = projection["error"]
+    return result
 
 
 @router.get("/{pair_id}")

@@ -278,6 +278,36 @@ def _relationship_rows() -> list[Any]:
         triage_db.close()
 
 
+def _confirmed_duplicates() -> list[tuple[int, int]]:
+    """Return (primary, copy) document ids for every confirmed duplicate."""
+    from doc_intelligence_hub.modules.triage.database import (
+        DocumentDuplicate,
+    )
+    from doc_intelligence_hub.modules.triage.database import (
+        get_session as get_triage_session,
+    )
+
+    triage_db = get_triage_session()
+    try:
+        pairs = (
+            triage_db.query(DocumentDuplicate)
+            .filter(
+                DocumentDuplicate.status.in_(("true_duplicate", "superseded")),
+                DocumentDuplicate.primary_doc_id.is_not(None),
+            )
+            .all()
+        )
+        return [
+            (
+                pair.primary_doc_id,
+                pair.doc_b_id if pair.doc_a_id == pair.primary_doc_id else pair.doc_a_id,
+            )
+            for pair in pairs
+        ]
+    finally:
+        triage_db.close()
+
+
 def _route_identity_conflict(db: Session, actions: list[Action], reason: str) -> None:
     from .lifecycle import route_action_to_review
 
@@ -327,6 +357,10 @@ def reconcile_relationship_obligations(
     for row in relationships:
         adjacency.setdefault(row.source_document_id, set()).add(row.target_document_id)
         adjacency.setdefault(row.target_document_id, set()).add(row.source_document_id)
+    duplicates = _confirmed_duplicates()
+    for primary_id, copy_id in duplicates:
+        adjacency.setdefault(primary_id, set()).add(copy_id)
+        adjacency.setdefault(copy_id, set()).add(primary_id)
 
     active_actions = (
         db.query(Action)
@@ -401,7 +435,19 @@ def reconcile_relationship_obligations(
         component_actions = [
             action for document_id in component for action in actions_by_document[document_id]
         ]
-        conflict = _identity_conflict(component_actions) if len(component) > 1 else None
+        copy_ids = {
+            copy_id
+            for primary_id, copy_id in duplicates
+            if primary_id in component and copy_id in component
+        }
+        # The user confirmed these are the same document, so extraction differences
+        # between the copies are not an identity conflict.
+        only_copies = len(component - copy_ids) == 1
+        conflict = (
+            _identity_conflict(component_actions)
+            if len(component) > 1 and not only_copies
+            else None
+        )
         if conflict:
             _route_identity_conflict(db, component_actions, conflict)
             continue
@@ -411,7 +457,7 @@ def reconcile_relationship_obligations(
             for row in relationships
             if row.source_document_id in component and row.target_document_id in component
         }
-        authoritative_candidates = component - outgoing_targets
+        authoritative_candidates = component - outgoing_targets - copy_ids
         authoritative_document_id = max(
             authoritative_candidates or component,
             key=lambda document_id: (
@@ -477,6 +523,7 @@ def reconcile_relationship_obligations(
             lifecycle_actions or component_actions,
             key=lambda action: (
                 {"completed": 0, "acknowledged": 1, "snoozed": 2}.get(action.status, 3),
+                action.document_id in copy_ids,
                 0 if action.id == obligation.primary_action_id else 1,
                 action.created_at or datetime.min,
                 action.id,
@@ -649,7 +696,7 @@ def reconcile_relationship_obligations(
 def reconcile_relationship_change(
     document_ids: set[int],
     *,
-    relationship_id: str,
+    relationship_id: str | None = None,
     event_type: str,
 ) -> int:
     """Reconcile a committed relationship change in the Action Queue database."""

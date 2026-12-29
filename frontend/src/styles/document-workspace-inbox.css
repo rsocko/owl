@@ -757,8 +757,9 @@
 .document-comparison-pane-head,
 .document-comparison-actions,
 .document-comparison-notice,
-.document-comparison-primary,
-.document-comparison-primary fieldset {
+.document-comparison-header-actions,
+.document-comparison-linkactions,
+.document-comparison-linkdone {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
@@ -766,7 +767,8 @@
 }
 
 .document-comparison-header { padding: .55rem 1rem; border-bottom: 1px solid var(--border); }
-.document-comparison-header > button { margin-left: auto; }
+.document-comparison-header-actions { margin-left: auto; }
+.document-comparison-score { color: var(--accent); }
 
 .document-comparison-header h2,
 .document-comparison-table-head h3,
@@ -793,12 +795,6 @@
 .document-comparison-table-head { padding: .4rem .75rem; }
 .document-comparison-metadata > [role="status"],
 .document-comparison-metadata > [role="alert"] { margin: 0; padding: .4rem .75rem; }
-.document-comparison-primary {
-  max-height: 30vh;
-  overflow: auto;
-  padding: .5rem 1rem;
-  border-top: 1px solid var(--border);
-}
 
 .document-comparison-verdict > p,
 .document-comparison-why { flex-basis: 100%; }
@@ -945,9 +941,14 @@
 }
 .document-comparison-metadata thead th { padding-block: .25rem; color: var(--text-muted); font-size: .75rem; }
 .document-comparison-metadata th:first-child { width: 9.5rem; }
-.document-comparison-metadata th:last-child { width: 7.5rem; }
+.document-comparison-metadata th:last-child { width: 11rem; }
 
 .document-comparison-metadata tr.differs td { background: var(--warning-bg); }
+.document-comparison-metadata tr.document-comparison-linkrow > * { background: var(--accent-bg); }
+.document-comparison-metadata tr.document-comparison-linkrow > th,
+.document-comparison-metadata tr.document-comparison-linkrow > td { padding-block: .3rem; }
+.document-comparison-linkrow select { width: 100%; }
+.document-comparison-linknote p { margin: .25rem 0 0; }
 
 .document-comparison-legend { margin-left: auto; }
 .document-comparison-legend .document-comparison-tag { margin: 0; }
@@ -975,12 +976,6 @@
   padding: .5rem .75rem;
   background: var(--accent-bg);
 }
-
-.document-comparison-primary fieldset { margin: 0; padding: 0; border: 0; }
-.document-comparison-primary legend { float: left; margin-right: .5rem; font-weight: 600; }
-.document-comparison-primary > button { margin-left: auto; }
-.document-comparison-primary > p,
-.document-comparison-primary > .document-comparison-conflict { flex-basis: 100%; }
 
 @media (max-width: 640px) {
   .document-comparison-previews { grid-template-columns: 1fr; grid-template-rows: none; row-gap: .75rem; }

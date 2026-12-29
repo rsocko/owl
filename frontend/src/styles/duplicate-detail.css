@@ -34,11 +34,15 @@
   color: var(--text-muted, #6b7280);
 }
 
-/* Side-by-side comparison */
+/* Side-by-side comparison, with Compare on the same row when there is room */
 .duplicate-comparison {
   display: grid;
-  grid-template-columns: 1fr 1fr;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto;
   gap: 1rem;
+}
+
+.duplicate-compare {
+  align-self: center;
 }
 
 .duplicate-doc-card {
@@ -102,63 +106,6 @@
   color: var(--red-600, #dc2626);
 }
 
-/* Similarity breakdown */
-.duplicate-breakdown {
-  display: flex;
-  flex-direction: column;
-  gap: 0.25rem;
-}
-
-.duplicate-breakdown .confidence-row {
-  font-size: 0.85rem;
-}
-
-/* Primary selector (radio buttons) */
-.duplicate-primary-selector {
-  display: flex;
-  gap: 1rem;
-  padding: 0.5rem 0;
-}
-
-.duplicate-primary-option {
-  display: flex;
-  align-items: center;
-  gap: 0.5rem;
-  padding: 0.5rem 1rem;
-  border: 2px solid var(--border, #e0e0e0);
-  border-radius: 6px;
-  cursor: pointer;
-  transition: border-color 0.15s, background 0.15s;
-  font-size: 0.85rem;
-  flex: 1;
-}
-
-.duplicate-primary-option:hover {
-  border-color: var(--blue-400, #60a5fa);
-  background: var(--blue-50, #eff6ff);
-}
-
-.duplicate-primary-option.selected {
-  border-color: var(--blue-500, #3b82f6);
-  background: var(--blue-50, #eff6ff);
-}
-
-.duplicate-primary-option input[type="radio"] {
-  accent-color: var(--blue-500, #3b82f6);
-}
-
-/* Resolution action buttons */
-.duplicate-actions {
-  display: flex;
-  gap: 0.75rem;
-  padding-top: 0.5rem;
-}
-
-.duplicate-actions .btn {
-  flex: 1;
-  text-align: center;
-}
-
 .duplicate-resolution-hint {
   font-size: 0.8rem;
   color: var(--text-muted, #6b7280);
@@ -169,9 +116,5 @@
 @media (max-width: 768px) {
   .duplicate-comparison {
     grid-template-columns: 1fr;
-  }
-
-  .duplicate-actions {
-    flex-direction: column;
   }
 }

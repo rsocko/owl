@@ -8,6 +8,7 @@ const { core, settings, saveSettings, checksums, analyze, pageCount, saved, save
   saved: vi.fn(), saveValues: vi.fn(), assess: vi.fn(), confirm: vi.fn(), recognition: vi.fn(),
   impact: vi.fn(), remove: vi.fn(), cleanUp: vi.fn(),
 }));
+const { linkGet, linkSet } = vi.hoisted(() => ({ linkGet: vi.fn(), linkSet: vi.fn() }));
 vi.mock('../../lib/api', () => ({
   endpoints: {
     intake: { documentCore: core },
@@ -18,6 +19,7 @@ vi.mock('../../lib/api', () => ({
     duplicates: {
       comparisonSettings: settings, saveComparisonSettings: saveSettings, compareChecksums: checksums, analyzeComparison: analyze,
       comparisonPageCount: pageCount, savedComparison: saved, saveComparisonValues: saveValues,
+      link: linkGet, setLink: linkSet,
     },
     ocrQuality: { assessDocument: assess },
     coverage: { recognitionWithDocumentDate: recognition, confirmPeriod: confirm },
@@ -49,11 +51,53 @@ beforeEach(() => {
   impact.mockReset().mockResolvedValue({ series: [], periods: [] });
   remove.mockReset().mockResolvedValue({});
   cleanUp.mockReset().mockResolvedValue({});
+  linkGet.mockReset().mockResolvedValue({ link_type: 'none', source_document_id: null, pair: null });
+  linkSet.mockReset().mockImplementation(({ link_type, source_document_id }: { link_type: string; source_document_id?: number }) =>
+    Promise.resolve({ link_type, source_document_id: source_document_id ?? null, pair: null }));
   vi.stubGlobal('fetch', vi.fn().mockImplementation(() => Promise.resolve(
     new Response('%PDF-1.4', { headers: { 'content-type': 'application/pdf' } }),
   )));
   Object.defineProperty(URL, 'createObjectURL', { configurable: true, value: vi.fn().mockReturnValue('blob:preview') });
   Object.defineProperty(URL, 'revokeObjectURL', { configurable: true, value: vi.fn() });
+});
+
+it('adds nothing until a relationship is chosen, then saves it in the chosen direction', async () => {
+  const changed = vi.fn();
+  render(<DocumentComparisonDialog documentId={1} otherId={2} onLinkChanged={changed} onClose={() => {}} />);
+  const picker = await screen.findByRole('combobox', { name: 'Relationship' });
+  await screen.findByText('$96.42');
+  expect(picker).toHaveValue('none');
+  expect(screen.queryByRole('button', { name: /Save link|Mark duplicate|Remove link/ })).not.toBeInTheDocument();
+  fireEvent.change(picker, { target: { value: 'follows' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Swap direction' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Save link' }));
+  await waitFor(() => expect(linkSet).toHaveBeenCalledWith({ first_id: 1, second_id: 2, link_type: 'follows', source_document_id: 2 }));
+  expect(await screen.findByText(/Link saved/)).toBeInTheDocument();
+  expect(changed).toHaveBeenCalled();
+});
+
+it('suggests a duplicate in review and offers to delete the copy once marked', async () => {
+  linkGet.mockResolvedValue({ link_type: 'none', source_document_id: null, pair: { id: 'p', status: 'pending', similarity_score: 0.9 } });
+  render(<DocumentComparisonDialog documentId={1} otherId={2} review={{ score: 0.9 }} onClose={() => {}} />);
+  expect(screen.getByText('90% match')).toBeInTheDocument();
+  expect(await screen.findByRole('combobox', { name: 'Relationship' })).toHaveValue('duplicate');
+  await screen.findByText('$96.42');
+  expect(linkSet).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole('button', { name: 'Mark duplicate' }));
+  expect(await screen.findByText('✓ #1 is the primary copy. #2 is still in Paperless.')).toBeInTheDocument();
+  expect(screen.getByRole('button', { name: 'Delete #2…' })).toBeInTheDocument();
+});
+
+it('closes the review when the pair is recorded as not related', async () => {
+  linkGet.mockResolvedValue({ link_type: 'none', source_document_id: null, pair: { id: 'p', status: 'pending', similarity_score: 0.9 } });
+  const close = vi.fn();
+  render(<DocumentComparisonDialog documentId={1} otherId={2} review={{ score: 0.9 }} onClose={close} />);
+  const picker = await screen.findByRole('combobox', { name: 'Relationship' });
+  await screen.findByText('$96.42');
+  fireEvent.change(picker, { target: { value: 'none' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Close as not related' }));
+  await waitFor(() => expect(close).toHaveBeenCalled());
+  expect(linkSet).toHaveBeenCalledWith({ first_id: 1, second_id: 2, link_type: 'none' });
 });
 
 it('renders outside the opening page so its form styles cannot reach the controls', () => {

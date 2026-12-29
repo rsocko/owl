@@ -2,18 +2,29 @@ import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import DuplicateDetail from './DuplicateDetail';
 
-const { getMock, resolveMock } = vi.hoisted(() => ({
+const { getMock, linkMock } = vi.hoisted(() => ({
   getMock: vi.fn(),
-  resolveMock: vi.fn(),
+  linkMock: vi.fn(),
 }));
 
 vi.mock('../lib/api', () => ({
   endpoints: {
     duplicates: {
       get: getMock,
-      resolve: resolveMock,
+      link: linkMock,
     },
   },
+}));
+
+vi.mock('../components/document-workspace/DocumentComparisonDialog', () => ({
+  default: ({ documentId, otherId, review, onLinkChanged, onClose }: {
+    documentId: number; otherId: number; review?: { score: number };
+    onLinkChanged: () => void; onClose: () => void;
+  }) => <div role="dialog">
+    Comparing {documentId} and {otherId} at {review?.score}
+    <button type="button" onClick={onLinkChanged}>save link</button>
+    <button type="button" onClick={onClose}>close</button>
+  </div>,
 }));
 
 const pair = {
@@ -34,63 +45,35 @@ const pair = {
 };
 
 beforeEach(() => {
-  getMock.mockReset();
-  resolveMock.mockReset();
-  getMock.mockResolvedValue(pair);
-  resolveMock.mockResolvedValue({
-    duplicate: { ...pair, status: 'not_duplicate', resolved_at: '2026-08-22T00:00:00Z' },
-    relationship: {
-      relationship_type: 'follows',
-      priority_adjustment: 12,
-      priority_explanation: 'Priority +12: second notice',
-    },
-    projection: { synced: true, error: null },
-  });
+  getMock.mockReset().mockResolvedValue(pair);
+  linkMock.mockReset().mockResolvedValue({ link_type: 'follows', source_document_id: 20, pair: null });
 });
 
-describe('DuplicateDetail related-document resolution', () => {
-  it('keeps both documents and creates a typed relationship', async () => {
-    render(<DuplicateDetail pairId="pair-1" />);
+describe('DuplicateDetail', () => {
+  it('keeps both documents\' details and decides in the comparison view', async () => {
+    const resolved = vi.fn();
+    render(<DuplicateDetail pairId="pair-1" onResolved={resolved} />);
 
-    fireEvent.click(await screen.findByRole('button', { name: /Keep Both and Link/i }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Compare' }));
+    expect(screen.getAllByText('Provider')).toHaveLength(2);
+    expect(screen.queryByRole('button', { name: /True Duplicate/i })).not.toBeInTheDocument();
+    expect(screen.getByRole('dialog')).toHaveTextContent('Comparing 10 and 20 at 0.9');
 
-    await waitFor(() => {
-      expect(resolveMock).toHaveBeenCalledWith('pair-1', {
-        resolution: 'related',
-        primary_doc_id: 10,
-        relationship_type: 'follows',
-      });
-    });
-    expect(await screen.findByText(/Linked as/)).toBeTruthy();
-    expect(screen.getByText(/Priority \+12: second notice/)).toBeTruthy();
+    getMock.mockResolvedValue({ ...pair, status: 'not_duplicate' });
+    fireEvent.click(screen.getByRole('button', { name: 'save link' }));
+    // The queue must not reload under the open comparison.
+    expect(resolved).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: 'close' }));
+    await waitFor(() => expect(resolved).toHaveBeenCalledOnce());
+    expect(await screen.findByText('Follow-up notice')).toBeInTheDocument();
   });
 
-  it('maps a supersedes proposal to the available later notice choice', async () => {
-    getMock.mockResolvedValue({
-      ...pair,
-      relationship_proposal: {
-        source_document_id: 20,
-        target_document_id: 10,
-        relationship_type: 'supersedes',
-        confidence: 0.9,
-        reason_codes: ['explicit_supersession'],
-        priority_adjustment: 8,
-        priority_explanation: 'Priority +8: explicit supersession',
-        auto_create: false,
-      },
-    });
-    render(<DuplicateDetail pairId="pair-1" />);
-
-    const picker = await screen.findByRole('combobox');
-    expect(picker).toHaveValue('follows');
-    expect(screen.queryByRole('option', { name: /supersedes/i })).not.toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: /Keep Both and Link/i }));
-
-    await waitFor(() => {
-      expect(resolveMock).toHaveBeenCalledWith(
-        'pair-1',
-        expect.objectContaining({ primary_doc_id: 20, relationship_type: 'follows' }),
-      );
-    });
+  it('does not reload the queue when nothing was decided', async () => {
+    const resolved = vi.fn();
+    render(<DuplicateDetail pairId="pair-1" onResolved={resolved} />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Compare' }));
+    fireEvent.click(screen.getByRole('button', { name: 'close' }));
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    expect(resolved).not.toHaveBeenCalled();
   });
 });

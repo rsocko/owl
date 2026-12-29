@@ -73,6 +73,17 @@ export class ApiError extends Error {
 
 }
 
+export type LinkType = 'duplicate' | 'supersedes' | 'follows' | 'supports' | 'related' | 'none';
+
+export interface DocumentLink {
+  link_type: LinkType;
+  /** Primary copy for a duplicate; otherwise the newer, follow-up, or supporting document. */
+  source_document_id: number | null;
+  pair: { id: string; status: string; similarity_score: number } | null;
+  /** Set when the link was saved but Paperless could not be updated. */
+  projection_error?: string | null;
+}
+
 export type ComparisonSaveField = 'account_identifier' | 'invoice_number' | 'document_amount' | 'document_due_date' | 'document_date';
 
 export interface ComparisonPageValues {
@@ -879,6 +890,10 @@ export const endpoints = {
     paperlessSync: () => api.post('/api/triage/paperless-sync'),
   },
   duplicates: {
+    link: (first: number, second: number) =>
+      api.get<DocumentLink>(`/api/duplicates/link?first_id=${first}&second_id=${second}`),
+    setLink: (body: { first_id: number; second_id: number; link_type: LinkType; source_document_id?: number }) =>
+      api.put<DocumentLink>('/api/duplicates/link', body),
     comparisonSettings: () => api.get<{ auto_analyze: boolean }>('/api/duplicates/comparison/settings'),
     saveComparisonSettings: (auto_analyze: boolean) => api.put<{ auto_analyze: boolean }>('/api/duplicates/comparison/settings', { auto_analyze }),
     compareChecksums: (first: number, second: number) => api.get<{ status: 'same' | 'different' | 'unavailable' }>(`/api/duplicates/comparison/checksum?first_id=${first}&second_id=${second}`),

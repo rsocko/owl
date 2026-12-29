@@ -1,8 +1,10 @@
-import { useCallback, useEffect, useState } from 'react';
-import { Badge, Button, Card, ConfidenceBar, SkeletonLoader } from '../components/ui';
-import { endpoints } from '../lib/api';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { Badge, Button, Card, SkeletonLoader } from '../components/ui';
+import { endpoints, type LinkType } from '../lib/api';
 import type { DocumentSummaryModel } from '../lib/api';
 import DocumentSummary from '../components/DocumentSummary';
+import DocumentComparisonDialog from '../components/document-workspace/DocumentComparisonDialog';
+import { LINK_LABELS } from '../components/document-workspace/relationshipSuggestion';
 import '../styles/duplicate-detail.css';
 
 // ------------------------------------------------------------------
@@ -46,42 +48,20 @@ interface DuplicatePairDetail {
   } | null;
 }
 
-interface RelatedResolutionResponse {
-  duplicate: DuplicatePairDetail;
-  relationship: {
-    relationship_type: string;
-    priority_adjustment: number;
-    priority_explanation: string;
-  };
-  projection: { synced: boolean; error: string | null };
-}
-
 interface DuplicateDetailProps {
   pairId: string;
   onResolved?: () => void;
+  onReviewLater?: () => void;
+  onDismiss?: () => void;
 }
 
-// ------------------------------------------------------------------
-// Signal labels for breakdown display
-// ------------------------------------------------------------------
-
-const SIGNAL_LABELS: Record<string, string> = {
-  invoice_number: 'Invoice / Claim #',
-  amount: 'Amount',
-  date_of_service: 'Date of Service',
-  provider: 'Provider',
-  title: 'Title Similarity',
-  content_hash: 'Content Hash',
-};
-
-const SIGNAL_WEIGHTS: Record<string, number> = {
-  invoice_number: 40,
-  amount: 20,
-  date_of_service: 15,
-  provider: 10,
-  title: 10,
-  content_hash: 5,
-};
+const COMPARISON_FIELDS = [
+  { key: 'title', label: 'Title' },
+  { key: 'provider', label: 'Provider', altKey: 'provider_name' },
+  { key: 'amount', label: 'Amount' },
+  { key: 'date_of_service', label: 'Date of Service' },
+  { key: 'invoice_number', label: 'Invoice / Claim #', altKey: 'claim_number' },
+];
 
 // ------------------------------------------------------------------
 // Helpers
@@ -108,32 +88,26 @@ function fieldsMatch(a: unknown, b: unknown): boolean | null {
 // Component
 // ------------------------------------------------------------------
 
-export default function DuplicateDetail({ pairId, onResolved }: DuplicateDetailProps) {
+export default function DuplicateDetail({ pairId, onResolved, onReviewLater, onDismiss }: DuplicateDetailProps) {
   const [pair, setPair] = useState<DuplicatePairDetail | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
-  const [resolveError, setResolveError] = useState<string | null>(null);
-  const [primaryDocId, setPrimaryDocId] = useState<number | null>(null);
-  const [busy, setBusy] = useState<string | null>(null);
-  const [resolved, setResolved] = useState(false);
-  const [relationshipType, setRelationshipType] = useState('follows');
-  const [relationshipResult, setRelationshipResult] = useState<RelatedResolutionResponse | null>(null);
+  const [comparing, setComparing] = useState(false);
+  const [linkedAs, setLinkedAs] = useState<LinkType | null>(null);
+  // The queue reloads only once the comparison closes, so it can't unmount under the user.
+  const changed = useRef(false);
 
   const loadPair = useCallback(async () => {
     setLoading(true);
     setError(null);
+    setLinkedAs(null);
     try {
       const data = await endpoints.duplicates.get(pairId) as DuplicatePairDetail;
       setPair(data);
-      // Default primary to doc_a
-      if (data.primary_doc_id) {
-        setPrimaryDocId(data.primary_doc_id);
-      } else if (data.relationship_proposal) {
-        setPrimaryDocId(data.relationship_proposal.source_document_id);
-        setRelationshipType(data.relationship_proposal.relationship_type === 'supersedes'
-          ? 'follows' : data.relationship_proposal.relationship_type);
-      } else {
-        setPrimaryDocId(data.doc_a_id);
+      if (data.status === 'not_duplicate') {
+        // The link lookup is supplementary; the resolved status still shows without it.
+        const link = await endpoints.duplicates.link(data.doc_a_id, data.doc_b_id).catch(() => null);
+        if (link && link.link_type !== 'none') setLinkedAs(link.link_type);
       }
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to load duplicate pair.');
@@ -144,42 +118,16 @@ export default function DuplicateDetail({ pairId, onResolved }: DuplicateDetailP
 
   useEffect(() => {
     void loadPair();
-    setResolved(false);
+    setComparing(false);
+    changed.current = false;
   }, [loadPair]);
 
-  const handleResolve = async (resolution: string) => {
-    if (!pair) return;
-    setBusy(resolution);
-    setResolveError(null);
-    try {
-      const result = await endpoints.duplicates.resolve(pair.id, {
-        resolution,
-        primary_doc_id: resolution !== 'not_duplicate' ? (primaryDocId ?? undefined) : undefined,
-        relationship_type: resolution === 'related' ? relationshipType : undefined,
-      });
-      if (resolution === 'related') {
-        const related = result as RelatedResolutionResponse;
-        setRelationshipResult(related);
-        setPair({
-          ...related.duplicate,
-          doc_a_summary: related.duplicate.doc_a_summary ?? pair.doc_a_summary,
-          doc_b_summary: related.duplicate.doc_b_summary ?? pair.doc_b_summary,
-        });
-      } else {
-        const updated = result as DuplicatePairDetail;
-        setPair({
-          ...updated,
-          doc_a_summary: updated.doc_a_summary ?? pair.doc_a_summary,
-          doc_b_summary: updated.doc_b_summary ?? pair.doc_b_summary,
-        });
-      }
-      setResolved(true);
-      onResolved?.();
-    } catch (err) {
-      setResolveError(err instanceof Error ? err.message : 'Resolution failed.');
-    } finally {
-      setBusy(null);
-    }
+  const closeComparison = () => {
+    setComparing(false);
+    if (!changed.current) return;
+    changed.current = false;
+    void loadPair();
+    onResolved?.();
   };
 
   // Loading state
@@ -187,19 +135,11 @@ export default function DuplicateDetail({ pairId, onResolved }: DuplicateDetailP
   if (error) return <div className="text-muted">Error: {error}</div>;
   if (!pair) return <div className="text-muted">Duplicate pair not found.</div>;
 
-  const metaA = pair.doc_a_metadata || {};
-  const metaB = pair.doc_b_metadata || {};
+  const metaA = (pair.doc_a_metadata || {}) as Record<string, unknown>;
+  const metaB = (pair.doc_b_metadata || {}) as Record<string, unknown>;
   const scorePct = Math.round(pair.similarity_score * 100);
   const tone = scoreTone(pair.similarity_score);
-  const isResolved = pair.status !== 'pending' || resolved;
-
-  const comparisonFields = [
-    { key: 'title', label: 'Title' },
-    { key: 'provider', label: 'Provider', altKey: 'provider_name' },
-    { key: 'amount', label: 'Amount' },
-    { key: 'date_of_service', label: 'Date of Service' },
-    { key: 'invoice_number', label: 'Invoice / Claim #', altKey: 'claim_number' },
-  ];
+  const isResolved = pair.status !== 'pending';
 
   return (
     <div className="duplicate-detail">
@@ -224,76 +164,44 @@ export default function DuplicateDetail({ pairId, onResolved }: DuplicateDetailP
       {/* Side-by-side comparison */}
       <Card title="Document Comparison">
         <div className="duplicate-comparison">
-          {/* Document A */}
-          <div className={`duplicate-doc-card${primaryDocId === pair.doc_a_id ? ' primary' : ''}`}>
-            <div className="duplicate-doc-card-header">
-              <div className="doc-label">
-                📄 Document A <Badge tone="muted">#{pair.doc_a_id}</Badge>
-              </div>
-              {primaryDocId === pair.doc_a_id && <Badge tone="info">Primary</Badge>}
-            </div>
-            <div className="duplicate-doc-card-body">
-              <DocumentSummary summary={pair.doc_a_summary} density="review" />
-              {comparisonFields.map(({ key, label, altKey }) => {
-                const val = (metaA as Record<string, unknown>)[key] ?? (altKey ? (metaA as Record<string, unknown>)[altKey] : undefined);
-                const otherVal = (metaB as Record<string, unknown>)[key] ?? (altKey ? (metaB as Record<string, unknown>)[altKey] : undefined);
-                const match = fieldsMatch(val, otherVal);
-                return (
-                  <div key={key} className="duplicate-field-row">
-                    <span className="duplicate-field-label">{label}</span>
-                    <span className={`duplicate-field-value${match === true ? ' match' : match === false ? ' mismatch' : ''}`}>
-                      {formatFieldValue(val)}
-                    </span>
+          {([
+            ['Document A', pair.doc_a_id, pair.doc_a_summary, metaA, metaB],
+            ['Document B', pair.doc_b_id, pair.doc_b_summary, metaB, metaA],
+          ] as const).map(([label, docId, summary, meta, other]) => {
+            const isPrimary = isResolved && pair.primary_doc_id === docId;
+            return (
+              <div key={docId} className={`duplicate-doc-card${isPrimary ? ' primary' : ''}`}>
+                <div className="duplicate-doc-card-header">
+                  <div className="doc-label">
+                    📄 {label} <Badge tone="muted">#{docId}</Badge>
                   </div>
-                );
-              })}
-            </div>
-          </div>
-
-          {/* Document B */}
-          <div className={`duplicate-doc-card${primaryDocId === pair.doc_b_id ? ' primary' : ''}`}>
-            <div className="duplicate-doc-card-header">
-              <div className="doc-label">
-                📄 Document B <Badge tone="muted">#{pair.doc_b_id}</Badge>
+                  {isPrimary && <Badge tone="info">Primary</Badge>}
+                </div>
+                <div className="duplicate-doc-card-body">
+                  <DocumentSummary summary={summary} density="review" />
+                  {COMPARISON_FIELDS.map(({ key, label: fieldLabel, altKey }) => {
+                    const val = meta[key] ?? (altKey ? meta[altKey] : undefined);
+                    const match = fieldsMatch(val, other[key] ?? (altKey ? other[altKey] : undefined));
+                    return (
+                      <div key={key} className="duplicate-field-row">
+                        <span className="duplicate-field-label">{fieldLabel}</span>
+                        <span className={`duplicate-field-value${match === true ? ' match' : match === false ? ' mismatch' : ''}`}>
+                          {formatFieldValue(val)}
+                        </span>
+                      </div>
+                    );
+                  })}
+                </div>
               </div>
-              {primaryDocId === pair.doc_b_id && <Badge tone="info">Primary</Badge>}
-            </div>
-            <div className="duplicate-doc-card-body">
-              <DocumentSummary summary={pair.doc_b_summary} density="review" />
-              {comparisonFields.map(({ key, label, altKey }) => {
-                const val = (metaB as Record<string, unknown>)[key] ?? (altKey ? (metaB as Record<string, unknown>)[altKey] : undefined);
-                const otherVal = (metaA as Record<string, unknown>)[key] ?? (altKey ? (metaA as Record<string, unknown>)[altKey] : undefined);
-                const match = fieldsMatch(val, otherVal);
-                return (
-                  <div key={key} className="duplicate-field-row">
-                    <span className="duplicate-field-label">{label}</span>
-                    <span className={`duplicate-field-value${match === true ? ' match' : match === false ? ' mismatch' : ''}`}>
-                      {formatFieldValue(val)}
-                    </span>
-                  </div>
-                );
-              })}
-            </div>
+            );
+          })}
+          <div className="duplicate-compare">
+            <Button variant="primary" onClick={() => setComparing(true)}>
+              Compare
+            </Button>
           </div>
         </div>
       </Card>
-
-      {/* Similarity breakdown */}
-      {pair.breakdown && (
-        <Card title="Similarity Breakdown by Signal">
-          <div className="duplicate-breakdown">
-            {Object.entries(pair.breakdown)
-              .sort(([a], [b]) => (SIGNAL_WEIGHTS[b] ?? 0) - (SIGNAL_WEIGHTS[a] ?? 0))
-              .map(([signal, score]) => (
-                <ConfidenceBar
-                  key={signal}
-                  label={`${SIGNAL_LABELS[signal] || signal} (${SIGNAL_WEIGHTS[signal] || 0}%)`}
-                  pct={Math.round(score * 100)}
-                />
-              ))}
-          </div>
-        </Card>
-      )}
 
       {pair.relationship_proposal && !isResolved && (
         <Card title="Related-document proposal">
@@ -308,117 +216,35 @@ export default function DuplicateDetail({ pairId, onResolved }: DuplicateDetailP
         </Card>
       )}
 
-      {/* Primary document selector + actions (only when pending) */}
-      {!isResolved && (
-        <Card title="Resolution">
-          <div>
-            <div style={{ fontWeight: 600, marginBottom: '0.5rem', fontSize: '0.85rem' }}>
-              Select primary or current document:
-            </div>
-            <label style={{ display: 'grid', gap: '0.35rem', marginTop: '0.75rem', maxWidth: 280 }}>
-              <span style={{ fontWeight: 600, fontSize: '0.85rem' }}>If keeping both, link as</span>
-              <select
-                value={relationshipType}
-                onChange={(event) => setRelationshipType(event.target.value)}
-              >
-                <option value="follows">Follows (later notice)</option>
-                <option value="supports">Supports (additional evidence)</option>
-                <option value="same_sequence">Same sequence</option>
-              </select>
-            </label>
-            <div className="duplicate-primary-selector">
-              <label
-                className={`duplicate-primary-option${primaryDocId === pair.doc_a_id ? ' selected' : ''}`}
-              >
-                <input
-                  type="radio"
-                  name="primary-doc"
-                  checked={primaryDocId === pair.doc_a_id}
-                  onChange={() => setPrimaryDocId(pair.doc_a_id)}
-                />
-                <DocumentSummary summary={pair.doc_a_summary} />
-              </label>
-              <label
-                className={`duplicate-primary-option${primaryDocId === pair.doc_b_id ? ' selected' : ''}`}
-              >
-                <input
-                  type="radio"
-                  name="primary-doc"
-                  checked={primaryDocId === pair.doc_b_id}
-                  onChange={() => setPrimaryDocId(pair.doc_b_id)}
-                />
-                <DocumentSummary summary={pair.doc_b_summary} />
-              </label>
-            </div>
-          </div>
-
-          <div className="duplicate-resolution-hint">
-            <strong>True duplicate</strong> — Same content, different scan. Merges and archives the other.
-            <br />
-            <strong>Superseded</strong> — Updated balance or payment applied. Marks old as superseded.
-            <br />
-            <strong>Keep both and link</strong> — Preserves both documents and records their typed relationship.
-            <br />
-            <strong>Not duplicate</strong> — Unrelated documents. Keeps both without a link.
-          </div>
-
-          {resolveError && (
-            <div style={{ color: 'var(--red-600, #dc2626)', fontSize: '0.85rem', padding: '0.5rem 0' }}>
-              ⚠ {resolveError}
-            </div>
-          )}
-
-          <div className="duplicate-actions">
-            <Button
-              variant="danger"
-              onClick={() => void handleResolve('true_duplicate')}
-              disabled={busy !== null || !primaryDocId}
-            >
-              {busy === 'true_duplicate' ? 'Merging…' : '🔗 True Duplicate'}
-            </Button>
-            <Button
-              variant="danger"
-              onClick={() => void handleResolve('superseded')}
-              disabled={busy !== null || !primaryDocId}
-            >
-              {busy === 'superseded' ? 'Resolving…' : '📋 Superseded'}
-            </Button>
-            <Button
-              onClick={() => void handleResolve('related')}
-              disabled={busy !== null || !primaryDocId}
-            >
-              {busy === 'related' ? 'Linking…' : '🔗 Keep Both and Link'}
-            </Button>
-            <Button
-              onClick={() => void handleResolve('not_duplicate')}
-              disabled={busy !== null}
-            >
-              {busy === 'not_duplicate' ? 'Resolving…' : '✅ Not Duplicate'}
-            </Button>
-          </div>
-        </Card>
-      )}
-
       {/* Resolved state */}
       {isResolved && (
         <Card title="Resolution">
           <div style={{ textAlign: 'center', padding: '1rem', color: 'var(--text-muted)' }}>
-            ✓ Resolved as <strong>{pair.status.replace(/_/g, ' ')}</strong>
-            {pair.primary_doc_id && <> — Primary: Doc #{pair.primary_doc_id}</>}
-            {relationshipResult && (
-              <>
-                <br />
-                Linked as <strong>{relationshipResult.relationship.relationship_type}</strong>.
-                {relationshipResult.relationship.priority_adjustment > 0 && (
-                  <> {relationshipResult.relationship.priority_explanation}.</>
-                )}
-                {!relationshipResult.projection.synced && (
-                  <> OWL saved the link, but Paperless projection needs retry: {relationshipResult.projection.error}.</>
-                )}
-              </>
+            {linkedAs ? (
+              <>✓ Linked as <strong>{LINK_LABELS[linkedAs]}</strong></>
+            ) : (
+              <>✓ Resolved as <strong>{pair.status.replace(/_/g, ' ')}</strong></>
             )}
+            {pair.primary_doc_id && <> — Primary: Doc #{pair.primary_doc_id}</>}
           </div>
         </Card>
+      )}
+
+      {comparing && (
+        <DocumentComparisonDialog
+          documentId={pair.doc_a_id}
+          otherId={pair.doc_b_id}
+          currentLabel="Document A"
+          otherLabel="Document B"
+          review={{
+            score: pair.similarity_score,
+            onReviewLater: !isResolved && onReviewLater ? () => { setComparing(false); onReviewLater(); } : undefined,
+            onDismiss: !isResolved && onDismiss ? () => { setComparing(false); onDismiss(); } : undefined,
+          }}
+          onLinkChanged={() => { changed.current = true; }}
+          onDeleted={() => { changed.current = true; }}
+          onClose={closeComparison}
+        />
       )}
     </div>
   );

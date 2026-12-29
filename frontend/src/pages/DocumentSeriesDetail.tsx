@@ -1995,6 +1995,10 @@ export default function DocumentSeriesDetail() {
           memberIds: series.document_ids,
         } : undefined}
         onPrimarySaved={() => setPeriodRevision((value) => value + 1)}
+        onLinkChanged={async () => {
+          await load();
+          setPeriodRevision((value) => value + 1);
+        }}
         onDeleted={async () => {
           await load();
           setPeriodRevision((value) => value + 1);
