@@ -1,5 +1,5 @@
 import { CalendarDays, Landmark, ReceiptText, Settings2 } from 'lucide-react';
-import { useEffect, useMemo, useRef, useState, type MouseEvent } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type MouseEvent } from 'react';
 import { Link, useParams, useSearchParams } from 'react-router-dom';
 import { SourceDocumentInspector, SourceDocumentList } from '../components/SourceDocumentEvidence';
 import CorrespondentAnalysis from '../components/CorrespondentAnalysis';
@@ -94,6 +94,8 @@ export default function CorrespondentWorkspace() {
   const [params] = useSearchParams();
   const sourceId = Number(correspondentId);
   const { data, error, coverageError, coverageLoading, loading, retry, replaceSource } = useCorrespondentData();
+  const attemptedSourceSyncs = useRef(new Set<number>());
+  const [sourceSyncState, setSourceSyncState] = useState<{ sourceId: number; status: 'syncing' | 'synced' | 'failed'; error?: string } | null>(null);
   const [documents, setDocuments] = useState<SourceDocument[]>([]);
   const [documentsSourceId, setDocumentsSourceId] = useState<number | null>(null);
   const [documentsLoading, setDocumentsLoading] = useState(true);
@@ -120,6 +122,26 @@ export default function CorrespondentWorkspace() {
   const [suggestionRequest, setSuggestionRequest] = useState<{ sourceId: number; suggestion: SeriesAnalysisResult['suggestions'][number] } | null>(null);
   const source = data?.sources.find((item) => item.correspondent_id === sourceId);
   const loadedSourceId = source?.correspondent_id;
+  const syncMissingSource = useCallback(async (id: number) => {
+    attemptedSourceSyncs.current.add(id);
+    setSourceSyncState({ sourceId: id, status: 'syncing' });
+    try {
+      await endpoints.documentSources.sync();
+      setSourceSyncState({ sourceId: id, status: 'synced' });
+      retry();
+    } catch (reason) {
+      setSourceSyncState({
+        sourceId: id,
+        status: 'failed',
+        error: reason instanceof Error ? reason.message : 'Unknown error.',
+      });
+    }
+  }, [retry]);
+  useEffect(() => {
+    if (loading || error || !data || source || !Number.isInteger(sourceId) || sourceId <= 0
+      || attemptedSourceSyncs.current.has(sourceId)) return;
+    void syncMissingSource(sourceId);
+  }, [data, error, loading, source, sourceId, syncMissingSource]);
   const { defaultCurrency } = useCurrencySettings();
   const [view, setView] = useState<keyof typeof viewLabels>('desk');
   const [showAmounts, setShowAmounts] = useState(true);
@@ -496,7 +518,19 @@ export default function CorrespondentWorkspace() {
   return <div className="correspondents-page correspondent-detail">
     <Link to={`/correspondents-home${directoryQuery ? `?${directoryQuery}` : ''}`}>Back to correspondents</Link>
     <Status data={data} loading={loading} error={error} coverageError={coverageError} retry={retry} variant="detail" />
-    {!loading && !error && data && !source ? <p role="alert" className="correspondents-notice">This correspondent was not found. Return to the directory to sync Paperless.</p> : null}
+    {!loading && !error && data && !source ? <div role="alert" className="correspondents-notice">
+      {sourceSyncState?.sourceId === sourceId && sourceSyncState.status === 'syncing'
+        ? <p>Syncing Paperless to load this correspondent…</p>
+        : sourceSyncState?.sourceId === sourceId && sourceSyncState.status === 'failed'
+          ? <p>Could not sync Paperless: {sourceSyncState.error}</p>
+          : sourceSyncState?.sourceId === sourceId && sourceSyncState.status === 'synced'
+            ? <p>This correspondent is still unavailable after syncing Paperless.</p>
+            : <p>This correspondent was not found.</p>}
+      <Button onClick={() => {
+        attemptedSourceSyncs.current.delete(sourceId);
+        void syncMissingSource(sourceId);
+      }}>Sync Paperless</Button>
+    </div> : null}
     {!loading && !error && source ? <>
       <header className="correspondents-header correspondent-detail-header">
         <div><h1 className="correspondent-title"><CorrespondentIcon value={source.icon} correspondentId={sourceId} revision={source.updated_at} /> {source.current_name}</h1><p>{source.review_state === 'needs_review' ? 'Correspondent review needed' : humanize(source.disposition ?? 'Reviewed')} · {monitoredSeries} of {series.length} series monitored · <button type="button" className="activity-document-link" onClick={() => setSettingsOpen(true)}>Settings</button></p></div>
