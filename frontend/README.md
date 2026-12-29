@@ -6,10 +6,11 @@ React + TypeScript app built with Vite for the Document Intelligence Hub.
 
 - Vite + React + TypeScript
 - React Router (`HashRouter`) for client-side navigation
-- No UI framework — a small shared design system lives in `src/styles/` (design
+- A small shared design system lives in `src/styles/` (design
   tokens, layout, shared component classes) and `src/components/ui.tsx` (Badge,
   Card, StatCard, Button, Tabs, FilterPills, ConfidenceBar, Modal, SidePanel,
-  DataTable, etc.)
+  DataTable, etc.). Document investigation follow-ups use assistant-ui
+  primitives with OWL-owned state and the existing OWL API.
 - `src/lib/api.ts` is a thin fetch wrapper with a typed `endpoints` map for every
   FastAPI route exposed by the hub backend.
 
