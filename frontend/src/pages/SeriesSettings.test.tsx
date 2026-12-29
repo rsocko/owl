@@ -6,7 +6,7 @@ import type { DocumentSeries, SeriesSchedule } from '../lib/documentSources';
 import SeriesSettings from './SeriesSettings';
 
 vi.mock('../lib/api', () => ({
-  endpoints: { documentSources: { series: vi.fn(), documents: vi.fn(), acquisitionSources: vi.fn(), updateSeriesSchedule: vi.fn(), createSeriesSchedule: vi.fn(), completeSeriesMigrationReview: vi.fn(), discardMigratedSeries: vi.fn(), externalSignals: vi.fn(), updateSeries: vi.fn() } },
+  endpoints: { documentSources: { series: vi.fn(), documents: vi.fn(), acquisitionSources: vi.fn(), updateSeriesSchedule: vi.fn(), createSeriesSchedule: vi.fn(), completeSeriesMigrationReview: vi.fn(), discardMigratedSeries: vi.fn(), externalSignals: vi.fn(), updateSeries: vi.fn(), paidFromSuggestion: vi.fn() } },
 }));
 
 const series: DocumentSeries = {
@@ -172,6 +172,38 @@ describe('Series settings', () => {
     }));
     expect(await screen.findByText('Payment settings saved.')).toBeInTheDocument();
     expect(endpoints.documentSources.updateSeriesSchedule).not.toHaveBeenCalled();
+  });
+
+  it('suggests a recorded Paid From account and changes nothing until it is saved', async () => {
+    vi.mocked(endpoints.documentSources.paidFromSuggestion).mockResolvedValue({
+      accounts: [
+        { account_id: 'account-1', account_display_name: 'Checking', account_last_four: '1234', transactions: [{ transaction_date: '2026-01-05', document_ids: [1] }] },
+        { account_id: null, account_display_name: 'Old Card', account_last_four: null, transactions: [{ transaction_date: null, document_ids: [2] }] },
+      ],
+      unidentified_count: 0,
+    });
+    renderPage();
+    await screen.findByRole('option', { name: /checking.*1234/i });
+    fireEvent.click(screen.getByRole('button', { name: 'Find from recorded payments' }));
+    expect(await screen.findByText(/name more than one account/)).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Use Old Card/ })).not.toBeInTheDocument();
+    expect(screen.getByLabelText('Paid From')).toHaveValue('');
+    fireEvent.click(screen.getByRole('button', { name: 'Use Checking · ending 1234' }));
+    expect(screen.getByLabelText('Paid From')).toHaveValue('account-1');
+    expect(screen.getByRole('button', { name: 'Save payment settings' })).toBeEnabled();
+    expect(endpoints.documentSources.updateSeries).not.toHaveBeenCalled();
+  });
+
+  it('does not treat an empty recorded-payment lookup as proof of no payment', async () => {
+    vi.mocked(endpoints.documentSources.paidFromSuggestion)
+      .mockRejectedValueOnce(new Error('Offline'))
+      .mockResolvedValueOnce({ accounts: [], unidentified_count: 0 });
+    renderPage();
+    const find = await screen.findByRole('button', { name: 'Find from recorded payments' });
+    fireEvent.click(find);
+    expect(await screen.findByText(/Recorded payments could not be checked: Offline/)).toBeInTheDocument();
+    fireEvent.click(find);
+    expect(await screen.findByText(/This does not mean nothing was paid/)).toBeInTheDocument();
   });
 
   it('saves not-applicable payment mode separately from an unset mode', async () => {

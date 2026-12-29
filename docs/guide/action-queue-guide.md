@@ -600,6 +600,12 @@ Series settings can record an optional **Paid From** Tyrion account and expected
 payment mode (Autopay, Manual, or Not applicable). Not set means the mode is
 unknown or unrecorded; Not applicable means the series does not require payment.
 The mode records intent, not payment evidence.
+**Find from recorded payments** suggests Paid From from posted payments already
+recorded or confirmed for the series' documents; it does not search for new
+transactions. Accounts from different payments are all listed with their supporting
+documents, and OWL can fill the field only when the account name and masked suffix
+match exactly one active Tyrion account. Nothing changes until you save, and finding
+no account does not mean nothing was paid.
 When a document belongs to exactly one series and account name and masked suffix
 uniquely match available Tyrion account details, OWL displays transactions with
 matching details first. This is only a hint: account identity is not verified,

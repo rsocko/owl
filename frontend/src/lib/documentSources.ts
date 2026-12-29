@@ -310,6 +310,16 @@ export interface ExternalSignalRelationship {
   updated_at: string;
 }
 
+export interface PaidFromSuggestion {
+  accounts: {
+    account_id: string | null;
+    account_display_name: string;
+    account_last_four: string | null;
+    transactions: { transaction_date: string | null; document_ids: number[] }[];
+  }[];
+  unidentified_count: number;
+}
+
 export interface ExternalSignal {
   id: string;
   kind: 'accountStatementCandidate' | 'recurringDocumentCandidate';

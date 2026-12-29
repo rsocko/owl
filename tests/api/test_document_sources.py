@@ -366,6 +366,134 @@ def test_series_payment_settings_validate_discovered_accounts(
     )
 
 
+def test_paid_from_suggestion_uses_only_recorded_posted_payments(
+    client, app, mock_paperless, tmp_path
+):
+    from datetime import date, datetime
+
+    from doc_intelligence_hub.modules.action_queue.database import (
+        Action,
+        DocumentPaymentEvidenceLink,
+        Obligation,
+        ObligationPaymentEdge,
+        PaymentEvidence,
+        get_session,
+    )
+
+    database_path = _configure_database(app, tmp_path)
+    mock_paperless.list_correspondents.return_value = [{"id": 42, "name": "Example Utility"}]
+    mock_paperless.list_documents.return_value = [
+        {"id": 101, "correspondent": 42},
+        {"id": 102, "correspondent": 42},
+    ]
+    assert client.post("/api/sources/sync").status_code == 200
+    series = client.post(
+        "/api/series",
+        json={"source_correspondent_id": 42, "name": "Bills", "kind": "bill"},
+    ).json()
+    assigned = client.post(f"/api/series/{series['id']}/members", json={"document_ids": [101, 102]})
+    assert assigned.status_code == 200, assigned.text
+    database = Database(database_path)
+    with database.connect() as connection:
+        connection.execute(
+            """INSERT INTO external_document_candidates (
+                id, deployment_id, connector_ref, series_ref, source_generation,
+                source_as_of, kind, active, display_hint, account_name, account_last_four,
+                confidence, basis_json
+            ) VALUES ('checking', ?, 'tyrion', 'checking', 'test', '2026-10-19T00:00:00Z',
+                'accountStatementCandidate', 1, 'Checking', 'Checking', '1234', 0.9, '[]')""",
+            (paperless_deployment_identity("http://paperless.test"),),
+        )
+    database.close()
+
+    def link(ref, document_id, state="confirmed", posted="posted", name="Checking", four="1234"):
+        return DocumentPaymentEvidenceLink(
+            id=f"{ref}-{document_id}",
+            document_id=document_id,
+            transaction_ref=ref,
+            state=state,
+            candidate={
+                "transactionState": posted,
+                "transactionDate": "2026-01-05",
+                "accountDisplayName": name,
+                "accountLastFour": four,
+            },
+        )
+
+    with get_session() as db:
+        db.add(Obligation(id="obligation"))
+        db.add(
+            Action(
+                id=1,
+                document_id=101,
+                document_title="Bill",
+                title="Pay bill",
+                action_type="PAY",
+                status="pending",
+                obligation_id="obligation",
+            )
+        )
+        for ref, confirmed in [("shared", True), ("unconfirmed", False)]:
+            db.add(
+                PaymentEvidence(
+                    id=ref,
+                    source_system="tyrion_bill_match",
+                    connector_ref="synthetic",
+                    evidence_ref=ref,
+                    kind="transaction",
+                    source_state="available",
+                    transaction_ref=ref,
+                    match_state="matched",
+                    payment_status="paid",
+                    source_generation="run",
+                    source_as_of=datetime(2026, 1, 6),
+                    evidence_date=date(2026, 1, 5),
+                    account_display_name="Checking",
+                    account_last_four="1234",
+                    payload_digest=ref,
+                )
+            )
+            db.add(
+                ObligationPaymentEdge(
+                    id=ref,
+                    obligation_id="obligation",
+                    evidence_id=ref,
+                    state="active",
+                    manual_precedence=confirmed,
+                )
+            )
+        db.add_all(
+            [
+                link("shared", 102),
+                link("other", 102, name="Old Card", four=None),
+                link("rejected", 101, state="rejected"),
+                link("pending", 101, posted="pending"),
+                link("elsewhere", 999),
+            ]
+        )
+        db.commit()
+
+    result = client.get(f"/api/series/{series['id']}/paid-from-suggestion")
+    assert result.status_code == 200, result.text
+    assert result.json() == {
+        "accounts": [
+            {
+                "account_display_name": name,
+                "account_last_four": four,
+                "account_id": account_id,
+                "transactions": [{"transaction_date": "2026-01-05", "document_ids": ids}],
+            }
+            for name, four, account_id, ids in [
+                ("Checking", "1234", "checking", [101, 102]),
+                ("Old Card", None, None, [102]),
+            ]
+        ],
+        "unidentified_count": 0,
+    }
+    assert client.get("/api/series/missing/paid-from-suggestion").status_code == 404
+    assert client.get("/api/series").json()[0]["paid_from_account_id"] is None
+
+
 def test_source_activity_uses_current_document_ids_and_keeps_payment_states_distinct(
     client, app, mock_paperless, tmp_path
 ):
