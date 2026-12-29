@@ -242,6 +242,7 @@ function TitleReviewDialog({ schedules, seriesName, documents, memberCount, onPr
   onClose: () => void;
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
+  const [applying, setApplying] = useState(false);
   useEffect(() => {
     const element = dialog.current;
     const previous = document.activeElement;
@@ -253,11 +254,11 @@ function TitleReviewDialog({ schedules, seriesName, documents, memberCount, onPr
     };
   }, []);
   return <dialog ref={dialog} className="series-period-dialog" aria-labelledby="series-title-dialog-title"
-    onCancel={(event) => { event.preventDefault(); onClose(); }}>
-    <header><h2 id="series-title-dialog-title">Review document titles</h2><Button onClick={onClose}>Close</Button></header>
+    onCancel={(event) => { event.preventDefault(); if (!applying) onClose(); }}>
+    <header><h2 id="series-title-dialog-title">Review document titles</h2><Button disabled={applying} onClick={onClose}>Close</Button></header>
     <div className="series-period-dialog-content">
       {schedules.map((schedule) => <SeriesTitlePreview key={schedule.id} schedule={schedule} seriesName={seriesName}
-        documents={documents} memberCount={memberCount} onPreview={onPreview} onApplied={onApplied} autoOpen />)}
+        documents={documents} memberCount={memberCount} onPreview={onPreview} onApplied={onApplied} onApplyingChange={setApplying} autoOpen />)}
     </div>
   </dialog>;
 }
