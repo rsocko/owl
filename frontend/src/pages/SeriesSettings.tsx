@@ -16,8 +16,11 @@ import './SeriesSettings.css';
 type SettingsData = {
   series: DocumentSeries;
   acquisitionSources: AcquisitionSource[];
+};
+type DocumentHistory = {
   documents: SourceDocument[];
-  documentHistoryUnavailable: boolean;
+  loading: boolean;
+  unavailable: boolean;
 };
 type CalendarRule = NonNullable<DocumentExpectation['calendar_rule']> & {
   expected_month?: number | null;
@@ -52,10 +55,12 @@ function sectionForHash(hash: string): SettingsSection | null {
   return settingsSections.find((section) => section.targetId === targetId)?.id ?? null;
 }
 
-export function SeriesSettingsPanel({ seriesId, embedded = false, onSeriesChanged }: {
+export function SeriesSettingsPanel({ seriesId, embedded = false, onSeriesChanged, initialSeries, documentHistory }: {
   seriesId: string;
   embedded?: boolean;
   onSeriesChanged?: (saved: DocumentSeries) => void;
+  initialSeries?: DocumentSeries;
+  documentHistory?: DocumentHistory;
 }) {
   const { hash } = useLocation();
   const [data, setData] = useState<SettingsData | null>(null);
@@ -66,6 +71,11 @@ export function SeriesSettingsPanel({ seriesId, embedded = false, onSeriesChange
   const [activeSection, setActiveSection] = useState<SettingsSection>('general');
   const [dirtySections, setDirtySections] = useState<Partial<Record<SettingsSection, boolean>>>({});
   const tabRefs = useRef<Partial<Record<SettingsSection, HTMLButtonElement | null>>>({});
+  const initialSeriesRef = useRef(initialSeries);
+  initialSeriesRef.current = initialSeries;
+  const [loadedHistory, setLoadedHistory] = useState<DocumentHistory>({
+    documents: [], loading: true, unavailable: false,
+  });
 
   useEffect(() => {
     setActiveSection('general');
@@ -77,23 +87,18 @@ export function SeriesSettingsPanel({ seriesId, embedded = false, onSeriesChange
     setData(null);
     setLoading(true);
     setError(null);
+    setLoadedHistory({ documents: [], loading: true, unavailable: false });
     const load = async () => {
       try {
-        const allSeries = await endpoints.documentSources.series() as DocumentSeries[];
+        const [allSeries, acquisitionSources] = await Promise.all([
+          initialSeriesRef.current?.id === seriesId && attempt === 0
+            ? Promise.resolve([initialSeriesRef.current])
+            : endpoints.documentSources.series() as Promise<DocumentSeries[]>,
+          endpoints.documentSources.acquisitionSources() as Promise<AcquisitionSource[]>,
+        ]);
         const series = allSeries.find((item) => item.id === seriesId);
         if (!series) throw new Error('This series could not be found. Return to Document Coverage or retry.');
-        const [acquisitionSources, documentHistory] = await Promise.all([
-          endpoints.documentSources.acquisitionSources() as Promise<AcquisitionSource[]>,
-          (endpoints.documentSources.documents(series.source_correspondent_id) as Promise<SourceDocument[]>)
-            .then((documents) => ({ documents, unavailable: false }))
-            .catch(() => ({ documents: [] as SourceDocument[], unavailable: true })),
-        ]);
-        if (active) setData({
-          series,
-          acquisitionSources,
-          documents: documentHistory.documents,
-          documentHistoryUnavailable: documentHistory.unavailable,
-        });
+        if (active) setData({ series, acquisitionSources });
       } catch (requestError) {
         if (active) setError(errorMessage(requestError));
       } finally {
@@ -103,6 +108,24 @@ export function SeriesSettingsPanel({ seriesId, embedded = false, onSeriesChange
     void load();
     return () => { active = false; };
   }, [seriesId, attempt]);
+
+  const hasExternalHistory = documentHistory !== undefined;
+  const historySeriesId = data?.series.id;
+  const historyCorrespondentId = data?.series.source_correspondent_id;
+  useEffect(() => {
+    if (hasExternalHistory || loading || historySeriesId !== seriesId || historyCorrespondentId === undefined) return;
+    let active = true;
+    setLoadedHistory({ documents: [], loading: true, unavailable: false });
+    void (endpoints.documentSources.documents(historyCorrespondentId) as Promise<SourceDocument[]>)
+      .then((documents) => {
+        if (active) setLoadedHistory({ documents, loading: false, unavailable: false });
+      })
+      .catch(() => {
+        if (active) setLoadedHistory({ documents: [], loading: false, unavailable: true });
+      });
+    return () => { active = false; };
+  }, [seriesId, historySeriesId, historyCorrespondentId, loading, hasExternalHistory]);
+  const history = documentHistory ?? loadedHistory;
 
   const loadedSeriesId = data?.series.id;
   useEffect(() => {
@@ -212,15 +235,15 @@ export function SeriesSettingsPanel({ seriesId, embedded = false, onSeriesChange
                 onReload={reloadSettings} onDraftChange={markIconDirty} />
             </div> : null}
             {section.id === 'payment' ? <PaymentSettings key={data.series.id}
-              series={data.series} documents={data.documents} saving={seriesSaving} setSaving={setSeriesSaving} onSaved={(saved) => updateSaved(saved, ['paid_from_account_id', 'expected_payment_mode', 'updated_at'])}
+              series={data.series} documents={history.documents} saving={seriesSaving} setSaving={setSeriesSaving} onSaved={(saved) => updateSaved(saved, ['paid_from_account_id', 'expected_payment_mode', 'updated_at'])}
               onDraftChange={markPaymentDirty}
             /> : null}
           </section>)}
           <ScheduleEditor key={data.series.id} activeSection={activeSection} series={data.series} schedule={data.series.schedule ?? null}
-            acquisitionSources={data.acquisitionSources} documents={data.documents}
+            acquisitionSources={data.acquisitionSources} documents={history.documents}
             onSaved={(saved) => updateSaved(saved, ['schedule', 'schedule_updated_at', 'schedule_review_required', 'updated_at'])}
             onDraftChange={markDirty}
-            documentHistoryUnavailable={data.documentHistoryUnavailable} />
+            documentHistoryLoading={history.loading} documentHistoryUnavailable={history.unavailable} />
         </div>
       </div>
       <p className="series-settings-correspondent-link">Correspondent relationships and lifecycle are managed separately. <Link to={`/correspondents-home/${data.series.source_correspondent_id}`}>Open correspondent workspace</Link></p>
@@ -514,7 +537,7 @@ const scheduleSectionKeys: Record<ScheduleSection, (keyof SeriesSchedule)[]> = {
   filing: ['title_convention'],
 };
 
-function ScheduleEditor({ activeSection, series, schedule, acquisitionSources, documents, onSaved, onDraftChange, documentHistoryUnavailable }: {
+function ScheduleEditor({ activeSection, series, schedule, acquisitionSources, documents, onSaved, onDraftChange, documentHistoryLoading, documentHistoryUnavailable }: {
   activeSection: SettingsSection;
   series: DocumentSeries;
   schedule: SeriesSchedule | null;
@@ -522,23 +545,25 @@ function ScheduleEditor({ activeSection, series, schedule, acquisitionSources, d
   documents: SourceDocument[];
   onSaved: (saved: DocumentSeries) => void;
   onDraftChange: (section: ScheduleSection, dirty: boolean) => void;
+  documentHistoryLoading: boolean;
   documentHistoryUnavailable: boolean;
 }) {
   if (!schedule) return <UnconfiguredScheduleSections
     activeSection={activeSection} series={series} documents={documents} onSaved={onSaved}
-    onDraftChange={(dirty) => onDraftChange('monitoring', dirty)} documentHistoryUnavailable={documentHistoryUnavailable}
+    onDraftChange={(dirty) => onDraftChange('monitoring', dirty)} documentHistoryLoading={documentHistoryLoading} documentHistoryUnavailable={documentHistoryUnavailable}
   />;
   return <ExistingScheduleSections activeSection={activeSection} series={series} schedule={schedule}
     acquisitionSources={acquisitionSources} documents={documents} onSaved={onSaved} onDraftChange={onDraftChange}
-    documentHistoryUnavailable={documentHistoryUnavailable} />;
+    documentHistoryLoading={documentHistoryLoading} documentHistoryUnavailable={documentHistoryUnavailable} />;
 }
 
-function UnconfiguredScheduleSections({ activeSection, series, documents, onSaved, onDraftChange, documentHistoryUnavailable }: {
+function UnconfiguredScheduleSections({ activeSection, series, documents, onSaved, onDraftChange, documentHistoryLoading, documentHistoryUnavailable }: {
   activeSection: SettingsSection;
   series: DocumentSeries;
   documents: SourceDocument[];
   onSaved: (saved: DocumentSeries) => void;
   onDraftChange: (dirty: boolean) => void;
+  documentHistoryLoading: boolean;
   documentHistoryUnavailable: boolean;
 }) {
   return <>
@@ -546,6 +571,7 @@ function UnconfiguredScheduleSections({ activeSection, series, documents, onSave
       <div className="series-settings-intro" id="series-schedules" tabIndex={-1}>
         <h2>Monitoring and timing</h2>
         <p>Changes apply to this series; document membership and history are not changed. Correspondent lifecycle and expectations can block monitoring independently.</p>
+        {documentHistoryLoading ? <p role="status">Loading document history for timing suggestions…</p> : null}
         {documentHistoryUnavailable ? <p className="series-settings-warning">Timing suggestions are unavailable because document history could not be loaded. Existing settings are unaffected.</p> : null}
       </div>
       <section className="series-settings-state">
@@ -564,7 +590,7 @@ function UnconfiguredScheduleSections({ activeSection, series, documents, onSave
   </>;
 }
 
-function ExistingScheduleSections({ activeSection, series, schedule, acquisitionSources, documents, onSaved, onDraftChange, documentHistoryUnavailable }: {
+function ExistingScheduleSections({ activeSection, series, schedule, acquisitionSources, documents, onSaved, onDraftChange, documentHistoryLoading, documentHistoryUnavailable }: {
   activeSection: SettingsSection;
   series: DocumentSeries;
   schedule: SeriesSchedule;
@@ -572,6 +598,7 @@ function ExistingScheduleSections({ activeSection, series, schedule, acquisition
   documents: SourceDocument[];
   onSaved: (saved: DocumentSeries) => void;
   onDraftChange: (section: ScheduleSection, dirty: boolean) => void;
+  documentHistoryLoading: boolean;
   documentHistoryUnavailable: boolean;
 }) {
   const [draft, setDraft] = useState(schedule);
@@ -762,6 +789,7 @@ function ExistingScheduleSections({ activeSection, series, schedule, acquisition
       <div className="series-settings-intro" id="series-schedules" tabIndex={-1}>
         <h2>Monitoring and timing</h2>
         <p>Changes apply to this series; document membership and history are not changed.</p>
+        {documentHistoryLoading ? <p role="status">Loading document history for timing suggestions…</p> : null}
         {documentHistoryUnavailable ? <p className="series-settings-warning">Timing suggestions are unavailable because document history could not be loaded. Existing settings are unaffected.</p> : null}
         {series.schedule_review_required ? <p className="series-settings-warning">Monitoring remains paused until migration review is complete.</p> : null}
       </div>

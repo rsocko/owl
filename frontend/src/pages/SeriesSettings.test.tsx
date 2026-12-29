@@ -69,6 +69,39 @@ describe('Series settings', () => {
     expect(screen.queryByRole('status', { name: 'Loading series settings…' })).not.toBeInTheDocument();
   });
 
+  it('renders settings before slow document history and updates suggestions without losing edits', async () => {
+    let resolveHistory!: (documents: Array<{ id: number; title: string; created: string; document_type: string; tags: never[] }>) => void;
+    vi.mocked(endpoints.documentSources.series).mockResolvedValue([{ ...series, schedule: first, document_ids: [1, 2, 3] }]);
+    vi.mocked(endpoints.documentSources.documents).mockReturnValue(new Promise((resolve) => { resolveHistory = resolve; }));
+    renderPage();
+    expect(await screen.findByRole('heading', { name: 'Schedule settings' })).toBeInTheDocument();
+    expect(screen.getByText('Loading document history for timing suggestions…')).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText('Expected near day'), { target: { value: '12' } });
+    await act(async () => resolveHistory([
+      { id: 1, title: 'January', created: '2026-01-28', document_type: 'Statement', tags: [] },
+      { id: 2, title: 'February', created: '2026-02-28', document_type: 'Statement', tags: [] },
+      { id: 3, title: 'March', created: '2026-03-31', document_type: 'Statement', tags: [] },
+    ]));
+    expect(await screen.findByRole('region', { name: 'Advisory timing suggestion' })).toBeInTheDocument();
+    expect(screen.getByLabelText('Expected near day')).toHaveValue(12);
+    expect(screen.queryByText('Loading document history for timing suggestions…')).not.toBeInTheDocument();
+  });
+
+  it('reuses the series page data and receives its document history without duplicate requests', async () => {
+    const history = { documents: [], loading: true, unavailable: false };
+    const { rerender } = render(<MemoryRouter><SeriesSettingsPanel seriesId={series.id} embedded
+      initialSeries={{ ...series, schedule: first }} documentHistory={history} /></MemoryRouter>);
+    expect(await screen.findByLabelText('Series name')).toBeInTheDocument();
+    expect(endpoints.documentSources.series).not.toHaveBeenCalled();
+    expect(endpoints.documentSources.documents).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('tab', { name: 'Monitoring' }));
+    expect(screen.getByText('Loading document history for timing suggestions…')).toBeInTheDocument();
+    rerender(<MemoryRouter><SeriesSettingsPanel seriesId={series.id} embedded
+      initialSeries={{ ...series, schedule: first }} documentHistory={{ ...history, loading: false, unavailable: true }} /></MemoryRouter>);
+    expect(screen.getByText(/Timing suggestions are unavailable because document history could not be loaded/)).toBeInTheDocument();
+    expect(endpoints.documentSources.documents).not.toHaveBeenCalled();
+  });
+
   it('keeps schedule settings available when document history cannot be loaded', async () => {
     vi.mocked(endpoints.documentSources.documents).mockRejectedValue(new Error('Offline'));
     renderPage();
