@@ -15,8 +15,10 @@ from doc_intelligence_hub.modules.statements.correspondent_models import (
     paperless_deployment_identity,
 )
 from doc_intelligence_hub.modules.triage.database import (
+    create_action_classification_review,
     create_duplicate_pair,
     find_existing_duplicate_pair,
+    get_queue_item,
     list_correction_events,
 )
 
@@ -71,7 +73,11 @@ def test_delete_removes_document_from_paperless_and_owl(
         )
     )
     db.commit()
+    action_id = db.query(Action.id).filter(Action.document_id == 101).scalar()
     db.close()
+    review = create_action_classification_review(
+        action_id=action_id, document_id=101, confidence=50, reason="Unsure", metadata={}
+    )
 
     impact = client.get("/api/documents/101/deletion-impact").json()
     response = client.delete("/api/documents/101")
@@ -81,6 +87,7 @@ def test_delete_removes_document_from_paperless_and_owl(
     mock_paperless.delete_document.assert_awaited_once_with(101)
     assert source_database.get_series(series.id).document_ids == [102]
     assert find_existing_duplicate_pair(101, 102) is None
+    assert get_queue_item(review["id"])["status"] == "dismissed"
     db = get_aq_session()
     assert db.query(Action).filter(Action.document_id == 101).one().status != "pending"
     db.close()

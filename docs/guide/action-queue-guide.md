@@ -223,6 +223,10 @@ different scan of the same document.
 - If a document was deleted directly in Paperless, OWL notices when it rechecks both
   and offers **Remove from series and periods**, which performs the same OWL cleanup.
   Nothing is removed until you choose to.
+- The same **Delete** is in the header of the document workspace (Browse, Inbox, Actions
+  and the Needs Review action and OCR views). It is unavailable while you have unsaved
+  edits, and takes you on to another document or back to the list. The quick preview
+  window does not offer it.
 - Dismissing a period suggestion keeps the document in the series.
 
 **Analyze with AI** sends images of up to the first three pages of each document to the

@@ -15,6 +15,7 @@ from fastapi import APIRouter, Path, Request
 from doc_intelligence_hub.api.routers import make_paperless_client, raise_api_error
 from doc_intelligence_hub.api.routers.document_sources import _database
 from doc_intelligence_hub.modules.action_queue.database import (
+    Action,
     ProcessingHistory,
 )
 from doc_intelligence_hub.modules.action_queue.database import (
@@ -48,6 +49,9 @@ def _clean_up(request: Request, document_id: int, source: str) -> dict[str, Any]
     init_action_queue_db()
     session = get_action_queue_session()
     try:
+        action_ids = [
+            row.id for row in session.query(Action.id).filter(Action.document_id == document_id)
+        ]
         reconcile_deleted_source_documents(session, {document_id})
         # A restored document must be analyzed again.
         session.query(ProcessingHistory).filter(
@@ -58,7 +62,7 @@ def _clean_up(request: Request, document_id: int, source: str) -> dict[str, Any]
         session.close()
 
     init_triage_db()
-    record_document_deletion(document_id, {"source": source, **removed})
+    record_document_deletion(document_id, {"source": source, **removed}, action_ids)
     return {"document_id": document_id, **removed}
 
 

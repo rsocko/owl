@@ -37,11 +37,12 @@ export default function BrowseDocumentDetail() {
   return <BrowseDocument key={id} documentId={id} />;
 }
 
-export function BrowseDocument({ documentId, embedded = false, onDirtyChange, navigation }: {
+export function BrowseDocument({ documentId, embedded = false, onDirtyChange, navigation, onDeleted }: {
   documentId: number;
   embedded?: boolean;
   onDirtyChange?: (dirty: boolean) => void;
   navigation?: Navigation;
+  onDeleted?: () => void;
 }) {
   const location = useLocation();
   const navigate = useNavigate();
@@ -246,6 +247,8 @@ export function BrowseDocument({ documentId, embedded = false, onDirtyChange, na
       }}
       activeTab={tab}
       showCounts
+      deleteBlocked={dirty}
+      onDeleted={embedded ? onDeleted : () => { void navigate(browseHref, { replace: true }); }}
       seriesRevision={core.document.modified}
       countActions={actionsLoading || actionError ? undefined : actions}
       onReviewPayment={(actionId) => {

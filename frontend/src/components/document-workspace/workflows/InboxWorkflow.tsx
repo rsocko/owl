@@ -507,6 +507,23 @@ export default function InboxWorkflow() {
     setMetadata(applyMetadataSuggestion(metadata, suggestion));
   };
 
+  const leaveDeletedDocument = async (documentId: number) => {
+    showToast('Document moved to the Paperless trash.', 'success');
+    const index = queue.findIndex((item) => item.id === documentId);
+    const neighbour = queue[index + 1] || queue[index - 1];
+    setPinnedFilteredId(null);
+    const refreshed = (await loadQueue(
+      Math.max(1, Math.ceil(queue.length / QUEUE_PAGE_SIZE)), queueQuery, queueFilter, queueSort,
+    )).filter((item) => item.id !== documentId);
+    const next = refreshed.find((item) => item.id === neighbour?.id) || refreshed[0];
+    if (next) activateDocument(next.id);
+    else {
+      setSelectedId(null);
+      updateUrl(null);
+      setCore(null);
+    }
+  };
+
   const performSave = async (payload: IntakeSavePayload, advance = false) => {
     if (!core) return;
     const currentIndex = queue.findIndex((item) => item.id === core.document.id);
@@ -931,6 +948,8 @@ export default function InboxWorkflow() {
               }}
               activeTab={tab}
               showCounts
+              onDeleted={() => leaveDeletedDocument(selectedId)}
+              deleteBlocked={dirty || actionPanelDirty}
               seriesRevision={`${core?.document.modified ?? ''}:${relationshipRefreshKey}`}
               countActions={loadingActions || actionError ? undefined : actions.filter((action) => action.document_id === selectedId)}
               onReviewPayment={(actionId) => {

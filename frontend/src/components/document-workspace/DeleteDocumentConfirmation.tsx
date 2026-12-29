@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { endpoints, type DocumentDeletionImpact } from '../../lib/api';
 import { Button } from '../ui';
+import '../../styles/document-workspace-inbox.css';
 
 export default function DeleteDocumentConfirmation({ documentId, title, onDelete, onCancel }: {
   documentId: number;

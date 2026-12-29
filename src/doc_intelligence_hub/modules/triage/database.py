@@ -1118,7 +1118,9 @@ def resolve_duplicate_pair(
         session.close()
 
 
-def record_document_deletion(document_id: int, payload: dict[str, Any]) -> None:
+def record_document_deletion(
+    document_id: int, payload: dict[str, Any], action_ids: list[int]
+) -> None:
     """Drop open review work for a deleted document and record the deletion.
 
     Resolved duplicate decisions and relationships are kept, since the document can be restored.
@@ -1144,6 +1146,10 @@ def record_document_deletion(document_id: int, payload: dict[str, Any]) -> None:
             | (
                 (TriageQueueItem.target_type == "document")
                 & (TriageQueueItem.target_id == str(document_id))
+            )
+            | (
+                (TriageQueueItem.target_type == "action")
+                & TriageQueueItem.target_id.in_([str(action_id) for action_id in action_ids])
             ),
         ).update(
             {

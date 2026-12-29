@@ -1209,6 +1209,13 @@ function StandaloneDocumentBrowser({ viewMetadata = {} }: { viewMetadata?: Saved
       }
     }
   };
+  const removeDeletedDocument = (documentId: number) => {
+    const neighbour = orderedDocuments[selectedIndex + 1] ?? orderedDocuments[selectedIndex - 1];
+    setDetailDirty(false);
+    setSelectedDocument(neighbour?.id ?? null);
+    setSelectedDocumentIds((current) => new Set([...current].filter((id) => id !== documentId)));
+    setPageRevision((current) => current + 1);
+  };
   useEffect(() => {
     if (!page || loading || loadedQuery !== requestQuery || !groupingReady
       || pendingPageSelection.current === 'none') return;
@@ -1748,6 +1755,7 @@ function StandaloneDocumentBrowser({ viewMetadata = {} }: { viewMetadata?: Saved
             <div className="browser-split-detail">
               {!loading && !pageError && selectedDocument !== null && orderedDocuments.some((item) => item.id === selectedDocument)
                 ? <BrowseDocument key={selectedDocument} documentId={selectedDocument} embedded onDirtyChange={setDetailDirty}
+                  onDeleted={() => removeDeletedDocument(selectedDocument)}
                   navigation={{
                     previous: selectedIndex > 0 || splitFirstPage > 1,
                     next: selectedIndex < orderedDocuments.length - 1 || Boolean(splitNextPage),

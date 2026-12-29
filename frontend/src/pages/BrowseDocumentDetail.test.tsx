@@ -10,7 +10,10 @@ vi.mock('../lib/api', () => ({
   endpoints: {
     intake: { documentCore: vi.fn(), documentActions: vi.fn(), documentRelationships: vi.fn().mockResolvedValue({ relationships: [] }), createAction: vi.fn() },
     actionQueue: { updateAction: vi.fn() },
-    documents: { previewUrl: (id: number) => `/preview/${id}` },
+    documents: {
+      previewUrl: (id: number) => `/preview/${id}`, thumbnailUrl: (id: number) => `/thumb/${id}`,
+      deletionImpact: vi.fn().mockResolvedValue({ series: [], periods: [] }), delete: vi.fn().mockResolvedValue({}),
+    },
     documentViews: { browseDocuments: vi.fn() },
   },
 }));
@@ -178,6 +181,25 @@ describe('BrowseDocumentDetail', () => {
     expect(confirm).toHaveBeenCalled();
     expect(screen.getByRole('button', { name: 'Edit action' })).toBeInTheDocument();
     confirm.mockRestore();
+  });
+
+  it('does not offer delete over unsaved edits', async () => {
+    openDocument();
+    fireEvent.click(await screen.findByText('Edit details'));
+    expect(screen.getByRole('button', { name: 'Delete' })).toBeDisabled();
+  });
+
+  it('returns to the results once the document is deleted', async () => {
+    const router = openDocument();
+    await screen.findByText('Bill');
+    fireEvent.click(screen.getByRole('button', { name: 'Delete' }));
+    expect(endpoints.documents.delete).not.toHaveBeenCalled();
+    const dialog = screen.getByRole('dialog', { name: 'Delete document #42?' });
+    const confirm = within(dialog).getByRole('button', { name: 'Delete' });
+    await waitFor(() => expect(confirm).toBeEnabled());
+    fireEvent.click(confirm);
+    await waitFor(() => expect(router.state.location.pathname).toBe('/document-views'));
+    expect(endpoints.documents.delete).toHaveBeenCalledWith(42);
   });
 
   it('provides separate notes and history tabs and protects note drafts', async () => {
