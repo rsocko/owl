@@ -394,6 +394,22 @@ async def compare_checksums(request: Request, first_id: int, second_id: int) -> 
         await client.aclose()
 
 
+@router.get("/comparison/ocr")
+async def compare_ocr(request: Request, first_id: int, second_id: int) -> dict[str, str]:
+    from doc_intelligence_hub.modules.triage.document_comparison import compare_ocr_text
+
+    if first_id <= 0 or second_id <= 0 or first_id == second_id:
+        raise HTTPException(status_code=422, detail={"message": "Choose two different documents."})
+    client = make_paperless_client(request, timeout=60.0)
+    try:
+        first, second = await asyncio.gather(
+            client.get_document_content(first_id), client.get_document_content(second_id)
+        )
+        return {"status": compare_ocr_text(first, second)}
+    finally:
+        await client.aclose()
+
+
 @router.get("/comparison/documents/{document_id}/page-count")
 async def comparison_page_count(request: Request, document_id: int) -> dict[str, int]:
     from doc_intelligence_hub.modules.triage.document_comparison import preview_page_count

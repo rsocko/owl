@@ -5219,14 +5219,20 @@ class SourceDatabase:
                         "Confirm this document's series membership before matching a period.",
                     )
             elsewhere = conn.execute(
-                """SELECT 1 FROM coverage_schedule_documents
-                   WHERE expectation_id = ? AND document_id = ? AND period_key != ?""",
+                """SELECT d.*, d.evidence_json IS NOT NULL
+                              OR m.document_id IS NOT NULL AS confirmed
+                   FROM coverage_schedule_documents d
+                   LEFT JOIN coverage_schedule_matches m
+                     ON m.expectation_id = d.expectation_id AND m.period_key = d.period_key
+                     AND m.document_id = d.document_id
+                   WHERE d.expectation_id = ? AND d.document_id = ? AND d.period_key != ?""",
                 (expectation.id, document_id, row["period_key"]),
             ).fetchone()
-            if elsewhere:
+            if elsewhere and elsewhere["confirmed"]:
                 raise CoverageAssignmentConflict(
                     "series_period_conflict",
-                    "This document already has a confirmed period for this schedule.",
+                    f"This document is already confirmed for {elsewhere['period_key']} "
+                    "in this schedule.",
                 )
             now = _now()
             evidence = {
@@ -5295,6 +5301,9 @@ class SourceDatabase:
             if review.unverified and not confirm_by_user:
                 return self._recalculate_occurrence(occurrence_id, as_of or date.today())
             date_value = document_date.isoformat() if document_date else None
+            if elsewhere:
+                # A tentative assignment moves with the confirmation.
+                self._unmatch_schedule_document_locked(elsewhere, now)
             conn.execute(
                 """INSERT INTO coverage_schedule_documents
                        (expectation_id, period_key, document_id, document_date, evidence_json, updated_at)

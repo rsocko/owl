@@ -326,7 +326,7 @@ export default function SeriesPeriodReview({ documentId, documentDate, sourceDoc
       }
     } catch (reason) {
       if (mounted.current) {
-        setError(reason instanceof Error ? reason.message : 'Period could not be confirmed.');
+        setError(`Period match was not saved. ${reason instanceof Error ? reason.message : ''}`.trim());
       }
     } finally {
       if (mounted.current) setSaving(false);
@@ -431,6 +431,8 @@ export default function SeriesPeriodReview({ documentId, documentDate, sourceDoc
       account ? `Account ${account}` : 'Account unresolved', `#${id}`].join(' · ');
   };
 
+  const showActions = Boolean(periods?.length && ((selected && currentReviews) || (isMember && suggestedPeriod)));
+
   return <div ref={containerRef} className="intake-series-period">
     {isMember ? <div className="period-source">
       <div className="period-source-heading">
@@ -451,7 +453,7 @@ export default function SeriesPeriodReview({ documentId, documentDate, sourceDoc
         </span>
       </div>
     </div> : <p>Confirm series membership before assigning a coverage period.</p>}
-    {error ? <p role="alert">{error}</p> : null}
+    {error && !showActions ? <p role="alert">{error}</p> : null}
     {dismissalError ? <p role="alert">Could not load suggestion decisions: {dismissalError} <Button size="sm" onClick={() => setDismissalRevision((value) => value + 1)}>Retry suggestion decisions</Button></p> : null}
     {message ? <p role="status">{message}</p> : null}
     {initialPeriodId && periods && !selected && !periods.some((period) => period.id === initialPeriodId)
@@ -466,7 +468,11 @@ export default function SeriesPeriodReview({ documentId, documentDate, sourceDoc
               : currentReviews ? 'Review any conflicts, then confirm the period match below.'
                 : 'Review the period evidence below.'}
       </p> : null}
-      {assignedPeriod ? <p>This document is assigned to {assignedPeriod.period_key} for this schedule.</p>
+      {assignedPeriod ? <p>
+        This document is assigned to {assignedPeriod.period_key} for this schedule.
+        {selected && selected.id !== assignedPeriod.id && assignedPeriod.fulfilled_document_id !== documentId
+          ? ` Unless you already confirmed it there, confirming ${selected.period_key} moves it.` : null}
+      </p>
         : pendingPeriod ? <p>This document has an unverified proposal for {pendingPeriod.period_key}.</p>
           : null}
       <div className="period-evidence">
@@ -582,7 +588,8 @@ export default function SeriesPeriodReview({ documentId, documentDate, sourceDoc
           </div>;
         })}
       </section> : null}
-      {(selected && currentReviews) || (isMember && suggestedPeriod) ? <div className="period-review-actions">
+      {error && showActions ? <p role="alert">{error}</p> : null}
+      {showActions ? <div className="period-review-actions">
         {selected && currentReviews ? <Button variant="primary" disabled={saving || loading || metadataBusy || reviewIds.some((id) => currentReviews[id].conflicts.length > 0 && !overrides[id])} onClick={() => void confirm()}>
           {saving ? 'Confirming…' : 'Confirm period match'}
         </Button> : null}

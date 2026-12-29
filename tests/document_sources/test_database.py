@@ -8,6 +8,7 @@ import pytest
 
 from doc_intelligence_hub.modules.document_sources import database as source_database_module
 from doc_intelligence_hub.modules.document_sources.database import (
+    CoverageAssignmentConflict,
     GuidedSetupRejected,
     SourceDatabase,
 )
@@ -3703,6 +3704,37 @@ def test_v4_migration_preserves_human_confirmation_evidence(tmp_path):
         )
         assert json.loads(saved["evidence_json"])["covered_start"] == "2025-12-01"
         assert database.confirmation_evidence(occurrence.id)["covered_end"] == "2025-12-31"
+    finally:
+        database.close()
+
+
+def test_period_confirmation_moves_only_a_tentative_assignment(tmp_path):
+    database = _database(tmp_path)
+    try:
+        _sync_bank(database)
+        series = _series(database)
+        expectation = _expectation(database, series.id)
+        database.update_source(42, DocumentSourceUpdate(disposition="expectations_configured"))
+        january, february = database.evaluate_coverage(date(2026, 2, 28), date(2026, 1, 1))[:2]
+        _confirm(database, january.id, 101, date(2026, 1, 5))
+        with database.connect() as conn:
+            conn.execute(
+                """INSERT INTO coverage_schedule_documents
+                       (expectation_id, period_key, document_id, document_date, updated_at)
+                   VALUES (?, '2026-01', 102, '2026-02-01', '2026-02-01')""",
+                (expectation.id,),
+            )
+
+        _confirm_period(database, february.id, 102, date(2026, 2, 1), 102, None, [])
+
+        assert database.series_period_documents(series.id, expectation.id) == {
+            "2026-01": [101],
+            "2026-02": [102],
+        }
+        assert database._schedule_fulfillment(expectation.id, "2026-01")["document_id"] == 101
+
+        with pytest.raises(CoverageAssignmentConflict, match="confirmed for 2026-02"):
+            _confirm_period(database, january.id, 102, date(2026, 2, 1), 101, 101, [101])
     finally:
         database.close()
 

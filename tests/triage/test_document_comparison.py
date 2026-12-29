@@ -32,7 +32,7 @@ def test_visual_comparison_limits_pages_and_uses_vision(monkeypatch):
                 SimpleNamespace(
                     finish_reason="stop",
                     message=SimpleNamespace(
-                        content='{"assessment":"possibly_same","duplicate_confidence":0.83,"explanation":"Similar",'
+                        content='{"assessment":"possibly_same","duplicate_confidence":0.83,"image_match":"identical","explanation":"Similar",'
                         '"first":{"amount":null,"date":null,"description":"First"},'
                         '"second":{"amount":"10","date":null,"description":"Second"}}'
                     ),
@@ -57,8 +57,43 @@ def test_visual_comparison_limits_pages_and_uses_vision(monkeypatch):
     assert rendered_pages == [1, 2, 3, 1]
     assert result.assessment == "possibly_same"
     assert result.duplicate_confidence == 0.83
+    assert result.image_match == "identical"
     assert create.await_args.kwargs["model"] == "vision"
     assert create.await_args.kwargs["extra_headers"]["x-bf-mcp-include-tools"] == ""
+    messages = create.await_args.kwargs["messages"]
+    assert "not a pixel-by-pixel verification" in messages[0]["content"]
+    assert "First document has 4 pages" in messages[1]["content"][0]["text"]
+
+
+def test_ocr_comparison_requires_substantial_matching_text():
+    text = " ".join(f"distinctword{index}" for index in range(40))
+    assert comparison.compare_ocr_text(text, text.replace(" ", "\n")) == "same"
+    assert comparison.compare_ocr_text(text, text + " extra") == "different"
+    assert comparison.compare_ocr_text("", "") == "insufficient"
+    assert comparison.compare_ocr_text("same " * 100, "same " * 100) == "insufficient"
+
+
+def test_ocr_endpoint_returns_only_match_status(monkeypatch):
+    text = " ".join(f"distinctword{index}" for index in range(40))
+    client = SimpleNamespace(
+        get_document_content=AsyncMock(return_value=text),
+        aclose=AsyncMock(),
+    )
+    monkeypatch.setattr(duplicates, "make_paperless_client", lambda *_args, **_kwargs: client)
+    assert asyncio.run(duplicates.compare_ocr(None, 1, 2)) == {"status": "same"}
+    assert client.get_document_content.await_count == 2
+    client.aclose.assert_awaited_once()
+
+
+def test_ocr_endpoint_closes_client_on_failure(monkeypatch):
+    client = SimpleNamespace(
+        get_document_content=AsyncMock(side_effect=RuntimeError("Paperless unavailable")),
+        aclose=AsyncMock(),
+    )
+    monkeypatch.setattr(duplicates, "make_paperless_client", lambda *_args, **_kwargs: client)
+    with pytest.raises(RuntimeError, match="Paperless unavailable"):
+        asyncio.run(duplicates.compare_ocr(None, 1, 2))
+    client.aclose.assert_awaited_once()
 
 
 @pytest.mark.parametrize("confidence", [-0.01, 1.01])

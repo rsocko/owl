@@ -4,6 +4,7 @@ import { formatDocumentCurrency } from '../../lib/currency';
 import { useCurrencySettings } from '../CurrencySettings';
 import { Button } from '../ui';
 import AutoAnalyzeToggle from './AutoAnalyzeToggle';
+import { comparisonConfidence } from './comparisonConfidence';
 import { buildRows, documentCurrency, textQualityRow, type ComparisonCell, type ComparisonRow, type MetadataState, type PageCountState } from './comparisonRows';
 
 const VERDICTS = {
@@ -45,7 +46,7 @@ function EditableValue({ label, value, display, disabled, onChange }: {
 }
 
 /** Verdict, field table and save bar for one pair. Remount it (by key) when the pair changes. */
-export default function ComparisonReview({ ids, headings, leadingRows, metadata, pageCounts, scores, periodValue, autoAnalyze, settingsSaving, settingsError, onAutoAnalyzeChange, onReload }: {
+export default function ComparisonReview({ ids, headings, leadingRows, metadata, pageCounts, scores, periodValue, autoAnalyze, settingsSaving, settingsError, revision, onAutoAnalyzeChange, onReload }: {
   ids: [number, number];
   headings: [string, string];
   /** Relationship rows, shown above the compared fields whatever the filter. */
@@ -57,12 +58,14 @@ export default function ComparisonReview({ ids, headings, leadingRows, metadata,
   autoAnalyze: boolean | null;
   settingsSaving: boolean;
   settingsError: string;
+  revision: number;
   onAutoAnalyzeChange: (enabled: boolean) => void;
   onReload: () => void;
 }) {
   const [firstId, secondId] = ids;
   const { defaultCurrency } = useCurrencySettings();
-  const [checksum, setChecksum] = useState<{ same: boolean; message: string }>({ same: false, message: 'Checking Paperless checksums…' });
+  const [checksum, setChecksum] = useState<'same' | 'different' | 'unavailable' | 'checking'>('checking');
+  const [ocr, setOcr] = useState<'same' | 'different' | 'insufficient' | 'unavailable' | 'checking'>('checking');
   const [analysis, setAnalysis] = useState<ComparisonAnalysis | null>(null);
   const [lookupDone, setLookupDone] = useState(false);
   const [analysisError, setAnalysisError] = useState('');
@@ -80,10 +83,8 @@ export default function ComparisonReview({ ids, headings, leadingRows, metadata,
 
   useEffect(() => {
     let active = true;
-    void endpoints.duplicates.compareChecksums(firstId, secondId).then(({ status }) => {
-      if (active) setChecksum({ same: status === 'same', message: status === 'same' ? 'Checksums match' : status === 'different'
-        ? 'Checksums differ' : 'Checksums unavailable' });
-    }).catch(() => { if (active) setChecksum({ same: false, message: 'Checksum check failed' }); });
+    setAnalysis(null);
+    setLookupDone(false);
     void endpoints.duplicates.savedComparison(firstId, secondId).then((result) => {
       if (active && result.analysis && !controllerRef.current) setAnalysis((current) => current ?? result.analysis);
     }).catch(() => {
@@ -94,7 +95,20 @@ export default function ComparisonReview({ ids, headings, leadingRows, metadata,
       controllerRef.current?.abort();
       controllerRef.current = null;
     };
-  }, [firstId, secondId]);
+  }, [firstId, secondId, revision]);
+
+  useEffect(() => {
+    let active = true;
+    setChecksum('checking');
+    setOcr('checking');
+    void endpoints.duplicates.compareChecksums(firstId, secondId).then(({ status }) => {
+      if (active) setChecksum(status);
+    }).catch(() => { if (active) setChecksum('unavailable'); });
+    void endpoints.duplicates.compareOcr(firstId, secondId).then(({ status }) => {
+      if (active) setOcr(status);
+    }).catch(() => { if (active) setOcr('unavailable'); });
+    return () => { active = false; };
+  }, [firstId, secondId, revision]);
 
   const runAnalysis = (force: boolean) => {
     if (controllerRef.current) return;
@@ -128,6 +142,8 @@ export default function ComparisonReview({ ids, headings, leadingRows, metadata,
   }, [autoAnalyze, lookupDone, analysis]);
 
   const rows = [...buildRows({ ids, metadata, pageCounts, analysis, periodValue, edits }), textQualityRow(ids, scores)];
+  const confidenceRows = buildRows({ ids, metadata, pageCounts, analysis, periodValue });
+  const confidence = comparisonConfidence(confidenceRows, ids, metadata, checksum, ocr, analysis);
   const compared = rows.filter((row) => row.result !== 'unknown');
   const differing = compared.filter((row) => row.result === 'differs');
   const notCompared = rows.filter((row) => row.key !== 'quality' && row.result === 'unknown').length;
@@ -266,23 +282,20 @@ export default function ComparisonReview({ ids, headings, leadingRows, metadata,
   };
 
   const assessment = analysis?.result.assessment;
-  const duplicateConfidence = analysis?.result.duplicate_confidence;
   return <>
     <section className="document-comparison-verdict" aria-label="Comparison analysis">
       <div className={`document-comparison-signal ${assessment ?? 'none'}`} role="status" aria-atomic="true">
-        <strong className={`document-comparison-pill ${assessment ?? 'none'}`}>{assessment ? VERDICTS[assessment] : 'Not analyzed'}</strong>
-        {assessment === 'possibly_same' ? <span className="document-comparison-confidence">
-          {typeof duplicateConfidence === 'number' && Number.isFinite(duplicateConfidence)
-            && duplicateConfidence >= 0 && duplicateConfidence <= 1
-            ? `AI duplicate confidence: ${Math.round(duplicateConfidence * 100)}%`
-            : 'AI duplicate confidence unavailable'}
-        </span> : null}
+        <strong className="document-comparison-confidence">{confidence.score === null
+          ? 'Match confidence unavailable' : `Overall match confidence: ${confidence.score}%`}</strong>
+        <span className={`document-comparison-pill ${assessment ?? 'none'}`}>{assessment ? `AI: ${VERDICTS[assessment]}` : 'AI not analyzed'}</span>
       </div>
       <span>{compared.length - differing.length} match · {differing.length} differ</span>
-      {analysis ? <button type="button" className="intake-series-link" aria-expanded={showWhy} onClick={() => setShowWhy((value) => !value)}>Why?</button> : null}
+      <button type="button" className="intake-series-link" aria-expanded={showWhy} onClick={() => setShowWhy((value) => !value)}>Why?</button>
       <span className="text-muted" title="Paperless file checksums. Different files can still contain the same document.">
-        {analysis ? `Saved analysis · ${new Date(analysis.analyzed_at).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })} · first ${analysis.page_limit} pages` : checksum.message}
-        {analysis && checksum.same ? ` · ${checksum.message}` : ''}
+        {analysis ? `Saved analysis · ${new Date(analysis.analyzed_at).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })} · first ${analysis.page_limit} pages`
+          : checksum === 'checking' ? 'Checking Paperless checksums…'
+          : checksum === 'same' ? 'Checksums match' : checksum === 'different' ? 'Checksums differ' : 'Checksums unavailable'}
+        {analysis && checksum === 'same' ? ' · Checksums match' : ''}
       </span>
       <Button size="sm" variant={analysis ? undefined : 'primary'} disabled={analyzing} onClick={() => runAnalysis(Boolean(analysis))}>
         {analyzing ? 'Analyzing…' : analysis ? 'Re-run' : 'Analyze with AI'}
@@ -302,10 +315,10 @@ export default function ComparisonReview({ ids, headings, leadingRows, metadata,
       {analyzing ? <p role="status">Analyzing document pages…</p> : null}
       {settingsError ? <p role="alert">Comparison setting unavailable: {settingsError}</p> : null}
       {analysisError ? <p role="alert">{analysisError}</p> : null}
-      {analysis && showWhy ? <div className="document-comparison-why">
-        <p>{analysis.result.explanation}</p>
-        <p>#{firstId}: {analysis.result.first.description}<br />#{secondId}: {analysis.result.second.description}</p>
-        <p className="text-muted">AI results are advisory. Similarity is not proof of duplication.</p>
+      {showWhy ? <div className="document-comparison-why">
+        {confidence.evidence.map((item) => <p key={item}>{item}</p>)}
+        {analysis ? <><p>{analysis.result.explanation}</p>
+          <p>#{firstId}: {analysis.result.first.description}<br />#{secondId}: {analysis.result.second.description}</p></> : null}
       </div> : null}
     </section>
     <section className="document-comparison-metadata" aria-label="Side by side fields">
