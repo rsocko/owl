@@ -9,14 +9,14 @@ vi.mock('@number-flow/react', async () => {
   return { default: () => React.createElement('number-flow-react') };
 });
 
-const mocks = vi.hoisted(() => ({ list: vi.fn(), series: vi.fn(), suggestions: vi.fn(), addMembers: vi.fn(), documents: vi.fn(), activity: vi.fn(), signals: vi.fn(), coverage: vi.fn(), get: vi.fn(), post: vi.fn(), setMetadata: vi.fn(), paperlessSettings: vi.fn(), updatePaperlessSettings: vi.fn(), getSource: vi.fn(), eligibility: vi.fn(), setDisposition: vi.fn(), reopen: vi.fn(), websiteSettings: vi.fn(), website: vi.fn(), getSeriesAnalysis: vi.fn() }));
+const mocks = vi.hoisted(() => ({ list: vi.fn(), series: vi.fn(), suggestions: vi.fn(), addMembers: vi.fn(), documents: vi.fn(), activity: vi.fn(), signals: vi.fn(), coverage: vi.fn(), get: vi.fn(), post: vi.fn(), setMetadata: vi.fn(), paperlessSettings: vi.fn(), updatePaperlessSettings: vi.fn(), getSource: vi.fn(), eligibility: vi.fn(), setDisposition: vi.fn(), reopen: vi.fn(), websiteSettings: vi.fn(), website: vi.fn(), getSeriesAnalysis: vi.fn(), sync: vi.fn() }));
 const saveRelationship = vi.hoisted(() => vi.fn());
 const desk = vi.hoisted(() => ({ get: vi.fn(), exclusions: vi.fn(), markStandalone: vi.fn(), unmarkStandalone: vi.fn(), updateAction: vi.fn(), linkDocument: vi.fn(), unlinkDocument: vi.fn(), acquisitionSources: vi.fn() }));
 vi.mock('../lib/api', () => ({ ApiError: class extends Error { status = 500; }, endpoints: {
   correspondentDesk: { get: desk.get, exclusions: desk.exclusions, markStandalone: desk.markStandalone, unmarkStandalone: desk.unmarkStandalone },
   actionQueue: { updateAction: desk.updateAction, linkDocument: desk.linkDocument, unlinkDocument: desk.unlinkDocument },
   documents: { previewUrl: (id: number) => `/preview/${id}`, downloadUrl: (id: number) => `/download/${id}`, metadata: () => new Promise(() => {}) },
-  documentSources: { list: mocks.list, series: mocks.series, seriesSuggestions: mocks.suggestions, addSeriesMembers: mocks.addMembers, documents: mocks.documents, activity: mocks.activity, externalSignals: mocks.signals, setExternalSignalRelationship: saveRelationship, setMetadata: mocks.setMetadata, paperlessSettings: mocks.paperlessSettings, updatePaperlessSettings: mocks.updatePaperlessSettings, get: mocks.getSource, seriesScheduleCoverageEligibility: mocks.eligibility, setDisposition: mocks.setDisposition, reopen: mocks.reopen, websiteLookupSettings: mocks.websiteSettings, websiteLookup: mocks.website,   getSeriesAnalysis: mocks.getSeriesAnalysis, acquisitionSources: desk.acquisitionSources },
+  documentSources: { list: mocks.list, series: mocks.series, seriesSuggestions: mocks.suggestions, addSeriesMembers: mocks.addMembers, documents: mocks.documents, activity: mocks.activity, externalSignals: mocks.signals, setExternalSignalRelationship: saveRelationship, setMetadata: mocks.setMetadata, paperlessSettings: mocks.paperlessSettings, updatePaperlessSettings: mocks.updatePaperlessSettings, get: mocks.getSource, seriesScheduleCoverageEligibility: mocks.eligibility, setDisposition: mocks.setDisposition, reopen: mocks.reopen, websiteLookupSettings: mocks.websiteSettings, websiteLookup: mocks.website, getSeriesAnalysis: mocks.getSeriesAnalysis, acquisitionSources: desk.acquisitionSources, sync: mocks.sync },
   coverage: { list: mocks.coverage },
   sourceCategoryTags: { get: () => Promise.resolve({ tag_ids: [], tags: [], available: true, error: null }) },
   statements: { documentThumb: (id: string) => `/thumb/${id}`, documentPreview: (id: string) => `/preview/${id}` },
@@ -75,6 +75,7 @@ beforeEach(() => {
   mocks.websiteSettings.mockReset().mockResolvedValue({ enabled: false });
   mocks.website.mockReset().mockResolvedValue(null);
   mocks.getSeriesAnalysis.mockReset().mockResolvedValue(null);
+  mocks.sync.mockReset().mockResolvedValue({});
   mocks.documents.mockReset().mockResolvedValue([
     { id: 101, title: 'October statement', created: '2026-10-31', document_type: 'Statement', tags: [] },
     { id: 102, title: 'Unassigned notice', created: '2026-11-01', document_type: 'Notice', tags: [] },
@@ -82,6 +83,16 @@ beforeEach(() => {
 });
 
 describe('Correspondent workspace', () => {
+  it('syncs Paperless when a newly created correspondent is not in the local inventory', async () => {
+    const newSource = { ...source, correspondent_id: 547, current_name: 'New Correspondent' };
+    mocks.list.mockReset().mockResolvedValueOnce([source]).mockResolvedValueOnce([source, newSource]);
+    renderWorkspace('/correspondents-home/547');
+
+    expect(await screen.findByRole('heading', { name: 'New Correspondent' })).toBeInTheDocument();
+    expect(mocks.sync).toHaveBeenCalledTimes(1);
+    expect(mocks.list).toHaveBeenCalledTimes(2);
+  });
+
   it('returns to correspondents with its directory filters intact', async () => {
     renderWorkspace('/correspondents-home/1?q=Harbor&sort=name&group=category&category=category%3AFinancial&show=review&activityDate=2026-10-01&section=decision');
 
