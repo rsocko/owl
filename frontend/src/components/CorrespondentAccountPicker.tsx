@@ -34,7 +34,8 @@ export default function CorrespondentAccountPicker({ sourceId, sources, onAdded 
     signal.relationship?.source_correspondent_id !== sourceId
     && [relationshipLabel(signal), signal.institution_name, signal.account_last_four,
       sources.find((source) => source.correspondent_id === signal.relationship?.source_correspondent_id)?.current_name]
-      .some((value) => value?.toLowerCase().includes(search.trim().toLowerCase()))) ?? [];
+      .some((value) => value?.toLowerCase().includes(search.trim().toLowerCase())))
+    .sort((a, b) => Number(a.relationship?.source_correspondent_id != null) - Number(b.relationship?.source_correspondent_id != null)) ?? [];
 
   async function addAccounts() {
     if (!selected.length || busy) return;
