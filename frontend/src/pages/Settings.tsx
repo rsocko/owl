@@ -31,6 +31,7 @@ const SETTINGS_GROUPS = [
       { id: 'paperless', label: 'Paperless', terms: 'connection url api token writeback write metadata' },
       { id: 'tyrion', label: 'Tyrion', terms: 'insights connection url api token ssl timeout monarch sync payment' },
       { id: 'llm', label: 'LLM gateway', terms: 'ollama ai model connection url' },
+      { id: 'document-investigations', label: 'Document investigations', terms: 'AI document questions provider consent OCR privacy' },
     ],
   },
   {
@@ -62,6 +63,7 @@ type SettingsResponse = {
   llm_base_url?: string | null;
   llm_model?: string | null;
   write_to_paperless?: boolean | null;
+  investigations_enabled?: boolean | null;
   paperless_url?: string | null;
   ollama_url?: string | null;
   ollama_model?: string | null;
@@ -281,6 +283,8 @@ export default function Settings() {
   const [toast, setToast] = useState<ToastState | null>(null);
   const [connectionSaving, setConnectionSaving] = useState(false);
   const [llmSaving, setLlmSaving] = useState(false);
+  const [investigationsEnabled, setInvestigationsEnabled] = useState(false);
+  const [investigationsSaving, setInvestigationsSaving] = useState(false);
   const [llmTesting, setLlmTesting] = useState(false);
   const [tyrionSaving, setTyrionSaving] = useState(false);
   const [tyrionSyncing, setTyrionSyncing] = useState(false);
@@ -390,6 +394,7 @@ export default function Settings() {
         baseUrl: settingsResponse.llm_base_url ?? settingsResponse.ollama_url ?? '',
         model: settingsResponse.llm_model ?? settingsResponse.ollama_model ?? '',
       });
+      setInvestigationsEnabled(Boolean(settingsResponse.investigations_enabled));
       setTyrionConnection(tyrionResponse);
       setTyrionVerification({
         status: tyrionResponse.configured ? 'unverified' : 'unconfigured',
@@ -513,6 +518,18 @@ export default function Settings() {
       setToast({ message: getErrorMessage(err), tone: 'error' });
     } finally {
       setLlmSaving(false);
+    }
+  };
+
+  const handleSaveInvestigations = async () => {
+    setInvestigationsSaving(true);
+    try {
+      await endpoints.settings.update({ investigations_enabled: investigationsEnabled });
+      setToast({ message: 'Document investigation setting saved.', tone: 'success' });
+    } catch (err) {
+      setToast({ message: getErrorMessage(err), tone: 'error' });
+    } finally {
+      setInvestigationsSaving(false);
     }
   };
 
@@ -1104,6 +1121,35 @@ export default function Settings() {
                   {llmSaving ? 'Saving…' : 'Save LLM settings'}
                 </Button>
               </div>
+            </Card>
+          </div>
+
+          <div className="section" id="document-investigations">
+            <Card title="Document investigations">
+              <div className="form-group">
+                <label style={{ display: 'flex', alignItems: 'center', gap: 10, fontWeight: 600 }}>
+                  <input
+                    type="checkbox"
+                    checked={investigationsEnabled}
+                    disabled={investigationsSaving}
+                    onChange={(event) => setInvestigationsEnabled(event.target.checked)}
+                    style={{ width: 'auto' }}
+                  />
+                  Allow document investigations
+                </label>
+                <div className="text-muted">
+                  Allows investigation requests from document pages. Each run still requires explicit consent
+                  before selected OCR text is sent to the configured LLM gateway. This setting is stored
+                  in OWL and survives server restarts; it is off by default.
+                </div>
+              </div>
+              <Button
+                variant="primary"
+                onClick={() => void handleSaveInvestigations()}
+                disabled={investigationsSaving}
+              >
+                {investigationsSaving ? 'Saving…' : 'Save investigation setting'}
+              </Button>
             </Card>
           </div>
 

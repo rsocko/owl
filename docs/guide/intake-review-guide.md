@@ -35,9 +35,10 @@ the sources and discloses empty or truncated OCR. Answers and citations are
 AI-generated and may be wrong; check the original documents. OWL does not
 execute model-requested tools or change Paperless documents.
 
-The pilot is disabled by default; configure Paperless and the existing
-`LLM_BASE_URL`, `LLM_API_KEY` and `LLM_MODEL` settings, then set
-`OWL_INVESTIGATIONS_ENABLED=true` to opt in. Each POST must include explicit
+The pilot is disabled by default. Configure Paperless and the existing
+`LLM_BASE_URL`, `LLM_API_KEY` and `LLM_MODEL` settings, then enable **Document
+investigations** in OWL Settings. This app-wide setting is stored in OWL's
+database and survives server restarts. Each POST must include explicit
 `provider_consent: true`. Questions and bounded OCR are sent to the configured
 LLM service, so use a service appropriate for the documents' sensitivity and
 consider its own logging and retention policies. The LLM must support
@@ -45,8 +46,7 @@ OpenAI-compatible JSON chat completions. OWL sends the same empty Bifrost MCP
 filters used for check extraction, but gateways can ignore these headers.
 **Before enabling**, verify that the configured gateway actually honors these
 filters and does not inject or execute MCP tools; otherwise do not enable the
-pilot. For Docker Compose, set the opt-in variable in the environment or
-`.env` file and recreate the OWL container.
+pilot.
 
 Restrict OWL and its database to a trusted network or authenticated reverse
 proxy. Investigation endpoints do not authenticate individual users. Paperless

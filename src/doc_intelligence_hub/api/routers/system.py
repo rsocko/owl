@@ -27,6 +27,7 @@ class LLMSettingsUpdate(BaseModel):
     llm_base_url: str | None = None
     write_to_paperless: bool | None = None
     covered_date_ai_enabled: bool | None = None
+    investigations_enabled: bool | None = None
 
 
 class LLMTestRequest(BaseModel):
@@ -233,6 +234,8 @@ async def paperless_stats(request: Request) -> dict[str, Any]:
 @router.get("/settings")
 async def get_settings(request: Request) -> dict[str, Any]:
     """Get current runtime settings (safe subset)."""
+    from doc_intelligence_hub.modules.triage.database import get_triage_setting
+
     hub = request.app.state.hub_settings
     llm = get_llm_settings()
     return {
@@ -240,6 +243,7 @@ async def get_settings(request: Request) -> dict[str, Any]:
         "llm_model": llm.model,
         "write_to_paperless": hub.write_to_paperless,
         "covered_date_ai_enabled": hub.covered_date_ai_enabled,
+        "investigations_enabled": get_triage_setting("investigations_enabled", "false") == "true",
         "paperless_url": hub.paperless_url,
         # Legacy fields for backwards compat with existing admin UI
         "ollama_url": llm.base_url,
@@ -250,6 +254,11 @@ async def get_settings(request: Request) -> dict[str, Any]:
 @router.put("/settings")
 async def update_settings(request: Request, body: LLMSettingsUpdate) -> dict[str, Any]:
     """Update runtime settings (persists for this server session)."""
+    from doc_intelligence_hub.modules.triage.database import (
+        get_triage_setting,
+        set_triage_setting,
+    )
+
     hub = request.app.state.hub_settings
     changed = []
     if body.llm_model is not None:
@@ -264,6 +273,11 @@ async def update_settings(request: Request, body: LLMSettingsUpdate) -> dict[str
     if body.covered_date_ai_enabled is not None:
         hub.covered_date_ai_enabled = body.covered_date_ai_enabled
         changed.append("covered_date_ai_enabled")
+    if body.investigations_enabled is not None:
+        set_triage_setting(
+            "investigations_enabled", "true" if body.investigations_enabled else "false"
+        )
+        changed.append("investigations_enabled")
     llm = get_llm_settings()
     return {
         "status": "ok",
@@ -273,6 +287,8 @@ async def update_settings(request: Request, body: LLMSettingsUpdate) -> dict[str
             "llm_model": hub.llm_model or llm.model,
             "write_to_paperless": hub.write_to_paperless,
             "covered_date_ai_enabled": hub.covered_date_ai_enabled,
+            "investigations_enabled": get_triage_setting("investigations_enabled", "false")
+            == "true",
         },
     }
 
