@@ -325,6 +325,8 @@ async def create_payment_evidence_relationship(
 
     init_action_queue_db()
     db = get_action_queue_session()
+    fallback_relationship = None
+    fallback_created = False
     try:
         action = (
             db.query(Action)
@@ -346,58 +348,71 @@ async def create_payment_evidence_relationship(
             obligation = db.get(Obligation, linked.obligation_id) if linked else None
             action = db.get(Action, obligation.primary_action_id) if obligation else None
         if action is None or action.action_type != "PAY":
-            raise HTTPException(
-                status_code=409,
-                detail="The selected invoice does not have a payable obligation to update.",
+            fallback_relationship, fallback_created = create_document_relationship(
+                source_document_id=receipt_id,
+                target_document_id=invoice_id,
+                relationship_type="supports",
+                provenance="user",
+                reason_codes=["payment_evidence"],
+                project_to_paperless=True,
+                reconcile_action_queue=False,
             )
+        else:
+            if body.existing_relationship_only and action.obligation_id:
+                existing_document = (
+                    db.query(ObligationDocument)
+                    .filter_by(obligation_id=action.obligation_id, document_id=receipt_id)
+                    .first()
+                )
+                if existing_document and (
+                    existing_document.excluded or existing_document.role == "receipt"
+                ):
+                    return {
+                        "created": False,
+                        "skipped": True,
+                        "completion_offer": None,
+                        "projection": None,
+                    }
 
-        if body.existing_relationship_only and action.obligation_id:
-            existing_document = (
-                db.query(ObligationDocument)
-                .filter_by(obligation_id=action.obligation_id, document_id=receipt_id)
-                .first()
+            manually_link_document(db, action, receipt)
+            obligation = db.get(Obligation, action.obligation_id) if action.obligation_id else None
+            primary = (
+                db.get(Action, obligation.primary_action_id)
+                if obligation and obligation.primary_action_id
+                else action
             )
-            if existing_document and (
-                existing_document.excluded or existing_document.role == "receipt"
-            ):
-                return {
-                    "created": False,
-                    "skipped": True,
-                    "completion_offer": None,
-                    "projection": None,
+            primary.version = (primary.version or 1) + 1
+            db.commit()
+            try:
+                process_manual_relationship_intents(db)
+            except Exception as exc:
+                logger.exception("Could not sync saved payment relationship")
+                raise HTTPException(
+                    status_code=503,
+                    detail="Payment evidence saved, but relationship synchronization is pending.",
+                ) from exc
+            db.refresh(primary)
+            suggestion = completion_suggestion(db, primary)
+            completion_offer = (
+                {
+                    "action_id": primary.id,
+                    "action_title": primary.title,
+                    "action_version": primary.version,
+                    "reason": suggestion["reason"],
                 }
-
-        manually_link_document(db, action, receipt)
-        obligation = db.get(Obligation, action.obligation_id) if action.obligation_id else None
-        primary = (
-            db.get(Action, obligation.primary_action_id)
-            if obligation and obligation.primary_action_id
-            else action
-        )
-        primary.version = (primary.version or 1) + 1
-        db.commit()
-        try:
-            process_manual_relationship_intents(db)
-        except Exception as exc:
-            logger.exception("Could not sync saved payment relationship")
-            raise HTTPException(
-                status_code=503,
-                detail="Payment evidence saved, but relationship synchronization is pending.",
-            ) from exc
-        db.refresh(primary)
-        suggestion = completion_suggestion(db, primary)
-        completion_offer = (
-            {
-                "action_id": primary.id,
-                "action_title": primary.title,
-                "action_version": primary.version,
-                "reason": suggestion["reason"],
-            }
-            if suggestion and primary.status != "completed"
-            else None
-        )
+                if suggestion and primary.status != "completed"
+                else None
+            )
     finally:
         db.close()
+
+    if fallback_relationship is not None:
+        result = await _project_and_record(request, fallback_relationship)
+        return {
+            **result,
+            "created": fallback_created,
+            "completion_offer": None,
+        }
 
     relationship = next(
         (
