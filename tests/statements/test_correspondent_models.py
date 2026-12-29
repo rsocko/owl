@@ -76,12 +76,12 @@ def test_title_convention_rejects_unconfigured_or_ambiguous_tag_bindings() -> No
                 {"name": "form", "parent": "Other"},
             ],
         )
-    with pytest.raises(ValidationError, match="parent name"):
+    with pytest.raises(ValidationError, match="at least 1 character"):
         TitleConvention(
             template="{tag_form}",
             date_basis="document_date",
             example="W-2",
-            tag_bindings=[{"name": "form", "parent": "::: /"}],
+            tag_bindings=[{"name": "form", "parent": "  "}],
         )
 
 

@@ -5,6 +5,7 @@ import { ApiError, endpoints } from '../lib/api';
 import DocumentBrowser from './DocumentBrowser';
 import { CurrencySettingsProvider } from './CurrencySettings';
 import ViewGroupSettings from './ViewGroupSettings';
+import { pickTag } from './tags/testUtils';
 
 vi.mock('../pages/BrowseDocumentDetail', () => ({
   BrowseDocument: ({ documentId, onDirtyChange, navigation }: {
@@ -287,7 +288,7 @@ describe('DocumentBrowser', () => {
     render(<MemoryRouter><DocumentBrowser /></MemoryRouter>);
     fireEvent.click(await screen.findByRole('checkbox', { name: 'Select Bill' }));
     fireEvent.change(screen.getByLabelText('Paperless action'), { target: { value: 'add_tag' } });
-    fireEvent.change(screen.getByLabelText('Paperless action value'), { target: { value: '8' } });
+    pickTag('Paperless action value', 'Review');
     fireEvent.click(screen.getByRole('button', { name: 'Apply Paperless action' }));
     await waitFor(() => expect(endpoints.documentViews.bulkEdit).toHaveBeenCalledWith({
       document_ids: [42], method: 'add_tag', value: 8,
@@ -636,7 +637,7 @@ describe('DocumentBrowser', () => {
     const option = await screen.findByRole('option', { name: 'Car: Atlas' });
     expect(screen.queryByRole('option', { name: 'Apartment' })).not.toBeInTheDocument();
     expect(option).not.toHaveStyle({ backgroundColor: '#123456' });
-    expect(option.querySelector('.browser-tag-select-swatch')).toHaveStyle({ backgroundColor: '#123456' });
+    expect(option.querySelector('.tag-option-dot')).toHaveStyle({ backgroundColor: '#123456' });
     fireEvent.keyDown(tag, { key: 'Enter', code: 'Enter' });
     await waitFor(() => expect(endpoints.documentViews.browseDocuments).toHaveBeenLastCalledWith('tag=8'));
     fireEvent.click(screen.getByRole('button', { name: 'Clear tag: Car: Atlas' }));

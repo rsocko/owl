@@ -2,6 +2,7 @@ from datetime import date
 
 import pytest
 
+from doc_intelligence_hub.core.paperless.tags import TagNames
 from doc_intelligence_hub.modules.statements.correspondent_models import (
     Cadence,
     DocumentExpectation,
@@ -138,7 +139,10 @@ def test_title_tag_bindings_require_one_assigned_descendant(tags, expected, miss
         expectation,
         "Example Bank",
         [_document(tag_ids=tags)],
-        tag_names={11: "Tax Form: W-2", 12: "Family/Avery", 13: "Tax Form: 1099"},
+        tag_names=TagNames(
+            {10: "Tax Form", 11: "Tax Form: W-2", 12: "Avery", 13: "Tax Form: 1099", 14: "Family"},
+            parents={11: 10, 13: 10, 12: 14},
+        ),
         document_type_names={4: "Invoice"},
         confirmed_periods={},
     )
@@ -160,7 +164,7 @@ def test_title_tag_binding_can_preserve_the_full_path() -> None:
         expectation,
         "Example Bank",
         [_document(tag_ids=[11])],
-        tag_names={11: "Tax Form: W-2"},
+        tag_names=TagNames({10: "Tax Form", 11: "W-2"}, parents={11: 10}),
         document_type_names={4: "Invoice"},
         confirmed_periods={},
     )

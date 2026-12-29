@@ -2,6 +2,7 @@ import { fireEvent, render, screen, waitFor, within } from '@testing-library/rea
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { api } from '../lib/api';
 import SeriesTagProjection from './SeriesTagProjection';
+import { pickTag } from './tags/testUtils';
 
 vi.mock('../lib/api', () => ({
   api: { get: vi.fn(), put: vi.fn(), post: vi.fn() },
@@ -42,10 +43,10 @@ describe('Paperless series tag projection', () => {
     expect(screen.getByText(/Document 23: already tagged outside a confirmed OWL series — would queue for review, not remove/)).toBeInTheDocument();
     expect(screen.getByText(/Document 24: already tagged outside a confirmed OWL series — would queue for review, not remove/)).toBeInTheDocument();
     expect(api.post).toHaveBeenCalledTimes(1);
-    fireEvent.change(screen.getByLabelText('Existing Paperless tag'), { target: { value: '8' } });
+    pickTag('Existing Paperless tag', 'Other');
     expect(screen.queryByText(/Backfill preview:/)).not.toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Preview backfill' })).toBeDisabled();
-    fireEvent.change(screen.getByLabelText('Existing Paperless tag'), { target: { value: '7' } });
+    pickTag('Existing Paperless tag', 'Series');
     fireEvent.click(screen.getByRole('button', { name: 'Preview backfill' }));
     expect(await screen.findByText(/1 to add; 0 already tagged/)).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Confirm and queue backfill' }));

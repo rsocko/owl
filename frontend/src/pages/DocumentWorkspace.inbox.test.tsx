@@ -1359,8 +1359,8 @@ describe('DocumentWorkspace inbox mode', () => {
 
     fireEvent.click(await screen.findByRole('button', { name: 'Edit Tags: Inbox' }));
     const tag = screen.getByText('Inbox');
-    expect(tag).toHaveStyle({ backgroundColor: '#1f6feb', color: '#ffffff' });
-    expect(tag.closest('.intake-tag-control')).not.toBeNull();
+    expect(tag.closest('.tag-pill')).toHaveStyle({ backgroundColor: '#1f6feb', color: '#ffffff' });
+    expect(tag.closest('.tag-select')).not.toBeNull();
     expect(screen.getByRole('combobox', { name: 'Add tag' })).toBeInTheDocument();
   });
 

@@ -39,6 +39,7 @@
 .series-settings-schedule section p { font-size: .875rem; }
 .series-settings-fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .8rem; }
 .series-settings-fields label { display: grid; gap: .35rem; font-size: .875rem; font-weight: 700; }
+.series-settings-tag-field { display: grid; gap: .35rem; align-content: start; }
 .series-settings-fields input, .series-settings-fields select, .series-settings-fields textarea { width: 100%; min-width: 0; padding: .6rem; border: 1px solid var(--border); border-radius: var(--radius-sm); color: var(--text); background: var(--card); font: inherit; }
 .series-paid-from-lookup { margin-top: .8rem; font-size: .875rem; overflow-wrap: anywhere; }
 .series-paid-from-lookup > div > ul { margin: .5rem 0; padding: 0; list-style: none; }

@@ -3,10 +3,14 @@ from __future__ import annotations
 import hashlib
 import hmac
 import json
-import re
 from datetime import date
 from string import Formatter
 
+from doc_intelligence_hub.core.paperless.tags import (
+    tag_ancestors,
+    tag_full_name,
+    tag_leaf_name,
+)
 from doc_intelligence_hub.modules.statements.correspondent_analysis import period_label
 from doc_intelligence_hub.modules.statements.correspondent_models import (
     DocumentExpectation,
@@ -251,23 +255,22 @@ def title_tag_values(
 ) -> dict[str, str | None]:
     values: dict[str, str | None] = {}
     for binding in convention.tag_bindings:
-        parent = _tag_path(binding.parent)
+        parent = binding.parent.strip().casefold()
         matches = []
         for tag_id in set(tag_ids):
-            name = tag_names.get(tag_id)
-            if not name:
+            if not tag_names.get(tag_id):
                 continue
-            path = _tag_path(name)
-            if len(path) > len(parent) and [part.casefold() for part in path[: len(parent)]] == [
-                part.casefold() for part in parent
-            ]:
-                matches.append(name if binding.mode == "full_path" else path[-1])
+            if any(
+                tag_names.get(ancestor, "").strip().casefold() == parent
+                for ancestor in tag_ancestors(tag_names, tag_id)
+            ):
+                matches.append(
+                    tag_full_name(tag_names, tag_id)
+                    if binding.mode == "full_path"
+                    else tag_leaf_name(tag_names, tag_id)
+                )
         values[f"tag_{binding.name}"] = matches[0] if len(matches) == 1 else None
     return values
-
-
-def _tag_path(name: str) -> list[str]:
-    return [part.strip() for part in re.split(r"::|:|/|>|›", name) if part.strip()]
 
 
 def _document_period(
@@ -293,12 +296,9 @@ def _subject_from_any_of(
     allowed_tag_ids: list[int], assigned_tag_ids: list[int], tag_names: dict[int, str]
 ) -> str | None:
     matches = sorted(set(allowed_tag_ids) & set(assigned_tag_ids))
-    if len(matches) != 1:
+    if len(matches) != 1 or not tag_names.get(matches[0]):
         return None
-    name = tag_names.get(matches[0])
-    if not name:
-        return None
-    return name.split(":", 1)[1].strip() if ":" in name else name
+    return tag_leaf_name(tag_names, matches[0])
 
 
 def _required_missing_fields(template: str, values: dict[str, str | date | None]) -> list[str]:

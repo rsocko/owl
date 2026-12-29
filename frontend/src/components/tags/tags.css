@@ -1,0 +1,80 @@
+/* Paperless tags: one pill and one dropdown everywhere. */
+.tag-list { display: flex; flex-wrap: wrap; align-items: center; gap: .3rem; min-width: 0; max-width: 100%; }
+
+.tag-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: .3rem;
+  max-width: 100%;
+  overflow: hidden;
+  border-radius: 999px;
+  background: var(--surface-hover);
+  color: var(--text);
+  padding: .2rem .55rem;
+  font-size: .68rem;
+  font-weight: 750;
+  line-height: 1.25;
+  text-align: left;
+  box-shadow: inset 0 0 0 1px rgb(127 127 127 / 22%);
+}
+.tag-pill-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tag-pill--removable { padding: .24rem .28rem .24rem .58rem; }
+
+/* Parent shown as a colour stub (lists) or a named segment (detail views). */
+.tag-pill-stub { flex: 0 0 .4rem; align-self: stretch; margin: -.2rem 0 -.2rem -.55rem; background: var(--muted-bg); border-right: 1px solid rgb(255 255 255 / 55%); }
+.tag-pill--removable .tag-pill-stub { margin: -.24rem 0 -.24rem -.58rem; }
+.tag-pill-parent { align-self: stretch; display: flex; align-items: center; margin: -.2rem 0 -.2rem -.55rem; padding: 0 .4rem 0 .55rem; background: var(--muted-bg); border-right: 1px solid rgb(255 255 255 / 55%); white-space: nowrap; font-weight: 650; }
+.tag-pill--removable .tag-pill-parent { margin: -.24rem 0 -.24rem -.58rem; }
+.tag-pill-sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+
+.tag-pill-remove {
+  flex: 0 0 auto;
+  display: grid;
+  place-items: center;
+  width: 1.1rem;
+  height: 1.1rem;
+  min-height: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 999px;
+  background: rgb(255 255 255 / 26%);
+  color: currentColor;
+  cursor: pointer;
+}
+.tag-pill-remove:disabled { cursor: default; opacity: .6; }
+
+.tag-select { min-width: 0; font-size: .8rem; font-weight: 400; text-align: left; }
+.tag-select .tag-select__control {
+  min-height: 38px;
+  padding: 2px 8px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--card);
+  color: var(--text);
+  cursor: pointer;
+}
+.tag-select .tag-select__control--is-focused { outline: 3px solid var(--accent); outline-offset: 2px; }
+.tag-select .tag-select__control--is-disabled { cursor: default; opacity: .65; }
+.tag-select .tag-select__control .tag-select__input-container input { min-height: 0; padding: 0; border: 0; outline: 0; background: transparent; box-shadow: none; }
+.tag-select__value-container { min-width: 0; gap: .3rem; }
+.tag-select__single-value { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tag-select__placeholder, .tag-select__dropdown-indicator { color: var(--text-muted); }
+.tag-select__menu {
+  overflow: hidden;
+  min-width: 12rem;
+  margin: 4px 0;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--card);
+  color: var(--text);
+  box-shadow: 0 8px 20px rgba(16, 24, 40, .15);
+  font-size: .8rem;
+}
+.tag-select__menu-list { max-height: 260px; overflow-y: auto; padding: 4px; }
+.tag-select__option { padding: 7px 8px; border-radius: 4px; cursor: pointer; }
+.tag-select__option--is-focused { background: var(--surface-hover); }
+.tag-select__option--is-selected { background: var(--selected-bg); font-weight: 600; }
+.tag-select__menu-notice { padding: 10px; color: var(--text-muted); }
+.tag-option { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.tag-option small { color: var(--text-muted); }
+.tag-option-dot { flex: 0 0 .7rem; width: .7rem; height: .7rem; border: 1px solid rgba(127, 127, 127, .4); border-radius: 50%; background: var(--muted-bg); }

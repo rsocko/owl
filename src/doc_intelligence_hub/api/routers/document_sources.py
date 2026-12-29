@@ -35,6 +35,7 @@ from doc_intelligence_hub.core.paperless import (
     resolve_metadata_schema,
     resolve_metadata_value,
 )
+from doc_intelligence_hub.core.paperless.tags import tag_ancestors
 from doc_intelligence_hub.core.resilience import CircuitOpenError, PaperlessError
 from doc_intelligence_hub.modules.document_sources.activity import source_activity
 from doc_intelligence_hub.modules.document_sources.covered_dates_store import (
@@ -167,7 +168,6 @@ from doc_intelligence_hub.modules.statements.policy_corrections import (
     undo_policy_operation,
 )
 from doc_intelligence_hub.modules.statements.policy_evaluation import (
-    _tag_path,
     evaluate_expectation_policy,
     evaluate_expectation_titles,
     policy_operation_id,
@@ -1210,17 +1210,15 @@ async def _preview_naming_rule(
                     if candidate.match_tag_id in body.tag_ids:
                         matches.append(candidate)
                 else:
-                    parent = metadata[1].get(candidate.match_tag_id)
-                    if parent is None or any(tag_id not in metadata[1] for tag_id in body.tag_ids):
+                    if candidate.match_tag_id not in metadata[1] or any(
+                        tag_id not in metadata[1] for tag_id in body.tag_ids
+                    ):
                         return {
                             "status": "conflict",
                             "reason": "Tag hierarchy is unavailable; refresh metadata.",
                         }
-                    parent_path = [part.casefold() for part in _tag_path(parent)]
                     if any(
-                        len(path := [part.casefold() for part in _tag_path(metadata[1][tag_id])])
-                        > len(parent_path)
-                        and path[: len(parent_path)] == parent_path
+                        candidate.match_tag_id in tag_ancestors(metadata[1], tag_id)
                         for tag_id in body.tag_ids
                     ):
                         matches.append(candidate)
@@ -1240,13 +1238,7 @@ async def _preview_naming_rule(
                     return a.match_tag_mode == "exact" and a.match_tag_id == b.match_tag_id
                 if a.match_tag_id == b.match_tag_id:
                     return a.match_tag_mode == "descendant"
-                a_name = metadata[1].get(a.match_tag_id)
-                b_name = metadata[1].get(b.match_tag_id)
-                if not a_name or not b_name:
-                    return False
-                a_path = [part.casefold() for part in _tag_path(a_name)]
-                b_path = [part.casefold() for part in _tag_path(b_name)]
-                return len(a_path) > len(b_path) and a_path[: len(b_path)] == b_path
+                return b.match_tag_id in tag_ancestors(metadata[1], a.match_tag_id)
 
             winners = [
                 candidate
