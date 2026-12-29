@@ -41,8 +41,6 @@
     .session { background:#2c4b65; margin-top:18px; border-radius:12px; padding:12px 13px; }
     .session-row { display:flex; align-items:center; justify-content:space-between; gap:8px; font-size:12px; color:#deebf4; }
     .session-row strong { color:white; display:inline-block; font-variant-numeric:tabular-nums; }
-    .track { height:5px; background:#587186; border-radius:10px; margin-top:9px; overflow:hidden; }
-    .track span { display:block; height:100%; background:#8fd7bd; transform:scaleX(0); transform-origin:left; transition:transform .25s ease; }
     .phone-body { padding:18px 16px 16px; flex:1; display:flex; flex-direction:column; }
     .queue-scope { display:grid; grid-template-columns:1fr 1fr; gap:7px; margin-bottom:12px; }
     .queue-scope button { min-height:44px; border:1px solid #cbdbe6; border-radius:9px; color:#245d83; background:#fff; font-weight:750; font-size:12px; }
@@ -179,8 +177,7 @@
           </div>
           <div class="phone-title"><h2>Triage</h2><span>One decision at a time</span></div>
           <div class="session">
-            <div class="session-row"><span><strong id="reviewed">0</strong> reviewed in selection</span><span id="session-total">0 of 3 decisions</span></div>
-            <div class="track" role="progressbar" aria-label="Example queue progress" aria-valuemin="0" aria-valuemax="3" aria-valuenow="0"><span id="progress"></span></div>
+            <div class="session-row"><span id="session-progress"><strong id="reviewed">0</strong> <span id="session-total">decisions this session · 3 remaining</span></span></div>
           </div>
         </div>
         <div class="phone-body">
@@ -217,7 +214,7 @@
         <div class="principles">
           <div><h3>Momentum, not pressure</h3><p>Progress follows the selected scope and review type. Skips stay separate, and a quiet number transition acknowledges a decision without rewarding speed.</p></div>
           <div><h3>Evidence before confidence</h3><p>Show why OWL surfaced a candidate. Dismissal is not a permanent block; linking isn’t payment; opening a document doesn’t complete work.</p></div>
-          <div><h3>Actions within reach</h3><p>Decision actions pin at the bottom after the card’s evidence comes into view, on mobile and desktop. They return to the card when space is limited.</p></div>
+          <div><h3>Actions within reach</h3><p>Decision actions pin at the bottom whenever they won’t cover the card heading, on mobile and desktop. They return to the card when space is limited.</p></div>
           <div><h3>Honest boundaries</h3><p>A real version must handle stale or unavailable evidence, partial or pending payments, conflicts, failed writes, and safe undo before advancing.</p></div>
         </div>
         <div class="scope"><strong>Design boundary:</strong> The examples are synthetic; this prototype does not discover or load real suggestions. The connected view needs background discovery and freshness/error reporting, and should reuse OWL’s document viewer. View all is an explicit manual-review path.</div>
@@ -380,7 +377,7 @@
     function updatePinnedActions() {
       const body = region.querySelector('.card-body');
       const actions = region.querySelector('.actions');
-      if (body && actions) actions.classList.toggle('is-pinned', window.innerHeight >= 500 && body.getBoundingClientRect().top <= window.innerHeight * .55);
+      if (body && actions) actions.classList.toggle('is-pinned', window.innerHeight >= 500 && body.getBoundingClientRect().top <= window.innerHeight - actions.offsetHeight);
     }
     window.addEventListener('scroll', updatePinnedActions, { passive:true });
     window.addEventListener('resize', updatePinnedActions);
@@ -423,11 +420,7 @@
       if (animateDecision && !window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
         reviewedElement.animate([{ transform:'translateY(4px)', opacity:.45 }, { transform:'translateY(0)', opacity:1 }], { duration:180, easing:'ease-out' });
       }
-      document.getElementById('session-total').textContent = `${reviewed} of ${scopedItems.length} decisions${deferredCount ? ` · ${deferredCount} skipped` : ''}`;
-      document.getElementById('progress').style.transform = `scaleX(${scopedItems.length ? reviewed / scopedItems.length : 0})`;
-      document.querySelector('.track').setAttribute('aria-valuemax', Math.max(1, scopedItems.length));
-      document.querySelector('.track').setAttribute('aria-valuenow', reviewed);
-      document.querySelector('.track').setAttribute('aria-valuetext', `${reviewed} of ${scopedItems.length} reviewed${deferredCount ? `, ${deferredCount} skipped` : ''}`);
+      document.getElementById('session-total').textContent = `${reviewed === 1 ? 'decision' : 'decisions'} this session · ${available.length} remaining${deferredCount ? ` · ${deferredCount} skipped` : ''}`;
       document.getElementById('undo').disabled = history.length === 0;
       if (!item) {
         const deferred = scopedItems.some(i => skipped.has(i.id));
@@ -438,7 +431,7 @@
       const subtype = itemType === 'review' ? reviewTypes.find(type => type.id === item.reviewType) : null;
       const categoryIcon = subtype?.icon || ({ related:'link', payment:'payment', action:'action', inbox:'inbox' })[itemType];
       const categoryTone = subtype?.tone || ({ related:'teal', payment:'violet', action:'blue', inbox:'blue' })[itemType];
-      const cardLabel = subtype ? `Needs Review · ${subtype.label}` : `${item.name} review`;
+      const cardLabel = subtype ? subtype.label : `${item.name} review`;
       region.innerHTML = `<div class="stack"><article class="card"><div class="card-head"><div class="card-label" data-tone="${categoryTone}"><span><svg aria-hidden="true"><use href="#icon-${categoryIcon}"/></svg>${cardLabel}</span><span class="cue">Example</span></div><h3>${item.correspondent}</h3><p class="sub">${item.subtitle}</p></div><div class="card-body">${item.markup}</div><div class="actions" role="group" aria-label="Decision actions">${item.actions}</div></article></div>`;
       region.querySelectorAll('[data-detail]').forEach(input => {
         const key = input.dataset.detail;

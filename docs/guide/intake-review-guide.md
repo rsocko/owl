@@ -114,6 +114,11 @@ that kind of decision; **All pending reviews** includes every subtype. Use
 **Load more reviews** when more results are available. Inbox is also loaded in pages.
 Counts describe the underlying queues, not cards skipped during this session.
 The sort control orders loaded cards, not the entire server-side queue.
+Each category and Needs Review subtype has its own icon and color; these show the
+kind of work, never its status or urgency. The progress line follows your current
+selection: decisions made this session, items remaining, and items skipped.
+On phone and desktop, the decision buttons stay at the bottom of the screen
+while you read a card, and sit at the end of the card on very short screens.
 Inbox cards open
 the existing Inbox workspace for metadata correction and filing, preserving its
 conflict handling and separate action decisions. Action cards allow editing or

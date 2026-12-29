@@ -1,6 +1,9 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Link } from 'react-router-dom';
-import { CheckCircle2, FileText } from 'lucide-react';
+import {
+  CheckCircle2, Copy, CreditCard, FileQuestion, FileText, HeartPulse, Inbox, LayoutGrid,
+  Link2, List, Repeat2, ScanText, SearchCheck, SquareCheckBig, Type, type LucideIcon,
+} from 'lucide-react';
 import DocumentActionsPanel, { type PaymentDismissalUndo } from '../components/DocumentActionsPanel';
 import DocumentViewerModal from '../components/DocumentViewerModal';
 import SeriesTitlePreview from '../components/SeriesTitlePreview';
@@ -21,17 +24,53 @@ type CompletionOffer = { action_id: number; action_title: string; action_version
 type Preview = { id: number; title: string };
 type ReviewStats = { pending: number; by_type_status: Record<string, Record<string, number>> };
 
-const REVIEW_TYPES: ReadonlyArray<readonly [ReviewType, string]> = [
-  ['all', 'All pending reviews'],
-  ['action_classification', 'Actions'],
-  ['eob_match_review', 'EOB'],
-  ['ocr_quality_review', 'OCR'],
-  ['naming_review', 'Titles'],
-  ['grouping_anomaly', 'Groups'],
-  ['orphan_document', 'Orphans'],
-  ['duplicate_document', 'Duplicates'],
-  ['source_coverage', 'Series & coverage'],
-];
+type Tone = 'blue' | 'teal' | 'violet' | 'slate' | 'rose';
+type Look = { label: string; Icon: LucideIcon; tone: Tone };
+type Decision = { key: string; kind: TriageItem['kind']; actionType?: string; reviewType?: string; paymentActionId?: number };
+
+const CATEGORIES: Record<Filter, Look> = {
+  action: { label: 'Actions', Icon: SquareCheckBig, tone: 'blue' },
+  payment: { label: 'Payment review', Icon: CreditCard, tone: 'violet' },
+  review: { label: 'Needs Review', Icon: SearchCheck, tone: 'violet' },
+  related: { label: 'Related documents', Icon: Link2, tone: 'teal' },
+  inbox: { label: 'Inbox', Icon: Inbox, tone: 'blue' },
+};
+
+const REVIEW_LOOKS: Record<ReviewType, Look> = {
+  all: { label: 'All pending reviews', Icon: List, tone: 'slate' },
+  action_classification: { label: 'Actions', Icon: SquareCheckBig, tone: 'blue' },
+  eob_match_review: { label: 'EOB', Icon: HeartPulse, tone: 'rose' },
+  ocr_quality_review: { label: 'OCR', Icon: ScanText, tone: 'blue' },
+  naming_review: { label: 'Titles', Icon: Type, tone: 'violet' },
+  grouping_anomaly: { label: 'Groups', Icon: LayoutGrid, tone: 'teal' },
+  orphan_document: { label: 'Orphans', Icon: FileQuestion, tone: 'slate' },
+  duplicate_document: { label: 'Duplicates', Icon: Copy, tone: 'violet' },
+  source_coverage: { label: 'Series & coverage', Icon: Repeat2, tone: 'teal' },
+};
+const REVIEW_TYPES = Object.entries(REVIEW_LOOKS) as Array<[ReviewType, Look]>;
+const OPEN_ACTION_STATUSES = new Set(['pending', 'acknowledged', 'snoozed']);
+
+function IconTile({ look }: { look: Look }) {
+  return <span className="mobile-triage-icon" data-tone={look.tone} aria-hidden="true"><look.Icon size={18} /></span>;
+}
+
+function CardLabel({ look, children }: { look: Look; children: string }) {
+  return <span className="mobile-triage-card-label" data-tone={look.tone}><look.Icon size={14} aria-hidden="true" />{children}</span>;
+}
+
+function Count({ value }: { value: number }) {
+  // Keyed so a changed number remounts and plays the entry animation.
+  return <span key={value} className="mobile-triage-number">{value.toLocaleString()}</span>;
+}
+
+function decisionFor(item: TriageItem): Decision {
+  return {
+    key: item.key,
+    kind: item.kind,
+    actionType: item.kind === 'action' || item.kind === 'payment' ? item.action.action_type?.toUpperCase() : undefined,
+    reviewType: item.kind === 'review' ? item.review.item_type : undefined,
+  };
+}
 
 function formatDate(value?: string | null) {
   if (!value) return 'No date';
@@ -72,8 +111,8 @@ export default function MobileTriage() {
   const [reviewsError, setReviewsError] = useState('');
   const [reviewTotal, setReviewTotal] = useState(0);
   const [skipped, setSkipped] = useState<Set<string>>(new Set());
-  const [decided, setDecided] = useState<Set<string>>(new Set());
-  const [paymentDecisions, setPaymentDecisions] = useState(0);
+  const [decisions, setDecisions] = useState<Decision[]>([]);
+  const decided = useMemo(() => new Set(decisions.filter((entry) => entry.paymentActionId === undefined).map((entry) => entry.key)), [decisions]);
   const [preview, setPreview] = useState<Preview | null>(null);
   const [busy, setBusy] = useState(false);
   const [childBusy, setChildBusy] = useState(false);
@@ -86,6 +125,12 @@ export default function MobileTriage() {
   const request = useRef(0);
   const reviewRequest = useRef(0);
   const countsRequest = useRef(0);
+  const errorRef = useRef<HTMLDivElement>(null);
+
+  // Decision buttons can be pinned far below the page alert.
+  useEffect(() => {
+    if (error) errorRef.current?.scrollIntoView?.({ block: 'nearest' });
+  }, [error]);
 
   const loadCounts = useCallback(async () => {
     const generation = ++countsRequest.current;
@@ -150,7 +195,9 @@ export default function MobileTriage() {
       const result = await endpoints.intake.documents({ pageSize: 50, cursor }) as {
         documents: InboxTriageDocument[];
         next_cursor: string | null;
+        total?: number;
       };
+      if (typeof result.total === 'number') setInboxTotal(result.total);
       setInbox((current) => cursor ? [...current, ...result.documents.filter((item) => !current.some((existing) => existing.id === item.id))] : result.documents);
       setInboxCursor(result.next_cursor);
       setInboxLoaded(true);
@@ -191,12 +238,19 @@ export default function MobileTriage() {
     return () => { reviewRequest.current++; };
   }, [filter, loadReviews]);
 
-  const available = useMemo(() => data
-    ? triageItems(data, inbox, true, reviews).filter((item) => (
-      (item.kind === filter || (filter === 'action' && item.kind === 'payment'))
-      && (filter !== 'action' || actionType === 'all' || ((item.kind === 'action' || item.kind === 'payment') && item.action.action_type?.toUpperCase() === actionType))
-      && !skipped.has(item.key) && !decided.has(item.key)
-    )).sort((left, right) => {
+  const inScope = useCallback((entry: Decision) => {
+    if (filter === 'action') return (entry.kind === 'action' || entry.kind === 'payment') && (actionType === 'all' || entry.actionType === actionType);
+    if (filter === 'review') return entry.kind === 'review' && (reviewType === 'all' || entry.reviewType === reviewType);
+    return entry.kind === filter;
+  }, [filter, actionType, reviewType]);
+
+  const scopedItems = useMemo(() => data
+    ? triageItems(data, inbox, true, reviews).filter((item) => inScope(decisionFor(item)))
+    : [], [data, inbox, reviews, inScope]);
+
+  const available = useMemo(() => scopedItems
+    .filter((item) => !skipped.has(item.key) && !decided.has(item.key))
+    .sort((left, right) => {
       if (sort === 'due') {
         return left.kind === 'review' && right.kind === 'review' ? right.review.priority - left.review.priority : 0;
       }
@@ -205,9 +259,18 @@ export default function MobileTriage() {
           : item.kind === 'inbox' ? item.document.created
             : item.action.document_date;
       return (date(right) ?? '').localeCompare(date(left) ?? '');
-    })
-    : [], [data, inbox, reviews, filter, actionType, sort, skipped, decided]);
+    }), [scopedItems, sort, skipped, decided]);
   const item = available[0];
+  const skippedInScope = scopedItems.filter((entry) => skipped.has(entry.key)).length;
+  const decisionCount = filter ? decisions.filter(inScope).length : decisions.length;
+  // Inbox and Needs Review are paged, so their remaining work comes from the server total.
+  const remaining = !filter ? null
+    : filter === 'review'
+      ? reviewsError || (reviewsLoading && !reviews.length) ? null
+        : Math.max(available.length, (reviewTotal || reviews.length) - (scopedItems.length - available.length))
+      : filter === 'inbox'
+        ? inboxError || !inboxLoaded ? null : Math.max(available.length, (inboxTotal ?? scopedItems.length) - skippedInScope)
+        : loading || error || !data ? null : available.length;
   const counts: Record<Filter, number | null> = {
     action: error ? null : data?.actions.length ?? null,
     payment: error ? null : data?.payments.length ?? null,
@@ -220,10 +283,10 @@ export default function MobileTriage() {
     : reviewStats ? reviewStats.by_type_status[type]?.pending ?? 0 : null;
   const countLabel = (count: number | null, failed: boolean, suffix: string) => count === null
     ? failed ? 'Count unavailable' : 'Loading count…'
-    : `${count} ${suffix}`;
-  const handled = (key: string, text: string, dismissal?: { documentId: number; otherId: number }, seriesId?: string) => {
-    setDecided((current) => new Set(current).add(key));
-    setUndoDismissal(dismissal ? { key, ...dismissal } : null);
+    : `${count.toLocaleString()} ${suffix}`;
+  const handled = (target: TriageItem, text: string, dismissal?: { documentId: number; otherId: number }, seriesId?: string) => {
+    setDecisions((current) => [...current, decisionFor(target)]);
+    setUndoDismissal(dismissal ? { key: target.key, ...dismissal } : null);
     setNotice(text);
     setTitleReviewSeriesId(seriesId ?? null);
     void loadQueue();
@@ -234,11 +297,7 @@ export default function MobileTriage() {
     setError('');
     try {
       await endpoints.intake.restoreRelationship(undoDismissal.documentId, undoDismissal.otherId);
-      setDecided((current) => {
-        const next = new Set(current);
-        next.delete(undoDismissal.key);
-        return next;
-      });
+      setDecisions((current) => current.filter((entry) => entry.key !== undoDismissal.key));
       setUndoDismissal(null);
       setTitleReviewSeriesId(null);
       setNotice('Suggestion restored.');
@@ -258,7 +317,10 @@ export default function MobileTriage() {
         rejection_key: paymentUndo.rejectionKey,
       });
       setPaymentUndo(null);
-      setPaymentDecisions((current) => Math.max(0, current - 1));
+      setDecisions((current) => {
+        const index = current.map((entry) => entry.paymentActionId).lastIndexOf(paymentUndo.actionId);
+        return index < 0 ? current : current.filter((_, position) => position !== index);
+      });
       setTitleReviewSeriesId(null);
       setNotice('Transaction suggestion restored.');
       await loadQueue();
@@ -285,16 +347,24 @@ export default function MobileTriage() {
       await endpoints.actionQueue.updateAction(String(action.id), {
         version: action.version, status, ...(snoozedUntil ? { snoozed_until: snoozedUntil } : {}),
       });
-      handled(item.key, 'Action marked done.');
+      handled(item, 'Action marked done.');
     } catch (reason) { setError(`Action could not be updated: ${message(reason)}`); }
     finally { setBusy(false); }
   };
+
+  const skip = item ? <button className="mobile-triage-skip" type="button" disabled={locked || dirty} onClick={() => { setSkipped((current) => new Set(current).add(item.key)); setTitleReviewSeriesId(null); setNotice('Skipped for this session.'); }}>Skip for now</button> : null;
 
   return (
     <div className="mobile-triage">
       <header className="mobile-triage-header">
         <div><h1>Triage</h1><p>One decision at a time.</p></div>
-        <div className="mobile-triage-progress"><CheckCircle2 size={17} /> {decided.size + paymentDecisions} {decided.size + paymentDecisions === 1 ? 'decision' : 'decisions'} this session</div>
+        <div className="mobile-triage-progress">
+          <CheckCircle2 size={17} aria-hidden="true" />
+          <span><Count value={decisionCount} /> {decisionCount === 1 ? 'decision' : 'decisions'} this session
+            {remaining !== null ? <> · <Count value={remaining} /> remaining</> : null}
+            {filter && skippedInScope ? <> · <Count value={skippedInScope} /> skipped</> : null}
+          </span>
+        </div>
       </header>
       <div className="mobile-triage-body">
         {!filter && reviewMenu ? (
@@ -303,10 +373,10 @@ export default function MobileTriage() {
             <h2 id="triage-review-choose">Needs Review</h2>
             <p className="mobile-triage-hint">Choose a review type to focus on those decisions.</p>
             <div className="mobile-triage-categories">
-              {REVIEW_TYPES.map(([type, label]) => {
+              {REVIEW_TYPES.map(([type, look]) => {
                 const count = reviewCount(type);
-                return <button type="button" key={type} disabled={count === 0} onClick={() => { setReviewType(type); setFilter('review'); }}>
-                  <strong>{label}</strong><span className="mobile-triage-category-count">{countLabel(count, !!reviewStatsError, 'pending')}</span>
+                return <button type="button" key={type} data-tone={look.tone} disabled={count === 0} onClick={() => { setReviewType(type); setFilter('review'); }}>
+                  <IconTile look={look} /><strong>{look.label}</strong><span className="mobile-triage-category-count">{countLabel(count, !!reviewStatsError, 'pending')}</span>
                 </button>;
               })}
             </div>
@@ -317,14 +387,14 @@ export default function MobileTriage() {
             <p className="mobile-triage-hint">Pick a kind of work. You can change categories at any time.</p>
             <div className="mobile-triage-categories">
               {([
-                ['action', 'Actions', 'Ready actions, including payments.'],
-                ['payment', 'Payment review', 'Payments with existing evidence or indicators.'],
-                ['review', 'Needs Review', 'Decisions about actions, documents, OCR, and more.'],
-                ['related', 'Related documents', 'Stored relationship and duplicate suggestions.'],
-                ['inbox', 'Inbox', 'Documents waiting to be reviewed and filed.'],
-              ] as const).map(([value, label, description]) => (
-                <button type="button" key={value} disabled={counts[value] === 0} onClick={() => value === 'review' ? setReviewMenu(true) : setFilter(value)}>
-                  <strong>{label}</strong><span>{description}</span>
+                ['action', 'Ready actions, including payments.'],
+                ['payment', 'Payments with existing evidence or indicators.'],
+                ['review', 'Decisions about actions, documents, OCR, and more.'],
+                ['related', 'Stored relationship and duplicate suggestions.'],
+                ['inbox', 'Documents waiting to be reviewed and filed.'],
+              ] as const).map(([value, description]) => (
+                <button type="button" key={value} data-tone={CATEGORIES[value].tone} disabled={counts[value] === 0} onClick={() => value === 'review' ? setReviewMenu(true) : setFilter(value)}>
+                  <IconTile look={CATEGORIES[value]} /><strong>{CATEGORIES[value].label}</strong><span className="mobile-triage-category-description">{description}</span>
                   <span className="mobile-triage-category-count">{countLabel(counts[value], value === 'review' ? !!reviewStatsError : value === 'inbox' ? !!inboxCountError : !!error, 'in queue')}</span>
                 </button>
               ))}
@@ -334,7 +404,7 @@ export default function MobileTriage() {
           <div className="mobile-triage-workspace">
             <div className="mobile-triage-workspace-heading">
               <div><button type="button" disabled={locked || dirty} onClick={() => { setReviewMenu(filter === 'review'); setFilter(null); }}>{filter === 'review' ? 'Change review type' : 'Change category'}</button>
-                <h2>{({ related: 'Related documents', payment: 'Payment review', inbox: 'Inbox', action: 'Actions', review: 'Needs Review' })[filter]}</h2></div>
+                <h2><IconTile look={filter === 'review' && reviewType !== 'all' ? REVIEW_LOOKS[reviewType] : CATEGORIES[filter]} />{CATEGORIES[filter].label}</h2></div>
               <p className="mobile-triage-hint">{filter === 'payment' || filter === 'related' ? 'Showing stored suggestions. Opening this queue does not run checks.' : filter === 'action' ? 'Includes payments and other ready actions.' : filter === 'review' ? 'Filter pending decisions by type.' : 'Review and file documents in Inbox.'}</p>
             </div>
             <div className="mobile-triage-controls">
@@ -342,7 +412,7 @@ export default function MobileTriage() {
           <label className="mobile-triage-subtype">
             <span>Needs Review subtype</span>
             <select disabled={locked || dirty} value={reviewType} onChange={(event) => setReviewType(event.target.value as ReviewType)}>
-              {REVIEW_TYPES.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+              {REVIEW_TYPES.map(([value, look]) => <option key={value} value={value}>{look.label}</option>)}
             </select>
           </label>
         ) : null}
@@ -363,7 +433,7 @@ export default function MobileTriage() {
           </div>
         )}
         {!filter && (reviewStatsError || (!reviewMenu && inboxCountError)) ? <div className="mobile-triage-alert" role="alert">{[reviewStatsError, !reviewMenu && inboxCountError].filter(Boolean).join(' ')} <button type="button" onClick={() => void loadCounts()}>Retry counts</button></div> : null}
-        {error ? <div className="mobile-triage-alert" role="alert">{error} <button type="button" onClick={() => void loadQueue()}>Retry</button></div> : null}
+        {error ? <div ref={errorRef} className="mobile-triage-alert" role="alert">{error} <button type="button" onClick={() => void loadQueue()}>Retry</button></div> : null}
         {inboxError && filter === 'inbox' ? <div className="mobile-triage-alert" role="alert">{inboxError} <button type="button" onClick={() => void loadInbox(inboxLoaded ? inboxCursor : null)}>Retry</button></div> : null}
         {reviewsError && filter === 'review' ? <div className="mobile-triage-alert" role="alert">{reviewsError} <button type="button" onClick={() => void loadReviews(reviews.length)}>Retry</button></div> : null}
         {notice ? <div className="mobile-triage-notice" role="status">{notice} {undoDismissal ? <button type="button" disabled={locked || dirty} onClick={() => void undo()}>Undo dismissal</button> : null}{titleReviewSeriesId ? <> <Link to={`/coverage/series/${encodeURIComponent(titleReviewSeriesId)}`}>Review titles in this series</Link></> : null}</div> : null}
@@ -372,30 +442,31 @@ export default function MobileTriage() {
           setTitleReviewSeriesId(null);
         }} onPreview={setPreview} /> : null}
         {paymentUndo ? <div className="mobile-triage-notice" role="status">{paymentUndo.all ? 'Transaction suggestions dismissed.' : 'Transaction dismissed.'} <button type="button" disabled={locked || dirty} onClick={() => void undoPayment()}>Undo</button></div> : null}
-        {dirty ? <p className="mobile-triage-hint">Save action changes before moving to another card.</p> : null}
         {filter === 'related' && (data?.prefetch_failures || data?.inbox_prefetch_failed) ? <p className="mobile-triage-hint">Some background relationship or duplicate checks failed. Existing suggestions may be out of date.</p> : null}
         {filter === 'related' && data?.prefetch_attempts === 0 && !data.inbox_prefetch_failed ? <p className="mobile-triage-hint">Background discovery has not run yet. Suggestions can appear after the scheduled job runs.</p> : null}
         {filter && (loading || data) ? <div className="mobile-triage-count">{loading || (filter === 'review' && reviewsLoading && !reviews.length) || (filter === 'inbox' && inboxLoading && !inbox.length) ? 'Loading review queue…' : `${available.length} ${available.length === 1 ? 'card' : 'cards'} loaded`}{filter === 'review' && reviewTotal > reviews.length ? ` · ${reviewTotal} total` : ''}{filter === 'inbox' && inboxCursor ? ' · more Inbox items available' : ''}</div> : null}
         {item?.kind === 'related' ? (
-          <RelatedCard key={item.key} suggestion={item.suggestion} busy={busy} setBusy={setBusy} onPreview={setPreview} onHandled={(text, dismissal, seriesId) => handled(item.key, text, dismissal, seriesId)} />
+          <RelatedCard key={item.key} suggestion={item.suggestion} busy={busy} setBusy={setBusy} skip={skip} onPreview={setPreview} onHandled={(text, dismissal, seriesId) => handled(item, text, dismissal, seriesId)} />
         ) : item?.kind === 'payment' || item?.kind === 'action' ? (
-          <ActionCard key={item.key} item={item} busy={locked} dirty={dirty} allowChecks={filter === 'action'} onBusyChange={setChildBusy} onPaymentDecision={() => setPaymentDecisions((current) => current + 1)} onPaymentDismissal={setPaymentUndo} onDirtyChange={setDirty} onPreview={setPreview} onSave={saveAction} onStatus={setActionStatus} onRefresh={loadQueue} />
+          <ActionCard key={item.key} item={item} busy={locked} dirty={dirty} skip={skip} allowChecks={filter === 'action'} onBusyChange={setChildBusy} onPaymentDecision={() => setDecisions((current) => [...current, { ...decisionFor(item), paymentActionId: item.action.id }])}  onPaymentDismissal={setPaymentUndo} onDirtyChange={setDirty} onPreview={setPreview} onSave={saveAction} onStatus={setActionStatus} onRefresh={loadQueue} />
         ) : item?.kind === 'inbox' ? (
           <section className="mobile-triage-card">
-            <div className="mobile-triage-card-heading"><span>Inbox review</span><h2>{item.document.correspondent_name || 'Unknown correspondent'}</h2><p>{item.document.title}</p></div>
+            <div className="mobile-triage-card-heading"><CardLabel look={CATEGORIES.inbox}>Inbox review</CardLabel><h2>{item.document.correspondent_name || 'Unknown correspondent'}</h2><p>{item.document.title}</p></div>
             <div className="mobile-triage-card-content">
               <DocumentButton document={item.document} onPreview={setPreview} />
               <p>{item.document.document_type_name || 'Document type not set'} · {formatDate(item.document.created)}</p>
               <p>Review suggested fields, make corrections, and choose how to file in Inbox.</p>
-              <Link className="mobile-triage-primary" to={`/inbox?document=${item.document.id}`}>Review and file</Link>
             </div>
+            <DecisionBar>
+              {skip}
+              <Link className="mobile-triage-primary" to={`/inbox?document=${item.document.id}`}>Review and file</Link>
+            </DecisionBar>
           </section>
         ) : item?.kind === 'review' ? (
-          <ReviewCard item={item.review} onPreview={setPreview} onHandled={(text) => handled(item.key, text)} />
+          <ReviewCard key={item.key} item={item.review} skip={skip} onPreview={setPreview} onHandled={(text) => handled(item, text)} />
         ) : filter && (loading || (filter === 'inbox' && inboxLoading) || (filter === 'review' && reviewsLoading)) ? <LoadingSkeleton label="Loading review queue…" variant="detail" rows={2} /> : filter && data && !(filter === 'inbox' && inboxError) && !(filter === 'review' && reviewsError) ? (
           <section className="mobile-triage-empty"><CheckCircle2 size={28} /><h2>No cards in this view</h2><p>{skipped.size ? 'Skipped cards are set aside for this session.' : 'Try another category or filter.'}</p></section>
         ) : null}
-        {item ? <button className="mobile-triage-skip" type="button" disabled={locked || dirty} onClick={() => { setSkipped((current) => new Set(current).add(item.key)); setTitleReviewSeriesId(null); setNotice('Skipped for this session.'); }}>Skip for now</button> : null}
         {filter === 'inbox' && inboxCursor ? <button className="mobile-triage-load-more" type="button" disabled={inboxLoading || locked || dirty} onClick={() => void loadInbox(inboxCursor)}>{inboxLoading ? 'Loading Inbox…' : 'Load more Inbox items'}</button> : null}
         {filter === 'review' && reviewTotal > reviews.length ? <button className="mobile-triage-load-more" type="button" disabled={reviewsLoading || locked || dirty} onClick={() => void loadReviews(reviews.length)}>{reviewsLoading ? 'Loading reviews…' : 'Load more reviews'}</button> : null}
         {filter && skipped.size ? <button className="mobile-triage-restore" type="button" disabled={locked || dirty} onClick={() => setSkipped(new Set())}>Show skipped cards</button> : null}
@@ -409,6 +480,31 @@ function DocumentButton({ document, onPreview }: { document: Preview; onPreview:
   return <button type="button" className="mobile-triage-document" onClick={() => onPreview(document)}><FileText size={19} /><span>{document.title}</span><strong>View</strong></button>;
 }
 
+// Decision buttons stick to the viewport bottom only once the card's evidence is in view.
+function DecisionBar({ children }: { children: ReactNode }) {
+  const bar = useRef<HTMLDivElement>(null);
+  const [pinned, setPinned] = useState(false);
+  useEffect(() => {
+    const update = () => {
+      const content = bar.current?.parentElement?.querySelector('.mobile-triage-card-content');
+      // Pin as soon as the bar can do so without covering the card heading.
+      setPinned(!!content && window.innerHeight >= 500 && content.getBoundingClientRect().top <= window.innerHeight - (bar.current?.offsetHeight ?? 0));
+    };
+    update();
+    // Cards grow after async evidence loads, without a scroll or resize event.
+    const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(update);
+    observer?.observe(document.body);
+    window.addEventListener('scroll', update, { capture: true, passive: true });
+    window.addEventListener('resize', update);
+    return () => {
+      observer?.disconnect();
+      window.removeEventListener('scroll', update, { capture: true });
+      window.removeEventListener('resize', update);
+    };
+  }, []);
+  return <div ref={bar} className={`mobile-triage-bar${pinned ? ' is-pinned' : ''}`} role="group" aria-label="Decision actions">{children}</div>;
+}
+
 function reviewTitle(item: TriageReviewCandidate) {
   const metadata = item.metadata ?? {};
   if (item.item_type === 'naming_review') return `Titles: ${String(metadata.name ?? item.target_id)}`;
@@ -416,8 +512,9 @@ function reviewTitle(item: TriageReviewCandidate) {
   return item.reason || `${item.item_type.replaceAll('_', ' ')} · ${item.target_id}`;
 }
 
-function ReviewCard({ item, onPreview, onHandled }: {
+function ReviewCard({ item, skip, onPreview, onHandled }: {
   item: TriageReviewCandidate;
+  skip: ReactNode;
   onPreview: (document: Preview) => void;
   onHandled: (text: string) => void;
 }) {
@@ -427,13 +524,17 @@ function ReviewCard({ item, onPreview, onHandled }: {
     : `/needs-review?type=${encodeURIComponent(item.item_type)}&item=${encodeURIComponent(item.id)}`;
   return (
     <section className="mobile-triage-card">
-      <div className="mobile-triage-card-heading"><span>{titleReview ? 'Title review' : 'Needs Review'}</span><h2>{reviewTitle(item)}</h2><p>{item.reason || 'This item needs a decision.'}</p></div>
+      <div className="mobile-triage-card-heading"><CardLabel look={REVIEW_LOOKS[item.item_type as ReviewType] ?? CATEGORIES.review}>{titleReview ? 'Title review' : REVIEW_LOOKS[item.item_type as ReviewType]?.label ?? 'Needs Review'}</CardLabel><h2>{reviewTitle(item)}</h2><p>{item.reason || 'This item needs a decision.'}</p></div>
       <div className="mobile-triage-card-content">
         {titleReview
           ? <InlineSeriesTitleReview seriesId={item.target_id} onApplied={() => onHandled('Document titles reviewed.')} onPreview={onPreview} />
-          : <Link className="mobile-triage-primary" to={href}>Open review</Link>}
+          : null}
         <p>Review details and evidence before making a change.</p>
       </div>
+      <DecisionBar>
+        {skip}
+        {titleReview ? null : <Link className="mobile-triage-primary" to={href}>Open review</Link>}
+      </DecisionBar>
     </section>
   );
 }
@@ -474,8 +575,9 @@ function InlineSeriesTitleReview({ seriesId, onApplied, onPreview }: {
   />;
 }
 
-function RelatedCard({ suggestion, busy, setBusy, onPreview, onHandled }: {
+function RelatedCard({ suggestion, busy, setBusy, skip, onPreview, onHandled }: {
   suggestion: RelationshipSuggestion;
+  skip: ReactNode;
   busy: boolean;
   setBusy: (busy: boolean) => void;
   onPreview: (document: Preview) => void;
@@ -574,7 +676,7 @@ function RelatedCard({ suggestion, busy, setBusy, onPreview, onHandled }: {
   const second = reverse ? recommendation.source_document_id : recommendation.target_document_id;
   return (
     <section className="mobile-triage-card">
-      <div className="mobile-triage-card-heading"><span>Related review</span><h2>{document.correspondent_name || candidate.document.correspondent_name || 'Unknown correspondent'}</h2><p>{document.title}</p></div>
+      <div className="mobile-triage-card-heading"><CardLabel look={CATEGORIES.related}>Related review</CardLabel><h2>{document.correspondent_name || candidate.document.correspondent_name || 'Unknown correspondent'}</h2><p>{document.title}</p></div>
       <div className="mobile-triage-card-content">
         <h3>Do these documents belong together?</h3>
         <DocumentButton document={document} onPreview={onPreview} />
@@ -600,21 +702,32 @@ function RelatedCard({ suggestion, busy, setBusy, onPreview, onHandled }: {
           </> : null}
           {(selectedType === null && ['follows', 'supersedes'].includes(recommendation.relationship_type) && relationshipType === 'related') ? <p>{nameFor(first)} → {nameFor(second)} <button type="button" onClick={() => setReverse(!reverse)}>Reverse direction</button></p> : null}
           <p>Linking preserves both documents and does not complete an action.</p>
-          <div className="mobile-triage-actions"><button type="button" disabled={busy} onClick={() => void dismiss()}>Not related</button><button type="button" className="mobile-triage-primary" disabled={busy || !relationshipType || (relationshipType === 'series_membership' && (!seriesId || alreadyInSeries))} onClick={() => void link()}>{relationshipType === 'series_membership' ? 'Add to series' : 'Link documents'}</button></div>
         </> : null}
-        {projectionWarning ? <p className="mobile-triage-alert" role="alert">{projectionWarning}</p> : null}
-        {offer ? <div><p>{offer.reason} <strong>{offer.action_title}</strong></p><div className="mobile-triage-actions"><button type="button" disabled={busy} onClick={() => void finishOffer(false)}>Leave open</button><button type="button" className="mobile-triage-primary" disabled={busy} onClick={() => void finishOffer(true)}>Mark action done</button></div></div> : null}
-        {linked && !offer ? <button type="button" onClick={() => onHandled('Documents linked. Paperless sync needs attention.')}>Continue</button> : null}
-        {error ? <p className="mobile-triage-alert" role="alert">{error}</p> : null}
+        {offer ? <p>{offer.reason} <strong>{offer.action_title}</strong></p> : null}
       </div>
+      <DecisionBar>
+        {projectionWarning ? <p className="mobile-triage-alert" role="alert">{projectionWarning}</p> : null}
+        {error ? <p className="mobile-triage-alert" role="alert">{error}</p> : null}
+        {!linked ? <>
+          <button type="button" disabled={busy} onClick={() => void dismiss()}>Not related</button>
+          <button type="button" className="mobile-triage-primary" disabled={busy || !relationshipType || (relationshipType === 'series_membership' && (!seriesId || alreadyInSeries))} onClick={() => void link()}>{relationshipType === 'series_membership' ? 'Add to series' : 'Link documents'}</button>
+        </> : null}
+        {offer ? <>
+          <button type="button" disabled={busy} onClick={() => void finishOffer(false)}>Leave open</button>
+          <button type="button" className="mobile-triage-primary" disabled={busy} onClick={() => void finishOffer(true)}>Mark action done</button>
+        </> : null}
+        {linked && !offer ? <button type="button" onClick={() => onHandled('Documents linked. Paperless sync needs attention.')}>Continue</button> : null}
+        {skip}
+      </DecisionBar>
     </section>
   );
 }
 
-function ActionCard({ item, busy, dirty, allowChecks, onBusyChange, onPaymentDecision, onPaymentDismissal, onDirtyChange, onPreview, onSave, onStatus, onRefresh }: {
+function ActionCard({ item, busy, dirty, skip, allowChecks, onBusyChange, onPaymentDecision, onPaymentDismissal, onDirtyChange, onPreview, onSave, onStatus, onRefresh }: {
   item: Extract<TriageItem, { kind: 'payment' | 'action' }>;
   busy: boolean;
   dirty: boolean;
+  skip: ReactNode;
   allowChecks: boolean;
   onBusyChange: (busy: boolean) => void;
   onPaymentDecision: () => void;
@@ -628,7 +741,7 @@ function ActionCard({ item, busy, dirty, allowChecks, onBusyChange, onPaymentDec
   const { action } = item;
   return (
     <section className="mobile-triage-card">
-      <div className="mobile-triage-card-heading"><span>{item.kind === 'payment' ? 'Payment review' : 'Action review'}</span><h2>{action.correspondent || action.payee_or_owner || 'Unknown correspondent'}</h2><p>{action.title || action.document_title}</p></div>
+      <div className="mobile-triage-card-heading"><CardLabel look={item.kind === 'payment' ? CATEGORIES.payment : CATEGORIES.action}>{item.kind === 'payment' ? 'Payment review' : 'Action review'}</CardLabel><h2>{action.correspondent || action.payee_or_owner || 'Unknown correspondent'}</h2><p>{action.title || action.document_title}</p></div>
       <div className="mobile-triage-card-content">
         {action.document_id ? <DocumentButton document={{ id: action.document_id, title: action.document_title || `Document #${action.document_id}` }} onPreview={onPreview} /> : <p>Source document unavailable.</p>}
         {action.linked_documents?.filter((document) => document.document_id !== action.document_id).map((document) => (
@@ -643,6 +756,13 @@ function ActionCard({ item, busy, dirty, allowChecks, onBusyChange, onPaymentDec
           <Link to={`/actions/${action.id}`}>Open action workspace</Link>
         </div> : null}
       </div>
+      <DecisionBar>
+        {dirty ? <p className="mobile-triage-hint">Save action changes before moving to another card.</p> : null}
+        {skip}
+        {OPEN_ACTION_STATUSES.has((action.status || 'pending').toLowerCase()) ? (
+          <button type="button" className="mobile-triage-primary" disabled={busy || dirty} onClick={() => void onStatus(action, 'completed')}>Mark action done</button>
+        ) : null}
+      </DecisionBar>
     </section>
   );
 }
