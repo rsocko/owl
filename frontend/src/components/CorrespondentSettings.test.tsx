@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import CorrespondentSettings from './CorrespondentSettings';
 import type { DocumentSource } from '../lib/documentSources';
 
-const mocks = vi.hoisted(() => ({ read: vi.fn(), update: vi.fn(), metadata: vi.fn(), upload: vi.fn(), get: vi.fn(), websiteSettings: vi.fn(), setWebsiteSettings: vi.fn(), website: vi.fn(), startWebsite: vi.fn(), applyWebsite: vi.fn(), categoryTags: vi.fn(), createTag: vi.fn() }));
+const mocks = vi.hoisted(() => ({ read: vi.fn(), update: vi.fn(), metadata: vi.fn(), upload: vi.fn(), get: vi.fn(), websiteSettings: vi.fn(), setWebsiteSettings: vi.fn(), website: vi.fn(), startWebsite: vi.fn(), applyWebsite: vi.fn(), searchLogo: vi.fn(), categoryTags: vi.fn(), createTag: vi.fn() }));
 const githubIconUrl = 'https://cdn.jsdelivr.net/npm/simple-icons@v16/icons/github.svg';
 vi.mock('../lib/api', () => ({
   ApiError: class extends Error {
@@ -17,7 +17,7 @@ vi.mock('../lib/api', () => ({
     }
   },
   endpoints: {
-    documentSources: { paperlessSettings: mocks.read, updatePaperlessSettings: mocks.update, setMetadata: mocks.metadata, uploadCustomIcon: mocks.upload, get: mocks.get, websiteLookupSettings: mocks.websiteSettings, setWebsiteLookupSettings: mocks.setWebsiteSettings, websiteLookup: mocks.website, startWebsiteLookup: mocks.startWebsite, applyWebsiteLookup: mocks.applyWebsite },
+    documentSources: { paperlessSettings: mocks.read, updatePaperlessSettings: mocks.update, setMetadata: mocks.metadata, uploadCustomIcon: mocks.upload, get: mocks.get, websiteLookupSettings: mocks.websiteSettings, setWebsiteLookupSettings: mocks.setWebsiteSettings, websiteLookup: mocks.website, startWebsiteLookup: mocks.startWebsite, applyWebsiteLookup: mocks.applyWebsite, searchLogo: mocks.searchLogo },
     sourceCategoryTags: { get: mocks.categoryTags },
     intake: { createTaxonomy: mocks.createTag },
   },
@@ -52,6 +52,7 @@ beforeEach(() => {
   mocks.website.mockReset().mockResolvedValue(null);
   mocks.startWebsite.mockReset().mockResolvedValue({});
   mocks.applyWebsite.mockReset().mockResolvedValue({ ...source, icon: 'upload' });
+  mocks.searchLogo.mockReset().mockResolvedValue({ image: btoa('image') });
   mocks.categoryTags.mockReset().mockResolvedValue({ tag_ids: [2], tags: [{ id: 2, name: 'Medical' }], available: true });
   mocks.createTag.mockReset().mockResolvedValue({ value: { id: 3, name: 'Utilities' } });
 });
@@ -72,7 +73,7 @@ describe('Correspondent settings', () => {
   it('reviews website suggestions without replacing an existing icon', async () => {
     mocks.website.mockResolvedValue({ id: 'lookup', website_url: 'https://example.com', status: 'ready', site_title: 'Example', category: 'Finance', has_icon: true, warning: null, error: null });
     const { onSaved } = renderSettings({ ...source, website_url: 'https://example.com' });
-    fireEvent.click(screen.getByText('Website metadata lookup'));
+    fireEvent.click(screen.getByText('Website metadata lookup and logo search'));
     fireEvent.click(await screen.findByRole('checkbox', { name: /Automatically look up/ }));
     await waitFor(() => expect(mocks.setWebsiteSettings).toHaveBeenCalledWith(true));
     fireEvent.click(await screen.findByRole('button', { name: 'Use website icon' }));
@@ -83,9 +84,30 @@ describe('Correspondent settings', () => {
   it('blocks website icon replacement when an icon is already set', async () => {
     mocks.website.mockResolvedValue({ id: 'lookup', website_url: 'https://example.com', status: 'ready', site_title: null, category: null, has_icon: true, warning: null, error: null });
     renderSettings({ ...source, website_url: 'https://example.com', icon: 'lucide:building' });
-    fireEvent.click(screen.getByText('Website metadata lookup'));
+    fireEvent.click(screen.getByText('Website metadata lookup and logo search'));
     expect(await screen.findByRole('button', { name: 'Use website icon' })).toBeDisabled();
     expect(screen.getByText('Your existing icon will not be replaced.')).toBeInTheDocument();
+  });
+  it('previews a Logo.dev result and only saves it when selected', async () => {
+    const { onSaved } = renderSettings({ ...source, website_url: 'https://example.com' });
+    fireEvent.click(screen.getByText('Website metadata lookup and logo search'));
+    fireEvent.click(screen.getByRole('button', { name: 'Search Logo.dev' }));
+    expect(await screen.findByAltText('Logo.dev suggestion')).toBeInTheDocument();
+    expect(mocks.searchLogo).toHaveBeenCalledWith(7);
+    expect(mocks.upload).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: 'Use Logo.dev logo' }));
+    await waitFor(() => expect(mocks.upload).toHaveBeenCalledWith(7, source.updated_at, expect.any(File)));
+    expect(onSaved).toHaveBeenCalledWith(expect.objectContaining({ icon: 'upload' }));
+  });
+
+  it('surfaces Logo.dev errors and does not replace an existing icon', async () => {
+    mocks.searchLogo.mockRejectedValueOnce(new Error('Logo.dev has no logo for this website.'));
+    renderSettings({ ...source, website_url: 'https://example.com', icon: 'lucide:building' });
+    fireEvent.click(screen.getByText('Website metadata lookup and logo search'));
+    fireEvent.click(screen.getByRole('button', { name: 'Search Logo.dev' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('Logo.dev has no logo');
+    fireEvent.click(screen.getByRole('button', { name: 'Search Logo.dev' }));
+    expect(await screen.findByRole('button', { name: 'Use Logo.dev logo' })).toBeDisabled();
   });
   it('opens directly and saves a brand icon with the chosen color', async () => {
     const { container } = renderSettings();

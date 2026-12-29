@@ -1,9 +1,11 @@
 from __future__ import annotations
 
 import asyncio
+import base64
 import hashlib
 import json
 import logging
+import os
 import sqlite3
 import uuid
 from datetime import UTC, date, datetime
@@ -43,6 +45,7 @@ from doc_intelligence_hub.modules.document_sources.database import (
     SourceDatabase,
 )
 from doc_intelligence_hub.modules.document_sources.icons import normalize_uploaded_icon
+from doc_intelligence_hub.modules.document_sources.logo_lookup import LogoLookupError, lookup_logo
 from doc_intelligence_hub.modules.document_sources.models import (
     CoverageEvaluationRequest,
     CoverageGraceExtension,
@@ -759,6 +762,24 @@ async def get_website_lookup_settings(request: Request) -> dict:
     database = _database(request)
     try:
         return {"enabled": database.website_lookup_enabled()}
+    finally:
+        database.close()
+
+
+@router.post("/sources/{correspondent_id}/logo-lookup")
+async def search_correspondent_logo(request: Request, correspondent_id: int) -> dict:
+    database = _database(request)
+    try:
+        source = database.get_source(correspondent_id)
+        if source is None:
+            raise_api_error(404, "document_source_not_found", "Document source not found.")
+        if not source.website_url:
+            raise_api_error(422, "website_required", "Save a website before searching for a logo.")
+        try:
+            image = await lookup_logo(source.website_url, os.getenv("OWL_LOGO_DEV_API_KEY", ""))
+        except LogoLookupError as exc:
+            raise_api_error(422, "logo_lookup_failed", str(exc))
+        return {"image": base64.b64encode(image).decode("ascii")}
     finally:
         database.close()
 

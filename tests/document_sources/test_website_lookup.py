@@ -99,3 +99,18 @@ def test_https_page_does_not_fetch_insecure_icon(monkeypatch):
     result = asyncio.run(website_lookup.lookup_website("https://example.com/"))
     assert result.icon is None and result.warning
     assert len(requests) == 1
+
+
+def test_restricted_image_download_rejects_cross_host_redirect(monkeypatch):
+    _install_network(
+        monkeypatch,
+        lambda request: httpx.Response(
+            302, headers={"location": "https://other.example/image.png"}
+        ),
+    )
+    with pytest.raises(website_lookup.WebsiteLookupError, match="untrusted"):
+        asyncio.run(
+            website_lookup._fetch(
+                "https://img.logo.dev/image.png", 1024, allowed_host="img.logo.dev"
+            )
+        )
