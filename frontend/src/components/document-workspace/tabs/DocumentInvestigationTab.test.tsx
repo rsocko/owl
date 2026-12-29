@@ -292,8 +292,12 @@ describe('DocumentInvestigationTab', () => {
     fireEvent.click(screen.getByLabelText(/I understand and agree/));
     fireEvent.click(screen.getByRole('button', { name: 'Start investigation' }));
 
-    expect(await screen.findByRole('alert')).toHaveTextContent(`Investigations are unavailable on this server (${status})`);
-    expect(screen.getByRole('alert')).toHaveTextContent('OWL_INVESTIGATIONS_ENABLED=true');
+    const alert = await screen.findByRole('alert');
+    if (status === 503) {
+      expect(alert).toHaveTextContent('Settings > Document investigations');
+    } else {
+      expect(alert).toHaveTextContent('server is up to date');
+    }
     expect(window.localStorage.getItem('owl:investigation:last-job:1')).toBeNull();
   });
 

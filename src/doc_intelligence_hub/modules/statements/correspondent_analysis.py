@@ -665,6 +665,8 @@ def period_label(value: date, cadence: Cadence | None) -> str:
         return value.strftime("%Y-%m") if cadence else value.isoformat()
     if cadence.frequency == "quarterly":
         return f"{value.year}-Q{((value.month - 1) // 3) + 1}"
+    if cadence.frequency == "semi_annual":
+        return f"{value.year}-H{1 if value.month <= 6 else 2}"
     return str(value.year)
 
 

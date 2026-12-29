@@ -10,6 +10,7 @@ vi.mock('../lib/api', () => ({ ApiError: class extends Error { status = 500; }, 
   documents: { previewUrl: (id: number) => `/preview/${id}`, downloadUrl: (id: number) => `/download/${id}`, metadata: () => new Promise(() => {}) },
   documentSources: { list: mocks.list, series: mocks.series, seriesSuggestions: mocks.suggestions, addSeriesMembers: mocks.addMembers, documents: mocks.documents, activity: mocks.activity, externalSignals: mocks.signals, setExternalSignalRelationship: saveRelationship, setMetadata: mocks.setMetadata, paperlessSettings: mocks.paperlessSettings, updatePaperlessSettings: mocks.updatePaperlessSettings, get: mocks.getSource, seriesScheduleCoverageEligibility: mocks.eligibility, setDisposition: mocks.setDisposition, reopen: mocks.reopen, websiteLookupSettings: mocks.websiteSettings, websiteLookup: mocks.website, getSeriesAnalysis: mocks.getSeriesAnalysis },
   coverage: { list: mocks.coverage },
+  sourceCategoryTags: { get: () => Promise.resolve({ tag_ids: [], tags: [], available: true, error: null }) },
   statements: { documentThumb: (id: string) => `/thumb/${id}`, documentPreview: (id: string) => `/preview/${id}` },
 }, api: { get: mocks.get, post: mocks.post } }));
 vi.mock('../components/document-workspace/DocumentPreviewPane', () => ({
@@ -266,6 +267,30 @@ describe('Correspondent workspace', () => {
     await waitFor(() => expect(mocks.reopen).toHaveBeenCalledWith(1, { reason: 'manual', detail: 'Operator reopened source review.', clear_no_series_expected: true }));
   });
 
+  it('saves and explicitly clears a historical-only correspondent decision', async () => {
+    const historical = { ...source, disposition: 'historical_only', review_state: 'resolved' };
+    mocks.setDisposition.mockResolvedValue(historical);
+    renderWorkspace();
+    await screen.findByRole('heading', { name: 'Harbor Bank' });
+    const dialog = openSettingsDialog();
+    const lifecycle = within(dialog).getByRole('region', { name: 'Correspondent decision' });
+    fireEvent.change(within(lifecycle).getByLabelText('Decision'), { target: { value: 'historical_only' } });
+    fireEvent.change(within(lifecycle).getByLabelText('Review note'), { target: { value: 'Account closed' } });
+    expect(await within(lifecycle).findByText(/currently eligible.*stop monitoring/)).toBeInTheDocument();
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Save settings' }));
+    await waitFor(() => expect(mocks.setDisposition).toHaveBeenCalledWith(1, expect.objectContaining({
+      disposition: 'historical_only', notes: 'Account closed',
+    })));
+    fireEvent.click(await within(dialog).findByRole('button', { name: 'Edit settings' }));
+    const savedLifecycle = within(dialog).getByRole('region', { name: 'Correspondent decision' });
+    fireEvent.click(within(savedLifecycle).getByRole('button', { name: 'Clear historical-only decision' }));
+    expect(within(savedLifecycle).getByText(/monitoring stays off/)).toBeInTheDocument();
+    fireEvent.click(within(savedLifecycle).getByRole('button', { name: 'Confirm reopen' }));
+    await waitFor(() => expect(mocks.reopen).toHaveBeenCalledWith(1, expect.objectContaining({
+      reason: 'manual', clear_historical_only: true,
+    })));
+  });
+
   it('edits correspondent category and website in the settings dialog', async () => {
     mocks.setMetadata.mockResolvedValue({ ...source, category: 'Utilities', website_url: 'https://example.test' });
     renderWorkspace();
@@ -276,7 +301,7 @@ describe('Correspondent workspace', () => {
     fireEvent.change(within(settings).getByLabelText('Category'), { target: { value: 'Utilities' } });
     fireEvent.change(within(settings).getByLabelText('Website'), { target: { value: 'https://example.test' } });
     fireEvent.click(within(settings).getByRole('button', { name: 'Save settings' }));
-    await waitFor(() => expect(mocks.setMetadata).toHaveBeenCalledWith(1, { category: 'Utilities', website_url: 'https://example.test', icon: null, expected_updated_at: source.updated_at }));
+    await waitFor(() => expect(mocks.setMetadata).toHaveBeenCalledWith(1, { category: 'Utilities', category_tag_id: null, website_url: 'https://example.test', icon: null, expected_updated_at: source.updated_at }));
     expect(await within(settings).findByRole('link', { name: 'Open website' })).toHaveAttribute('href', 'https://example.test');
     expect(within(screen.getByRole('region', { name: 'Correspondent settings' })).getByText('Utilities')).toBeInTheDocument();
     expect(mocks.updatePaperlessSettings).not.toHaveBeenCalled();
@@ -715,6 +740,8 @@ describe('Correspondent workspace', () => {
     const activity = screen.getByRole('region', { name: 'Latest activity' });
     expect(within(screen.getByRole('region', { name: 'Recent documents' })).getByText('Loading recent documents…')).toBeInTheDocument();
     expect(within(activity).getByText('Loading action and payment evidence…')).toBeInTheDocument();
+    expect(within(screen.getByRole('region', { name: 'Recent documents' })).getByRole('status', { name: 'Loading recent documents…' }).querySelector('.skeleton-line')).toBeInTheDocument();
+    expect(within(activity).getByRole('status', { name: 'Loading action and payment evidence…' }).querySelector('.skeleton-line')).toBeInTheDocument();
     expect(within(activity).queryByText('First source action')).not.toBeInTheDocument();
     expect(within(activity).queryByText('View First source document')).not.toBeInTheDocument();
   });

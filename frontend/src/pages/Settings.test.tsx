@@ -36,7 +36,7 @@ vi.mock('../lib/api', () => ({
   },
   endpoints: {
     settings: {
-      get: vi.fn().mockResolvedValue({ write_to_paperless: true }),
+      get: vi.fn().mockResolvedValue({ write_to_paperless: true, investigations_enabled: false }),
       update: vi.fn(),
     },
     currencySettings: {
@@ -68,8 +68,16 @@ vi.mock('../lib/api', () => ({
     paperlessHealth: vi.fn().mockResolvedValue({ status: 'ok' }),
     documentViews: {
       groups: vi.fn().mockResolvedValue({ groups: [] }),
-      browseCatalog: vi.fn().mockResolvedValue({ views: [] }),
+      browseCatalog: vi.fn().mockResolvedValue({
+        views: [{ id: 7, name: 'Bills' }],
+        document_types: [{ id: 11, name: 'Invoice' }],
+      }),
       saveGroups: vi.fn(),
+      customFields: vi.fn().mockResolvedValue({
+        custom_fields: [{ id: 3, name: 'Invoice number', data_type: 'string' }],
+      }),
+      fieldSettings: vi.fn().mockResolvedValue({ document_types: [], saved_views: [] }),
+      saveFieldSettings: vi.fn().mockImplementation(async (body) => body),
     },
     statements: {
       externalCandidateConnection: getTyrionMock,
@@ -129,6 +137,60 @@ beforeEach(() => {
 });
 
 describe('Action Queue settings', () => {
+  it('saves the persistent document investigation setting', async () => {
+    render(<Settings />);
+    const checkbox = await screen.findByRole('checkbox', { name: 'Allow document investigations' });
+    expect(checkbox).not.toBeChecked();
+    fireEvent.click(checkbox);
+    fireEvent.click(screen.getByRole('button', { name: 'Save investigation setting' }));
+
+    await waitFor(() => expect(endpoints.settings.update).toHaveBeenCalledWith({
+      investigations_enabled: true,
+    }));
+    expect(await screen.findByText('Document investigation setting saved.')).toBeInTheDocument();
+  });
+
+  it('saves an explicit saved-view field override', async () => {
+    render(<Settings />);
+    fireEvent.change(await screen.findByLabelText('Configure'), { target: { value: 'saved_views' } });
+    fireEvent.change(screen.getByRole('combobox', { name: 'Saved view' }), { target: { value: '7' } });
+    fireEvent.click(screen.getByLabelText('Invoice number · string'));
+    fireEvent.click(screen.getByRole('button', { name: 'Save browse fields' }));
+
+    expect(await screen.findByText('Browse fields saved.')).toBeInTheDocument();
+    expect(endpoints.documentViews.saveFieldSettings).toHaveBeenCalledWith({
+      document_types: [],
+      saved_views: [{ subject_id: 7, field_ids: [3] }],
+      detail_default: [],
+      detail_default_configured: false,
+      detail_document_types: [],
+    });
+  });
+
+  it('saves an ordered, type-specific detail group', async () => {
+    render(<Settings />);
+    fireEvent.click(await screen.findByRole('tab', { name: 'Detail layout' }));
+    fireEvent.change(screen.getByLabelText('Detail document type'), { target: { value: '11' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Add detail group' }));
+    fireEvent.change(screen.getByLabelText('Group name for New group'), { target: { value: 'Account' } });
+    fireEvent.change(screen.getByLabelText('Add field to Account'), { target: { value: '3' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save detail layout' }));
+
+    expect(await screen.findByText('Document-type detail layout saved.')).toBeInTheDocument();
+    expect(endpoints.documentViews.saveFieldSettings).toHaveBeenCalledWith(expect.objectContaining({
+      detail_default: [],
+      detail_default_configured: false,
+      detail_document_types: [{
+        subject_id: 11,
+        groups: [expect.objectContaining({
+          name: 'Account',
+          field_ids: [3],
+          visible: true,
+        })],
+      }],
+    }));
+  });
+
   it('finds settings by their controls and links to the matching section', async () => {
     render(<Settings />);
     await screen.findByLabelText('Default currency');

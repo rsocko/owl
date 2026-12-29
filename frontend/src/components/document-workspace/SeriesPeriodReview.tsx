@@ -7,8 +7,8 @@ import { contrastText, normalizeTagColour, type IntakeCore, type IntakeMetadataP
 import { SourceDocumentAmount } from '../SourceDocumentEvidence';
 import { Button } from '../ui';
 
-function indexNearDocument(periods: CoveragePeriodReview[], documentDate: string, quarterly: boolean): number {
-  const datePeriod = documentDatePeriod(documentDate, quarterly ? 'quarterly' : 'monthly');
+function indexNearDocument(periods: CoveragePeriodReview[], documentDate: string, quarterly: boolean, priorMonthOnFirst: boolean): number {
+  const datePeriod = documentDatePeriod(documentDate, quarterly ? 'quarterly' : 'monthly', priorMonthOnFirst);
   const samePeriod = periods.findIndex((period) => period.period_key === datePeriod);
   const nearest = samePeriod >= 0 ? samePeriod : periods.findIndex((period) => period.due_end >= documentDate);
   return nearest < 0 ? Math.max(periods.length - 1, 0) : nearest;
@@ -31,6 +31,30 @@ function periodName(key: string): string {
   if (!match || Number(match[2]) < 1 || Number(match[2]) > 12) return key;
   return new Date(Date.UTC(Number(match[1]), Number(match[2]) - 1, 1))
     .toLocaleDateString(undefined, { month: 'long', year: 'numeric', timeZone: 'UTC' });
+}
+
+function periodDateRange(key: string): string | null {
+  const quarter = /^(\d{4})-Q([1-4])$/.exec(key);
+  const halfYear = /^(\d{4})-H([1-2])$/.exec(key);
+  const legacyHalfYear = /^(\d{4})-S(0[1-9]|1[0-2])$/.exec(key);
+  const match = quarter ?? halfYear ?? legacyHalfYear;
+  if (!match) return null;
+
+  const year = Number(match[1]);
+  const startMonth = quarter
+    ? (Number(quarter[2]) - 1) * 3 + 1
+    : halfYear
+      ? (Number(halfYear[2]) - 1) * 6 + 1
+      : Number(legacyHalfYear![2]);
+  const monthCount = quarter ? 3 : 6;
+  const start = new Date(0);
+  start.setUTCHours(0, 0, 0, 0);
+  start.setUTCFullYear(year, startMonth - 1, 1);
+  const end = new Date(0);
+  end.setUTCHours(0, 0, 0, 0);
+  end.setUTCFullYear(year, startMonth - 1 + monthCount, 0);
+  const format = (date: Date) => date.toLocaleDateString(undefined, { month: 'short', day: 'numeric', timeZone: 'UTC' });
+  return `${format(start)} – ${format(end)}`;
 }
 
 function expectedWindow(documentDate: string | null, period: CoveragePeriodReview) {
@@ -64,7 +88,7 @@ function maskedAccount(core?: IntakeCore): string | null {
   return match ? `ending ${match[1]}` : null;
 }
 
-export default function SeriesPeriodReview({ documentId, documentDate, sourceDocument, relatedDocuments, onPreview, seriesId, isMember = true, initialPeriodId, initialPeriodKey, showDateSuggestion = true, quarterlyDateSuggestion = false, preselectSuggestion = false, dismissedPeriods, onConfirmed, onDismissed, onCheckDuplicates, onCompare }: {
+export default function SeriesPeriodReview({ documentId, documentDate, sourceDocument, relatedDocuments, onPreview, seriesId, isMember = true, initialPeriodId, initialPeriodKey, showDateSuggestion = true, quarterlyDateSuggestion = false, priorMonthOnFirst = false, suggestedPeriodKey, suggestionSource, preselectSuggestion = false, dismissedPeriods, onConfirmed, onDismissed, onCheckDuplicates, onCompare }: {
   documentId: number;
   documentDate?: string | null;
   sourceDocument?: SourceDocument;
@@ -76,6 +100,9 @@ export default function SeriesPeriodReview({ documentId, documentDate, sourceDoc
   initialPeriodKey?: string;
   showDateSuggestion?: boolean;
   quarterlyDateSuggestion?: boolean;
+  priorMonthOnFirst?: boolean;
+  suggestedPeriodKey?: string | null;
+  suggestionSource?: 'covered dates' | 'document date';
   preselectSuggestion?: boolean;
   dismissedPeriods?: string[];
   onConfirmed?: () => void;
@@ -149,12 +176,12 @@ export default function SeriesPeriodReview({ documentId, documentDate, sourceDoc
       setWindowSize(next);
       const { periods: current, selectedId: id, documentDate: date } = positionRef.current;
       const index = current.findIndex((period) => period.id === id);
-      const anchor = index >= 0 ? index : indexNearDocument(current, date, quarterlyDateSuggestion);
+      const anchor = index >= 0 ? index : indexNearDocument(current, date, quarterlyDateSuggestion, priorMonthOnFirst);
       setWindowStart(next === 3 ? Math.max(0, Math.min(current.length - next, anchor - 1)) : Math.floor(anchor / next) * next);
     });
     observer.observe(element);
     return () => observer.disconnect();
-  }, [quarterlyDateSuggestion]);
+  }, [quarterlyDateSuggestion, priorMonthOnFirst]);
 
   const loadPeriods = useCallback(async () => {
     const request = ++requestId.current;
@@ -188,7 +215,8 @@ export default function SeriesPeriodReview({ documentId, documentDate, sourceDoc
           ? recoveredPrimary ?? (!resolved.period_document_ids.some((id) => id !== documentId) ? documentId : null)
           : null);
         const resolvedIndex = resolved ? result.findIndex((period) => period.id === resolved.id) : -1;
-        const index = resolvedIndex >= 0 ? resolvedIndex : indexNearDocument(result, date ?? reference, quarterlyDateSuggestion);
+        const suggestedIndex = suggestedPeriodKey ? result.findIndex((period) => period.period_key === suggestedPeriodKey) : -1;
+        const index = resolvedIndex >= 0 ? resolvedIndex : suggestedIndex >= 0 ? suggestedIndex : indexNearDocument(result, date ?? reference, quarterlyDateSuggestion, priorMonthOnFirst);
         setWindowStart(sizeRef.current === 3
           ? Math.max(0, Math.min(result.length - 3, index - 1))
           : Math.floor(index / 6) * 6);
@@ -198,7 +226,7 @@ export default function SeriesPeriodReview({ documentId, documentDate, sourceDoc
     } finally {
       if (mounted.current && request === requestId.current) setLoading(false);
     }
-  }, [documentDate, documentId, initialPeriodId, initialPeriodKey, isMember, seriesId, quarterlyDateSuggestion]);
+  }, [documentDate, documentId, initialPeriodId, initialPeriodKey, isMember, seriesId, quarterlyDateSuggestion, priorMonthOnFirst, suggestedPeriodKey]);
 
   useEffect(() => {
     void loadPeriods();
@@ -210,7 +238,8 @@ export default function SeriesPeriodReview({ documentId, documentDate, sourceDoc
   const visiblePeriods = timeline.slice(windowStart, windowStart + windowSize);
   const assignedPeriod = timeline.find((period) => period.period_document_ids.includes(documentId));
   const pendingPeriod = timeline.find((period) => period.pending_document_id === documentId);
-  const datePeriod = documentDatePeriod(documentDate, quarterlyDateSuggestion ? 'quarterly' : 'monthly');
+  const datePeriod = suggestedPeriodKey !== undefined ? suggestedPeriodKey
+    : documentDatePeriod(documentDate, quarterlyDateSuggestion ? 'quarterly' : 'monthly', priorMonthOnFirst);
   const dismissals = dismissedPeriods ?? loadedDismissals;
   const suggestedPeriod = showDateSuggestion && (!isMember || (dismissals !== null && (dismissedPeriods !== undefined || loadedSuggestionEligible)))
     && !dismissals?.includes(datePeriod ?? '') && !assignedPeriod && !pendingPeriod && datePeriod
@@ -394,6 +423,7 @@ export default function SeriesPeriodReview({ documentId, documentDate, sourceDoc
   const comparedPeriod = selected ?? suggestedPeriod;
   const date = validDocumentDate(documentDate);
   const comparison = comparedPeriod ? expectedWindow(date, comparedPeriod) : null;
+  const comparedPeriodDateRange = comparedPeriod ? periodDateRange(comparedPeriod.period_key) : null;
   const details = (id: number) => {
     const core = cores[id];
     const source = id === documentId ? sourceDocument : relatedDocuments?.find((item) => item.id === id);
@@ -435,6 +465,13 @@ export default function SeriesPeriodReview({ documentId, documentDate, sourceDoc
     {!date ? <p>No valid document date is available; showing periods near today without a date-based suggestion.</p> : null}
     {periods?.length === 0 ? <p>No monitored periods are available in this date range.</p> : null}
     {periods?.length ? <>
+      {isMember ? <p className="period-next-step" aria-live="polite"><strong>Next:</strong>{' '}
+        {!selected ? 'Choose a period below.'
+          : otherDocuments.length > 0 && primaryId === null ? 'Choose the primary document below.'
+            : reviewLoading ? 'Loading checks before confirmation.'
+              : currentReviews ? 'Review any conflicts, then confirm the period match below.'
+                : 'Review the period evidence below.'}
+      </p> : null}
       {assignedPeriod ? <p>This document is assigned to {assignedPeriod.period_key} for this schedule.</p>
         : pendingPeriod ? <p>This document has an unverified proposal for {pendingPeriod.period_key}.</p>
           : null}
@@ -442,16 +479,14 @@ export default function SeriesPeriodReview({ documentId, documentDate, sourceDoc
         <div><span>Document date</span><strong>{date ? formatDate(date) : 'Unavailable'}</strong></div>
         <div><span>{comparedPeriod && comparedPeriod.id === suggestedPeriod?.id ? 'Suggested period' : 'Selected period'}</span>
           <strong>{comparedPeriod ? periodName(comparedPeriod.period_key) : 'Choose a period'}</strong>
-          {comparedPeriod && periodName(comparedPeriod.period_key) !== comparedPeriod.period_key ? <small>{comparedPeriod.period_key}</small> : null}
+          {comparedPeriodDateRange ? <small>{comparedPeriodDateRange}</small>
+            : comparedPeriod && periodName(comparedPeriod.period_key) !== comparedPeriod.period_key ? <small>{comparedPeriod.period_key}</small> : null}
         </div>
       </div>
       {comparedPeriod ? <p className={`period-window ${comparison?.state ?? 'unknown'}`}>
         <strong>{!comparison ? 'Expected window unavailable' : comparison.state === 'within' ? 'Within expected window' : comparison.state === 'far' ? 'Far outside expected window' : 'Outside expected window'}</strong>
         {comparison ? <> · {formatDate(comparison.start)} – {formatDate(comparison.end)}</> : null}
       </p> : null}
-      {isMember && suggestedPeriod ? <Button size="sm" disabled={saving || loading || metadataBusy} onClick={() => void dismissSuggestion()}>
-        {saving ? 'Saving…' : `Dismiss ${periodName(suggestedPeriod.period_key)} suggestion`}
-      </Button> : null}
       <fieldset className="intake-period-timeline" disabled={saving || loading || metadataBusy}>
         <legend>Choose a coverage period · {periods[0].series_name}</legend>
         <div className={`intake-period-list columns-${windowSize}`}>
@@ -474,7 +509,7 @@ export default function SeriesPeriodReview({ documentId, documentDate, sourceDoc
                   }} />
                 {description}
               </label> : <div className={`intake-period-option ${period.state}`}>{description}</div>}
-              <small className="intake-period-hint" id={suggestedPeriod?.id === period.id ? hintId : undefined}>{suggestedPeriod?.id === period.id ? 'Date suggestion' : ''}</small>
+              <small className="intake-period-hint" id={suggestedPeriod?.id === period.id ? hintId : undefined}>{suggestedPeriod?.id === period.id ? (suggestionSource === 'covered dates' ? 'Covered-date suggestion' : 'Date suggestion') : ''}</small>
             </div>;
           })}
         </div>
@@ -486,7 +521,7 @@ export default function SeriesPeriodReview({ documentId, documentDate, sourceDoc
       </fieldset>
       {otherDocuments.length > 0 && selected ? <fieldset disabled={saving || metadataBusy}>
         <legend>Choose the primary document for this period</legend>
-        <p>Both this document and the existing documents will stay assigned. Choose which is primary; this does not decide whether they are duplicates.</p>
+        <p>Both this document and the existing documents will stay assigned. Choose which is primary; this does not decide whether they are duplicates. For an updated invoice, select the newer document only if it should be the main evidence for this period.</p>
         {otherDocuments.map((id) => <div key={id}>
           <label className="intake-primary-choice"><input type="radio" name={`primary-${selectedId}`} checked={primaryId === id}
             aria-label={`${id === existingPrimary ? 'Keep' : 'Make'} document #${id} ${id === existingPrimary ? 'as primary' : 'primary'}`}
@@ -552,10 +587,15 @@ export default function SeriesPeriodReview({ documentId, documentDate, sourceDoc
             </div> : null}
           </div>;
         })}
-        <Button variant="primary" disabled={saving || loading || metadataBusy || reviewIds.some((id) => currentReviews[id].conflicts.length > 0 && !overrides[id])} onClick={() => void confirm()}>
-          {saving ? 'Confirming…' : 'Confirm period match'}
-        </Button>
       </section> : null}
+      {(selected && currentReviews) || (isMember && suggestedPeriod) ? <div className="period-review-actions">
+        {selected && currentReviews ? <Button variant="primary" disabled={saving || loading || metadataBusy || reviewIds.some((id) => currentReviews[id].conflicts.length > 0 && !overrides[id])} onClick={() => void confirm()}>
+          {saving ? 'Confirming…' : 'Confirm period match'}
+        </Button> : null}
+        {isMember && suggestedPeriod ? <Button disabled={saving || loading || metadataBusy} onClick={() => void dismissSuggestion()}>
+          {saving ? 'Saving…' : `Dismiss ${periodName(suggestedPeriod.period_key)} suggestion`}
+        </Button> : null}
+      </div> : null}
     </> : null}
     <Button size="sm" disabled={loading || saving || metadataBusy} onClick={() => {
       attemptedRecovery.current = false;

@@ -83,6 +83,27 @@ describe('BrowseDocumentDetail', () => {
     expect(screen.getByText('Edit action')).toBeInTheDocument();
   });
 
+  it('does not duplicate the editable fields as a read-only summary', async () => {
+    vi.mocked(endpoints.documentViews.browseDocuments).mockResolvedValue({
+      results: [{
+        id: 42,
+        detail_fields_configured: true,
+        detail_fields: [
+          { label: 'Account number', value: '4821', group_id: 'account', group_name: 'Account' },
+          { label: 'New field', value: 'Value', group_id: 'other', group_name: 'Other fields' },
+        ],
+      }],
+      count: 1,
+      next_page: null,
+    });
+
+    openDocument();
+
+    expect(await screen.findByText('Edit details')).toBeInTheDocument();
+    expect(screen.queryByRole('region', { name: 'Configured Paperless fields' })).not.toBeInTheDocument();
+    expect(screen.queryByText('Account number')).not.toBeInTheDocument();
+  });
+
   it('opens the related tab when following a period-review link', async () => {
     const router = createMemoryRouter([{
       path: '/document-views/:documentId', element: <WorkspaceNavigationProvider><BrowseDocumentDetail /></WorkspaceNavigationProvider>,
@@ -90,6 +111,46 @@ describe('BrowseDocumentDetail', () => {
     render(<RouterProvider router={router} />);
     expect(await screen.findByText('Related content')).toBeInTheDocument();
     expect(screen.getByRole('tab', { name: 'Related' })).toHaveAttribute('aria-selected', 'true');
+  });
+
+  it.each([
+    { path: '/document-views/42', results: [{ id: 42 }, { id: 43 }] },
+    { path: '/document-views/42?tab=related', results: [{ id: 43 }] },
+  ])('does not offer browse navigation for direct link $path', async ({ path, results }) => {
+    vi.mocked(endpoints.documentViews.browseDocuments).mockResolvedValue({ results, count: results.length, next_page: null });
+    const router = createMemoryRouter([{
+      path: '/document-views/:documentId', element: <WorkspaceNavigationProvider><BrowseDocumentDetail /></WorkspaceNavigationProvider>,
+    }], { initialEntries: [path] });
+    render(<RouterProvider router={router} />);
+    await screen.findByText('Bill');
+    expect(endpoints.documentViews.browseDocuments).not.toHaveBeenCalled();
+    expect(screen.queryByRole('navigation', { name: 'Document navigation' })).not.toBeInTheDocument();
+    expect(screen.queryByText(/no longer on this results page/)).not.toBeInTheDocument();
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+  });
+
+  it('does not require a browse lookup for a direct link', async () => {
+    vi.mocked(endpoints.documentViews.browseDocuments).mockRejectedValue(new Error('Paperless unavailable'));
+    const router = createMemoryRouter([{
+      path: '/document-views/:documentId', element: <WorkspaceNavigationProvider><BrowseDocumentDetail /></WorkspaceNavigationProvider>,
+    }], { initialEntries: ['/document-views/42'] });
+    render(<RouterProvider router={router} />);
+    await screen.findByText('Bill');
+    expect(endpoints.documentViews.browseDocuments).not.toHaveBeenCalled();
+    expect(screen.queryByRole('navigation', { name: 'Document navigation' })).not.toBeInTheDocument();
+    expect(screen.queryByText(/Navigation unavailable/)).not.toBeInTheDocument();
+  });
+
+  it('hides navigation when a browse result has no adjacent documents', async () => {
+    const router = createMemoryRouter([{
+      path: '/document-views/:documentId', element: <WorkspaceNavigationProvider><BrowseDocumentDetail /></WorkspaceNavigationProvider>,
+    }], { initialEntries: ['/document-views/42?browse_context=1'] });
+    render(<RouterProvider router={router} />);
+    await screen.findByText('Bill');
+    await waitFor(() => expect(endpoints.documentViews.browseDocuments).toHaveBeenCalledWith(''));
+    expect(screen.queryByRole('navigation', { name: 'Document navigation' })).not.toBeInTheDocument();
+    expect(screen.queryByText(/no longer on this results page/)).not.toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Back to documents' })).toHaveAttribute('href', '/document-views');
   });
 
   it('prevents tab changes and browser Back while an editor is dirty', async () => {
@@ -213,12 +274,32 @@ describe('BrowseDocumentDetail', () => {
   it('reports when the document is missing from the current results page', async () => {
     vi.mocked(endpoints.documentViews.browseDocuments).mockResolvedValue({ results: [], count: 0, next_page: null });
     openDocument();
-    const alert = await screen.findByRole('alert');
-    expect(alert).toHaveTextContent('no longer on this results page');
-    expect(alert.closest('header')).toContainElement(screen.getByRole('button', { name: 'Next document' }));
-    expect(within(alert).getByRole('link', { name: 'Back to documents' })).toHaveAttribute('href', '/document-views?saved_view=7&page=2');
-    expect(within(alert).queryByRole('button', { name: 'Retry navigation' })).not.toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Next document' })).toBeDisabled();
+    const notice = await screen.findByText(/This document is no longer on this results page/);
+    expect(notice.closest('[role="status"]')).toBeInTheDocument();
+    expect(notice).toHaveTextContent('no longer on this results page');
+    expect(within(notice).getByRole('link', { name: 'Back to documents' })).toHaveAttribute('href', '/document-views?saved_view=7&page=2');
+    expect(screen.queryByRole('navigation', { name: 'Document navigation' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+  });
+
+  it('keeps explicit browse context across pages without passing it to the browse API', async () => {
+    vi.mocked(endpoints.intake.documentCore).mockImplementation(async (id) => ({
+      document: { id, title: `Document ${id}` },
+      taxonomies: { correspondents: [], document_types: [] },
+    }));
+    vi.mocked(endpoints.documentViews.browseDocuments).mockImplementation(async (query) => query === 'page=2'
+      ? { results: [{ id: 43 }], count: 2, next_page: null }
+      : { results: [{ id: 42 }], count: 2, next_page: 2 });
+    const router = createMemoryRouter([{
+      path: '/document-views/:documentId', element: <WorkspaceNavigationProvider><BrowseDocumentDetail /></WorkspaceNavigationProvider>,
+    }], { initialEntries: ['/document-views/42?browse_context=1'] });
+    render(<RouterProvider router={router} />);
+    const next = await screen.findByRole('button', { name: 'Next document' });
+    fireEvent.click(next);
+    await screen.findByText('Document 43');
+    expect(router.state.location.search).toBe('?browse_context=1&page=2');
+    expect(endpoints.documentViews.browseDocuments).toHaveBeenCalledWith('page=2');
+    expect(screen.getByRole('link', { name: 'Back to documents' })).toHaveAttribute('href', '/document-views?page=2');
   });
 
   it('retries a failed results lookup', async () => {
@@ -254,10 +335,9 @@ describe('BrowseDocumentDetail', () => {
     await screen.findByText('Bill');
     await waitFor(() => expect(screen.getByRole('button', { name: 'Next document' })).toBeEnabled());
     fireEvent.click(screen.getByRole('button', { name: 'Next document' }));
-    const alert = await screen.findByRole('alert');
-    expect(alert).toHaveTextContent('The adjacent results page is empty.');
-    expect(within(alert).getByRole('link', { name: 'Back to documents' })).toHaveAttribute('href', '/document-views?saved_view=7&page=2');
-    expect(within(alert).queryByRole('button', { name: 'Retry navigation' })).not.toBeInTheDocument();
+    const notice = await screen.findByText(/The adjacent results page is empty/);
+    expect(within(notice).getByRole('link', { name: 'Back to documents' })).toHaveAttribute('href', '/document-views?saved_view=7&page=2');
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
   });
 
   it('does not navigate if edits begin while an adjacent page is loading', async () => {

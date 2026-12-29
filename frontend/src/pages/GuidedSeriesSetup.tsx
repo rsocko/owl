@@ -1,12 +1,14 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useState, type FormEvent } from 'react';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import GuidedSeriesAccountMatches from '../components/GuidedSeriesAccountMatches';
 import CoveredPeriodConventionSelect from '../components/CoveredPeriodConventionSelect';
 import SeriesTimingSuggestion from '../components/SeriesTimingSuggestion';
+import LoadingSkeleton from '../components/LoadingSkeleton';
 import { Button } from '../components/ui';
 import { ApiError, endpoints } from '../lib/api';
 import { correspondentTarget } from '../lib/routeTargets';
-import { suggestSeriesTiming } from '../lib/seriesTiming';
+import { quarterlyTimingExample, recurringExpectedMonths, suggestSeriesTiming } from '../lib/seriesTiming';
+import { DEFAULT_SERIES_TITLE_TEMPLATE, seriesTitleExample } from '../lib/seriesTitleExample';
 import { accountSuffix, matchingAccountSuffix, relationshipContext, relationshipLabel, relationshipTarget } from '../lib/tyrionRelationships';
 import SeriesProposals from './SeriesProposals';
 import { proposeSeries, type SeriesProposal } from './seriesProposalGrouping';
@@ -23,7 +25,7 @@ import {
 import './guided-series-setup.css';
 
 type Mode = 'recurring' | 'one_off' | 'irregular' | 'none';
-type Frequency = 'monthly' | 'quarterly' | 'annual';
+type Frequency = 'monthly' | 'quarterly' | 'semi_annual' | 'annual';
 type ProposalContext = { groups: SeriesProposal[]; groupId: string; selected: number[]; sourceActivated: boolean };
 type PendingRequest = { requestId: string; body?: object; proposal?: ProposalContext };
 
@@ -35,19 +37,6 @@ function documentPriority(document: SourceDocument, kind: DocumentKind) {
   const type = document.document_type?.toLowerCase() ?? '';
   if (type.includes(humanize(kind).toLowerCase())) return 0;
   return type.includes('receipt') && kind !== 'receipt' ? 2 : 1;
-}
-
-function titleExample(template: string, targetName: string, targetKind: DocumentKind, correspondentName: string) {
-  const values: Record<string, string> = {
-    correspondent: correspondentName,
-    series: targetName,
-    kind: humanize(targetKind),
-    document_type: humanize(targetKind),
-    period: '2026-01',
-    document_date: '2026-01-31',
-    subject: targetName,
-  };
-  return template.replace(/\{([^{}]+)\}/g, (placeholder, field: string) => values[field] ?? (field.startsWith('tag_') ? 'Example' : placeholder)).trim();
 }
 
 export default function GuidedSeriesSetup() {
@@ -82,9 +71,16 @@ function SeriesSetup({ sourceId, signalId }: { sourceId: number; signalId: strin
   const [dueStart, setDueStart] = useState('');
   const [dueEnd, setDueEnd] = useState('');
   const [importance, setImportance] = useState<'routine' | 'important' | 'critical'>('routine');
-  const [titleTemplate, setTitleTemplate] = useState('{correspondent} - {period}');
+  const [titleTemplate, setTitleTemplate] = useState(DEFAULT_SERIES_TITLE_TEMPLATE);
   const [acquisitionId, setAcquisitionId] = useState('');
   const [acquisitionNotes, setAcquisitionNotes] = useState('');
+  const [showAcquisitionCreator, setShowAcquisitionCreator] = useState(false);
+  const [acquisitionChannel, setAcquisitionChannel] = useState('portal_manual');
+  const [acquisitionDeliveryMode, setAcquisitionDeliveryMode] = useState('pull');
+  const [acquisitionInstructions, setAcquisitionInstructions] = useState('');
+  const [acquisitionPortalUrl, setAcquisitionPortalUrl] = useState('');
+  const [creatingAcquisitionSource, setCreatingAcquisitionSource] = useState(false);
+  const [acquisitionSourceError, setAcquisitionSourceError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [enableSource, setEnableSource] = useState(false);
   const [pending, setPending] = useState<PendingRequest | null>(null);
@@ -124,11 +120,19 @@ function SeriesSetup({ sourceId, signalId }: { sourceId: number; signalId: strin
       if (!active) return;
       if (evidence) {
         const signal = evidence.find((item) => item.id === signalId);
-        if (!signal || nextSource.correspondent_id !== sourceId || !relationshipContext(signal, nextSource, nextSeries).canStart) {
+        let recoveringAccount = false;
+        try {
+          const stored = JSON.parse(sessionStorage.getItem(recoveryKey) ?? 'null') as { body?: { signal_id?: string } } | null;
+          recoveringAccount = stored?.body?.signal_id === signalId;
+        } catch {
+          // Older recovery records may contain only a request ID.
+        }
+        if ((!signal || nextSource.correspondent_id !== sourceId || !relationshipContext(signal, nextSource, nextSeries).canStart)
+          && !recoveringAccount) {
           setError('This Tyrion account is not available for series setup. Review the current relationship before continuing.');
           return;
         }
-        setAccount(signal);
+        setAccount(signal ?? null);
       }
       setSource(nextSource);
       setSeries(nextSeries);
@@ -156,7 +160,7 @@ function SeriesSetup({ sourceId, signalId }: { sourceId: number; signalId: strin
   const schedule = mode === 'none' ? 'No schedule yet'
     : mode === 'irregular' ? 'Irregular, without missing-document alerts'
       : mode === 'one_off' ? `One document${dueEnd ? ` due by ${dueEnd}` : ''}`
-        : `Every ${frequency === 'monthly' ? 'month' : frequency === 'quarterly' ? 'quarter' : 'year'}`;
+        : `Every ${frequency === 'monthly' ? 'month' : frequency === 'quarterly' ? 'quarter' : frequency === 'semi_annual' ? '6 months' : 'year'}`;
   const validTiming = mode === 'none' || mode === 'irregular' || (
     Number.isInteger(Number(grace)) && grace.trim() !== '' && Number(grace) >= 0 && Number(grace) <= 90
     && (mode === 'one_off' ? Boolean(dueStart && dueEnd && dueStart <= dueEnd)
@@ -167,6 +171,8 @@ function SeriesSetup({ sourceId, signalId }: { sourceId: number; signalId: strin
   const monitoring = monitor && mode !== 'none' && mode !== 'irregular';
   const needsSourceConfirmation = monitoring && source?.disposition !== 'expectations_configured';
   const currentProposal = proposals?.find((group) => group.id === activeProposal && !group.savedId);
+  const example = seriesTitleExample(titleTemplate, (currentProposal?.name ?? name).trim(), currentProposal?.kind ?? kind, source?.current_name);
+  const exampleTooLong = mode !== 'none' && titleTemplate.trim() !== '' && example.length > 128;
   const timingDocuments = currentProposal
     ? documents.filter((document) => currentProposal.documentIds.includes(document.id))
     : selectedDocuments;
@@ -237,7 +243,7 @@ function SeriesSetup({ sourceId, signalId }: { sourceId: number; signalId: strin
     const targetName = currentProposal?.name.trim() ?? name.trim();
     const targetKind = currentProposal?.kind ?? kind;
     const targetDocuments = currentProposal?.documentIds ?? selected;
-    if (!source || !targetName || (proposals && (!currentProposal || !currentProposal.reviewed || !targetDocuments.length)) || !validTiming || !validAnchor || saving
+    if (!source || !targetName || (proposals && (!currentProposal || !currentProposal.reviewed || !targetDocuments.length)) || !validTiming || !validAnchor || exampleTooLong || saving
       || (needsSourceConfirmation && !enableSource) || (monitoring && source.lifecycle !== 'active')) return;
     if (typeof crypto.randomUUID !== 'function') {
       setError('A secure browser connection is required to save this series safely.');
@@ -255,14 +261,14 @@ function SeriesSetup({ sourceId, signalId }: { sourceId: number; signalId: strin
       calendar_rule: mode === 'one_off' ? {
         rule_type: 'one_off', occurrence_id: `source-${sourceId}-${dueEnd}`, due_start: dueStart, due_end: dueEnd, occurrence_status: 'pending',
       } : null,
-      grace_period_days: monitoring ? Number(grace) : 0,
+      grace_period_days: mode === 'recurring' || mode === 'one_off' ? Number(grace) : 0,
       importance,
       fulfillment_rule: { match_series: true, match_kind: true, match_calendar_period: monitoring, required_tag_ids: [], required_document_type_id: null },
       evidence: { source: 'user', reason_codes: ['user_confirmed_series'], confidence: null, sample_size: targetDocuments.length, observed_from: null, observed_to: null },
       title_convention: titleTemplate.trim() ? {
         template: titleTemplate.trim(),
         date_basis: 'period',
-        example: titleExample(titleTemplate.trim(), targetName, targetKind, source.current_name),
+        example,
       } : null,
       acquisition_source_id: acquisitionId || null,
       acquisition_notes: acquisitionNotes.trim() || null,
@@ -273,11 +279,33 @@ function SeriesSetup({ sourceId, signalId }: { sourceId: number; signalId: strin
       series: { source_correspondent_id: sourceId, name: targetName, kind: targetKind, document_ids: targetDocuments },
       schedule: mode === 'none' ? null : policy,
       disposition: needsSourceConfirmation && enableSource ? 'expectations_configured' : null,
+      ...(signalId !== null ? { signal_id: signalId } : {}),
     };
     await submit(requestId, body, currentProposal && proposals ? { groups: proposals, groupId: currentProposal.id, selected, sourceActivated: Boolean(needsSourceConfirmation && enableSource) } : undefined);
   };
 
-  if (loading) return <div className="guided-series-state" role="status">Loading source and documents…</div>;
+  const createAcquisitionSource = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    setCreatingAcquisitionSource(true);
+    setAcquisitionSourceError(null);
+    try {
+      const created = await endpoints.documentSources.createAcquisitionSource({
+        channel: acquisitionChannel,
+        delivery_mode: acquisitionDeliveryMode,
+        instructions: acquisitionInstructions.trim() || null,
+        portal_url: acquisitionPortalUrl.trim() || null,
+      }) as AcquisitionSource;
+      setAcquisitionSources((current) => [...current, created]);
+      setAcquisitionId(created.id);
+      setShowAcquisitionCreator(false);
+    } catch (createError) {
+      setAcquisitionSourceError(errorMessage(createError));
+    } finally {
+      setCreatingAcquisitionSource(false);
+    }
+  };
+
+  if (loading) return <div className="guided-series-state"><LoadingSkeleton label="Loading source and documents…" variant="form" rows={3} /></div>;
   if (!source) return <div className="guided-series-state" role="alert"><p>{error}</p><Button onClick={() => setLoadVersion((value) => value + 1)}>Retry</Button>{signalId && Number.isSafeInteger(sourceId) && sourceId > 0
     ? <> <Link to={relationshipTarget(sourceId, signalId)}>Review relationship</Link></>
     : <> <Link to={correspondentTarget()}>Back to correspondents</Link></>}</div>;
@@ -287,7 +315,7 @@ function SeriesSetup({ sourceId, signalId }: { sourceId: number; signalId: strin
       <Link to={correspondentTarget(sourceId)} className="guided-series-back">← Back to {source.current_name}</Link>
       <h1>Set up a series</h1>
       <p>Tell OWL what you expect, then review the documents that may belong together.</p>
-      {account ? <p className="guided-series-context">Tyrion account: <Link to={relationshipTarget(sourceId, account.id)}>{relationshipLabel(account)}</Link>. This is the account the documents describe, not the account used to pay.</p> : null}
+      {account ? <p className="guided-series-context">Tyrion account: <Link to={relationshipTarget(sourceId, account.id)}>{relationshipLabel(account)}</Link>. Each series created here will be linked to this account. This is the account the documents describe, not the account used to pay.</p> : null}
       <div className="guided-series-layout">
         <nav aria-label="Setup progress"><ol>{['Describe', 'Review matches', 'Confirm'].map((label, index) => (
           <li key={label} aria-current={(step === 3 ? 1 : step) === index ? 'step' : undefined}><span>{index + 1}</span> {label}</li>
@@ -309,7 +337,7 @@ function SeriesSetup({ sourceId, signalId }: { sourceId: number; signalId: strin
               <label>Document kind<select value={kind} onChange={(event) => setKind(event.target.value as DocumentKind)}>{['statement', 'tax_document', 'renewal', 'invoice', 'bill', 'record', 'receipt', 'other'].map((value) => <option key={value} value={value}>{humanize(value)}</option>)}</select></label>
               <label>What should happen?<select value={mode} onChange={(event) => setMode(event.target.value as Mode)}><option value="recurring">Expect a recurring document</option><option value="one_off">Expect one document by a deadline</option><option value="irregular">Keep an irregular series, without alerts</option><option value="none">Create a series without a schedule</option></select></label>
             </div>
-            {mode === 'recurring' ? <label>How often?<select value={frequency} onChange={(event) => { setFrequency(event.target.value as Frequency); setAnchorMonth(''); }}><option value="monthly">Every month</option><option value="quarterly">Every quarter</option><option value="annual">Every year</option></select></label> : null}
+            {mode === 'recurring' ? <label>How often?<select value={frequency} onChange={(event) => { const next = event.target.value as Frequency; setFrequency(next); setAnchorMonth(next === 'quarterly' ? '3' : next === 'semi_annual' ? '6' : ''); }}><option value="monthly">Every month</option><option value="quarterly">Every quarter</option><option value="semi_annual">Every 6 months</option><option value="annual">Every year</option></select></label> : null}
             <div className="guided-series-actions"><Button disabled={!name.trim()} onClick={() => { setSelected([]); setReviewed(false); setStep(2); }}>Continue without history</Button><Button variant="primary" disabled={!name.trim()} onClick={() => setStep(1)}>Find possible matches</Button></div>
           </> : null}
           {!pending && step === 1 ? <>
@@ -346,28 +374,56 @@ function SeriesSetup({ sourceId, signalId }: { sourceId: number; signalId: strin
               }}
             /> : null}
             {mode === 'recurring' && frequency !== 'monthly' ? <div>
-              <label>First due month<select value={anchorMonth} onChange={(event) => setAnchorMonth(event.target.value)}>
+              <label>One expected month<select value={anchorMonth} onChange={(event) => setAnchorMonth(event.target.value)}>
                 <option value="">Choose a month</option>
                 {CALENDAR_MONTHS.map((month, index) => <option key={month} value={index + 1}>{month}</option>)}
               </select></label>
-              <p className="guided-series-hint">The schedule repeats every {frequency === 'quarterly' ? 'three months' : 'year'} from this month.</p>
+              <p className="guided-series-hint">Choose a month when documents are expected, often the month on the document date. This is not a payment due date. {anchorMonth ? `Expected months: ${recurringExpectedMonths(frequency, Number(anchorMonth))}.` : ''}</p>
+              {frequency === 'quarterly' || frequency === 'semi_annual' ? <p className="guided-series-hint">{frequency === 'quarterly' ? 'Calendar quarters end in March, June, September and December.' : 'Calendar half-years end in June and December.'} Choose a different month if the document dates differ. This choice does not determine the covered period.</p> : null}
+              {frequency === 'quarterly' ? <p className="guided-series-hint">{quarterlyTimingExample(Number(anchorMonth), Number(day))}</p> : null}
+              <p className="guided-series-hint">OWL compares document dates with this window and uses it for monitoring.</p>
             </div> : null}
             {mode === 'one_off' ? <div className="guided-series-fields"><label>Due window starts<input type="date" value={dueStart} onChange={(event) => setDueStart(event.target.value)} /></label><label>Due by<input type="date" value={dueEnd} onChange={(event) => setDueEnd(event.target.value)} /></label><label>Extra days before alert<input type="number" min="0" max="90" value={grace} onChange={(event) => setGrace(event.target.value)} /></label></div> : null}
-            {mode === 'recurring' && frequency !== 'annual' ? <p className="guided-series-hint">OWL can suggest the {frequency === 'monthly' ? 'month' : 'calendar quarter'} containing the document date. Review each suggestion before confirming; the expected arrival window is separate.</p> : null}
+            {mode === 'recurring' || mode === 'one_off' ? <p className="guided-series-hint">Extra days delay missing-document alerts after the expected window; they do not extend the window shown in Coverage. They are saved even when monitoring is off.</p> : null}
+            {mode === 'recurring' && (frequency === 'monthly' || frequency === 'quarterly') ? <p className="guided-series-hint">OWL can suggest the {frequency === 'monthly' ? 'month' : 'calendar quarter'} containing the document date. Review each suggestion before confirming; the expected window is separate.</p> : null}
             {monitoring && source.lifecycle !== 'active' ? <p className="guided-series-warning">This correspondent is not active. Monitoring cannot be enabled until it is active.</p> : null}
             {needsSourceConfirmation && source.lifecycle === 'active' ? <label className="guided-series-check"><input type="checkbox" checked={enableSource} onChange={(event) => setEnableSource(event.target.checked)} /> Enable expectations for this correspondent. This may also enable its other confirmed schedules.</label> : null}
             {mode !== 'none' ? <details><summary>More options: filing and retrieval</summary>
               <CoveredPeriodConventionSelect value={periodConvention} onChange={setPeriodConvention} />
               <p className="guided-series-hint">Optional: if you enter a covered date range, choose which end labels the period. This does not change document-date suggestions.</p>
               <label>Importance<select value={importance} onChange={(event) => setImportance(event.target.value as typeof importance)}><option value="routine">Routine</option><option value="important">Important</option><option value="critical">Critical</option></select></label>
-              <label>Paperless title convention<input value={titleTemplate} onChange={(event) => setTitleTemplate(event.target.value)} /></label>
+              <label>Paperless title convention<input maxLength={256} value={titleTemplate} onChange={(event) => setTitleTemplate(event.target.value)} /></label>
+              {titleTemplate.trim() ? <p className="guided-series-hint">Example title: {example}</p> : null}
+              {exampleTooLong ? <p className="guided-series-warning" role="alert">The example title exceeds 128 characters. Shorten the convention or series name.</p> : null}
               <p className="guided-series-hint">Saving settings does not change Paperless documents.</p>
               <label>Acquisition source<select value={acquisitionId} onChange={(event) => setAcquisitionId(event.target.value)}><option value="">Not configured</option>{acquisitionSources.map((item) => <option key={item.id} value={item.id}>{humanize(item.channel)} · {humanize(item.delivery_mode)}</option>)}</select></label>
+              {acquisitionSources.length === 0
+                ? <p className="guided-series-hint">No acquisition sources are configured for this OWL deployment. Add one here, or leave this as Not configured.</p>
+                : <p className="guided-series-hint">These acquisition sources are shared across series in this OWL deployment.</p>}
+              <Button onClick={() => { setShowAcquisitionCreator((current) => !current); setAcquisitionSourceError(null); }}>
+                {showAcquisitionCreator ? 'Cancel adding source' : 'Add acquisition source'}
+              </Button>
+              {showAcquisitionCreator ? <form className="guided-series-acquisition-form" onSubmit={(event) => void createAcquisitionSource(event)}>
+                <div className="guided-series-fields">
+                  <label>Channel<select value={acquisitionChannel} onChange={(event) => setAcquisitionChannel(event.target.value)}>
+                    {['paperless_mail', 'email_manual', 'direct_api', 'portal_manual', 'snail_mail', 'linked_storage', 'unknown'].map((value) => <option key={value} value={value}>{humanize(value)}</option>)}
+                  </select></label>
+                  <label>Delivery mode<select value={acquisitionDeliveryMode} onChange={(event) => setAcquisitionDeliveryMode(event.target.value)}>
+                    {['push', 'pull', 'physical'].map((value) => <option key={value} value={value}>{humanize(value)}</option>)}
+                  </select></label>
+                </div>
+                <label>Portal URL (optional)<input type="url" value={acquisitionPortalUrl} onChange={(event) => setAcquisitionPortalUrl(event.target.value)} /></label>
+                <label>Source instructions (optional)<textarea rows={2} maxLength={2000} value={acquisitionInstructions} onChange={(event) => setAcquisitionInstructions(event.target.value)} /></label>
+                {acquisitionSourceError ? <p className="guided-series-error" role="alert">{acquisitionSourceError}</p> : null}
+                <div className="guided-series-actions">
+                  <Button type="submit" variant="primary" disabled={creatingAcquisitionSource}>{creatingAcquisitionSource ? 'Adding…' : 'Save acquisition source'}</Button>
+                </div>
+              </form> : null}
               <label>Retrieval guidance<textarea rows={3} value={acquisitionNotes} onChange={(event) => setAcquisitionNotes(event.target.value)} /></label>
             </details> : null}
             {!validTiming ? <p className="guided-series-warning">Enter a valid due window or a day from 1 to 31 and grace period from 0 to 90 days.</p> : null}
-            {!validAnchor ? <p className="guided-series-warning">Choose the first due month to confirm this schedule.</p> : null}
-            <div className="guided-series-actions"><Button disabled={saving} onClick={() => setStep(currentProposal ? 3 : 1)}>Back</Button><Button variant="primary" disabled={saving || !validTiming || !validAnchor || (needsSourceConfirmation && !enableSource) || (monitoring && source.lifecycle !== 'active')} onClick={() => void save()}>{saving ? 'Saving…' : 'Create series'}</Button></div>
+            {!validAnchor ? <p className="guided-series-warning">Choose an expected month to confirm this schedule.</p> : null}
+            <div className="guided-series-actions"><Button disabled={saving} onClick={() => setStep(currentProposal ? 3 : 1)}>Back</Button><Button variant="primary" disabled={saving || !validTiming || !validAnchor || exampleTooLong || (needsSourceConfirmation && !enableSource) || (monitoring && source.lifecycle !== 'active')} onClick={() => void save()}>{saving ? 'Saving…' : 'Create series'}</Button></div>
             <p className="guided-series-hint">Choices stay while this setup is open. Leaving discards unfinished choices.</p>
           </> : null}
         </section>

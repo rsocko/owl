@@ -1,0 +1,276 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>OWL · Compare documents (mockup)</title>
+<style>
+:root{--bg:#f5f6fa;--card:#fff;--border:#e0e3ea;--text:#1a1d2e;--muted:#6b7280;--accent:#3498db;--ok:#1e8e50;--warn:#b86e00;--warn-bg:rgba(243,156,18,.18);--ok-bg:rgba(46,204,113,.15);--accent-bg:rgba(52,152,219,.12);--bad:#c0392b;--bad-bg:rgba(231,76,60,.13)}
+*{box-sizing:border-box}
+body{margin:0;height:100vh;display:flex;flex-direction:column;font:14px/1.45 "Segoe UI",system-ui,sans-serif;background:var(--bg);color:var(--text)}
+button,.btn{font:inherit;border:1px solid var(--border);background:var(--card);color:var(--text);border-radius:6px;padding:.3rem .7rem;cursor:pointer}
+button.primary{background:var(--accent);border-color:var(--accent);color:#fff}
+button.danger{color:var(--bad)}
+.mockbar{background:#1a1d2e;color:#cfd3e3;padding:.35rem 1rem;display:flex;flex-wrap:wrap;gap:1.2rem;font-size:12px;align-items:center}
+.mockbar select{font:inherit}
+header{display:flex;align-items:center;gap:.75rem;padding:.55rem 1rem;background:var(--card);border-bottom:1px solid var(--border)}
+header h1{font-size:16px;margin:0}
+header .sub{color:var(--muted)}
+.spacer{flex:1}
+.bar{display:flex;flex-wrap:wrap;gap:.75rem;align-items:center;padding:.5rem 1rem;background:var(--card);border-bottom:1px solid var(--border)}
+.pill{font-weight:600;border-radius:99px;padding:.15rem .7rem}
+.pill.same{background:var(--warn-bg);color:var(--warn)}
+.pill.diff{background:var(--accent-bg);color:#1f6391}
+.pill.none{background:var(--bg);color:var(--muted)}
+.muted{color:var(--muted)}
+.link{border:0;background:none;color:var(--accent);padding:0}
+.toggle{display:inline-flex;align-items:center;gap:.35rem;white-space:nowrap;cursor:pointer}
+.toggle input{width:16px;height:16px;margin:0}
+.info{display:inline-grid;place-items:center;width:16px;height:16px;border-radius:50%;border:1px solid var(--muted);color:var(--muted);font-size:11px;cursor:help;position:relative}
+.info:hover::after,.info:focus::after{content:attr(data-tip);position:absolute;right:0;top:22px;width:290px;background:#1a1d2e;color:#fff;border-radius:6px;padding:.5rem .65rem;font-size:12px;z-index:5;line-height:1.4}
+.notice{margin:.5rem 1rem 0;padding:.5rem .75rem;border-radius:6px;background:var(--bad-bg);display:flex;gap:.75rem;align-items:center;flex-wrap:wrap}
+main{flex:1;min-height:0;display:flex;flex-direction:column;padding:.6rem 1rem;gap:.6rem;overflow:auto}
+main.table-below .facts{order:2}
+.facts{background:var(--card);border:1px solid var(--border);border-radius:6px;flex:0 0 auto}
+.facts-head{display:flex;gap:1rem;align-items:center;padding:.4rem .75rem}
+.facts table{width:100%;border-collapse:collapse;table-layout:fixed}
+.facts th,.facts td{padding:.28rem .75rem;border-top:1px solid var(--border);text-align:left;vertical-align:middle}
+.facts thead th{font-size:12px;color:var(--muted)}
+.facts th:first-child{width:150px}.facts th:last-child{width:110px}
+tr.differs td{background:var(--warn-bg)}
+.tag{font-size:11px;border-radius:4px;padding:0 .35rem;margin-left:.4rem;border:1px solid var(--border);color:var(--muted)}
+.tag.ai{border-color:var(--accent);color:var(--accent)}
+.save{margin-left:.6rem;font-size:12px}
+.status.ok{color:var(--ok)}.status.no{color:var(--warn);font-weight:600}
+.savebar{display:flex;gap:.75rem;align-items:center;padding:.45rem .75rem;border-top:1px solid var(--border);background:var(--accent-bg)}
+.docs{flex:1 0 440px;display:grid;grid-template-columns:1fr 1fr;gap:.75rem;min-height:440px}
+.doc{display:flex;flex-direction:column;min-height:0;background:var(--card);border:1px solid var(--border);border-radius:6px;position:relative}
+.doc h2{font-size:14px;margin:0}
+.doc-head button{font-size:12px;padding:.1rem .45rem}
+.facts td,.facts th{line-height:1.25}
+.facts .tag{line-height:1.2}
+.facts tbody th,.facts tbody td{padding-top:.12rem;padding-bottom:.12rem}
+.doc-head{display:flex;flex-wrap:wrap;gap:.4rem;align-items:center;padding:.4rem .6rem;border-bottom:1px solid var(--border)}
+.pages{flex:1;min-height:0;overflow:auto;background:#d9dbe3;padding:.75rem}
+.page{background:#fff;margin:0 auto .75rem;max-width:520px;min-height:640px;padding:1.5rem;box-shadow:0 1px 4px rgba(0,0,0,.2);font-size:13px}
+.logo{font-weight:800;font-size:24px;letter-spacing:1px}
+.green{background:#22871f;color:#fff;padding:.5rem;font-weight:700;margin:.75rem 0}
+.row{display:flex;justify-content:space-between;border-bottom:1px solid #eee;padding:.35rem 0}
+.line{height:8px;background:#eceef2;border-radius:3px;margin:.6rem 0}
+.tabs{display:flex;gap:.4rem;align-items:center}
+.tabs button.on{border-color:var(--accent);background:var(--accent-bg)}
+.decide{display:flex;flex-wrap:wrap;gap:.75rem;align-items:center;padding:.5rem 10rem .5rem 1rem;background:var(--card);border-top:1px solid var(--border)}
+.conflict{display:block;font-size:12px;color:var(--warn)}
+.conflict label{margin-left:.5rem;color:var(--text)}
+.gone .pages{filter:grayscale(1);opacity:.25}
+.gone-card{display:none;position:absolute;inset:45% 1.5rem auto;background:var(--card);border:1px solid var(--bad);border-radius:6px;padding:.75rem;text-align:center}
+.gone .gone-card{display:block}
+[hidden]{display:none!important}
+@media(max-width:800px){.docs{grid-template-columns:1fr}}
+</style>
+</head>
+<body>
+<div class="mockbar">
+  <strong>MOCKUP CONTROLS</strong>
+  <label>State <select id="state"><option value="saved">Saved analysis</option><option value="none">Not analyzed yet</option></select></label>
+  <label>Example <select id="example"><option value="same">Likely duplicate</option><option value="diff">Real differences</option><option value="conflict">Stored value conflicts</option></select></label>
+  <label>Documents in period <select id="count"><option value="2">2</option><option value="3">3</option></select></label>
+  <label>Facts table <select id="position"><option value="above">Above documents</option><option value="below">Below documents</option></select></label>
+  <label><input type="checkbox" id="gone"> Simulate: #11087 deleted in Paperless</label>
+</div>
+<header>
+  <h1>Compare documents</h1>
+  <span class="sub">Northfield Electric · Electric · Period 2026-10</span>
+  <span class="spacer"></span>
+  <button>Close</button>
+</header>
+<div class="bar">
+  <span class="pill" id="verdict"></span>
+  <span id="summary"></span>
+  <button class="link" id="why">Why?</button>
+  <span class="muted" id="stamp"></span>
+  <button id="run"></button>
+  <span class="spacer"></span>
+  <label class="toggle"><input type="checkbox" id="auto"> Auto-analyze
+    <span class="info" tabindex="0" data-tip="Runs AI automatically the first time you open a pair, or after either file changes. Saved results are reused. Page images are sent to your configured model provider. Also in Settings → AI.">i</span></label>
+</div>
+<div class="bar muted" id="whytext" hidden></div>
+<div class="notice" id="notice" hidden>
+  <strong>#11087 is no longer in Paperless.</strong>
+  <span>It may be in the trash and can be restored there.</span>
+  <button class="primary">Remove from period and series</button>
+  <button>Keep for now</button>
+</div>
+<main id="main">
+  <section class="facts">
+    <div class="facts-head">
+      <strong>Side by side</strong>
+      <label class="toggle"><input type="checkbox" id="only"> Differences only</label>
+      <span class="spacer"></span>
+      <span class="muted"><span class="tag">Saved</span> on the document <span class="tag ai">Not saved</span> found on the page</span>
+    </div>
+    <table>
+      <thead><tr><th>Field</th><th id="headA"></th><th id="headB"></th><th>Result</th></tr></thead>
+      <tbody id="rows"></tbody>
+    </table>
+    <div class="savebar" id="savebar">
+      <span id="savecount"></span>
+      <button class="primary" id="save">Save to Paperless</button>
+      <span class="muted">A saved value changes only if you choose the page value.</span>
+    </div>
+  </section>
+  <div class="docs" id="docs">
+    <section class="doc">
+      <div class="doc-head"><h2></h2><select class="choose" aria-label="Left document" hidden></select><span class="spacer"></span><button>Open in Paperless</button><button>Review period match</button><button class="remove">Not in this period</button></div>
+      <div class="pages"></div>
+      <div class="gone-card"><strong>Source document unavailable</strong><br>Removed from Paperless.</div>
+    </section>
+    <section class="doc">
+      <div class="doc-head"><h2></h2><select class="choose" aria-label="Right document" hidden></select><span class="spacer"></span><button>Open in Paperless</button><button>Review period match</button><button class="remove">Not in this period</button></div>
+      <div class="pages"></div>
+      <div class="gone-card"><strong>Source document unavailable</strong><br>Removed from Paperless.</div>
+    </section>
+  </div>
+</main>
+<footer class="decide">
+  <strong>Primary for 2026-10:</strong>
+  <label class="toggle"><input type="radio" name="primary" value="11036" checked> #11036 (current)</label>
+  <label class="toggle"><input type="radio" name="primary" value="11087"> #11087</label>
+  <label class="toggle" id="third" hidden><input type="radio" name="primary" value="11102"> #11102</label>
+  <span class="muted">Does not decide whether they are duplicates.</span>
+  <span class="spacer"></span>
+  <span id="decided" class="muted"></span>
+  <button class="primary" id="keep">Keep both</button>
+</footer>
+<script>
+const $ = (id) => document.getElementById(id);
+// [label, first, second, source]  source: 'saved' | 'ai'
+const base = [
+  ['Title','Northfield statement 10/09','Northfield statement 10/09','saved'],
+  ['Document date','2026-10-09','2026-10-09','saved'],
+  ['Account','Ending 4321','Ending 4321','saved'],
+  ['Amount','$42.10','$42.10','ai'],
+  ['Due date',null,null,'ai'],
+  ['Invoice number',null,null,'ai'],
+  ['Pages','3','3','saved'],
+  ['Text quality','92 · Good','61 · Uncertain','score'],
+];
+const third = { 'Title':'Northfield reminder 10/28', 'Document date':'2026-10-28', 'Amount':'$12.50', 'Text quality':'78 · Uncertain' };
+let sides = [11036, 11087];
+const ran = new Set();
+const pairKey = () => [...sides].sort().join('-');
+const isAnalyzed = () => sides.includes(11102) ? ran.has(pairKey()) : $('state').value === 'saved';
+function facts(id, label, first, second, source) {
+  const analyzed = isAnalyzed();
+  let value = id === 11036 ? first : id === 11087 ? second : (third[label] ?? first);
+  let pageValue = null, kind = source;
+  if (id === 11087 && $('example').value === 'diff') {
+    if (label === 'Amount') value = '$84.10';
+    if (label === 'Document date') value = '2026-11-09';
+  }
+  if (label === 'Invoice number' && $('example').value === 'conflict' && id !== 11102) {
+    if (id === 11087) { value = 'INV-4471'; kind = 'saved'; if (analyzed) pageValue = 'INV-4417'; }
+    else value = analyzed ? 'INV-4417' : null;
+  } else if (!analyzed && source === 'ai') value = null;
+  return { value, kind, pageValue };
+}
+function rowsFor() {
+  return base.map(([label, first, second, source]) => {
+    const a = facts(sides[0], label, first, second, source);
+    const b = facts(sides[1], label, first, second, source);
+    return { label, source, a: a.value, b: b.value, left: a, right: b };
+  });
+}
+function cell({ value, kind: source, pageValue }) {
+  if (!value) return '<span class="muted">—</span>';
+  if (source === 'score') return value;
+  if (source === 'saved') {
+    const conflict = pageValue ? `<span class="conflict">Page reads ${pageValue}<label><input type="radio" name="fix" checked> Keep saved</label><label><input type="radio" name="fix" class="replace"> Use page value</label></span>` : '';
+    return `${value}<span class="tag">Saved</span>${conflict}`;
+  }
+  return `${value}<span class="tag ai">Not saved</span><label class="save"><input type="checkbox" class="pick" checked> save</label>`;
+}
+function page(number, diff) {
+  if (number > 1) return `<div class="page"><strong>Page ${number}</strong>${'<div class="line"></div>'.repeat(18)}</div>`;
+  const mark = (v) => `<span>${v}</span>`;
+  return `<div class="page"><div class="logo">NORTHFIELD</div><div class="green">Electric service statement (sample)</div>
+    <div class="row"><span>Account</span><span>•••• 4321</span></div>
+    <div class="row"><span>Statement date</span>${mark(diff ? '11/09/26' : '10/09/26')}</div>
+    <div class="row"><span>Amount</span>${mark(diff ? '$84.10' : '$42.10')}</div>${'<div class="line"></div>'.repeat(12)}</div>`;
+}
+function renderPages() {
+  const three = $('count').value === '3';
+  const ids = three ? [11036, 11087, 11102] : [11036, 11087];
+  document.querySelectorAll('.doc').forEach((doc, i) => {
+    const id = sides[i];
+    const choose = doc.querySelector('.choose');
+    doc.querySelector('h2').textContent = three ? '' : `#${id} · 3 pages`;
+    choose.hidden = !three;
+    choose.innerHTML = ids.map((n) => `<option value="${n}"${n === id ? ' selected' : ''}${n === sides[1 - i] ? ' disabled' : ''}>#${n}${n === 11036 ? ' (current)' : ''} · 3 pages${n === sides[1 - i] ? ' — shown on other side' : ''}</option>`).join('');
+    doc.querySelector('.remove').hidden = id === 11036;
+    doc.classList.toggle('gone', $('gone').checked && id === 11087);
+    let html = page(1, $('example').value === 'diff' && id === 11087);
+    if (id === 11102) html = html.replace('10/09/26', '10/28/26').replace('$42.10', '$12.50');
+    doc.querySelector('.pages').innerHTML = html + page(2) + page(3);
+  });
+}
+function countPicks() {
+  const missing = document.querySelectorAll('.pick').length;
+  const replace = document.querySelectorAll('.replace:checked').length;
+  const n = document.querySelectorAll('.pick:checked').length + replace;
+  $('savebar').hidden = !missing && !document.querySelector('.replace');
+  $('savecount').textContent = `${missing} field${missing === 1 ? '' : 's'} missing from these documents${replace ? ` · ${replace} to replace` : ''}`;
+  $('save').disabled = !n;
+}
+function render() {
+  if ($('count').value === '2') sides = [11036, 11087];
+  const analyzed = isAnalyzed();
+  const diff = sides.includes(11102) || $('example').value === 'diff';
+  const name = (id) => `#${id}${id === 11036 ? ' (current)' : ''}`;
+  $('headA').textContent = name(sides[0]);
+  $('headB').textContent = name(sides[1]);
+  const rows = rowsFor();
+  const comparable = rows.filter((r) => r.a && r.b && r.source !== 'score');
+  const different = comparable.filter((r) => r.a !== r.b);
+  const missed = rows.filter((r) => r.source !== 'score' && (!r.a || !r.b)).length;
+  const shown = $('only').checked ? rows.filter((r) => different.includes(r) || r.left.pageValue || r.right.pageValue) : rows;
+  const better = (r) => parseInt(r.a) === parseInt(r.b) ? 'Same' : `#${sides[parseInt(r.a) > parseInt(r.b) ? 0 : 1]} better`;
+  $('rows').innerHTML = shown.map((r) => {
+    const differs = different.includes(r);
+    const status = r.source === 'score' ? `<span class="status ok">${better(r)}</span>` : !r.a || !r.b ? '<span class="muted">Not found</span>' : differs ? '<span class="status no">≠ Differs</span>' : '<span class="status ok">✓ Match</span>';
+    return `<tr class="${differs ? 'differs' : ''}"><th>${r.label}</th><td>${cell(r.left)}</td><td>${cell(r.right)}</td><td>${status}</td></tr>`;
+  }).join('') || `<tr><td colspan="4"><strong>No differences</strong> in ${comparable.length} compared fields.${missed ? ` <span class="muted">${missed} field${missed === 1 ? '' : 's'} could not be compared.</span>` : ''}</td></tr>`;
+  const three = $('count').value === '3';
+  $('third').hidden = !three;
+  $('keep').textContent = three ? 'Keep all 3' : 'Keep both';
+  $('decided').textContent = '';
+  $('verdict').className = 'pill ' + (!analyzed ? 'none' : diff ? 'diff' : 'same');
+  $('verdict').textContent = !analyzed ? 'Not analyzed' : diff ? 'Documents appear different' : 'Likely duplicate';
+  $('summary').textContent = `${comparable.length - different.length} match · ${different.length} differ`;
+  $('why').hidden = !analyzed;
+  $('stamp').textContent = analyzed ? 'Saved analysis · Dec 28, 2:14 PM · first 3 pages' : 'Checksums unavailable';
+  $('run').textContent = analyzed ? 'Re-run' : 'Analyze with AI';
+  $('run').className = analyzed ? '' : 'primary';
+  $('whytext').hidden = true;
+  $('whytext').textContent = sides.includes(11102) ? 'Statement date and amount differ. AI results are advisory.' : diff ? 'Same account and layout, but the statement date and amount differ: these look like two billing cycles. AI results are advisory.'
+    : 'Same account, statement date and amounts with identical layout. Similarity is not proof of duplication.';
+  countPicks();
+  renderPages();
+}
+['state','only','example','count'].forEach((id) => $(id).onchange = render);
+$('keep').onclick = () => $('decided').textContent = `#${document.querySelector('[name=primary]:checked').value} set as primary (mockup only)`;
+$('position').onchange = () => $('main').classList.toggle('table-below', $('position').value === 'below');
+$('gone').onchange = () => { $('notice').hidden = !$('gone').checked; renderPages(); };
+document.querySelectorAll('.choose').forEach((choose, i) => choose.onchange = () => {
+  sides[i] = Number(choose.value);
+  render();
+});
+$('why').onclick = () => $('whytext').hidden = !$('whytext').hidden;
+$('run').onclick = () => { if (sides.includes(11102)) ran.add(pairKey()); else $('state').value = 'saved'; render(); };
+$('rows').onchange = countPicks;
+$('save').onclick = () => { $('savecount').textContent = 'Saved (mockup only)'; $('save').disabled = true; };
+render();
+</script>
+<script src="../mockup-nav.js"></script>
+</body>
+</html>

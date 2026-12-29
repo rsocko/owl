@@ -8,6 +8,9 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from unittest.mock import patch
 
+import pytest
+
+from doc_intelligence_hub.core import alerts
 from doc_intelligence_hub.core.retention import (
     CleanupResult,
     ModuleCleanupResult,
@@ -16,8 +19,21 @@ from doc_intelligence_hub.core.retention import (
     cleanup_old_discovery_runs,
     get_storage_stats,
     load_retention_config,
+    save_retention_config,
     vacuum_databases,
 )
+from doc_intelligence_hub.modules.action_queue.config import settings as action_queue_settings
+from doc_intelligence_hub.modules.eob_matching import database as eob_database
+
+
+@pytest.fixture(autouse=True)
+def isolated_app_root(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Run each test against an empty app root, never the checkout's data/."""
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.delenv("STATEMENT_TRACKER_CONFIG", raising=False)
+    monkeypatch.setattr(alerts, "_db_url", "sqlite+aiosqlite:///data/alerts.db")
+    monkeypatch.setattr(eob_database, "_db_url", "sqlite+aiosqlite:///data/eob_matching.db")
+    monkeypatch.setattr(action_queue_settings, "database_url", "sqlite:///./data/actions.db")
 
 
 class TestRetentionConfig:
@@ -148,8 +164,7 @@ class TestCleanupOldDiscoveryRuns:
         db_path.parent.mkdir(parents=True)
         self._create_test_db(db_path)
 
-        with patch("doc_intelligence_hub.core.retention._PROJECT_ROOT", tmp_path):
-            result = cleanup_old_discovery_runs(days=365, dry_run=True)
+        result = cleanup_old_discovery_runs(days=365, dry_run=True)
 
         assert result.records_deleted == 2  # 1 discovery + 1 recommendation
         assert result.errors == []
@@ -165,8 +180,7 @@ class TestCleanupOldDiscoveryRuns:
         db_path.parent.mkdir(parents=True)
         self._create_test_db(db_path)
 
-        with patch("doc_intelligence_hub.core.retention._PROJECT_ROOT", tmp_path):
-            result = cleanup_old_discovery_runs(days=365, dry_run=False)
+        result = cleanup_old_discovery_runs(days=365, dry_run=False)
 
         assert result.records_deleted == 2
         assert result.errors == []
@@ -180,8 +194,7 @@ class TestCleanupOldDiscoveryRuns:
         assert rec_count == 0  # Old recommendation deleted
 
     def test_missing_db_skips(self, tmp_path: Path):
-        with patch("doc_intelligence_hub.core.retention._PROJECT_ROOT", tmp_path):
-            result = cleanup_old_discovery_runs(days=365, dry_run=False)
+        result = cleanup_old_discovery_runs(days=365, dry_run=False)
         assert result.records_deleted == 0
         assert result.errors == []
 
@@ -203,15 +216,13 @@ class TestVacuumDatabases:
         conn.commit()
         conn.close()
 
-        with patch("doc_intelligence_hub.core.retention._PROJECT_ROOT", tmp_path):
-            reclaimed = vacuum_databases()
+        reclaimed = vacuum_databases()
 
         # Should reclaim some space (exact amount is nondeterministic)
         assert reclaimed >= 0
 
     def test_vacuum_missing_dbs(self, tmp_path: Path):
-        with patch("doc_intelligence_hub.core.retention._PROJECT_ROOT", tmp_path):
-            reclaimed = vacuum_databases()
+        reclaimed = vacuum_databases()
         assert reclaimed == 0
 
 
@@ -245,8 +256,7 @@ class TestInfiniteRetention:
         conn.commit()
         conn.close()
 
-        with patch("doc_intelligence_hub.core.retention._PROJECT_ROOT", tmp_path):
-            result = cleanup_old_discovery_runs(days=0, dry_run=False)
+        result = cleanup_old_discovery_runs(days=0, dry_run=False)
 
         assert result.records_deleted == 0  # Skipped
         # Data should still be there
@@ -272,8 +282,7 @@ class TestStorageStats:
     """Tests for storage usage reporting."""
 
     def test_empty_data_dir(self, tmp_path: Path):
-        with patch("doc_intelligence_hub.core.retention._PROJECT_ROOT", tmp_path):
-            stats = get_storage_stats()
+        stats = get_storage_stats()
         assert stats.total_size_bytes == 0
         assert len(stats.databases) == 4  # All 4 DBs listed
         assert all(not db["exists"] for db in stats.databases)
@@ -288,8 +297,7 @@ class TestStorageStats:
         conn.commit()
         conn.close()
 
-        with patch("doc_intelligence_hub.core.retention._PROJECT_ROOT", tmp_path):
-            stats = get_storage_stats()
+        stats = get_storage_stats()
 
         assert stats.total_size_bytes > 0
         # Find the alerts table stats
@@ -299,10 +307,48 @@ class TestStorageStats:
         assert alerts_table[0].module == "alerts"
 
     def test_to_dict_format(self, tmp_path: Path):
-        with patch("doc_intelligence_hub.core.retention._PROJECT_ROOT", tmp_path):
-            stats = get_storage_stats()
+        stats = get_storage_stats()
         d = stats.to_dict()
         assert "total_size_bytes" in d
         assert "total_size_human" in d
         assert "databases" in d
         assert "tables" in d
+
+
+class TestConfiguredLocations:
+    """Retention follows configured databases and keeps the saved policy."""
+
+    def test_storage_stats_follow_configured_databases(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ):
+        volume = tmp_path / "volume"
+        volume.mkdir()
+        for name in ("alerts.db", "statements.db"):
+            conn = sqlite3.connect(volume / name)
+            conn.execute("CREATE TABLE t (id INTEGER)")
+            conn.close()
+        statement_config = tmp_path / "statements.yaml"
+        statement_config.write_text("runtime:\n  database_path: volume/statements.db\n")
+        monkeypatch.setattr(alerts, "_db_url", f"sqlite+aiosqlite:///{volume / 'alerts.db'}")
+
+        stats = get_storage_stats(str(statement_config))
+
+        exists = {db["name"]: db["exists"] for db in stats.databases}
+        assert exists["alerts.db"]
+        assert exists["statement-tracker.db"]
+
+    def test_saved_policy_overrides_env_but_not_explicit_file(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ):
+        monkeypatch.setenv("RETENTION_ALERTS_DAYS", "7")
+        save_retention_config(RetentionConfig(alerts_days=0, actions_days=730))
+
+        cfg = load_retention_config()
+        assert (cfg.alerts_days, cfg.actions_days) == (0, 730)
+        assert load_retention_config(tmp_path / "other.yaml").alerts_days == 7
+
+    def test_corrupt_saved_policy_keeps_everything(self, tmp_path: Path):
+        (tmp_path / "data").mkdir()
+        (tmp_path / "data" / "retention-policy.json").write_text("{not json")
+
+        assert load_retention_config() == RetentionConfig(0, 0, 0, 0, 0)

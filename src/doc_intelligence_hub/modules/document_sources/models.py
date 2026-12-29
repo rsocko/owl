@@ -47,6 +47,7 @@ DocumentKind = Literal[
 SourceDisposition = Literal[
     "expectations_configured",
     "no_series_expected",
+    "historical_only",
     "waiting_for_history",
     "ignored_retired",
 ]
@@ -337,11 +338,16 @@ class SourceReopenRequest(ContractModel):
     evidence_at: datetime | None = None
     detail: str | None = Field(default=None, max_length=500)
     clear_no_series_expected: bool = False
+    clear_historical_only: bool = False
 
     @model_validator(mode="after")
     def validate_clear_decision(self) -> SourceReopenRequest:
-        if self.clear_no_series_expected and self.reason != "manual":
-            raise ValueError("clearing no_series_expected requires a manual review decision")
+        if self.clear_no_series_expected and self.clear_historical_only:
+            raise ValueError("only one correspondent decision can be cleared")
+        if (
+            self.clear_no_series_expected or self.clear_historical_only
+        ) and self.reason != "manual":
+            raise ValueError("clearing a correspondent decision requires a manual review decision")
         return self
 
 
@@ -366,7 +372,7 @@ class DocumentSeriesUpdate(ContractModel):
     icon: str | None = Field(default=None, min_length=1, max_length=120)
     document_ids: list[int] | None = Field(default=None, max_length=5000)
     paid_from_account_id: str | None = Field(default=None, min_length=1, max_length=200)
-    expected_payment_mode: Literal["autopay", "manual"] | None = None
+    expected_payment_mode: Literal["autopay", "manual", "not_applicable"] | None = None
 
     _validate_icon = field_validator("icon")(SourceMetadataUpdate.validate_icon.__func__)
 
@@ -390,7 +396,7 @@ class DocumentSeries(ContractModel):
     discriminator: str | None = None
     icon: str | None = None
     paid_from_account_id: str | None = None
-    expected_payment_mode: Literal["autopay", "manual"] | None = None
+    expected_payment_mode: Literal["autopay", "manual", "not_applicable"] | None = None
     schedule: DocumentExpectationPolicy | None = None
     schedule_updated_at: datetime | None = None
     schedule_review_required: bool = False
@@ -781,7 +787,11 @@ def requires_schedule_review(
             return False
         if calendar_rule.rule_type in {"one_off", "quarter"}:
             return calendar_rule.rule_type == "quarter"
-    return bool(cadence and cadence.frequency in {"quarterly", "annual"} and cadence.anchor is None)
+    return bool(
+        cadence
+        and cadence.frequency in {"quarterly", "semi_annual", "annual"}
+        and cadence.anchor is None
+    )
 
 
 class GuidedSeriesSetup(ContractModel):
@@ -789,6 +799,7 @@ class GuidedSeriesSetup(ContractModel):
     series: DocumentSeriesCreate
     expectation: DocumentExpectationPolicy | None = None
     disposition: Literal["expectations_configured"] | None = None
+    signal_id: str | None = Field(default=None, min_length=1)
 
     @model_validator(mode="after")
     def validate_supported_monitoring(self) -> GuidedSeriesSetup:
@@ -809,6 +820,7 @@ class SeriesSetupRequest(ContractModel):
     series: DocumentSeriesCreate
     schedule: DocumentExpectationPolicy | None = None
     disposition: Literal["expectations_configured"] | None = None
+    signal_id: str | None = Field(default=None, min_length=1)
 
     @model_validator(mode="after")
     def validate_supported_monitoring(self) -> SeriesSetupRequest:
@@ -817,6 +829,7 @@ class SeriesSetupRequest(ContractModel):
             series=self.series,
             expectation=self.schedule,
             disposition=self.disposition,
+            signal_id=self.signal_id,
         )
         return self
 

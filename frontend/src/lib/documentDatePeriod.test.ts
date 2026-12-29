@@ -18,4 +18,27 @@ describe('documentDatePeriod', () => {
     expect(documentDatePeriod('0000-01-01', 'monthly')).toBeNull();
     expect(documentDatePeriod(null, 'quarterly')).toBeNull();
   });
+
+  it('maps semiannual dates to H1 and H2', () => {
+    expect(documentDatePeriod('2026-01-01', 'semi_annual')).toBe('2026-H1');
+    expect(documentDatePeriod('2026-06-30', 'semi_annual')).toBe('2026-H1');
+    expect(documentDatePeriod('2026-07-01', 'semi_annual')).toBe('2026-H2');
+    expect(documentDatePeriod('2026-12-31', 'semi_annual')).toBe('2026-H2');
+  });
+
+  it.each([
+    ['2024-03-01', '2024-02'],
+    ['2021-03-01', '2021-02'],
+    ['2025-01-01', '2024-12'],
+    ['2024-03-31', '2024-03'],
+    ['2024-04-02', '2024-04'],
+  ])('optionally suggests the previous month for a statement dated %s', (date, period) => {
+    expect(documentDatePeriod(date, 'monthly', true)).toBe(period);
+  });
+
+  it('does not shift quarterly dates or dates outside the supported years', () => {
+    expect(documentDatePeriod('2024-04-01', 'quarterly', true)).toBe('2024-Q2');
+    expect(documentDatePeriod('0001-01-01', 'monthly', true)).toBeNull();
+    expect(documentDatePeriod('2024-03-01', 'monthly')).toBe('2024-03');
+  });
 });

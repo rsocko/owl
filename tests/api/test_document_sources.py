@@ -1,6 +1,10 @@
+import asyncio
 import io
 import json
 import sqlite3
+import threading
+from datetime import date
+from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import httpx
@@ -20,6 +24,39 @@ from doc_intelligence_hub.modules.statements.correspondent_models import (
     paperless_deployment_identity,
 )
 from doc_intelligence_hub.modules.statements.database import Database
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("endpoint", ["list_document_coverage", "evaluate_document_coverage"])
+async def test_coverage_evaluation_does_not_block_the_event_loop(monkeypatch, endpoint):
+    from doc_intelligence_hub.api.routers import document_sources
+
+    released = threading.Event()
+    event_loop_thread = threading.get_ident()
+
+    def evaluate(*args):
+        assert threading.get_ident() != event_loop_thread
+        assert released.wait(timeout=5)
+        return []
+
+    database = SimpleNamespace(evaluate_coverage=evaluate, close=lambda: None)
+    monkeypatch.setattr(document_sources, "_database", lambda request: database)
+    monkeypatch.setattr(
+        document_sources, "_refresh_confirmation_evidence", AsyncMock(return_value=False)
+    )
+
+    async def release_from_event_loop():
+        await asyncio.sleep(0)
+        released.set()
+
+    if endpoint == "list_document_coverage":
+        response = document_sources.list_document_coverage(None, date(2026, 12, 28))
+    else:
+        response = document_sources.evaluate_document_coverage(
+            None, document_sources.CoverageEvaluationRequest(as_of=date(2026, 12, 28))
+        )
+    result, _ = await asyncio.gather(response, release_from_event_loop())
+    assert result == []
 
 
 def _post_series_schedule(client, *, json):
@@ -351,16 +388,147 @@ def test_series_payment_settings_validate_discovered_accounts(
     for invalid in ("missing", "inactive", "obligation"):
         assert client.patch(url, json={"paid_from_account_id": invalid}).status_code == 409
     assert client.patch(url, json={"expected_payment_mode": "paid"}).status_code == 422
+    manual = client.patch(url, json={"expected_payment_mode": "manual"})
+    assert manual.status_code == 200, manual.text
+    assert client.get("/api/series").json()[0]["expected_payment_mode"] == "manual"
     response = client.patch(
-        url, json={"paid_from_account_id": "active", "expected_payment_mode": "manual"}
+        url, json={"paid_from_account_id": "active", "expected_payment_mode": "not_applicable"}
     )
     assert response.status_code == 200, response.text
     assert response.json()["paid_from_account_id"] == "active"
-    assert client.get("/api/series").json()[0]["expected_payment_mode"] == "manual"
+    assert client.get("/api/series").json()[0]["expected_payment_mode"] == "not_applicable"
     assert (
         client.patch(url, json={"paid_from_account_id": None}).json()["paid_from_account_id"]
         is None
     )
+
+
+def test_paid_from_suggestion_uses_only_recorded_posted_payments(
+    client, app, mock_paperless, tmp_path
+):
+    from datetime import date, datetime
+
+    from doc_intelligence_hub.modules.action_queue.database import (
+        Action,
+        DocumentPaymentEvidenceLink,
+        Obligation,
+        ObligationPaymentEdge,
+        PaymentEvidence,
+        get_session,
+    )
+
+    database_path = _configure_database(app, tmp_path)
+    mock_paperless.list_correspondents.return_value = [{"id": 42, "name": "Example Utility"}]
+    mock_paperless.list_documents.return_value = [
+        {"id": 101, "correspondent": 42},
+        {"id": 102, "correspondent": 42},
+    ]
+    assert client.post("/api/sources/sync").status_code == 200
+    series = client.post(
+        "/api/series",
+        json={"source_correspondent_id": 42, "name": "Bills", "kind": "bill"},
+    ).json()
+    assigned = client.post(f"/api/series/{series['id']}/members", json={"document_ids": [101, 102]})
+    assert assigned.status_code == 200, assigned.text
+    database = Database(database_path)
+    with database.connect() as connection:
+        connection.execute(
+            """INSERT INTO external_document_candidates (
+                id, deployment_id, connector_ref, series_ref, source_generation,
+                source_as_of, kind, active, display_hint, account_name, account_last_four,
+                confidence, basis_json
+            ) VALUES ('checking', ?, 'tyrion', 'checking', 'test', '2026-10-19T00:00:00Z',
+                'accountStatementCandidate', 1, 'Checking', 'Checking', '1234', 0.9, '[]')""",
+            (paperless_deployment_identity("http://paperless.test"),),
+        )
+    database.close()
+
+    def link(ref, document_id, state="confirmed", posted="posted", name="Checking", four="1234"):
+        return DocumentPaymentEvidenceLink(
+            id=f"{ref}-{document_id}",
+            document_id=document_id,
+            transaction_ref=ref,
+            state=state,
+            candidate={
+                "transactionState": posted,
+                "transactionDate": "2026-01-05",
+                "accountDisplayName": name,
+                "accountLastFour": four,
+            },
+        )
+
+    with get_session() as db:
+        db.add(Obligation(id="obligation"))
+        db.add(
+            Action(
+                id=1,
+                document_id=101,
+                document_title="Bill",
+                title="Pay bill",
+                action_type="PAY",
+                status="pending",
+                obligation_id="obligation",
+            )
+        )
+        for ref, confirmed in [("shared", True), ("unconfirmed", False)]:
+            db.add(
+                PaymentEvidence(
+                    id=ref,
+                    source_system="tyrion_bill_match",
+                    connector_ref="synthetic",
+                    evidence_ref=ref,
+                    kind="transaction",
+                    source_state="available",
+                    transaction_ref=ref,
+                    match_state="matched",
+                    payment_status="paid",
+                    source_generation="run",
+                    source_as_of=datetime(2026, 1, 6),
+                    evidence_date=date(2026, 1, 5),
+                    account_display_name="Checking",
+                    account_last_four="1234",
+                    payload_digest=ref,
+                )
+            )
+            db.add(
+                ObligationPaymentEdge(
+                    id=ref,
+                    obligation_id="obligation",
+                    evidence_id=ref,
+                    state="active",
+                    manual_precedence=confirmed,
+                )
+            )
+        db.add_all(
+            [
+                link("shared", 102),
+                link("other", 102, name="Old Card", four=None),
+                link("rejected", 101, state="rejected"),
+                link("pending", 101, posted="pending"),
+                link("elsewhere", 999),
+            ]
+        )
+        db.commit()
+
+    result = client.get(f"/api/series/{series['id']}/paid-from-suggestion")
+    assert result.status_code == 200, result.text
+    assert result.json() == {
+        "accounts": [
+            {
+                "account_display_name": name,
+                "account_last_four": four,
+                "account_id": account_id,
+                "transactions": [{"transaction_date": "2026-01-05", "document_ids": ids}],
+            }
+            for name, four, account_id, ids in [
+                ("Checking", "1234", "checking", [101, 102]),
+                ("Old Card", None, None, [102]),
+            ]
+        ],
+        "unidentified_count": 0,
+    }
+    assert client.get("/api/series/missing/paid-from-suggestion").status_code == 404
+    assert client.get("/api/series").json()[0]["paid_from_account_id"] is None
 
 
 def test_source_activity_uses_current_document_ids_and_keeps_payment_states_distinct(
@@ -699,6 +867,93 @@ def test_guided_series_setup_is_atomic_idempotent_and_recoverable(
     assert empty.json()["series"]["document_ids"] == []
 
 
+def test_account_guided_setup_links_atomically_and_recovers(client, app, mock_paperless, tmp_path):
+    database_path = _configure_database(app, tmp_path)
+    mock_paperless.list_correspondents.return_value = [{"id": 42, "name": "Bank"}]
+    client.post("/api/sources/sync")
+    deployment = paperless_deployment_identity("http://paperless.test")
+    database = Database(database_path)
+    with database.connect() as connection:
+        connection.execute(
+            """INSERT INTO external_document_candidates (
+                id, deployment_id, connector_ref, series_ref, source_generation,
+                source_as_of, kind, active, display_hint, confidence, basis_json
+            ) VALUES (?, ?, 'tyrion', 'account', 'test', '2026-10-19T00:00:00Z',
+                      'accountStatementCandidate', 1, 'Account', 0.9, '[]')""",
+            ("account", deployment),
+        )
+    database.close()
+    relationship_url = "/api/external-signals/account/relationship"
+    assert (
+        client.put(
+            relationship_url,
+            json={"source_correspondent_id": 42, "resolution": "linked", "safe_label": "Checking"},
+        ).status_code
+        == 200
+    )
+    body = {
+        "request_id": "account-setup",
+        "series": {"source_correspondent_id": 42, "name": "Checking", "kind": "statement"},
+        "signal_id": "account",
+    }
+    response = client.post("/api/series/setup", json=body)
+    assert response.status_code == 201, response.text
+    result = response.json()
+    relationship = client.get("/api/external-signals").json()[0]["relationship"]
+    assert relationship["series_ids"] == [result["series"]["id"]]
+    assert relationship["safe_label"] == "Checking"
+    assert client.post("/api/series/setup", json=body).json() == result
+    assert client.get("/api/series/setup-requests/account-setup").json() == result
+    second = client.post("/api/series/setup", json={**body, "request_id": "second"})
+    assert second.status_code == 201
+    assert set(client.get("/api/external-signals").json()[0]["relationship"]["series_ids"]) == {
+        result["series"]["id"],
+        second.json()["series"]["id"],
+    }
+    failed_schedule = client.post(
+        "/api/series/setup",
+        json={
+            **body,
+            "request_id": "failed-account-setup",
+            "schedule": {
+                "expectation_mode": "irregular",
+                "evidence": {"source": "user"},
+                "acquisition_source_id": "missing",
+            },
+        },
+    )
+    assert failed_schedule.status_code == 404
+    assert len(client.get("/api/series?correspondent_id=42").json()) == 2
+    assert len(client.get("/api/external-signals").json()[0]["relationship"]["series_ids"]) == 2
+    assert client.get("/api/series/setup-requests/failed-account-setup").status_code == 404
+
+    database = Database(database_path)
+    with database.connect() as connection:
+        connection.execute(
+            "UPDATE external_document_candidates SET active = 0 WHERE id = 'account'"
+        )
+    database.close()
+    assert (
+        client.post("/api/series/setup", json={**body, "request_id": "inactive"}).status_code == 409
+    )
+    database = Database(database_path)
+    with database.connect() as connection:
+        connection.execute(
+            "UPDATE external_document_candidates SET active = 1 WHERE id = 'account'"
+        )
+    database.close()
+    assert (
+        client.put(
+            relationship_url, json={"source_correspondent_id": 42, "resolution": "not_expected"}
+        ).status_code
+        == 200
+    )
+    failed = client.post("/api/series/setup", json={**body, "request_id": "stale"})
+    assert failed.status_code == 409
+    assert len(client.get("/api/series?correspondent_id=42").json()) == 2
+    assert client.get("/api/series/setup-requests/stale").status_code == 404
+
+
 def test_guided_setup_rolls_back_when_disposition_is_invalid(
     client, app, mock_paperless, tmp_path
 ) -> None:
@@ -736,6 +991,8 @@ def test_guided_setup_rejects_unreliable_cadence(client, app, mock_paperless, tm
     assert client.post("/api/series/setup", json=body).status_code == 409
     body["schedule"]["cadence"] = {"frequency": "annual"}
     assert client.post("/api/series/setup", json=body).status_code == 409
+    body["schedule"]["cadence"] = {"frequency": "semi_annual"}
+    assert client.post("/api/series/setup", json=body).status_code == 409
     body["schedule"]["monitoring_mode"] = "none"
     assert client.post("/api/series/setup", json=body).status_code == 409
     body["schedule"]["cadence"] = {"frequency": "quarterly"}
@@ -753,7 +1010,7 @@ def test_guided_setup_persists_explicit_quarterly_and_annual_anchors(
     _configure_database(app, tmp_path)
     mock_paperless.list_correspondents.return_value = [{"id": 42, "name": "Bank"}]
     client.post("/api/sources/sync")
-    for frequency, month in (("quarterly", 2), ("annual", 11)):
+    for frequency, month in (("quarterly", 2), ("semi_annual", 5), ("annual", 11)):
         body = {
             "request_id": f"anchor-{frequency}",
             "series": {"source_correspondent_id": 42, "name": frequency, "kind": "record"},
@@ -970,8 +1227,15 @@ def test_guided_setup_rejects_moving_an_existing_schedule(client, app, mock_pape
     assert [item["id"] for item in client.get("/api/series").json()] == [original["id"]]
 
 
+@pytest.mark.parametrize(
+    ("disposition", "clear_field"),
+    [
+        ("no_series_expected", "clear_no_series_expected"),
+        ("historical_only", "clear_historical_only"),
+    ],
+)
 def test_source_waiting_preserves_monitoring_and_reopen_can_clear_no_series(
-    client, app, mock_paperless, tmp_path
+    client, app, mock_paperless, tmp_path, disposition, clear_field
 ) -> None:
     _configure_database(app, tmp_path)
     mock_paperless.list_correspondents.return_value = [{"id": 42, "name": "Example Bank"}]
@@ -1061,24 +1325,22 @@ def test_source_waiting_preserves_monitoring_and_reopen_can_clear_no_series(
     assert client.post("/api/sources/42/reopen", json={"reason": "manual"}).status_code == 200
     assert eligible() == [True, True]
     assert (
-        client.put(
-            "/api/sources/42/disposition", json={"disposition": "no_series_expected"}
-        ).status_code
+        client.put("/api/sources/42/disposition", json={"disposition": disposition}).status_code
         == 200
     )
     assert eligible() == [False, False]
     assert set(coverage_states().values()) == {"unmonitored"}
     rejected = client.post(
         "/api/sources/42/reopen",
-        json={"reason": "new_document", "clear_no_series_expected": True},
+        json={"reason": "new_document", clear_field: True},
     )
     assert rejected.status_code == 422
-    assert client.get("/api/sources/42").json()["disposition"] == "no_series_expected"
+    assert client.get("/api/sources/42").json()["disposition"] == disposition
     reopened = client.post(
         "/api/sources/42/reopen",
         json={
             "reason": "manual",
-            "clear_no_series_expected": True,
+            clear_field: True,
         },
     )
     assert reopened.json()["disposition"] is None
@@ -1100,6 +1362,35 @@ def test_source_waiting_preserves_monitoring_and_reopen_can_clear_no_series(
         is False
     )
     assert eligible() == [False, False]
+
+
+def test_historical_only_without_series_can_be_reopened_and_cleared(
+    client, app, mock_paperless, tmp_path
+) -> None:
+    _configure_database(app, tmp_path)
+    mock_paperless.list_correspondents.return_value = [{"id": 42, "name": "Closed account"}]
+    client.post("/api/sources/sync")
+    saved = client.put(
+        "/api/sources/42/disposition",
+        json={"disposition": "historical_only", "notes": "Account closed"},
+    )
+    assert saved.status_code == 200
+    assert saved.json()["notes"] == "Account closed"
+    assert client.get("/api/series?correspondent_id=42").json() == []
+    reopened = client.post("/api/sources/42/reopen", json={"reason": "new_document"})
+    assert reopened.json()["review_state"] == "needs_review"
+    assert reopened.json()["disposition"] == "historical_only"
+    rejected = client.post(
+        "/api/sources/42/reopen",
+        json={"reason": "manual", "clear_no_series_expected": True},
+    )
+    assert rejected.status_code == 409
+    cleared = client.post(
+        "/api/sources/42/reopen", json={"reason": "manual", "clear_historical_only": True}
+    )
+    assert cleared.status_code == 200
+    assert cleared.json()["disposition"] is None
+    assert cleared.json()["notes"] == "Account closed"
 
 
 def test_source_decision_rejects_stale_preview_without_changing_disposition(
@@ -2271,6 +2562,28 @@ def test_source_discovery_uses_stored_accounts_and_existing_ocr_without_writebac
     mock_paperless.get_document_content.assert_not_awaited()
     mock_paperless.update_document.assert_not_awaited()
     assert client.get("/api/sources/42/documents").json() == documents
+
+
+def test_source_document_dates_are_lightweight_and_scoped(
+    client, app, mock_paperless, tmp_path
+) -> None:
+    _configure_database(app, tmp_path)
+    mock_paperless.list_correspondents.return_value = [{"id": 42, "name": "Example Bank"}]
+    client.post("/api/sources/sync")
+    mock_paperless.list_documents.return_value = [
+        {"id": 1, "correspondent": 42, "created": "2021-05-01", "content": "private"},
+        {"id": 2, "correspondent": 42},
+        {"id": 3, "correspondent": 99, "created": "2026-01-01"},
+    ]
+    response = client.get("/api/sources/42/document-dates")
+    assert response.status_code == 200
+    assert response.json() == [
+        {"id": 1, "created": "2021-05-01"},
+        {"id": 2, "created": None},
+    ]
+    mock_paperless.list_documents.assert_awaited_once_with(correspondent_id=42)
+    mock_paperless.get_document_content.assert_not_awaited()
+    assert client.get("/api/sources/99/document-dates").status_code == 404
 
 
 def test_document_series_suggestions_are_reviewable_and_candidate_dismissal_is_scoped(
@@ -4292,6 +4605,35 @@ def test_website_lookup_failure_is_persisted_for_retry(
     assert client.post("/api/sources/42/website-lookup").status_code == 202
     result = client.get("/api/sources/42/website-lookup").json()
     assert result["status"] == "failed" and result["error"] == "Public address required."
+
+
+def test_logo_lookup_is_manual_and_uses_saved_website(
+    client, app, mock_paperless, tmp_path, monkeypatch
+):
+    _configure_database(app, tmp_path)
+    mock_paperless.list_correspondents.return_value = [{"id": 42, "name": "Example"}]
+    client.post("/api/sources/sync")
+    source = client.get("/api/sources/42").json()
+    assert client.post("/api/sources/42/logo-lookup").status_code == 422
+    response = client.put(
+        "/api/sources/42/metadata",
+        json={
+            "category": None,
+            "website_url": "https://example.com",
+            "icon": None,
+            "expected_updated_at": source["updated_at"],
+        },
+    )
+    source = response.json()
+    monkeypatch.setenv("OWL_LOGO_DEV_API_KEY", "test-secret")
+    lookup = AsyncMock(return_value=b"image")
+    monkeypatch.setattr("doc_intelligence_hub.api.routers.document_sources.lookup_logo", lookup)
+    result = client.post("/api/sources/42/logo-lookup")
+    assert result.status_code == 200 and result.json() == {"image": "aW1hZ2U="}
+    lookup.assert_awaited_once_with("https://example.com", "test-secret")
+    assert client.get("/api/sources/42").json()["icon"] is None
+    assert client.get("/api/sources/42/custom-icon").status_code == 404
+    assert client.post("/api/sources/99/logo-lookup").status_code == 404
 
 
 def test_custom_icon_upload_is_validated_scoped_and_removed_with_icon(

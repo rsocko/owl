@@ -1,5 +1,27 @@
 # Documents and Views browsing API
 
+Grid and List layouts support selecting individual documents or the current
+page. Selection is preserved when switching between those layouts, but cleared
+when the page or filters change or Split layout opens. Selected documents can
+be added or removed by clicking their thumbnails while any selection is active;
+when nothing is selected, thumbnails open documents. Document titles always
+open documents. Selected documents can
+be assigned to an existing series for their shared correspondent, analyzed by
+OWL, or edited in Paperless: set or clear correspondent, document type, or
+storage path, add or remove a tag, or set or remove an editable custom field.
+Paperless tag hierarchy rules apply: removing a tag also removes descendants.
+OWL-managed read-only fields remain protected. Document-link fields cannot be
+edited in bulk because Paperless also changes reciprocal links and older
+Paperless versions do not validate permissions for those changes; edit them
+individually instead. Bulk reprocessing and deletion are not offered here.
+
+Paperless bulk edits require OWL's Paperless write setting and appropriate
+Paperless permissions. For asynchronous edits, the browser reports the task ID
+and waits for the result; older Paperless releases complete edits synchronously.
+The results refresh on success. A pending task or an unconfirmed submission is
+remembered in the current browser tab. If a submission cannot be confirmed,
+check the documents and Paperless tasks before attempting it again.
+
 In Documents & Views, the optional Split layout keeps an Actions-style document
 queue beside the selected document's preview and details. The saved-view rail
 collapses when Split is opened and can be expanded again. The queue includes
@@ -27,16 +49,47 @@ account and its permissions; they do not use the launcher's allowlist.
   older Paperless releases or the account's UI settings on newer releases.
   Visibility is `null` when UI settings are unavailable or invalid; it does not
   prevent the catalog from being returned.
+* `GET /api/document-views/browse/storage-paths` returns accessible Paperless
+  storage paths as a list of IDs and names.
+* `GET /api/document-views/browse/bulk-custom-fields` returns field definitions,
+  editable status and select options for the configured Paperless account.
+* `GET` and `PUT /api/document-views/browse/field-settings` read and save
+  browse-field selections and detail groups. Document-type browse selections
+  are defaults; a saved-view selection replaces them for every document in
+  that view. Those browse fields are shared by Grid, List and Split. Detail
+  groups are configured separately for all document types by default, with
+  optional per-type overrides. In the editable detail form, visible groups
+  contain their configured fields even when empty. Populated fields outside
+  visible groups, including hidden-group fields, appear in “Other fields”;
+  empty fields can be added there. OWL-managed fields remain read-only.
+  Changing the layout never changes Paperless values.
+* `POST /api/document-views/browse/bulk-edit` accepts 1–100 distinct document
+  IDs, a `method` (`set_correspondent`, `set_document_type`,
+  `set_storage_path`, `add_tag`, `remove_tag`, `set_custom_field`, or
+  `remove_custom_field`), and a `value` (positive ID, or null to clear a
+  correspondent, type, or storage path). Setting a custom field also requires
+  `custom_value`; Account Identifier requires `identifier_class`. Definitions
+  and value types are checked before submission. It returns 202 with
+  `{"task_id":"..."}` for a queued task or `{"status":"completed"}` for a
+  synchronous success. Writes are not automatically retried; a
+  `paperless_write_unconfirmed` error means the operation may have been submitted.
+* `GET /api/document-views/browse/bulk-edit/task?task_id=...` returns
+  `pending`, `success`, `failure`, or `revoked` for the exact Paperless task.
 * `GET /api/document-views/browse/documents` accepts optional positive
   `saved_view`, `correspondent`, `document_type`, and `tag` IDs; `search`
   uses Paperless's server-side `query` syntax; `ordering` is `created`, `added`,
   or `title`, optionally prefixed by `+` for ascending or `-` for descending.
   When omitted, Paperless chooses its default ordering. `page` defaults to 1 and
   `page_size` defaults to 25 (range 1–100). The response is
-  `{"results":[{"id":123,"title":"Invoice","created":"2026-01-01","added":"2026-01-02","correspondent":1,"document_type":2,"tags":[3],"display_fields":[{"label":"Due date","value":"2026-02-01"}]}],"count":123,"next_page":2,"custom_fields_available":true}`.
-  Alongside the basic document fields, `display_fields` includes only supported
-  amount, due date, invoice/check number and paid custom fields. Unrelated
-  custom-field values and OCR content are excluded. When field metadata is
+  `{"results":[{"id":123,"title":"Invoice","created":"2026-01-01","added":"2026-01-02","correspondent":1,"document_type":2,"tags":[3],"display_fields":[{"label":"Due date","value":"2026-02-01"}],"detail_fields_configured":true,"detail_fields":[{"field_id":8,"label":"Account number","value":"4821","group_id":"account","group_name":"Account"}]}],"count":123,"next_page":2,"custom_fields_available":true}`.
+  `display_fields` contains the selected browse fields in configured order.
+  When a detail layout is configured, `detail_fields` contains supported
+  custom-field values with their group IDs and labels; fields not assigned to a
+  group use “Other fields”; fields assigned to hidden groups are omitted from
+  this browse projection. The editable detail form uses the full document
+  metadata instead. Select values use their option labels, document
+  links are represented by document IDs, and values longer than 2,000 characters
+  are excluded. Unrelated OCR content is excluded. When field metadata is
   unavailable, `custom_fields_available` is false. Use
   `include_custom_fields=false` to skip this projection; its status is then null.
   `next_page` is null on the last page. An out-of-range Paperless page is 404.

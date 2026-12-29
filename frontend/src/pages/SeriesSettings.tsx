@@ -1,13 +1,16 @@
 import { ArrowLeft } from 'lucide-react';
 import { useCallback, useEffect, useState } from 'react';
-import { Link, useNavigate, useParams } from 'react-router-dom';
+import { Link, useLocation, useNavigate, useParams } from 'react-router-dom';
 import { Button } from '../components/ui';
 import CoveredPeriodConventionSelect from '../components/CoveredPeriodConventionSelect';
 import SeriesIconSettings from '../components/SeriesIconSettings';
 import SeriesTimingSuggestion from '../components/SeriesTimingSuggestion';
+import LoadingSkeleton from '../components/LoadingSkeleton';
+import PaidFromLookup from '../components/PaidFromLookup';
 import { endpoints } from '../lib/api';
 import { CALENDAR_MONTHS, humanize, type AcquisitionSource, type DocumentExpectation, type DocumentSeries, type ExternalSignal, type SeriesSchedule, type SourceDocument } from '../lib/documentSources';
-import { suggestSeriesTiming } from '../lib/seriesTiming';
+import { quarterlyTimingExample, recurringExpectedMonths, suggestSeriesTiming } from '../lib/seriesTiming';
+import { DEFAULT_SERIES_TITLE_TEMPLATE, seriesTitleExample } from '../lib/seriesTitleExample';
 import './SeriesSettings.css';
 
 type SettingsData = {
@@ -28,6 +31,7 @@ function errorMessage(error: unknown) {
 
 export default function SeriesSettings() {
   const { seriesId = '' } = useParams();
+  const { hash } = useLocation();
   const [data, setData] = useState<SettingsData | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -66,6 +70,14 @@ export default function SeriesSettings() {
     return () => { active = false; };
   }, [seriesId, attempt]);
 
+  const loadedSeriesId = data?.series.id;
+  useEffect(() => {
+    if (loading || !loadedSeriesId || !hash) return;
+    const target = document.getElementById(hash.slice(1));
+    target?.scrollIntoView?.();
+    target?.focus({ preventScroll: true });
+  }, [loadedSeriesId, hash, loading]);
+
   const updateSaved = useCallback((saved: DocumentSeries) => {
     setData((current) => current && {
       ...current,
@@ -77,7 +89,7 @@ export default function SeriesSettings() {
   return (
     <main className="series-settings">
       <Link className="series-settings-back" to={back}><ArrowLeft aria-hidden="true" /> Back to series</Link>
-      {loading ? <p role="status">Loading series settings…</p> : error ? (
+      {loading ? <LoadingSkeleton label="Loading series settings…" variant="form" rows={3} /> : error ? (
         <section className="series-settings-state" role="alert">
           <h1>Could not load series settings</h1><p>{error}</p>
           <Button onClick={() => setAttempt((value) => value + 1)}>Retry</Button>
@@ -100,8 +112,8 @@ export default function SeriesSettings() {
             <div className="series-settings-content">
               <GeneralSettings series={data.series} saving={seriesSaving} setSaving={setSeriesSaving} onSaved={(series) => setData((current) => current && { ...current, series })} />
               <SeriesIconSettings series={data.series} saving={seriesSaving} setSaving={setSeriesSaving} onSaved={updateSaved} onReload={() => setAttempt((value) => value + 1)} />
-              <PaymentSettings series={data.series} saving={seriesSaving} setSaving={setSeriesSaving} onSaved={(series) => setData((current) => current && { ...current, series })} />
-              <div className="series-settings-intro" id="series-schedules">
+              <PaymentSettings series={data.series} documents={data.documents} saving={seriesSaving} setSaving={setSeriesSaving} onSaved={(series) => setData((current) => current && { ...current, series })} />
+              <div className="series-settings-intro" id="series-schedules" tabIndex={-1}>
                 <h2>Monitoring and recognition</h2>
                 <p>Changes apply to this series; document membership and history are not changed.</p>
                 {data.documentHistoryUnavailable ? <p className="series-settings-warning">Timing suggestions are unavailable because document history could not be loaded. Existing settings are unaffected.</p> : null}
@@ -154,7 +166,7 @@ function MigrationReview({ series, onSaved }: { series: DocumentSeries; onSaved:
       setSaving(false);
     }
   };
-  return <section className="series-settings-state">
+  return <section id="series-migration-review" tabIndex={-1} className="series-settings-state">
     <h2>Review migrated series</h2>
     <p>Monitoring is paused. Review the schedule, membership, and period matches before completing this review.</p>
     {error ? <p role="alert">{error}</p> : null}
@@ -165,7 +177,7 @@ function MigrationReview({ series, onSaved }: { series: DocumentSeries; onSaved:
 
 function CreateSchedule({ series, documents, onSaved }: { series: DocumentSeries; documents: SourceDocument[]; onSaved: (series: DocumentSeries) => void }) {
   const [mode, setMode] = useState<'recurring' | 'one_off' | 'irregular'>('recurring');
-  const [frequency, setFrequency] = useState<'monthly' | 'quarterly' | 'annual'>('monthly');
+  const [frequency, setFrequency] = useState<'monthly' | 'quarterly' | 'semi_annual' | 'annual'>('monthly');
   const [day, setDay] = useState('1');
   const [grace, setGrace] = useState('0');
   const [anchor, setAnchor] = useState('');
@@ -210,12 +222,12 @@ function CreateSchedule({ series, documents, onSaved }: { series: DocumentSeries
         <option value="recurring">Recurring</option><option value="one_off">One-time</option><option value="irregular">Irregular</option>
       </select></label>
       {mode === 'recurring' ? <>
-        <label>Frequency<select value={frequency} onChange={(event) => setFrequency(event.target.value as typeof frequency)}>
-          <option value="monthly">Monthly</option><option value="quarterly">Quarterly</option><option value="annual">Annual</option>
+        <label>Frequency<select value={frequency} onChange={(event) => { const next = event.target.value as typeof frequency; setFrequency(next); setAnchor(next === 'quarterly' ? '3' : next === 'semi_annual' ? '6' : ''); }}>
+          <option value="monthly">Monthly</option><option value="quarterly">Quarterly</option><option value="semi_annual">Every 6 months</option><option value="annual">Annual</option>
         </select></label>
         <label>Expected near day<input type="number" min="1" max="31" required value={day} onChange={(event) => setDay(event.target.value)} /></label>
         <label>Schedule grace period (days)<input type="number" min="0" max="365" required value={grace} onChange={(event) => setGrace(event.target.value)} /></label>
-        {frequency !== 'monthly' ? <label>First due month<select required value={anchor} onChange={(event) => setAnchor(event.target.value)}>
+        {frequency !== 'monthly' ? <label>One expected month<select required value={anchor} onChange={(event) => setAnchor(event.target.value)}>
           <option value="">Choose a month</option>{CALENDAR_MONTHS.map((month, index) => <option key={month} value={index + 1}>{month}</option>)}
         </select></label> : null}
       </> : mode === 'one_off' ? <>
@@ -223,6 +235,8 @@ function CreateSchedule({ series, documents, onSaved }: { series: DocumentSeries
         <label>Due window ends<input type="date" required value={dueEnd} min={dueStart || undefined} onChange={(event) => setDueEnd(event.target.value)} /></label>
       </> : null}
     </div>
+    {mode === 'recurring' && frequency !== 'monthly' ? <p>Choose a month when documents are expected, often the month on the document date, not a payment due date. {anchor ? `Expected months: ${recurringExpectedMonths(frequency, Number(anchor))}.` : ''} {frequency === 'quarterly' ? quarterlyTimingExample(Number(anchor), Number(day)) : null} OWL compares document dates with this window and uses it for monitoring. Schedule grace delays the alert; it does not extend the window.</p> : null}
+    {mode === 'recurring' && (frequency === 'quarterly' || frequency === 'semi_annual') ? <p>{frequency === 'quarterly' ? 'Calendar quarters end in March, June, September and December.' : 'Calendar half-years end in June and December.'} Choose a different month if the document dates differ. This choice does not determine the covered period.</p> : null}
     {mode === 'recurring' && timingSuggestion ? <SeriesTimingSuggestion
       key={`${frequency}-${timingSuggestion.expectedDay}-${timingSuggestion.graceDays}-${timingSuggestion.periodCount}-${timingSuggestion.observedTo}`}
       suggestion={timingSuggestion}
@@ -282,12 +296,12 @@ function GeneralSettings({ series, saving, setSaving, onSaved }: SeriesFormProps
   </form>;
 }
 
-function PaymentSettings({ series, saving, setSaving, onSaved }: SeriesFormProps) {
+function PaymentSettings({ series, documents, saving, setSaving, onSaved }: SeriesFormProps & { documents: SourceDocument[] }) {
   const [accounts, setAccounts] = useState<ExternalSignal[] | null>(null);
   const [accountError, setAccountError] = useState('');
   const [attempt, setAttempt] = useState(0);
   const [paidFrom, setPaidFrom] = useState(series.paid_from_account_id ?? '');
-  const [mode, setMode] = useState<'autopay' | 'manual' | ''>(series.expected_payment_mode ?? '');
+  const [mode, setMode] = useState<'autopay' | 'manual' | 'not_applicable' | ''>(series.expected_payment_mode ?? '');
   const [error, setError] = useState('');
   const [saved, setSaved] = useState(false);
 
@@ -307,7 +321,7 @@ function PaymentSettings({ series, saving, setSaving, onSaved }: SeriesFormProps
   const save = async (event: React.FormEvent) => {
     event.preventDefault();
     if (!dirty || saving) return;
-    const patch: { paid_from_account_id?: string | null; expected_payment_mode?: 'autopay' | 'manual' | null } = {};
+    const patch: { paid_from_account_id?: string | null; expected_payment_mode?: 'autopay' | 'manual' | 'not_applicable' | null } = {};
     if (paidFrom !== (series.paid_from_account_id ?? '')) patch.paid_from_account_id = paidFrom || null;
     if (mode !== (series.expected_payment_mode ?? '')) patch.expected_payment_mode = mode || null;
     setSaving(true);
@@ -337,10 +351,15 @@ function PaymentSettings({ series, saving, setSaving, onSaved }: SeriesFormProps
           </label>
           <label>Expected payment mode
             <select value={mode} onChange={(event) => { setMode(event.target.value as typeof mode); setSaved(false); }}>
-              <option value="">Not set</option><option value="autopay">Autopay</option><option value="manual">Manual</option>
+              <option value="">Not set</option>
+              <option value="autopay">Autopay</option>
+              <option value="manual">Manual</option>
+              <option value="not_applicable">Not applicable</option>
             </select>
           </label>
         </div>
+        <PaidFromLookup seriesId={series.id} documents={documents} selectedAccountId={paidFrom} selectableAccountIds={accounts?.map((account) => account.id) ?? []} onUse={(accountId) => { setPaidFrom(accountId); setSaved(false); }} />
+        <p>Not set means the payment mode is unknown or unrecorded; Not applicable means this series does not require payment.</p>
         <p>Paid From prioritizes matching transactions when account details can be compared; it does not exclude other accounts or confirm a payment.</p>
         {accountError ? <p role="alert">Tyrion accounts could not be loaded: {accountError} <Button type="button" onClick={() => setAttempt((value) => value + 1)}>Retry accounts</Button></p> : accounts && !accounts.length ? <p>No active Tyrion account signals are available.</p> : null}
         {error ? <p className="series-settings-error" role="alert">Could not save payment settings: {error} Your edits are still here.</p> : null}
@@ -424,7 +443,8 @@ function ScheduleEditor({ series, schedule, acquisitionSources, documents, onSav
     || !binding.parent.split(/::|:|\/|>|›/).some((part) => part.trim()))
     || new Set(tagNames).size !== tagNames.length
     || referencedTags.some((name) => !tagNames.includes(name));
-  const invalidTitleConvention = Boolean(draft.title_convention && (!draft.title_convention.template.trim() || !draft.title_convention.example?.trim() || invalidTagBindings));
+  const exampleTooLong = (draft.title_convention?.example?.length ?? 0) > 128;
+  const invalidTitleConvention = Boolean(draft.title_convention && (!draft.title_convention.template.trim() || !draft.title_convention.example?.trim() || exampleTooLong || invalidTagBindings));
   const updateCalendar = (patch: Partial<CalendarRule>) => {
     if (calendar) update({ calendar_rule: { ...calendar, ...patch } });
   };
@@ -438,8 +458,8 @@ function ScheduleEditor({ series, schedule, acquisitionSources, documents, onSav
         <div><h2>Schedule settings</h2><p>{humanize(schedule.expectation_mode)} · {humanize(schedule.status)}</p></div>
       </header>
       {series.schedule_review_required ? <p className="series-settings-warning">Needs schedule review. {calendar?.rule_type === 'quarter'
-        ? 'This legacy quarter rule is not used to calculate recurring due dates. Remove it and review the schedule timing below.'
-        : 'Choose and save the first due month to confirm this schedule.'}</p> : null}
+        ? 'This legacy quarter rule is not used to calculate recurring expected dates. Remove it and review the schedule timing below.'
+        : 'Choose and save an expected month to confirm this schedule.'}</p> : null}
       <fieldset disabled={saving}>
         <section id="schedule-monitoring">
           <h3>Monitoring</h3>
@@ -463,12 +483,12 @@ function ScheduleEditor({ series, schedule, acquisitionSources, documents, onSav
                 }
                 update({ cadence: next });
               }}>
-                <option value="monthly">Monthly</option><option value="quarterly" disabled={specialCalendar && schedule.cadence?.frequency !== 'quarterly'}>Quarterly</option><option value="annual" disabled={specialCalendar && schedule.cadence?.frequency !== 'annual'}>Annual</option>
+                <option value="monthly">Monthly</option><option value="quarterly" disabled={specialCalendar && schedule.cadence?.frequency !== 'quarterly'}>Quarterly</option><option value="semi_annual" disabled={specialCalendar && schedule.cadence?.frequency !== 'semi_annual'}>Every 6 months</option><option value="annual" disabled={specialCalendar && schedule.cadence?.frequency !== 'annual'}>Annual</option>
               </select></label>
               <label>Expected near day<input type="number" min="1" max="31" value={cadence.expected_day ?? ''} onChange={(event) => update({ cadence: { ...cadence, expected_day: event.target.value === '' ? null : event.target.valueAsNumber } })} /></label>
               <label>Series start date<input type="date" max={cadence.end_date ?? undefined} value={cadence.start_date ?? ''} onChange={(event) => update({ cadence: { ...cadence, start_date: event.target.value || null } })} /></label>
               <label>Series end date<input type="date" min={cadence.start_date ?? undefined} value={cadence.end_date ?? ''} onChange={(event) => update({ cadence: { ...cadence, end_date: event.target.value || null } })} /></label>
-              {showAnchor ? <label>First due month<select value={cadence.anchor?.month ?? ''} onChange={(event) => update({
+              {showAnchor ? <label>One expected month<select value={cadence.anchor?.month ?? ''} onChange={(event) => update({
                 cadence: { ...cadence, anchor: event.target.value ? { version: 1, month: Number(event.target.value) } : null },
               })}>
                 <option value="" disabled={Boolean(schedule.cadence?.frequency === cadence.frequency && schedule.cadence.anchor)}>Not confirmed</option>
@@ -478,13 +498,13 @@ function ScheduleEditor({ series, schedule, acquisitionSources, documents, onSav
             {timingMateriallyChanged && timingSuggestion && cadence ? <SeriesTimingSuggestion
               key={`${cadence.frequency}-${timingSuggestion.expectedDay}-${timingSuggestion.graceDays}-${timingSuggestion.periodCount}-${timingSuggestion.observedTo}`}
               suggestion={timingSuggestion}
-              applyNote="Applying sets cadence grace to 0 and copies the observed variation into schedule grace."
+              applyNote="Applying sets cadence grace to 0 and copies the suggested extra days into schedule grace."
               onApply={() => update({
                 cadence: { ...cadence, expected_day: timingSuggestion.expectedDay, grace_period_days: 0 },
                 grace_period_days: timingSuggestion.graceDays,
               })}
             /> : null}
-            {cadence ? <p>Only recurring occurrences with due dates on or after the start date and on or before the end date are evaluated.</p> : null}
+            {cadence ? <p>Only recurring occurrences whose expected window starts on or after the start date and on or before the end date are evaluated.</p> : null}
             {calendar?.rule_type === 'one_off' ? <>
               <label>Due window starts<input type="date" required max={calendar.due_end ?? undefined} value={calendar.due_start ?? ''} onChange={(event) => update({ calendar_rule: { ...calendar, due_start: event.target.value || null } })} /></label>
               <label>Due window ends<input type="date" required min={calendar.due_start ?? undefined} value={calendar.due_end ?? ''} onChange={(event) => update({ calendar_rule: { ...calendar, due_end: event.target.value || null } })} /></label>
@@ -511,11 +531,12 @@ function ScheduleEditor({ series, schedule, acquisitionSources, documents, onSav
             <Button type="button" onClick={() => update({ calendar_rule: { rule_type: 'one_off', occurrence_id: `${series.id}-one-off`, due_start: '', due_end: '', occurrence_status: 'pending' } })}>Add due window</Button>
           </p> : null}
           {calendar?.rule_type === 'quarter' ? <p>
-            Removing the legacy quarter rule changes the stored policy. Review the frequency and first due month before saving.{' '}
+            Removing the legacy quarter rule changes the stored policy. Review the frequency and expected month before saving.{' '}
             <Button type="button" onClick={() => update({ calendar_rule: null })}>Remove legacy quarter rule</Button>
           </p> : null}
-          {needsAnchor && removedQuarterRule ? <p>Choose the first due month before saving.</p> : null}
-          {showAnchor ? <p>Due dates repeat every {cadence?.frequency === 'quarterly' ? 'three months' : 'year'} from the first due month. Unconfirmed legacy schedules retain their existing timing until you choose and save a month.</p> : null}
+          {needsAnchor && removedQuarterRule ? <p>Choose an expected month before saving.</p> : null}
+          {showAnchor && cadence ? <p>Choose a month when documents are expected, often the month on the document date, not a payment due date. {cadence.anchor ? `Expected months: ${recurringExpectedMonths(cadence.frequency, cadence.anchor.month)}.` : ''} {cadence.frequency === 'quarterly' ? quarterlyTimingExample(cadence.anchor?.month ?? 0, cadence.expected_day, cadence.availability_delay_days) : null} OWL compares document dates with this window and uses it for monitoring. Schedule grace delays the alert; it does not extend the window. Unconfirmed legacy schedules retain their existing timing until you choose and save a month.</p> : null}
+          {showAnchor && (cadence?.frequency === 'quarterly' || cadence?.frequency === 'semi_annual') ? <p>{cadence.frequency === 'quarterly' ? 'Calendar quarters end in March, June, September and December.' : 'Calendar half-years end in June and December.'} Choose a different month if the document dates differ. This choice does not determine the covered period.</p> : null}
           {cadence && cadence.grace_period_days > 0 ? (
             <p>
               The stored cadence grace is {cadence.grace_period_days} days; the schedule grace is {draft.grace_period_days} days.
@@ -556,12 +577,13 @@ function ScheduleEditor({ series, schedule, acquisitionSources, documents, onSav
           <h3>Filing</h3>
           {draft.title_convention ? <>
             <div className="series-settings-fields">
-              <label>Paperless title convention<input required maxLength={256} value={draft.title_convention.template} onChange={(event) => update({ title_convention: { ...draft.title_convention!, template: event.target.value } })} /></label>
+              <label>Paperless title convention<input required maxLength={256} value={draft.title_convention.template} onChange={(event) => update({ title_convention: { ...draft.title_convention!, template: event.target.value, example: seriesTitleExample(event.target.value, series.name, series.kind) } })} /></label>
               <label>Example title<input required maxLength={128} value={draft.title_convention.example ?? ''} onChange={(event) => update({ title_convention: { ...draft.title_convention!, example: event.target.value } })} /></label>
               <label>Date basis<select value={draft.title_convention.date_basis} onChange={(event) => update({ title_convention: { ...draft.title_convention!, date_basis: event.target.value } })}>
                 <option value="period">Covered period</option><option value="document_date">Document date</option>
               </select></label>
             </div>
+            {exampleTooLong ? <p role="alert">The example title exceeds 128 characters. Shorten the convention or edit the example.</p> : null}
             <details className="series-settings-title-fields">
               <summary>Available placeholders</summary>
               <dl>
@@ -600,7 +622,7 @@ function ScheduleEditor({ series, schedule, acquisitionSources, documents, onSav
               <Button type="button" disabled={tagBindings.length >= 4} onClick={() => update({ title_convention: { ...draft.title_convention!, tag_bindings: [...tagBindings, { name: '', parent: '', mode: 'leaf' }] } })}>Add tag placeholder</Button>
               {invalidTagBindings ? <p role="alert">Use unique lowercase names starting with a letter, choose a parent for each, and configure every tag placeholder used in the title.</p> : null}
             </details>
-            <p>The example is descriptive; the template determines the proposed title. Saving does not rewrite Paperless documents.</p>
+            <p>The example updates when the template changes and can be edited. It is descriptive; the template determines the proposed title. Saving does not rewrite Paperless documents.</p>
             <label>When a document joins this series
               <select value={draft.title_convention.on_add ?? 'review'} onChange={(event) => {
                 const value = event.target.value;
@@ -616,7 +638,7 @@ function ScheduleEditor({ series, schedule, acquisitionSources, documents, onSav
             <label><input type="checkbox" checked={draft.title_convention.queue_enabled ?? true} onChange={(event) => update({ title_convention: { ...draft.title_convention!, queue_enabled: event.target.checked } })} /> Show title findings in Needs Review</label>
             <Button type="button" onClick={() => update({ title_convention: null })}>Remove title convention</Button>
           </> : <><p>No title convention is recorded.</p>
-            <Button type="button" onClick={() => update({ title_convention: { template: '{period} - {series}', date_basis: 'period', example: '' } })}>Add title convention</Button></>}
+            <Button type="button" onClick={() => update({ title_convention: { template: DEFAULT_SERIES_TITLE_TEMPLATE, date_basis: 'period', example: seriesTitleExample(DEFAULT_SERIES_TITLE_TEMPLATE, series.name, series.kind) } })}>Add title convention</Button></>}
         </section>
         <details className="series-settings-record">
           <summary>Review complete saved schedule policy</summary>

@@ -114,28 +114,64 @@ curl -X PUT http://service-005.example.invalid/api/statements/providers/chase-vi
 
 ### Confirming a series period
 
+The Series list shows each correspondent alongside the series name, with the
+configured cadence and acquisition source, member count, and the date range of
+available member documents. Document dates are not confirmed covered periods,
+and the range does not imply continuous coverage. An incomplete range means
+some members or their dates were unavailable. Coverage indicators reflect the
+past 12 months; schedule start and end dates are not the stored date range.
+
 The Series list summarizes distinct obligations linked to its member documents.
 Settled, payment detected, and open are separate statuses; detected payment does
 not automatically complete the PAY action. A missing summary does not establish
 that a document has no payment due.
 
-Adding a document to a series does not assign it to a period. On the Series
-page, use **Review unassigned members**, or inspect a period and choose a
-series member. For monthly and anchored quarterly schedules, OWL also suggests
-the month or calendar quarter containing the document date. Quarterly labels
+Adding a document to a series does not assign it to a period. On the series
+page, choose **Assign period** beside a member needing period review, or
+inspect a period and choose a series member. Period matching requires an active
+monitoring schedule. If migration review is required, follow **Review migrated
+series** to review and complete it in series settings first; monitoring and
+period matching remain paused until then. Quarterly setup defaults to March,
+June, September and December;
+six-month setup defaults to June and December. Choose a different expected month
+if the document dates follow another cycle. These months set the expected window
+used for monitoring and document-date comparisons, not a payment due date or a
+covered-period assignment. With day 31, Q3's expected window starts September 30.
+You can change the expected month in setup or schedule settings. Extra days before
+an alert do not extend that window. Select each covered period manually for
+six-month schedules.
+For monthly statement schedules, OWL suggests the previous month
+when the document date is on the first; otherwise it suggests the calendar
+month. Other monthly series use the document's calendar month. For anchored
+quarterly schedules it suggests the calendar quarter containing the date. Quarterly labels
 use calendar quarters (Q1 is January–March), independently of the due month.
 This is only a hint, not proof of the covered dates or an assignment. No
 background scan is required to show these hints.
 
-The timeline compares the document date with the expected arrival window; this
-does not establish which dates the document covers. It also shows the stored
-document amount when available. Choose a period, select a primary if it already
+Select series documents in the period review to load their saved covered-date
+evidence or preview and analyze up to 50 selected documents. Fresh, conclusive
+covered dates can suggest a month when the monthly schedule has a supported
+covered-period convention; otherwise the date hint remains advisory. The review
+shows possible overlaps and gaps among loaded, conclusive ranges and warns when
+other members suggest or already cover the same month. Other documents may fill
+an apparent gap, and an overlap does not establish a duplicate.
+
+The timeline counts documents assigned or suggested for a period. Review each
+suggestion and compare its date, amount and type with another document when
+available; matching details do not establish a duplicate. The document date is
+also compared with the expected arrival window, which does not establish which
+dates the document covers. Choose a period, select a primary if it already
 has other documents, and review the automatically loaded evidence before
 confirming the match. Acknowledge any conflicts for each document separately.
 All documents remain attached; choosing a primary does not resolve duplicates,
 and the period counts only once. The same review is available in the document
 workspace. A series has at most one schedule, and membership alone never confirms
 a period.
+
+For a later invoice that belongs to the same quarterly or six-month period,
+choose that original period manually. Keep both documents and choose the newer
+one as primary only if it should be the main evidence for that period; otherwise
+keep the existing primary. A later date alone does not establish either choice.
 
 If older records contain several documents without a recorded primary, choose
 one after review. Removing a primary match does not automatically promote
@@ -261,6 +297,8 @@ the acceptance. By default, adding a series member does not rename it.
 
 In Series settings, add, edit or remove a schedule's convention and expand
 **Available placeholders** to see the fields the current renderer supports.
+New conventions default to `{period} - {series}`. The illustrative example
+updates as you edit the template; you can also edit the example in settings.
 Saving settings does not rename documents. You can explicitly opt in to
 automatic title updates when newly confirmed members join a series. OWL only
 updates titles with complete, unambiguous evidence and Paperless writes enabled;
@@ -330,14 +368,28 @@ reviewed account without a linked series or applicable no-document decision can
 offer **Start series**. The wizard shows the selected account and can prioritize
 documents with the same masked ending; that ending does not identify an account.
 Document selection and monitoring require separate confirmation. Series setup
-does not link the relationship: return to its review and select the saved series
-to link it explicitly. This account describes the documents and is separate from
-the **Paid From** funding account in series settings.
+links each created series to the selected account. This account describes the
+documents and is separate from the **Paid From** funding account in series
+settings.
+
+Timing suggestions are advisory and are applied only when you choose **Use timing
+suggestion**. Suggested extra days include a seven-day minimum buffer, which you
+can change, including to zero. Extra days are saved even if monitoring is off.
+Coverage shows the expected window without schedule grace; grace delays a missing
+alert until after that window and any occurrence-specific extension.
 
 To opt out for one signal, open it and save **No document relationship**. This
 does not change the correspondent's overall disposition or delete any series or
 schedules. A correspondent-wide **No series expected** decision separately
 suppresses account setup prompts for that correspondent.
+
+For a closed account or another correspondent whose past documents may form a
+series but from which nothing further is expected, choose **Historical only —
+no future series expected** in correspondent settings. You do not need to
+create a historical series. Existing documents and schedules remain intact,
+but monitoring stops. You can add a review note and later clear the decision;
+monitoring stays off until explicitly configured. Find reviewed historical
+correspondents using the **Historical only** directory filter.
 
 Correspondent settings combine OWL's category, website, and icon with
 Paperless's name and automatic-matching settings. Paperless changes require
@@ -353,9 +405,12 @@ immediately; other settings remain drafts until saved.
 Correspondent categories remain OWL-owned text, with an optional link to a
 Paperless tag. Configure the available tag choices under **Settings →
 Documents & automation → Correspondent categories**; an empty curated list
-offers all Paperless tags. In correspondent settings, choose a tag explicitly
-or use **Create and link tag** to create one in Paperless. OWL never creates a
-tag silently. During document review, a linked tag is a suggestion only; apply
+offers all Paperless tags. In correspondent settings, select an existing tag
+in the category field to link it, or enter a category without creating a tag.
+For a new category, **Create in Paperless** creates the tag immediately; save
+settings to keep the link. Changing the category removes the previous link
+unless the new category matches another tag. OWL never creates a tag silently.
+During document review, a linked tag is a suggestion only; apply
 it explicitly to add it alongside existing tags. OWL does not automatically
 tag documents, remove tags, or backfill existing documents. Renaming or
 deleting a linked Paperless tag does not erase the OWL category text.
@@ -365,6 +420,13 @@ may start a lookup; you can also run one manually. Lookup contacts the public
 website and any advertised icon provider. Review and explicitly apply suggested
 metadata. A selected or uploaded icon is never replaced by lookup, and an
 automatic lookup is skipped when an icon is already set.
+
+For an alternative logo, configure `OWL_LOGO_DEV_API_KEY` with a Logo.dev
+secret API key, save the company's website, and choose **Search Logo.dev**.
+OWL sends the website domain to Logo.dev; the lookup can consume API credits.
+Review the result before selecting it. OWL stores the approved image locally
+and does not replace an existing icon. Logo.dev may return an indexing or
+not-found response; website lookup and manual upload remain available.
 
 The overview groups coverage, action, saved series-analysis, and possible
 payment reviews by urgency. Counts may be partial while data loads or a source

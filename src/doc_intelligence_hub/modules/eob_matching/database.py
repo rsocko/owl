@@ -5,7 +5,6 @@ Mirrors the pattern used by the Action Queue module (SQLAlchemy ORM + init_db).
 
 from __future__ import annotations
 
-from collections import Counter
 from datetime import UTC, datetime
 
 from sqlalchemy import (
@@ -16,7 +15,9 @@ from sqlalchemy import (
     String,
     Text,
     UniqueConstraint,
+    case,
     create_engine,
+    func,
 )
 from sqlalchemy.orm import DeclarativeBase, Session, sessionmaker
 
@@ -561,43 +562,35 @@ def get_payments_for_match(session: Session, match_id: int) -> list[PaymentRecor
 
 def payment_summary(session: Session) -> dict:
     """Aggregate payment stats across all confirmed matches."""
-    confirmed = session.query(MatchRecord).filter_by(status="confirmed").all()
-    if not confirmed:
-        return {
-            "total_billed": 0.0,
-            "total_due": 0.0,
-            "total_paid": 0.0,
-            "unpaid_count": 0,
-            "partial_count": 0,
-            "paid_count": 0,
-            "overpaid_count": 0,
-        }
-
-    total_paid = sum(m.paid_amount or 0.0 for m in confirmed)
-
-    # Batch-load linked bills, keeping latest per document_id
-    bill_doc_ids = {m.bill_document_id for m in confirmed}
-    bills = session.query(BillRecord).filter(BillRecord.document_id.in_(bill_doc_ids)).all()
-    bill_map: dict[int, BillRecord] = {}
-    for b in bills:
-        bill_map[b.document_id] = b
-
-    total_billed = 0.0
-    total_outstanding = 0.0
-    for m in confirmed:
-        bill = bill_map.get(m.bill_document_id)
-        balance = _bill_balance(bill)
-        if balance is not None:
-            total_billed += balance
-            total_outstanding += max(balance - (m.paid_amount or 0.0), 0.0)
-
-    status_counts = Counter(m.payment_status or "unpaid" for m in confirmed)
+    latest_bill_id = (
+        session.query(func.max(BillRecord.id))
+        .filter(BillRecord.document_id == MatchRecord.bill_document_id)
+        .correlate(MatchRecord)
+        .scalar_subquery()
+    )
+    balance = func.coalesce(BillRecord.balance_due, BillRecord.total_amount)
+    paid = func.coalesce(MatchRecord.paid_amount, 0.0)
+    status = func.coalesce(func.nullif(MatchRecord.payment_status, ""), "unpaid")
+    total_billed, total_outstanding, total_paid, unpaid, partial, paid_count, overpaid = (
+        session.query(
+            func.coalesce(func.sum(balance), 0.0),
+            func.coalesce(func.sum(case((balance - paid > 0, balance - paid), else_=0.0)), 0.0),
+            func.coalesce(func.sum(paid), 0.0),
+            *(
+                func.count(case((status == value, 1)))
+                for value in ("unpaid", "partial", "paid", "overpaid")
+            ),
+        )
+        .outerjoin(BillRecord, BillRecord.id == latest_bill_id)
+        .filter(MatchRecord.status == "confirmed")
+        .one()
+    )
     return {
         "total_billed": total_billed,
         "total_due": total_outstanding,
         "total_paid": total_paid,
-        "unpaid_count": status_counts.get("unpaid", 0),
-        "partial_count": status_counts.get("partial", 0),
-        "paid_count": status_counts.get("paid", 0),
-        "overpaid_count": status_counts.get("overpaid", 0),
+        "unpaid_count": unpaid,
+        "partial_count": partial,
+        "paid_count": paid_count,
+        "overpaid_count": overpaid,
     }

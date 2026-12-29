@@ -3,13 +3,16 @@ import { Link, useSearchParams } from 'react-router-dom';
 import * as Popover from '@radix-ui/react-popover';
 import { ChevronDown, ChevronLeft, ChevronRight, Columns2, ExternalLink, FileText, Grid2X2, List, X } from 'lucide-react';
 import Select from 'react-select';
-import { ApiError, endpoints } from '../lib/api';
+import { ApiError, endpoints, type BulkCustomField, type PaperlessBulkEdit } from '../lib/api';
+import { ACCOUNT_IDENTIFIER_CLASSES, type AccountIdentifierClass } from '../lib/accountIdentifier';
 import { BrowseDocument } from '../pages/BrowseDocumentDetail';
 import type { DocumentSeries } from '../lib/documentSources';
 import WorkspaceQueueControls from './document-workspace/WorkspaceQueueControls';
+import LoadingSkeleton from './LoadingSkeleton';
 import { formatDocumentCurrency } from '../lib/currency';
 import { useCurrencySettings } from './CurrencySettings';
 import { useOcrIndicators } from '../hooks/useOcrIndicators';
+import { Button, Modal } from './ui';
 import '../styles/document-browser.css';
 
 type Named = { id: number; name: string };
@@ -23,7 +26,19 @@ export type SavedViewNavigationMetadata = {
   checked_at: string;
 };
 type SavedViewNavigationMetadataMap = Record<number, SavedViewNavigationMetadata>;
-type Document = { id: number; title: string; created?: string; correspondent?: number | null; document_type?: number | null; tags?: number[]; currency?: string | null; display_fields?: Array<{ label: string; value: string | number | boolean }> };
+type Document = {
+  id: number;
+  title: string;
+  created?: string;
+  correspondent?: number | null;
+  document_type?: number | null;
+  tags?: number[];
+  currency?: string | null;
+  display_fields_configured?: boolean;
+  display_fields?: Array<{ label: string; value: string | number | boolean }>;
+  detail_fields_configured?: boolean;
+  detail_fields?: Array<{ field_id?: number; label: string; value: string | number | boolean; group_id: string; group_name: string }>;
+};
 type Page = { results: Document[]; count: number; next_page: number | null; custom_fields_available?: boolean };
 type SplitPage = Page & { pageNumber: number };
 type ViewRefinements = { saved_view?: number; search?: string; correspondent?: number; document_type?: number; tag?: number; ordering?: string };
@@ -32,7 +47,27 @@ type ViewSaveState = { query: string; refinements: ViewRefinements; preview: Vie
 type GroupBy = 'none' | 'month' | 'correspondent' | 'series' | 'obligation' | 'review_state';
 type GroupValue = { key: string; label: string };
 type DocumentGroup = { key: string; label: string; documents: Document[] };
+type BulkMethod = PaperlessBulkEdit['method'];
+type BatchCheckItem = { id: number; title: string; status: string; done: boolean; success: boolean };
 const EMPTY_DOCUMENTS: Document[] = [];
+const BULK_TASK_KEY = 'owl.document-browser.bulk-task';
+const BULK_UNCONFIRMED_KEY = 'owl.document-browser.bulk-unconfirmed';
+
+function parseBulkCustomValue(field: BulkCustomField, raw: string): string | number | boolean | null {
+  const value = raw.trim();
+  if (!value) return null;
+  if (field.data_type === 'boolean') return value === 'true' ? true : value === 'false' ? false : null;
+  if (field.data_type === 'select') return field.options.find((item) => String(item.id) === value)?.id ?? null;
+  if (field.data_type === 'integer') {
+    const number = Number(value);
+    return /^-?\d+$/.test(value) && Number.isSafeInteger(number) ? number : null;
+  }
+  if (field.data_type === 'monetary' && /^[A-Z]{3}-?\d+\.\d{1,2}$/.test(value) && value.length <= 128) return value;
+  if (['float', 'decimal', 'monetary'].includes(field.data_type || '')) {
+    return Number.isFinite(Number(value)) && /^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?$/i.test(value) ? value : null;
+  }
+  return raw;
+}
 
 const GROUPING_OPTIONS: Array<{ value: GroupBy; label: string }> = [
   { value: 'none', label: 'None' },
@@ -111,16 +146,37 @@ function documentEvidence(document: Document, tagNames: Map<number, string>, doc
   const paidField = document.display_fields?.some((field) => field.label === 'Paid' && field.value === true);
   const fields = document.display_fields?.filter((field) => field.label !== 'Paid'
     && (!(paidTag || paidField) || field.label !== 'Due date')
-    && (field.label !== 'Check number' || /\b(?:check|cheque)\b/i.test(documentType))) ?? [];
+    && (document.display_fields_configured || field.label !== 'Check number'
+      || /\b(?:check|cheque)\b/i.test(documentType))) ?? [];
   return { paidTag, paidField, fields };
 }
 
-function DocumentThumbnail({ document, target }: { document: Document; target: string }) {
+function DocumentThumbnail({ document, target, selectionCount, selected, disabled, onToggle }: {
+  document: Document;
+  target: string;
+  selectionCount: number;
+  selected: boolean;
+  disabled: boolean;
+  onToggle: () => void;
+}) {
   const [unavailable, setUnavailable] = useState(false);
-  return <Link className="browser-thumbnail" to={target} aria-label={`Open ${document.title} in document review`}>
-    {unavailable ? <span className="browser-preview-unavailable"><FileText size={28} aria-hidden="true" />Preview unavailable</span>
-      : <img src={endpoints.documents.thumbnailUrl(document.id)} alt="" loading="lazy" onError={() => setUnavailable(true)} />}
-  </Link>;
+  const linkRef = useRef<HTMLAnchorElement>(null);
+  const restoreFocus = useRef(false);
+  useEffect(() => {
+    if (selectionCount === 0 && restoreFocus.current) {
+      linkRef.current?.focus();
+      restoreFocus.current = false;
+    }
+  }, [selectionCount]);
+  const preview = unavailable ? <span className="browser-preview-unavailable"><FileText size={28} aria-hidden="true" />Preview unavailable</span>
+    : <img src={endpoints.documents.thumbnailUrl(document.id)} alt="" loading="lazy" onError={() => setUnavailable(true)} />;
+  return selectionCount > 0
+    ? <button type="button" className="browser-thumbnail" aria-label={`Select ${document.title} using thumbnail`}
+        aria-pressed={selected} disabled={disabled} onClick={(event) => {
+          restoreFocus.current = selected && selectionCount === 1 && event.currentTarget === event.currentTarget.ownerDocument.activeElement;
+          onToggle();
+        }}>{preview}</button>
+    : <Link ref={linkRef} className="browser-thumbnail" to={target} aria-label={`Open ${document.title} in document review`}>{preview}</Link>;
 }
 
 function DocumentQueueItem({ document, selected, correspondent, documentType, tagNames, tagColours, needsAttention, ocrAttention, onSelect }: {
@@ -165,6 +221,31 @@ export default function DocumentBrowser({ viewMetadata = {} }: { viewMetadata?: 
   const [catalog, setCatalog] = useState<Catalog | null>(null);
   const [groups, setGroups] = useState<Group[]>([]);
   const [page, setPage] = useState<Page | null>(null);
+  const [selectedDocumentIds, setSelectedDocumentIds] = useState<Set<number>>(() => new Set());
+  const [bulkSeries, setBulkSeries] = useState<DocumentSeries[] | null>(null);
+  const [bulkSeriesLoading, setBulkSeriesLoading] = useState(false);
+  const [bulkSeriesRevision, setBulkSeriesRevision] = useState(0);
+  const [bulkSeriesError, setBulkSeriesError] = useState('');
+  const [bulkSeriesId, setBulkSeriesId] = useState('');
+  const [bulkBusy, setBulkBusy] = useState<'series' | 'metadata' | 'actions' | 'paperless' | 'checks' | null>(null);
+  const [confirmBulkChecks, setConfirmBulkChecks] = useState(false);
+  const [batchChecks, setBatchChecks] = useState<BatchCheckItem[]>([]);
+  const batchCheckController = useRef<AbortController | null>(null);
+  const [bulkMessage, setBulkMessage] = useState('');
+  const [bulkMethod, setBulkMethod] = useState<BulkMethod>('set_correspondent');
+  const [bulkValue, setBulkValue] = useState('');
+  const [storagePaths, setStoragePaths] = useState<Named[] | null>(null);
+  const [storagePathsError, setStoragePathsError] = useState('');
+  const [storagePathsRevision, setStoragePathsRevision] = useState(0);
+  const [bulkCustomFields, setBulkCustomFields] = useState<BulkCustomField[] | null>(null);
+  const [bulkCustomFieldsError, setBulkCustomFieldsError] = useState('');
+  const [bulkCustomFieldsRevision, setBulkCustomFieldsRevision] = useState(0);
+  const [bulkCustomValue, setBulkCustomValue] = useState('');
+  const [bulkIdentifierClass, setBulkIdentifierClass] = useState<AccountIdentifierClass>('service_account');
+  const [bulkTaskId, setBulkTaskId] = useState<string | null>(() => sessionStorage.getItem(BULK_TASK_KEY));
+  const [bulkTaskError, setBulkTaskError] = useState('');
+  const [bulkTaskRevision, setBulkTaskRevision] = useState(0);
+  const [bulkUnconfirmed, setBulkUnconfirmed] = useState(() => sessionStorage.getItem(BULK_UNCONFIRMED_KEY) === 'true');
   const [splitPages, setSplitPages] = useState<SplitPage[]>([]);
   const [splitLoadingMore, setSplitLoadingMore] = useState(false);
   const [splitLoadMoreError, setSplitLoadMoreError] = useState('');
@@ -209,6 +290,8 @@ export default function DocumentBrowser({ viewMetadata = {} }: { viewMetadata?: 
   const filter = viewSearch.trim().toLocaleLowerCase();
   const view = catalog?.views.find((item) => String(item.id) === selectedView);
   const requestQuery = params.toString();
+  const documentQuery = new URLSearchParams(requestQuery);
+  documentQuery.set('browse_context', '1');
   const currentQuery = useRef(requestQuery);
   currentQuery.current = requestQuery;
   const detailDirtyRef = useRef(detailDirty);
@@ -271,6 +354,12 @@ export default function DocumentBrowser({ viewMetadata = {} }: { viewMetadata?: 
       .finally(() => { if (active) setLoading(false); });
     return () => { active = false; };
   }, [requestQuery, pageRevision]);
+
+  useEffect(() => {
+    setSelectedDocumentIds(new Set());
+    setBulkSeriesId('');
+    setBulkMessage('');
+  }, [requestQuery]);
 
   useEffect(() => {
     if (layout !== 'split') {
@@ -455,6 +544,10 @@ export default function DocumentBrowser({ viewMetadata = {} }: { viewMetadata?: 
   const changeLayout = (next: 'grid' | 'list' | 'split') => {
     if (next !== layout && !canLeaveDetail()) return;
     if (next === 'split' && layout !== 'split') setViewsCollapsed(true);
+    if (next === 'split') {
+      setSelectedDocumentIds(new Set());
+      setBulkMessage('');
+    }
     setLayout(next);
   };
   const names = useMemo(() => ({
@@ -475,6 +568,232 @@ export default function DocumentBrowser({ viewMetadata = {} }: { viewMetadata?: 
     () => groupedDocuments.flatMap((group) => group.documents),
     [groupedDocuments],
   );
+  const selectedDocuments = (page?.results ?? []).filter((item) => selectedDocumentIds.has(item.id));
+  const selectedCorrespondents = new Set(selectedDocuments.map((item) => item.correspondent).filter((id): id is number => id != null));
+  const bulkSeriesCorrespondent = selectedDocuments.length === selectedDocumentIds.size
+    && selectedDocuments.length > 0
+    && selectedDocuments.every((item) => item.correspondent != null)
+    && selectedCorrespondents.size === 1
+    ? selectedDocuments[0].correspondent ?? null
+    : null;
+  const eligibleBulkSeries = (bulkSeries ?? []).filter((item) => item.source_correspondent_id === bulkSeriesCorrespondent);
+  const allPageSelected = Boolean(page?.results.length && page.results.every((item) => selectedDocumentIds.has(item.id)));
+  const bulkDisabled = bulkBusy !== null || bulkTaskId !== null || bulkUnconfirmed;
+  const setDocumentSelection = (id: number, selected: boolean) => {
+    setSelectedDocumentIds((current) => {
+      const next = new Set(current);
+      if (selected) next.add(id);
+      else next.delete(id);
+      return next;
+    });
+  };
+  const isCustomMethod = bulkMethod === 'set_custom_field' || bulkMethod === 'remove_custom_field';
+  const bulkOptions = bulkMethod === 'set_correspondent' ? catalog?.correspondents ?? []
+    : bulkMethod === 'set_document_type' ? catalog?.document_types ?? []
+      : bulkMethod === 'set_storage_path' ? storagePaths ?? [] : catalog?.tags ?? [];
+  const selectedCustomField = bulkCustomFields?.find((item) => String(item.id) === bulkValue && item.editable);
+  const parsedCustomValue = selectedCustomField
+    ? parseBulkCustomValue(selectedCustomField, bulkCustomValue)
+    : null;
+  const canApplyPaperless = isCustomMethod
+    ? Boolean(selectedCustomField && (bulkMethod === 'remove_custom_field' || parsedCustomValue !== null))
+    : Boolean(bulkValue);
+  const nonCheckPaidCount = selectedDocuments.filter((document) =>
+    names.types.get(document.document_type ?? -1)?.trim().toLowerCase() !== 'check-paid').length;
+
+  useEffect(() => () => { batchCheckController.current?.abort(); }, []);
+
+  useEffect(() => {
+    if (layout === 'split' || bulkSeriesCorrespondent === null || bulkSeries !== null) return undefined;
+    let active = true;
+    setBulkSeriesLoading(true);
+    setBulkSeriesError('');
+    void endpoints.documentSources.series()
+      .then((response) => { if (active) setBulkSeries(response as DocumentSeries[]); })
+      .catch((error: unknown) => { if (active) setBulkSeriesError(message(error)); })
+      .finally(() => { if (active) setBulkSeriesLoading(false); });
+    return () => { active = false; };
+  }, [layout, bulkSeriesCorrespondent, bulkSeries, bulkSeriesRevision]);
+
+  useEffect(() => {
+    if (bulkMethod !== 'set_storage_path' || storagePaths !== null) return undefined;
+    let active = true;
+    setStoragePathsError('');
+    void endpoints.documentViews.browseStoragePaths()
+      .then((paths) => { if (active) setStoragePaths(paths); })
+      .catch((error: unknown) => { if (active) setStoragePathsError(message(error)); });
+    return () => { active = false; };
+  }, [bulkMethod, storagePaths, storagePathsRevision]);
+
+  useEffect(() => {
+    if (!isCustomMethod || bulkCustomFields !== null) return undefined;
+    let active = true;
+    setBulkCustomFieldsError('');
+    void endpoints.documentViews.bulkCustomFields()
+      .then((response) => { if (active) setBulkCustomFields(response.custom_fields); })
+      .catch((error: unknown) => { if (active) setBulkCustomFieldsError(message(error)); });
+    return () => { active = false; };
+  }, [isCustomMethod, bulkCustomFields, bulkCustomFieldsRevision]);
+
+  useEffect(() => {
+    if (!bulkTaskId) return undefined;
+    let active = true;
+    let timer: ReturnType<typeof setTimeout>;
+    const check = async () => {
+      try {
+        const result = await endpoints.documentViews.bulkEditTask(bulkTaskId);
+        if (!active) return;
+        if (result.status === 'pending') {
+          timer = setTimeout(() => void check(), 2000);
+        } else {
+          sessionStorage.removeItem(BULK_TASK_KEY);
+          setBulkTaskId(null);
+          if (result.status === 'success') {
+            setBulkMessage('Paperless completed the bulk edit.');
+            setSelectedDocumentIds(new Set());
+            setPageRevision((current) => current + 1);
+          } else {
+            setBulkMessage(`Paperless reported that bulk edit task ${bulkTaskId} failed or was revoked. Check Paperless before retrying.`);
+          }
+        }
+      } catch (error) {
+        if (active) setBulkTaskError(`Could not check the Paperless task: ${message(error)}`);
+      }
+    };
+    setBulkTaskError('');
+    void check();
+    return () => { active = false; clearTimeout(timer); };
+  }, [bulkTaskId, bulkTaskRevision]);
+
+  const runPaperlessBulkEdit = async () => {
+    if (!selectedDocuments.length || bulkBusy || bulkTaskId || bulkUnconfirmed || !canApplyPaperless) return;
+    const document_ids = selectedDocuments.map((item) => item.id);
+    let request: PaperlessBulkEdit;
+    if (bulkMethod === 'set_custom_field') {
+      if (!selectedCustomField || parsedCustomValue === null) return;
+      request = { document_ids, method: bulkMethod, value: selectedCustomField.id, custom_value: parsedCustomValue,
+        ...(selectedCustomField.is_account_identifier ? { identifier_class: bulkIdentifierClass } : {}) };
+    } else if (bulkMethod === 'remove_custom_field') {
+      if (!selectedCustomField) return;
+      request = { document_ids, method: bulkMethod, value: selectedCustomField.id };
+    } else {
+      request = { document_ids, method: bulkMethod, value: bulkValue === 'none' ? null : Number(bulkValue) };
+    }
+    setBulkBusy('paperless');
+    setBulkMessage('');
+    sessionStorage.setItem(BULK_UNCONFIRMED_KEY, 'true');
+    try {
+      const result = await endpoints.documentViews.bulkEdit(request);
+      if ('task_id' in result) {
+        sessionStorage.setItem(BULK_TASK_KEY, result.task_id);
+        setBulkTaskId(result.task_id);
+        setBulkMessage('');
+      } else {
+        setBulkMessage('Paperless completed the bulk edit.');
+        setSelectedDocumentIds(new Set());
+        setPageRevision((current) => current + 1);
+      }
+      sessionStorage.removeItem(BULK_UNCONFIRMED_KEY);
+    } catch (error) {
+      const errorCode = error instanceof ApiError
+        ? (error.details as { error?: { code?: string } } | undefined)?.error?.code : undefined;
+      if (!(error instanceof ApiError) || (error.status >= 500 && errorCode !== 'custom_field_catalog_unavailable')) {
+        setBulkUnconfirmed(true);
+        setBulkMessage('The bulk edit may have been submitted. Check the documents and Paperless tasks before trying again.');
+      } else {
+        sessionStorage.removeItem(BULK_UNCONFIRMED_KEY);
+        setBulkMessage(`Paperless rejected the bulk edit: ${message(error)}`);
+      }
+    } finally {
+      setBulkBusy(null);
+    }
+  };
+
+  const runBulkAnalysis = async (kind: 'metadata' | 'actions') => {
+    const documents = selectedDocuments;
+    if (!documents.length || bulkBusy) return;
+    setBulkBusy(kind);
+    setBulkMessage('');
+    let completed = 0;
+    const failures: string[] = [];
+    for (const document of documents) {
+      try {
+        if (kind === 'metadata') {
+          await endpoints.intake.documentSuggestions(document.id, true);
+        } else {
+          const core = await endpoints.intake.documentCore(document.id) as { document: { modified: string } };
+          await endpoints.intake.refresh(document.id, core.document.modified, false);
+        }
+        completed += 1;
+      } catch {
+        failures.push(document.title);
+      }
+    }
+    setBulkMessage(failures.length
+      ? `${kind === 'metadata' ? 'Metadata' : 'Action'} analysis completed for ${completed} of ${documents.length} documents. Could not analyze: ${failures.join(', ')}.${kind === 'metadata' ? ' Review suggestions to apply; no metadata was changed.' : ''}`
+      : `${kind === 'metadata' ? 'Metadata' : 'Action'} analysis completed for ${completed} ${completed === 1 ? 'document' : 'documents'}.${kind === 'metadata' ? ' Review suggestions in each document; no metadata was changed.' : ''}`);
+    if (kind === 'actions') setIndicatorRevision((current) => current + 1);
+    setBulkBusy(null);
+  };
+
+  const runBulkChecks = async () => {
+    const documents = selectedDocuments;
+    if (!documents.length || bulkDisabled || batchCheckController.current) return;
+    setConfirmBulkChecks(false);
+    setBulkBusy('checks');
+    setBulkMessage('');
+    setBatchChecks(documents.map(({ id, title }) => ({ id, title, status: 'Waiting', done: false, success: false })));
+    const controller = new AbortController();
+    batchCheckController.current = controller;
+    let next = 0;
+    const update = (id: number, patch: Partial<BatchCheckItem>) => {
+      if (!controller.signal.aborted) {
+        setBatchChecks((items) => items.map((item) => item.id === id ? { ...item, ...patch } : item));
+      }
+    };
+    const worker = async () => {
+      while (!controller.signal.aborted && next < documents.length) {
+        const document = documents[next++];
+        try {
+          update(document.id, { status: 'Loading document revision' });
+          const core = await endpoints.intake.documentCore(document.id) as { document: { id: number; modified: string } };
+          if (controller.signal.aborted) return;
+          if (core.document.id !== document.id || !core.document.modified) throw new Error('Could not verify the document revision.');
+          const result = await endpoints.intake.extractCheck(document.id, core.document.modified,
+            (progress) => update(document.id, { status: progress.message }), controller.signal, true);
+          if (result.document_id !== document.id || result.source_modified !== core.document.modified) {
+            throw new Error('The result does not match the document revision.');
+          }
+          update(document.id, { status: 'Ready to review', done: true, success: true });
+        } catch (error) {
+          update(document.id, { status: message(error), done: true, success: false });
+        }
+      }
+    };
+    await Promise.all(Array.from({ length: Math.min(2, documents.length) }, () => worker()));
+    if (!controller.signal.aborted) {
+      batchCheckController.current = null;
+      setBulkBusy(null);
+    }
+  };
+
+  const assignBulkSeries = async () => {
+    if (!eligibleBulkSeries.some((item) => item.id === bulkSeriesId) || !selectedDocuments.length || bulkBusy) return;
+    const documents = selectedDocuments;
+    setBulkBusy('series');
+    setBulkMessage('');
+    try {
+      await endpoints.documentSources.addSeriesMembers(bulkSeriesId, documents.map((item) => item.id));
+      setBulkMessage(`Added ${documents.length} ${documents.length === 1 ? 'document' : 'documents'} to ${eligibleBulkSeries.find((item) => item.id === bulkSeriesId)?.name ?? 'the series'}.`);
+      setSelectedDocumentIds(new Set());
+      setBulkSeriesId('');
+      setPageRevision((current) => current + 1);
+    } catch (error) {
+      setBulkMessage(`Could not assign documents to the series: ${message(error)}`);
+    } finally {
+      setBulkBusy(null);
+    }
+  };
   const splitFirstPage = splitPages[0]?.pageNumber ?? selectedPage;
   const splitNextPage = splitPages.at(-1)?.next_page ?? null;
   const loadSplitPage = useCallback(async (direction: 'next' | 'previous') => {
@@ -796,6 +1115,157 @@ export default function DocumentBrowser({ viewMetadata = {} }: { viewMetadata?: 
               </div>
             </div>
           </div>
+          {layout !== 'split' && page?.results.length ? (
+            <div className="browser-bulk-actions">
+              <div className="browser-bulk-selection">
+                <button type="button" className="btn" disabled={bulkDisabled}
+                  onClick={() => setSelectedDocumentIds(allPageSelected
+                    ? new Set()
+                    : new Set(page.results.map((item) => item.id)))}>{allPageSelected ? 'Clear page selection' : 'Select page'}</button>
+                <span>{selectedDocumentIds.size} selected on this page</span>
+              </div>
+              {selectedDocumentIds.size ? (
+                <>
+                <div className="browser-bulk-controls">
+                  <label>
+                    Paperless action
+                    <select aria-label="Paperless action" value={bulkMethod} disabled={bulkDisabled}
+                      onChange={(event) => { setBulkMethod(event.target.value as BulkMethod); setBulkValue(''); setBulkCustomValue(''); }}>
+                      <option value="set_correspondent">Set correspondent</option>
+                      <option value="set_document_type">Set document type</option>
+                      <option value="set_storage_path">Set storage path</option>
+                      <option value="add_tag">Add tag</option>
+                      <option value="remove_tag">Remove tag</option>
+                      <option value="set_custom_field">Set custom field</option>
+                      <option value="remove_custom_field">Remove custom field</option>
+                    </select>
+                  </label>
+                  <label>
+                    {isCustomMethod ? 'Custom field' : 'Value'}
+                    <select aria-label={isCustomMethod ? 'Custom field' : 'Paperless action value'} value={bulkValue}
+                      disabled={bulkDisabled || (bulkMethod === 'set_storage_path' && storagePaths === null) || (isCustomMethod && bulkCustomFields === null)}
+                      onChange={(event) => { setBulkValue(event.target.value); setBulkCustomValue(''); }}>
+                      <option value="">{isCustomMethod ? 'Choose a field' : 'Choose a value'}</option>
+                      {!isCustomMethod && bulkMethod.startsWith('set_') ? <option value="none">Clear value</option> : null}
+                      {isCustomMethod
+                        ? bulkCustomFields?.map((item) => <option key={item.id} value={item.id} disabled={!item.editable}>{item.name}{item.editable ? '' : item.data_type === 'documentlink' ? ' (not available for bulk editing)' : ' (read-only in OWL)'}</option>)
+                        : bulkOptions.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
+                    </select>
+                  </label>
+                  {bulkMethod === 'set_custom_field' && selectedCustomField ? (
+                    <>
+                      <label>
+                        Custom field value
+                        {selectedCustomField.data_type === 'select' || selectedCustomField.data_type === 'boolean' ? (
+                          <select aria-label="Custom field value" value={bulkCustomValue} disabled={bulkDisabled}
+                            onChange={(event) => setBulkCustomValue(event.target.value)}>
+                            <option value="">Choose a value</option>
+                            {selectedCustomField.data_type === 'boolean'
+                              ? <><option value="true">Yes</option><option value="false">No</option></>
+                              : selectedCustomField.options.map((option) => <option key={String(option.id)} value={String(option.id)}>{option.label}</option>)}
+                          </select>
+                        ) : selectedCustomField.data_type === 'longtext' ? (
+                          <textarea aria-label="Custom field value" value={bulkCustomValue} disabled={bulkDisabled}
+                            onChange={(event) => setBulkCustomValue(event.target.value)} />
+                        ) : (
+                          <input aria-label="Custom field value" value={bulkCustomValue} disabled={bulkDisabled}
+                            aria-invalid={Boolean(bulkCustomValue && parsedCustomValue === null)}
+                            type={selectedCustomField.data_type === 'date' ? 'date'
+                              : ['integer', 'float', 'decimal'].includes(selectedCustomField.data_type || '') ? 'number'
+                                : selectedCustomField.data_type === 'url' ? 'url' : 'text'}
+                            step={['float', 'decimal'].includes(selectedCustomField.data_type || '') ? 'any' : undefined}
+                            placeholder={selectedCustomField.data_type === 'monetary' ? 'e.g. USD12.30' : undefined}
+                            onChange={(event) => setBulkCustomValue(event.target.value)} />
+                        )}
+                      </label>
+                      {selectedCustomField.is_account_identifier ? <label>
+                        Identifier type
+                        <select aria-label="Identifier type" value={bulkIdentifierClass} disabled={bulkDisabled}
+                          onChange={(event) => setBulkIdentifierClass(event.target.value as AccountIdentifierClass)}>
+                          {ACCOUNT_IDENTIFIER_CLASSES.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}
+                        </select>
+                      </label> : null}
+                    </>
+                  ) : null}
+                  <button type="button" className="btn" disabled={bulkDisabled || !canApplyPaperless}
+                    onClick={() => void runPaperlessBulkEdit()}>{bulkBusy === 'paperless' ? 'Submitting…' : 'Apply Paperless action'}</button>
+                  {bulkMethod === 'remove_tag' ? <span>Paperless also removes descendant tags.</span> : null}
+                  {bulkMethod === 'set_custom_field' && selectedCustomField ? <span>
+                    This replaces the field value on every selected document.
+                  </span> : null}
+                  {bulkMethod === 'remove_custom_field' && selectedCustomField ? <span>
+                    This removes the field and its value from every selected document.
+                  </span> : null}
+                  {bulkCustomFieldsError && isCustomMethod ? <span role="alert">Could not load custom fields: {bulkCustomFieldsError}
+                    <button type="button" className="btn" onClick={() => setBulkCustomFieldsRevision((current) => current + 1)}>Retry</button>
+                  </span> : null}
+                  {storagePathsError && bulkMethod === 'set_storage_path' ? <span role="alert">Could not load storage paths: {storagePathsError}
+                    <button type="button" className="btn" onClick={() => setStoragePathsRevision((current) => current + 1)}>Retry</button>
+                  </span> : null}
+                </div>
+                <div className="browser-bulk-controls">
+                  <strong className="browser-bulk-group-label">OWL actions</strong>
+                  {bulkSeriesCorrespondent !== null ? (
+                    <>
+                      <label>
+                        Assign to series
+                        <select aria-label="Assign selected documents to series" value={eligibleBulkSeries.some((item) => item.id === bulkSeriesId) ? bulkSeriesId : ''}
+                          disabled={bulkDisabled || bulkSeriesLoading || eligibleBulkSeries.length === 0}
+                          onChange={(event) => setBulkSeriesId(event.target.value)}>
+                          <option value="">{bulkSeriesLoading ? 'Loading series…' : 'Choose a series'}</option>
+                          {eligibleBulkSeries.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
+                        </select>
+                      </label>
+                      <button type="button" className="btn" disabled={!eligibleBulkSeries.some((item) => item.id === bulkSeriesId) || bulkDisabled}
+                        onClick={() => void assignBulkSeries()}>{bulkBusy === 'series' ? 'Assigning…' : 'Assign series'}</button>
+                      {bulkSeriesError ? <span role="alert">Could not load series: {bulkSeriesError}
+                        <button type="button" className="btn" disabled={bulkDisabled}
+                          onClick={() => setBulkSeriesRevision((current) => current + 1)}>Retry</button>
+                      </span> : null}
+                      {!bulkSeriesLoading && !bulkSeriesError && bulkSeries !== null && !eligibleBulkSeries.length
+                        ? <span>No series are available for this correspondent.</span> : null}
+                    </>
+                  ) : <span>Assigning a series requires selected documents from the same correspondent.</span>}
+                  <button type="button" className="btn" disabled={bulkDisabled}
+                    onClick={() => void runBulkAnalysis('metadata')}>{bulkBusy === 'metadata' ? 'Analyzing metadata…' : 'Analyze metadata'}</button>
+                  <button type="button" className="btn" disabled={bulkBusy !== null}
+                    onClick={() => void runBulkAnalysis('actions')}>{bulkBusy === 'actions' ? 'Analyzing actions…' : 'Analyze actions'}</button>
+                  <button type="button" className="btn" disabled={bulkDisabled}
+                    onClick={() => setConfirmBulkChecks(true)}>{bulkBusy === 'checks' ? 'Analyzing checks…' : 'Check image analysis'}</button>
+                </div>
+                </>
+              ) : null}
+              {confirmBulkChecks ? <Modal title="Analyze check images" onClose={() => setConfirmBulkChecks(false)} footer={<>
+                <Button onClick={() => setConfirmBulkChecks(false)}>Cancel</Button>
+                <Button variant="primary" onClick={() => void runBulkChecks()}>Send first pages to AI</Button>
+              </>}>
+                <p>This sends the saved first-page image of each of {selectedDocuments.length} selected documents,
+                  including sensitive information visible on it, to OWL&apos;s configured AI gateway and its model provider.
+                  Only use a route you trust.</p>
+                {nonCheckPaidCount ? <p>{nonCheckPaidCount} selected {nonCheckPaidCount === 1 ? 'document is' : 'documents are'} not
+                  classified as Check-Paid or have no known type. Continue only if they contain checks.</p> : null}
+                <p>Suggestions are saved for later review and do not change metadata or complete payments. Leaving this page
+                  cancels unfinished extractions. Only one identifiable check on each first page can be analyzed.</p>
+              </Modal> : null}
+              {batchChecks.length ? <section aria-label="Check image analysis results">
+                <p role="status" aria-live="polite">
+                  Check image analysis: {batchChecks.filter((item) => item.done).length} of {batchChecks.length} finished.
+                </p>
+                <ul>{batchChecks.map((item) => <li key={item.id}>
+                  {item.success ? <Link to={`/document-views/${item.id}`}>Review {item.title}</Link> : <strong>{item.title}</strong>}
+                  {' — '}{item.status}
+                </li>)}</ul>
+              </section> : null}
+            </div>
+          ) : null}
+          {bulkTaskId ? <p role="status">Paperless bulk edit queued (task {bulkTaskId}). Waiting for completion.</p> : null}
+          {bulkMessage ? <p role="status" aria-live="polite">{bulkMessage}</p> : null}
+          {bulkTaskError ? <p role="alert">{bulkTaskError} <button type="button" className="btn"
+            onClick={() => setBulkTaskRevision((current) => current + 1)}>Check task again</button></p> : null}
+          {bulkUnconfirmed && !bulkMessage ? <p role="alert">A Paperless bulk edit may have been submitted. Check Paperless tasks before trying again.</p> : null}
+          {bulkUnconfirmed ? <button type="button" className="btn" onClick={() => { sessionStorage.removeItem(BULK_UNCONFIRMED_KEY); setBulkUnconfirmed(false); setBulkMessage(''); }}>
+            I checked Paperless
+          </button> : null}
           {layout !== 'split' && pageError ? <div role="alert"><p>{pageError}</p><button className="btn" onClick={() => setPageRevision((current) => current + 1)}>Retry documents</button></div> : null}
           {indicatorError ? <p role="status">{indicatorError} <button type="button" className="btn" onClick={() => setIndicatorRevision((current) => current + 1)}>Retry</button></p> : null}
           {ocrIndicators.error ? <p role="status">OCR indicators are unavailable. <button type="button" className="btn" onClick={ocrIndicators.retry}>Retry OCR indicators</button></p> : null}
@@ -805,6 +1275,7 @@ export default function DocumentBrowser({ viewMetadata = {} }: { viewMetadata?: 
             <button type="button" className="btn" onClick={() => setGroupingRevision((current) => current + 1)}>Retry grouping</button>
           </p> : null}
           {page?.custom_fields_available === false ? <p role="status">Paperless custom fields are unavailable for this page.</p> : null}
+          {layout !== 'split' && loading ? <LoadingSkeleton label="Loading documents…" variant={layout === 'grid' ? 'cards' : 'documents'} /> : null}
           {layout !== 'split' && !loading && page && !page.results.length ? <p>No documents match these criteria.</p> : null}
           {!loading && page && layout !== 'split' ? <div className={`browser-documents ${layout} ${size}`}>
             {groupedDocuments.map((group) => <Fragment key={group.key}>
@@ -822,9 +1293,15 @@ export default function DocumentBrowser({ viewMetadata = {} }: { viewMetadata?: 
                 {group.documents.map((document) => {
               const { paidTag, paidField, fields } = documentEvidence(document, names.tags, document.document_type ? names.types.get(document.document_type) || '' : '');
               return <article className="browser-document" key={document.id}>
-              <DocumentThumbnail document={document} target={`/document-views/${document.id}${requestQuery ? `?${requestQuery}` : ''}`} />
+              <label className="browser-document-select">
+                <input type="checkbox" aria-label={`Select ${document.title}`} checked={selectedDocumentIds.has(document.id)}
+                  disabled={bulkDisabled} onChange={(event) => setDocumentSelection(document.id, event.target.checked)} />
+              </label>
+              <DocumentThumbnail document={document} target={`/document-views/${document.id}?${documentQuery.toString()}`}
+                selectionCount={selectedDocumentIds.size} selected={selectedDocumentIds.has(document.id)} disabled={bulkDisabled}
+                onToggle={() => setDocumentSelection(document.id, !selectedDocumentIds.has(document.id))} />
               <div className="browser-document-body">
-                <Link className="browser-document-title" to={`/document-views/${document.id}${requestQuery ? `?${requestQuery}` : ''}`}>{document.title}</Link>
+                <Link className="browser-document-title" to={`/document-views/${document.id}?${documentQuery.toString()}`}>{document.title}</Link>
                 {attention.includes(document.id) ? <p className="browser-attention">Needs attention · Open OWL action</p> : null}
                 {ocrIndicators.attention.has(document.id) ? <p className="browser-attention">OCR needs review</p> : null}
                 <p>{document.created || 'Date not set'}{document.document_type ? ` · ${names.types.get(document.document_type) || `Type #${document.document_type}`}` : ''}</p>
@@ -872,7 +1349,7 @@ export default function DocumentBrowser({ viewMetadata = {} }: { viewMetadata?: 
                 />
               </div>
               <div className="document-workspace-queue" ref={splitQueueRef}>
-              {loading ? <p role="status">Loading documents…</p> : null}
+              {loading ? <LoadingSkeleton label="Loading documents…" variant="documents" /> : null}
               {pageError ? <div role="alert"><p>{pageError}</p><button className="btn" onClick={() => setPageRevision((current) => current + 1)}>Retry documents</button></div> : null}
               {!loading && page && !splitDocuments.length && !splitNextPage ? <p>No documents match these criteria.</p> : null}
               {!loading && page && !pageError ? groupedDocuments.map((group) => <Fragment key={group.key}>

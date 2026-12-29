@@ -1,0 +1,201 @@
+import asyncio
+import io
+from types import SimpleNamespace
+from unittest.mock import AsyncMock
+
+import pytest
+from pypdf import PdfWriter
+
+from doc_intelligence_hub.api.routers import duplicates
+from doc_intelligence_hub.modules.triage import document_comparison as comparison
+
+
+def pdf(pages: int) -> bytes:
+    writer = PdfWriter()
+    for _ in range(pages):
+        writer.add_blank_page(width=200, height=200)
+    output = io.BytesIO()
+    writer.write(output)
+    return output.getvalue()
+
+
+def test_visual_comparison_limits_pages_and_uses_vision(monkeypatch):
+    rendered_pages = []
+
+    def render_page_image(*, pdf_bytes, page_number, dpi):
+        rendered_pages.append(page_number)
+        return b"png", 200, 200
+
+    create = AsyncMock(
+        return_value=SimpleNamespace(
+            choices=[
+                SimpleNamespace(
+                    finish_reason="stop",
+                    message=SimpleNamespace(
+                        content='{"assessment":"possibly_same","explanation":"Similar",'
+                        '"first":{"amount":null,"date":null,"description":"First"},'
+                        '"second":{"amount":"10","date":null,"description":"Second"}}'
+                    ),
+                )
+            ]
+        )
+    )
+    client = SimpleNamespace(
+        with_options=lambda **_: SimpleNamespace(
+            chat=SimpleNamespace(completions=SimpleNamespace(create=create))
+        )
+    )
+    monkeypatch.setattr(comparison, "render_page_image", render_page_image)
+    monkeypatch.setattr(comparison, "get_llm_client", lambda: client)
+    monkeypatch.setattr(
+        comparison,
+        "get_llm_settings",
+        lambda: SimpleNamespace(timeout=30, vision_model="vision", model="text"),
+    )
+    result, counts = asyncio.run(comparison.compare_previews(pdf(4), pdf(1)))
+    assert counts == [4, 1]
+    assert rendered_pages == [1, 2, 3, 1]
+    assert result.assessment == "possibly_same"
+    assert create.await_args.kwargs["model"] == "vision"
+    assert create.await_args.kwargs["extra_headers"]["x-bf-mcp-include-tools"] == ""
+
+
+def test_visual_comparison_rejects_bad_pdf():
+    with pytest.raises(ValueError, match="readable PDF"):
+        comparison._render(b"not a pdf")
+
+
+def test_preview_page_count_does_not_run_ai(monkeypatch):
+    client = SimpleNamespace(
+        get_document_preview=AsyncMock(return_value=(pdf(4), "application/pdf")),
+        aclose=AsyncMock(),
+    )
+    monkeypatch.setattr(duplicates, "make_paperless_client", lambda *_args, **_kwargs: client)
+    assert asyncio.run(duplicates.comparison_page_count(None, 1)) == {"page_count": 4}
+    client.aclose.assert_awaited_once()
+
+
+def test_preview_page_count_reports_invalid_pdf(monkeypatch):
+    client = SimpleNamespace(
+        get_document_preview=AsyncMock(return_value=(b"invalid", "application/pdf")),
+        aclose=AsyncMock(),
+    )
+    monkeypatch.setattr(duplicates, "make_paperless_client", lambda *_args, **_kwargs: client)
+    with pytest.raises(duplicates.HTTPException) as error:
+        asyncio.run(duplicates.comparison_page_count(None, 1))
+    assert error.value.status_code == 422
+    client.aclose.assert_awaited_once()
+
+
+@pytest.mark.parametrize(
+    ("checksums", "expected"),
+    [
+        (["abc", "abc"], "same"),
+        (["abc", "def"], "different"),
+        (["abc", None], "unavailable"),
+    ],
+)
+def test_checksum_comparison(monkeypatch, checksums, expected):
+    client = SimpleNamespace(
+        get_document=AsyncMock(side_effect=[{"checksum": value} for value in checksums]),
+        aclose=AsyncMock(),
+    )
+    monkeypatch.setattr(duplicates, "make_paperless_client", lambda *_args, **_kwargs: client)
+    result = asyncio.run(duplicates.compare_checksums(None, 1, 2))
+    assert result == {"status": expected}
+    client.aclose.assert_awaited_once()
+
+
+def test_saved_analysis_is_reused_masked_and_saved_without_overwriting(monkeypatch, tmp_path):
+    from doc_intelligence_hub.modules.triage import database
+
+    original_url = database._db_url
+    database.set_db_url(f"sqlite:///{tmp_path / 'triage.db'}")
+    documents = {pdf_id: pdf(pdf_id) for pdf_id in (1, 2)}
+    client = SimpleNamespace(
+        get_document_preview=AsyncMock(
+            side_effect=lambda document_id: (documents[document_id], "application/pdf")
+        ),
+        get_document=AsyncMock(return_value={"modified": "rev", "created": "2026-01-01"}),
+        update_document=AsyncMock(),
+        aclose=AsyncMock(),
+    )
+    page = {"amount": "$12.50", "date": "2026-01-09", "description": "Account 0000-0000-4321"}
+    compare = AsyncMock(
+        return_value=(
+            comparison.VisualComparison(
+                assessment="possibly_same",
+                explanation="Both show 000000004321.",
+                first={**page, "account_number": "000000004321"},
+                second={**page, "description": "Second"},
+            ),
+            [2, 1],
+        )
+    )
+    monkeypatch.setattr(duplicates, "make_paperless_client", lambda *_args, **_kwargs: client)
+    monkeypatch.setattr(comparison, "compare_previews", compare)
+    request = SimpleNamespace(
+        app=SimpleNamespace(
+            state=SimpleNamespace(hub_settings=SimpleNamespace(write_to_paperless=True))
+        )
+    )
+    try:
+        # Requested high ID first, then read back low ID first.
+        created = asyncio.run(
+            duplicates.analyze_comparison(
+                request, duplicates.AnalyzeComparisonRequest(first_id=2, second_id=1)
+            )
+        )
+        assert created["page_counts"] == [2, 1]
+        assert created["result"]["first"]["amount"] == "12.50"
+        assert created["result"]["first"]["account_number"] == "Ending 4321"
+        assert "000000004321" not in str(created)
+        assert "0000-0000-4321" not in str(created)
+
+        saved = asyncio.run(duplicates.get_saved_comparison(request, 1, 2))["analysis"]
+        assert saved["result"]["second"]["account_number"] == "Ending 4321"
+        assert saved["page_counts"] == [1, 2]
+        asyncio.run(
+            duplicates.analyze_comparison(
+                request, duplicates.AnalyzeComparisonRequest(first_id=1, second_id=2)
+            )
+        )
+        assert compare.await_count == 1
+
+        def save(replace):
+            body = duplicates.SaveComparisonValuesRequest(
+                first_id=1,
+                second_id=2,
+                changes=[{"document_id": 1, "field_name": "document_date", "replace": replace}],
+                expected_modified={1: "rev"},
+            )
+            return asyncio.run(duplicates.save_comparison_values(request, body))["results"]
+
+        assert save(False)[0]["status"] == "skipped_existing_value"
+        client.update_document.assert_not_awaited()
+        assert save(True)[0]["status"] == "saved"
+        client.update_document.assert_awaited_once_with(
+            1, {"created": "2026-01-09"}, expected_modified="rev"
+        )
+
+        documents[1] = pdf(3)
+        assert asyncio.run(duplicates.get_saved_comparison(request, 1, 2)) == {"analysis": None}
+    finally:
+        database.set_db_url(original_url)
+
+
+def test_comparison_auto_analysis_defaults_off(monkeypatch):
+    monkeypatch.setattr(duplicates, "get_triage_setting", lambda _key, default: default)
+    assert asyncio.run(duplicates.get_comparison_settings()) == {"auto_analyze": False}
+
+
+def test_comparison_auto_analysis_setting_can_be_enabled(monkeypatch):
+    stored = {}
+    monkeypatch.setattr(duplicates, "set_triage_setting", stored.__setitem__)
+    result = asyncio.run(
+        duplicates.update_comparison_settings(
+            duplicates.ComparisonSettingsRequest(auto_analyze=True)
+        )
+    )
+    assert result == {"auto_analyze": True}
+    assert stored["comparison_auto_analyze"] == "true"

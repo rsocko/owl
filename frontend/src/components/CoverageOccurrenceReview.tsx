@@ -3,6 +3,7 @@ import { useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { Link } from 'react-router-dom';
 import DocumentViewerModal from './DocumentViewerModal';
+import LoadingSkeleton from './LoadingSkeleton';
 import { Button } from './ui';
 import { endpoints } from '../lib/api';
 import { scheduleLink } from '../lib/correspondentWorkspace';
@@ -224,7 +225,7 @@ export function OccurrenceDrawer({
         <button type="button" onClick={onClose} aria-label="Close coverage detail"><X /></button>
       </header> : null}
       {error ? <div className="coverage-inline-error" role="alert">{error}</div> : null}
-      {!detail && !error ? <div className="coverage-drawer-loading" role="status">Loading occurrence evidence…</div> : null}
+      {!detail && !error ? <div className="coverage-drawer-loading"><LoadingSkeleton label="Loading occurrence evidence…" variant="detail" rows={3} /></div> : null}
       {detail ? (
         <div className="coverage-drawer-scroll">
           <section className="coverage-finding">
@@ -234,6 +235,7 @@ export function OccurrenceDrawer({
               {migrationPaused && occurrence.state !== 'unmonitored' ? <p>Last recorded state: {stateLabel(occurrence.state)}. It may predate the pause.</p> : null}
               {migrationPaused && detail.series ? <p><Link to={`/coverage/series/${encodeURIComponent(detail.series.id)}/settings`}>Review series settings</Link></p> : null}
               <p>Expected {formatDate(occurrence.due_start)} through {formatDate(occurrence.due_end)}. {detail.occurrence.confirmed_by_user ? 'You confirmed receipt for this period; this is not automatic verification.' : 'Period confirmation is separate from document membership.'}</p>
+              <p>Schedule grace: {detail.occurrence.grace_period_days} days after the expected window before a missing-document alert.</p>
             </div>
           </section>
           {!migrationPaused && (occurrence.state === 'missing' || occurrence.state === 'skipped') ? (
@@ -331,7 +333,7 @@ export function OccurrenceDrawer({
               {periodSuggestion ? <p>
                 Suggested period: <strong>{periodSuggestion}</strong>. This is advisory; verify the document and choose the correct period yourself.
                 {periodSuggestion !== occurrence.period_key ? ` This differs from the selected period ${occurrence.period_key}; return to ${embedded ? 'the timeline' : 'Coverage'} to choose another period if needed.` : null}
-              </p> : <p>No period suggestion available. Suggestions require both covered dates and a supported monthly convention. Choose the period manually for quarterly or annual schedules, unknown dates, or ranges spanning multiple cycles.</p>}
+              </p> : <p>No period suggestion available. Suggestions require both covered dates and a supported monthly convention. Choose the period manually for quarterly, six-month, or annual schedules, unknown dates, or ranges spanning multiple cycles.</p>}
               {recognition.conflicts.length ? <>
                 <p>Recognition conflicts with this schedule:</p>
                 <ul>{recognition.conflicts.map((conflict) => <li key={conflict.code}>

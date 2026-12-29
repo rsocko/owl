@@ -2,17 +2,22 @@ import { useMemo, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { Button } from '../components/ui';
 import { CorrespondentIcon } from '../components/CorrespondentIcon';
+import { CorrespondentsSkeleton } from '../components/CorrespondentsSkeleton';
+import { SeriesIcon } from '../components/SeriesIcon';
 import { endpoints } from '../lib/api';
 import { correspondentTarget } from '../lib/routeTargets';
 import { formatDate, humanize, type CoverageOccurrence, type DocumentSeries } from '../lib/documentSources';
 import { isActionable, needsScheduleReview, scheduleLink, scheduleMonitoringEligible, seriesHealth, useCorrespondentData, type CorrespondentData } from '../lib/correspondentWorkspace';
 import '../styles/correspondents.css';
 
-export function Status({ data, loading, error, coverageError, retry }: {
+export function Status({ data, loading, error, coverageError, retry, variant = 'list', loadingLabel = 'Loading correspondents and coverage…' }: {
   data: CorrespondentData | null; loading: boolean; error: string | null; coverageError: string | null; retry: () => void;
+  variant?: 'directory' | 'list' | 'detail';
+  loadingLabel?: string;
 }) {
-  if (loading) return <p role="status">Loading correspondents and coverage…</p>;
+  if (loading) return <CorrespondentsSkeleton label={loadingLabel} variant={variant} />;
   if (error || !data) return <div role="alert" className="correspondents-notice"><strong>Correspondents could not load.</strong> {error} <Button onClick={retry}>Retry</Button></div>;
+  if (data.coverageLoading) return <p role="status">Loading coverage… Correspondents and series are available.</p>;
   return coverageError ? <div role="alert" className="correspondents-notice"><strong>Coverage is unavailable.</strong> {coverageError} Series and review information remains available; missing coverage cannot be assessed. <Button onClick={retry}>Retry</Button></div> : null;
 }
 
@@ -22,6 +27,12 @@ export default function Correspondents({ attention = false }: { attention?: bool
   const search = params.get('q') ?? '';
   const [syncing, setSyncing] = useState(false);
   const [syncStatus, setSyncStatus] = useState<{ message: string; error: boolean } | null>(null);
+  const [selectedIds, setSelectedIds] = useState<Set<number>>(new Set());
+  const [bulkCategory, setBulkCategory] = useState('');
+  const [bulkExpectation, setBulkExpectation] = useState('');
+  const [bulkRevisit, setBulkRevisit] = useState('');
+  const [bulkBusy, setBulkBusy] = useState(false);
+  const [bulkStatus, setBulkStatus] = useState<{ message: string; error: boolean } | null>(null);
   const show = params.get('show') ?? '';
   const group = params.get('group') ?? 'none';
   const sort = params.get('sort') ?? 'activity';
@@ -58,6 +69,52 @@ export default function Correspondents({ attention = false }: { attention?: bool
     }
   }
 
+  async function applyBulkEdit() {
+    if (!selectedIds.size || bulkBusy) return;
+    if (bulkExpectation === 'waiting_for_history' && !bulkRevisit) {
+      setBulkStatus({ message: 'Choose a revisit date for waiting-for-history correspondents.', error: true });
+      return;
+    }
+    if (!bulkCategory && !bulkExpectation) {
+      setBulkStatus({ message: 'Choose a category or expectation change.', error: true });
+      return;
+    }
+
+    const ids = Array.from(selectedIds);
+    const categoryName = bulkCategory.trim();
+    const category = categoryName.toLowerCase() === 'uncategorized'
+      ? null
+      : categoryName || undefined;
+    setBulkBusy(true);
+    setBulkStatus(null);
+    const failures: unknown[] = [];
+    await Promise.all(ids.map(async (correspondentId) => {
+      try {
+        if (category !== undefined) {
+          await endpoints.documentSources.setCategory(correspondentId, category);
+        }
+        if (bulkExpectation) {
+          await endpoints.documentSources.setDisposition(correspondentId, {
+            disposition: bulkExpectation,
+            waiting_revisit_date: bulkExpectation === 'waiting_for_history' ? bulkRevisit : null,
+            notes: null,
+          });
+        }
+      } catch (reason) {
+        failures.push(reason);
+      }
+    }));
+    setBulkBusy(false);
+    retry();
+    setSelectedIds(new Set());
+    setBulkCategory('');
+    setBulkExpectation('');
+    setBulkRevisit('');
+    setBulkStatus(failures.length
+      ? { message: `Bulk edit saved for ${ids.length - failures.length} correspondents; ${failures.length} failed.`, error: true }
+      : { message: `Bulk edit applied to ${ids.length} correspondent${ids.length === 1 ? '' : 's'}.`, error: false });
+  }
+
   const visibleSources = useMemo(() => {
     if (!data) return [];
     const query = search.trim().toLowerCase();
@@ -66,7 +123,9 @@ export default function Correspondents({ attention = false }: { attention?: bool
       if (category === 'uncategorized' && source.category) return false;
       if (category.startsWith('category:') && source.category !== category.slice(9)) return false;
       if (show !== 'not_expected' && source.disposition === 'no_series_expected' && source.review_state !== 'needs_review') return false;
+      if (show !== 'historical_only' && source.disposition === 'historical_only' && source.review_state !== 'needs_review') return false;
       if (show === 'not_expected' && source.disposition !== 'no_series_expected') return false;
+      if (show === 'historical_only' && source.disposition !== 'historical_only') return false;
       if (show === 'review' && source.review_state !== 'needs_review') return false;
       if (show === 'monitored' && !sourceSeries.some((item) => scheduleMonitoringEligible(source, item))) return false;
       const needsSetup = sourceSeries.some(needsScheduleReview);
@@ -147,7 +206,7 @@ export default function Correspondents({ attention = false }: { attention?: bool
       </div>
     </header>
     {syncStatus ? <p className="correspondents-notice" role={syncStatus.error ? 'alert' : 'status'}>{syncStatus.message}</p> : null}
-    <Status data={data} loading={loading} error={error} coverageError={coverageError} retry={retry} />
+    <Status data={data} loading={loading} error={error} coverageError={coverageError} retry={retry} variant={attention ? 'list' : 'directory'} />
     {!loading && !error && data ? attention ? <>
       <div className="correspondents-toolbar">
         <label>Show<select value={show} onChange={(event) => setFilter('show', event.target.value)}><option value="">Actionable coverage and reviews</option><option value="all">All coverage periods</option>{['unverified', 'missing', 'due_soon', 'fulfilled', 'fulfilled_late', 'upcoming', 'unmonitored', 'skipped', 'cancelled'].map((state) => <option key={state} value={state}>{humanize(state)}</option>)}</select></label>
@@ -170,35 +229,81 @@ export default function Correspondents({ attention = false }: { attention?: bool
           <div><span className={`correspondents-status ${item.state}`}>{humanize(item.state)}</span>{item.confirmed_by_user ? <p>Confirmed by you{item.confirmation_review_required ? ' · Evidence changed; review needed' : ''}</p> : null}{item.pending_document_id && item.state !== 'unverified' ? <p>Unverified proposal: Paperless #{item.pending_document_id}</p> : null}<p><Link to={`/coverage?occurrence=${encodeURIComponent(item.id)}`}>Inspect coverage</Link></p></div>
         </article>;
       })}</section>)}
-      {!coverageError && !attentionGroups.length && (show !== '' || kind || importance || !reviews.length) ? <p className="correspondents-empty">No items match these filters.</p> : null}
+      {!data.coverageLoading && !coverageError && !attentionGroups.length && (show !== '' || kind || importance || !reviews.length) ? <p className="correspondents-empty">No items match these filters.</p> : null}
     </> : <>
       <div className="correspondents-toolbar">
         <label>Search correspondents or series<input type="search" value={search} onChange={(event) => setFilter('q', event.target.value)} placeholder="Name, category, series or account ending" /></label>
         <label>Sort by<select value={sort} onChange={(event) => setFilter('sort', event.target.value)}><option value="activity">Latest evidence recorded</option><option value="name">Name</option></select></label>
         <label>Group by<select value={group} onChange={(event) => setFilter('group', event.target.value)}><option value="none">No grouping</option><option value="category">Category</option><option value="review">Review state</option></select></label>
         <label>Category<select value={category} onChange={(event) => setFilter('category', event.target.value)}><option value="">All categories</option><option value="uncategorized">Uncategorized</option>{categories.map((value) => <option key={value} value={`category:${value}`}>{value === 'Uncategorized' ? 'Uncategorized (category)' : value}</option>)}</select></label>
-        <label>Show correspondents<select value={show} onChange={(event) => setFilter('show', event.target.value)}><option value="">Current and older</option><option value="attention">With warnings or review</option><option value="review">Correspondent review needed</option><option value="monitored">At least one monitored series</option><option value="not_expected">No series expected</option></select></label>
+        <label>Show correspondents<select value={show} onChange={(event) => setFilter('show', event.target.value)}><option value="">Current and older</option><option value="attention">With warnings or review</option><option value="review">Correspondent review needed</option><option value="monitored">At least one monitored series</option><option value="not_expected">No series expected</option><option value="historical_only">Historical only</option></select></label>
         <label>Evidence recorded on or after<input type="date" value={activityDate} onChange={(event) => setFilter('activityDate', event.target.value)} aria-describedby="directory-evidence-scope" /></label>
       </div>
       <p id="directory-evidence-scope" className="correspondents-hint">Categories are stored in OWL only. Sorting and the date filter use when source evidence was recorded, not the newest document date. Series membership changes, relationship changes and scheduled revisits can also update it; missing counts do not affect the sort. Coverage uses the last 12 months and the current evaluation.</p>
       <p className="correspondents-hint">Latest document and payment events are not available in this directory. Evidence recorded is correspondent-wide, not activity for an individual series. Open a correspondent for its activity evidence.</p>
+      {visibleSources.length > 0 ? <section className="correspondents-bulk" aria-label="Bulk edit correspondents">
+        <div className="correspondents-bulk-selection">
+          <label><input type="checkbox"
+            aria-label="Select all visible correspondents"
+            checked={selectedIds.size > 0 && visibleSources.every((source) => selectedIds.has(source.correspondent_id))}
+            onChange={(event) => setSelectedIds(event.target.checked
+              ? new Set([...selectedIds, ...visibleSources.map((source) => source.correspondent_id)])
+              : new Set([...selectedIds].filter((id) => !visibleSources.some((source) => source.correspondent_id === id))))} />
+            Select all visible</label>
+          <strong>{selectedIds.size} selected</strong>
+        </div>
+        <div className="correspondents-bulk-fields">
+          <label>Assign category<input list="bulk-correspondent-categories" value={bulkCategory} disabled={bulkBusy} maxLength={80} placeholder="Keep unchanged; enter or choose a category" onChange={(event) => setBulkCategory(event.target.value)} /></label>
+          <datalist id="bulk-correspondent-categories">{categories.filter((value) => value !== 'Uncategorized').map((value) => <option key={value} value={value} />)}<option value="Uncategorized" /></datalist>
+          <label>Change expectations<select value={bulkExpectation} disabled={bulkBusy} onChange={(event) => setBulkExpectation(event.target.value)}>
+            <option value="">Keep expectations unchanged</option>
+            <option value="no_series_expected">No series expected</option>
+            <option value="historical_only">Historical only — no future series expected</option>
+            <option value="waiting_for_history">Waiting for more history</option>
+            <option value="expectations_configured">Expectations configured</option>
+          </select></label>
+          {bulkExpectation === 'waiting_for_history' ? <label>Revisit date<input type="date" value={bulkRevisit} disabled={bulkBusy} onChange={(event) => setBulkRevisit(event.target.value)} /></label> : null}
+          <Button variant="primary" disabled={bulkBusy || selectedIds.size === 0 || (!bulkCategory && !bulkExpectation)} onClick={() => void applyBulkEdit()}>{bulkBusy ? 'Applying…' : 'Apply bulk edit'}</Button>
+        </div>
+        {bulkStatus ? <p className="correspondents-bulk-status" role={bulkStatus.error ? 'alert' : 'status'}>{bulkStatus.message}</p> : null}
+      </section> : null}
       {coverageError && show === 'attention' ? <p className="correspondents-hint">Coverage warnings are unavailable; this filter shows source and schedule reviews only.</p> : null}
       {visibleSources.length === 0 ? <p className="correspondents-empty">No correspondents match these filters.</p> : null}
       {sourceGroups.map(([heading, sources]) => {
         return <section className="correspondents-group correspondents-directory" key={heading === null ? 'null' : `value:${heading}`}>{group !== 'none' ? <h2>{heading === null ? 'Uncategorized' : group === 'category' && heading === 'Uncategorized' ? 'Uncategorized (category)' : heading}</h2> : null}
-          <div className="correspondents-directory-heading" aria-hidden="true"><span>Correspondent</span><span>Series and status</span><span>Evidence recorded</span></div>
+          <div className="correspondents-directory-heading"><span><input type="checkbox"
+            aria-label={`Select all in ${heading === null ? 'Uncategorized' : heading}`}
+            checked={sources.length > 0 && sources.every((source) => selectedIds.has(source.correspondent_id))}
+            onChange={(event) => setSelectedIds((current) => {
+              const next = new Set(current);
+              for (const source of sources) {
+                if (event.target.checked) next.add(source.correspondent_id);
+                else next.delete(source.correspondent_id);
+              }
+              return next;
+            })} /> Correspondent</span><span>Series and status</span><span>Evidence recorded</span></div>
           {sources.map((source) => {
           const sourceSeries = data.series.filter((item) => item.source_correspondent_id === source.correspondent_id);
           return <article className="correspondents-row correspondents-directory-row" key={source.correspondent_id} aria-label={source.current_name}>
-            <div className="correspondents-identity"><div className="correspondents-icon-line"><CorrespondentIcon value={source.icon} correspondentId={source.correspondent_id} revision={source.updated_at} /><Link className="correspondents-name" to={correspondentLink(source.correspondent_id)}>{source.current_name}</Link></div>
+            <div className="correspondents-identity"><div className="correspondents-icon-line">
+              <input type="checkbox"
+                aria-label={`Select ${source.current_name}`}
+                checked={selectedIds.has(source.correspondent_id)}
+                onChange={(event) => setSelectedIds((current) => {
+                  const next = new Set(current);
+                  if (event.target.checked) next.add(source.correspondent_id);
+                  else next.delete(source.correspondent_id);
+                  return next;
+                })} />
+              <CorrespondentIcon value={source.icon} correspondentId={source.correspondent_id} revision={source.updated_at} /><Link className="correspondents-name" to={correspondentLink(source.correspondent_id)}>{source.current_name}</Link></div>
               <p>{source.category ?? 'Uncategorized'}</p>
               <p>{source.review_state === 'needs_review' ? <span className="correspondents-status review">Correspondent review needed</span> : humanize(source.disposition ?? 'reviewed')}</p>
             </div>
             <div className="correspondents-directory-series">
               {sourceSeries.map((series) => {
                 const periods = data.occurrences.filter((item) => item.series_id === series.id);
-                return <div className="correspondents-series" key={series.id}><Link className="correspondents-series-name" to={`/coverage/series/${encodeURIComponent(series.id)}`}>{series.name}</Link>
-                  <div className="correspondents-series-health">{seriesHealth(source, series, periods, coverageError).map((label) => <span className={`correspondents-status ${label.tone}`} key={label.text}>{label.text}</span>)}</div>
+                return <div className="correspondents-series" key={series.id}><div className="correspondents-icon-line"><SeriesIcon series={series} /><Link className="correspondents-series-name" to={`/coverage/series/${encodeURIComponent(series.id)}`}>{series.name}</Link></div>
+                  <div className="correspondents-series-health">{seriesHealth(source, series, periods, coverageError, data.coverageLoading).map((label) => <span className={`correspondents-status ${label.tone}`} key={label.text}>{label.text}</span>)}</div>
                   {series.schedule ? <p className="correspondents-schedule-summary">{humanize(series.schedule.status)}</p> : null}
                   <Link className="correspondents-schedule-link" aria-label={`${series.schedule ? 'Review series settings' : 'Configure schedule'} for ${series.name}`} to={scheduleLink(series.id)}>{series.schedule ? 'Review series settings' : 'Configure schedule'}</Link></div>;
               })}

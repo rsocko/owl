@@ -4,6 +4,7 @@ from datetime import UTC, datetime
 
 import pytest
 from fastapi.testclient import TestClient
+from sqlalchemy import event
 
 from doc_intelligence_hub.api.app import HubSettings, create_app
 from doc_intelligence_hub.modules.eob_matching.database import (
@@ -343,3 +344,103 @@ class TestCheck:
 
         mock_request.app.state.hub_settings.write_to_paperless = True
         assert _is_write_enabled(mock_request) is True
+
+
+def test_coverage_aggregation_and_limit(client):
+    db = get_eob_session()
+    records = [
+        {
+            "document_id": i,
+            "insurance_company": f"Insurer {i % 125:03}",
+            "provider_name": [None, "", "Unknown", "Clinic"][i % 4],
+            "date_of_service": [None, "", "2025", "2025-01-15", "invalid-date"][i % 5],
+            "total_billed": None if i % 17 == 0 else float(i % 11),
+            "total_allowed": None if i % 3 == 0 else 2.0,
+            "total_plan_pays": None if i % 4 == 0 else 3.0,
+            "total_patient_responsibility": None if i % 5 == 0 else 1.0,
+        }
+        for i in range(2500)
+    ]
+    db.bulk_insert_mappings(EOBRecord, records)
+    db.commit()
+    statements = []
+    engine = db.get_bind()
+
+    def capture(conn, cursor, statement, parameters, context, executemany):
+        if statement.lstrip().upper().startswith("SELECT"):
+            statements.append(statement)
+
+    event.listen(engine, "before_cursor_execute", capture)
+    try:
+        result = client.get("/api/eob/coverage").json()
+    finally:
+        event.remove(engine, "before_cursor_execute", capture)
+        db.close()
+
+    eligible = [r for r in records if r["total_billed"] is not None]
+    billed = sum(r["total_billed"] for r in eligible)
+    plan = sum(r["total_plan_pays"] or 0 for r in eligible)
+    assert result["summary"] == {
+        "record_count": len(eligible),
+        "total_billed": billed,
+        "total_allowed": sum(r["total_allowed"] or 0 for r in eligible),
+        "total_plan_pays": plan,
+        "total_patient_responsibility": sum(
+            r["total_patient_responsibility"] or 0 for r in eligible
+        ),
+        "coverage_pct": round(plan / billed * 100, 1),
+    }
+    for kind, field in (
+        ("insurance_company", "insurance_company"),
+        ("provider", "provider_name"),
+        ("month", "date_of_service"),
+    ):
+        buckets = {}
+        for record in eligible:
+            value = record[field] or ""
+            key = (
+                (value[:7] if len(value) >= 7 else "Unknown")
+                if kind == "month"
+                else value or "Unknown"
+            )
+            bucket = buckets.setdefault(key, [0, 0.0, 0.0, 0.0])
+            bucket[0] += 1
+            bucket[1] += record["total_billed"]
+            bucket[2] += record["total_plan_pays"] or 0
+            bucket[3] += record["total_patient_responsibility"] or 0
+        expected = [
+            {
+                "name": name,
+                "count": count,
+                "total_billed": round(total, 2),
+                "total_plan_pays": round(pays, 2),
+                "total_patient_responsibility": round(responsibility, 2),
+                "coverage_pct": round(pays / total * 100, 1) if total else 0.0,
+            }
+            for name, (count, total, pays, responsibility) in sorted(
+                buckets.items(), key=lambda item: -item[1][1]
+            )[:100]
+        ]
+        assert result[f"by_{kind}"] == expected
+
+    assert len(result["by_insurance_company"]) == 100
+    assert len(statements) == 4
+    assert all("sum(" in sql.lower() for sql in statements)
+    assert all("limit" in sql.lower() for sql in statements[1:])
+
+
+def test_coverage_empty_and_group_selection(client):
+    empty = client.get("/api/eob/coverage").json()
+    assert empty["summary"]["record_count"] == 0
+    assert empty["summary"]["coverage_pct"] == 0.0
+    db = get_eob_session()
+    db.add(EOBRecord(document_id=1, total_billed=0.0, total_plan_pays=5.0))
+    db.commit()
+    db.close()
+    result = client.get("/api/eob/coverage", params={"group_by": "provider,invalid"}).json()
+    assert result["summary"]["coverage_pct"] == 0.0
+    assert result["by_provider"][0]["name"] == "Unknown"
+    assert result["by_provider"][0]["coverage_pct"] == 0.0
+    assert result["by_month"] == result["by_insurance_company"] == []
+    invalid = client.get("/api/eob/coverage", params={"group_by": "invalid"}).json()
+    assert invalid["by_provider"] == invalid["by_month"] == invalid["by_insurance_company"] == []

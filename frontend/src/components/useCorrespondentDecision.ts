@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { endpoints } from '../lib/api';
 import { type DocumentSeries, type DocumentSource, type SeriesSchedule, type SourceDisposition } from '../lib/documentSources';
 
-export type Decision = Extract<SourceDisposition, 'no_series_expected' | 'waiting_for_history' | 'expectations_configured'>;
+export type Decision = Extract<SourceDisposition, 'no_series_expected' | 'historical_only' | 'waiting_for_history' | 'expectations_configured'>;
 type ScheduledSeries = DocumentSeries & { schedule: SeriesSchedule; schedule_updated_at: string };
 type Preview = { source: DocumentSource; schedules: ScheduledSeries[]; eligibleIds: number[] };
 

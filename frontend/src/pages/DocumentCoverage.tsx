@@ -2,6 +2,9 @@ import { ExternalLink, RefreshCw, Search } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { OccurrenceDrawer, StateIcon } from '../components/CoverageOccurrenceReview';
+import { CorrespondentIcon } from '../components/CorrespondentIcon';
+import { SeriesIcon } from '../components/SeriesIcon';
+import LoadingSkeleton from '../components/LoadingSkeleton';
 import { Button, Toast } from '../components/ui';
 import { endpoints } from '../lib/api';
 import { scheduleLink } from '../lib/correspondentWorkspace';
@@ -13,6 +16,7 @@ import {
   type CoverageOccurrenceDetail,
   type CoverageState,
   type DocumentSeries,
+  type DocumentSource,
   type DocumentKind,
 } from '../lib/documentSources';
 import { getToastDuration } from '../lib/toast';
@@ -56,11 +60,13 @@ export default function DocumentCoverage() {
   const [searchParams, setSearchParams] = useSearchParams();
   const [occurrences, setOccurrences] = useState<CoverageOccurrence[]>([]);
   const [series, setSeries] = useState<DocumentSeries[]>([]);
+  const [sources, setSources] = useState<DocumentSource[]>([]);
   const [loading, setLoading] = useState(true);
   const [scheduleReviewLoading, setScheduleReviewLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [scheduleReviewError, setScheduleReviewError] = useState<string | null>(null);
+  const [sourceMetadataError, setSourceMetadataError] = useState<string | null>(null);
   const [selected, setSelected] = useState<CoverageOccurrence | null>(null);
   const [linkedOccurrenceLoading, setLinkedOccurrenceLoading] = useState(false);
   const [linkedOccurrenceError, setLinkedOccurrenceError] = useState<string | null>(null);
@@ -77,11 +83,13 @@ export default function DocumentCoverage() {
     else setLoading(true);
     setError(null);
     setScheduleReviewError(null);
+    setSourceMetadataError(null);
     setScheduleReviewLoading(true);
     try {
-      const [coverageResult, seriesResult] = await Promise.allSettled([
+      const [coverageResult, seriesResult, sourceResult] = await Promise.allSettled([
         endpoints.coverage.list(today(), horizonStart()) as Promise<CoverageOccurrence[]>,
         endpoints.documentSources.series() as Promise<DocumentSeries[]>,
+        endpoints.documentSources.list() as Promise<DocumentSource[]>,
       ]);
       if (coverageResult.status === 'fulfilled') {
         setOccurrences(coverageResult.value);
@@ -92,6 +100,11 @@ export default function DocumentCoverage() {
         setSeries(seriesResult.value);
       } else {
         setScheduleReviewError(errorMessage(seriesResult.reason));
+      }
+      if (sourceResult.status === 'fulfilled') setSources(sourceResult.value);
+      else {
+        setSources([]);
+        setSourceMetadataError(errorMessage(sourceResult.reason));
       }
     } catch (requestError) {
       setError(errorMessage(requestError));
@@ -138,7 +151,7 @@ export default function DocumentCoverage() {
     setSearchParams(next, { replace: true });
   };
 
-  const sources = useMemo(() => Array.from(new Set(occurrences.map((item) => item.source_name))).sort(), [occurrences]);
+  const sourceNames = useMemo(() => Array.from(new Set(occurrences.map((item) => item.source_name))).sort(), [occurrences]);
   const visible = useMemo(() => occurrences
     .filter((item) => !stateFilter || item.state === stateFilter)
     .filter((item) => !kindFilter || item.kind === kindFilter)
@@ -156,6 +169,8 @@ export default function DocumentCoverage() {
       .sort((left, right) => left.name.localeCompare(right.name)),
     [series],
   );
+  const seriesById = useMemo(() => new Map(series.map((item) => [item.id, item])), [series]);
+  const sourcesById = useMemo(() => new Map(sources.map((source) => [source.correspondent_id, source])), [sources]);
 
   const changed = async (message: string) => {
     setToast({ message, tone: 'success' });
@@ -201,6 +216,9 @@ export default function DocumentCoverage() {
           <Button onClick={() => void load()}>Retry</Button>
         </div>
       ) : null}
+      {sourceMetadataError ? <div className="coverage-state-panel coverage-source-metadata-error" role="status">
+        Correspondent icons are unavailable: {sourceMetadataError}
+      </div> : null}
       {!scheduleReviewLoading && !scheduleReviewError && schedulesNeedingReview.length > 0 ? (
         <section className="coverage-review-panel" aria-labelledby="coverage-review-heading">
           <header>
@@ -214,7 +232,7 @@ export default function DocumentCoverage() {
             {schedulesNeedingReview.map((item) => (
               <li key={item.id}>
                 <div>
-                  <strong>{item.name}</strong>
+                  <strong className="coverage-review-series"><SeriesIcon series={item} />{item.name}</strong>
                   <span>{humanize(item.kind)} · Source #{item.source_correspondent_id}{item.migration_review_required ? ' · Migration review required' : ''}</span>
                 </div>
                 <Link
@@ -239,22 +257,36 @@ export default function DocumentCoverage() {
           <option value="">All importance</option><option value="critical">Critical</option><option value="important">Important</option><option value="routine">Routine</option>
         </select>
         <select aria-label="Source" value={sourceFilter} onChange={(event) => setFilter('source', event.target.value)}>
-          <option value="">All sources</option>{sources.map((source) => <option key={source} value={source}>{source}</option>)}
+          <option value="">All sources</option>{sourceNames.map((source) => <option key={source} value={source}>{source}</option>)}
         </select>
         <select aria-label="Document kind" value={kindFilter} onChange={(event) => setFilter('kind', event.target.value)}>
           {KIND_OPTIONS.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}
         </select>
       </section>
       <main className="coverage-ledger">
-        {occurrenceId && linkedOccurrenceLoading ? <div className="coverage-state-panel" role="status">Loading linked period…</div> : null}
+        {occurrenceId && linkedOccurrenceLoading ? <LoadingSkeleton label="Loading linked period…" rows={1} /> : null}
         {occurrenceId && linkedOccurrenceError ? <div className="coverage-state-panel" role="alert">This linked period could not be loaded: {linkedOccurrenceError}</div> : null}
+        <p>Expected windows exclude schedule grace days, which delay missing-document alerts after the window.</p>
         <div className="coverage-ledger-heading"><span>Source and schedule</span><span>Expected window</span><span>Coverage</span><span>Evidence</span></div>
-        {loading ? <div className="coverage-state-panel" role="status">Evaluating confirmed schedules…</div> : null}
+        {loading ? <LoadingSkeleton label="Evaluating confirmed schedules…" /> : null}
         {!loading && error ? <div className="coverage-state-panel error" role="alert"><strong>Coverage is unavailable</strong><span>{error}</span><Button onClick={() => void load()}>Retry</Button></div> : null}
         {!loading && !error && visible.length === 0 ? <div className="coverage-state-panel"><strong>No occurrences match these filters</strong><span>Clear a filter or manage source expectations to change what Coverage evaluates.</span></div> : null}
         {!loading && !error ? visible.map((item) => (
           <button type="button" className="coverage-row" key={item.id} onClick={() => setSelected(item)}>
-            <span className="coverage-row-title"><strong>{item.source_name}</strong><span>{item.series_name} · {humanize(item.kind)} · {humanize(item.importance)}</span></span>
+            <span className="coverage-row-title">
+              <span className="coverage-row-correspondent">
+                {sourcesById.get(item.source_correspondent_id) ? <CorrespondentIcon
+                  value={sourcesById.get(item.source_correspondent_id)?.icon}
+                  correspondentId={item.source_correspondent_id}
+                  revision={sourcesById.get(item.source_correspondent_id)?.updated_at}
+                /> : null}
+                <strong>{item.source_name}</strong>
+              </span>
+              <span className="coverage-row-series">
+                {seriesById.get(item.series_id) ? <SeriesIcon series={seriesById.get(item.series_id)!} /> : null}
+                <span>{item.series_name} · {humanize(item.kind)} · {humanize(item.importance)}</span>
+              </span>
+            </span>
             <span><strong>{formatDate(item.due_start)} – {formatDate(item.due_end)}</strong><small>{item.period_key}{item.grace_extended_until ? ` · extended to ${formatDate(item.grace_extended_until)}` : ''}</small></span>
             <span className={`coverage-status ${item.state}`}><StateIcon state={item.state} />{stateLabel(item.state)}</span>
             <span><strong>{item.fulfilled_document_id ? `Paperless #${item.fulfilled_document_id}` : item.pending_document_id ? `Unverified: Paperless #${item.pending_document_id}` : 'No qualifying document'}</strong><small>{item.confirmed_by_user ? `Confirmed by you${item.confirmation_review_required ? ' · Evidence changed; review needed' : ''}` : item.fulfilled_document_id && item.pending_document_id ? `Unverified proposal: Paperless #${item.pending_document_id}` : item.fulfilled_at ? formatDate(item.fulfilled_at) : 'Inspect evidence and recovery options'}</small>{item.confirmed_by_user && item.pending_document_id ? <small>Unverified proposal: Paperless #{item.pending_document_id}</small> : null}</span>

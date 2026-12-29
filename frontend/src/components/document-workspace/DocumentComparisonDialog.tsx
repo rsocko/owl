@@ -1,31 +1,51 @@
 import { useEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
+import type { OcrAssessment } from '../../hooks/useOcrSummary';
 import { endpoints } from '../../lib/api';
+import { Button } from '../ui';
+import ComparisonReview from './ComparisonReview';
+import type { MetadataState, PageCountState } from './comparisonRows';
 import type { IntakeCore } from './documentDetailsModel';
 import DocumentPreviewPane from './DocumentPreviewPane';
-import { Button } from '../ui';
+import PrimaryChoice, { type ComparisonPeriod } from './PrimaryChoice';
 
-type MetadataState = { status: 'loading' } | { status: 'ready'; core: IntakeCore } | { status: 'unavailable'; message: string };
-
-function field(core: IntakeCore, key: string): string {
-  const value = core.document.review_fields?.find((item) => item.field_key === key)?.value;
-  if (typeof value !== 'string' && typeof value !== 'number') return 'Not available';
-  const text = String(value).trim();
-  if (!text) return 'Not available';
-  if (key !== 'account_identifier') return text;
-  const ending = text.match(/(?:ending\s+|[*•xX]{2,})([a-zA-Z0-9]{2,8})$/i);
-  return ending ? `Ending ${ending[1]}` : 'Not available';
-}
-
-export default function DocumentComparisonDialog({ documentId, otherId, otherPeriod, currentLabel = 'Current', onClose }: {
+export default function DocumentComparisonDialog({ documentId, otherId, otherPeriod, currentLabel = 'Current', periodKey, suggestionIds = [], reviewableIds = [], candidates = [], contextLabel, period, onDismissSuggestion, onReviewPeriod, onPrimarySaved, onRemoveDocument, onClose }: {
   documentId: number;
   otherId: number;
   otherPeriod?: string;
   currentLabel?: string;
+  periodKey?: string;
+  suggestionIds?: number[];
+  reviewableIds?: number[];
+  /** Every document that can be picked on either side. */
+  candidates?: number[];
+  contextLabel?: string;
+  period?: ComparisonPeriod;
+  onDismissSuggestion?: (id: number) => Promise<void>;
+  onReviewPeriod?: (id: number) => void;
+  onPrimarySaved?: () => void;
+  onRemoveDocument?: (id: number) => Promise<void>;
   onClose: () => void;
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
+  const [pair, setPair] = useState<[number, number]>([documentId, otherId]);
   const [metadata, setMetadata] = useState<Record<number, MetadataState>>({});
-  const [metadataRevision, setMetadataRevision] = useState(0);
+  const [pageCounts, setPageCounts] = useState<Record<number, PageCountState>>({});
+  const [scores, setScores] = useState<Record<number, number | null | undefined>>({});
+  const [revision, setRevision] = useState(0);
+  const assessing = useRef(new Map<number, Promise<unknown>>());
+  const [missing, setMissing] = useState<number[]>([]);
+  const [keptMissing, setKeptMissing] = useState<number[]>([]);
+  const [busyId, setBusyId] = useState<number | null>(null);
+  const [dismissed, setDismissed] = useState<number[]>([]);
+  const [actionMessage, setActionMessage] = useState('');
+  const [actionError, setActionError] = useState('');
+  const [autoAnalyze, setAutoAnalyze] = useState<boolean | null>(null);
+  const [settingsSaving, setSettingsSaving] = useState(false);
+  const [settingsError, setSettingsError] = useState('');
+  const [leftId, rightId] = pair;
+  const allIds = [...new Set([documentId, otherId, ...candidates])];
+
   useEffect(() => {
     const element = dialog.current;
     const previous = document.activeElement;
@@ -36,59 +56,186 @@ export default function DocumentComparisonDialog({ documentId, otherId, otherPer
       if (previous instanceof HTMLElement) previous.focus();
     };
   }, []);
+  useEffect(() => { setPair([documentId, otherId]); }, [documentId, otherId]);
   useEffect(() => {
     let active = true;
-    setMetadata({});
-    for (const id of [documentId, otherId]) {
+    void endpoints.duplicates.comparisonSettings().then((settings) => {
+      if (active) setAutoAnalyze(settings.auto_analyze);
+    }).catch((reason: unknown) => {
+      if (active) setSettingsError(reason instanceof Error ? reason.message : 'Comparison settings unavailable.');
+    });
+    return () => { active = false; };
+  }, []);
+  // Returning from Paperless may mean a document changed or was moved to its trash.
+  useEffect(() => {
+    const recheck = () => setRevision((value) => value + 1);
+    window.addEventListener('focus', recheck);
+    return () => window.removeEventListener('focus', recheck);
+  }, []);
+  useEffect(() => {
+    let active = true;
+    const loadPageCount = (id: number, count?: number | null) => {
+      if (Number.isSafeInteger(count) && count != null && count > 0) {
+        if (active) setPageCounts((current) => ({ ...current, [id]: { status: 'ready', count } }));
+        return;
+      }
+      void endpoints.duplicates.comparisonPageCount(id).then((result) => {
+        if (!Number.isSafeInteger(result.page_count) || result.page_count <= 0) throw new Error('Invalid page count returned.');
+        if (active) setPageCounts((current) => ({ ...current, [id]: { status: 'ready', count: result.page_count } }));
+      }).catch((reason: unknown) => {
+        if (active) setPageCounts((current) => ({ ...current, [id]: { status: 'unavailable', message: reason instanceof Error ? reason.message : 'Try again.' } }));
+      });
+    };
+    for (const id of [leftId, rightId]) {
       void endpoints.intake.documentCore(id)
         .then((result) => {
-          if (active) setMetadata((current) => ({ ...current, [id]: { status: 'ready', core: result as IntakeCore } }));
+          if (!active) return;
+          const core = result as IntakeCore;
+          setMetadata((current) => ({ ...current, [id]: { status: 'ready', core } }));
+          setMissing((current) => current.filter((item) => item !== id));
+          loadPageCount(id, core.document.page_count);
         })
         .catch((reason: unknown) => {
-          if (active) setMetadata((current) => ({
+          if (!active) return;
+          setMetadata((current) => ({
             ...current, [id]: { status: 'unavailable', message: reason instanceof Error ? reason.message : 'Try again.' },
           }));
+          if ((reason as { status?: number } | null)?.status === 404) {
+            setMissing((current) => current.includes(id) ? current : [...current, id]);
+          }
+          loadPageCount(id);
         });
     }
+    // Scores any unscored or changed document from its existing OCR text; Paperless is not modified.
+    for (const id of [leftId, rightId]) {
+      let request = assessing.current.get(id);
+      if (!request) {
+        request = endpoints.ocrQuality.assessDocument(id).finally(() => assessing.current.delete(id));
+        assessing.current.set(id, request);
+      }
+      void request.then((result) => {
+        setScores((current) => ({ ...current, [id]: (result as OcrAssessment).machine_score ?? null }));
+      }).catch(() => {
+        // Text quality is supplementary, so a failure keeps any earlier score.
+        setScores((current) => current[id] === undefined ? { ...current, [id]: null } : current);
+      });
+    }
     return () => { active = false; };
-  }, [documentId, otherId, metadataRevision]);
+  }, [leftId, rightId, revision]);
 
-  const value = (id: number, key: string) => {
-    if (key === 'period') return id === otherId && otherPeriod ? otherPeriod : 'Not available';
-    const state = metadata[id];
-    if (!state || state.status === 'loading') return 'Loading…';
-    if (state.status === 'unavailable') return 'Unavailable';
-    if (key === 'title') return state.core.document.title || 'Not available';
-    if (key === 'date') return state.core.document.created?.slice(0, 10) || 'Not available';
-    return field(state.core, key);
+  const changeAutoAnalyze = async (enabled: boolean) => {
+    setSettingsSaving(true);
+    setSettingsError('');
+    try {
+      const saved = await endpoints.duplicates.saveComparisonSettings(enabled);
+      setAutoAnalyze(saved.auto_analyze);
+    } catch (reason) {
+      setSettingsError(reason instanceof Error ? reason.message : 'Comparison settings could not be saved.');
+    } finally {
+      setSettingsSaving(false);
+    }
   };
-  return <dialog ref={dialog} className="document-comparison-dialog" aria-labelledby="document-comparison-title"
+
+  const act = async (id: number, action: (id: number) => Promise<void>, done: string, failure: string) => {
+    if (busyId !== null) return;
+    setBusyId(id);
+    setActionError('');
+    setActionMessage('');
+    try {
+      await action(id);
+      setDismissed((current) => [...current, id]);
+      setActionMessage(done);
+    } catch (reason) {
+      setActionError(reason instanceof Error ? reason.message : failure);
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  const heading = (id: number) => `${id === documentId ? currentLabel : 'Other'} · #${id}`;
+  const periodValue = (id: number) => {
+    if (period) {
+      return period.documentIds.includes(id)
+        ? { text: period.key, comparable: period.key } : { text: 'Not assigned', comparable: null };
+    }
+    return id === otherId && otherPeriod ? { text: otherPeriod, comparable: otherPeriod } : null;
+  };
+  const retry = () => setRevision((value) => value + 1);
+
+  // Portaled so the opening page's label, input and heading styles cannot reach the dialog.
+  return createPortal(<dialog ref={dialog} className="document-comparison-dialog" aria-labelledby="document-comparison-title"
     onCancel={(event) => { event.preventDefault(); onClose(); }}>
     <header className="document-comparison-header">
-      <div><h2 id="document-comparison-title">Compare documents</h2>
-        <p>Inspect the PDFs and available metadata. Comparison does not decide membership or remove either document.</p></div>
-      <Button onClick={onClose}>Close comparison</Button>
+      <h2 id="document-comparison-title">Compare documents</h2>
+      {contextLabel ? <span className="text-muted">{contextLabel}</span> : null}
+      <Button size="sm" aria-label="Close comparison" onClick={onClose}>Close</Button>
     </header>
+    <div className="document-comparison-body">
+    {actionMessage ? <p role="status">{actionMessage}</p> : null}
+    {actionError ? <p role="alert">{actionError}</p> : null}
+    {pair.filter((id) => missing.includes(id) && !keptMissing.includes(id) && !dismissed.includes(id)).map((id) =>
+      <div key={id} className="document-comparison-notice" role="alert">
+        <strong>#{id} is no longer in Paperless.</strong>
+        <span>It may be in the trash and can be restored there.</span>
+        {onRemoveDocument && (reviewableIds.includes(id) || suggestionIds.includes(id))
+          ? <Button size="sm" variant="primary" disabled={busyId !== null}
+            onClick={() => void act(id, onRemoveDocument, `Removed #${id} from this comparison’s period and series.`, 'The document could not be removed.')}>
+            {busyId === id ? 'Removing…' : 'Remove from period and series'}
+          </Button> : null}
+        <Button size="sm" onClick={() => setKeptMissing((current) => [...current, id])}>Keep for now</Button>
+      </div>)}
+    <ComparisonReview key={`${leftId}:${rightId}`} ids={pair} headings={[heading(leftId), heading(rightId)]}
+      metadata={metadata} pageCounts={pageCounts} scores={scores} periodValue={periodValue}
+      autoAnalyze={autoAnalyze} settingsSaving={settingsSaving} settingsError={settingsError}
+      onAutoAnalyzeChange={(enabled) => void changeAutoAnalyze(enabled)} onReload={retry} />
+    {pair.map((id) => {
+      const state = metadata[id];
+      const pages = pageCounts[id];
+      return <div key={id}>
+        {state?.status === 'unavailable' && !missing.includes(id) ? <p role="status">Metadata for document #{id} unavailable: {state.message}{' '}
+          <button type="button" className="intake-series-link" onClick={retry}>Retry metadata</button></p> : null}
+        {pages?.status === 'unavailable' && !missing.includes(id) ? <p role="status">Page count for document #{id} unavailable: {pages.message}{' '}
+          <button type="button" className="intake-series-link" onClick={retry}>Retry page count</button></p> : null}
+      </div>;
+    })}
     <div className="document-comparison-previews">
-      {[documentId, otherId].map((id, index) => <section key={id} aria-label={`${index === 0 ? currentLabel : 'Other'} document preview`}>
-        <h3>{index === 0 ? currentLabel : 'Other'} · #{id}</h3>
-        <div className="document-comparison-preview">
-          <DocumentPreviewPane title={`document #${id}`} previewUrl={`${endpoints.documents.previewUrl(id)}#page=1&view=FitH`} />
-        </div>
-      </section>)}
+      {pair.map((id, side) => {
+        const state = metadata[id];
+        const pages = pageCounts[id];
+        const gone = missing.includes(id);
+        const label = id === documentId ? `${currentLabel} document preview`
+          : pair.includes(documentId) ? 'Other document preview' : `Other document #${id} preview`;
+        return <section key={id} aria-label={label}>
+          <div className="document-comparison-pane-head">
+            {allIds.length > 2 ? <select aria-label={side === 0 ? 'Left document' : 'Right document'} value={id}
+              onChange={(event) => {
+                const next = Number(event.target.value);
+                setPair(side === 0 ? [next, rightId] : [leftId, next]);
+              }}>
+              {allIds.map((option) => <option key={option} value={option} disabled={option === pair[1 - side]}>
+                #{option}{option === documentId ? ' (current)' : ''}{option === pair[1 - side] ? ' — shown on other side' : ''}
+              </option>)}
+            </select> : <h3>{heading(id)}</h3>}
+            {pages?.status === 'ready' ? <span className="text-muted">{pages.count} {pages.count === 1 ? 'page' : 'pages'}</span> : null}
+            <div className="document-comparison-actions" aria-label={`Actions for document ${id}`}>
+              {!gone && state?.status === 'ready' && state.core.paperless_url
+                ? <a className="btn sm" href={state.core.paperless_url} target="_blank" rel="noopener noreferrer">Open in Paperless</a> : null}
+              {!gone && onReviewPeriod && reviewableIds.includes(id) ? <Button size="sm" onClick={() => onReviewPeriod(id)}>Review period match</Button> : null}
+              {onDismissSuggestion && suggestionIds.includes(id) && !dismissed.includes(id)
+                ? <Button size="sm" disabled={busyId !== null} onClick={() => void act(id, onDismissSuggestion,
+                  `Document #${id} is no longer suggested for ${periodKey}. It remains in the series.`, 'The period suggestion could not be dismissed.')}>
+                  {busyId === id ? 'Saving…' : 'Not in this period'}
+                </Button> : null}
+            </div>
+          </div>
+          <div className="document-comparison-preview">
+            {gone ? <p className="document-comparison-gone">Source document unavailable</p>
+              : <DocumentPreviewPane title={`document #${id}`} previewUrl={`${endpoints.documents.previewUrl(id)}#page=1&view=FitH`} />}
+          </div>
+        </section>;
+      })}
     </div>
-    <div className="document-comparison-metadata">
-      <h3>Key metadata</h3>
-      {Object.entries(metadata).map(([id, state]) => state.status === 'unavailable'
-        ? <p role="status" key={id}>Metadata for document #{id} unavailable: {state.message}{' '}
-          <button type="button" className="intake-series-link" onClick={() => setMetadataRevision((value) => value + 1)}>Retry metadata</button></p> : null)}
-      <table>
-        <thead><tr><th>Field</th><th>{currentLabel} · #{documentId}</th><th>Other · #{otherId}</th></tr></thead>
-        <tbody>{[
-          ['Title', 'title'], ['Document date', 'date'], ['Coverage period', 'period'], ['Account', 'account_identifier'],
-          ['Invoice number', 'invoice_number'], ['Amount', 'document_amount'], ['Due date', 'document_due_date'],
-        ].map(([label, key]) => <tr key={key}><th scope="row">{label}</th><td>{value(documentId, key)}</td><td>{value(otherId, key)}</td></tr>)}</tbody>
-      </table>
     </div>
-  </dialog>;
+    {period ? <PrimaryChoice period={period} candidates={allIds} currentId={documentId} onSaved={onPrimarySaved} /> : null}
+  </dialog>, document.body);
 }

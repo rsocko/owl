@@ -602,7 +602,7 @@
   min-width: 0;
   padding: .55rem;
   display: grid;
-  grid-template-columns: minmax(0, 1fr) auto auto;
+  grid-template-columns: auto minmax(0, 1fr) auto auto;
   align-items: center;
   gap: .45rem;
   border: 0;
@@ -612,6 +612,10 @@
   text-align: left;
   cursor: pointer;
 }
+.source-typeahead-icon { display: flex; align-items: center; }
+.source-typeahead-options .source-typeahead-icon .correspondent-icon,
+.source-typeahead-options .source-typeahead-icon .correspondent-icon svg,
+.source-typeahead-options .source-typeahead-icon .correspondent-uploaded-icon { width: 18px; height: 18px; flex-basis: 18px; }
 .source-typeahead-options > button:hover,
 .source-typeahead-options > button.active,
 .source-typeahead-options > button.selected { background: var(--selected-bg); }

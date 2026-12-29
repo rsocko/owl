@@ -1,4 +1,6 @@
-export type TimingFrequency = 'monthly' | 'quarterly' | 'annual';
+import { CALENDAR_MONTHS } from './documentSources';
+
+export type TimingFrequency = 'monthly' | 'quarterly' | 'semi_annual' | 'annual';
 
 export type TimingEvidence = {
   created: string;
@@ -11,6 +13,25 @@ export type TimingSuggestion = {
   observedFrom: string;
   observedTo: string;
 };
+
+export function recurringExpectedMonths(frequency: TimingFrequency, anchorMonth: number) {
+  if (!Number.isInteger(anchorMonth) || anchorMonth < 1 || anchorMonth > 12) return null;
+  const step = frequency === 'quarterly' ? 3 : frequency === 'semi_annual' ? 6 : frequency === 'annual' ? 12 : 1;
+  return CALENDAR_MONTHS.filter((_, index) => (index + 1 - anchorMonth) % step === 0).join(', ');
+}
+
+export function quarterlyTimingExample(anchorMonth: number, expectedDay: number | null | undefined, delayDays = 0) {
+  if (!Number.isInteger(anchorMonth) || anchorMonth < 1 || anchorMonth > 12) return null;
+  const month = 7 + (anchorMonth - 1) % 3;
+  const monthName = ['July', 'August', 'September'][month - 7];
+  if (expectedDay != null && (!Number.isInteger(expectedDay) || expectedDay < 1 || expectedDay > 31)) {
+    return `For Q3 (July–September), the expected month is ${monthName}.`;
+  }
+  const lastDay = new Date(Date.UTC(2026, month, 0)).getUTCDate();
+  const date = new Date(Date.UTC(2026, month - 1, Math.min(expectedDay ?? lastDay, lastDay) + delayDays));
+  const formatted = new Intl.DateTimeFormat('en-US', { month: 'long', day: 'numeric', year: 'numeric', timeZone: 'UTC' }).format(date);
+  return `For Q3 2026 (July–September), the expected window starts ${formatted}.`;
+}
 
 function median(values: number[]) {
   const ordered = [...values].sort((left, right) => left - right);
@@ -47,7 +68,9 @@ export function suggestSeriesTiming(
       ? `${date.year}-${date.month}`
       : frequency === 'quarterly'
         ? `${date.year}-${Math.floor((date.month - 1) / 3)}`
-        : `${date.year}`;
+        : frequency === 'semi_annual'
+          ? `${date.year}-${Math.floor((date.month - 1) / 6)}`
+          : `${date.year}`;
     const days = periods.get(period) ?? [];
     days.push(date.day);
     periods.set(period, days);
@@ -62,7 +85,7 @@ export function suggestSeriesTiming(
 
   return {
     expectedDay,
-    graceDays: Math.min(90, Math.ceil(lateVariation)),
+    graceDays: Math.min(90, Math.max(7, Math.ceil(lateVariation))),
     periodCount: periods.size,
     observedFrom: dates[0],
     observedTo: dates[dates.length - 1],

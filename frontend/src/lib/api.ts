@@ -7,6 +7,7 @@
 
 import type { RecognitionConflict, RecognitionReview } from './documentSources';
 import { streamCheckExtraction, type CheckExtractionProgress } from './checkExtraction';
+import type { CheckExtractionResult } from '../components/document-workspace/documentDetailsModel';
 
 export interface DuplicateMatch {
   document_id: number;
@@ -66,6 +67,30 @@ export class ApiError extends Error {
 
 }
 
+export type ComparisonSaveField = 'account_identifier' | 'invoice_number' | 'document_amount' | 'document_due_date' | 'document_date';
+
+export interface ComparisonPageValues {
+  amount: string | null;
+  date: string | null;
+  due_date?: string | null;
+  account_number?: string | null;
+  invoice_number?: string | null;
+  description: string;
+}
+
+export interface ComparisonAnalysis {
+  result: {
+    assessment: 'possibly_same' | 'different' | 'uncertain';
+    explanation: string;
+    first: ComparisonPageValues;
+    second: ComparisonPageValues;
+  };
+  page_counts: number[];
+  page_limit: number;
+  analyzed_at: string;
+  corrected_fields: { first: ComparisonSaveField[]; second: ComparisonSaveField[] };
+}
+
 export interface DocumentSummaryModel {
   document_id: number | string;
   title?: string | null;
@@ -84,6 +109,20 @@ export interface PaperlessDocumentMetadata {
   paperless_url?: string | null;
   preview_url?: string;
 }
+
+export interface BulkCustomField {
+  id: number;
+  name: string;
+  data_type: string | null;
+  editable: boolean;
+  is_account_identifier: boolean;
+  options: Array<{ id: number | string; label: string }>;
+}
+
+export type PaperlessBulkEdit =
+  | { document_ids: number[]; method: 'set_correspondent' | 'set_document_type' | 'set_storage_path' | 'add_tag' | 'remove_tag'; value: number | null }
+  | { document_ids: number[]; method: 'remove_custom_field'; value: number }
+  | { document_ids: number[]; method: 'set_custom_field'; value: number; custom_value: string | number | boolean | number[]; identifier_class?: import('./accountIdentifier').AccountIdentifierClass };
 
 export type MonarchDeliveryState =
   | 'not_submitted'
@@ -133,8 +172,8 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
 
 export const api = {
   get: <T,>(path: string, signal?: AbortSignal) => request<T>(path, { signal }),
-  post: <T,>(path: string, body?: unknown) =>
-    request<T>(path, { method: 'POST', body: body !== undefined ? JSON.stringify(body) : undefined }),
+  post: <T,>(path: string, body?: unknown, signal?: AbortSignal) =>
+    request<T>(path, { method: 'POST', body: body !== undefined ? JSON.stringify(body) : undefined, signal }),
   patch: <T,>(path: string, body?: unknown) =>
     request<T>(path, { method: 'PATCH', body: body !== undefined ? JSON.stringify(body) : undefined }),
   put: <T,>(path: string, body?: unknown) =>
@@ -152,6 +191,12 @@ export const endpoints = {
     list: () => api.get('/api/document-views'),
     browseCatalog: () => api.get('/api/document-views/browse/catalog'),
     browseDocuments: (query: string) => api.get(`/api/document-views/browse/documents?${query}`),
+    browseStoragePaths: () => api.get<Array<{ id: number; name: string }>>('/api/document-views/browse/storage-paths'),
+    bulkCustomFields: () => api.get<{ custom_fields: BulkCustomField[] }>('/api/document-views/browse/bulk-custom-fields'),
+    bulkEdit: (body: PaperlessBulkEdit) =>
+      api.post<{ task_id: string } | { status: 'completed' }>('/api/document-views/browse/bulk-edit', body),
+    bulkEditTask: (taskId: string) =>
+      api.get<{ status: 'pending' | 'success' | 'failure' | 'revoked' }>(`/api/document-views/browse/bulk-edit/task?task_id=${encodeURIComponent(taskId)}`),
     browseIndicators: (documentIds: number[]) =>
       api.post<{ needs_attention: number[] }>('/api/document-views/browse/indicators', { document_ids: documentIds }),
     browseObligations: (documentIds: number[]) =>
@@ -166,11 +211,29 @@ export const endpoints = {
     updateView: (id: number, body: unknown) => api.put(`/api/document-views/browse/views/${id}`, body),
     groups: () => api.get('/api/document-views/browse/groups'),
     saveGroups: (body: unknown) => api.put('/api/document-views/browse/groups', body),
+    customFields: () => api.get('/api/document-views/browse/custom-fields'),
+    fieldSettings: () => api.get('/api/document-views/browse/field-settings'),
+    saveFieldSettings: (body: unknown) => api.put('/api/document-views/browse/field-settings', body),
   },
   paperlessHealth: () => api.get('/api/paperless/health'),
   settings: {
-    get: () => api.get('/api/settings'),
-    update: (body: unknown) => api.put('/api/settings', body),
+    get: () => api.get<{
+      llm_base_url?: string | null;
+      llm_model?: string | null;
+      write_to_paperless?: boolean | null;
+      covered_date_ai_enabled?: boolean | null;
+      investigations_enabled?: boolean | null;
+      paperless_url?: string | null;
+      ollama_url?: string | null;
+      ollama_model?: string | null;
+    }>('/api/settings'),
+    update: (body: {
+      llm_model?: string;
+      llm_base_url?: string;
+      write_to_paperless?: boolean;
+      covered_date_ai_enabled?: boolean;
+      investigations_enabled?: boolean;
+    }) => api.put('/api/settings', body),
   },
   currencySettings: {
     get: () => api.get<{ default_currency: string }>('/api/currency-settings'),
@@ -255,6 +318,8 @@ export const endpoints = {
       request<import('./documentSources').DocumentSource>(`/api/sources/${correspondentId}/custom-icon?expected_updated_at=${encodeURIComponent(expectedUpdatedAt)}`, {
         method: 'PUT', body: file, headers: { 'Content-Type': file.type || 'application/octet-stream' },
       }),
+    searchLogo: (correspondentId: number) =>
+      api.post<{ image: string }>(`/api/sources/${correspondentId}/logo-lookup`),
     websiteLookupSettings: () => api.get<{ enabled: boolean }>('/api/sources/website-lookup/settings'),
     setWebsiteLookupSettings: (enabled: boolean) => api.put<{ enabled: boolean }>('/api/sources/website-lookup/settings', { enabled }),
     websiteLookup: (correspondentId: number) => api.get<import('./documentSources').WebsiteLookup | null>(`/api/sources/${correspondentId}/website-lookup`),
@@ -282,6 +347,8 @@ export const endpoints = {
     updatePaperlessSettings: (correspondentId: number, body: Omit<import('./documentSources').PaperlessCorrespondentSettings, 'revision' | 'writes_enabled'> & { expected_revision: string }) =>
       api.put<import('./documentSources').PaperlessCorrespondentSettings>(`/api/sources/${correspondentId}/paperless-settings`, body),
     documents: (correspondentId: number) => api.get(`/api/sources/${correspondentId}/documents`),
+    documentDates: (correspondentId: number) =>
+      api.get<Array<{ id: number; created: string | null }>>(`/api/sources/${correspondentId}/document-dates`),
     activity: (correspondentId: number) => api.get<import('./documentSources').CorrespondentActivity>(`/api/sources/${correspondentId}/activity`),
     setDisposition: (correspondentId: number, body: unknown) =>
       api.put(`/api/sources/${correspondentId}/disposition`, body),
@@ -305,6 +372,8 @@ export const endpoints = {
     getSeriesSetup: (requestId: string) => api.get(`/api/series/setup-requests/${encodeURIComponent(requestId)}`),
     createSeries: (body: unknown) => api.post('/api/series', body),
     updateSeries: (seriesId: string, body: unknown) => api.patch(`/api/series/${seriesId}`, body),
+    paidFromSuggestion: (seriesId: string) =>
+      api.get<import('./documentSources').PaidFromSuggestion>(`/api/series/${encodeURIComponent(seriesId)}/paid-from-suggestion`),
     uploadSeriesIcon: (seriesId: string, expectedUpdatedAt: string, file: File) =>
       request<import('./documentSources').DocumentSeries>(`/api/series/${encodeURIComponent(seriesId)}/custom-icon?expected_updated_at=${encodeURIComponent(expectedUpdatedAt)}`, {
         method: 'PUT', body: file, headers: { 'Content-Type': file.type || 'application/octet-stream' },
@@ -631,13 +700,16 @@ export const endpoints = {
     },
     documentSuggestions: (id: string | number, refresh = false) =>
       api.get(`/api/intake/documents/${id}/suggestions${refresh ? '?refresh=true' : ''}`),
+    savedCheckExtraction: (id: string | number) =>
+      api.get<{ result: CheckExtractionResult | null; stale: boolean }>(`/api/intake/documents/${id}/check-extraction`),
     extractCheck: (
       id: string | number, expectedModified: string,
       onProgress?: (progress: CheckExtractionProgress) => void, signal?: AbortSignal,
+      persistResult = false,
     ) =>
       streamCheckExtraction(
         `/api/intake/documents/${id}/extract-check/stream`,
-        { expected_modified: expectedModified, send_to_ai: true },
+        { expected_modified: expectedModified, send_to_ai: true, persist_result: persistResult },
         onProgress, signal,
       ),
     documentActions: (id: string | number) => api.get(`/api/intake/documents/${id}/actions`),
@@ -755,6 +827,23 @@ export const endpoints = {
     paperlessSync: () => api.post('/api/triage/paperless-sync'),
   },
   duplicates: {
+    comparisonSettings: () => api.get<{ auto_analyze: boolean }>('/api/duplicates/comparison/settings'),
+    saveComparisonSettings: (auto_analyze: boolean) => api.put<{ auto_analyze: boolean }>('/api/duplicates/comparison/settings', { auto_analyze }),
+    compareChecksums: (first: number, second: number) => api.get<{ status: 'same' | 'different' | 'unavailable' }>(`/api/duplicates/comparison/checksum?first_id=${first}&second_id=${second}`),
+    comparisonPageCount: (id: number) => api.get<{ page_count: number }>(`/api/duplicates/comparison/documents/${id}/page-count`),
+    savedComparison: (first: number, second: number) =>
+      api.get<{ analysis: ComparisonAnalysis | null }>(`/api/duplicates/comparison/analysis?first_id=${first}&second_id=${second}`),
+    analyzeComparison: (first_id: number, second_id: number, signal: AbortSignal, force = false) =>
+      api.post<ComparisonAnalysis>('/api/duplicates/comparison/analyze', { first_id, second_id, force }, signal),
+    saveComparisonValues: (body: {
+      first_id: number;
+      second_id: number;
+      changes: { document_id: number; field_name: ComparisonSaveField; replace: boolean }[];
+      expected_modified: Record<number, string>;
+    }) =>
+      api.post<{ results: { document_id: number; field_name: ComparisonSaveField; status: string; message?: string }[] }>(
+        '/api/duplicates/comparison/save', body,
+      ),
     list: (params?: string) => api.get(`/api/duplicates${params ? `?${params}` : ''}`),
     get: (id: string) => api.get(`/api/duplicates/${id}`),
     resolve: (id: string, body: { resolution: string; primary_doc_id?: number; relationship_type?: string }) =>
@@ -816,7 +905,7 @@ export const endpoints = {
   },
   ocrQuality: {
     indicators: (documentIds: number[]) =>
-      api.post<{ assessments: import('../hooks/useOcrSummary').OcrIndicatorAssessment[] }>(
+      api.post<{ assessments: import('../hooks/useOcrSummary').OcrDocumentIndicator[] }>(
         '/api/ocr-quality/indicators', { document_ids: documentIds },
       ),
     distribution: () => api.get('/api/ocr-quality/distribution'),

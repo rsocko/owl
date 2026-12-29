@@ -1,5 +1,26 @@
 import { describe, expect, it } from 'vitest';
-import { suggestSeriesTiming } from './seriesTiming';
+import { quarterlyTimingExample, recurringExpectedMonths, suggestSeriesTiming } from './seriesTiming';
+
+describe('recurringExpectedMonths', () => {
+  it('shows all months in the selected cycle regardless of the chosen anchor', () => {
+    expect(recurringExpectedMonths('quarterly', 12)).toBe('March, June, September, December');
+    expect(recurringExpectedMonths('semi_annual', 12)).toBe('June, December');
+    expect(recurringExpectedMonths('semi_annual', 1)).toBe('January, July');
+    expect(recurringExpectedMonths('annual', 11)).toBe('November');
+    expect(recurringExpectedMonths('quarterly', 0)).toBeNull();
+  });
+});
+
+describe('quarterlyTimingExample', () => {
+  it('shows the Q3 window start for each quarterly cycle and accounts for delays', () => {
+    expect(quarterlyTimingExample(1, 31)).toContain('July 31, 2026');
+    expect(quarterlyTimingExample(2, 31)).toContain('August 31, 2026');
+    expect(quarterlyTimingExample(3, 31)).toContain('September 30, 2026');
+    expect(quarterlyTimingExample(12, 31, 4)).toContain('October 4, 2026');
+    expect(quarterlyTimingExample(3, null)).toContain('September 30, 2026');
+    expect(quarterlyTimingExample(0, 31)).toBeNull();
+  });
+});
 
 describe('suggestSeriesTiming', () => {
   it('requires three distinct periods and derives one median date per period', () => {
@@ -22,13 +43,21 @@ describe('suggestSeriesTiming', () => {
       { created: '2024-01-31' },
       { created: '2024-04-30' },
       { created: '2024-07-31' },
-    ], 'quarterly')).toMatchObject({ expectedDay: 31, graceDays: 0, periodCount: 3 });
+    ], 'quarterly')).toMatchObject({ expectedDay: 31, graceDays: 7, periodCount: 3 });
 
     expect(suggestSeriesTiming([
       { created: '2022-02-28' },
       { created: '2023-03-31' },
       { created: '2024-02-29' },
-    ], 'annual')).toMatchObject({ expectedDay: 29, graceDays: 2, periodCount: 3 });
+    ], 'annual')).toMatchObject({ expectedDay: 29, graceDays: 7, periodCount: 3 });
+  });
+
+  it('counts six-month periods separately', () => {
+    expect(suggestSeriesTiming([
+      { created: '2025-02-15' },
+      { created: '2025-08-16' },
+      { created: '2026-02-15' },
+    ], 'semi_annual')).toMatchObject({ expectedDay: 15, graceDays: 7, periodCount: 3 });
   });
 
   it('handles month-end and leap-day evidence without constructing invalid dates', () => {
@@ -36,7 +65,7 @@ describe('suggestSeriesTiming', () => {
       { created: '2024-02-29' },
       { created: '2024-03-31' },
       { created: '2024-04-30' },
-    ], 'monthly')).toMatchObject({ expectedDay: 30, graceDays: 1 });
+    ], 'monthly')).toMatchObject({ expectedDay: 30, graceDays: 7 });
 
     expect(suggestSeriesTiming([
       { created: '2024-02-30' },
@@ -44,6 +73,14 @@ describe('suggestSeriesTiming', () => {
       { created: '2024-03-30' },
       { created: '2024-04-30' },
       { created: '2024-05-30' },
-    ], 'monthly')).toMatchObject({ expectedDay: 30, graceDays: 0, periodCount: 3 });
+    ], 'monthly')).toMatchObject({ expectedDay: 30, graceDays: 7, periodCount: 3 });
+  });
+
+  it('retains observed late variation larger than the minimum buffer', () => {
+    expect(suggestSeriesTiming([
+      { created: '2026-01-10' },
+      { created: '2026-02-10' },
+      { created: '2026-03-22' },
+    ], 'monthly')).toMatchObject({ expectedDay: 10, graceDays: 12 });
   });
 });

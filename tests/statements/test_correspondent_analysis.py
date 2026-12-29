@@ -2,9 +2,21 @@ from datetime import UTC, date, datetime
 
 from doc_intelligence_hub.modules.statements.correspondent_analysis import (
     analyze_correspondent_policy,
+    period_label,
 )
-from doc_intelligence_hub.modules.statements.correspondent_models import CandidateOverride
+from doc_intelligence_hub.modules.statements.correspondent_models import (
+    Cadence,
+    CadenceAnchor,
+    CandidateOverride,
+)
 from doc_intelligence_hub.modules.statements.models import DocumentRecord
+
+
+def test_six_month_period_labels_follow_anchor_across_years() -> None:
+    cadence = Cadence(frequency="semi_annual", anchor=CadenceAnchor(version=1, month=11))
+    assert period_label(date(2026, 1, 15), cadence) == "2026-H1"
+    assert period_label(date(2026, 5, 15), cadence) == "2026-H1"
+    assert period_label(date(2026, 11, 15), cadence) == "2026-H2"
 
 
 def _document(

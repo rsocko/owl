@@ -32,6 +32,16 @@ reviews there are limited to the last 12 months. The earlier
 without changing their decisions, and period links open the existing review
 drawer.
 
+Correspondent and series inventories render as soon as sources and series are
+available. Coverage loads independently and remains explicitly pending until
+evaluation and Paperless confirmation-evidence rechecks finish; pending coverage
+must not imply that nothing needs attention. Document dates, acquisition details,
+and obligation statuses load independently of coverage, without restarting when
+coverage arrives. Concurrent inventory and coverage reads share in-flight requests,
+but completed responses are not cached; explicit retries and post-edit refreshes
+request fresh data. Blocking source/series reads and coverage evaluation run in
+the API worker pool so they do not hold up unrelated async requests.
+
 Member-period reviews in the series inventory, series detail and global queue
 require the assignment-history APIs from the in-progress schedule cutover.
 They distinguish stored associations needing renewed evidence review from
@@ -118,13 +128,13 @@ matching and user input. LLM output is advisory and requires review; it must
 not automatically establish membership, account identity or period matches.
 
 The directory shows older correspondents by default, after more recent ones
-within each group. Correspondents explicitly marked no series expected are
-hidden by default but remain discoverable by filter. Correspondent review
+within each group. Correspondents explicitly marked no series expected or
+historical only are hidden by default but remain discoverable by filter. Correspondent review
 supports a note, revisit date, impact review and manual reopening. The Tyrion
 relationships view illustrates account and obligation review, source-only or
 multiple series links, deferral and no-relationship decisions.
 Waiting for more history leaves existing monitored schedules active; an explicit
-no-series-expected decision stops their monitoring after impact confirmation.
+no-series-expected or historical-only decision stops their monitoring after impact confirmation.
 
 The legacy All attention example defaults to actionable items; its Show filter also exposes the
 illustrative coverage states, including matched, late, upcoming, unmonitored
@@ -456,8 +466,12 @@ or returns 404 if no submission committed. IDs are scoped to a Paperless
 deployment. Selected documents must still belong to the source and cannot
 already belong to another reviewed series.
 
-Guided setup requires an explicitly selected first due month for new quarterly
-and annual cadence policies (`cadence.anchor = {version: 1, month: 1..12}`),
+Guided setup defaults quarterly schedules to the last month of each calendar quarter
+and six-month schedules to June and December. The operator can change these expected
+months; annual schedules require an explicit choice. These months set the expected
+window used in monitoring and document-date comparisons, not a payment due date
+or a covered-period mapping. The setup API requires an anchor
+for all three (`cadence.anchor = {version: 1, month: 1..12}`),
 and rejects monitored cadence policies with both cadence and expectation grace
 set (422). Unanchored
 legacy schedules retain their timing and show that schedule review is needed;
@@ -471,14 +485,19 @@ schedules retain their convention. The convention only suggests
 a period from a manually entered complete covered-date range, never from the
 Paperless document date, and never confirms a match. Suggestions are currently
 limited to monthly cadences without a separate calendar rule, and ranges
-shorter than one cadence cycle. Quarterly and annual occurrence keys identify
-the anchored due cycle, but the schedule does not specify how that cycle maps
-to covered dates; an operator must select the period manually. Separately, a
-document date can suggest its calendar month or calendar quarter for an
+shorter than one cadence cycle. Quarterly, six-month, and annual occurrence keys
+identify the anchored due cycle, but the schedule does not specify how that cycle
+maps to covered dates; an operator must select the period manually. Separately,
+a document date can suggest its calendar month, or the prior month for monthly
+statement series when the date is on the first, or its calendar quarter for an
 anchored quarterly schedule. This is advisory and does not confirm coverage;
-annual schedules and calendar rules do not get quarterly date suggestions. The entered
-dates are not yet saved; covered-date extraction and durable confirmation are
-separate integrations.
+six-month and annual schedules and calendar rules do not get quarterly date
+suggestions. In series review, selecting members loads their saved covered-date evidence;
+users can preview and analyze selected members. Fresh conclusive covered-date
+evidence takes precedence over the date hint when the existing monthly
+covered-period convention supports a suggestion. The review flags potential
+overlaps and gaps among loaded evidence without confirming coverage or declaring
+duplicates.
 
 The guided UI is available at `/sources/:correspondentId/series/new`, and
 individual series settings at `/coverage/series/:seriesId/settings`. The submitted request
@@ -571,12 +590,15 @@ only one field (for example, `cadence.grace_period_days = 0` and the chosen
 value in `grace_period_days`). Distinct windows remain additive, and no stored
 policy values or history are rewritten.
 
-Quarterly and annual cadence anchors use the versioned
+Quarterly, six-month, and annual cadence anchors use the versioned
 `cadence.anchor = { "version": 1, "month": 1..12 }` contract. The month is the
-first due month; the cadence repeats every three or twelve months, respectively,
+selected expected month; the cadence repeats every three, six, or twelve months, respectively,
 using `expected_day` in each period. Monthly cadences do not take an anchor.
 New anchored schedules retain the same period dates when the evaluation
 horizon changes.
+Six-month occurrence keys use the due month (`YYYY-SMM`, such as `2026-S05`),
+so both occurrences in a year remain distinct from each other and from monthly
+matches.
 
 Legacy quarterly and annual cadences without an anchor retain their existing
 horizon-relative evaluation and expose `schedule_review_required: true` on the
@@ -611,6 +633,7 @@ Every reviewed source receives one durable disposition:
 |---|---|---|
 | **Expectations configured** | One or more active expectations intentionally exist | Eligible expectations appear in Coverage |
 | **No series expected** | Documents from this source are one-off or recurrence is not meaningful | No source-level recurring review until evidence changes |
+| **Historical only** | Past documents may form a series, but no further documents are expected | Monitoring stops; no historical series is required |
 | **Waiting for more history** | Evidence is too sparse to make a durable decision | Revisit on a chosen date or material new evidence |
 | **Ignored or retired** | The source should not participate in active source intelligence | No analysis or monitoring until explicitly restored |
 

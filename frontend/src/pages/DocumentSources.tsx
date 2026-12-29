@@ -19,6 +19,7 @@ import {
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { Button, Toast } from '../components/ui';
+import { CorrespondentIcon } from '../components/CorrespondentIcon';
 import { SourceDocumentInspector, SourceDocumentList } from '../components/SourceDocumentEvidence';
 import { endpoints } from '../lib/api';
 import { accountSuffix, relationshipLabel } from '../lib/tyrionRelationships';
@@ -60,6 +61,11 @@ const DISPOSITIONS: Array<{ value: SourceDisposition; label: string; description
     value: 'no_series_expected',
     label: 'No series expected',
     description: 'Documents from this correspondent are isolated or one-off.',
+  },
+  {
+    value: 'historical_only',
+    label: 'Historical only — no future series expected',
+    description: 'Past documents may form a series, but no further documents are expected.',
   },
   {
     value: 'waiting_for_history',
@@ -254,6 +260,9 @@ function SourceTypeahead({
                 onMouseDown={(event) => event.preventDefault()}
                 onClick={() => selectSource(source)}
               >
+                <span className="source-typeahead-icon">
+                  <CorrespondentIcon value={source.icon} correspondentId={source.correspondent_id} revision={source.updated_at} />
+                </span>
                 <span>
                   <strong>{source.current_name}</strong>
                   <small>Paperless #{source.correspondent_id}{source.aliases.length > 0 ? ` · Also known as ${source.aliases.join(', ')}` : ''}</small>

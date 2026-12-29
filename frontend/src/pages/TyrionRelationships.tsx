@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { Button } from '../components/ui';
+import LoadingSkeleton from '../components/LoadingSkeleton';
 import { endpoints } from '../lib/api';
 import { humanize, type DocumentSeries, type DocumentSource, type ExternalSignal, type ExternalSignalRelationship } from '../lib/documentSources';
 import { relationshipLabel } from '../lib/tyrionRelationships';
@@ -71,7 +72,7 @@ export default function TyrionRelationships() {
         <p>Review Tyrion account and obligation evidence, including signals not yet linked to a correspondent. Relationships are not payment confirmation.</p></div>
     </header>
     {error ? <p role="alert" className="correspondents-notice">Relationships could not load: {error} <Button onClick={() => setRevision((value) => value + 1)}>Retry</Button></p>
-      : !data ? <p role="status">Loading relationship evidence…</p> : <>
+      : !data ? <LoadingSkeleton label="Loading relationship evidence…" variant="detail" /> : <>
         <div className="relationship-review-toolbar">
           <label>Show relationships
             <select value={filter} disabled={saving} onChange={(event) => { setFilter(event.target.value); setSelectedId(null); setFeedback(null); }}>

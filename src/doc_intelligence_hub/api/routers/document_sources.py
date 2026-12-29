@@ -1,9 +1,11 @@
 from __future__ import annotations
 
 import asyncio
+import base64
 import hashlib
 import json
 import logging
+import os
 import sqlite3
 import uuid
 from datetime import UTC, date, datetime
@@ -14,6 +16,7 @@ from typing import Annotated, Any, Literal
 import httpx
 from fastapi import APIRouter, BackgroundTasks, HTTPException, Query, Request, Response
 from pydantic import ValidationError
+from starlette.concurrency import run_in_threadpool
 
 from doc_intelligence_hub.api.routers import (
     load_statement_config_from_request,
@@ -43,6 +46,7 @@ from doc_intelligence_hub.modules.document_sources.database import (
     SourceDatabase,
 )
 from doc_intelligence_hub.modules.document_sources.icons import normalize_uploaded_icon
+from doc_intelligence_hub.modules.document_sources.logo_lookup import LogoLookupError, lookup_logo
 from doc_intelligence_hub.modules.document_sources.models import (
     CoverageEvaluationRequest,
     CoverageGraceExtension,
@@ -113,6 +117,7 @@ from doc_intelligence_hub.modules.document_sources.models import (
     WebsiteLookupApply,
     WebsiteLookupSettingUpdate,
 )
+from doc_intelligence_hub.modules.document_sources.paid_from import suggest_paid_from
 from doc_intelligence_hub.modules.document_sources.payee_suggestions import payee_suggestions
 from doc_intelligence_hub.modules.document_sources.recognition import review_recognition
 from doc_intelligence_hub.modules.document_sources.website_lookup import (
@@ -388,6 +393,24 @@ async def list_source_documents(
         await client.aclose()
 
 
+@router.get("/sources/{correspondent_id}/document-dates")
+async def list_source_document_dates(request: Request, correspondent_id: int) -> list[dict]:
+    database = _database(request)
+    client = make_paperless_client(request, timeout=60.0)
+    try:
+        if database.get_source(correspondent_id) is None:
+            raise_api_error(404, "document_source_not_found", "Document source not found.")
+        documents = await client.list_documents(correspondent_id=correspondent_id)
+        return [
+            {"id": item["id"], "created": item.get("created")}
+            for item in documents
+            if item.get("correspondent") == correspondent_id
+        ]
+    finally:
+        database.close()
+        await client.aclose()
+
+
 @router.get("/sources/{correspondent_id}/activity")
 async def get_source_activity(request: Request, correspondent_id: int) -> dict:
     from doc_intelligence_hub.modules.action_queue.database import get_session
@@ -454,7 +477,7 @@ async def sync_document_sources(request: Request) -> dict[str, int]:
 
 
 @router.get("/sources", response_model=list[DocumentSource])
-async def list_document_sources(
+def list_document_sources(
     request: Request,
     review_state: Literal["needs_review", "resolved"] | None = None,
     disposition: str | None = None,
@@ -745,6 +768,24 @@ async def get_website_lookup_settings(request: Request) -> dict:
         database.close()
 
 
+@router.post("/sources/{correspondent_id}/logo-lookup")
+async def search_correspondent_logo(request: Request, correspondent_id: int) -> dict:
+    database = _database(request)
+    try:
+        source = database.get_source(correspondent_id)
+        if source is None:
+            raise_api_error(404, "document_source_not_found", "Document source not found.")
+        if not source.website_url:
+            raise_api_error(422, "website_required", "Save a website before searching for a logo.")
+        try:
+            image = await lookup_logo(source.website_url, os.getenv("OWL_LOGO_DEV_API_KEY", ""))
+        except LogoLookupError as exc:
+            raise_api_error(422, "logo_lookup_failed", str(exc))
+        return {"image": base64.b64encode(image).decode("ascii")}
+    finally:
+        database.close()
+
+
 @router.put("/sources/website-lookup/settings")
 async def set_website_lookup_settings(request: Request, body: WebsiteLookupSettingUpdate) -> dict:
     database = _database(request)
@@ -854,7 +895,7 @@ async def reopen_due_sources(request: Request, as_of: Annotated[date, Query()]) 
 
 
 @router.get("/series", response_model=list[DocumentSeries])
-async def list_document_series(
+def list_document_series(
     request: Request, correspondent_id: int | None = None
 ) -> list[DocumentSeries]:
     database = _database(request)
@@ -2373,6 +2414,7 @@ async def setup_document_series(request: Request, body: SeriesSetupRequest) -> S
         series=body.series,
         expectation=body.schedule,
         disposition=body.disposition,
+        signal_id=body.signal_id,
     )
     database = _database(request)
     try:
@@ -2380,6 +2422,12 @@ async def setup_document_series(request: Request, body: SeriesSetupRequest) -> S
             existing = database.find_guided_setup(setup)
             if existing is not None:
                 return SeriesSetupResult(series=existing.series)
+            if body.signal_id is not None:
+                legacy_database, _ = _legacy_database(request)
+                try:
+                    legacy_database.connect()
+                finally:
+                    legacy_database.close()
             if body.series.document_ids:
                 client = make_paperless_client(request, timeout=60.0)
                 try:
@@ -2529,6 +2577,26 @@ async def update_series_schedule(
             _domain_error(exc)
     finally:
         database.close()
+
+
+@router.get("/series/{series_id}/paid-from-suggestion")
+async def series_paid_from_suggestion(request: Request, series_id: str) -> dict:
+    from doc_intelligence_hub.modules.action_queue.database import get_session
+
+    database = _database(request)
+    try:
+        series = database.get_series(series_id)
+        if series is None:
+            raise_api_error(404, "document_series_not_found", "Document series not found.")
+    finally:
+        database.close()
+    legacy_database, deployment_id = _legacy_database(request)
+    try:
+        signals = legacy_database.list_external_candidates(deployment_id)
+    finally:
+        legacy_database.close()
+    with get_session() as session:
+        return suggest_paid_from(session, series.document_ids, signals)
 
 
 @router.patch("/series/{series_id}", response_model=DocumentSeries)
@@ -3639,9 +3707,13 @@ async def evaluate_document_coverage(
 ) -> list[CoverageOccurrence]:
     database = _database(request)
     try:
-        occurrences = database.evaluate_coverage(body.as_of, body.horizon_start)
+        occurrences = await run_in_threadpool(
+            database.evaluate_coverage, body.as_of, body.horizon_start
+        )
         if await _refresh_confirmation_evidence(request, database, occurrences):
-            return database.evaluate_coverage(body.as_of, body.horizon_start)
+            return await run_in_threadpool(
+                database.evaluate_coverage, body.as_of, body.horizon_start
+            )
         return occurrences
     finally:
         database.close()
@@ -3655,9 +3727,9 @@ async def list_document_coverage(
 ) -> list[CoverageOccurrence]:
     database = _database(request)
     try:
-        occurrences = database.evaluate_coverage(as_of, horizon_start)
+        occurrences = await run_in_threadpool(database.evaluate_coverage, as_of, horizon_start)
         if await _refresh_confirmation_evidence(request, database, occurrences):
-            return database.evaluate_coverage(as_of, horizon_start)
+            return await run_in_threadpool(database.evaluate_coverage, as_of, horizon_start)
         return occurrences
     finally:
         database.close()

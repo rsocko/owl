@@ -18,6 +18,7 @@ from typing import Any
 import yaml
 from pydantic import BaseModel, Field, model_validator
 
+from doc_intelligence_hub.core.paths import app_root
 from doc_intelligence_hub.modules.ocr_quality.scoring_models import ContentShape
 
 logger = logging.getLogger(__name__)
@@ -25,8 +26,7 @@ logger = logging.getLogger(__name__)
 # Bumped when scoring *logic* changes (independent of tunable config values).
 SCORER_CODE_VERSION = "ocr-quality-scorer-1"
 
-_PROJECT_ROOT = Path(__file__).resolve().parents[4]
-_DEFAULT_CONFIG_PATH = _PROJECT_ROOT / "config" / "ocr-quality-scoring.yaml"
+_DEFAULT_CONFIG_PATH = app_root() / "config" / "ocr-quality-scoring.yaml"
 
 
 class OverlayWeights(BaseModel):

@@ -79,6 +79,7 @@ interface StatsResponse {
 type ItemTypeFilter = 'all' | 'action_classification' | 'eob_match_review' | 'grouping_anomaly' | 'orphan_document' | 'duplicate_document' | 'ocr_quality_review' | 'naming_review' | 'source_coverage';
 type StatusFilter = 'pending' | 'deferred' | 'resolved';
 type OcrReviewStatusFilter = '' | 'UNCERTAIN' | 'REVIEW_RECOMMENDED' | 'FAILED';
+type ActionTypeFilter = '' | typeof ACTION_TYPES[number];
 type ReviewDocumentTab = 'actions' | 'metadata' | 'ocr' | 'related';
 type ReviewSort = 'oldest' | 'confidence' | 'priority' | 'recent';
 type ToastState = { message: string; tone?: 'success' | 'error'; undoId?: string } | null;
@@ -461,6 +462,7 @@ export default function ReviewWorkflow() {
   const query = searchParams.get('q') ?? '';
   const queryStatus = searchParams.get('status');
   const queryOcrReviewStatus = searchParams.get('ocr_review_status');
+  const queryActionType = searchParams.get('action_type');
 
   // Data state
   const [queueItems, setQueueItems] = useState<TriageItem[]>([]);
@@ -478,6 +480,9 @@ export default function ReviewWorkflow() {
     || queryOcrReviewStatus === 'REVIEW_RECOMMENDED'
     || queryOcrReviewStatus === 'FAILED'
   ) ? queryOcrReviewStatus : '';
+  const actionType: ActionTypeFilter = ACTION_TYPES.includes(queryActionType as typeof ACTION_TYPES[number])
+    ? queryActionType as ActionTypeFilter
+    : '';
   const contextItems = useMemo(() => !context.loading && !context.error && context.data ? buildContextReviews(context.data, assignments.data ?? []) : [], [assignments.data, context.data, context.error, context.loading]);
   const incompleteAssignments = Boolean(context.data && assignments.data && incompleteAssignmentHistory(context.data, assignments.data));
   const items = useMemo<TriageItem[]>(() => {
@@ -502,6 +507,7 @@ export default function ReviewWorkflow() {
   );
   const ocrSummary = useOcrSummary(selectedItem && ['action_classification', 'ocr_quality_review'].includes(selectedItem.item_type)
     ? itemDocumentId(selectedItem) : null);
+  const reloadOcrSummary = ocrSummary.reload;
   const detectedActionCorrection = useMemo(
     () => actionCorrectionDraft(selectedItem),
     [selectedItem],
@@ -538,6 +544,7 @@ export default function ReviewWorkflow() {
       nextParams.set('type', nextType);
     }
     if (nextType !== 'ocr_quality_review') nextParams.delete('ocr_review_status');
+    if (nextType !== 'action_classification') nextParams.delete('action_type');
     nextParams.delete('item');
     setSearchParams(nextParams, { replace: true });
   };
@@ -574,6 +581,18 @@ export default function ReviewWorkflow() {
     const nextParams = new URLSearchParams(searchParams);
     if (value) nextParams.set('ocr_review_status', value);
     else nextParams.delete('ocr_review_status');
+    nextParams.delete('item');
+    setSearchParams(nextParams, { replace: true });
+  };
+
+  const handleActionTypeChange = (value: ActionTypeFilter) => {
+    if (detailsDirty || actionCorrectionIsDirty) {
+      setToast({ message: 'Save or discard edits before changing the queue.', tone: 'error' });
+      return;
+    }
+    const nextParams = new URLSearchParams(searchParams);
+    if (value) nextParams.set('action_type', value);
+    else nextParams.delete('action_type');
     nextParams.delete('item');
     setSearchParams(nextParams, { replace: true });
   };
@@ -616,6 +635,9 @@ export default function ReviewWorkflow() {
       if (typeFilter === 'ocr_quality_review' && ocrReviewStatus) {
         params.set('ocr_review_status', ocrReviewStatus);
       }
+      if (typeFilter === 'action_classification' && actionType) {
+        params.set('action_type', actionType);
+      }
       params.set('limit', '200');
 
       const dismissedParams = new URLSearchParams(params);
@@ -647,7 +669,7 @@ export default function ReviewWorkflow() {
     } finally {
       if (requestId === dataRequest.current) setLoading(false);
     }
-  }, [ocrReviewStatus, query, statusFilter, typeFilter]);
+  }, [actionType, ocrReviewStatus, query, statusFilter, typeFilter]);
 
   const initialLoad = useRef<Promise<boolean> | null>(null);
   useEffect(() => {
@@ -783,6 +805,7 @@ export default function ReviewWorkflow() {
         review_state?: string;
         reason?: string;
       };
+      if (action === 'mark_reviewed') reloadOcrSummary();
       const isActionClassification = items.find((item) => item.id === itemId)?.item_type === 'action_classification';
       const remainsInReview = isActionClassification && result.action_ready === false;
       setToast({
@@ -806,7 +829,7 @@ export default function ReviewWorkflow() {
     } finally {
       setBusyAction(null);
     }
-  }, [items, loadData]);
+  }, [items, loadData, reloadOcrSummary]);
 
   const correctActionClassification = async (itemId: string) => {
     if (!actionCorrection) return;
@@ -1035,7 +1058,7 @@ export default function ReviewWorkflow() {
   // ------------------------------------------------------------------
 
   const pendingCount = (stats?.pending ?? 0) + contextItems.length;
-  const contextUnavailable = Boolean(error || context.loading || !context.data || context.error || context.coverageError || assignments.loading || assignments.error || incompleteAssignments);
+  const contextUnavailable = Boolean(error || context.loading || context.coverageLoading || !context.data || context.error || context.coverageError || assignments.loading || assignments.error || incompleteAssignments);
   const statusCounts = stats?.by_status ?? {};
   const currentTypeCounts = Object.fromEntries(
     Object.entries(stats?.by_type_status ?? {}).map(([itemType, counts]) => [
@@ -1132,6 +1155,19 @@ export default function ReviewWorkflow() {
                           { value: 'UNCERTAIN', label: 'Uncertain' },
                         ],
                       }] : []),
+                      ...(typeFilter === 'action_classification' ? [{
+                        label: 'Action subtype',
+                        mode: 'single' as const,
+                        selected: actionType,
+                        onSelect: (value: string) => handleActionTypeChange(value as ActionTypeFilter),
+                        options: [
+                          { value: '', label: 'All actions' },
+                          ...ACTION_TYPES.map((value) => ({
+                            value,
+                            label: value.charAt(0) + value.slice(1).toLowerCase(),
+                          })),
+                        ],
+                      }] : []),
                     ]}
                     activeFilters={[
                       ...(typeFilter !== 'all' ? [{
@@ -1158,11 +1194,17 @@ export default function ReviewWorkflow() {
                         }[ocrReviewStatus],
                         onRemove: () => handleOcrReviewStatusChange(''),
                       }] : []),
+                      ...(actionType ? [{
+                        key: `action-${actionType}`,
+                        label: actionType.charAt(0) + actionType.slice(1).toLowerCase(),
+                        onRemove: () => handleActionTypeChange(''),
+                      }] : []),
                     ]}
                     onClearFilters={() => {
                       const nextParams = new URLSearchParams(searchParams);
                       nextParams.delete('type');
                       nextParams.delete('ocr_review_status');
+                      nextParams.delete('action_type');
                       nextParams.delete('item');
                       setSearchParams(nextParams, { replace: true });
                     }}
@@ -1210,7 +1252,7 @@ export default function ReviewWorkflow() {
               </div>
             ) : (
               <>
-                {context.loading ? <p className="triage-context-notice" role="status">Loading series and coverage reviews…</p> : null}
+                {context.loading || context.coverageLoading ? <p className="triage-context-notice" role="status">Loading series and coverage reviews…</p> : null}
                 {error ? <div className="triage-context-notice" role="alert">
                   Document reviews could not be loaded: {error}
                   {' '}<Button size="sm" onClick={() => void loadData()}>Retry document reviews</Button>
@@ -1224,7 +1266,7 @@ export default function ReviewWorkflow() {
                   Member period reviews are incomplete: {assignments.error ?? 'Some series or members were missing from assignment history.'}
                   {' '}<Button size="sm" onClick={assignments.retry}>Retry assignment history</Button>
                 </div> : null}
-                {!context.loading && context.data && !context.coverageError ? <p className="triage-context-notice">
+                {!context.loading && !context.coverageLoading && context.data && !context.coverageError ? <p className="triage-context-notice">
                   Series and coverage reviews appear first. Coverage includes the past 12 months. <Link to="/coverage">Browse coverage history</Link>.
                 </p> : null}
                 {/* Bulk action bar — only for pending items (bulk ops target pending status) */}
@@ -1595,7 +1637,11 @@ export default function ReviewWorkflow() {
                     /> : <p>Document details are unavailable for this review item.</p>
                   ) : null}
                   {documentTab === 'ocr' && itemDocumentId(selectedItem) ? (
-                    <DocumentOcrTab documentId={itemDocumentId(selectedItem) as number} state={ocrSummary} />
+                    <DocumentOcrTab
+                      documentId={itemDocumentId(selectedItem) as number}
+                      state={ocrSummary}
+                      onReviewMarked={() => void loadData()}
+                    />
                   ) : null}
                   {documentTab === 'related' && itemDocumentId(selectedItem) ? (
                     <ReviewRelatedTab item={selectedItem} documentId={itemDocumentId(selectedItem) as number}

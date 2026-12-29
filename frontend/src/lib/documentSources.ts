@@ -2,6 +2,7 @@ import { parseApiDate } from './dateTime';
 export type SourceDisposition =
   | 'expectations_configured'
   | 'no_series_expected'
+  | 'historical_only'
   | 'waiting_for_history'
   | 'ignored_retired';
 export type ReopenReason =
@@ -76,7 +77,7 @@ export interface DocumentSeries {
   discriminator?: string | null;
   icon?: string | null;
   paid_from_account_id?: string | null;
-  expected_payment_mode?: 'autopay' | 'manual' | null;
+  expected_payment_mode?: 'autopay' | 'manual' | 'not_applicable' | null;
   schedule?: SeriesSchedule | null;
   schedule_updated_at?: string | null;
   schedule_review_required?: boolean;
@@ -236,7 +237,7 @@ export interface DocumentExpectation {
   covered_period_convention?: 'start_date' | 'end_date' | 'ask_me' | null;
   updated_at?: string;
   cadence?: {
-    frequency: 'monthly' | 'quarterly' | 'annual';
+    frequency: 'monthly' | 'quarterly' | 'semi_annual' | 'annual';
     expected_day?: number | null;
     availability_delay_days: number;
     grace_period_days: number;
@@ -308,6 +309,16 @@ export interface ExternalSignalRelationship {
   safe_label?: string | null;
   revisit_date?: string | null;
   updated_at: string;
+}
+
+export interface PaidFromSuggestion {
+  accounts: {
+    account_id: string | null;
+    account_display_name: string;
+    account_last_four: string | null;
+    transactions: { transaction_date: string | null; document_ids: number[] }[];
+  }[];
+  unidentified_count: number;
 }
 
 export interface ExternalSignal {

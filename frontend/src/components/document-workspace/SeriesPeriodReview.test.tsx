@@ -53,6 +53,31 @@ it('keeps the suggestion visible when dismissal fails', async () => {
   expect(screen.getByRole('button', { name: 'Dismiss October 2026 suggestion' })).toBeEnabled();
 });
 
+it('groups dismissal with confirmation and retains the suggested period when selecting another', async () => {
+  periods.mockResolvedValue([
+    { id: 'a', period_key: '2026-10', series_name: 'Monthly', due_end: '2026-10-31', state: 'missing', fulfilled_document_id: null, period_document_ids: [] },
+    { id: 'b', period_key: '2026-11', series_name: 'Monthly', due_end: '2026-11-30', state: 'missing', fulfilled_document_id: null, period_document_ids: [] },
+  ]);
+  render(<SeriesPeriodReview documentId={1} documentDate="2026-10-14" seriesId="s1" preselectSuggestion onCompare={() => {}} />);
+  const dismissButton = await screen.findByRole('button', { name: 'Dismiss October 2026 suggestion' });
+  const confirmButton = await screen.findByRole('button', { name: 'Confirm period match' });
+  expect(dismissButton.parentElement).toBe(confirmButton.parentElement);
+  fireEvent.click(screen.getByRole('radio', { name: /2026-11/ }));
+  expect(await screen.findByRole('button', { name: 'Confirm period match' })).toBeEnabled();
+  fireEvent.click(screen.getByRole('button', { name: 'Dismiss October 2026 suggestion' }));
+  await waitFor(() => expect(dismiss).toHaveBeenCalledWith('s1', 1, '2026-10'));
+});
+
+it('allows dismissing the suggestion when period evidence fails to load', async () => {
+  recognition.mockRejectedValue(new Error('Evidence unavailable'));
+  periods.mockResolvedValue([{ id: 'a', period_key: '2026-10', series_name: 'Monthly', due_end: '2026-10-31',
+    state: 'missing', fulfilled_document_id: null, period_document_ids: [] }]);
+  render(<SeriesPeriodReview documentId={1} documentDate="2026-10-14" seriesId="s1" preselectSuggestion onCompare={() => {}} />);
+  expect(await screen.findByRole('alert')).toHaveTextContent('Evidence unavailable');
+  fireEvent.click(screen.getByRole('button', { name: 'Dismiss October 2026 suggestion' }));
+  await waitFor(() => expect(dismiss).toHaveBeenCalledWith('s1', 1, '2026-10'));
+});
+
 it('suggests and dismisses the calendar quarter containing the document date without confirming it', async () => {
   periods.mockResolvedValue([
     { id: 'q1', period_key: '2026-Q1', series_name: 'Quarterly', due_end: '2026-02-15', state: 'missing', period_document_ids: [] },
@@ -71,6 +96,21 @@ it('suggests and dismisses the calendar quarter containing the document date wit
   await waitFor(() => expect(assignments).toHaveBeenCalledTimes(2));
   expect(choice).not.toBeChecked();
   expect(screen.queryByRole('button', { name: 'Dismiss 2026-Q1 suggestion' })).not.toBeInTheDocument();
+});
+
+it.each([
+  ['2026-Q1', 'Jan 1 – Mar 31'],
+  ['2026-H1', 'Jan 1 – Jun 30'],
+  ['2026-H2', 'Jul 1 – Dec 31'],
+])('shows the covered date range beneath the selected period %s', async (periodKey, dateRange) => {
+  const period = {
+    id: 'selected', period_key: periodKey, series_name: 'Periodic statement',
+    due_start: '2026-02-01', due_end: '2026-02-15', state: 'missing', period_document_ids: [],
+  };
+  periods.mockResolvedValue([period]);
+  render(<SeriesPeriodReview documentId={1} documentDate="2026-02-10" seriesId="s1"
+    initialPeriodId="selected" initialPeriodKey={periodKey} onCompare={() => {}} />);
+  expect(await screen.findByText(dateRange)).toBeInTheDocument();
 });
 
 it('does not suggest an unavailable or review-required quarter', async () => {
@@ -115,6 +155,19 @@ it('requires an explicit primary for an occupied period and keeps both documents
     { 1: { conflicts: [], unverified: ['covered_period'] }, 7: { conflicts: [], unverified: ['covered_period'] } },
     { 1: [], 7: [] }));
   expect(await screen.findByText(/All documents are retained/)).toBeInTheDocument();
+});
+
+it('allows a later invoice to be added to an earlier quarterly period as primary', async () => {
+  periods.mockResolvedValue([{
+    id: 'quarter', period_key: '2026-Q1', series_name: 'Quarterly', due_start: '2026-01-01',
+    due_end: '2026-01-31', state: 'fulfilled', fulfilled_document_id: 7, period_document_ids: [7],
+  }]);
+  render(<SeriesPeriodReview documentId={1} documentDate="2026-02-28" seriesId="s1"
+    initialPeriodId="quarter" initialPeriodKey="2026-Q1" onCompare={() => {}} />);
+  expect(await screen.findByText(/Outside expected window/)).toBeInTheDocument();
+  fireEvent.click(await screen.findByLabelText('Make this document primary'));
+  fireEvent.click(await screen.findByRole('button', { name: 'Confirm period match' }));
+  await waitFor(() => expect(confirm).toHaveBeenCalledWith('quarter', 1, 1, 7, [7], expect.any(Object), expect.any(Object)));
 });
 
 it('requires choosing a primary when older overlapping documents have none', async () => {
